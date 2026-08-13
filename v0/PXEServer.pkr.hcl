@@ -76,7 +76,7 @@ build {
     content     = <<-IPXE
       #!ipxe
       dhcp
-      kernel http://10.77.0.2/vmlinuz initrd=initrd ip=dhcp url=http://10.77.0.2/ubuntu-26.04-live-server-amd64.iso autoinstall ds=nocloud-net\;s=http://10.77.0.2/autoinstall/
+      kernel http://10.77.0.2/vmlinuz initrd=initrd ip=dhcp url=http://10.77.0.2/ubuntu-26.04-live-server-amd64.iso autoinstall ds=nocloud-net;s=http://10.77.0.2/autoinstall/
       initrd http://10.77.0.2/initrd
       boot
     IPXE
@@ -155,7 +155,7 @@ build {
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo install -m 0644 /tmp/boot.ipxe /srv/tftp/boot.ipxe",
       "sudo install -m 0644 /tmp/autoinstall-user-data /srv/http/autoinstall/user-data",
-      "sudo touch /srv/http/autoinstall/meta-data",
+      "sudo touch /srv/http/autoinstall/meta-data /srv/http/autoinstall/network-config /srv/http/autoinstall/vendor-data",
       "sudo wget -q https://releases.ubuntu.com/26.04/ubuntu-26.04-live-server-amd64.iso -O /srv/http/ubuntu-26.04-live-server-amd64.iso",
       "echo 'dec49008a71f6098d0bcfc822021f4d042d5f2db279e4d75bdd981304f1ca5d9  /srv/http/ubuntu-26.04-live-server-amd64.iso' | sudo sha256sum -c -",
       "sudo mount -o loop,ro /srv/http/ubuntu-26.04-live-server-amd64.iso /mnt/ubuntu-iso",
