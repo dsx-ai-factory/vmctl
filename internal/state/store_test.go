@@ -12,7 +12,7 @@ import (
 func TestStoreLifecycleAndPersistence(t *testing.T) {
 	dir := t.TempDir()
 	store := New(dir)
-	machine := domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", CreatedAt: time.Now()}
+	machine := domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineStopped, CreatedAt: time.Now()}
 	if err := store.Add(machine); err != nil {
 		t.Fatal(err)
 	}

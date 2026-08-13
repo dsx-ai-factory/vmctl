@@ -13,7 +13,10 @@ import (
 	"github.com/awrenn/vm/internal/identifier"
 )
 
-var ErrNameExists = errors.New("machine name already exists")
+var (
+	ErrNameExists     = errors.New("machine name already exists")
+	ErrMachineRunning = errors.New("machine must be stopped before it can be destroyed")
+)
 
 type catalog struct {
 	Version  int              `json:"version"`
@@ -77,8 +80,30 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 				result.ID = clone.ID
 				result.Name = clone.Name
 				result.State = domain.MachineStopped
+				result.Runtime = nil
 				result.CreatedAt = clone.CreatedAt
 				c.Machines = append(c.Machines, result)
+				return nil
+			}
+		}
+		return identifier.ErrNotFound
+	})
+	return result, err
+}
+
+func (s *Store) Update(target string, update func(*domain.Machine) error) (domain.Machine, error) {
+	var result domain.Machine
+	err := s.withLock(true, func(c *catalog) error {
+		candidate, err := identifier.Resolve(target, candidates(c.Machines))
+		if err != nil {
+			return err
+		}
+		for index := range c.Machines {
+			if c.Machines[index].ID == candidate.ID {
+				if err := update(&c.Machines[index]); err != nil {
+					return err
+				}
+				result = c.Machines[index]
 				return nil
 			}
 		}
@@ -114,6 +139,9 @@ func (s *Store) Remove(target string) (domain.Machine, error) {
 		}
 		for index, machine := range c.Machines {
 			if machine.ID == candidate.ID {
+				if machine.State != domain.MachineStopped {
+					return fmt.Errorf("%w: %q is %s", ErrMachineRunning, machine.Name, machine.State)
+				}
 				removed = machine
 				c.Machines = append(c.Machines[:index], c.Machines[index+1:]...)
 				return nil

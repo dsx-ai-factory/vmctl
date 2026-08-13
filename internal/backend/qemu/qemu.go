@@ -1,0 +1,141 @@
+package qemu
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/qmp"
+)
+
+type Runner interface {
+	Run(context.Context, string, ...string) error
+}
+
+type ExecRunner struct{}
+
+func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
+	command := exec.CommandContext(ctx, name, args...)
+	if output, err := command.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %w: %s", name, err, output)
+	}
+	return nil
+}
+
+type Commander interface {
+	Execute(context.Context, string, string) error
+}
+
+type Backend struct {
+	RuntimeDir string
+	Runner     Runner
+	QMP        Commander
+}
+
+func New(runtimeDir string) *Backend {
+	return &Backend{RuntimeDir: runtimeDir, Runner: ExecRunner{}, QMP: qmp.NewClient()}
+}
+
+func (b *Backend) Start(ctx context.Context, machine domain.Machine) (*domain.Runtime, error) {
+	dir := filepath.Join(b.RuntimeDir, machine.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create machine runtime directory: %w", err)
+	}
+	runtime := &domain.Runtime{
+		PIDFile: filepath.Join(dir, "qemu.pid"),
+		QMPPath: filepath.Join(dir, "qmp.sock"),
+		LogPath: filepath.Join(dir, "qemu.log"),
+	}
+	executable, args, err := b.command(machine, *runtime)
+	if err != nil {
+		return nil, err
+	}
+	if err := b.Runner.Run(ctx, executable, args...); err != nil {
+		return nil, fmt.Errorf("start machine: %w", err)
+	}
+	return runtime, nil
+}
+
+func (b *Backend) Stop(ctx context.Context, machine domain.Machine) error {
+	if err := b.execute(ctx, machine, "system_powerdown"); err != nil {
+		return err
+	}
+	return waitForExit(ctx, machine.Runtime.PIDFile)
+}
+
+func waitForExit(ctx context.Context, pidFile string) error {
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		return fmt.Errorf("read QEMU PID file: %w", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid < 1 {
+		return fmt.Errorf("invalid QEMU PID file %q", pidFile)
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		err := syscall.Kill(pid, 0)
+		if err == syscall.ESRCH {
+			return nil
+		}
+		if err != nil && err != syscall.EPERM {
+			return fmt.Errorf("inspect QEMU process %d: %w", pid, err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for QEMU process %d: %w", pid, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func (b *Backend) Freeze(ctx context.Context, machine domain.Machine) error {
+	return b.execute(ctx, machine, "stop")
+}
+
+func (b *Backend) Unfreeze(ctx context.Context, machine domain.Machine) error {
+	return b.execute(ctx, machine, "cont")
+}
+
+func (b *Backend) execute(ctx context.Context, machine domain.Machine, command string) error {
+	if machine.Runtime == nil || machine.Runtime.QMPPath == "" {
+		return fmt.Errorf("machine %q has no QMP endpoint", machine.Name)
+	}
+	return b.QMP.Execute(ctx, machine.Runtime.QMPPath, command)
+}
+
+func (b *Backend) command(machine domain.Machine, runtime domain.Runtime) (string, []string, error) {
+	var executable, machineType string
+	switch machine.Arch {
+	case "", "x86_64", "amd64":
+		executable, machineType = "qemu-system-x86_64", "q35,accel=kvm"
+	case "aarch64", "arm64":
+		executable, machineType = "qemu-system-aarch64", "virt,accel=kvm"
+	default:
+		return "", nil, fmt.Errorf("unsupported architecture %q", machine.Arch)
+	}
+	args := []string{
+		"-name", machine.Name,
+		"-machine", machineType,
+		"-cpu", "host",
+		"-smp", strconv.Itoa(machine.CPUs),
+		"-m", strconv.Itoa(machine.MemoryMiB),
+		"-display", "none",
+		"-daemonize",
+		"-pidfile", runtime.PIDFile,
+		"-qmp", "unix:" + runtime.QMPPath + ",server=on,wait=off",
+		"-D", runtime.LogPath,
+	}
+	if machine.Image != "" {
+		args = append(args, "-drive", "file="+machine.Image+",if=virtio,format=qcow2")
+	}
+	return executable, args, nil
+}

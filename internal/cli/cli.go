@@ -1,27 +1,33 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/awrenn/vm/internal/backend"
+	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/lifecycle"
 	"github.com/awrenn/vm/internal/state"
 )
 
 const version = "0.0.0-dev"
 
 type CLI struct {
-	Stdout io.Writer
-	Stderr io.Writer
-	Store  *state.Store
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Store   *state.Store
+	Backend backend.VM
 }
 
 func New(stdout, stderr io.Writer) *CLI {
@@ -29,7 +35,8 @@ func New(stdout, stderr io.Writer) *CLI {
 	if err != nil {
 		dir = ""
 	}
-	return &CLI{Stdout: stdout, Stderr: stderr, Store: state.New(dir)}
+	runtimeDir := filepath.Join(os.TempDir(), fmt.Sprintf("vm-%d", os.Getuid()))
+	return &CLI{Stdout: stdout, Stderr: stderr, Store: state.New(dir), Backend: qemubackend.New(runtimeDir)}
 }
 
 func (c *CLI) Run(args []string) int {
@@ -55,11 +62,40 @@ func (c *CLI) Run(args []string) int {
 		return c.clone(args[1:])
 	case "destroy", "rm":
 		return c.destroy(args[1:])
+	case "start", "stop", "freeze", "unfreeze":
+		return c.lifecycle(args[0], args[1:])
 	default:
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)
 		return 2
 	}
+}
+
+func (c *CLI) lifecycle(command string, args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintf(c.Stderr, "usage: vm %s <machine>\n", command)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	service := lifecycle.Service{Store: c.Store, Backend: c.Backend}
+	var machine domain.Machine
+	var err error
+	switch command {
+	case "start":
+		machine, err = service.Start(ctx, args[0])
+	case "stop":
+		machine, err = service.Stop(ctx, args[0])
+	case "freeze":
+		machine, err = service.Freeze(ctx, args[0])
+	case "unfreeze":
+		machine, err = service.Unfreeze(ctx, args[0])
+	}
+	if err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintf(c.Stdout, "%s\n", machine.ID)
+	return 0
 }
 
 func (c *CLI) create(args []string) int {

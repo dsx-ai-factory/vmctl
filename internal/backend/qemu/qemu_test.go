@@ -1,0 +1,72 @@
+package qemu
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/awrenn/vm/internal/domain"
+)
+
+type recordingRunner struct {
+	name string
+	args []string
+}
+
+func TestWaitForExitAcceptsExitedProcess(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
+	if err := os.WriteFile(pidFile, []byte("4194303\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitForExit(context.Background(), pidFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *recordingRunner) Run(_ context.Context, name string, args ...string) error {
+	r.name, r.args = name, args
+	return nil
+}
+
+type recordingQMP struct {
+	socket  string
+	command string
+}
+
+func (q *recordingQMP) Execute(_ context.Context, socket, command string) error {
+	q.socket, q.command = socket, command
+	return nil
+}
+
+func TestStartBuildsDirectQEMUCommand(t *testing.T) {
+	runner := &recordingRunner{}
+	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, Image: "/images/node.qcow2"}
+	runtime, err := backend.Start(context.Background(), machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runner.name != "qemu-system-x86_64" {
+		t.Fatalf("executable = %q", runner.name)
+	}
+	joined := strings.Join(runner.args, " ")
+	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", runtime.QMPPath} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("QEMU args missing %q: %s", want, joined)
+		}
+	}
+}
+
+func TestLifecycleUsesQMP(t *testing.T) {
+	q := &recordingQMP{}
+	backend := &Backend{QMP: q}
+	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "/run/qmp.sock"}}
+	if err := backend.Freeze(context.Background(), machine); err != nil {
+		t.Fatal(err)
+	}
+	if q.socket != "/run/qmp.sock" || q.command != "stop" {
+		t.Fatalf("QMP call = %q %q", q.socket, q.command)
+	}
+}

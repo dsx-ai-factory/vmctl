@@ -1,0 +1,86 @@
+package lifecycle
+
+import (
+	"context"
+	"testing"
+
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/state"
+)
+
+type fakeBackend struct {
+	commands []string
+}
+
+func (b *fakeBackend) Start(context.Context, domain.Machine) (*domain.Runtime, error) {
+	b.commands = append(b.commands, "start")
+	return &domain.Runtime{QMPPath: "/qmp"}, nil
+}
+func (b *fakeBackend) Stop(context.Context, domain.Machine) error {
+	b.commands = append(b.commands, "stop")
+	return nil
+}
+func (b *fakeBackend) Freeze(context.Context, domain.Machine) error {
+	b.commands = append(b.commands, "freeze")
+	return nil
+}
+func (b *fakeBackend) Unfreeze(context.Context, domain.Machine) error {
+	b.commands = append(b.commands, "unfreeze")
+	return nil
+}
+
+func TestLifecycleTransitions(t *testing.T) {
+	store := state.New(t.TempDir())
+	if err := store.Add(domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	backend := &fakeBackend{}
+	service := Service{Store: store, Backend: backend}
+	ctx := context.Background()
+
+	running, err := service.Start(ctx, "b")
+	if err != nil || running.State != domain.MachineRunning || running.Runtime == nil {
+		t.Fatalf("Start = %#v, %v", running, err)
+	}
+	frozen, err := service.Freeze(ctx, "node")
+	if err != nil || frozen.State != domain.MachineFrozen {
+		t.Fatalf("Freeze = %#v, %v", frozen, err)
+	}
+	resumed, err := service.Unfreeze(ctx, "node")
+	if err != nil || resumed.State != domain.MachineRunning {
+		t.Fatalf("Unfreeze = %#v, %v", resumed, err)
+	}
+	stopped, err := service.Stop(ctx, "node")
+	if err != nil || stopped.State != domain.MachineStopped || stopped.Runtime != nil {
+		t.Fatalf("Stop = %#v, %v", stopped, err)
+	}
+	if want := "start,freeze,unfreeze,stop"; join(backend.commands) != want {
+		t.Fatalf("commands = %q, want %q", join(backend.commands), want)
+	}
+}
+
+func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
+	store := state.New(t.TempDir())
+	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
+		t.Fatal(err)
+	}
+	backend := &fakeBackend{}
+	_, err := (Service{Store: store, Backend: backend}).Stop(context.Background(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "unfreeze,stop"; join(backend.commands) != want {
+		t.Fatalf("commands = %q, want %q", join(backend.commands), want)
+	}
+}
+
+func join(values []string) string {
+	result := ""
+	for index, value := range values {
+		if index > 0 {
+			result += ","
+		}
+		result += value
+	}
+	return result
+}
