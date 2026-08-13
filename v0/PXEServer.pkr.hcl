@@ -93,6 +93,13 @@ build {
           layout: us
         source:
           id: ubuntu-server-minimal
+        apt:
+          mirror-selection:
+            primary:
+              - uri: http://10.77.0.2/ubuntu
+                arches: [amd64]
+          fallback: offline-install
+          geoip: false
         storage:
           layout:
             name: direct
@@ -105,27 +112,34 @@ build {
           allow-pw: false
           authorized-keys:
             - ${var.vm_ssh_authorized_key}
-        packages:
-          - socat
         user-data:
           disable_root: true
           ssh_pwauth: false
           write_files:
+            - path: /etc/systemd/system/vm-vsock-ssh.socket
+              permissions: '0644'
+              content: |
+                [Unit]
+                Description=Listen for SSH over VM vsock
+                After=ssh.service
+                Requires=ssh.service
+                [Socket]
+                ListenStream=vsock::22
+                [Install]
+                WantedBy=sockets.target
             - path: /etc/systemd/system/vm-vsock-ssh.service
               permissions: '0644'
               content: |
                 [Unit]
                 Description=Bridge VM vsock to local SSH
-                After=ssh.service
-                Requires=ssh.service
+                After=ssh.service vm-vsock-ssh.socket
+                Requires=ssh.service vm-vsock-ssh.socket
                 [Service]
-                ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP:127.0.0.1:22
-                Restart=always
-                [Install]
-                WantedBy=multi-user.target
+                Type=notify
+                ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:22
           runcmd:
             - [passwd, -l, vm]
-            - [systemctl, enable, --now, vm-vsock-ssh.service]
+            - [systemctl, enable, --now, vm-vsock-ssh.socket]
         shutdown: reboot
     AUTOINSTALL
   }
