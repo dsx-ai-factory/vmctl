@@ -3,7 +3,9 @@ package network
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -89,6 +91,7 @@ type LinuxManager struct {
 	Runner     CommandRunner
 	Processes  NamespaceProcesses
 	RuntimeDir string
+	EgressArgs func(context.Context) ([]string, error)
 }
 
 func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
@@ -130,14 +133,61 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		attachment.EgressPIDFile = filepath.Join(dir, "passt.pid")
 		_ = os.Remove(attachment.EgressSocket)
 		_ = os.Remove(attachment.EgressPIDFile)
-		egressMAC := MACForID("egress:" + machine.ID)
-		if err := m.Runner.Run(ctx, "passt", "--ipv4-only", "--mac-addr", egressMAC, "--socket", attachment.EgressSocket, "--pid", attachment.EgressPIDFile); err != nil {
+		egressArgs := m.EgressArgs
+		if egressArgs == nil {
+			egressArgs = discoverEgressArgs
+		}
+		passtArgs, err := egressArgs(ctx)
+		if err != nil {
+			_ = m.releaseTap(ctx, anchor, tap)
+			_ = m.Processes.Stop(holder)
+			return domain.NetworkAttachment{}, fmt.Errorf("configure host egress: %w", err)
+		}
+		passtArgs = append(passtArgs, "--socket", attachment.EgressSocket, "--pid", attachment.EgressPIDFile)
+		if err := m.Runner.Run(ctx, "passt", passtArgs...); err != nil {
 			_ = m.releaseTap(ctx, anchor, tap)
 			_ = m.Processes.Stop(holder)
 			return domain.NetworkAttachment{}, fmt.Errorf("start host egress: %w", err)
 		}
 	}
 	return attachment, nil
+}
+
+type defaultRoute struct {
+	Device string `json:"dev"`
+}
+
+func discoverEgressArgs(ctx context.Context) ([]string, error) {
+	output, err := exec.CommandContext(ctx, "ip", "-4", "-json", "route", "show", "default").Output()
+	if err != nil {
+		return nil, fmt.Errorf("list IPv4 default routes: %w", err)
+	}
+	var routes []defaultRoute
+	if err := json.Unmarshal(output, &routes); err != nil {
+		return nil, fmt.Errorf("parse IPv4 default routes: %w", err)
+	}
+	return selectEgressArgs(routes, func(name string) bool {
+		iface, err := net.InterfaceByName(name)
+		return err == nil && len(iface.HardwareAddr) == 6 && !allZero(iface.HardwareAddr)
+	})
+}
+
+func selectEgressArgs(routes []defaultRoute, ethernet func(string) bool) ([]string, error) {
+	for _, route := range routes {
+		if route.Device != "" && ethernet(route.Device) {
+			return []string{"--ipv4-only", "--interface", route.Device, "--outbound-if4", route.Device}, nil
+		}
+	}
+	return nil, fmt.Errorf("no Ethernet-backed IPv4 default route; VPN and point-to-point routes are not used implicitly")
+}
+
+func allZero(value []byte) bool {
+	for _, item := range value {
+		if item != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAttachment) error {

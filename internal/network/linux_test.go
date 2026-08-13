@@ -45,7 +45,12 @@ func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
 func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}
-	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, RuntimeDir: t.TempDir()}
+	manager := &LinuxManager{
+		Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, RuntimeDir: t.TempDir(),
+		EgressArgs: func(context.Context) ([]string, error) {
+			return []string{"--ipv4-only", "--interface", "eth0", "--outbound-if4", "eth0"}, nil
+		},
+	}
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Network: "default", AllowEgress: true,
 	})
@@ -56,8 +61,27 @@ func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 		t.Fatalf("missing egress runtime paths: %#v", attachment)
 	}
 	joined := strings.Join(runner.commands, "\n")
-	if !strings.Contains(joined, "passt --ipv4-only --mac-addr "+MACForID("egress:abcdef00-0000-4000-8000-000000000000")+" --socket ") {
+	if !strings.Contains(joined, "passt --ipv4-only --interface eth0 --outbound-if4 eth0 --socket ") {
 		t.Fatalf("passt was not started:\n%s", joined)
+	}
+}
+
+func TestSelectEgressArgsSkipsPointToPointVPN(t *testing.T) {
+	routes := []defaultRoute{{Device: "gpd0"}, {Device: "eno2np1"}}
+	args, err := selectEgressArgs(routes, func(name string) bool { return name == "eno2np1" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if joined != "--ipv4-only --interface eno2np1 --outbound-if4 eno2np1" {
+		t.Fatalf("passt args = %q", joined)
+	}
+}
+
+func TestSelectEgressArgsRejectsVPNOnlyHost(t *testing.T) {
+	_, err := selectEgressArgs([]defaultRoute{{Device: "gpd0"}}, func(string) bool { return false })
+	if err == nil || !strings.Contains(err.Error(), "point-to-point") {
+		t.Fatalf("error = %v", err)
 	}
 }
 
