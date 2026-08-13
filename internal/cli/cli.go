@@ -608,13 +608,27 @@ func linuxInterfaceName(prefix, id string) string {
 }
 
 func (c *CLI) list(args []string) int {
-	if len(args) != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm list")
+	flags := flag.NewFlagSet("list", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	quiet := false
+	flags.BoolVar(&quiet, "q", false, "print only machine IDs")
+	flags.BoolVar(&quiet, "quiet", false, "print only machine IDs")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm list [-q]")
 		return 2
 	}
 	machines, err := c.Store.List()
 	if err != nil {
 		return c.fail(err)
+	}
+	if quiet {
+		for _, machine := range machines {
+			fmt.Fprintln(c.Stdout, machine.ID)
+		}
+		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tNAME\tSTATE\tIMAGE\tCPUS\tMEMORY\tNETWORK\tIP")
@@ -679,19 +693,21 @@ func (c *CLI) clone(args []string) int {
 }
 
 func (c *CLI) destroy(args []string) int {
-	if len(args) != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm destroy <machine>")
+	if len(args) == 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm destroy <machine> [machine...]")
 		return 2
 	}
-	machine, err := c.Store.Remove(args[0])
-	if err != nil {
-		return c.fail(err)
+	for _, target := range args {
+		machine, err := c.Store.Remove(target)
+		if err != nil {
+			return c.fail(err)
+		}
+		machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
+		if err := os.RemoveAll(machineDir); err != nil {
+			return c.fail(fmt.Errorf("remove machine storage %q: %w", machine.Name, err))
+		}
+		fmt.Fprintln(c.Stdout, machine.ID)
 	}
-	machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
-	if err := os.RemoveAll(machineDir); err != nil {
-		return c.fail(fmt.Errorf("remove machine storage %q: %w", machine.Name, err))
-	}
-	fmt.Fprintf(c.Stdout, "%s\n", machine.ID)
 	return 0
 }
 

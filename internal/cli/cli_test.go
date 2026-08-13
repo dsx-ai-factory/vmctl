@@ -104,6 +104,44 @@ func TestMachineCatalogCommands(t *testing.T) {
 	}
 }
 
+func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	for _, name := range []string{"one", "two", "three"} {
+		if code := c.Run([]string{"create", "--name", name}); code != 0 {
+			t.Fatalf("create %s code = %d, stderr = %q", name, code, stderr.String())
+		}
+	}
+
+	stdout.Reset()
+	if code := c.Run([]string{"ls", "-q"}); code != 0 {
+		t.Fatalf("ls -q code = %d, stderr = %q", code, stderr.String())
+	}
+	ids := strings.Fields(stdout.String())
+	if len(ids) != 3 {
+		t.Fatalf("ls -q returned %d IDs, want 3: %q", len(ids), stdout.String())
+	}
+	for _, id := range ids {
+		if len(id) != 36 {
+			t.Fatalf("ls -q returned non-canonical ID %q", id)
+		}
+	}
+
+	stdout.Reset()
+	destroyArgs := append([]string{"destroy"}, ids...)
+	if code := c.Run(destroyArgs); code != 0 {
+		t.Fatalf("destroy $(vm ls -q) code = %d, stderr = %q", code, stderr.String())
+	}
+	machines, err := c.Store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(machines) != 0 {
+		t.Fatalf("machines remain after destroy: %#v", machines)
+	}
+}
+
 func TestAmbiguousTargetListsMatches(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
