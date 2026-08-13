@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"os"
+	"time"
+)
 
 type Network struct {
 	ID        string    `json:"id"`
@@ -20,4 +23,6 @@ type NetworkAttachment struct {
 	EgressPIDFile      string
 	NamespacePID       int
 	NamespaceHolderPID int
+	TapFile            *os.File
+	NamespaceFile      *os.File
 }

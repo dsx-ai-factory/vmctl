@@ -20,6 +20,12 @@ type fakeProcesses struct {
 	stopped []int
 }
 
+func fakeNetworkFiles(t *testing.T, manager *LinuxManager) {
+	t.Helper()
+	manager.OpenTap = func(context.Context, int, string) (*os.File, error) { return os.Open("/dev/null") }
+	manager.OpenNetNS = func(int) (*os.File, error) { return os.Open("/dev/null") }
+}
+
 func (p *fakeProcesses) Start(context.Context) (int, error) { return p.next, nil }
 func (p *fakeProcesses) Stop(pid int) error {
 	p.stopped = append(p.stopped, pid)
@@ -51,6 +57,7 @@ func TestAllowEgressUsesHostRoutedBackend(t *testing.T) {
 	manager := &LinuxManager{
 		Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, RuntimeDir: t.TempDir(),
 	}
+	fakeNetworkFiles(t, manager)
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Network: "default", AllowEgress: true,
 	})
@@ -103,6 +110,7 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}
 	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}}
+	fakeNetworkFiles(t, manager)
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{ID: "abcdef00-0000-4000-8000-000000000000", Network: "default"})
 	if err != nil {
 		t.Fatal(err)

@@ -16,13 +16,14 @@ import (
 )
 
 type Runner interface {
-	Run(context.Context, string, ...string) error
+	Run(context.Context, string, []*os.File, ...string) error
 }
 
 type ExecRunner struct{}
 
-func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
+func (ExecRunner) Run(ctx context.Context, name string, files []*os.File, args ...string) error {
 	command := exec.CommandContext(ctx, name, args...)
+	command.ExtraFiles = files
 	if output, err := command.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %w: %s", name, err, output)
 	}
@@ -44,6 +45,12 @@ func New(runtimeDir string) *Backend {
 }
 
 func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment) (*domain.Runtime, error) {
+	if attachment.TapFile != nil {
+		defer attachment.TapFile.Close()
+	}
+	if attachment.NamespaceFile != nil {
+		defer attachment.NamespaceFile.Close()
+	}
 	if attachment.NamespaceHolderPID > 0 {
 		defer syscall.Kill(attachment.NamespaceHolderPID, syscall.SIGTERM) //nolint:errcheck
 	}
@@ -63,13 +70,14 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	if err != nil {
 		return nil, err
 	}
-	if attachment.NamespacePID > 0 {
-		args = append([]string{
-			"--target", strconv.Itoa(attachment.NamespacePID), "--user", "--preserve-credentials", "--net", "--", executable,
-		}, args...)
-		executable = "nsenter"
+	files := []*os.File{}
+	if attachment.TapFile != nil {
+		files = append(files, attachment.TapFile)
 	}
-	if err := b.Runner.Run(ctx, executable, args...); err != nil {
+	if attachment.NamespaceFile != nil {
+		files = append(files, attachment.NamespaceFile)
+	}
+	if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
 		return nil, fmt.Errorf("start machine: %w", err)
 	}
 	return runtime, nil
@@ -178,9 +186,16 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 		if machine.MAC != "" {
 			device += ",mac=" + machine.MAC
 		}
+		tapBackend := "tap,id=l2,ifname=" + attachment.Tap + ",script=no,downscript=no"
+		if attachment.TapFile != nil {
+			tapBackend = "tap,id=l2,fd=3"
+		}
 		args = append(args,
-			"-netdev", "tap,id=l2,ifname="+attachment.Tap+",script=no,downscript=no",
+			"-netdev", tapBackend,
 			"-device", device)
+	}
+	if attachment.NamespaceFile != nil {
+		args = append(args, "-add-fd", "fd=4,set=1,opaque=vm-network-namespace")
 	}
 	if attachment.AllowEgress {
 		nicModel := machine.NICModel

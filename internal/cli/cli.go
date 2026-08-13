@@ -138,6 +138,8 @@ func (c *CLI) Run(args []string) int {
 		return c.shell(args[1:])
 	case "_vsock-connect":
 		return c.vsockConnect(args[1:])
+	case "_tap-open":
+		return c.tapOpen(args[1:])
 	case "profiles":
 		return c.profiles(args[1:])
 	default:
@@ -147,9 +149,23 @@ func (c *CLI) Run(args []string) int {
 	}
 }
 
+func (c *CLI) tapOpen(args []string) int {
+	if len(args) != 2 {
+		return 2
+	}
+	fd, err := strconv.Atoi(args[1])
+	if err != nil || fd < 3 {
+		return 2
+	}
+	if err := vmnetwork.SendTapFile(args[0], fd); err != nil {
+		return c.fail(fmt.Errorf("open TAP: %w", err))
+	}
+	return 0
+}
+
 func commandUsesRuntimeState(command string) bool {
 	switch command {
-	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "profiles":
+	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "_tap-open", "profiles":
 		return false
 	default:
 		return true

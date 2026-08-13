@@ -11,8 +11,9 @@ import (
 )
 
 type recordingRunner struct {
-	name string
-	args []string
+	name  string
+	args  []string
+	files []*os.File
 }
 
 func TestWaitForExitAcceptsExitedProcess(t *testing.T) {
@@ -25,8 +26,8 @@ func TestWaitForExitAcceptsExitedProcess(t *testing.T) {
 	}
 }
 
-func (r *recordingRunner) Run(_ context.Context, name string, args ...string) error {
-	r.name, r.args = name, args
+func (r *recordingRunner) Run(_ context.Context, name string, files []*os.File, args ...string) error {
+	r.name, r.args, r.files = name, args, files
 	return nil
 }
 
@@ -60,22 +61,33 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	}
 }
 
-func TestStartEntersRootlessNetworkNamespace(t *testing.T) {
+func TestStartPassesRootlessNetworkFileDescriptors(t *testing.T) {
 	runner := &recordingRunner{}
 	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}
-	_, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{NamespacePID: 4242, Tap: "vmttest"})
+	tap, err := os.Open("/dev/null")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runner.name != "nsenter" {
-		t.Fatalf("executable = %q, want nsenter", runner.name)
+	netns, err := os.Open("/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = backend.Start(context.Background(), machine, domain.NetworkAttachment{Tap: "vmttest", TapFile: tap, NamespaceFile: netns})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runner.name != "qemu-system-x86_64" {
+		t.Fatalf("executable = %q, want direct QEMU", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"--target 4242 --user --preserve-credentials --net -- qemu-system-x86_64", "ifname=vmttest"} {
+	for _, want := range []string{"tap,id=l2,fd=3", "fd=4,set=1,opaque=vm-network-namespace"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("namespaced QEMU args missing %q: %s", want, joined)
 		}
+	}
+	if len(runner.files) != 2 {
+		t.Fatalf("passed files = %d, want TAP and namespace", len(runner.files))
 	}
 }
 

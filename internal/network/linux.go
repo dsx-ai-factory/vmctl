@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
@@ -89,6 +90,8 @@ type LinuxManager struct {
 	Runner     CommandRunner
 	Processes  NamespaceProcesses
 	RuntimeDir string
+	OpenTap    func(context.Context, int, string) (*os.File, error)
+	OpenNetNS  func(int) (*os.File, error)
 }
 
 func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
@@ -119,10 +122,82 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		_ = m.Processes.Stop(holder)
 		return domain.NetworkAttachment{}, fmt.Errorf("prepare network %q: %w", network.Name, err)
 	}
+	openTap := m.OpenTap
+	if openTap == nil {
+		openTap = openTapFile
+	}
+	attachment.TapFile, err = openTap(ctx, anchor, tap)
+	if err != nil {
+		_ = m.releaseTap(ctx, anchor, tap)
+		_ = m.Processes.Stop(holder)
+		return domain.NetworkAttachment{}, fmt.Errorf("open network %q TAP: %w", network.Name, err)
+	}
+	openNetNS := m.OpenNetNS
+	if openNetNS == nil {
+		openNetNS = func(pid int) (*os.File, error) { return os.Open(fmt.Sprintf("/proc/%d/ns/net", pid)) }
+	}
+	attachment.NamespaceFile, err = openNetNS(anchor)
+	if err != nil {
+		_ = attachment.TapFile.Close()
+		_ = m.releaseTap(ctx, anchor, tap)
+		_ = m.Processes.Stop(holder)
+		return domain.NetworkAttachment{}, fmt.Errorf("retain network %q namespace: %w", network.Name, err)
+	}
 	if machine.AllowEgress {
 		attachment.AllowEgress = true
 	}
 	return attachment, nil
+}
+
+func openTapFile(ctx context.Context, namespacePID int, tap string) (*os.File, error) {
+	sockets, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM, 0)
+	if err != nil {
+		return nil, err
+	}
+	parent := os.NewFile(uintptr(sockets[0]), "tap-fd-parent")
+	child := os.NewFile(uintptr(sockets[1]), "tap-fd-child")
+	defer parent.Close()
+	defer child.Close()
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	command := exec.CommandContext(ctx, "nsenter", "--target", strconv.Itoa(namespacePID), "--user", "--preserve-credentials", "--net", "--", executable, "_tap-open", tap, "3")
+	command.ExtraFiles = []*os.File{child}
+	if output, err := command.Output(); err != nil {
+		return nil, fmt.Errorf("open TAP helper: %w: %s", err, output)
+	}
+	message := make([]byte, 1)
+	control := make([]byte, syscall.CmsgSpace(4))
+	_, controlBytes, _, _, err := syscall.Recvmsg(sockets[0], message, control, 0)
+	if err != nil {
+		return nil, err
+	}
+	messages, err := syscall.ParseSocketControlMessage(control[:controlBytes])
+	if err != nil || len(messages) != 1 {
+		return nil, fmt.Errorf("TAP helper returned no file descriptor")
+	}
+	fds, err := syscall.ParseUnixRights(&messages[0])
+	if err != nil || len(fds) != 1 {
+		return nil, fmt.Errorf("TAP helper returned invalid file descriptor")
+	}
+	return os.NewFile(uintptr(fds[0]), tap), nil
+}
+
+func SendTapFile(tap string, socketFD int) error {
+	file, err := os.OpenFile("/dev/net/tun", os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	request := make([]byte, 40)
+	copy(request[:16], tap)
+	*(*uint16)(unsafe.Pointer(&request[16])) = 0x0002 | 0x1000 // IFF_TAP | IFF_NO_PI
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), 0x400454ca, uintptr(unsafe.Pointer(&request[0])))
+	if errno != 0 {
+		return errno
+	}
+	return syscall.Sendmsg(socketFD, []byte{1}, syscall.UnixRights(int(file.Fd())), nil, 0)
 }
 
 func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAttachment) error {
