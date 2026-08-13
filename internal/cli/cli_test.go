@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/domain"
+	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -81,8 +82,45 @@ func TestHelp(t *testing.T) {
 	if !strings.Contains(stdout.String(), "vm manages local virtual machines") {
 		t.Fatalf("help output missing synopsis: %q", stdout.String())
 	}
+	if !strings.Contains(stdout.String(), "--state-dir <path>") {
+		t.Fatalf("help output missing state override: %q", stdout.String())
+	}
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
+func TestStateDirOverride(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := filepath.Join(t.TempDir(), ".state")
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+
+	if code := c.Run([]string{"--state-dir", dir, "create", "--name", "node"}); code != 0 {
+		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
+	}
+	if c.Store.Dir() != dir {
+		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), dir)
+	}
+	manager, ok := c.Network.(*vmnetwork.LinuxManager)
+	if !ok {
+		t.Fatalf("network manager type = %T", c.Network)
+	}
+	if manager.Store.Dir() != dir {
+		t.Fatalf("network store dir = %q, want %q", manager.Store.Dir(), dir)
+	}
+	if _, err := state.New(dir).Resolve("node"); err != nil {
+		t.Fatalf("resolve node from overridden state: %v", err)
+	}
+}
+
+func TestStateDirOverrideRequiresPath(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := New(&stdout, &stderr).Run([]string{"--state-dir"}); code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "--state-dir requires a path") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 

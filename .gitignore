@@ -1,8 +1,10 @@
 /bin/
+/build/
 /dist/
 *.test
 *.out
 .vm/
+/.state/
 /v0/output/
 /v0/packer-manifest.json
 /bmc-redfish-examples/output/

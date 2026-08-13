@@ -33,10 +33,15 @@ installed. Optional aarch64 QEMU and UEFI firmware are available through
 For development without changing host packages:
 
 ```sh
+just build
 just check
-go run ./cmd/vm help
-go run ./cmd/vm doctor
+build/bin/vm --state-dir .state help
+build/bin/vm --state-dir .state doctor
 ```
+
+`--state-dir` overrides the persistent state location for one invocation. The
+`VM_STATE_DIR` environment variable remains available as a process-wide
+default; repository-local development uses the ignored `.state/` directory.
 
 Runtime integration requires Linux/KVM plus QEMU. Packer remains an external
 build backend behind an interface. Egress uses QEMU's built-in userspace

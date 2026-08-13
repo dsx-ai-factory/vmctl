@@ -3,9 +3,10 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# Compile every Go package.
+# Compile every Go package and write local executables to build/bin.
 build: _require-go
-    go build ./...
+    mkdir -p build/bin
+    go build -o build/bin/ ./...
 
 # Install vm into Go's binary directory for development.
 install: install-tools
@@ -60,13 +61,11 @@ install-tools: _require-go
     @install_dir="$(go env GOBIN)"; if [[ -z "$install_dir" ]]; then install_dir="$(go env GOPATH)/bin"; fi; echo "Installed vm to $install_dir."
 
 # Install root-owned vm, its AppArmor userns policy, and device ACL policy.
-install-system: _require-go _require-apt
+install-system: _require-go _require-apt build
     #!/usr/bin/env bash
     set -euo pipefail
 
-    mkdir -p bin
-    go build -o bin/vm ./cmd/vm
-    sudo install -o root -g root -m 0755 bin/vm /usr/local/bin/vm
+    sudo install -o root -g root -m 0755 build/bin/vm /usr/local/bin/vm
 
     if [[ -d /etc/apparmor.d ]] && command -v apparmor_parser >/dev/null; then
         sudo install -o root -g root -m 0644 packaging/apparmor/usr.local.bin.vm /etc/apparmor.d/usr.local.bin.vm

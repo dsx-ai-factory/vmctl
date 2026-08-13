@@ -5,6 +5,9 @@
 - The user-facing executable is `vm`.
 - V0 controls QEMU directly and uses QMP for runtime lifecycle operations.
 - Durable state is owned by `vm`; callers do not edit it directly.
+- `vm --state-dir <path> <command>` overrides the persistent state directory
+  for that invocation. Otherwise `VM_STATE_DIR`, when set, overrides the
+  platform user configuration directory.
 - Machines and images receive UUIDs. Commands accept an exact UUID or any
   unique UUID prefix. An ambiguous prefix fails and lists all matches.
 - `vm ls -q` prints canonical machine UUIDs only. `vm destroy` accepts one or

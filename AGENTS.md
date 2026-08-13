@@ -1,5 +1,12 @@
 # Repository guidance
 
+## Local development
+
+- Store repository-local `vm` state in `.state/` by passing
+  `--state-dir .state` to the CLI.
+- Build local binaries with `just build`. The recipe writes executables to
+  `build/bin/`; use those binaries instead of installed copies when possible.
+
 ## Planned work
 
 - Keep work that is agreed but not yet implemented in `TODO/`.

@@ -106,6 +106,14 @@ func New(stdout, stderr io.Writer) *CLI {
 }
 
 func (c *CLI) Run(args []string) int {
+	args, stateDir, err := parseGlobalOptions(args)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "vm: %v\n", err)
+		return 2
+	}
+	if stateDir != "" {
+		c.useStateDir(stateDir)
+	}
 	if len(args) == 0 {
 		c.printHelp(c.Stderr)
 		return 2
@@ -168,6 +176,34 @@ func (c *CLI) Run(args []string) int {
 	}
 }
 
+func parseGlobalOptions(args []string) ([]string, string, error) {
+	if len(args) == 0 {
+		return args, "", nil
+	}
+	if args[0] == "--state-dir" {
+		if len(args) < 2 || args[1] == "" {
+			return nil, "", errors.New("--state-dir requires a path")
+		}
+		return args[2:], args[1], nil
+	}
+	if strings.HasPrefix(args[0], "--state-dir=") {
+		dir := strings.TrimPrefix(args[0], "--state-dir=")
+		if dir == "" {
+			return nil, "", errors.New("--state-dir requires a path")
+		}
+		return args[1:], dir, nil
+	}
+	return args, "", nil
+}
+
+func (c *CLI) useStateDir(dir string) {
+	store := state.New(dir)
+	c.Store = store
+	if manager, ok := c.Network.(*vmnetwork.LinuxManager); ok {
+		manager.Store = store
+	}
+}
+
 func (c *CLI) tapOpen(args []string) int {
 	if len(args) != 2 {
 		return 2
@@ -186,8 +222,10 @@ func commandUsesRuntimeState(command string) bool {
 	switch command {
 	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "_tap-open", "profiles":
 		return false
-	default:
+	case "create", "list", "ls", "clone", "destroy", "rm", "start", "stop", "freeze", "unfreeze", "network", "images", "run", "shell", "_vsock-connect":
 		return true
+	default:
+		return false
 	}
 }
 
@@ -937,7 +975,10 @@ func (c *CLI) printHelp(w io.Writer) {
 	fmt.Fprint(w, `vm manages local virtual machines
 
 Usage:
-  vm <command> [options]
+  vm [--state-dir <path>] <command> [options]
+
+Global options:
+  --state-dir <path>  Override the persistent state directory
 
 Machine commands:
   create     Create a machine definition

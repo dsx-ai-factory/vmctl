@@ -14,6 +14,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 
 - Direct QEMU process launch and QMP start/stop/freeze/unfreeze lifecycle.
 - Atomic JSON state replacement with a process lock.
+- Per-invocation persistent state override through `--state-dir`, in addition
+  to the `VM_STATE_DIR` default override.
 - Machine, image, and flat-L2 network catalogs.
 - Exact name/UUID lookup and unique Docker-style UUID prefix matching, including
   useful ambiguity output.
@@ -54,6 +56,7 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - `go test -race ./...`
 - `go vet ./...`
 - Production builds for `vm`.
+- Local executable builds under `build/bin/` through `just build`.
 - Build of the example `vm-profile-smartnic` plugin.
 - A process-boundary profile discovery and persistence smoke test.
 - OpenSSH parsing of the generated managed private key.
