@@ -67,3 +67,6 @@ and backend interfaces settle. The intended privilege-separated shape is:
 - `vm-netd`: narrowly scoped privileged network helper.
 
 The state and service APIs must permit this split without redefining resources.
+The initial helper is a short-lived command invoked through `sudo`; it validates
+that it can only create `vmb*` bridges and user-owned `vmt*` TAPs. It cannot add
+addresses, routes, firewall rules, physical interfaces, or arbitrary links.

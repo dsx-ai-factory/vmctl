@@ -12,9 +12,9 @@ data. The workload image is only a blank 12 GiB qcow2 and requests network boot
 once. Autoinstall selects `ubuntu-server-minimal`, installs the managed SSH key
 and guest vsock bridge, reboots to disk, and becomes visible to `--wait-ready`.
 
-Prerequisites are reported by `vm doctor`. Bridge and TAP setup currently need
-the invoking process to have the relevant Linux network capabilities; the
-planned `vm-netd` privilege-separated helper is not implemented yet.
+Prerequisites are reported by `vm doctor`. `vm` invokes the separately installed
+`vm-netd` through `sudo` for the narrowly scoped bridge/TAP operations; VM and
+egress processes remain unprivileged.
 
 ```sh
 ./v0/run.sh

@@ -33,7 +33,7 @@ func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
 func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}
-	manager := &LinuxManager{Store: store, Runner: runner, UID: 1000, RuntimeDir: t.TempDir()}
+	manager := &LinuxManager{Store: store, Runner: runner, UID: 1000, RuntimeDir: t.TempDir(), NetdPath: "/usr/bin/vm-netd"}
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Network: "default", AllowEgress: true,
 	})
@@ -52,7 +52,7 @@ func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}
-	manager := &LinuxManager{Store: store, Runner: runner, UID: 1000}
+	manager := &LinuxManager{Store: store, Runner: runner, UID: 1000, NetdPath: "/usr/bin/vm-netd"}
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{ID: "abcdef00-0000-4000-8000-000000000000", Network: "default"})
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 		t.Fatalf("interface names exceed Linux limit: %#v", attachment)
 	}
 	joined := strings.Join(runner.commands, "\n")
-	for _, want := range []string{"type bridge", "mode tap user 1000", "mtu 1500", "master " + attachment.Bridge} {
+	for _, want := range []string{"/usr/bin/vm-netd prepare", "--bridge " + attachment.Bridge, "--tap " + attachment.Tap, "--uid 1000", "--mtu 1500"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("commands missing %q:\n%s", want, joined)
 		}

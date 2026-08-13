@@ -18,10 +18,11 @@ type Inspector struct {
 	LookPath func(string) (string, error)
 	Stat     func(string) (os.FileInfo, error)
 	GOOS     string
+	EUID     int
 }
 
 func NewInspector() Inspector {
-	return Inspector{LookPath: exec.LookPath, Stat: os.Stat, GOOS: runtime.GOOS}
+	return Inspector{LookPath: exec.LookPath, Stat: os.Stat, GOOS: runtime.GOOS, EUID: os.Geteuid()}
 }
 
 func (i Inspector) Checks() []Check {
@@ -37,6 +38,9 @@ func (i Inspector) Checks() []Check {
 	checks = append(checks, i.command("qemu", "qemu-system-x86_64", true))
 	checks = append(checks, i.command("qemu-img", "qemu-img", true))
 	checks = append(checks, i.command("ssh", "ssh", true))
+	checks = append(checks, i.command("ip", "ip", true))
+	checks = append(checks, i.command("vm-netd", "vm-netd", true))
+	checks = append(checks, i.command("sudo", "sudo", i.EUID != 0))
 	checks = append(checks, i.command("packer", "packer", false))
 	checks = append(checks, i.command("passt", "passt", false))
 	return checks

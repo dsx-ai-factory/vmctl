@@ -137,7 +137,7 @@ func (c *CLI) build(args []string) int {
 		return c.fail(err)
 	}
 	image, err := c.Builder.Build(ctx, flags.Arg(0), *template, map[string]string{
-		"vm_ssh_authorized_key": strings.TrimSpace(sshIdentity.PublicKey),
+		"vm_ssh_authorized_key":   strings.TrimSpace(sshIdentity.PublicKey),
 		"vm_ssh_private_key_file": sshIdentity.PrivateKeyPath,
 	})
 	if err != nil {
@@ -205,7 +205,7 @@ func (c *CLI) run(args []string) int {
 		return c.fail(err)
 	}
 	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	diskPath, err := c.Disk.Clone(ctx, image, machineDir)
 	if err != nil {
@@ -286,7 +286,7 @@ func (c *CLI) vsockConnect(args []string) int {
 	if err != nil {
 		return c.fail(fmt.Errorf("invalid vsock port: %w", err))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	conn, err := c.Dialer.DialContext(ctx, uint32(cid), uint32(port))
 	if err != nil {

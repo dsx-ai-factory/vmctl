@@ -21,8 +21,26 @@ func TestInspectorAndReadiness(t *testing.T) {
 	if !Ready(checks) {
 		t.Fatal("optional missing tools made host unready")
 	}
-	if checks[len(checks)-1].Required {
-		t.Fatal("passt should be optional for base lifecycle")
+	for _, check := range checks {
+		if check.Name == "passt" && check.Required {
+			t.Fatal("passt should be optional for base lifecycle")
+		}
+	}
+}
+
+func TestSudoIsRequiredForUnprivilegedNetworking(t *testing.T) {
+	inspector := Inspector{
+		GOOS: "linux", EUID: 1000,
+		LookPath: func(name string) (string, error) {
+			if name == "sudo" {
+				return "", errors.New("missing")
+			}
+			return "/usr/bin/" + name, nil
+		},
+		Stat: func(string) (os.FileInfo, error) { return nil, nil },
+	}
+	if Ready(inspector.Checks()) {
+		t.Fatal("unprivileged host without sudo should not be ready")
 	}
 }
 

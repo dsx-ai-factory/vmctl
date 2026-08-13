@@ -36,10 +36,15 @@ type LinuxManager struct {
 	Runner     CommandRunner
 	UID        int
 	RuntimeDir string
+	NetdPath   string
+	UseSudo    bool
 }
 
 func NewLinuxManager(store *state.Store, uid int, runtimeDir string) *LinuxManager {
-	return &LinuxManager{Store: store, Runner: ExecRunner{}, UID: uid, RuntimeDir: runtimeDir}
+	return &LinuxManager{
+		Store: store, Runner: ExecRunner{}, UID: uid, RuntimeDir: runtimeDir,
+		NetdPath: findNetd(), UseSudo: os.Geteuid() != 0,
+	}
 }
 
 func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (domain.NetworkAttachment, error) {
@@ -48,35 +53,20 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		return domain.NetworkAttachment{}, err
 	}
 	tap := interfaceName("vmt", machine.ID)
-	commands := [][]string{
-		{"link", "add", network.Bridge, "type", "bridge"},
-		{"link", "set", "dev", network.Bridge, "mtu", strconv.Itoa(network.MTU), "up"},
-		{"tuntap", "add", "dev", tap, "mode", "tap", "user", strconv.Itoa(m.UID)},
-		{"link", "set", "dev", tap, "mtu", strconv.Itoa(network.MTU), "master", network.Bridge, "up"},
-	}
-	for index, args := range commands {
-		if err := m.Runner.Run(ctx, "ip", args...); err != nil {
-			// An existing bridge is expected and is configured by the next command.
-			if index == 0 && strings.Contains(err.Error(), "File exists") {
-				continue
-			}
-			if index >= 2 {
-				_ = m.Runner.Run(ctx, "ip", "link", "delete", tap)
-			}
-			return domain.NetworkAttachment{}, fmt.Errorf("prepare network %q: %w", network.Name, err)
-		}
+	if err := m.runNetd(ctx, "prepare", "--bridge", network.Bridge, "--tap", tap, "--uid", strconv.Itoa(m.UID), "--mtu", strconv.Itoa(network.MTU)); err != nil {
+		return domain.NetworkAttachment{}, fmt.Errorf("prepare network %q: %w", network.Name, err)
 	}
 	attachment := domain.NetworkAttachment{NetworkID: network.ID, Bridge: network.Bridge, Tap: tap, MTU: network.MTU}
 	if machine.AllowEgress {
 		dir := filepath.Join(m.RuntimeDir, machine.ID)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			_ = m.Runner.Run(ctx, "ip", "link", "delete", tap)
+			_ = m.runNetd(ctx, "release", "--tap", tap)
 			return domain.NetworkAttachment{}, fmt.Errorf("create egress runtime directory: %w", err)
 		}
 		attachment.EgressSocket = filepath.Join(dir, "passt.sock")
 		attachment.EgressPIDFile = filepath.Join(dir, "passt.pid")
 		if err := m.Runner.Run(ctx, "passt", "--socket", attachment.EgressSocket, "--pid", attachment.EgressPIDFile); err != nil {
-			_ = m.Runner.Run(ctx, "ip", "link", "delete", tap)
+			_ = m.runNetd(ctx, "release", "--tap", tap)
 			return domain.NetworkAttachment{}, fmt.Errorf("start host egress: %w", err)
 		}
 	}
@@ -97,10 +87,35 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 	if attachment.Tap == "" {
 		return nil
 	}
-	if err := m.Runner.Run(ctx, "ip", "link", "delete", attachment.Tap); err != nil && !strings.Contains(err.Error(), "Cannot find device") {
+	if err := m.runNetd(ctx, "release", "--tap", attachment.Tap); err != nil {
 		return fmt.Errorf("release network: %w", err)
 	}
 	return nil
+}
+
+func (m *LinuxManager) runNetd(ctx context.Context, args ...string) error {
+	path := m.NetdPath
+	if path == "" {
+		path = "vm-netd"
+	}
+	if m.UseSudo {
+		return m.Runner.Run(ctx, "sudo", append([]string{"--", path}, args...)...)
+	}
+	return m.Runner.Run(ctx, path, args...)
+}
+
+func findNetd() string {
+	executable, err := os.Executable()
+	if err == nil {
+		candidate := filepath.Join(filepath.Dir(executable), "vm-netd")
+		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	if path, err := exec.LookPath("vm-netd"); err == nil {
+		return path
+	}
+	return "vm-netd"
 }
 
 func (m *LinuxManager) resolve(name string) (domain.Network, error) {
