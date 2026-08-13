@@ -7,7 +7,7 @@ default:
 build: _require-go
     go build ./...
 
-# Install vm and vm-netd into Go's binary directory.
+# Install vm into Go's binary directory for development.
 install: install-tools
 
 # Run all Go tests.
@@ -18,14 +18,14 @@ test: _require-go
 vet: _require-go
     go vet ./...
 
-# Install the x86 host dependencies and the vm binaries.
-install-host: install-runtime install-packer install
+# Install the x86 host dependencies and root-owned production vm binary.
+install-host: install-runtime install-packer install-system
     @echo "Host installation complete. Run 'vm doctor' to verify device access."
 
 # Install QEMU, PXE ROMs, passt egress, and host networking tools.
 install-runtime: _require-apt
     sudo apt-get update
-    sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu passt iproute2 openssh-client sudo
+    sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu passt iproute2 openssh-client sudo acl util-linux
 
 # Install Packer from HashiCorp's apt repository and its ISO authoring dependency.
 install-packer: _require-apt
@@ -54,10 +54,42 @@ install-packer: _require-apt
     sudo apt-get update
     sudo apt-get install -y packer
 
-# Build and install vm and vm-netd into Go's binary directory.
+# Build and install vm into Go's binary directory.
 install-tools: _require-go
-    go install ./cmd/vm ./cmd/vm-netd
-    @install_dir="$(go env GOBIN)"; if [[ -z "$install_dir" ]]; then install_dir="$(go env GOPATH)/bin"; fi; echo "Installed vm and vm-netd to $install_dir."
+    go install ./cmd/vm
+    @install_dir="$(go env GOBIN)"; if [[ -z "$install_dir" ]]; then install_dir="$(go env GOPATH)/bin"; fi; echo "Installed vm to $install_dir."
+
+# Install root-owned vm, its AppArmor userns policy, and device ACL policy.
+install-system: _require-go _require-apt
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    mkdir -p bin
+    go build -o bin/vm ./cmd/vm
+    sudo install -o root -g root -m 0755 bin/vm /usr/local/bin/vm
+
+    if [[ -d /etc/apparmor.d ]] && command -v apparmor_parser >/dev/null; then
+        sudo install -o root -g root -m 0644 packaging/apparmor/usr.local.bin.vm /etc/apparmor.d/usr.local.bin.vm
+        sudo apparmor_parser -r /etc/apparmor.d/usr.local.bin.vm
+    fi
+
+    rule_file="$(mktemp)"
+    trap 'rm -f "$rule_file"' EXIT
+    sed "s/@VM_UID@/$(id -u)/g" packaging/udev/70-vm-uaccess.rules.in >"$rule_file"
+    sudo install -o root -g root -m 0644 "$rule_file" "/etc/udev/rules.d/70-vm-uaccess-$(id -u).rules"
+    sudo udevadm control --reload-rules
+    if command -v modprobe >/dev/null; then
+        sudo modprobe vhost_vsock
+    fi
+    for device in /dev/kvm /dev/vhost-vsock; do
+        if [[ -e "$device" ]]; then
+            device_path="$(udevadm info --query=path --name="$device" 2>/dev/null || true)"
+            if [[ -n "$device_path" ]]; then
+                sudo udevadm trigger --action=change --settle "$device_path"
+            fi
+            sudo setfacl -m "u:$(id -u):rw" "$device"
+        fi
+    done
 
 # Install optional QEMU and UEFI firmware support for aarch64 profiles.
 install-aarch64: _require-apt

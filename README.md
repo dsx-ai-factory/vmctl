@@ -11,7 +11,7 @@ machine that installs minimal Ubuntu 26.04 over PXE.
 
 ## Development
 
-On Debian or Ubuntu, install the x86 v0 host dependencies and both Go binaries
+On Debian or Ubuntu, install the x86 v0 host dependencies and production CLI
 with:
 
 ```sh
@@ -20,10 +20,11 @@ vm doctor
 ```
 
 The host recipe installs QEMU, its PXE ROMs and image tools, `passt`, Packer,
-and the ISO authoring support used by the build templates. It expects Go 1.25
-or newer to already be installed. Optional aarch64 QEMU and UEFI firmware are
-available through `just install-aarch64`; run `just --list` for the individual
-installer recipes.
+the ISO authoring support used by the build templates, a root-owned
+`/usr/local/bin/vm`, and the Ubuntu AppArmor/device-access policy needed for
+rootless namespaces and vsock. It expects Go 1.25 or newer to already be
+installed. Optional aarch64 QEMU and UEFI firmware are available through
+`just install-aarch64`; run `just --list` for individual recipes.
 
 For development without changing host packages:
 
