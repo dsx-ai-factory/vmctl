@@ -1,0 +1,52 @@
+# Design contract
+
+## Product shape
+
+- The user-facing executable is `vm`.
+- V0 controls QEMU directly and uses QMP for runtime lifecycle operations.
+- Durable state is owned by `vm`; callers do not edit it directly.
+- Machines and images receive UUIDs. Commands accept an exact UUID or any
+  unique UUID prefix. An ambiguous prefix fails and lists all matches.
+- `vm run` is detached by default. `--attach` requests foreground operation.
+- `vm shell` uses a host-private transport and must not require the caller to
+  know the guest IP address.
+
+## Networking
+
+- A `vm` network is a flat Ethernet segment only. It does not implicitly run
+  DHCP, DNS, PXE, routing, or NAT.
+- Omitting `--network` selects the network named `default`.
+- `--network <name>` contains only a network name. `--ip <CIDR>` is separate.
+- NAT gateways, DHCP servers, PXE servers, and DNS servers are ordinary VMs
+  with explicit roles.
+- `--allow-egress` adds a second host-provided egress NIC. In v0, its backend
+  is QEMU `passt`; that name is not part of the public CLI.
+- `--allow-egress` does not alter the ordinary L2 network and does not place a
+  VM on the host's physical LAN.
+- A future `--bridge-host <bridge>` may explicitly attach a NIC to an existing
+  host bridge. It is a different capability from host-provided egress.
+- The underlay preserves Ethernet semantics so guests may run overlays such as
+  Calico VXLAN. `vm` owns underlay MTU validation and propagation.
+
+## Images and extensibility
+
+- `vm build -t <tag> -f <file> <context>` provides Docker-like workflow and
+  delegates the first build backend to Packer.
+- V0 uses one ordinary `.pkr.hcl` entrypoint per image, not a custom wrapper
+  plus a Packer file.
+- Runtime metadata is carried in Packer manifest `custom_data`.
+- Go plugins/profiles can eventually describe machine hardware, architecture,
+  firmware, NICs, and role-specific behavior.
+- Backend commands live behind Go interfaces. QEMU, Packer, and `passt` may be
+  replaced later without changing persisted domain objects or CLI semantics.
+
+## Process boundaries
+
+The initial implementation may run as a single local process while the domain
+and backend interfaces settle. The intended privilege-separated shape is:
+
+- `vm`: unprivileged CLI client.
+- `vmd`: per-user daemon and durable state owner.
+- `vm-netd`: narrowly scoped privileged network helper.
+
+The state and service APIs must permit this split without redefining resources.
