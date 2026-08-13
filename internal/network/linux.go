@@ -207,9 +207,12 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 	if anchor == 0 {
 		return nil
 	}
-	if err := m.releaseTap(ctx, anchor, attachment.Tap); err != nil {
-		return fmt.Errorf("release network: %w", err)
-	}
+	// TAPs and their containing namespace are disposable runtime state. The
+	// namespace anchor can disappear between discovery and nsenter when QEMU
+	// exits, and the kernel removes all of its links when the namespace closes.
+	// A stale TAP in a namespace retained by another VM is also safe: Prepare
+	// reconciles it before reuse, and the namespace eventually disappears.
+	_ = m.releaseTap(ctx, anchor, attachment.Tap)
 	return nil
 }
 

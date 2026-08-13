@@ -33,6 +33,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   replayed whenever a new namespace is required.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
+- Per-machine network release tolerates namespace teardown races, making stop,
+  reconciliation, and forced destruction idempotent when kernel state is gone.
 - Managed Ed25519 identity, virtio-vsock SSH, known hosts, `vm shell`, and
   SSH-banner `--wait-ready` behavior. Network-boot images must cross the
   installer reboot boundary before readiness succeeds.

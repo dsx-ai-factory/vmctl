@@ -74,6 +74,9 @@
 - `vm` remains a daemonless, unprivileged CLI.
 - Detached QEMU processes are their own lifecycle anchors and expose QMP for
   later commands.
+- Per-machine network release is idempotent and best-effort. TAPs and bridges
+  are disposable kernel state, and their namespace may vanish concurrently
+  with VM termination.
 - QEMU runs in the host network namespace and holds the per-user network
   namespace open as an inherited file descriptor. Private L2 TAP descriptors
   are opened in that namespace and passed directly to QEMU.

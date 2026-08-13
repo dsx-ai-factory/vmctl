@@ -4,14 +4,19 @@ import (
 	"context"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
 )
 
-type recordingRunner struct{ commands []string }
+type recordingRunner struct {
+	commands []string
+	err      error
+}
 
 type fakeProcesses struct {
 	next    int
@@ -33,7 +38,7 @@ func (p *fakeProcesses) Alive(pid int) bool { return pid == p.next }
 
 func (r *recordingRunner) Run(_ context.Context, name string, args ...string) error {
 	r.commands = append(r.commands, name+" "+strings.Join(args, " "))
-	return nil
+	return r.err
 }
 
 func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
@@ -89,5 +94,27 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 		if strings.Contains(strings.ToLower(joined), forbidden) {
 			t.Fatalf("pure L2 preparation contains %q:\n%s", forbidden, joined)
 		}
+	}
+}
+
+func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
+	store := state.New(t.TempDir())
+	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
+	if err := os.WriteFile(pidFile, []byte("4242\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(domain.Machine{
+		ID: "abcdef00-0000-4000-8000-000000000000", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{PIDFile: pidFile, Tap: "vmttest"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{err: syscall.EINVAL}
+	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}}
+	if err := manager.Release(context.Background(), domain.NetworkAttachment{Tap: "vmttest"}); err != nil {
+		t.Fatalf("Release returned an error after namespace teardown: %v", err)
+	}
+	if len(runner.commands) != 1 {
+		t.Fatalf("release attempts = %d, want 1", len(runner.commands))
 	}
 }
