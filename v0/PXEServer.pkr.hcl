@@ -115,6 +115,12 @@ build {
         user-data:
           disable_root: true
           ssh_pwauth: false
+          write_files:
+            - path: /etc/sudoers.d/90-vm
+              owner: root:root
+              permissions: '0440'
+              content: |
+                vm ALL=(ALL) NOPASSWD:ALL
           runcmd:
             - [passwd, -l, vm]
         shutdown: reboot

@@ -44,7 +44,7 @@ func TestV0RoleAndPXEContractsAreExplicit(t *testing.T) {
 			t.Fatalf("DHCP build missing %q", want)
 		}
 	}
-	for _, want := range []string{"ubuntu-26.04-live-server-amd64.iso", "ubuntu-server-minimal", "autoinstall", "vm_ssh_authorized_key"} {
+	for _, want := range []string{"ubuntu-26.04-live-server-amd64.iso", "ubuntu-server-minimal", "autoinstall", "vm_ssh_authorized_key", "/etc/sudoers.d/90-vm", "vm ALL=(ALL) NOPASSWD:ALL"} {
 		if !strings.Contains(pxe, want) {
 			t.Fatalf("PXE build missing %q", want)
 		}
