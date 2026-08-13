@@ -2,6 +2,9 @@ package state
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +29,48 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 	}
 	if machines, err := store.List(); err != nil || len(machines) != 0 {
 		t.Fatalf("List() = %#v, %v", machines, err)
+	}
+}
+
+func TestVersionOneStateMigratesExplicitSSHMetadataIdempotently(t *testing.T) {
+	dir := t.TempDir()
+	legacy := `{"version":1,"machines":[{"id":"machine","name":"node","ssh_user":"vm","state":"stopped"}],"networks":[],"images":[{"id":"image","tag":"demo/base","ssh_user":"vm"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := New(dir)
+	machine, err := store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Probes == nil || machine.Probes.Readiness.Provider != "ssh" {
+		t.Fatalf("machine = %#v", machine)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"version": 2`) {
+		t.Fatalf("state was not migrated: %s", data)
+	}
+	if _, err := New(dir).Resolve("node"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadInvalidatesObservationFromPriorBoot(t *testing.T) {
+	store := New(t.TempDir())
+	observation := &domain.ProbeObservation{Kind: "health", Status: domain.ProbeHealthy, BootID: "old"}
+	machine := domain.Machine{ID: "id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{BootID: "new"}, HealthObservation: observation}
+	if err := store.Add(machine); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.HealthObservation != nil {
+		t.Fatalf("stale observation survived: %#v", loaded.HealthObservation)
 	}
 }
 

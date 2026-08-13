@@ -48,7 +48,10 @@ QEMU holds a newly created namespace; later launches join it, and the kernel
 removes its network objects when the last QEMU exits.
 
 See [docs/design.md](docs/design.md) and
-[docs/v0-acceptance.md](docs/v0-acceptance.md) for the agreed contract.
+[docs/v0-acceptance.md](docs/v0-acceptance.md) for the agreed contract. Images
+can opt into SSH, QEMU Guest Agent, AF_VSOCK HTTP, or cloud-init serial
+readiness and health checks as described in
+[docs/health-probes.md](docs/health-probes.md).
 
 ## Go hardware profiles
 

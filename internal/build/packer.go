@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/probe"
 )
 
 type Runner interface {
@@ -118,7 +119,16 @@ func ReadManifest(path, contextDir string) (domain.Image, error) {
 		CPUs:            integer(selected.CustomData["vm.cpus"], 2),
 		MemoryMiB:       integer(selected.CustomData["vm.memory_mib"], 2048),
 		BootOnceNetwork: selected.CustomData["vm.boot_once"] == "network",
-		SSHUser:         value(selected.CustomData, "vm.ssh_user", "vm"),
+		SSHUser:         selected.CustomData["vm.ssh_user"],
+	}
+	if raw, ok := selected.CustomData["vm.probes"]; ok {
+		if strings.TrimSpace(raw) == "" {
+			return domain.Image{}, fmt.Errorf("vm.probes: value must not be empty")
+		}
+		image.Probes, err = probe.DecodeRegistration(raw)
+		if err != nil {
+			return domain.Image{}, fmt.Errorf("decode Packer manifest custom_data: %w", err)
+		}
 	}
 	return image, nil
 }

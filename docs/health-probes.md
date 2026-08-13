@@ -1,0 +1,87 @@
+# Readiness and health probes
+
+`vm` separates QEMU runtime state from guest readiness and health. Readiness
+is a startup gate selected by `--wait-ready`; health is an observation made by
+an explicit `vm health` invocation. There is no background monitor.
+
+## Registration and precedence
+
+An image declares defaults through the Packer manifest's string-valued
+`custom_data["vm.probes"]`. The value is versioned JSON:
+
+```json
+{
+  "version": 1,
+  "readiness": {"provider": "ssh", "user": "vm"},
+  "health": {
+    "provider": "http",
+    "transport": "vsock",
+    "port": 8080,
+    "path": "/healthz"
+  }
+}
+```
+
+Unknown versions, providers, fields, incompatible provider fields, invalid
+ports, and invalid duration strings fail image registration. Images without
+`vm.probes` have no implicit readiness or health probe.
+
+`vm run` and `vm create` accept `--probes-file <path>`. The JSON or YAML file
+may replace either complete slot or set it to `disabled`; fields are never
+partially merged. An explicit override takes precedence over the image
+default. The image defaults, override, and effective normalized registration
+are copied into machine state so rebuilding an image tag cannot change an
+existing machine.
+
+Normalized defaults are a 3-second per-attempt timeout, 1-second interval, and
+one attempt. Durations are strings such as `500ms` or `2s` in both metadata and
+state.
+
+## Providers
+
+- `ssh` with no command accepts an SSH banner over AF_VSOCK port 22. With a
+  command argument vector, it uses the managed key and requires exit status
+  zero. There is no implicit shell.
+- `guest-agent` exposes a machine-private QEMU Guest Agent socket, verifies
+  `guest-exec` capabilities, executes the declared argument vector, and polls
+  for exit. A host timeout stops waiting but does not claim to terminate the
+  guest process.
+- `http` performs `GET` or `HEAD` over AF_VSOCK. Redirects are not followed;
+  success defaults to status 200 through 299. Network-IP transport, TLS,
+  credentials, bodies, and secret storage are not supported.
+- `cloud-init` is readiness-only. It reads exact success or failure markers
+  from the current runtime's dedicated serial socket and never treats old log
+  bytes as current readiness.
+
+QEMU creates guest-agent and cloud-init sockets only when an effective probe
+needs them. HTTP and SSH use the machine's stable AF_VSOCK CID.
+
+## Commands and observations
+
+`vm run --wait-ready` fails before cloning or launch if no readiness probe can
+be resolved. `--ready-timeout` bounds the overall gate. For compatibility, an
+SSH probe on a network-boot machine must observe a banner, transport loss, and
+a subsequent banner before it reports the installed target ready.
+
+```sh
+vm health appliance
+vm health --wait --timeout 2m appliance
+vm health -q appliance
+vm inspect appliance
+```
+
+`vm health` exits zero only when every named running machine reports healthy;
+it exits one for unhealthy, unavailable, unknown/no-probe, stopped, frozen, or
+unresolved targets. Quiet output is one tab-separated `name status` record per
+resolved target. Human output adds a bounded diagnostic.
+
+The last readiness and health observations are diagnostic caches. Each is
+timestamped, tied to a runtime boot identifier, bounded to 4096 bytes, cleared
+on lifecycle transitions, and discarded when its boot identifier is stale.
+`vm list` shows cached health with its age and performs no probe I/O.
+`vm inspect` emits the persisted image defaults, override, effective
+registration, runtime transport paths, and current observations as JSON.
+
+State schema version 2 migrates legacy registered images and machines with an
+explicit saved SSH user to an explicit SSH readiness registration. New image
+builds receive no such fallback.

@@ -1,6 +1,9 @@
 # Pluggable VM readiness and health probes
 
-Status: planned
+Status: in progress. The imperative image, machine, provider, QEMU transport,
+and CLI portions are implemented. Stack overrides, dependency gates, legacy
+`ready_command` translation, and `vm stack ps --check` remain blocked on the
+planned stack configuration subsystem.
 
 ## Motivation
 

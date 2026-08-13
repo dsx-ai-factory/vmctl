@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"sort"
 	"syscall"
+	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/probe"
 )
 
 var (
@@ -240,6 +242,8 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 				}
 				result.State = domain.MachineStopped
 				result.Runtime = nil
+				result.ReadinessObservation = nil
+				result.HealthObservation = nil
 				result.CreatedAt = clone.CreatedAt
 				c.Machines = append(c.Machines, result)
 				return nil
@@ -326,6 +330,8 @@ func (s *Store) ReconcileRuntimes(stale map[string]string) ([]domain.Machine, er
 			reconciled = append(reconciled, *machine)
 			machine.State = domain.MachineStopped
 			machine.Runtime = nil
+			machine.ReadinessObservation = nil
+			machine.HealthObservation = nil
 		}
 		return nil
 	})
@@ -354,35 +360,83 @@ func (s *Store) withLock(write bool, fn func(*catalog) error) error {
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) //nolint:errcheck
 
-	c, err := s.load()
+	c, dirty, err := s.load()
 	if err != nil {
 		return err
 	}
 	if err := fn(&c); err != nil {
 		return err
 	}
-	if write {
+	if write || dirty {
 		return s.save(c)
 	}
 	return nil
 }
 
-func (s *Store) load() (catalog, error) {
-	c := catalog{Version: 1, Machines: []domain.Machine{}, Networks: []domain.Network{}, Images: []domain.Image{}}
+func (s *Store) load() (catalog, bool, error) {
+	c := catalog{Version: 2, Machines: []domain.Machine{}, Networks: []domain.Network{}, Images: []domain.Image{}}
 	data, err := os.ReadFile(filepath.Join(s.dir, "state.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return c, nil
+		return c, false, nil
 	}
 	if err != nil {
-		return c, fmt.Errorf("read state: %w", err)
+		return c, false, fmt.Errorf("read state: %w", err)
 	}
 	if err := json.Unmarshal(data, &c); err != nil {
-		return c, fmt.Errorf("decode state: %w", err)
+		return c, false, fmt.Errorf("decode state: %w", err)
 	}
-	if c.Version != 1 {
-		return c, fmt.Errorf("unsupported state version %d", c.Version)
+	dirty := false
+	if c.Version == 1 {
+		migrateV1(&c)
+		dirty = true
 	}
-	return c, nil
+	if c.Version != 2 {
+		return c, false, fmt.Errorf("unsupported state version %d", c.Version)
+	}
+	for index := range c.Machines {
+		machine := &c.Machines[index]
+		if machine.Runtime == nil {
+			if machine.ReadinessObservation != nil || machine.HealthObservation != nil {
+				dirty = true
+			}
+			machine.ReadinessObservation, machine.HealthObservation = nil, nil
+			continue
+		}
+		if machine.ReadinessObservation != nil && machine.ReadinessObservation.BootID != machine.Runtime.BootID {
+			machine.ReadinessObservation = nil
+			dirty = true
+		}
+		if machine.HealthObservation != nil && machine.HealthObservation.BootID != machine.Runtime.BootID {
+			machine.HealthObservation = nil
+			dirty = true
+		}
+	}
+	return c, dirty, nil
+}
+
+func migrateV1(c *catalog) {
+	legacy := func(user string) *domain.ProbeRegistration {
+		if user == "" {
+			return nil
+		}
+		return &domain.ProbeRegistration{Version: domain.ProbeVersion, Readiness: &domain.ProbeSpec{
+			Provider: "ssh", User: user, Timeout: domain.ProbeDuration(3 * time.Second),
+			Interval: domain.ProbeDuration(time.Second), Attempts: 1,
+		}}
+	}
+	for index := range c.Images {
+		if c.Images[index].Probes == nil {
+			c.Images[index].Probes = legacy(c.Images[index].SSHUser)
+		}
+	}
+	for index := range c.Machines {
+		machine := &c.Machines[index]
+		if machine.Probes == nil {
+			machine.ImageProbes = legacy(machine.SSHUser)
+			machine.Probes = probe.Resolve(machine.ImageProbes, machine.ProbeOverride)
+		}
+	}
+	c.Version = 2
 }
 
 func (s *Store) save(c catalog) error {

@@ -20,11 +20,15 @@
   a guest does not require known-host cleanup.
 - `vm build` supplies `PKR_VAR_vm_ssh_authorized_key` and the matching
   build-only `PKR_VAR_vm_ssh_private_key_file`. A shell-capable image must
-  declare those variables, install the public key for the manifest's `vm.ssh_user`
-  (default `vm`), and bridge guest vsock port 22 to its loopback SSH service.
-- `--wait-ready` succeeds only after that channel returns an SSH banner. This
-  makes PXE installation and the subsequent disk boot observable without
-  assigning a host-visible guest IP.
+  declare those variables, install the public key for the manifest's explicit
+  `vm.ssh_user`, and bridge guest vsock port 22 to its loopback SSH service.
+- `--wait-ready` uses the image or machine's explicit readiness probe. It fails
+  before launch when no readiness probe is registered. SSH is one provider,
+  not a universal guest requirement. An SSH probe on a network-boot image must
+  still observe the installer-to-installed-disk reboot boundary.
+- Readiness and health are explicit, provider-neutral guest observations.
+  Runtime state remains separate, and the daemonless CLI performs no
+  background health monitoring. See [health-probes.md](health-probes.md).
 
 ## Networking
 
@@ -54,6 +58,8 @@
 - V0 uses one ordinary `.pkr.hcl` entrypoint per image, not a custom wrapper
   plus a Packer file.
 - Runtime metadata is carried in Packer manifest `custom_data`.
+- Versioned readiness and health defaults are carried atomically in the
+  `vm.probes` custom-data value. Missing metadata does not imply SSH support.
 - V0 templates emit `packer-manifest.json`. `vm.disk_path` identifies the disk;
   `vm.format`, `vm.arch`, `vm.cpus`, `vm.memory_mib`, and `vm.boot_once` carry
   optional runtime defaults. Recorded disk files and `artifact_id` are fallback

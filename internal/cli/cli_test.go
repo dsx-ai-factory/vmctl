@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
@@ -49,6 +50,26 @@ type fakeReadyWaiter struct{ waited bool }
 func (w *fakeReadyWaiter) Wait(context.Context, domain.Machine) error {
 	w.waited = true
 	return nil
+}
+
+type fakeProbeRunner struct {
+	observation   domain.ProbeObservation
+	checks, waits int
+}
+
+func (r *fakeProbeRunner) Check(_ context.Context, machine domain.Machine, kind string) domain.ProbeObservation {
+	r.checks++
+	result := r.observation
+	result.Kind = kind
+	if machine.Runtime != nil {
+		result.BootID = machine.Runtime.BootID
+	}
+	result.ObservedAt = time.Now().UTC()
+	return result
+}
+func (r *fakeProbeRunner) Wait(ctx context.Context, machine domain.Machine, kind string) (domain.ProbeObservation, error) {
+	r.waits++
+	return r.Check(ctx, machine, kind), nil
 }
 
 func TestHelp(t *testing.T) {
@@ -276,6 +297,88 @@ func TestBuildImagesAndRun(t *testing.T) {
 	}
 	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || machine.Network != "default" {
 		t.Fatalf("unexpected machine: %#v", machine)
+	}
+}
+
+func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
+	backend := &fakeVMBackend{}
+	c.Backend, c.Network, c.Reconciler = backend, nil, nil
+	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
+		t.Fatalf("build = %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 1 {
+		t.Fatalf("run = %d, stderr = %q", code, stderr.String())
+	}
+	if backend.started {
+		t.Fatal("backend started without a readiness probe")
+	}
+}
+
+func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	health := &domain.ProbeSpec{Provider: "http", Transport: "vsock", Port: 8080, Path: "/healthz", Method: "GET", SuccessStatuses: []int{200}, Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1}
+	ready := &domain.ProbeSpec{Provider: "ssh", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{Version: 1, Readiness: ready, Health: health}}}
+	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
+	backend := &fakeVMBackend{}
+	c.Backend, c.Network, c.Reconciler = backend, nil, nil
+	probes := &fakeProbeRunner{observation: domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "HTTP 200"}}
+	c.Probes = probes
+	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
+		t.Fatalf("build = %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 0 {
+		t.Fatalf("run = %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"health", "-q", "node"}); code != 0 {
+		t.Fatalf("health = %d: %s", code, stderr.String())
+	}
+	if stdout.String() != "node\thealthy\n" {
+		t.Fatalf("quiet health = %q", stdout.String())
+	}
+	machine, err := c.Store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Probes == nil || machine.Probes.Health.Port != 8080 || machine.HealthObservation == nil {
+		t.Fatalf("machine = %#v", machine)
+	}
+	if probes.waits != 1 || probes.checks != 2 {
+		t.Fatalf("runner waits/checks = %d/%d", probes.waits, probes.checks)
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"inspect", "node"}); code != 0 || !strings.Contains(stdout.String(), `"health_observation"`) {
+		t.Fatalf("inspect = %d, %q", code, stdout.String())
+	}
+}
+
+func TestHealthDistinguishesStoppedAndUnknown(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Reconciler = nil
+	for _, machine := range []domain.Machine{
+		{ID: "stopped", Name: "stopped", State: domain.MachineStopped},
+		{ID: "unknown", Name: "unknown", State: domain.MachineRunning, Runtime: &domain.Runtime{}},
+	} {
+		if err := c.Store.Add(machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.Run([]string{"health", "-q", "stopped", "unknown"}); code != 1 {
+		t.Fatalf("health = %d", code)
+	}
+	if output := stdout.String(); !strings.Contains(output, "stopped\tstopped") || !strings.Contains(output, "unknown\tunknown") {
+		t.Fatalf("output = %q", output)
 	}
 }
 

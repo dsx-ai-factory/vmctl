@@ -125,6 +125,7 @@ build {
       "vm.cpus"       = "1"
       "vm.memory_mib" = "1024"
       "vm.ssh_user"   = "vm"
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })
     }
   }
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
+	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmprofile "github.com/awrenn/vm/internal/profile"
 	"github.com/awrenn/vm/internal/readiness"
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
@@ -45,6 +47,7 @@ type CLI struct {
 	Disk        disk.Cloner
 	Dialer      readiness.Dialer
 	Ready       ReadyWaiter
+	Probes      ProbeRunner
 	ShellRunner vmshell.Runner
 	Stdin       io.Reader
 	Profiles    vmprofile.Resolver
@@ -57,6 +60,11 @@ type ImageBuilder interface {
 
 type ReadyWaiter interface {
 	Wait(context.Context, domain.Machine) error
+}
+
+type ProbeRunner interface {
+	Check(context.Context, domain.Machine, string) domain.ProbeObservation
+	Wait(context.Context, domain.Machine, string) (domain.ProbeObservation, error)
 }
 
 type RuntimeReconciler interface {
@@ -81,9 +89,15 @@ func New(stdout, stderr io.Writer) *CLI {
 		Backend: qemubackend.New(runtimeDir),
 		Network: networkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
-		Dialer: dialer, Ready: readiness.SSH{Dialer: dialer}, ShellRunner: vmshell.ExecRunner{},
+		Dialer: dialer, ShellRunner: vmshell.ExecRunner{},
 		Profiles: vmprofile.NewResolver(),
 	}
+	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
+		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: store.Dir()},
+		"guest-agent": vmprobe.GuestAgentProvider{},
+		"http":        vmprobe.HTTPProvider{Dialer: dialer},
+		"cloud-init":  vmprobe.CloudInitProvider{},
+	}}
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
 		reconciler := vmreconcile.New(c.Store, c.Network)
 		return reconciler.Reconcile(ctx)
@@ -137,6 +151,10 @@ func (c *CLI) Run(args []string) int {
 		return c.complete(args[1:])
 	case "shell":
 		return c.shell(args[1:])
+	case "health":
+		return c.health(args[1:])
+	case "inspect":
+		return c.inspect(args[1:])
 	case "_vsock-connect":
 		return c.vsockConnect(args[1:])
 	case "_tap-open":
@@ -238,6 +256,7 @@ func (c *CLI) run(args []string) int {
 	networkName := flags.String("network", "default", "flat L2 network name")
 	ip := flags.String("ip", "", "guest address in CIDR notation")
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
+	probesFile := flags.String("probes-file", "", "JSON or YAML readiness and health overrides")
 	waitReady := flags.Bool("wait-ready", false, "wait for guest readiness")
 	readyTimeout := flags.Duration("ready-timeout", 30*time.Minute, "maximum guest readiness wait")
 	attach := flags.Bool("attach", false, "attach to the machine console")
@@ -256,6 +275,17 @@ func (c *CLI) run(args []string) int {
 	image, err := c.Store.ResolveImage(flags.Arg(0))
 	if err != nil {
 		return c.fail(err)
+	}
+	var probeOverride *domain.ProbeOverride
+	if *probesFile != "" {
+		probeOverride, err = vmprobe.ReadOverride(*probesFile)
+		if err != nil {
+			return c.fail(err)
+		}
+	}
+	effectiveProbes := vmprobe.Resolve(image.Probes, probeOverride)
+	if *waitReady && c.Ready == nil && (effectiveProbes == nil || effectiveProbes.Readiness == nil) {
+		return c.fail(fmt.Errorf("image %q and probes override provide no readiness probe", image.Tag))
 	}
 	id, err := identifier.New()
 	if err != nil {
@@ -279,6 +309,7 @@ func (c *CLI) run(args []string) int {
 		Network: *networkName, MAC: machineMAC, IP: *ip,
 		AllowEgress: *allowEgress, BootOnceNetwork: image.BootOnceNetwork,
 		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
+		ImageProbes: image.Probes, ProbeOverride: probeOverride, Probes: effectiveProbes,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
 	if *profileName != "" {
@@ -303,8 +334,18 @@ func (c *CLI) run(args []string) int {
 	if *waitReady {
 		readyCtx, readyCancel := context.WithTimeout(context.Background(), *readyTimeout)
 		defer readyCancel()
-		if err := c.Ready.Wait(readyCtx, running); err != nil {
-			return c.fail(err)
+		if c.Ready != nil {
+			if err := c.Ready.Wait(readyCtx, running); err != nil {
+				return c.fail(err)
+			}
+		} else {
+			observation, waitErr := c.Probes.Wait(readyCtx, running, "readiness")
+			if saveErr := c.saveObservation(running.ID, observation); saveErr != nil {
+				return c.fail(saveErr)
+			}
+			if waitErr != nil {
+				return c.fail(waitErr)
+			}
 		}
 	}
 	fmt.Fprintln(c.Stdout, running.ID)
@@ -340,6 +381,99 @@ func (c *CLI) shell(args []string) int {
 		return c.fail(err)
 	}
 	return 0
+}
+
+func (c *CLI) health(args []string) int {
+	flags := flag.NewFlagSet("health", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	wait := flags.Bool("wait", false, "retry until healthy")
+	timeout := flags.Duration("timeout", 2*time.Minute, "overall health-check deadline")
+	quiet := false
+	flags.BoolVar(&quiet, "q", false, "print stable name and status fields only")
+	flags.BoolVar(&quiet, "quiet", false, "print stable name and status fields only")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() == 0 || *timeout <= 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm health [--wait] [--timeout <duration>] [-q] <machine> [machine...]")
+		return 2
+	}
+	failed := false
+	for _, target := range flags.Args() {
+		machine, err := c.Store.Resolve(target)
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "vm: %v\n", err)
+			failed = true
+			continue
+		}
+		status, detail := string(domain.ProbeUnknown), ""
+		if machine.State != domain.MachineRunning {
+			status, detail, failed = string(machine.State), "QEMU is not running", true
+		} else if machine.Probes == nil || machine.Probes.Health == nil {
+			status, detail, failed = string(domain.ProbeUnknown), "no health probe registered", true
+		} else if c.Probes == nil {
+			status, detail, failed = string(domain.ProbeUnavailable), "probe runner is unavailable", true
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+			var observation domain.ProbeObservation
+			if *wait {
+				observation, err = c.Probes.Wait(ctx, machine, "health")
+			} else {
+				observation = c.Probes.Check(ctx, machine, "health")
+			}
+			cancel()
+			if saveErr := c.saveObservation(machine.ID, observation); saveErr != nil {
+				return c.fail(saveErr)
+			}
+			status, detail = string(observation.Status), observation.Detail
+			if err != nil || observation.Status != domain.ProbeHealthy {
+				failed = true
+			}
+		}
+		if quiet {
+			fmt.Fprintf(c.Stdout, "%s\t%s\n", machine.Name, status)
+		} else {
+			fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", machine.Name, status, detail)
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+func (c *CLI) inspect(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(c.Stderr, "usage: vm inspect <machine>")
+		return 2
+	}
+	machine, err := c.Store.Resolve(args[0])
+	if err != nil {
+		return c.fail(err)
+	}
+	encoder := json.NewEncoder(c.Stdout)
+	encoder.SetIndent("", "  ")
+	if err := encoder.Encode(machine); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) saveObservation(target string, observation domain.ProbeObservation) error {
+	_, err := c.Store.Update(target, func(machine *domain.Machine) error {
+		if machine.Runtime == nil || observation.BootID != machine.Runtime.BootID {
+			return fmt.Errorf("discard stale %s observation for machine %q", observation.Kind, machine.Name)
+		}
+		copy := observation
+		copy.Detail = vmprobe.BoundDetail(copy.Detail)
+		if observation.Kind == "health" {
+			machine.HealthObservation = &copy
+		} else {
+			machine.ReadinessObservation = &copy
+		}
+		return nil
+	})
+	return err
 }
 
 func (c *CLI) vsockConnect(args []string) int {
@@ -420,6 +554,7 @@ func (c *CLI) create(args []string) int {
 	network := flags.String("network", "default", "flat L2 network name")
 	ip := flags.String("ip", "", "guest address in CIDR notation")
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
+	probesFile := flags.String("probes-file", "", "JSON or YAML readiness and health overrides")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -447,6 +582,22 @@ func (c *CLI) create(args []string) int {
 		VsockCID: vsock.CIDForID(id), SSHUser: "vm",
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
+	if *image != "" {
+		registered, resolveErr := c.Store.ResolveImage(*image)
+		if resolveErr == nil {
+			machine.Image = registered.Tag
+			machine.SSHUser = registered.SSHUser
+			machine.ImageProbes = registered.Probes
+		}
+	}
+	if *probesFile != "" {
+		override, readErr := vmprobe.ReadOverride(*probesFile)
+		if readErr != nil {
+			return c.fail(readErr)
+		}
+		machine.ProbeOverride = override
+	}
+	machine.Probes = vmprobe.Resolve(machine.ImageProbes, machine.ProbeOverride)
 	applyProfile(&machine, definition)
 	if *arch != "" {
 		machine.Arch = *arch
@@ -631,10 +782,14 @@ func (c *CLI) list(args []string) int {
 		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tSTATE\tIMAGE\tCPUS\tMEMORY\tNETWORK\tIP")
+	fmt.Fprintln(w, "ID\tNAME\tSTATE\tHEALTH\tIMAGE\tCPUS\tMEMORY\tNETWORK\tIP")
 	for _, machine := range machines {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
-			shortID(machine.ID), machine.Name, machine.State, valueOrDash(machine.Image),
+		health := "unknown"
+		if machine.HealthObservation != nil {
+			health = fmt.Sprintf("%s (%s ago)", machine.HealthObservation.Status, time.Since(machine.HealthObservation.ObservedAt).Round(time.Second))
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
+			shortID(machine.ID), machine.Name, machine.State, health, valueOrDash(machine.Image),
 			machine.CPUs, machine.MemoryMiB, machine.Network, valueOrDash(machine.IP))
 	}
 	if err := w.Flush(); err != nil {
@@ -795,6 +950,8 @@ Machine commands:
   freeze     Freeze a running machine
   unfreeze   Resume a frozen machine
   shell      Open a shell in a machine
+  health     Actively check machine health
+  inspect    Show probe configuration and machine diagnostics
 
 Image and network commands:
   build      Build and tag an image

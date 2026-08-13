@@ -41,6 +41,7 @@ build {
         "vm.memory_mib" = "12288"
         "vm.boot_once"  = "network"
         "vm.ssh_user"   = "vm"
+        "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })
       }
     }
   }

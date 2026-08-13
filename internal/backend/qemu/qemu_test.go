@@ -136,3 +136,39 @@ func TestCommandAppliesHardwareProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
+	runner := &recordingRunner{}
+	runtimeDir := t.TempDir()
+	machineDir := filepath.Join(runtimeDir, "id")
+	if err := os.MkdirAll(machineDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"guest-agent.sock", "cloud-init.sock"} {
+		if err := os.WriteFile(filepath.Join(machineDir, name), []byte("stale"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backend := &Backend{RuntimeDir: runtimeDir, Runner: runner, QMP: &recordingQMP{}}
+	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{
+		Readiness: &domain.ProbeSpec{Provider: "cloud-init"}, Health: &domain.ProbeSpec{Provider: "guest-agent"},
+	}}
+	runtime, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.BootID == "" || runtime.GuestAgentPath == "" || runtime.SerialPath == "" {
+		t.Fatalf("runtime = %#v", runtime)
+	}
+	joined := strings.Join(runner.args, " ")
+	for _, want := range []string{"org.qemu.guest_agent.0", runtime.GuestAgentPath, "chardev:probe-cloudinit", runtime.SerialPath} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("QEMU args missing %q: %s", want, joined)
+		}
+	}
+	for _, path := range []string{runtime.GuestAgentPath, runtime.SerialPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("stale socket %q not removed: %v", path, err)
+		}
+	}
+}

@@ -63,6 +63,19 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		QMPPath: filepath.Join(dir, "qmp.sock"),
 		LogPath: filepath.Join(dir, "qemu.log"),
 		Tap:     attachment.Tap,
+		BootID:  strconv.FormatInt(time.Now().UTC().UnixNano(), 36),
+	}
+	if registeredProvider(machine, "guest-agent") {
+		runtime.GuestAgentPath = filepath.Join(dir, "guest-agent.sock")
+		if err := os.Remove(runtime.GuestAgentPath); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("remove stale guest-agent socket: %w", err)
+		}
+	}
+	if registeredProvider(machine, "cloud-init") {
+		runtime.SerialPath = filepath.Join(dir, "cloud-init.sock")
+		if err := os.Remove(runtime.SerialPath); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("remove stale cloud-init serial socket: %w", err)
+		}
 	}
 	executable, args, err := b.command(machine, *runtime, attachment)
 	if err != nil {
@@ -185,6 +198,17 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 	if machine.VsockCID >= 3 {
 		args = append(args, "-device", "vhost-vsock-pci,addr=0x5,guest-cid="+strconv.FormatUint(uint64(machine.VsockCID), 10))
 	}
+	if runtime.GuestAgentPath != "" {
+		args = append(args,
+			"-device", "virtio-serial-pci,addr=0x6,id=probe-serial-bus",
+			"-chardev", "socket,id=probe-qga,path="+runtime.GuestAgentPath+",server=on,wait=off",
+			"-device", "virtserialport,bus=probe-serial-bus.0,chardev=probe-qga,name=org.qemu.guest_agent.0")
+	}
+	if runtime.SerialPath != "" {
+		args = append(args,
+			"-chardev", "socket,id=probe-cloudinit,path="+runtime.SerialPath+",server=on,wait=off",
+			"-serial", "chardev:probe-cloudinit")
+	}
 	if attachment.Tap != "" {
 		nicModel := machine.NICModel
 		if nicModel == "" {
@@ -215,4 +239,12 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 			"-device", nicModel+",addr=0x4,netdev=egress")
 	}
 	return executable, args, nil
+}
+
+func registeredProvider(machine domain.Machine, provider string) bool {
+	if machine.Probes == nil {
+		return false
+	}
+	return machine.Probes.Readiness != nil && machine.Probes.Readiness.Provider == provider ||
+		machine.Probes.Health != nil && machine.Probes.Health.Provider == provider
 }

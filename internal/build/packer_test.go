@@ -3,6 +3,7 @@ package build
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -28,6 +29,35 @@ func TestReadManifestUsesLastRunAndCustomMetadata(t *testing.T) {
 	}
 	if image.DiskPath != filepath.Join(dir, "output/workload.qcow2") || !image.BootOnceNetwork || image.MemoryMiB != 1024 {
 		t.Fatalf("unexpected image: %#v", image)
+	}
+}
+
+func TestReadManifestDecodesProbeMetadata(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "packer-manifest.json")
+	data := []byte(`{"last_run_uuid":"run","builds":[{"packer_run_uuid":"run","artifact_id":"disk.qcow2","custom_data":{"vm.probes":"{\"version\":1,\"readiness\":{\"provider\":\"http\",\"port\":8080}}"}}]}`)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image, err := ReadManifest(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.Probes == nil || image.Probes.Readiness.Provider != "http" || image.SSHUser != "" {
+		t.Fatalf("image = %#v", image)
+	}
+}
+
+func TestReadManifestRejectsMalformedProbeMetadataAtomically(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "packer-manifest.json")
+	data := []byte(`{"builds":[{"artifact_id":"disk.qcow2","custom_data":{"vm.probes":"{bad"}}]}`)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := ReadManifest(path, dir)
+	if err == nil || !strings.Contains(err.Error(), "vm.probes") {
+		t.Fatalf("error = %v", err)
 	}
 }
 

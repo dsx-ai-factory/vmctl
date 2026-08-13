@@ -49,6 +49,8 @@ func (s Service) Start(ctx context.Context, target string) (domain.Machine, erro
 		}
 		current.Runtime = runtime
 		current.State = domain.MachineRunning
+		current.ReadinessObservation = nil
+		current.HealthObservation = nil
 		return nil
 	})
 	if err != nil {
@@ -93,6 +95,8 @@ func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error
 		}
 		current.State = domain.MachineStopped
 		current.Runtime = nil
+		current.ReadinessObservation = nil
+		current.HealthObservation = nil
 		return nil
 	})
 }
@@ -120,6 +124,8 @@ func (s Service) Kill(ctx context.Context, target string) (domain.Machine, error
 		}
 		current.State = domain.MachineStopped
 		current.Runtime = nil
+		current.ReadinessObservation = nil
+		current.HealthObservation = nil
 		return nil
 	})
 }

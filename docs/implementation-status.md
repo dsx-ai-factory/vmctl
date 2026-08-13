@@ -35,9 +35,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,
   reconciliation, and forced destruction idempotent when kernel state is gone.
-- Managed Ed25519 identity, virtio-vsock SSH, known hosts, `vm shell`, and
-  SSH-banner `--wait-ready` behavior. Network-boot images must cross the
-  installer reboot boundary before readiness succeeds.
+- Managed Ed25519 identity, virtio-vsock SSH, known hosts, and `vm shell`.
+- Versioned, pluggable SSH, QEMU Guest Agent, AF_VSOCK HTTP, and explicit
+  cloud-init serial-marker probes. Image metadata and structured machine
+  overrides resolve to a persisted effective registration; `--wait-ready`
+  routes through it, and SSH network-boot readiness retains the installer
+  reboot boundary.
+- Explicit `vm health`, bounded boot-scoped observation caching, cached health
+  age in `vm list`, and probe/default/override diagnostics in `vm inspect`.
 - Bash, zsh, and fish completion, including machine UUIDs, image tags, network
   names, and built-in profiles.
 - Go-authored executable hardware profiles with architecture, QEMU machine,
@@ -53,9 +58,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - A process-boundary profile discovery and persistence smoke test.
 - OpenSSH parsing of the generated managed private key.
 - `sh -n v0/run.sh` and an automated four-build/four-run count.
-- Packer 1.14.3 `fmt` and `validate -syntax-only` for all four HCL entrypoints.
+- Packer 1.14.3 `fmt` and `validate -syntax-only` for all checked-in HCL
+  entrypoints.
 - Checksum verification for the temporary official Packer validation binary.
 - `git diff --check` and a clean worktree after each logical commit.
+- Probe schema, metadata, provider protocol, retry/deadline, QEMU argument,
+  state migration, observation invalidation, and CLI status unit tests.
 - Rootless four-VM runtime under AppArmor with KVM and vhost-vsock ACLs.
 - DHCP lease issuance and complete iPXE kernel/initrd/ISO transfer over the
   private bridge.
@@ -88,7 +96,8 @@ disk is sparse and does not allocate 20 GiB on creation.
 - Generalize `--ip` into guest configuration injection. The v0 service IPs are
   intentionally baked into their build files; `--ip` is persisted and checked
   by the CLI but is not yet applied to arbitrary images.
-- Add QEMU Guest Agent support for richer readiness and shutdown diagnostics.
+- Integrate probe overrides and health checks with the planned stack
+  dependency/reconciliation subsystem.
 - Discover and validate architecture-specific firmware automatically. External
   profiles can already supply firmware paths.
 - Add graceful-shutdown escalation for installer/live environments that ignore
