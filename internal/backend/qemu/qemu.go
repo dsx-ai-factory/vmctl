@@ -182,13 +182,13 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 			"-netdev", "tap,id=l2,ifname="+attachment.Tap+",script=no,downscript=no",
 			"-device", device)
 	}
-	if attachment.EgressSocket != "" {
+	if attachment.AllowEgress {
 		nicModel := machine.NICModel
 		if nicModel == "" {
 			nicModel = "virtio-net-pci"
 		}
 		args = append(args,
-			"-netdev", "stream,id=egress,server=off,addr.type=unix,addr.path="+attachment.EgressSocket,
+			"-netdev", "user,id=egress",
 			"-device", nicModel+",addr=0x4,netdev=egress")
 	}
 	return executable, args, nil

@@ -44,7 +44,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	runner := &recordingRunner{}
 	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", BootOnceNetwork: true, VsockCID: 42}
-	attachment := domain.NetworkAttachment{Tap: "vmtabcdef", EgressSocket: "/run/passt.sock"}
+	attachment := domain.NetworkAttachment{Tap: "vmtabcdef", AllowEgress: true}
 	runtime, err := backend.Start(context.Background(), machine, attachment)
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 		t.Fatalf("executable = %q", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", runtime.QMPPath, "ifname=vmtabcdef", "addr.path=/run/passt.sock", "once=n,order=c", "addr=0x3", "addr=0x4", "addr=0x5,guest-cid=42"} {
+	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", runtime.QMPPath, "ifname=vmtabcdef", "user,id=egress", "once=n,order=c", "addr=0x3", "addr=0x4", "addr=0x5,guest-cid=42"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}

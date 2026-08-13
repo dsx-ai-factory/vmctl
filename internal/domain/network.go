@@ -15,6 +15,7 @@ type NetworkAttachment struct {
 	Bridge             string
 	Tap                string
 	MTU                int
+	AllowEgress        bool
 	EgressSocket       string
 	EgressPIDFile      string
 	NamespacePID       int

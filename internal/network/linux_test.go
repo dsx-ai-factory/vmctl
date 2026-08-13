@@ -45,14 +45,11 @@ func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
 	}
 }
 
-func TestAllowEgressStartsPasstSeparately(t *testing.T) {
+func TestAllowEgressUsesHostRoutedBackend(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}
 	manager := &LinuxManager{
 		Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, RuntimeDir: t.TempDir(),
-		EgressArgs: func(context.Context) ([]string, error) {
-			return []string{"--ipv4-only"}, nil
-		},
 	}
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Network: "default", AllowEgress: true,
@@ -60,14 +57,12 @@ func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if attachment.EgressSocket == "" || attachment.EgressPIDFile == "" {
-		t.Fatalf("missing egress runtime paths: %#v", attachment)
+	if !attachment.AllowEgress {
+		t.Fatalf("missing host-routed egress marker: %#v", attachment)
 	}
 	joined := strings.Join(runner.commands, "\n")
-	if !strings.Contains(joined, "passt --ipv4-only --debug") ||
-		!strings.Contains(joined, "--debug --log-file ") || !strings.Contains(joined, "--mtu 1500") ||
-		!strings.Contains(joined, "--runas ") || !strings.Contains(joined, "--one-off --socket ") {
-		t.Fatalf("passt was not started as a same-user, single-client service:\n%s", joined)
+	if strings.Contains(joined, "passt") || strings.Contains(joined, "--interface") {
+		t.Fatalf("egress preparation selected a host interface or helper process:\n%s", joined)
 	}
 }
 
@@ -101,19 +96,6 @@ func TestReleaseDoesNotSignalARecycledPID(t *testing.T) {
 	}
 	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
 		t.Fatalf("stale PID file remains: %v", err)
-	}
-}
-
-func TestSupportedPasstVersion(t *testing.T) {
-	for _, version := range []string{"passt 2026_07_16.090d739\n", "passt 2027_01_01.abcd\n"} {
-		if !supportedPasstVersion(version) {
-			t.Fatalf("supported version rejected: %q", version)
-		}
-	}
-	for _, version := range []string{"passt unknown version\n", "passt 2024_02_20.1e6f92b\n"} {
-		if supportedPasstVersion(version) {
-			t.Fatalf("unsupported version accepted: %q", version)
-		}
 	}
 }
 

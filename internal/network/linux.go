@@ -89,7 +89,6 @@ type LinuxManager struct {
 	Runner     CommandRunner
 	Processes  NamespaceProcesses
 	RuntimeDir string
-	EgressArgs func(context.Context) ([]string, error)
 }
 
 func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
@@ -121,62 +120,9 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		return domain.NetworkAttachment{}, fmt.Errorf("prepare network %q: %w", network.Name, err)
 	}
 	if machine.AllowEgress {
-		dir := filepath.Join(m.RuntimeDir, machine.ID)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			_ = m.releaseTap(ctx, anchor, tap)
-			_ = m.Processes.Stop(holder)
-			return domain.NetworkAttachment{}, fmt.Errorf("create egress runtime directory: %w", err)
-		}
-		attachment.EgressSocket = filepath.Join(dir, "passt.sock")
-		attachment.EgressPIDFile = filepath.Join(dir, "passt.pid")
-		egressLog := filepath.Join(dir, "passt.log")
-		_ = os.Remove(attachment.EgressSocket)
-		_ = os.Remove(attachment.EgressPIDFile)
-		egressArgs := m.EgressArgs
-		if egressArgs == nil {
-			egressArgs = discoverEgressArgs
-		}
-		passtArgs, err := egressArgs(ctx)
-		if err != nil {
-			_ = m.releaseTap(ctx, anchor, tap)
-			_ = m.Processes.Stop(holder)
-			return domain.NetworkAttachment{}, fmt.Errorf("configure host egress: %w", err)
-		}
-		passtArgs = append(passtArgs,
-			"--debug", "--log-file", egressLog,
-			"--log-size", "1048576",
-			"--mtu", strconv.Itoa(network.MTU),
-			"--runas", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
-			"--one-off",
-			"--socket", attachment.EgressSocket,
-			"--pid", attachment.EgressPIDFile,
-		)
-		if err := m.Runner.Run(ctx, "passt", passtArgs...); err != nil {
-			_ = m.releaseTap(ctx, anchor, tap)
-			_ = m.Processes.Stop(holder)
-			return domain.NetworkAttachment{}, fmt.Errorf("start host egress: %w", err)
-		}
+		attachment.AllowEgress = true
 	}
 	return attachment, nil
-}
-
-func discoverEgressArgs(ctx context.Context) ([]string, error) {
-	versionOutput, err := exec.CommandContext(ctx, "passt", "--version").Output()
-	if err != nil {
-		return nil, fmt.Errorf("inspect passt version: %w", err)
-	}
-	if !supportedPasstVersion(string(versionOutput)) {
-		return nil, fmt.Errorf("passt 2026_07_16 or newer is required; run `just install-passt`")
-	}
-	return []string{"--ipv4-only"}, nil
-}
-
-func supportedPasstVersion(output string) bool {
-	fields := strings.Fields(output)
-	if len(fields) < 2 || fields[0] != "passt" || len(fields[1]) < len("2026_07_16") {
-		return false
-	}
-	return fields[1][:len("2026_07_16")] >= "2026_07_16"
 }
 
 func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAttachment) error {
