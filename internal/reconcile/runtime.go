@@ -44,9 +44,7 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 		stale[machine.ID] = machine.Runtime.PIDFile
 		if r.Network != nil {
 			attachment := domain.NetworkAttachment{
-				Tap:           machine.Runtime.Tap,
-				EgressSocket:  machine.Runtime.EgressSocket,
-				EgressPIDFile: machine.Runtime.EgressPIDFile,
+				Tap: machine.Runtime.Tap,
 			}
 			if err := r.Network.Release(ctx, attachment); err != nil {
 				return fmt.Errorf("clean stale runtime for %q: %w", machine.Name, err)

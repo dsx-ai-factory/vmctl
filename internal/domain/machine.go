@@ -36,10 +36,8 @@ type Machine struct {
 }
 
 type Runtime struct {
-	PIDFile       string `json:"pid_file"`
-	QMPPath       string `json:"qmp_path"`
-	LogPath       string `json:"log_path"`
-	Tap           string `json:"tap,omitempty"`
-	EgressSocket  string `json:"egress_socket,omitempty"`
-	EgressPIDFile string `json:"egress_pid_file,omitempty"`
+	PIDFile string `json:"pid_file"`
+	QMPPath string `json:"qmp_path"`
+	LogPath string `json:"log_path"`
+	Tap     string `json:"tap,omitempty"`
 }

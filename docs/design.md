@@ -29,8 +29,8 @@
 - `--network <name>` contains only a network name. `--ip <CIDR>` is separate.
 - NAT gateways, DHCP servers, PXE servers, and DNS servers are ordinary VMs
   with explicit roles.
-- `--allow-egress` adds a second host-provided egress NIC. In v0, its backend
-  is QEMU `passt`; that name is not part of the public CLI.
+- `--allow-egress` adds a second host-provided egress NIC backed by QEMU's
+  built-in userspace network stack; that backend name is not public CLI.
 - `--allow-egress` does not alter the ordinary L2 network and does not place a
   VM on the host's physical LAN.
 - A future `--bridge-host <bridge>` may explicitly attach a NIC to an existing
@@ -57,7 +57,7 @@
   `vm-profile-<name>` executables speaking a versionable JSON description
   protocol; authors use the public Go `pkg/profile` helper. This avoids the
   exact toolchain and dependency identity requirements of Go `.so` plugins.
-- Backend commands live behind Go interfaces. QEMU, Packer, and `passt` may be
+- Backend commands live behind Go interfaces. QEMU and Packer may be
   replaced later without changing persisted domain objects or CLI semantics.
 
 ## Process boundaries
@@ -65,12 +65,13 @@
 - `vm` remains a daemonless, unprivileged CLI.
 - Detached QEMU processes are their own lifecycle anchors and expose QMP for
   later commands.
-- The first running QEMU holds a per-user user/network namespace. Later QEMUs
-  enter that namespace and attach to its kernel bridges through TAP devices.
+- QEMU runs in the host network namespace and holds the per-user network
+  namespace open as an inherited file descriptor. Private L2 TAP descriptors
+  are opened in that namespace and passed directly to QEMU.
 - Durable JSON state describes networks and machines that should exist. Kernel
   namespaces, bridges, TAPs, PIDs, and sockets are disposable runtime state and
   are recreated or reconciled by later CLI invocations.
-- `passt` runs outside the private network namespace and supplies only an
-  explicitly requested egress NIC through a Unix socket.
+- The userspace egress NIC opens ordinary host sockets, so it follows wired,
+  Wi-Fi, VPN, DNS, and route changes without selecting a host interface.
 - On Ubuntu, the root-owned installed `vm` executable has a narrowly scoped
   AppArmor `userns,` exemption. Normal lifecycle commands never use `sudo`.

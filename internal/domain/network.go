@@ -19,8 +19,6 @@ type NetworkAttachment struct {
 	Tap                string
 	MTU                int
 	AllowEgress        bool
-	EgressSocket       string
-	EgressPIDFile      string
 	NamespacePID       int
 	NamespaceHolderPID int
 	TapFile            *os.File

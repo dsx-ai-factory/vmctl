@@ -4,8 +4,6 @@ import (
 	"context"
 	"net"
 	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -66,43 +64,6 @@ func TestAllowEgressUsesHostRoutedBackend(t *testing.T) {
 	}
 	if !attachment.AllowEgress {
 		t.Fatalf("missing host-routed egress marker: %#v", attachment)
-	}
-	joined := strings.Join(runner.commands, "\n")
-	if strings.Contains(joined, "passt") || strings.Contains(joined, "--interface") {
-		t.Fatalf("egress preparation selected a host interface or helper process:\n%s", joined)
-	}
-}
-
-func TestPasstCommandMatchRequiresExecutableAndExactSocket(t *testing.T) {
-	socket := "/tmp/vm/one/passt.sock"
-	if !passtCommandMatches([]byte("/usr/local/bin/passt.avx2\x00--one-off\x00--socket\x00"+socket+"\x00"), socket) {
-		t.Fatal("valid passt process did not match")
-	}
-	for _, command := range [][]byte{
-		[]byte("/usr/bin/sleep\x00--socket\x00" + socket + "\x00"),
-		[]byte("/usr/bin/passt\x00--socket\x00/tmp/vm/two/passt.sock\x00"),
-	} {
-		if passtCommandMatches(command, socket) {
-			t.Fatalf("unrelated process matched: %q", command)
-		}
-	}
-}
-
-func TestReleaseDoesNotSignalARecycledPID(t *testing.T) {
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "passt.pid")
-	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	manager := &LinuxManager{}
-	if err := manager.Release(context.Background(), domain.NetworkAttachment{
-		EgressPIDFile: pidFile,
-		EgressSocket:  filepath.Join(dir, "passt.sock"),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
-		t.Fatalf("stale PID file remains: %v", err)
 	}
 }
 

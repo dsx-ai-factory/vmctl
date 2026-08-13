@@ -45,7 +45,6 @@ func (i Inspector) Checks() []Check {
 	checks = append(checks, i.command("unshare", "unshare", true))
 	checks = append(checks, i.command("nsenter", "nsenter", true))
 	checks = append(checks, i.command("packer", "packer", false))
-	checks = append(checks, i.command("passt", "passt", false))
 	return checks
 }
 

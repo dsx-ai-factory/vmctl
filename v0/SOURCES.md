@@ -10,8 +10,7 @@ Reviewed 2026-08-13:
 - [Canonical network autoinstall quick start](https://canonical-subiquity.readthedocs-hosted.com/en/latest/howto/autoinstall-quickstart.html)
 - [HashiCorp Packer QEMU builder](https://developer.hashicorp.com/packer/integrations/hashicorp/qemu/latest/components/builder/qemu)
 - [HashiCorp Packer manifest post-processor](https://developer.hashicorp.com/packer/docs/post-processors/manifest)
-- [QEMU passt network example](https://www.qemu.org/docs/master/system/devices/net.html)
-- [passt manual](https://passt.top/builds/latest/web/passt.1.html)
+- [QEMU network device documentation](https://www.qemu.org/docs/master/system/devices/net.html)
 
 Pinned artifacts:
 

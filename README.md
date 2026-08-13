@@ -19,9 +19,8 @@ just install-host
 vm doctor
 ```
 
-The host recipe installs QEMU, its PXE ROMs and image tools, a pinned and
-checksum-verified upstream `passt`, Packer, the ISO authoring support used by
-the build templates, a root-owned
+The host recipe installs QEMU, its PXE ROMs and image tools, Packer, the ISO
+authoring support used by the build templates, a root-owned
 `/usr/local/bin/vm`, and the Ubuntu AppArmor/device-access policy needed for
 rootless namespaces and vsock. It expects Go 1.25 or newer to already be
 installed. Optional aarch64 QEMU and UEFI firmware are available through
@@ -35,10 +34,9 @@ go run ./cmd/vm help
 go run ./cmd/vm doctor
 ```
 
-Runtime integration will eventually require Linux/KVM plus QEMU. Packer and
-`passt` are initially external build and egress backends, respectively. They
-are intentionally isolated behind interfaces so those dependencies can be
-revisited without changing the public CLI.
+Runtime integration requires Linux/KVM plus QEMU. Packer remains an external
+build backend behind an interface. Egress uses QEMU's built-in userspace
+network backend and follows the host routing stack.
 
 Runtime networking is daemonless and rootless. Detached QEMU processes share a
 per-user network namespace containing the managed bridges and TAPs. The first

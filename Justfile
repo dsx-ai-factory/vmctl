@@ -19,34 +19,13 @@ vet: _require-go
     go vet ./...
 
 # Install the x86 host dependencies and root-owned production vm binary.
-install-host: install-runtime install-passt install-packer install-system
+install-host: install-runtime install-packer install-system
     @echo "Host installation complete. Run 'vm doctor' to verify device access."
 
 # Install QEMU, PXE ROMs, and host networking tools.
 install-runtime: _require-apt
     sudo apt-get update
     sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu iproute2 openssh-client sudo acl util-linux
-
-# Build and install the tested passt release used by --allow-egress.
-install-passt: _require-apt
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    passt_version="2026_07_16.090d739"
-    passt_sha256="e7ce7a7964826292ccc4d5cdd4402d54268f0eca352b9f06cb73a40e637af52e"
-    archive="$(mktemp --suffix=.tar.xz)"
-    source_dir="$(mktemp -d)"
-    trap 'rm -f "$archive"; rm -rf "$source_dir"' EXIT
-
-    sudo apt-get update
-    sudo apt-get install -y build-essential ca-certificates curl xz-utils
-    curl -fsSL "https://passt.top/passt/snapshot/passt-${passt_version}.tar.xz" -o "$archive"
-    printf '%s  %s\n' "$passt_sha256" "$archive" | sha256sum --check --status
-    tar -xJf "$archive" -C "$source_dir" --strip-components=1
-    make -C "$source_dir" VERSION="$passt_version" passt passt.avx2
-    sudo install -o root -g root -m 0755 "$source_dir/passt" /usr/local/bin/passt
-    sudo install -o root -g root -m 0755 "$source_dir/passt.avx2" /usr/local/bin/passt.avx2
-    /usr/local/bin/passt --version
 
 # Install Packer from HashiCorp's apt repository and its ISO authoring dependency.
 install-packer: _require-apt

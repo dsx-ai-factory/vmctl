@@ -81,9 +81,7 @@ func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error
 	}
 	if s.Network != nil && machine.Runtime != nil {
 		attachment := domain.NetworkAttachment{
-			Tap:           machine.Runtime.Tap,
-			EgressSocket:  machine.Runtime.EgressSocket,
-			EgressPIDFile: machine.Runtime.EgressPIDFile,
+			Tap: machine.Runtime.Tap,
 		}
 		if err := s.Network.Release(ctx, attachment); err != nil {
 			return domain.Machine{}, err

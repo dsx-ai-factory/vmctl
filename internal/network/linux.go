@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -201,23 +200,6 @@ func SendTapFile(tap string, socketFD int) error {
 }
 
 func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAttachment) error {
-	if attachment.EgressPIDFile != "" {
-		data, err := os.ReadFile(attachment.EgressPIDFile)
-		if err == nil {
-			if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(data))); parseErr == nil && pid > 0 {
-				commandLine, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-				if readErr == nil && passtCommandMatches(commandLine, attachment.EgressSocket) {
-					if signalErr := syscall.Kill(pid, syscall.SIGTERM); signalErr != nil && signalErr != syscall.ESRCH {
-						return fmt.Errorf("stop host egress: %w", signalErr)
-					}
-				} else if readErr != nil && !os.IsNotExist(readErr) {
-					return fmt.Errorf("inspect host egress process %d: %w", pid, readErr)
-				}
-			}
-		}
-		_ = os.Remove(attachment.EgressSocket)
-		_ = os.Remove(attachment.EgressPIDFile)
-	}
 	if attachment.Tap == "" {
 		return nil
 	}
@@ -229,19 +211,6 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 		return fmt.Errorf("release network: %w", err)
 	}
 	return nil
-}
-
-func passtCommandMatches(commandLine []byte, socket string) bool {
-	arguments := strings.Split(strings.TrimRight(string(commandLine), "\x00"), "\x00")
-	if len(arguments) == 0 || (filepath.Base(arguments[0]) != "passt" && filepath.Base(arguments[0]) != "passt.avx2") {
-		return false
-	}
-	for index, argument := range arguments[:len(arguments)-1] {
-		if (argument == "--socket" || argument == "--socket-path" || argument == "-s") && arguments[index+1] == socket {
-			return true
-		}
-	}
-	return false
 }
 
 func (m *LinuxManager) Destroy(ctx context.Context, network domain.Network) error {

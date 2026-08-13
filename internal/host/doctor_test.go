@@ -10,7 +10,7 @@ func TestInspectorAndReadiness(t *testing.T) {
 	inspector := Inspector{
 		GOOS: "linux",
 		LookPath: func(name string) (string, error) {
-			if name == "packer" || name == "passt" {
+			if name == "packer" {
 				return "", errors.New("missing optional tool")
 			}
 			return "/usr/bin/" + name, nil
@@ -21,11 +21,6 @@ func TestInspectorAndReadiness(t *testing.T) {
 	checks := inspector.Checks()
 	if !Ready(checks) {
 		t.Fatal("optional missing tools made host unready")
-	}
-	for _, check := range checks {
-		if check.Name == "passt" && check.Required {
-			t.Fatal("passt should be optional for base lifecycle")
-		}
 	}
 }
 

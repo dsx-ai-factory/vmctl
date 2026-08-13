@@ -59,12 +59,10 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		return nil, fmt.Errorf("create machine runtime directory: %w", err)
 	}
 	runtime := &domain.Runtime{
-		PIDFile:       filepath.Join(dir, "qemu.pid"),
-		QMPPath:       filepath.Join(dir, "qmp.sock"),
-		LogPath:       filepath.Join(dir, "qemu.log"),
-		Tap:           attachment.Tap,
-		EgressSocket:  attachment.EgressSocket,
-		EgressPIDFile: attachment.EgressPIDFile,
+		PIDFile: filepath.Join(dir, "qemu.pid"),
+		QMPPath: filepath.Join(dir, "qmp.sock"),
+		LogPath: filepath.Join(dir, "qemu.log"),
+		Tap:     attachment.Tap,
 	}
 	executable, args, err := b.command(machine, *runtime, attachment)
 	if err != nil {

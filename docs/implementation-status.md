@@ -23,12 +23,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Raw or qcow2 build artifacts converted into per-machine qcow2 overlays.
 - Rootless, namespaced L2 Linux bridges and per-machine TAPs with stable MACs
   and explicit MTU.
-- `--allow-egress` as a second `passt` NIC, distinct from the private bridge.
+- `--allow-egress` as a second QEMU userspace NIC, distinct from the private
+  bridge.
 - Host-routed `--allow-egress` without binding to a named interface, so wired,
-  Wi-Fi, VPN, DNS, and route failover follow the host and passt routing policy.
-  The host installer uses the tested upstream passt release because Ubuntu
-  Noble's 2024 snapshot stalls before accepting its QEMU socket on newer
-  kernels.
+  Wi-Fi, VPN, DNS, and route failover follow the host routing policy. QEMU runs
+  in the host namespace while private L2 uses inherited TAP and network-
+  namespace file descriptors.
 - Detached QEMUs retain the shared namespace; canonical JSON network state is
   replayed whenever a new namespace is required.
 - Command-start reconciliation validates PID files against QEMU command lines,
@@ -62,14 +62,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 
 `vm doctor` confirms Linux, readable and writable KVM/vhost-vsock devices,
 QEMU, SSH, `ip`, `unshare`, and `nsenter`. Packer becomes required when invoking
-`vm build`; `passt` becomes required when using `--allow-egress`.
+`vm build`; egress has no helper-process dependency beyond QEMU.
 
 ## Reproduce the accepted flow
 
 After installing the missing host tools:
 
 ```sh
-just install-passt install-system
+just install-system
 vm doctor
 ./v0/run.sh
 vm shell workload
@@ -91,5 +91,5 @@ disk is sparse and does not allocate 20 GiB on creation.
   profiles can already supply firmware paths.
 - Add graceful-shutdown escalation for installer/live environments that ignore
   ACPI powerdown, instead of only timing out.
-- Decide whether to internalize or replace QEMU image operations, Packer, and
-  `passt`; each is behind a narrow interface to preserve that option.
+- Decide whether to internalize or replace QEMU image operations and Packer;
+  each is behind a narrow interface to preserve that option.
