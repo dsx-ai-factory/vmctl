@@ -71,3 +71,17 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 		t.Fatalf("unexpected clone: %#v", clone)
 	}
 }
+
+func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
+	store := New(t.TempDir())
+	network := domain.Network{ID: "aa000000-0000-4000-8000-000000000000", Name: "cluster", Bridge: "vmbaa", MTU: 9000}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(domain.Machine{ID: "machine", Name: "node", Network: "cluster", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RemoveNetwork("aa"); !errors.Is(err, ErrNetworkInUse) {
+		t.Fatalf("RemoveNetwork error = %v, want ErrNetworkInUse", err)
+	}
+}

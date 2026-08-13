@@ -43,17 +43,20 @@ func New(runtimeDir string) *Backend {
 	return &Backend{RuntimeDir: runtimeDir, Runner: ExecRunner{}, QMP: qmp.NewClient()}
 }
 
-func (b *Backend) Start(ctx context.Context, machine domain.Machine) (*domain.Runtime, error) {
+func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment) (*domain.Runtime, error) {
 	dir := filepath.Join(b.RuntimeDir, machine.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create machine runtime directory: %w", err)
 	}
 	runtime := &domain.Runtime{
-		PIDFile: filepath.Join(dir, "qemu.pid"),
-		QMPPath: filepath.Join(dir, "qmp.sock"),
-		LogPath: filepath.Join(dir, "qemu.log"),
+		PIDFile:       filepath.Join(dir, "qemu.pid"),
+		QMPPath:       filepath.Join(dir, "qmp.sock"),
+		LogPath:       filepath.Join(dir, "qemu.log"),
+		Tap:           attachment.Tap,
+		EgressSocket:  attachment.EgressSocket,
+		EgressPIDFile: attachment.EgressPIDFile,
 	}
-	executable, args, err := b.command(machine, *runtime)
+	executable, args, err := b.command(machine, *runtime, attachment)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +115,7 @@ func (b *Backend) execute(ctx context.Context, machine domain.Machine, command s
 	return b.QMP.Execute(ctx, machine.Runtime.QMPPath, command)
 }
 
-func (b *Backend) command(machine domain.Machine, runtime domain.Runtime) (string, []string, error) {
+func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attachment domain.NetworkAttachment) (string, []string, error) {
 	var executable, machineType string
 	switch machine.Arch {
 	case "", "x86_64", "amd64":
@@ -136,6 +139,20 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime) (strin
 	}
 	if machine.Image != "" {
 		args = append(args, "-drive", "file="+machine.Image+",if=virtio,format=qcow2")
+	}
+	if attachment.Tap != "" {
+		device := "virtio-net-pci,netdev=l2"
+		if machine.MAC != "" {
+			device += ",mac=" + machine.MAC
+		}
+		args = append(args,
+			"-netdev", "tap,id=l2,ifname="+attachment.Tap+",script=no,downscript=no",
+			"-device", device)
+	}
+	if attachment.EgressSocket != "" {
+		args = append(args,
+			"-netdev", "stream,id=egress,server=off,addr.type=unix,addr.path="+attachment.EgressSocket,
+			"-device", "virtio-net-pci,netdev=egress")
 	}
 	return executable, args, nil
 }

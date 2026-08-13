@@ -7,6 +7,7 @@ import (
 
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -15,6 +16,7 @@ var ErrInvalidState = errors.New("invalid machine state")
 type Service struct {
 	Store   *state.Store
 	Backend backend.VM
+	Network network.Manager
 }
 
 func (s Service) Start(ctx context.Context, target string) (domain.Machine, error) {
@@ -22,8 +24,19 @@ func (s Service) Start(ctx context.Context, target string) (domain.Machine, erro
 		if machine.State != domain.MachineStopped {
 			return invalid(machine, domain.MachineStopped)
 		}
-		runtime, err := s.Backend.Start(ctx, *machine)
+		var attachment domain.NetworkAttachment
+		var err error
+		if s.Network != nil {
+			attachment, err = s.Network.Prepare(ctx, *machine)
+			if err != nil {
+				return err
+			}
+		}
+		runtime, err := s.Backend.Start(ctx, *machine, attachment)
 		if err != nil {
+			if s.Network != nil {
+				_ = s.Network.Release(ctx, attachment)
+			}
 			return err
 		}
 		machine.Runtime = runtime
@@ -44,6 +57,16 @@ func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error
 		}
 		if err := s.Backend.Stop(ctx, *machine); err != nil {
 			return err
+		}
+		if s.Network != nil {
+			attachment := domain.NetworkAttachment{
+				Tap:           machine.Runtime.Tap,
+				EgressSocket:  machine.Runtime.EgressSocket,
+				EgressPIDFile: machine.Runtime.EgressPIDFile,
+			}
+			if err := s.Network.Release(ctx, attachment); err != nil {
+				return err
+			}
 		}
 		machine.State = domain.MachineStopped
 		machine.Runtime = nil

@@ -18,6 +18,7 @@ import (
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/lifecycle"
+	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -28,6 +29,7 @@ type CLI struct {
 	Stderr  io.Writer
 	Store   *state.Store
 	Backend backend.VM
+	Network vmnetwork.Manager
 }
 
 func New(stdout, stderr io.Writer) *CLI {
@@ -36,7 +38,12 @@ func New(stdout, stderr io.Writer) *CLI {
 		dir = ""
 	}
 	runtimeDir := filepath.Join(os.TempDir(), fmt.Sprintf("vm-%d", os.Getuid()))
-	return &CLI{Stdout: stdout, Stderr: stderr, Store: state.New(dir), Backend: qemubackend.New(runtimeDir)}
+	store := state.New(dir)
+	return &CLI{
+		Stdout: stdout, Stderr: stderr, Store: store,
+		Backend: qemubackend.New(runtimeDir),
+		Network: vmnetwork.NewLinuxManager(store, os.Getuid(), runtimeDir),
+	}
 }
 
 func (c *CLI) Run(args []string) int {
@@ -64,6 +71,8 @@ func (c *CLI) Run(args []string) int {
 		return c.destroy(args[1:])
 	case "start", "stop", "freeze", "unfreeze":
 		return c.lifecycle(args[0], args[1:])
+	case "network":
+		return c.network(args[1:])
 	default:
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)
@@ -78,7 +87,7 @@ func (c *CLI) lifecycle(command string, args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend}
+	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
 	var machine domain.Machine
 	var err error
 	switch command {
@@ -108,6 +117,7 @@ func (c *CLI) create(args []string) int {
 	memory := flags.Int("memory", 2048, "memory in MiB")
 	network := flags.String("network", "default", "flat L2 network name")
 	ip := flags.String("ip", "", "guest address in CIDR notation")
+	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -125,7 +135,7 @@ func (c *CLI) create(args []string) int {
 	}
 	machine := domain.Machine{
 		ID: id, Name: *name, Image: *image, Arch: *arch, CPUs: *cpus,
-		MemoryMiB: *memory, Network: *network, IP: *ip,
+		MemoryMiB: *memory, Network: *network, MAC: vmnetwork.MACForID(id), IP: *ip, AllowEgress: *allowEgress,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
 	if err := c.Store.Add(machine); err != nil {
@@ -133,6 +143,89 @@ func (c *CLI) create(args []string) int {
 	}
 	fmt.Fprintln(c.Stdout, machine.ID)
 	return 0
+}
+
+func (c *CLI) network(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm network <create|list|destroy> [options]")
+		return 2
+	}
+	switch args[0] {
+	case "create":
+		flags := flag.NewFlagSet("network create", flag.ContinueOnError)
+		flags.SetOutput(c.Stderr)
+		mtu := flags.Int("mtu", 1500, "network MTU")
+		if err := flags.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if flags.NArg() != 1 || *mtu < 576 || *mtu > 65535 {
+			fmt.Fprintln(c.Stderr, "usage: vm network create [--mtu <576-65535>] <name>")
+			return 2
+		}
+		id, err := identifier.New()
+		if err != nil {
+			return c.fail(err)
+		}
+		network := domain.Network{ID: id, Name: flags.Arg(0), Bridge: linuxInterfaceName("vmb", id), MTU: *mtu, CreatedAt: time.Now().UTC()}
+		if err := c.Store.AddNetwork(network); err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintln(c.Stdout, network.ID)
+		return 0
+	case "list", "ls":
+		if len(args) != 1 {
+			fmt.Fprintln(c.Stderr, "usage: vm network list")
+			return 2
+		}
+		if _, err := c.ensureDefaultNetwork(); err != nil {
+			return c.fail(err)
+		}
+		networks, err := c.Store.ListNetworks()
+		if err != nil {
+			return c.fail(err)
+		}
+		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU")
+		for _, network := range networks {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
+		}
+		if err := w.Flush(); err != nil {
+			return c.fail(err)
+		}
+		return 0
+	case "destroy", "rm":
+		if len(args) != 2 {
+			fmt.Fprintln(c.Stderr, "usage: vm network destroy <network>")
+			return 2
+		}
+		network, err := c.Store.RemoveNetwork(args[1])
+		if err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintln(c.Stdout, network.ID)
+		return 0
+	default:
+		fmt.Fprintf(c.Stderr, "vm: unknown network command %q\n", args[0])
+		return 2
+	}
+}
+
+func (c *CLI) ensureDefaultNetwork() (domain.Network, error) {
+	id, err := identifier.New()
+	if err != nil {
+		return domain.Network{}, err
+	}
+	network := domain.Network{ID: id, Name: "default", Bridge: linuxInterfaceName("vmb", id), MTU: 1500, CreatedAt: time.Now().UTC()}
+	return c.Store.EnsureDefaultNetwork(network)
+}
+
+func linuxInterfaceName(prefix, id string) string {
+	compact := strings.ReplaceAll(id, "-", "")
+	remaining := 15 - len(prefix)
+	if len(compact) > remaining {
+		compact = compact[:remaining]
+	}
+	return prefix + compact
 }
 
 func (c *CLI) list(args []string) int {
@@ -175,7 +268,7 @@ func (c *CLI) clone(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{ID: id, Name: *name, CreatedAt: time.Now().UTC()})
+	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{ID: id, Name: *name, MAC: vmnetwork.MACForID(id), CreatedAt: time.Now().UTC()})
 	if err != nil {
 		return c.fail(err)
 	}

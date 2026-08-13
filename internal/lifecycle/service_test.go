@@ -12,7 +12,7 @@ type fakeBackend struct {
 	commands []string
 }
 
-func (b *fakeBackend) Start(context.Context, domain.Machine) (*domain.Runtime, error) {
+func (b *fakeBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
 	b.commands = append(b.commands, "start")
 	return &domain.Runtime{QMPPath: "/qmp"}, nil
 }

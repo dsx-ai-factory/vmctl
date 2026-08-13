@@ -77,6 +77,25 @@ func TestAmbiguousTargetListsMatches(t *testing.T) {
 	}
 }
 
+func TestNetworkCatalogCommands(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+
+	if code := c.Run([]string{"network", "create", "--mtu", "9000", "cluster"}); code != 0 {
+		t.Fatalf("network create code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"network", "list"}); code != 0 {
+		t.Fatalf("network list code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"default", "1500", "cluster", "9000"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("network list missing %q: %q", want, stdout.String())
+		}
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := New(&stdout, &stderr).Run([]string{"wat"})

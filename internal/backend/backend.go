@@ -7,7 +7,7 @@ import (
 )
 
 type VM interface {
-	Start(context.Context, domain.Machine) (*domain.Runtime, error)
+	Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error)
 	Stop(context.Context, domain.Machine) error
 	Freeze(context.Context, domain.Machine) error
 	Unfreeze(context.Context, domain.Machine) error

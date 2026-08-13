@@ -15,12 +15,104 @@ import (
 
 var (
 	ErrNameExists     = errors.New("machine name already exists")
+	ErrNetworkExists  = errors.New("network name already exists")
+	ErrNetworkInUse   = errors.New("network is in use")
 	ErrMachineRunning = errors.New("machine must be stopped before it can be destroyed")
 )
 
 type catalog struct {
 	Version  int              `json:"version"`
 	Machines []domain.Machine `json:"machines"`
+	Networks []domain.Network `json:"networks"`
+}
+
+func (s *Store) AddNetwork(network domain.Network) error {
+	return s.withLock(true, func(c *catalog) error {
+		for _, existing := range c.Networks {
+			if existing.Name == network.Name {
+				return fmt.Errorf("%w: %q", ErrNetworkExists, network.Name)
+			}
+		}
+		c.Networks = append(c.Networks, network)
+		return nil
+	})
+}
+
+func (s *Store) EnsureDefaultNetwork(network domain.Network) (domain.Network, error) {
+	var result domain.Network
+	err := s.withLock(true, func(c *catalog) error {
+		for _, existing := range c.Networks {
+			if existing.Name == "default" {
+				result = existing
+				return nil
+			}
+		}
+		result = network
+		c.Networks = append(c.Networks, network)
+		return nil
+	})
+	return result, err
+}
+
+func (s *Store) ListNetworks() ([]domain.Network, error) {
+	var networks []domain.Network
+	err := s.withLock(false, func(c *catalog) error {
+		networks = append(networks, c.Networks...)
+		return nil
+	})
+	sort.Slice(networks, func(i, j int) bool { return networks[i].CreatedAt.Before(networks[j].CreatedAt) })
+	return networks, err
+}
+
+func (s *Store) ResolveNetwork(target string) (domain.Network, error) {
+	var result domain.Network
+	err := s.withLock(false, func(c *catalog) error {
+		items := make([]identifier.Candidate, 0, len(c.Networks))
+		for _, network := range c.Networks {
+			items = append(items, identifier.Candidate{ID: network.ID, Name: network.Name})
+		}
+		candidate, err := identifier.Resolve(target, items)
+		if err != nil {
+			return err
+		}
+		for _, network := range c.Networks {
+			if network.ID == candidate.ID {
+				result = network
+				return nil
+			}
+		}
+		return identifier.ErrNotFound
+	})
+	return result, err
+}
+
+func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
+	var removed domain.Network
+	err := s.withLock(true, func(c *catalog) error {
+		items := make([]identifier.Candidate, 0, len(c.Networks))
+		for _, network := range c.Networks {
+			items = append(items, identifier.Candidate{ID: network.ID, Name: network.Name})
+		}
+		candidate, err := identifier.Resolve(target, items)
+		if err != nil {
+			return err
+		}
+		for index, network := range c.Networks {
+			if network.ID != candidate.ID {
+				continue
+			}
+			for _, machine := range c.Machines {
+				if machine.Network == network.Name {
+					return fmt.Errorf("%w: machine %q uses %q", ErrNetworkInUse, machine.Name, network.Name)
+				}
+			}
+			removed = network
+			c.Networks = append(c.Networks[:index], c.Networks[index+1:]...)
+			return nil
+		}
+		return identifier.ErrNotFound
+	})
+	return removed, err
 }
 
 type Store struct {
@@ -79,6 +171,7 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 				result = source
 				result.ID = clone.ID
 				result.Name = clone.Name
+				result.MAC = clone.MAC
 				result.State = domain.MachineStopped
 				result.Runtime = nil
 				result.CreatedAt = clone.CreatedAt
@@ -188,7 +281,7 @@ func (s *Store) withLock(write bool, fn func(*catalog) error) error {
 }
 
 func (s *Store) load() (catalog, error) {
-	c := catalog{Version: 1, Machines: []domain.Machine{}}
+	c := catalog{Version: 1, Machines: []domain.Machine{}, Networks: []domain.Network{}}
 	data, err := os.ReadFile(filepath.Join(s.dir, "state.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil
