@@ -130,7 +130,8 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		attachment.EgressPIDFile = filepath.Join(dir, "passt.pid")
 		_ = os.Remove(attachment.EgressSocket)
 		_ = os.Remove(attachment.EgressPIDFile)
-		if err := m.Runner.Run(ctx, "passt", "--ipv4-only", "--socket", attachment.EgressSocket, "--pid", attachment.EgressPIDFile); err != nil {
+		egressMAC := MACForID("egress:" + machine.ID)
+		if err := m.Runner.Run(ctx, "passt", "--ipv4-only", "--mac-addr", egressMAC, "--socket", attachment.EgressSocket, "--pid", attachment.EgressPIDFile); err != nil {
 			_ = m.releaseTap(ctx, anchor, tap)
 			_ = m.Processes.Stop(holder)
 			return domain.NetworkAttachment{}, fmt.Errorf("start host egress: %w", err)
