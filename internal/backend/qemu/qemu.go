@@ -170,7 +170,10 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 		args = append(args, "-drive", "file="+diskPath+",if=virtio,format=qcow2")
 	}
 	if machine.BootOnceNetwork {
-		args = append(args, "-boot", "once=n,order=c")
+		// Fall back to PXE while the disk is still unbootable. This permits a
+		// provisioning environment to reboot into a second PXE stage before the
+		// installed disk takes precedence on the following reset.
+		args = append(args, "-boot", "once=n,order=cn")
 	}
 	if machine.VsockCID >= 3 {
 		args = append(args, "-device", "vhost-vsock-pci,addr=0x5,guest-cid="+strconv.FormatUint(uint64(machine.VsockCID), 10))
