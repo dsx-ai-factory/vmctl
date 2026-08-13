@@ -44,6 +44,9 @@ func TestV0RoleAndPXEContractsAreExplicit(t *testing.T) {
 			t.Fatalf("DHCP build missing %q", want)
 		}
 	}
+	if !strings.Contains(pxe, `ds=nocloud-net\;s=http://10.77.0.2/autoinstall/`) {
+		t.Fatal("PXE boot script must escape the NoCloud datasource semicolon for iPXE")
+	}
 	for _, want := range []string{"ubuntu-26.04-live-server-amd64.iso", "ubuntu-server-minimal", "autoinstall", "vm_ssh_authorized_key"} {
 		if !strings.Contains(pxe, want) {
 			t.Fatalf("PXE build missing %q", want)

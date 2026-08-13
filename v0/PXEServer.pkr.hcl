@@ -76,7 +76,7 @@ build {
     content     = <<-IPXE
       #!ipxe
       dhcp
-      kernel http://10.77.0.2/vmlinuz initrd=initrd ip=dhcp url=http://10.77.0.2/ubuntu-26.04-live-server-amd64.iso autoinstall ds=nocloud-net;s=http://10.77.0.2/autoinstall/
+      kernel http://10.77.0.2/vmlinuz initrd=initrd ip=dhcp url=http://10.77.0.2/ubuntu-26.04-live-server-amd64.iso autoinstall ds=nocloud-net\;s=http://10.77.0.2/autoinstall/
       initrd http://10.77.0.2/initrd
       boot
     IPXE
