@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -14,14 +15,15 @@ import (
 )
 
 type Runner interface {
-	Run(context.Context, string, string, ...string) error
+	Run(context.Context, string, []string, string, ...string) error
 }
 
 type ExecRunner struct{}
 
-func (ExecRunner) Run(ctx context.Context, dir, executable string, args ...string) error {
+func (ExecRunner) Run(ctx context.Context, dir string, environment []string, executable string, args ...string) error {
 	command := exec.CommandContext(ctx, executable, args...)
 	command.Dir = dir
+	command.Env = append(os.Environ(), environment...)
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
 	if err := command.Run(); err != nil {
@@ -34,7 +36,7 @@ type Packer struct{ Runner Runner }
 
 func NewPacker() Packer { return Packer{Runner: ExecRunner{}} }
 
-func (p Packer) Build(ctx context.Context, contextDir, template string) (domain.Image, error) {
+func (p Packer) Build(ctx context.Context, contextDir, template string, variables map[string]string) (domain.Image, error) {
 	absContext, err := filepath.Abs(contextDir)
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("resolve build context: %w", err)
@@ -43,10 +45,11 @@ func (p Packer) Build(ctx context.Context, contextDir, template string) (domain.
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("resolve build file: %w", err)
 	}
-	if err := p.Runner.Run(ctx, absContext, "packer", "init", absTemplate); err != nil {
+	environment := packerEnvironment(variables)
+	if err := p.Runner.Run(ctx, absContext, environment, "packer", "init", absTemplate); err != nil {
 		return domain.Image{}, err
 	}
-	if err := p.Runner.Run(ctx, absContext, "packer", "build", "-force", absTemplate); err != nil {
+	if err := p.Runner.Run(ctx, absContext, environment, "packer", "build", "-force", absTemplate); err != nil {
 		return domain.Image{}, err
 	}
 	return ReadManifest(filepath.Join(absContext, "packer-manifest.json"), absContext)
@@ -115,8 +118,22 @@ func ReadManifest(path, contextDir string) (domain.Image, error) {
 		CPUs:            integer(selected.CustomData["vm.cpus"], 2),
 		MemoryMiB:       integer(selected.CustomData["vm.memory_mib"], 2048),
 		BootOnceNetwork: selected.CustomData["vm.boot_once"] == "network",
+		SSHUser:         value(selected.CustomData, "vm.ssh_user", "vm"),
 	}
 	return image, nil
+}
+
+func packerEnvironment(variables map[string]string) []string {
+	keys := make([]string, 0, len(variables))
+	for key := range variables {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	result := make([]string, 0, len(keys))
+	for _, key := range keys {
+		result = append(result, "PACKER_VAR_"+key+"="+variables[key])
+	}
+	return result
 }
 
 func value(values map[string]string, key, fallback string) string {

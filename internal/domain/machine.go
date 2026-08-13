@@ -23,6 +23,8 @@ type Machine struct {
 	IP              string       `json:"ip,omitempty"`
 	AllowEgress     bool         `json:"allow_egress,omitempty"`
 	BootOnceNetwork bool         `json:"boot_once_network,omitempty"`
+	VsockCID        uint32       `json:"vsock_cid"`
+	SSHUser         string       `json:"ssh_user"`
 	State           MachineState `json:"state"`
 	Runtime         *Runtime     `json:"runtime,omitempty"`
 	CreatedAt       time.Time    `json:"created_at"`

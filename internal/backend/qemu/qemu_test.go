@@ -43,7 +43,7 @@ func (q *recordingQMP) Execute(_ context.Context, socket, command string) error 
 func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	runner := &recordingRunner{}
 	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
-	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", BootOnceNetwork: true}
+	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", BootOnceNetwork: true, VsockCID: 42}
 	attachment := domain.NetworkAttachment{Tap: "vmtabcdef", EgressSocket: "/run/passt.sock"}
 	runtime, err := backend.Start(context.Background(), machine, attachment)
 	if err != nil {
@@ -53,7 +53,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 		t.Fatalf("executable = %q", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", runtime.QMPPath, "ifname=vmtabcdef", "addr.path=/run/passt.sock", "once=n,order=c"} {
+	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", runtime.QMPPath, "ifname=vmtabcdef", "addr.path=/run/passt.sock", "once=n,order=c", "guest-cid=42"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}

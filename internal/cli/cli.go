@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -19,25 +20,37 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/readiness"
+	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
+	"github.com/awrenn/vm/internal/vsock"
 )
 
 const version = "0.0.0-dev"
 
 type CLI struct {
-	Stdout  io.Writer
-	Stderr  io.Writer
-	Store   *state.Store
-	Backend backend.VM
-	Network vmnetwork.Manager
-	Builder ImageBuilder
-	Disk    disk.Cloner
+	Stdout      io.Writer
+	Stderr      io.Writer
+	Store       *state.Store
+	Backend     backend.VM
+	Network     vmnetwork.Manager
+	Builder     ImageBuilder
+	Disk        disk.Cloner
+	Dialer      readiness.Dialer
+	Ready       ReadyWaiter
+	ShellRunner vmshell.Runner
+	Stdin       io.Reader
 }
 
 type ImageBuilder interface {
-	Build(context.Context, string, string) (domain.Image, error)
+	Build(context.Context, string, string, map[string]string) (domain.Image, error)
+}
+
+type ReadyWaiter interface {
+	Wait(context.Context, domain.Machine) error
 }
 
 func New(stdout, stderr io.Writer) *CLI {
@@ -47,11 +60,13 @@ func New(stdout, stderr io.Writer) *CLI {
 	}
 	runtimeDir := filepath.Join(os.TempDir(), fmt.Sprintf("vm-%d", os.Getuid()))
 	store := state.New(dir)
+	dialer := vsock.Dialer{}
 	return &CLI{
-		Stdout: stdout, Stderr: stderr, Store: store,
+		Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, Store: store,
 		Backend: qemubackend.New(runtimeDir),
 		Network: vmnetwork.NewLinuxManager(store, os.Getuid(), runtimeDir),
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
+		Dialer: dialer, Ready: readiness.SSH{Dialer: dialer}, ShellRunner: vmshell.ExecRunner{},
 	}
 }
 
@@ -92,6 +107,10 @@ func (c *CLI) Run(args []string) int {
 		return c.completion(args[1:])
 	case "__complete":
 		return c.complete(args[1:])
+	case "shell":
+		return c.shell(args[1:])
+	case "_vsock-connect":
+		return c.vsockConnect(args[1:])
 	default:
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)
@@ -113,7 +132,13 @@ func (c *CLI) build(args []string) int {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	image, err := c.Builder.Build(ctx, flags.Arg(0), *template)
+	sshIdentity, err := identity.Ensure(filepath.Join(c.Store.Dir(), "ssh"))
+	if err != nil {
+		return c.fail(err)
+	}
+	image, err := c.Builder.Build(ctx, flags.Arg(0), *template, map[string]string{
+		"vm_ssh_authorized_key": strings.TrimSpace(sshIdentity.PublicKey),
+	})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -157,6 +182,7 @@ func (c *CLI) run(args []string) int {
 	ip := flags.String("ip", "", "guest address in CIDR notation")
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
 	waitReady := flags.Bool("wait-ready", false, "wait for guest readiness")
+	readyTimeout := flags.Duration("ready-timeout", 30*time.Minute, "maximum guest readiness wait")
 	attach := flags.Bool("attach", false, "attach to the machine console")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -189,6 +215,7 @@ func (c *CLI) run(args []string) int {
 		Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
 		Network: *networkName, MAC: vmnetwork.MACForID(id), IP: *ip,
 		AllowEgress: *allowEgress, BootOnceNetwork: image.BootOnceNetwork,
+		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
 	if err := c.Store.Add(machine); err != nil {
@@ -203,10 +230,83 @@ func (c *CLI) run(args []string) int {
 		return c.fail(err)
 	}
 	if *waitReady {
-		// Backend start confirms QEMU/QMP readiness. Guest-agent readiness is
-		// added by the shell/readiness slice without changing this CLI contract.
+		readyCtx, readyCancel := context.WithTimeout(context.Background(), *readyTimeout)
+		defer readyCancel()
+		if err := c.Ready.Wait(readyCtx, running); err != nil {
+			return c.fail(err)
+		}
 	}
 	fmt.Fprintln(c.Stdout, running.ID)
+	return 0
+}
+
+func (c *CLI) shell(args []string) int {
+	if len(args) < 1 {
+		fmt.Fprintln(c.Stderr, "usage: vm shell <machine> [command...]")
+		return 2
+	}
+	machine, err := c.Store.Resolve(args[0])
+	if err != nil {
+		return c.fail(err)
+	}
+	if machine.State != domain.MachineRunning {
+		return c.fail(fmt.Errorf("machine %q is %s, want running", machine.Name, machine.State))
+	}
+	sshIdentity, err := identity.Ensure(filepath.Join(c.Store.Dir(), "ssh"))
+	if err != nil {
+		return c.fail(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return c.fail(fmt.Errorf("locate vm executable: %w", err))
+	}
+	client := vmshell.Client{
+		VMExecutable: executable,
+		KnownHosts:   filepath.Join(c.Store.Dir(), "ssh", "known_hosts"),
+		Identity:     sshIdentity, Runner: c.ShellRunner,
+		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr,
+	}
+	if err := client.Open(machine, args[1:]); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) vsockConnect(args []string) int {
+	if len(args) != 2 {
+		fmt.Fprintln(c.Stderr, "vm: internal vsock proxy requires CID and port")
+		return 2
+	}
+	cid, err := strconv.ParseUint(args[0], 10, 32)
+	if err != nil {
+		return c.fail(fmt.Errorf("invalid vsock CID: %w", err))
+	}
+	port, err := strconv.ParseUint(args[1], 10, 32)
+	if err != nil {
+		return c.fail(fmt.Errorf("invalid vsock port: %w", err))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	conn, err := c.Dialer.DialContext(ctx, uint32(cid), uint32(port))
+	if err != nil {
+		return c.fail(err)
+	}
+	defer conn.Close()
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(conn, c.Stdin)
+		writeDone <- err
+	}()
+	if _, err := io.Copy(c.Stdout, conn); err != nil {
+		return c.fail(err)
+	}
+	select {
+	case err := <-writeDone:
+		if err != nil {
+			return c.fail(err)
+		}
+	default:
+	}
 	return 0
 }
 
@@ -266,6 +366,7 @@ func (c *CLI) create(args []string) int {
 	machine := domain.Machine{
 		ID: id, Name: *name, Image: *image, Arch: *arch, CPUs: *cpus,
 		MemoryMiB: *memory, Network: *network, MAC: vmnetwork.MACForID(id), IP: *ip, AllowEgress: *allowEgress,
+		VsockCID: vsock.CIDForID(id), SSHUser: "vm",
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
 	if err := c.Store.Add(machine); err != nil {
@@ -415,7 +516,10 @@ func (c *CLI) clone(args []string) int {
 			return c.fail(err)
 		}
 	}
-	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{ID: id, Name: *name, MAC: vmnetwork.MACForID(id), DiskPath: diskPath, CreatedAt: time.Now().UTC()})
+	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{
+		ID: id, Name: *name, MAC: vmnetwork.MACForID(id), VsockCID: vsock.CIDForID(id),
+		DiskPath: diskPath, CreatedAt: time.Now().UTC(),
+	})
 	if err != nil {
 		if diskPath != "" {
 			_ = os.RemoveAll(machineDir)

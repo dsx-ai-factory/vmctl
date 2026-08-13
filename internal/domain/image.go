@@ -11,5 +11,6 @@ type Image struct {
 	CPUs            int       `json:"cpus"`
 	MemoryMiB       int       `json:"memory_mib"`
 	BootOnceNetwork bool      `json:"boot_once_network,omitempty"`
+	SSHUser         string    `json:"ssh_user"`
 	CreatedAt       time.Time `json:"created_at"`
 }

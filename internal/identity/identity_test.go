@@ -1,0 +1,39 @@
+package identity
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+func TestEnsureCreatesAndReusesIdentity(t *testing.T) {
+	dir := t.TempDir()
+	first, err := Ensure(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Ensure(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.PublicKey != second.PublicKey || !strings.HasPrefix(first.PublicKey, "ssh-ed25519 ") {
+		t.Fatalf("identity was not reused: %#v %#v", first, second)
+	}
+	info, err := os.Stat(first.PrivateKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("private key mode = %o", info.Mode().Perm())
+	}
+	if _, err := exec.LookPath("ssh-keygen"); err == nil {
+		output, err := exec.Command("ssh-keygen", "-y", "-f", first.PrivateKeyPath).CombinedOutput()
+		if err != nil {
+			t.Fatalf("OpenSSH rejected managed identity: %v: %s", err, output)
+		}
+		if !strings.HasPrefix(string(output), "ssh-ed25519 ") {
+			t.Fatalf("unexpected OpenSSH public key: %q", output)
+		}
+	}
+}

@@ -33,8 +33,10 @@ func (i Inspector) Checks() []Check {
 	}}
 
 	checks = append(checks, i.file("kvm", "/dev/kvm", true))
+	checks = append(checks, i.file("vsock", "/dev/vhost-vsock", true))
 	checks = append(checks, i.command("qemu", "qemu-system-x86_64", true))
 	checks = append(checks, i.command("qemu-img", "qemu-img", true))
+	checks = append(checks, i.command("ssh", "ssh", true))
 	checks = append(checks, i.command("packer", "packer", false))
 	checks = append(checks, i.command("passt", "passt", false))
 	return checks

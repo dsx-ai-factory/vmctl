@@ -147,6 +147,9 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 	if machine.BootOnceNetwork {
 		args = append(args, "-boot", "once=n,order=c")
 	}
+	if machine.VsockCID >= 3 {
+		args = append(args, "-device", "vhost-vsock-pci,guest-cid="+strconv.FormatUint(uint64(machine.VsockCID), 10))
+	}
 	if attachment.Tap != "" {
 		device := "virtio-net-pci,netdev=l2"
 		if machine.MAC != "" {

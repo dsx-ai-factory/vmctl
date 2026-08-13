@@ -18,6 +18,7 @@ var (
 	ErrNetworkExists  = errors.New("network name already exists")
 	ErrNetworkInUse   = errors.New("network is in use")
 	ErrMachineRunning = errors.New("machine must be stopped before it can be destroyed")
+	ErrCIDExists      = errors.New("machine vsock CID already exists")
 )
 
 type catalog struct {
@@ -196,6 +197,9 @@ func (s *Store) Add(machine domain.Machine) error {
 			if existing.Name == machine.Name {
 				return fmt.Errorf("%w: %q", ErrNameExists, machine.Name)
 			}
+			if machine.VsockCID != 0 && existing.VsockCID == machine.VsockCID {
+				return fmt.Errorf("%w: %d", ErrCIDExists, machine.VsockCID)
+			}
 		}
 		c.Machines = append(c.Machines, machine)
 		return nil
@@ -213,6 +217,9 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 			if existing.Name == clone.Name {
 				return fmt.Errorf("%w: %q", ErrNameExists, clone.Name)
 			}
+			if clone.VsockCID != 0 && existing.VsockCID == clone.VsockCID {
+				return fmt.Errorf("%w: %d", ErrCIDExists, clone.VsockCID)
+			}
 		}
 		for _, source := range c.Machines {
 			if source.ID == candidate.ID {
@@ -223,6 +230,7 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 				result.ID = clone.ID
 				result.Name = clone.Name
 				result.MAC = clone.MAC
+				result.VsockCID = clone.VsockCID
 				if clone.DiskPath != "" {
 					result.DiskPath = clone.DiskPath
 				}

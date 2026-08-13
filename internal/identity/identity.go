@@ -1,0 +1,126 @@
+package identity
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/pem"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+type Identity struct {
+	PrivateKeyPath string
+	PublicKey      string
+}
+
+func Ensure(dir string) (Identity, error) {
+	privatePath := filepath.Join(dir, "identity")
+	publicPath := privatePath + ".pub"
+	if public, err := os.ReadFile(publicPath); err == nil {
+		if _, err := os.Stat(privatePath); err == nil {
+			return Identity{PrivateKeyPath: privatePath, PublicKey: string(public)}, nil
+		}
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return Identity{}, fmt.Errorf("create identity directory: %w", err)
+	}
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return Identity{}, fmt.Errorf("generate SSH identity: %w", err)
+	}
+	encoded, err := marshalPrivate(public, private)
+	if err != nil {
+		return Identity{}, fmt.Errorf("encode SSH identity: %w", err)
+	}
+	privatePEM := pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: encoded})
+	publicSSH := marshalPublic(public) + " vm-managed\n"
+	if err := writeAtomic(privatePath, privatePEM, 0o600); err != nil {
+		return Identity{}, err
+	}
+	if err := writeAtomic(publicPath, []byte(publicSSH), 0o644); err != nil {
+		return Identity{}, err
+	}
+	return Identity{PrivateKeyPath: privatePath, PublicKey: publicSSH}, nil
+}
+
+func marshalPublic(key ed25519.PublicKey) string {
+	return "ssh-ed25519 " + base64.StdEncoding.EncodeToString(publicBlob(key))
+}
+
+func publicBlob(key ed25519.PublicKey) []byte {
+	const name = "ssh-ed25519"
+	wire := make([]byte, 4+len(name)+4+len(key))
+	binary.BigEndian.PutUint32(wire[0:4], uint32(len(name)))
+	copy(wire[4:], name)
+	offset := 4 + len(name)
+	binary.BigEndian.PutUint32(wire[offset:offset+4], uint32(len(key)))
+	copy(wire[offset+4:], key)
+	return wire
+}
+
+func marshalPrivate(public ed25519.PublicKey, private ed25519.PrivateKey) ([]byte, error) {
+	var checkBytes [4]byte
+	if _, err := rand.Read(checkBytes[:]); err != nil {
+		return nil, err
+	}
+	check := binary.BigEndian.Uint32(checkBytes[:])
+	privateBlock := &bytes.Buffer{}
+	writeUint32(privateBlock, check)
+	writeUint32(privateBlock, check)
+	writeString(privateBlock, []byte("ssh-ed25519"))
+	writeString(privateBlock, public)
+	writeString(privateBlock, private)
+	writeString(privateBlock, []byte("vm-managed"))
+	for padding := byte(1); privateBlock.Len()%8 != 0; padding++ {
+		privateBlock.WriteByte(padding)
+	}
+
+	result := &bytes.Buffer{}
+	result.WriteString("openssh-key-v1\x00")
+	writeString(result, []byte("none"))
+	writeString(result, []byte("none"))
+	writeString(result, nil)
+	writeUint32(result, 1)
+	writeString(result, publicBlob(public))
+	writeString(result, privateBlock.Bytes())
+	return result.Bytes(), nil
+}
+
+func writeString(buffer *bytes.Buffer, value []byte) {
+	writeUint32(buffer, uint32(len(value)))
+	buffer.Write(value)
+}
+
+func writeUint32(buffer *bytes.Buffer, value uint32) {
+	var encoded [4]byte
+	binary.BigEndian.PutUint32(encoded[:], value)
+	buffer.Write(encoded[:])
+}
+
+func writeAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".identity-*")
+	if err != nil {
+		return fmt.Errorf("create temporary identity: %w", err)
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		return fmt.Errorf("install identity: %w", err)
+	}
+	return nil
+}

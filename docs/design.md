@@ -10,6 +10,15 @@
 - `vm run` is detached by default. `--attach` requests foreground operation.
 - `vm shell` uses a host-private transport and must not require the caller to
   know the guest IP address.
+- Each machine has a stable, non-reserved AF_VSOCK CID. QEMU exposes
+  `vhost-vsock-pci`; `vm shell` runs the system SSH client through `vm`'s own
+  AF_VSOCK proxy and manages its private key and known-hosts file.
+- `vm build` supplies `PACKER_VAR_vm_ssh_authorized_key`. A shell-capable image
+  must declare that variable, install it for the manifest's `vm.ssh_user`
+  (default `vm`), and bridge guest vsock port 22 to its loopback SSH service.
+- `--wait-ready` succeeds only after that channel returns an SSH banner. This
+  makes PXE installation and the subsequent disk boot observable without
+  assigning a host-visible guest IP.
 
 ## Networking
 

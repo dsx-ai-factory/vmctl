@@ -12,7 +12,7 @@ import (
 
 type fakeImageBuilder struct{ image domain.Image }
 
-func (b fakeImageBuilder) Build(context.Context, string, string) (domain.Image, error) {
+func (b fakeImageBuilder) Build(context.Context, string, string, map[string]string) (domain.Image, error) {
 	return b.image, nil
 }
 
@@ -34,6 +34,13 @@ func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAtt
 func (*fakeVMBackend) Stop(context.Context, domain.Machine) error     { return nil }
 func (*fakeVMBackend) Freeze(context.Context, domain.Machine) error   { return nil }
 func (*fakeVMBackend) Unfreeze(context.Context, domain.Machine) error { return nil }
+
+type fakeReadyWaiter struct{ waited bool }
+
+func (w *fakeReadyWaiter) Wait(context.Context, domain.Machine) error {
+	w.waited = true
+	return nil
+}
 
 func TestHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
@@ -131,6 +138,8 @@ func TestBuildImagesAndRun(t *testing.T) {
 	backend := &fakeVMBackend{}
 	c.Backend = backend
 	c.Network = nil
+	ready := &fakeReadyWaiter{}
+	c.Ready = ready
 
 	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
 		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
@@ -145,6 +154,9 @@ func TestBuildImagesAndRun(t *testing.T) {
 	}
 	if !backend.started {
 		t.Fatal("run did not start backend")
+	}
+	if !ready.waited {
+		t.Fatal("run --wait-ready did not wait for guest readiness")
 	}
 	machine, err := c.Store.Resolve("node")
 	if err != nil {
