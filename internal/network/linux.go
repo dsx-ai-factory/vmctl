@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -170,7 +171,7 @@ func discoverEgressArgs(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("passt 2026_07_16 or newer is required; run `just install-passt`")
 	}
 	args := []string{"--ipv4-only"}
-	if dns := hostIPv4DNS(); dns != "" {
+	if dns := hostIPv4DNS(ctx); dns != "" {
 		args = append(args, "--dns-host", dns)
 	}
 	return args, nil
@@ -184,13 +185,41 @@ func supportedPasstVersion(output string) bool {
 	return fields[1][:len("2026_07_16")] >= "2026_07_16"
 }
 
-func hostIPv4DNS() string {
+type routeSelection struct {
+	Device string `json:"dev"`
+}
+
+func hostIPv4DNS(ctx context.Context) string {
+	if output, err := exec.CommandContext(ctx, "ip", "-4", "-json", "route", "get", "1.1.1.1").Output(); err == nil {
+		var routes []routeSelection
+		if json.Unmarshal(output, &routes) == nil && len(routes) > 0 && routes[0].Device != "" {
+			if output, dnsErr := exec.CommandContext(ctx, "resolvectl", "dns", routes[0].Device).Output(); dnsErr == nil {
+				if address := firstIPv4AddressAfterColon(string(output)); address != "" {
+					return address
+				}
+			}
+		}
+	}
 	for _, path := range []string{"/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"} {
 		contents, err := os.ReadFile(path)
 		if err == nil {
 			if address := firstIPv4Nameserver(string(contents)); address != "" {
 				return address
 			}
+		}
+	}
+	return ""
+}
+
+func firstIPv4AddressAfterColon(output string) string {
+	_, addresses, found := strings.Cut(output, ":")
+	if !found {
+		return ""
+	}
+	for _, address := range strings.Fields(addresses) {
+		ip := net.ParseIP(address)
+		if ip != nil && ip.To4() != nil && !ip.IsLoopback() {
+			return address
 		}
 	}
 	return ""

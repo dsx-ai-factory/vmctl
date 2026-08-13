@@ -25,9 +25,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   and explicit MTU.
 - `--allow-egress` as a second `passt` NIC, distinct from the private bridge.
 - Host-routed `--allow-egress` without binding to a named interface, so wired,
-  Wi-Fi, VPN, and route failover follow the host's routing policy. The host
-  installer uses the tested upstream passt release because Ubuntu Noble's 2024
-  snapshot stalls before accepting its QEMU socket on newer kernels.
+  Wi-Fi, VPN, and route failover follow the host's routing policy. Guest DNS is
+  sourced from the resolver attached to the host's current default route. The
+  host installer uses the tested upstream passt release because Ubuntu Noble's
+  2024 snapshot stalls before accepting its QEMU socket on newer kernels.
 - Detached QEMUs retain the shared namespace; canonical JSON network state is
   replayed whenever a new namespace is required.
 - Command-start reconciliation validates PID files against QEMU command lines,
