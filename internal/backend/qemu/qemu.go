@@ -125,10 +125,17 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 	default:
 		return "", nil, fmt.Errorf("unsupported architecture %q", machine.Arch)
 	}
+	if machine.MachineType != "" {
+		machineType = machine.MachineType + ",accel=kvm"
+	}
+	cpuModel := machine.CPUModel
+	if cpuModel == "" {
+		cpuModel = "host"
+	}
 	args := []string{
 		"-name", machine.Name,
 		"-machine", machineType,
-		"-cpu", "host",
+		"-cpu", cpuModel,
 		"-smp", strconv.Itoa(machine.CPUs),
 		"-m", strconv.Itoa(machine.MemoryMiB),
 		"-display", "none",
@@ -136,6 +143,9 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 		"-pidfile", runtime.PIDFile,
 		"-qmp", "unix:" + runtime.QMPPath + ",server=on,wait=off",
 		"-D", runtime.LogPath,
+	}
+	if machine.Firmware != "" {
+		args = append(args, "-bios", machine.Firmware)
 	}
 	diskPath := machine.DiskPath
 	if diskPath == "" {
@@ -151,7 +161,11 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 		args = append(args, "-device", "vhost-vsock-pci,addr=0x5,guest-cid="+strconv.FormatUint(uint64(machine.VsockCID), 10))
 	}
 	if attachment.Tap != "" {
-		device := "virtio-net-pci,addr=0x3,netdev=l2"
+		nicModel := machine.NICModel
+		if nicModel == "" {
+			nicModel = "virtio-net-pci"
+		}
+		device := nicModel + ",addr=0x3,netdev=l2"
 		if machine.MAC != "" {
 			device += ",mac=" + machine.MAC
 		}
@@ -160,9 +174,13 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 			"-device", device)
 	}
 	if attachment.EgressSocket != "" {
+		nicModel := machine.NICModel
+		if nicModel == "" {
+			nicModel = "virtio-net-pci"
+		}
 		args = append(args,
 			"-netdev", "stream,id=egress,server=off,addr.type=unix,addr.path="+attachment.EgressSocket,
-			"-device", "virtio-net-pci,addr=0x4,netdev=egress")
+			"-device", nicModel+",addr=0x4,netdev=egress")
 	}
 	return executable, args, nil
 }

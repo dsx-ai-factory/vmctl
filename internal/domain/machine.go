@@ -16,6 +16,11 @@ type Machine struct {
 	Image           string       `json:"image"`
 	DiskPath        string       `json:"disk_path,omitempty"`
 	Arch            string       `json:"arch"`
+	Profile         string       `json:"profile,omitempty"`
+	MachineType     string       `json:"machine_type,omitempty"`
+	CPUModel        string       `json:"cpu_model,omitempty"`
+	NICModel        string       `json:"nic_model,omitempty"`
+	Firmware        string       `json:"firmware,omitempty"`
 	CPUs            int          `json:"cpus"`
 	MemoryMiB       int          `json:"memory_mib"`
 	Network         string       `json:"network"`

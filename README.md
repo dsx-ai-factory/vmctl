@@ -29,3 +29,18 @@ the rest of the CLI continue to run as the calling user.
 
 See [docs/design.md](docs/design.md) and
 [docs/v0-acceptance.md](docs/v0-acceptance.md) for the agreed contract.
+
+## Go hardware profiles
+
+Profiles may be compiled as ordinary Go executables, avoiding Go's fragile
+same-toolchain `.so` plugin constraint. Install an executable named
+`vm-profile-<name>` on `PATH`; `vm create --profile <name>` or
+`vm run --profile <name>` invokes its read-only `describe` operation.
+
+```sh
+go install ./examples/vm-profile-smartnic
+vm create --name arm-node --profile smartnic
+```
+
+See [examples/vm-profile-smartnic/main.go](examples/vm-profile-smartnic/main.go) for
+the complete profile program.

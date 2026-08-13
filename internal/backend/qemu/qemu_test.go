@@ -71,3 +71,21 @@ func TestLifecycleUsesQMP(t *testing.T) {
 		t.Fatalf("QMP call = %q %q", q.socket, q.command)
 	}
 }
+
+func TestCommandAppliesHardwareProfile(t *testing.T) {
+	backend := &Backend{}
+	machine := domain.Machine{
+		Name: "arm", Arch: "aarch64", MachineType: "virt", CPUModel: "max",
+		NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
+	}
+	_, args, err := backend.command(machine, domain.Runtime{}, domain.NetworkAttachment{Tap: "vmttest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"virt,accel=kvm", "-cpu max", "-bios /firmware/aavmf.fd", "e1000,addr=0x3"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("profiled QEMU args missing %q: %s", want, joined)
+		}
+	}
+}

@@ -52,8 +52,11 @@
 - Running an image creates a writable qcow2 overlay; the registered build
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.
-- Go plugins/profiles can eventually describe machine hardware, architecture,
-  firmware, NICs, and role-specific behavior.
+- Go profiles describe machine hardware, architecture,
+  firmware, NICs, and role-specific behavior. V0 hardware profiles use small
+  `vm-profile-<name>` executables speaking a versionable JSON description
+  protocol; authors use the public Go `pkg/profile` helper. This avoids the
+  exact toolchain and dependency identity requirements of Go `.so` plugins.
 - Backend commands live behind Go interfaces. QEMU, Packer, and `passt` may be
   replaced later without changing persisted domain objects or CLI semantics.
 

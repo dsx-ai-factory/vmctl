@@ -214,6 +214,16 @@ func TestCompletionScripts(t *testing.T) {
 	}
 }
 
+func TestProfilesListsBuiltinAarch64Profile(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := New(&stdout, &stderr).Run([]string{"profiles"}); code != 0 {
+		t.Fatalf("profiles code = %d, stderr = %q", code, stderr.String())
+	}
+	if output := stdout.String(); !strings.Contains(output, "aarch64-nic") || !strings.Contains(output, "virtio-net-pci") {
+		t.Fatalf("profiles output = %q", output)
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := New(&stdout, &stderr).Run([]string{"wat"})

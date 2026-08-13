@@ -23,10 +23,12 @@ import (
 	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
+	vmprofile "github.com/awrenn/vm/internal/profile"
 	"github.com/awrenn/vm/internal/readiness"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/vsock"
+	profileapi "github.com/awrenn/vm/pkg/profile"
 )
 
 const version = "0.0.0-dev"
@@ -43,6 +45,7 @@ type CLI struct {
 	Ready       ReadyWaiter
 	ShellRunner vmshell.Runner
 	Stdin       io.Reader
+	Profiles    vmprofile.Resolver
 }
 
 type ImageBuilder interface {
@@ -67,6 +70,7 @@ func New(stdout, stderr io.Writer) *CLI {
 		Network: vmnetwork.NewLinuxManager(store, os.Getuid(), runtimeDir),
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
 		Dialer: dialer, Ready: readiness.SSH{Dialer: dialer}, ShellRunner: vmshell.ExecRunner{},
+		Profiles: vmprofile.NewResolver(),
 	}
 }
 
@@ -111,6 +115,8 @@ func (c *CLI) Run(args []string) int {
 		return c.shell(args[1:])
 	case "_vsock-connect":
 		return c.vsockConnect(args[1:])
+	case "profiles":
+		return c.profiles(args[1:])
 	default:
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)
@@ -185,6 +191,7 @@ func (c *CLI) run(args []string) int {
 	waitReady := flags.Bool("wait-ready", false, "wait for guest readiness")
 	readyTimeout := flags.Duration("ready-timeout", 30*time.Minute, "maximum guest readiness wait")
 	attach := flags.Bool("attach", false, "attach to the machine console")
+	profileName := flags.String("profile", "", "Go-authored hardware profile")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -218,6 +225,14 @@ func (c *CLI) run(args []string) int {
 		AllowEgress: *allowEgress, BootOnceNetwork: image.BootOnceNetwork,
 		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
+	}
+	if *profileName != "" {
+		definition, err := c.Profiles.Resolve(ctx, *profileName)
+		if err != nil {
+			_ = os.RemoveAll(machineDir)
+			return c.fail(err)
+		}
+		applyProfile(&machine, definition)
 	}
 	if err := c.Store.Add(machine); err != nil {
 		_ = os.RemoveAll(machineDir)
@@ -343,9 +358,10 @@ func (c *CLI) create(args []string) int {
 	flags.SetOutput(c.Stderr)
 	name := flags.String("name", "", "machine name")
 	image := flags.String("image", "", "image tag or ID")
-	arch := flags.String("arch", "x86_64", "machine architecture")
-	cpus := flags.Int("cpus", 2, "virtual CPUs")
-	memory := flags.Int("memory", 2048, "memory in MiB")
+	profileName := flags.String("profile", "default", "Go-authored hardware profile")
+	arch := flags.String("arch", "", "machine architecture override")
+	cpus := flags.Int("cpus", 0, "virtual CPU override")
+	memory := flags.Int("memory", 0, "memory override in MiB")
 	network := flags.String("network", "default", "flat L2 network name")
 	ip := flags.String("ip", "", "guest address in CIDR notation")
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
@@ -356,25 +372,73 @@ func (c *CLI) create(args []string) int {
 		fmt.Fprintln(c.Stderr, "usage: vm create --name <name> [--image <image>]")
 		return 2
 	}
-	if *cpus < 1 || *memory < 1 {
-		fmt.Fprintln(c.Stderr, "vm: --cpus and --memory must be positive")
-		return 2
-	}
 	id, err := identifier.New()
 	if err != nil {
 		return c.fail(err)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	definition, err := c.Profiles.Resolve(ctx, *profileName)
+	if err != nil {
+		return c.fail(err)
+	}
 	machine := domain.Machine{
-		ID: id, Name: *name, Image: *image, Arch: *arch, CPUs: *cpus,
-		MemoryMiB: *memory, Network: *network, MAC: vmnetwork.MACForID(id), IP: *ip, AllowEgress: *allowEgress,
+		ID: id, Name: *name, Image: *image,
+		Network: *network, MAC: vmnetwork.MACForID(id), IP: *ip, AllowEgress: *allowEgress,
 		VsockCID: vsock.CIDForID(id), SSHUser: "vm",
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
+	}
+	applyProfile(&machine, definition)
+	if *arch != "" {
+		machine.Arch = *arch
+	}
+	if *cpus != 0 {
+		machine.CPUs = *cpus
+	}
+	if *memory != 0 {
+		machine.MemoryMiB = *memory
+	}
+	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
+		fmt.Fprintln(c.Stderr, "vm: --cpus and --memory must be positive")
+		return 2
 	}
 	if err := c.Store.Add(machine); err != nil {
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, machine.ID)
 	return 0
+}
+
+func (c *CLI) profiles(args []string) int {
+	if len(args) != 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm profiles")
+		return 2
+	}
+	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tARCH\tCPUS\tMEMORY\tNIC\tDESCRIPTION")
+	for _, definition := range c.Profiles.Builtins() {
+		fmt.Fprintf(w, "%s\t%s\t%d\t%dMiB\t%s\t%s\n", definition.Name, definition.Arch,
+			definition.CPUs, definition.MemoryMiB, definition.NICModel, definition.Description)
+	}
+	if err := w.Flush(); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func applyProfile(machine *domain.Machine, definition profileapi.Definition) {
+	machine.Profile = definition.Name
+	machine.Arch = definition.Arch
+	machine.MachineType = definition.MachineType
+	machine.CPUModel = definition.CPUModel
+	machine.NICModel = definition.NICModel
+	machine.Firmware = definition.Firmware
+	if definition.CPUs > 0 {
+		machine.CPUs = definition.CPUs
+	}
+	if definition.MemoryMiB > 0 {
+		machine.MemoryMiB = definition.MemoryMiB
+	}
 }
 
 func (c *CLI) network(args []string) int {
@@ -625,6 +689,7 @@ Image and network commands:
   build      Build and tag an image
   images     List images
   network    Manage flat L2 networks
+  profiles   List built-in hardware profiles
 
 Other commands:
   completion Generate shell completion

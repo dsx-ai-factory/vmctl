@@ -7,7 +7,7 @@ import (
 
 var commands = []string{
 	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"images", "list", "network", "run", "shell", "start", "stop", "unfreeze", "version",
+	"images", "list", "network", "profiles", "run", "shell", "start", "stop", "unfreeze", "version",
 }
 
 func (c *CLI) completion(args []string) int {
@@ -69,6 +69,14 @@ func (c *CLI) complete(args []string) int {
 		for _, network := range networks {
 			if strings.HasPrefix(network.Name, prefix) {
 				fmt.Fprintln(c.Stdout, network.Name)
+			}
+		}
+		return 0
+	}
+	if args[len(args)-2] == "--profile" {
+		for _, definition := range c.Profiles.Builtins() {
+			if strings.HasPrefix(definition.Name, prefix) {
+				fmt.Fprintln(c.Stdout, definition.Name)
 			}
 		}
 		return 0
