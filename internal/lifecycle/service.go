@@ -20,29 +20,47 @@ type Service struct {
 }
 
 func (s Service) Start(ctx context.Context, target string) (domain.Machine, error) {
-	return s.Store.Update(target, func(machine *domain.Machine) error {
-		if machine.State != domain.MachineStopped {
-			return invalid(machine, domain.MachineStopped)
-		}
-		var attachment domain.NetworkAttachment
-		var err error
-		if s.Network != nil {
-			attachment, err = s.Network.Prepare(ctx, *machine)
-			if err != nil {
-				return err
-			}
-		}
-		runtime, err := s.Backend.Start(ctx, *machine, attachment)
+	machine, err := s.Store.Resolve(target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if machine.State != domain.MachineStopped {
+		return domain.Machine{}, invalid(&machine, domain.MachineStopped)
+	}
+
+	var attachment domain.NetworkAttachment
+	if s.Network != nil {
+		attachment, err = s.Network.Prepare(ctx, machine)
 		if err != nil {
-			if s.Network != nil {
-				_ = s.Network.Release(ctx, attachment)
-			}
-			return err
+			return domain.Machine{}, err
 		}
-		machine.Runtime = runtime
-		machine.State = domain.MachineRunning
+	}
+	runtime, err := s.Backend.Start(ctx, machine, attachment)
+	if err != nil {
+		if s.Network != nil {
+			_ = s.Network.Release(ctx, attachment)
+		}
+		return domain.Machine{}, err
+	}
+
+	running, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+		if current.State != domain.MachineStopped {
+			return invalid(current, domain.MachineStopped)
+		}
+		current.Runtime = runtime
+		current.State = domain.MachineRunning
 		return nil
 	})
+	if err != nil {
+		machine.Runtime = runtime
+		machine.State = domain.MachineRunning
+		_ = s.Backend.Stop(ctx, machine)
+		if s.Network != nil {
+			_ = s.Network.Release(ctx, attachment)
+		}
+		return domain.Machine{}, err
+	}
+	return running, nil
 }
 
 func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error) {
