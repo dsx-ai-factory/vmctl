@@ -12,6 +12,14 @@ type fakeBackend struct {
 	commands []string
 }
 
+type fakeNetwork struct{}
+
+func (fakeNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
+	return domain.NetworkAttachment{}, nil
+}
+func (fakeNetwork) Release(context.Context, domain.NetworkAttachment) error { return nil }
+func (fakeNetwork) Destroy(context.Context, domain.Network) error           { return nil }
+
 func (b *fakeBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
 	b.commands = append(b.commands, "start")
 	return &domain.Runtime{QMPPath: "/qmp"}, nil

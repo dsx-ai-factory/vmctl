@@ -52,6 +52,17 @@ func run(args []string) int {
 			return 1
 		}
 		return 0
+	case "delete-bridge":
+		flags := flag.NewFlagSet("delete-bridge", flag.ContinueOnError)
+		bridge := flags.String("bridge", "", "managed bridge")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+			return 2
+		}
+		if err := service.DeleteBridge(ctx, *bridge); err != nil {
+			fmt.Fprintf(os.Stderr, "vm-netd: %v\n", err)
+			return 1
+		}
+		return 0
 	default:
 		fmt.Fprintf(os.Stderr, "vm-netd: unknown command %q\n", args[0])
 		return 2

@@ -50,6 +50,12 @@ func TestPrepareAndReleaseAreNarrowAndIdempotent(t *testing.T) {
 	if runner.links["vmtabcdef"] {
 		t.Fatal("TAP still exists after release")
 	}
+	if err := service.DeleteBridge(context.Background(), "vmbabcdef"); err != nil {
+		t.Fatal(err)
+	}
+	if runner.links["vmbabcdef"] {
+		t.Fatal("bridge still exists after deletion")
+	}
 }
 
 func TestRejectsTargetsOutsideManagedPrefixes(t *testing.T) {

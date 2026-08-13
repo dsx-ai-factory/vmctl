@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,6 +70,13 @@ func TestMachineCatalogCommands(t *testing.T) {
 	if len(id) != 36 {
 		t.Fatalf("create ID = %q", id)
 	}
+	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
+	if err := os.MkdirAll(machineDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(machineDir, "disk.qcow2"), []byte("disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	stdout.Reset()
 	if code := c.Run([]string{"clone", id[:8], "--name", "copy"}); code != 0 {
@@ -85,6 +94,13 @@ func TestMachineCatalogCommands(t *testing.T) {
 	stdout.Reset()
 	if code := c.Run([]string{"destroy", "copy"}); code != 0 {
 		t.Fatalf("destroy code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"destroy", "node"}); code != 0 {
+		t.Fatalf("destroy source code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := os.Stat(machineDir); !os.IsNotExist(err) {
+		t.Fatalf("machine directory still exists: %v", err)
 	}
 }
 

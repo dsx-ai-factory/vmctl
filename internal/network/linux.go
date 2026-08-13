@@ -93,6 +93,16 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 	return nil
 }
 
+func (m *LinuxManager) Destroy(ctx context.Context, network domain.Network) error {
+	if network.Bridge == "" {
+		return nil
+	}
+	if err := m.runNetd(ctx, "delete-bridge", "--bridge", network.Bridge); err != nil {
+		return fmt.Errorf("destroy network %q: %w", network.Name, err)
+	}
+	return nil
+}
+
 func (m *LinuxManager) runNetd(ctx context.Context, args ...string) error {
 	path := m.NetdPath
 	if path == "" {

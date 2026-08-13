@@ -434,6 +434,16 @@ func (c *CLI) network(args []string) int {
 		if err != nil {
 			return c.fail(err)
 		}
+		if c.Network != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if err := c.Network.Destroy(ctx, network); err != nil {
+				if rollbackErr := c.Store.AddNetwork(network); rollbackErr != nil {
+					return c.fail(fmt.Errorf("%v; additionally failed to restore network state: %w", err, rollbackErr))
+				}
+				return c.fail(err)
+			}
+		}
 		fmt.Fprintln(c.Stdout, network.ID)
 		return 0
 	default:
@@ -539,6 +549,10 @@ func (c *CLI) destroy(args []string) int {
 	machine, err := c.Store.Remove(args[0])
 	if err != nil {
 		return c.fail(err)
+	}
+	machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
+	if err := os.RemoveAll(machineDir); err != nil {
+		return c.fail(fmt.Errorf("remove machine storage %q: %w", machine.Name, err))
 	}
 	fmt.Fprintf(c.Stdout, "%s\n", machine.ID)
 	return 0

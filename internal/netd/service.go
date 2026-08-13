@@ -74,6 +74,17 @@ func (s Service) Release(ctx context.Context, tap string) error {
 	return s.run(ctx, "ip", "link", "delete", tap)
 }
 
+func (s Service) DeleteBridge(ctx context.Context, bridge string) error {
+	if err := validate(bridge, "vmb"); err != nil {
+		return fmt.Errorf("bridge: %w", err)
+	}
+	exists, err := s.linkExists(ctx, bridge)
+	if err != nil || !exists {
+		return err
+	}
+	return s.run(ctx, "ip", "link", "delete", bridge)
+}
+
 func (s Service) linkExists(ctx context.Context, name string) (bool, error) {
 	output, err := s.Runner.Run(ctx, "ip", "link", "show", "dev", name)
 	if err == nil {
