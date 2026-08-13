@@ -63,9 +63,9 @@ build {
       network:
         version: 2
         ethernets:
-          ens3:
+          enp0s3:
             addresses: [10.77.0.1/24]
-          ens4:
+          ens3:
             dhcp4: true
     NETPLAN
   }
@@ -93,7 +93,7 @@ build {
       table inet vm_nat {
         chain postrouting {
           type nat hook postrouting priority srcnat; policy accept;
-          oifname "ens4" masquerade
+          oifname "ens3" masquerade
         }
       }
     NFT

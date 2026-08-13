@@ -61,7 +61,7 @@ build {
       network:
         version: 2
         ethernets:
-          ens3:
+          enp0s3:
             addresses: [10.77.0.2/24]
             routes:
               - to: default

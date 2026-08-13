@@ -61,7 +61,7 @@ build {
       network:
         version: 2
         ethernets:
-          ens3:
+          enp0s3:
             addresses: [10.77.0.3/24]
             routes:
               - to: default
@@ -74,7 +74,7 @@ build {
   provisioner "file" {
     destination = "/tmp/vm-dhcp.conf"
     content     = <<-DNSMASQ
-      interface=ens3
+      interface=enp0s3
       bind-interfaces
       dhcp-authoritative
       dhcp-range=10.77.0.97,10.77.0.110,255.255.255.0,12h
