@@ -51,7 +51,7 @@ func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 	manager := &LinuxManager{
 		Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, RuntimeDir: t.TempDir(),
 		EgressArgs: func(context.Context) ([]string, error) {
-			return []string{"--ipv4-only", "--interface", "eth0", "--outbound-if4", "eth0"}, nil
+			return []string{"--ipv4-only"}, nil
 		},
 	}
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{
@@ -64,7 +64,7 @@ func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 		t.Fatalf("missing egress runtime paths: %#v", attachment)
 	}
 	joined := strings.Join(runner.commands, "\n")
-	if !strings.Contains(joined, "passt --ipv4-only --interface eth0 --outbound-if4 eth0") ||
+	if !strings.Contains(joined, "passt --ipv4-only --debug") ||
 		!strings.Contains(joined, "--debug --log-file ") || !strings.Contains(joined, "--mtu 1500") ||
 		!strings.Contains(joined, "--runas ") || !strings.Contains(joined, "--one-off --socket ") {
 		t.Fatalf("passt was not started as a same-user, single-client service:\n%s", joined)
@@ -104,28 +104,9 @@ func TestReleaseDoesNotSignalARecycledPID(t *testing.T) {
 	}
 }
 
-func TestSelectEgressArgsSkipsPointToPointVPN(t *testing.T) {
-	routes := []defaultRoute{{Device: "gpd0"}, {Device: "eno2np1"}}
-	args, err := selectEgressArgs(routes, func(name string) bool { return name == "eno2np1" })
-	if err != nil {
-		t.Fatal(err)
-	}
-	joined := strings.Join(args, " ")
-	if joined != "--ipv4-only --interface eno2np1 --outbound-if4 eno2np1" {
-		t.Fatalf("passt args = %q", joined)
-	}
-}
-
-func TestSelectEgressArgsRejectsVPNOnlyHost(t *testing.T) {
-	_, err := selectEgressArgs([]defaultRoute{{Device: "gpd0"}}, func(string) bool { return false })
-	if err == nil || !strings.Contains(err.Error(), "point-to-point") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestFirstInterfaceIPv4DNSSkipsLoopbackAndIPv6(t *testing.T) {
-	output := "Link 3 (eno2np1): 127.0.0.53 2001:db8::53 172.16.1.1\n"
-	if got := firstInterfaceIPv4DNS(output); got != "172.16.1.1" {
+func TestFirstIPv4NameserverSkipsLoopbackAndIPv6(t *testing.T) {
+	output := "nameserver 127.0.0.53\nnameserver 2001:db8::53\nnameserver 172.16.1.1\n"
+	if got := firstIPv4Nameserver(output); got != "172.16.1.1" {
 		t.Fatalf("DNS = %q", got)
 	}
 }

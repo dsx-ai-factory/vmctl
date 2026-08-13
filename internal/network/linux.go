@@ -3,7 +3,6 @@ package network
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -162,10 +161,6 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 	return attachment, nil
 }
 
-type defaultRoute struct {
-	Device string `json:"dev"`
-}
-
 func discoverEgressArgs(ctx context.Context) ([]string, error) {
 	versionOutput, err := exec.CommandContext(ctx, "passt", "--version").Output()
 	if err != nil {
@@ -174,26 +169,9 @@ func discoverEgressArgs(ctx context.Context) ([]string, error) {
 	if !supportedPasstVersion(string(versionOutput)) {
 		return nil, fmt.Errorf("passt 2026_07_16 or newer is required; run `just install-passt`")
 	}
-	output, err := exec.CommandContext(ctx, "ip", "-4", "-json", "route", "show", "default").Output()
-	if err != nil {
-		return nil, fmt.Errorf("list IPv4 default routes: %w", err)
-	}
-	var routes []defaultRoute
-	if err := json.Unmarshal(output, &routes); err != nil {
-		return nil, fmt.Errorf("parse IPv4 default routes: %w", err)
-	}
-	args, err := selectEgressArgs(routes, func(name string) bool {
-		iface, err := net.InterfaceByName(name)
-		return err == nil && len(iface.HardwareAddr) == 6 && !allZero(iface.HardwareAddr)
-	})
-	if err != nil {
-		return nil, err
-	}
-	device := args[len(args)-1]
-	if output, dnsErr := exec.CommandContext(ctx, "resolvectl", "dns", device).Output(); dnsErr == nil {
-		if dns := firstInterfaceIPv4DNS(string(output)); dns != "" {
-			args = append(args, "--dns-host", dns)
-		}
+	args := []string{"--ipv4-only"}
+	if dns := hostIPv4DNS(); dns != "" {
+		args = append(args, "--dns-host", dns)
 	}
 	return args, nil
 }
@@ -206,36 +184,29 @@ func supportedPasstVersion(output string) bool {
 	return fields[1][:len("2026_07_16")] >= "2026_07_16"
 }
 
-func firstInterfaceIPv4DNS(output string) string {
-	_, addresses, found := strings.Cut(output, ":")
-	if !found {
-		return ""
-	}
-	for _, address := range strings.Fields(addresses) {
-		ip := net.ParseIP(address)
-		if ip != nil && ip.To4() != nil && !ip.IsLoopback() {
-			return address
+func hostIPv4DNS() string {
+	for _, path := range []string{"/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"} {
+		contents, err := os.ReadFile(path)
+		if err == nil {
+			if address := firstIPv4Nameserver(string(contents)); address != "" {
+				return address
+			}
 		}
 	}
 	return ""
 }
 
-func selectEgressArgs(routes []defaultRoute, ethernet func(string) bool) ([]string, error) {
-	for _, route := range routes {
-		if route.Device != "" && ethernet(route.Device) {
-			return []string{"--ipv4-only", "--interface", route.Device, "--outbound-if4", route.Device}, nil
+func firstIPv4Nameserver(contents string) string {
+	for _, line := range strings.Split(contents, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && fields[0] == "nameserver" {
+			ip := net.ParseIP(fields[1])
+			if ip != nil && ip.To4() != nil && !ip.IsLoopback() {
+				return fields[1]
+			}
 		}
 	}
-	return nil, fmt.Errorf("no Ethernet-backed IPv4 default route; VPN and point-to-point routes are not used implicitly")
-}
-
-func allZero(value []byte) bool {
-	for _, item := range value {
-		if item != 0 {
-			return false
-		}
-	}
-	return true
+	return ""
 }
 
 func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAttachment) error {

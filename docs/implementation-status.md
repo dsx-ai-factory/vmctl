@@ -24,10 +24,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Rootless, namespaced L2 Linux bridges and per-machine TAPs with stable MACs
   and explicit MTU.
 - `--allow-egress` as a second `passt` NIC, distinct from the private bridge.
-- Ethernet-only host route selection for `--allow-egress`; point-to-point VPN
-  interfaces are never selected implicitly. The host installer uses the tested
-  upstream passt release because Ubuntu Noble's 2024 snapshot stalls before
-  accepting its QEMU socket on newer kernels.
+- Host-routed `--allow-egress` without binding to a named interface, so wired,
+  Wi-Fi, VPN, and route failover follow the host's routing policy. The host
+  installer uses the tested upstream passt release because Ubuntu Noble's 2024
+  snapshot stalls before accepting its QEMU socket on newer kernels.
 - Detached QEMUs retain the shared namespace; canonical JSON network state is
   replayed whenever a new namespace is required.
 - Command-start reconciliation validates PID files against QEMU command lines,
