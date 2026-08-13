@@ -3,8 +3,23 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
+# Compile every Go package.
+build: _require-go
+    go build ./...
+
+# Install vm and vm-netd into Go's binary directory.
+install: install-tools
+
+# Run all Go tests.
+test: _require-go
+    go test ./...
+
+# Run Go's static analysis.
+vet: _require-go
+    go vet ./...
+
 # Install the x86 host dependencies and the vm binaries.
-install-host: install-runtime install-packer install-tools
+install-host: install-runtime install-packer install
     @echo "Host installation complete. Run 'vm doctor' to verify device access."
 
 # Install QEMU, PXE ROMs, passt egress, and host networking tools.
@@ -50,9 +65,7 @@ install-aarch64: _require-apt
     sudo apt-get install -y qemu-system-arm qemu-efi-aarch64
 
 # Run the local checks without installing host packages.
-check:
-    go test ./...
-    go vet ./...
+check: test vet
 
 _require-apt:
     @command -v apt-get >/dev/null || { echo "These recipes currently support Debian and Ubuntu hosts with apt-get." >&2; exit 1; }
