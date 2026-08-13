@@ -115,31 +115,8 @@ build {
         user-data:
           disable_root: true
           ssh_pwauth: false
-          write_files:
-            - path: /etc/systemd/system/vm-vsock-ssh.socket
-              permissions: '0644'
-              content: |
-                [Unit]
-                Description=Listen for SSH over VM vsock
-                After=ssh.service
-                Requires=ssh.service
-                [Socket]
-                ListenStream=vsock::22
-                [Install]
-                WantedBy=sockets.target
-            - path: /etc/systemd/system/vm-vsock-ssh.service
-              permissions: '0644'
-              content: |
-                [Unit]
-                Description=Bridge VM vsock to local SSH
-                After=ssh.service vm-vsock-ssh.socket
-                Requires=ssh.service vm-vsock-ssh.socket
-                [Service]
-                Type=notify
-                ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:22
           runcmd:
             - [passwd, -l, vm]
-            - [systemctl, enable, --now, vm-vsock-ssh.socket]
         shutdown: reboot
     AUTOINSTALL
   }
