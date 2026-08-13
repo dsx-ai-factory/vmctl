@@ -1,11 +1,19 @@
 package cli
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"text/tabwriter"
+	"time"
 
+	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/host"
+	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/state"
 )
 
 const version = "0.0.0-dev"
@@ -13,10 +21,15 @@ const version = "0.0.0-dev"
 type CLI struct {
 	Stdout io.Writer
 	Stderr io.Writer
+	Store  *state.Store
 }
 
 func New(stdout, stderr io.Writer) *CLI {
-	return &CLI{Stdout: stdout, Stderr: stderr}
+	dir, err := state.DefaultDir()
+	if err != nil {
+		dir = ""
+	}
+	return &CLI{Stdout: stdout, Stderr: stderr, Store: state.New(dir)}
 }
 
 func (c *CLI) Run(args []string) int {
@@ -34,11 +47,142 @@ func (c *CLI) Run(args []string) int {
 		return 0
 	case "doctor":
 		return c.doctor()
+	case "create":
+		return c.create(args[1:])
+	case "list", "ls":
+		return c.list(args[1:])
+	case "clone":
+		return c.clone(args[1:])
+	case "destroy", "rm":
+		return c.destroy(args[1:])
 	default:
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)
 		return 2
 	}
+}
+
+func (c *CLI) create(args []string) int {
+	flags := flag.NewFlagSet("create", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	name := flags.String("name", "", "machine name")
+	image := flags.String("image", "", "image tag or ID")
+	arch := flags.String("arch", "x86_64", "machine architecture")
+	cpus := flags.Int("cpus", 2, "virtual CPUs")
+	memory := flags.Int("memory", 2048, "memory in MiB")
+	network := flags.String("network", "default", "flat L2 network name")
+	ip := flags.String("ip", "", "guest address in CIDR notation")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *name == "" || flags.NArg() != 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm create --name <name> [--image <image>]")
+		return 2
+	}
+	if *cpus < 1 || *memory < 1 {
+		fmt.Fprintln(c.Stderr, "vm: --cpus and --memory must be positive")
+		return 2
+	}
+	id, err := identifier.New()
+	if err != nil {
+		return c.fail(err)
+	}
+	machine := domain.Machine{
+		ID: id, Name: *name, Image: *image, Arch: *arch, CPUs: *cpus,
+		MemoryMiB: *memory, Network: *network, IP: *ip,
+		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
+	}
+	if err := c.Store.Add(machine); err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintln(c.Stdout, machine.ID)
+	return 0
+}
+
+func (c *CLI) list(args []string) int {
+	if len(args) != 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm list")
+		return 2
+	}
+	machines, err := c.Store.List()
+	if err != nil {
+		return c.fail(err)
+	}
+	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tNAME\tSTATE\tIMAGE\tCPUS\tMEMORY\tNETWORK\tIP")
+	for _, machine := range machines {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
+			shortID(machine.ID), machine.Name, machine.State, valueOrDash(machine.Image),
+			machine.CPUs, machine.MemoryMiB, machine.Network, valueOrDash(machine.IP))
+	}
+	if err := w.Flush(); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) clone(args []string) int {
+	flags := flag.NewFlagSet("clone", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	name := flags.String("name", "", "new machine name")
+	if len(args) == 3 && !strings.HasPrefix(args[0], "-") && args[1] == "--name" {
+		args = []string{args[1], args[2], args[0]}
+	}
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 1 || *name == "" {
+		fmt.Fprintln(c.Stderr, "usage: vm clone <machine> --name <new-name>")
+		return 2
+	}
+	id, err := identifier.New()
+	if err != nil {
+		return c.fail(err)
+	}
+	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{ID: id, Name: *name, CreatedAt: time.Now().UTC()})
+	if err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintln(c.Stdout, clone.ID)
+	return 0
+}
+
+func (c *CLI) destroy(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(c.Stderr, "usage: vm destroy <machine>")
+		return 2
+	}
+	machine, err := c.Store.Remove(args[0])
+	if err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintf(c.Stdout, "%s\n", machine.ID)
+	return 0
+}
+
+func (c *CLI) fail(err error) int {
+	fmt.Fprintf(c.Stderr, "vm: %v\n", err)
+	var ambiguous *identifier.AmbiguousError
+	if errors.As(err, &ambiguous) {
+		for _, match := range ambiguous.Matches {
+			fmt.Fprintf(c.Stderr, "  %s  %s\n", match.ID, match.Name)
+		}
+	}
+	return 1
+}
+
+func shortID(id string) string {
+	if len(id) <= 12 {
+		return id
+	}
+	return id[:12]
+}
+
+func valueOrDash(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return "-"
+	}
+	return value
 }
 
 func (c *CLI) doctor() int {

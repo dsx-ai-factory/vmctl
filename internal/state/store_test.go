@@ -1,0 +1,73 @@
+package state
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
+)
+
+func TestStoreLifecycleAndPersistence(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	machine := domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", CreatedAt: time.Now()}
+	if err := store.Add(machine); err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(dir).Resolve("b")
+	if err != nil || got.Name != "node" {
+		t.Fatalf("Resolve(b) = %#v, %v", got, err)
+	}
+	removed, err := store.Remove("node")
+	if err != nil || removed.ID != machine.ID {
+		t.Fatalf("Remove(node) = %#v, %v", removed, err)
+	}
+	if machines, err := store.List(); err != nil || len(machines) != 0 {
+		t.Fatalf("List() = %#v, %v", machines, err)
+	}
+}
+
+func TestStoreRejectsDuplicateNames(t *testing.T) {
+	store := New(t.TempDir())
+	if err := store.Add(domain.Machine{ID: "1", Name: "node"}); err != nil {
+		t.Fatal(err)
+	}
+	err := store.Add(domain.Machine{ID: "2", Name: "node"})
+	if !errors.Is(err, ErrNameExists) {
+		t.Fatalf("Add duplicate error = %v", err)
+	}
+}
+
+func TestStorePreservesAmbiguousMatches(t *testing.T) {
+	store := New(t.TempDir())
+	for _, machine := range []domain.Machine{
+		{ID: "aa000000-0000-4000-8000-000000000000", Name: "one"},
+		{ID: "ab000000-0000-4000-8000-000000000000", Name: "two"},
+	} {
+		if err := store.Add(machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := store.Resolve("a")
+	var ambiguous *identifier.AmbiguousError
+	if !errors.As(err, &ambiguous) || len(ambiguous.Matches) != 2 {
+		t.Fatalf("Resolve(a) error = %#v", err)
+	}
+}
+
+func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
+	store := New(t.TempDir())
+	source := domain.Machine{ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineRunning}
+	if err := store.Add(source); err != nil {
+		t.Fatal(err)
+	}
+	clone, err := store.Clone("aa", domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "copy", CreatedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clone.Image != "ubuntu" || clone.CPUs != 4 || clone.State != domain.MachineStopped || clone.Name != "copy" {
+		t.Fatalf("unexpected clone: %#v", clone)
+	}
+}
