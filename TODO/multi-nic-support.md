@@ -260,3 +260,5 @@ code or tests.
 
 - `TODO/dpu-emulation.md` needs ordered host-facing, fabric, and admin-plane
   NICs plus stable per-attachment identity.
+- `TODO/kubernetes-3-node-example.md` uses separate admin and Calico VXLAN
+  dataplane attachments.

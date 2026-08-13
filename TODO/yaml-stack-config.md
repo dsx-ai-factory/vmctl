@@ -367,3 +367,4 @@ config` must redact secrets.
 - `TODO/storage-and-bind-mounts.md`
 - `TODO/bmc-support.md`
 - `TODO/dpu-emulation.md`
+- `TODO/kubernetes-3-node-example.md`
