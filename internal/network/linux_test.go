@@ -123,6 +123,13 @@ func TestSelectEgressArgsRejectsVPNOnlyHost(t *testing.T) {
 	}
 }
 
+func TestFirstInterfaceIPv4DNSSkipsLoopbackAndIPv6(t *testing.T) {
+	output := "Link 3 (eno2np1): 127.0.0.53 2001:db8::53 172.16.1.1\n"
+	if got := firstInterfaceIPv4DNS(output); got != "172.16.1.1" {
+		t.Fatalf("DNS = %q", got)
+	}
+}
+
 func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}
