@@ -38,7 +38,7 @@ build {
         "vm.format"     = "qcow2"
         "vm.arch"       = "x86_64"
         "vm.cpus"       = "2"
-        "vm.memory_mib" = "4096"
+        "vm.memory_mib" = "8192"
         "vm.boot_once"  = "network"
         "vm.ssh_user"   = "vm"
       }
