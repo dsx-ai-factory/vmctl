@@ -2,12 +2,38 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
 )
+
+type fakeImageBuilder struct{ image domain.Image }
+
+func (b fakeImageBuilder) Build(context.Context, string, string) (domain.Image, error) {
+	return b.image, nil
+}
+
+type fakeDiskCloner struct{ path string }
+
+func (d fakeDiskCloner) Clone(context.Context, domain.Image, string) (string, error) {
+	return d.path, nil
+}
+func (d fakeDiskCloner) Copy(context.Context, string, string) (string, error) {
+	return d.path, nil
+}
+
+type fakeVMBackend struct{ started bool }
+
+func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
+	b.started = true
+	return &domain.Runtime{QMPPath: "/qmp"}, nil
+}
+func (*fakeVMBackend) Stop(context.Context, domain.Machine) error     { return nil }
+func (*fakeVMBackend) Freeze(context.Context, domain.Machine) error   { return nil }
+func (*fakeVMBackend) Unfreeze(context.Context, domain.Machine) error { return nil }
 
 func TestHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
@@ -93,6 +119,39 @@ func TestNetworkCatalogCommands(t *testing.T) {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("network list missing %q: %q", want, stdout.String())
 		}
+	}
+}
+
+func TestBuildImagesAndRun(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
+	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
+	backend := &fakeVMBackend{}
+	c.Backend = backend
+	c.Network = nil
+
+	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
+		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"images"}); code != 0 || !strings.Contains(stdout.String(), "demo/base") {
+		t.Fatalf("images code/output = %d, %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 0 {
+		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
+	}
+	if !backend.started {
+		t.Fatal("run did not start backend")
+	}
+	machine, err := c.Store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || machine.Network != "default" {
+		t.Fatalf("unexpected machine: %#v", machine)
 	}
 }
 

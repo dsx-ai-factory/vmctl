@@ -59,7 +59,7 @@ func TestStorePreservesAmbiguousMatches(t *testing.T) {
 
 func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	store := New(t.TempDir())
-	source := domain.Machine{ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineRunning}
+	source := domain.Machine{ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped}
 	if err := store.Add(source); err != nil {
 		t.Fatal(err)
 	}
@@ -83,5 +83,26 @@ func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
 	}
 	if _, err := store.RemoveNetwork("aa"); !errors.Is(err, ErrNetworkInUse) {
 		t.Fatalf("RemoveNetwork error = %v, want ErrNetworkInUse", err)
+	}
+}
+
+func TestImageTagCanBeRebuiltAndResolved(t *testing.T) {
+	store := New(t.TempDir())
+	if err := store.AddImage(domain.Image{ID: "old", Tag: "demo/base", DiskPath: "/old"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddImage(domain.Image{ID: "new", Tag: "demo/base", DiskPath: "/new"}); err != nil {
+		t.Fatal(err)
+	}
+	image, err := store.ResolveImage("demo/base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.ID != "new" || image.DiskPath != "/new" {
+		t.Fatalf("resolved stale image: %#v", image)
+	}
+	images, err := store.ListImages()
+	if err != nil || len(images) != 1 {
+		t.Fatalf("ListImages = %#v, %v", images, err)
 	}
 }

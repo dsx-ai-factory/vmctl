@@ -1,0 +1,135 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/awrenn/vm/internal/domain"
+)
+
+type Runner interface {
+	Run(context.Context, string, string, ...string) error
+}
+
+type ExecRunner struct{}
+
+func (ExecRunner) Run(ctx context.Context, dir, executable string, args ...string) error {
+	command := exec.CommandContext(ctx, executable, args...)
+	command.Dir = dir
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+	if err := command.Run(); err != nil {
+		return fmt.Errorf("%s %s: %w", executable, strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+type Packer struct{ Runner Runner }
+
+func NewPacker() Packer { return Packer{Runner: ExecRunner{}} }
+
+func (p Packer) Build(ctx context.Context, contextDir, template string) (domain.Image, error) {
+	absContext, err := filepath.Abs(contextDir)
+	if err != nil {
+		return domain.Image{}, fmt.Errorf("resolve build context: %w", err)
+	}
+	absTemplate, err := filepath.Abs(template)
+	if err != nil {
+		return domain.Image{}, fmt.Errorf("resolve build file: %w", err)
+	}
+	if err := p.Runner.Run(ctx, absContext, "packer", "init", absTemplate); err != nil {
+		return domain.Image{}, err
+	}
+	if err := p.Runner.Run(ctx, absContext, "packer", "build", "-force", absTemplate); err != nil {
+		return domain.Image{}, err
+	}
+	return ReadManifest(filepath.Join(absContext, "packer-manifest.json"), absContext)
+}
+
+type manifest struct {
+	LastRunUUID string          `json:"last_run_uuid"`
+	Builds      []manifestBuild `json:"builds"`
+}
+
+type manifestBuild struct {
+	ArtifactID    string            `json:"artifact_id"`
+	PackerRunUUID string            `json:"packer_run_uuid"`
+	Files         []manifestFile    `json:"files"`
+	CustomData    map[string]string `json:"custom_data"`
+}
+
+type manifestFile struct {
+	Name string `json:"name"`
+}
+
+func ReadManifest(path, contextDir string) (domain.Image, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return domain.Image{}, fmt.Errorf("read Packer manifest %q: %w", path, err)
+	}
+	var manifest manifest
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return domain.Image{}, fmt.Errorf("decode Packer manifest: %w", err)
+	}
+	var selected *manifestBuild
+	for index := range manifest.Builds {
+		if manifest.Builds[index].PackerRunUUID == manifest.LastRunUUID {
+			selected = &manifest.Builds[index]
+		}
+	}
+	if selected == nil && len(manifest.Builds) > 0 {
+		selected = &manifest.Builds[len(manifest.Builds)-1]
+	}
+	if selected == nil {
+		return domain.Image{}, fmt.Errorf("Packer manifest contains no builds")
+	}
+
+	disk := selected.CustomData["vm.disk_path"]
+	if disk == "" {
+		for _, file := range selected.Files {
+			if strings.HasSuffix(strings.ToLower(file.Name), ".qcow2") || strings.HasSuffix(strings.ToLower(file.Name), ".raw") {
+				disk = file.Name
+				break
+			}
+		}
+	}
+	if disk == "" {
+		disk = selected.ArtifactID
+	}
+	if disk == "" {
+		return domain.Image{}, fmt.Errorf("Packer manifest does not identify a disk artifact")
+	}
+	if !filepath.IsAbs(disk) {
+		disk = filepath.Join(contextDir, disk)
+	}
+	image := domain.Image{
+		DiskPath:        disk,
+		Format:          value(selected.CustomData, "vm.format", "qcow2"),
+		Arch:            value(selected.CustomData, "vm.arch", "x86_64"),
+		CPUs:            integer(selected.CustomData["vm.cpus"], 2),
+		MemoryMiB:       integer(selected.CustomData["vm.memory_mib"], 2048),
+		BootOnceNetwork: selected.CustomData["vm.boot_once"] == "network",
+	}
+	return image, nil
+}
+
+func value(values map[string]string, key, fallback string) string {
+	if values[key] == "" {
+		return fallback
+	}
+	return values[key]
+}
+
+func integer(raw string, fallback int) int {
+	parsed, err := strconv.Atoi(raw)
+	if err != nil || parsed < 1 {
+		return fallback
+	}
+	return parsed
+}

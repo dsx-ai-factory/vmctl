@@ -137,8 +137,15 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 		"-qmp", "unix:" + runtime.QMPPath + ",server=on,wait=off",
 		"-D", runtime.LogPath,
 	}
-	if machine.Image != "" {
-		args = append(args, "-drive", "file="+machine.Image+",if=virtio,format=qcow2")
+	diskPath := machine.DiskPath
+	if diskPath == "" {
+		diskPath = machine.Image
+	}
+	if diskPath != "" {
+		args = append(args, "-drive", "file="+diskPath+",if=virtio,format=qcow2")
+	}
+	if machine.BootOnceNetwork {
+		args = append(args, "-boot", "once=n,order=c")
 	}
 	if attachment.Tap != "" {
 		device := "virtio-net-pci,netdev=l2"

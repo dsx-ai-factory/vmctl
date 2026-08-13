@@ -14,6 +14,8 @@ import (
 
 	"github.com/awrenn/vm/internal/backend"
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
+	vmbuild "github.com/awrenn/vm/internal/build"
+	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
@@ -30,6 +32,12 @@ type CLI struct {
 	Store   *state.Store
 	Backend backend.VM
 	Network vmnetwork.Manager
+	Builder ImageBuilder
+	Disk    disk.Cloner
+}
+
+type ImageBuilder interface {
+	Build(context.Context, string, string) (domain.Image, error)
 }
 
 func New(stdout, stderr io.Writer) *CLI {
@@ -43,6 +51,7 @@ func New(stdout, stderr io.Writer) *CLI {
 		Stdout: stdout, Stderr: stderr, Store: store,
 		Backend: qemubackend.New(runtimeDir),
 		Network: vmnetwork.NewLinuxManager(store, os.Getuid(), runtimeDir),
+		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
 	}
 }
 
@@ -73,11 +82,128 @@ func (c *CLI) Run(args []string) int {
 		return c.lifecycle(args[0], args[1:])
 	case "network":
 		return c.network(args[1:])
+	case "build":
+		return c.build(args[1:])
+	case "images":
+		return c.images(args[1:])
+	case "run":
+		return c.run(args[1:])
 	default:
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)
 		return 2
 	}
+}
+
+func (c *CLI) build(args []string) int {
+	flags := flag.NewFlagSet("build", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	tag := flags.String("t", "", "image tag")
+	template := flags.String("f", "", "Packer HCL entrypoint")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *tag == "" || *template == "" || flags.NArg() != 1 {
+		fmt.Fprintln(c.Stderr, "usage: vm build -t <tag> -f <file.pkr.hcl> <context>")
+		return 2
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	image, err := c.Builder.Build(ctx, flags.Arg(0), *template)
+	if err != nil {
+		return c.fail(err)
+	}
+	id, err := identifier.New()
+	if err != nil {
+		return c.fail(err)
+	}
+	image.ID, image.Tag, image.CreatedAt = id, *tag, time.Now().UTC()
+	if err := c.Store.AddImage(image); err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintln(c.Stdout, image.ID)
+	return 0
+}
+
+func (c *CLI) images(args []string) int {
+	if len(args) != 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm images")
+		return 2
+	}
+	images, err := c.Store.ListImages()
+	if err != nil {
+		return c.fail(err)
+	}
+	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tTAG\tFORMAT\tARCH\tDISK")
+	for _, image := range images {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", shortID(image.ID), image.Tag, image.Format, image.Arch, image.DiskPath)
+	}
+	if err := w.Flush(); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) run(args []string) int {
+	flags := flag.NewFlagSet("run", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	name := flags.String("name", "", "machine name")
+	networkName := flags.String("network", "default", "flat L2 network name")
+	ip := flags.String("ip", "", "guest address in CIDR notation")
+	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
+	waitReady := flags.Bool("wait-ready", false, "wait for guest readiness")
+	attach := flags.Bool("attach", false, "attach to the machine console")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if *name == "" || flags.NArg() != 1 {
+		fmt.Fprintln(c.Stderr, "usage: vm run --name <name> [options] <image>")
+		return 2
+	}
+	if *attach {
+		fmt.Fprintln(c.Stderr, "vm: --attach is not implemented yet")
+		return 1
+	}
+	image, err := c.Store.ResolveImage(flags.Arg(0))
+	if err != nil {
+		return c.fail(err)
+	}
+	id, err := identifier.New()
+	if err != nil {
+		return c.fail(err)
+	}
+	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	diskPath, err := c.Disk.Clone(ctx, image, machineDir)
+	if err != nil {
+		return c.fail(err)
+	}
+	machine := domain.Machine{
+		ID: id, Name: *name, Image: image.Tag, DiskPath: diskPath,
+		Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
+		Network: *networkName, MAC: vmnetwork.MACForID(id), IP: *ip,
+		AllowEgress: *allowEgress, BootOnceNetwork: image.BootOnceNetwork,
+		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
+	}
+	if err := c.Store.Add(machine); err != nil {
+		_ = os.RemoveAll(machineDir)
+		return c.fail(err)
+	}
+	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
+	running, err := service.Start(ctx, machine.ID)
+	if err != nil {
+		_, _ = c.Store.Remove(machine.ID)
+		_ = os.RemoveAll(machineDir)
+		return c.fail(err)
+	}
+	if *waitReady {
+		// Backend start confirms QEMU/QMP readiness. Guest-agent readiness is
+		// added by the shell/readiness slice without changing this CLI contract.
+	}
+	fmt.Fprintln(c.Stdout, running.ID)
+	return 0
 }
 
 func (c *CLI) lifecycle(command string, args []string) int {
@@ -268,8 +394,28 @@ func (c *CLI) clone(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{ID: id, Name: *name, MAC: vmnetwork.MACForID(id), CreatedAt: time.Now().UTC()})
+	source, err := c.Store.Resolve(flags.Arg(0))
 	if err != nil {
+		return c.fail(err)
+	}
+	if source.State != domain.MachineStopped {
+		return c.fail(fmt.Errorf("%w: %q is %s", state.ErrMachineRunning, source.Name, source.State))
+	}
+	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
+	var diskPath string
+	if source.DiskPath != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		diskPath, err = c.Disk.Copy(ctx, source.DiskPath, machineDir)
+		if err != nil {
+			return c.fail(err)
+		}
+	}
+	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{ID: id, Name: *name, MAC: vmnetwork.MACForID(id), DiskPath: diskPath, CreatedAt: time.Now().UTC()})
+	if err != nil {
+		if diskPath != "" {
+			_ = os.RemoveAll(machineDir)
+		}
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, clone.ID)

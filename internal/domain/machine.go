@@ -11,19 +11,21 @@ const (
 )
 
 type Machine struct {
-	ID          string       `json:"id"`
-	Name        string       `json:"name"`
-	Image       string       `json:"image"`
-	Arch        string       `json:"arch"`
-	CPUs        int          `json:"cpus"`
-	MemoryMiB   int          `json:"memory_mib"`
-	Network     string       `json:"network"`
-	MAC         string       `json:"mac"`
-	IP          string       `json:"ip,omitempty"`
-	AllowEgress bool         `json:"allow_egress,omitempty"`
-	State       MachineState `json:"state"`
-	Runtime     *Runtime     `json:"runtime,omitempty"`
-	CreatedAt   time.Time    `json:"created_at"`
+	ID              string       `json:"id"`
+	Name            string       `json:"name"`
+	Image           string       `json:"image"`
+	DiskPath        string       `json:"disk_path,omitempty"`
+	Arch            string       `json:"arch"`
+	CPUs            int          `json:"cpus"`
+	MemoryMiB       int          `json:"memory_mib"`
+	Network         string       `json:"network"`
+	MAC             string       `json:"mac"`
+	IP              string       `json:"ip,omitempty"`
+	AllowEgress     bool         `json:"allow_egress,omitempty"`
+	BootOnceNetwork bool         `json:"boot_once_network,omitempty"`
+	State           MachineState `json:"state"`
+	Runtime         *Runtime     `json:"runtime,omitempty"`
+	CreatedAt       time.Time    `json:"created_at"`
 }
 
 type Runtime struct {

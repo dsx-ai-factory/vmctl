@@ -24,6 +24,54 @@ type catalog struct {
 	Version  int              `json:"version"`
 	Machines []domain.Machine `json:"machines"`
 	Networks []domain.Network `json:"networks"`
+	Images   []domain.Image   `json:"images"`
+}
+
+func (s *Store) Dir() string { return s.dir }
+
+func (s *Store) AddImage(image domain.Image) error {
+	return s.withLock(true, func(c *catalog) error {
+		for index, existing := range c.Images {
+			if existing.Tag == image.Tag {
+				c.Images[index] = image
+				return nil
+			}
+		}
+		c.Images = append(c.Images, image)
+		return nil
+	})
+}
+
+func (s *Store) ListImages() ([]domain.Image, error) {
+	var images []domain.Image
+	err := s.withLock(false, func(c *catalog) error {
+		images = append(images, c.Images...)
+		return nil
+	})
+	sort.Slice(images, func(i, j int) bool { return images[i].CreatedAt.Before(images[j].CreatedAt) })
+	return images, err
+}
+
+func (s *Store) ResolveImage(target string) (domain.Image, error) {
+	var result domain.Image
+	err := s.withLock(false, func(c *catalog) error {
+		items := make([]identifier.Candidate, 0, len(c.Images))
+		for _, image := range c.Images {
+			items = append(items, identifier.Candidate{ID: image.ID, Name: image.Tag})
+		}
+		candidate, err := identifier.Resolve(target, items)
+		if err != nil {
+			return err
+		}
+		for _, image := range c.Images {
+			if image.ID == candidate.ID {
+				result = image
+				return nil
+			}
+		}
+		return identifier.ErrNotFound
+	})
+	return result, err
 }
 
 func (s *Store) AddNetwork(network domain.Network) error {
@@ -168,10 +216,16 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 		}
 		for _, source := range c.Machines {
 			if source.ID == candidate.ID {
+				if source.State != domain.MachineStopped {
+					return fmt.Errorf("%w: %q is %s", ErrMachineRunning, source.Name, source.State)
+				}
 				result = source
 				result.ID = clone.ID
 				result.Name = clone.Name
 				result.MAC = clone.MAC
+				if clone.DiskPath != "" {
+					result.DiskPath = clone.DiskPath
+				}
 				result.State = domain.MachineStopped
 				result.Runtime = nil
 				result.CreatedAt = clone.CreatedAt
@@ -281,7 +335,7 @@ func (s *Store) withLock(write bool, fn func(*catalog) error) error {
 }
 
 func (s *Store) load() (catalog, error) {
-	c := catalog{Version: 1, Machines: []domain.Machine{}, Networks: []domain.Network{}}
+	c := catalog{Version: 1, Machines: []domain.Machine{}, Networks: []domain.Network{}, Images: []domain.Image{}}
 	data, err := os.ReadFile(filepath.Join(s.dir, "state.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil

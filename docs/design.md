@@ -35,6 +35,13 @@
 - V0 uses one ordinary `.pkr.hcl` entrypoint per image, not a custom wrapper
   plus a Packer file.
 - Runtime metadata is carried in Packer manifest `custom_data`.
+- V0 templates emit `packer-manifest.json`. `vm.disk_path` identifies the disk;
+  `vm.format`, `vm.arch`, `vm.cpus`, `vm.memory_mib`, and `vm.boot_once` carry
+  optional runtime defaults. Recorded disk files and `artifact_id` are fallback
+  artifact locators when `vm.disk_path` is absent.
+- Running an image creates a writable qcow2 overlay; the registered build
+  artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
+  make an independent disk rather than sharing the source's writable storage.
 - Go plugins/profiles can eventually describe machine hardware, architecture,
   firmware, NICs, and role-specific behavior.
 - Backend commands live behind Go interfaces. QEMU, Packer, and `passt` may be
