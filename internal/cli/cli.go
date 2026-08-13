@@ -25,6 +25,7 @@ import (
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprofile "github.com/awrenn/vm/internal/profile"
 	"github.com/awrenn/vm/internal/readiness"
+	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/vsock"
@@ -46,6 +47,7 @@ type CLI struct {
 	ShellRunner vmshell.Runner
 	Stdin       io.Reader
 	Profiles    vmprofile.Resolver
+	Reconciler  RuntimeReconciler
 }
 
 type ImageBuilder interface {
@@ -56,6 +58,14 @@ type ReadyWaiter interface {
 	Wait(context.Context, domain.Machine) error
 }
 
+type RuntimeReconciler interface {
+	Reconcile(context.Context) error
+}
+
+type runtimeReconcilerFunc func(context.Context) error
+
+func (fn runtimeReconcilerFunc) Reconcile(ctx context.Context) error { return fn(ctx) }
+
 func New(stdout, stderr io.Writer) *CLI {
 	dir, err := state.DefaultDir()
 	if err != nil {
@@ -64,20 +74,33 @@ func New(stdout, stderr io.Writer) *CLI {
 	runtimeDir := filepath.Join(os.TempDir(), fmt.Sprintf("vm-%d", os.Getuid()))
 	store := state.New(dir)
 	dialer := vsock.Dialer{}
-	return &CLI{
+	networkManager := vmnetwork.NewLinuxManager(store, runtimeDir)
+	c := &CLI{
 		Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, Store: store,
 		Backend: qemubackend.New(runtimeDir),
-		Network: vmnetwork.NewLinuxManager(store, runtimeDir),
+		Network: networkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
 		Dialer: dialer, Ready: readiness.SSH{Dialer: dialer}, ShellRunner: vmshell.ExecRunner{},
 		Profiles: vmprofile.NewResolver(),
 	}
+	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
+		reconciler := vmreconcile.New(c.Store, c.Network)
+		return reconciler.Reconcile(ctx)
+	})
+	return c
 }
 
 func (c *CLI) Run(args []string) int {
 	if len(args) == 0 {
 		c.printHelp(c.Stderr)
 		return 2
+	}
+	if c.Reconciler != nil && commandUsesRuntimeState(args[0]) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := c.Reconciler.Reconcile(ctx); err != nil {
+			return c.fail(fmt.Errorf("reconcile runtime state: %w", err))
+		}
 	}
 
 	switch args[0] {
@@ -121,6 +144,15 @@ func (c *CLI) Run(args []string) int {
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)
 		return 2
+	}
+}
+
+func commandUsesRuntimeState(command string) bool {
+	switch command {
+	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "profiles":
+		return false
+	default:
+		return true
 	}
 }
 

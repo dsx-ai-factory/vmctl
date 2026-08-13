@@ -106,3 +106,32 @@ func TestImageTagCanBeRebuiltAndResolved(t *testing.T) {
 		t.Fatalf("ListImages = %#v, %v", images, err)
 	}
 }
+
+func TestReconcileRuntimesOnlyClearsMatchingSnapshot(t *testing.T) {
+	store := New(t.TempDir())
+	for _, machine := range []domain.Machine{
+		{ID: "stale", Name: "stale", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/stale.pid"}},
+		{ID: "restarted", Name: "restarted", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/new.pid"}},
+	} {
+		if err := store.Add(machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reconciled, err := store.ReconcileRuntimes(map[string]string{
+		"stale": "/run/stale.pid", "restarted": "/run/old.pid",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reconciled) != 1 || reconciled[0].ID != "stale" {
+		t.Fatalf("reconciled = %#v", reconciled)
+	}
+	stale, err := store.Resolve("stale")
+	if err != nil || stale.State != domain.MachineStopped || stale.Runtime != nil {
+		t.Fatalf("stale machine = %#v, %v", stale, err)
+	}
+	restarted, err := store.Resolve("restarted")
+	if err != nil || restarted.State != domain.MachineRunning || restarted.Runtime == nil {
+		t.Fatalf("restarted machine = %#v, %v", restarted, err)
+	}
+}

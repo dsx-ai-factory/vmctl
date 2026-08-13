@@ -307,6 +307,27 @@ func (s *Store) Remove(target string) (domain.Machine, error) {
 	return removed, err
 }
 
+// ReconcileRuntimes atomically clears runtime records that still match a stale
+// snapshot inspected by the caller. Matching the PID file prevents an older
+// reconciliation pass from stopping a machine that has since been restarted.
+func (s *Store) ReconcileRuntimes(stale map[string]string) ([]domain.Machine, error) {
+	var reconciled []domain.Machine
+	err := s.withLock(true, func(c *catalog) error {
+		for index := range c.Machines {
+			machine := &c.Machines[index]
+			pidFile, ok := stale[machine.ID]
+			if !ok || machine.Runtime == nil || machine.Runtime.PIDFile != pidFile || machine.State == domain.MachineStopped {
+				continue
+			}
+			reconciled = append(reconciled, *machine)
+			machine.State = domain.MachineStopped
+			machine.Runtime = nil
+		}
+		return nil
+	})
+	return reconciled, err
+}
+
 func candidates(machines []domain.Machine) []identifier.Candidate {
 	result := make([]identifier.Candidate, 0, len(machines))
 	for _, machine := range machines {

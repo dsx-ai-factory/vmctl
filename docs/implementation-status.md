@@ -26,6 +26,8 @@ open until the installed AppArmor and vhost-vsock access policy is exercised.
 - `--allow-egress` as a second `passt` NIC, distinct from the private bridge.
 - Detached QEMUs retain the shared namespace; canonical JSON network state is
   replayed whenever a new namespace is required.
+- Command-start reconciliation validates PID files against QEMU command lines,
+  cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Managed Ed25519 identity, virtio-vsock SSH proxy, known hosts, `vm shell`, and
   SSH-banner `--wait-ready` behavior.
 - Bash, zsh, and fish completion, including machine UUIDs, image tags, network
@@ -68,7 +70,6 @@ and exposes SSH only through the managed vsock path.
 
 ## Known follow-up work
 
-- Reconcile durable state against QEMU processes after host or CLI crashes.
 - Implement `--attach`; detached operation is complete, but the explicit
   foreground console mode currently returns an unsupported error.
 - Generalize `--ip` into guest configuration injection. The v0 service IPs are
