@@ -143,7 +143,12 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 			_ = m.Processes.Stop(holder)
 			return domain.NetworkAttachment{}, fmt.Errorf("configure host egress: %w", err)
 		}
-		passtArgs = append(passtArgs, "--socket", attachment.EgressSocket, "--pid", attachment.EgressPIDFile)
+		passtArgs = append(passtArgs,
+			"--runas", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
+			"--one-off",
+			"--socket", attachment.EgressSocket,
+			"--pid", attachment.EgressPIDFile,
+		)
 		if err := m.Runner.Run(ctx, "passt", passtArgs...); err != nil {
 			_ = m.releaseTap(ctx, anchor, tap)
 			_ = m.Processes.Stop(holder)
@@ -195,8 +200,13 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 		data, err := os.ReadFile(attachment.EgressPIDFile)
 		if err == nil {
 			if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(data))); parseErr == nil && pid > 0 {
-				if signalErr := syscall.Kill(pid, syscall.SIGTERM); signalErr != nil && signalErr != syscall.ESRCH {
-					return fmt.Errorf("stop host egress: %w", signalErr)
+				commandLine, readErr := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+				if readErr == nil && passtCommandMatches(commandLine, attachment.EgressSocket) {
+					if signalErr := syscall.Kill(pid, syscall.SIGTERM); signalErr != nil && signalErr != syscall.ESRCH {
+						return fmt.Errorf("stop host egress: %w", signalErr)
+					}
+				} else if readErr != nil && !os.IsNotExist(readErr) {
+					return fmt.Errorf("inspect host egress process %d: %w", pid, readErr)
 				}
 			}
 		}
@@ -214,6 +224,19 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 		return fmt.Errorf("release network: %w", err)
 	}
 	return nil
+}
+
+func passtCommandMatches(commandLine []byte, socket string) bool {
+	arguments := strings.Split(strings.TrimRight(string(commandLine), "\x00"), "\x00")
+	if len(arguments) == 0 || (filepath.Base(arguments[0]) != "passt" && filepath.Base(arguments[0]) != "passt.avx2") {
+		return false
+	}
+	for index, argument := range arguments[:len(arguments)-1] {
+		if (argument == "--socket" || argument == "--socket-path" || argument == "-s") && arguments[index+1] == socket {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *LinuxManager) Destroy(ctx context.Context, network domain.Network) error {
