@@ -25,6 +25,8 @@ func (s SSH) Wait(ctx context.Context, machine domain.Machine) error {
 	if interval == 0 {
 		interval = time.Second
 	}
+	seenInstaller := false
+	seenReboot := false
 	for {
 		conn, err := s.Dialer.DialContext(ctx, machine.VsockCID, 22)
 		if err == nil {
@@ -33,8 +35,15 @@ func (s SSH) Wait(ctx context.Context, machine domain.Machine) error {
 			_, readErr := io.ReadFull(conn, banner)
 			conn.Close()
 			if readErr == nil && strings.HasPrefix(string(banner), "SSH-") {
-				return nil
+				if !machine.BootOnceNetwork || seenReboot {
+					return nil
+				}
+				seenInstaller = true
+			} else if seenInstaller {
+				seenReboot = true
 			}
+		} else if seenInstaller {
+			seenReboot = true
 		}
 		timer := time.NewTimer(interval)
 		select {
