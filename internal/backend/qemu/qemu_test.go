@@ -53,7 +53,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 		t.Fatalf("executable = %q", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", runtime.QMPPath, "ifname=vmtabcdef", "addr.path=/run/passt.sock", "once=n,order=c", "guest-cid=42"} {
+	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", runtime.QMPPath, "ifname=vmtabcdef", "addr.path=/run/passt.sock", "once=n,order=c", "addr=0x3", "addr=0x4", "addr=0x5,guest-cid=42"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}

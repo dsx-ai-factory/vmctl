@@ -148,10 +148,10 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 		args = append(args, "-boot", "once=n,order=c")
 	}
 	if machine.VsockCID >= 3 {
-		args = append(args, "-device", "vhost-vsock-pci,guest-cid="+strconv.FormatUint(uint64(machine.VsockCID), 10))
+		args = append(args, "-device", "vhost-vsock-pci,addr=0x5,guest-cid="+strconv.FormatUint(uint64(machine.VsockCID), 10))
 	}
 	if attachment.Tap != "" {
-		device := "virtio-net-pci,netdev=l2"
+		device := "virtio-net-pci,addr=0x3,netdev=l2"
 		if machine.MAC != "" {
 			device += ",mac=" + machine.MAC
 		}
@@ -162,7 +162,7 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 	if attachment.EgressSocket != "" {
 		args = append(args,
 			"-netdev", "stream,id=egress,server=off,addr.type=unix,addr.path="+attachment.EgressSocket,
-			"-device", "virtio-net-pci,netdev=egress")
+			"-device", "virtio-net-pci,addr=0x4,netdev=egress")
 	}
 	return executable, args, nil
 }

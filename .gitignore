@@ -3,3 +3,5 @@
 *.test
 *.out
 .vm/
+/v0/output/
+/v0/packer-manifest.json

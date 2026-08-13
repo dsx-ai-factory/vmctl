@@ -138,6 +138,7 @@ func (c *CLI) build(args []string) int {
 	}
 	image, err := c.Builder.Build(ctx, flags.Arg(0), *template, map[string]string{
 		"vm_ssh_authorized_key": strings.TrimSpace(sshIdentity.PublicKey),
+		"vm_ssh_private_key_file": sshIdentity.PrivateKeyPath,
 	})
 	if err != nil {
 		return c.fail(err)
