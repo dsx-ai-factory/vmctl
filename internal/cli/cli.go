@@ -326,7 +326,6 @@ func (c *CLI) shell(args []string) int {
 	}
 	client := vmshell.Client{
 		VMExecutable: executable,
-		KnownHosts:   filepath.Join(c.Store.Dir(), "ssh", "known_hosts"),
 		Identity:     sshIdentity, Runner: c.ShellRunner,
 		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr,
 	}

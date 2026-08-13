@@ -25,7 +25,6 @@ func (ExecRunner) Run(name string, args []string, stdin io.Reader, stdout, stder
 
 type Client struct {
 	VMExecutable string
-	KnownHosts   string
 	Identity     identity.Identity
 	Runner       Runner
 	Stdin        io.Reader
@@ -43,9 +42,9 @@ func (c Client) Open(machine domain.Machine, remoteCommand []string) error {
 	args := []string{
 		"-i", c.Identity.PrivateKeyPath,
 		"-o", "IdentitiesOnly=yes",
-		"-o", "UserKnownHostsFile=" + c.KnownHosts,
-		"-o", "StrictHostKeyChecking=accept-new",
-		"-o", "HostKeyAlias=" + alias,
+		"-o", "UserKnownHostsFile=/dev/null",
+		"-o", "StrictHostKeyChecking=no",
+		"-o", "LogLevel=ERROR",
 		"-o", "ProxyCommand=" + proxy,
 	}
 	if len(remoteCommand) == 0 {
