@@ -88,6 +88,10 @@ func (c *CLI) Run(args []string) int {
 		return c.images(args[1:])
 	case "run":
 		return c.run(args[1:])
+	case "completion":
+		return c.completion(args[1:])
+	case "__complete":
+		return c.complete(args[1:])
 	default:
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)

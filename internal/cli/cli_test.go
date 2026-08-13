@@ -155,6 +155,37 @@ func TestBuildImagesAndRun(t *testing.T) {
 	}
 }
 
+func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	for _, machine := range []domain.Machine{
+		{ID: "aa000000-0000-4000-8000-000000000000", Name: "one", State: domain.MachineStopped},
+		{ID: "ab000000-0000-4000-8000-000000000000", Name: "two", State: domain.MachineStopped},
+		{ID: "bb000000-0000-4000-8000-000000000000", Name: "three", State: domain.MachineStopped},
+	} {
+		if err := c.Store.Add(machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.Run([]string{"__complete", "start", "a"}); code != 0 {
+		t.Fatalf("completion code = %d", code)
+	}
+	output := stdout.String()
+	if !strings.Contains(output, "aa000000") || !strings.Contains(output, "ab000000") || strings.Contains(output, "bb000000") {
+		t.Fatalf("unexpected completions: %q", output)
+	}
+}
+
+func TestCompletionScripts(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		var stdout, stderr bytes.Buffer
+		if code := New(&stdout, &stderr).Run([]string{"completion", shell}); code != 0 || !strings.Contains(stdout.String(), "__complete") {
+			t.Fatalf("completion %s = %d, %q, %q", shell, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := New(&stdout, &stderr).Run([]string{"wat"})

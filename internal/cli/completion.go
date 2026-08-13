@@ -1,0 +1,108 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+)
+
+var commands = []string{
+	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
+	"images", "list", "network", "run", "shell", "start", "stop", "unfreeze", "version",
+}
+
+func (c *CLI) completion(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(c.Stderr, "usage: vm completion <bash|zsh|fish>")
+		return 2
+	}
+	var script string
+	switch args[0] {
+	case "bash":
+		script = `__vm_complete() {
+  local IFS=$'\n'
+  COMPREPLY=($(vm __complete "${COMP_WORDS[@]:1}"))
+}
+complete -F __vm_complete vm
+`
+	case "zsh":
+		script = `#compdef vm
+__vm_complete() {
+  local -a replies
+  replies=("${(@f)$(vm __complete ${words[2,-1]})}")
+  compadd -- $replies
+}
+compdef __vm_complete vm
+`
+	case "fish":
+		script = `complete -c vm -f -a '(vm __complete (commandline -opc)[2..-1])'
+`
+	default:
+		fmt.Fprintf(c.Stderr, "vm: unsupported shell %q\n", args[0])
+		return 2
+	}
+	fmt.Fprint(c.Stdout, script)
+	return 0
+}
+
+func (c *CLI) complete(args []string) int {
+	if len(args) == 0 {
+		for _, command := range commands {
+			fmt.Fprintln(c.Stdout, command)
+		}
+		return 0
+	}
+	if len(args) == 1 {
+		for _, command := range commands {
+			if strings.HasPrefix(command, args[0]) {
+				fmt.Fprintln(c.Stdout, command)
+			}
+		}
+		return 0
+	}
+
+	prefix := args[len(args)-1]
+	if args[len(args)-2] == "--network" {
+		networks, err := c.Store.ListNetworks()
+		if err != nil {
+			return 0
+		}
+		for _, network := range networks {
+			if strings.HasPrefix(network.Name, prefix) {
+				fmt.Fprintln(c.Stdout, network.Name)
+			}
+		}
+		return 0
+	}
+
+	switch args[0] {
+	case "start", "stop", "freeze", "unfreeze", "destroy", "clone", "shell":
+		machines, err := c.Store.List()
+		if err != nil {
+			return 0
+		}
+		for _, machine := range machines {
+			if strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
+				fmt.Fprintln(c.Stdout, machine.ID)
+			}
+		}
+	case "run":
+		images, err := c.Store.ListImages()
+		if err != nil {
+			return 0
+		}
+		for _, image := range images {
+			if strings.HasPrefix(image.Tag, prefix) {
+				fmt.Fprintln(c.Stdout, image.Tag)
+			}
+		}
+	case "network":
+		if len(args) == 2 {
+			for _, command := range []string{"create", "destroy", "list"} {
+				if strings.HasPrefix(command, prefix) {
+					fmt.Fprintln(c.Stdout, command)
+				}
+			}
+		}
+	}
+	return 0
+}
