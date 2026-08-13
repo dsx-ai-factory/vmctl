@@ -5,3 +5,5 @@
 .vm/
 /v0/output/
 /v0/packer-manifest.json
+/bmc-redfish-examples/output/
+/bmc-redfish-examples/packer-manifest.json

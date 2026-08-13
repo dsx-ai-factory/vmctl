@@ -2,6 +2,12 @@
 
 Status: design exploration
 
+An executable five-host precursor lives in `bmc-redfish-examples/`. It proves
+the PXE inventory-to-install workflow and client-facing Redfish reset contract
+without exposing QMP. Until the native binding and private external-BMC
+transport in this plan exist, its temporary inventory environment relays the
+recorded reset request in-band; it is not the final power-control mechanism.
+
 ## Feasibility
 
 Yes: `vm` can launch a VM that acts as the BMC for one or more other VMs.

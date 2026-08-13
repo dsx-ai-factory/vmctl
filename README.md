@@ -9,6 +9,10 @@ The project is under active construction. The v0 demonstration will build and
 run four machines: a NAT gateway, a PXE server, a DHCP server, and a workload
 machine that installs minimal Ubuntu 26.04 over PXE.
 
+`bmc-redfish-examples/` adds a five-host provisioning demonstration with two
+target nodes, one Redfish BMC appliance per target, and a PXE controller that
+collects inventory before requesting the Redfish reset into Ubuntu install.
+
 ## Development
 
 On Debian or Ubuntu, install the x86 v0 host dependencies and production CLI

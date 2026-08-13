@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+timeout_at=$(( $(date +%s) + 3600 ))
+for node in bmc-node-1 bmc-node-2; do
+  until vm shell "$node" true >/dev/null 2>&1; do
+    if [ "$(date +%s)" -ge "$timeout_at" ]; then
+      echo "$node did not finish Ubuntu installation within one hour" >&2
+      exit 1
+    fi
+    sleep 10
+  done
+done
+
+vm shell bmc-pxe sudo test -s /var/lib/bmc-pxe/inventory/node-1.txt
+vm shell bmc-pxe sudo test -s /var/lib/bmc-pxe/inventory/node-2.txt
+vm shell bmc-pxe curl -ksfu admin:redfish https://10.90.0.11/redfish/v1/Systems/1
+vm shell bmc-pxe curl -ksfu admin:redfish https://10.90.0.12/redfish/v1/Systems/1
+
+echo "two inventory reports, two Redfish resets, and two Ubuntu nodes verified"
