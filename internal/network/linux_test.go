@@ -130,6 +130,19 @@ func TestFirstInterfaceIPv4DNSSkipsLoopbackAndIPv6(t *testing.T) {
 	}
 }
 
+func TestSupportedPasstVersion(t *testing.T) {
+	for _, version := range []string{"passt 2026_07_16.090d739\n", "passt 2027_01_01.abcd\n"} {
+		if !supportedPasstVersion(version) {
+			t.Fatalf("supported version rejected: %q", version)
+		}
+	}
+	for _, version := range []string{"passt unknown version\n", "passt 2024_02_20.1e6f92b\n"} {
+		if supportedPasstVersion(version) {
+			t.Fatalf("unsupported version accepted: %q", version)
+		}
+	}
+}
+
 func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}

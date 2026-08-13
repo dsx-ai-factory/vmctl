@@ -68,7 +68,7 @@ QEMU, SSH, `ip`, `unshare`, and `nsenter`. Packer becomes required when invoking
 After installing the missing host tools:
 
 ```sh
-just install-system
+just install-passt install-system
 vm doctor
 ./v0/run.sh
 vm shell workload

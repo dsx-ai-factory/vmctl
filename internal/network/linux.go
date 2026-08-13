@@ -167,6 +167,13 @@ type defaultRoute struct {
 }
 
 func discoverEgressArgs(ctx context.Context) ([]string, error) {
+	versionOutput, err := exec.CommandContext(ctx, "passt", "--version").Output()
+	if err != nil {
+		return nil, fmt.Errorf("inspect passt version: %w", err)
+	}
+	if !supportedPasstVersion(string(versionOutput)) {
+		return nil, fmt.Errorf("passt 2026_07_16 or newer is required; run `just install-passt`")
+	}
 	output, err := exec.CommandContext(ctx, "ip", "-4", "-json", "route", "show", "default").Output()
 	if err != nil {
 		return nil, fmt.Errorf("list IPv4 default routes: %w", err)
@@ -189,6 +196,14 @@ func discoverEgressArgs(ctx context.Context) ([]string, error) {
 		}
 	}
 	return args, nil
+}
+
+func supportedPasstVersion(output string) bool {
+	fields := strings.Fields(output)
+	if len(fields) < 2 || fields[0] != "passt" || len(fields[1]) < len("2026_07_16") {
+		return false
+	}
+	return fields[1][:len("2026_07_16")] >= "2026_07_16"
 }
 
 func firstInterfaceIPv4DNS(output string) string {
