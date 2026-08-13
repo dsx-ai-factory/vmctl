@@ -67,7 +67,7 @@ func New(stdout, stderr io.Writer) *CLI {
 	return &CLI{
 		Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, Store: store,
 		Backend: qemubackend.New(runtimeDir),
-		Network: vmnetwork.NewLinuxManager(store, os.Getuid(), runtimeDir),
+		Network: vmnetwork.NewLinuxManager(store, runtimeDir),
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
 		Dialer: dialer, Ready: readiness.SSH{Dialer: dialer}, ShellRunner: vmshell.ExecRunner{},
 		Profiles: vmprofile.NewResolver(),

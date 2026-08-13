@@ -21,8 +21,11 @@ func (n catalogNetwork) Prepare(context.Context, domain.Machine) (domain.Network
 	_, err := n.store.EnsureDefaultNetwork(domain.Network{ID: "network", Name: "default"})
 	return domain.NetworkAttachment{}, err
 }
-func (catalogNetwork) Release(context.Context, domain.NetworkAttachment) error { return nil }
-func (catalogNetwork) Destroy(context.Context, domain.Network) error           { return nil }
+func (n catalogNetwork) Release(context.Context, domain.NetworkAttachment) error {
+	_, err := n.store.List()
+	return err
+}
+func (catalogNetwork) Destroy(context.Context, domain.Network) error { return nil }
 
 func (fakeNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
 	return domain.NetworkAttachment{}, nil
@@ -110,6 +113,30 @@ func TestStartAllowsNetworkManagerToUpdateCatalog(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Start deadlocked while the network manager updated the catalog")
+	}
+}
+
+func TestStopAllowsNetworkManagerToReadCatalog(t *testing.T) {
+	store := state.New(t.TempDir())
+	if err := store.Add(domain.Machine{
+		ID: "id", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{QMPPath: "/qmp", Tap: "vmttest"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := Service{Store: store, Backend: &fakeBackend{}, Network: catalogNetwork{store: store}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.Stop(context.Background(), "node")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop deadlocked while the network manager read the catalog")
 	}
 }
 

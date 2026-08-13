@@ -17,7 +17,7 @@ Run it on Ubuntu with:
 Ubuntu 24.04 and newer mediate unprivileged user namespaces with AppArmor. To
 avoid installing policy during this experiment, the script enters the existing
 unconfined `podman` profile. This is strictly a prototype mechanism. A shipped
-`vmd` executable will require its own installed AppArmor profile containing the
+`vm` executable requires its own installed AppArmor profile containing the
 `userns,` permission.
 
 The prototype deliberately does not use vsock. The host must grant the user

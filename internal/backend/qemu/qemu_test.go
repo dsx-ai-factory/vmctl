@@ -60,6 +60,25 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	}
 }
 
+func TestStartEntersRootlessNetworkNamespace(t *testing.T) {
+	runner := &recordingRunner{}
+	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}
+	_, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{NamespacePID: 4242, Tap: "vmttest"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runner.name != "nsenter" {
+		t.Fatalf("executable = %q, want nsenter", runner.name)
+	}
+	joined := strings.Join(runner.args, " ")
+	for _, want := range []string{"--target 4242 --user --preserve-credentials --net -- qemu-system-x86_64", "ifname=vmttest"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("namespaced QEMU args missing %q: %s", want, joined)
+		}
+	}
+}
+
 func TestLifecycleUsesQMP(t *testing.T) {
 	q := &recordingQMP{}
 	backend := &Backend{QMP: q}

@@ -11,10 +11,12 @@ type Network struct {
 }
 
 type NetworkAttachment struct {
-	NetworkID     string
-	Bridge        string
-	Tap           string
-	MTU           int
-	EgressSocket  string
-	EgressPIDFile string
+	NetworkID          string
+	Bridge             string
+	Tap                string
+	MTU                int
+	EgressSocket       string
+	EgressPIDFile      string
+	NamespacePID       int
+	NamespaceHolderPID int
 }

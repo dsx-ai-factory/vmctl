@@ -12,6 +12,18 @@ import (
 
 type recordingRunner struct{ commands []string }
 
+type fakeProcesses struct {
+	next    int
+	stopped []int
+}
+
+func (p *fakeProcesses) Start(context.Context) (int, error) { return p.next, nil }
+func (p *fakeProcesses) Stop(pid int) error {
+	p.stopped = append(p.stopped, pid)
+	return nil
+}
+func (p *fakeProcesses) Alive(pid int) bool { return pid == p.next }
+
 func (r *recordingRunner) Run(_ context.Context, name string, args ...string) error {
 	r.commands = append(r.commands, name+" "+strings.Join(args, " "))
 	return nil
@@ -33,7 +45,7 @@ func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
 func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}
-	manager := &LinuxManager{Store: store, Runner: runner, UID: 1000, RuntimeDir: t.TempDir(), NetdPath: "/usr/bin/vm-netd"}
+	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, RuntimeDir: t.TempDir()}
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Network: "default", AllowEgress: true,
 	})
@@ -52,7 +64,7 @@ func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	store := state.New(t.TempDir())
 	runner := &recordingRunner{}
-	manager := &LinuxManager{Store: store, Runner: runner, UID: 1000, NetdPath: "/usr/bin/vm-netd"}
+	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}}
 	attachment, err := manager.Prepare(context.Background(), domain.Machine{ID: "abcdef00-0000-4000-8000-000000000000", Network: "default"})
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +73,7 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 		t.Fatalf("interface names exceed Linux limit: %#v", attachment)
 	}
 	joined := strings.Join(runner.commands, "\n")
-	for _, want := range []string{"/usr/bin/vm-netd prepare", "--bridge " + attachment.Bridge, "--tap " + attachment.Tap, "--uid 1000", "--mtu 1500"} {
+	for _, want := range []string{"nsenter --target 4242 --user --preserve-credentials --net -- sh", attachment.Bridge, attachment.Tap, "ip tuntap add", "1500"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("commands missing %q:\n%s", want, joined)
 		}

@@ -38,9 +38,10 @@ Runtime integration will eventually require Linux/KVM plus QEMU. Packer and
 are intentionally isolated behind interfaces so those dependencies can be
 revisited without changing the public CLI.
 
-Install `vm` and `vm-netd` beside each other. When `vm` is unprivileged it uses
-`sudo` to invoke only the narrow bridge/TAP helper; QEMU, Packer, `passt`, and
-the rest of the CLI continue to run as the calling user.
+Runtime networking is daemonless and rootless. Detached QEMU processes share a
+per-user network namespace containing the managed bridges and TAPs. The first
+QEMU holds a newly created namespace; later launches join it, and the kernel
+removes its network objects when the last QEMU exits.
 
 See [docs/design.md](docs/design.md) and
 [docs/v0-acceptance.md](docs/v0-acceptance.md) for the agreed contract.

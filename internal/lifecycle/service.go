@@ -64,30 +64,37 @@ func (s Service) Start(ctx context.Context, target string) (domain.Machine, erro
 }
 
 func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error) {
-	return s.Store.Update(target, func(machine *domain.Machine) error {
-		if machine.State != domain.MachineRunning && machine.State != domain.MachineFrozen {
-			return fmt.Errorf("%w: machine %q is %s, want running or frozen", ErrInvalidState, machine.Name, machine.State)
+	machine, err := s.Store.Resolve(target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if machine.State != domain.MachineRunning && machine.State != domain.MachineFrozen {
+		return domain.Machine{}, fmt.Errorf("%w: machine %q is %s, want running or frozen", ErrInvalidState, machine.Name, machine.State)
+	}
+	if machine.State == domain.MachineFrozen {
+		if err := s.Backend.Unfreeze(ctx, machine); err != nil {
+			return domain.Machine{}, fmt.Errorf("resume before powerdown: %w", err)
 		}
-		if machine.State == domain.MachineFrozen {
-			if err := s.Backend.Unfreeze(ctx, *machine); err != nil {
-				return fmt.Errorf("resume before powerdown: %w", err)
-			}
+	}
+	if err := s.Backend.Stop(ctx, machine); err != nil {
+		return domain.Machine{}, err
+	}
+	if s.Network != nil && machine.Runtime != nil {
+		attachment := domain.NetworkAttachment{
+			Tap:           machine.Runtime.Tap,
+			EgressSocket:  machine.Runtime.EgressSocket,
+			EgressPIDFile: machine.Runtime.EgressPIDFile,
 		}
-		if err := s.Backend.Stop(ctx, *machine); err != nil {
-			return err
+		if err := s.Network.Release(ctx, attachment); err != nil {
+			return domain.Machine{}, err
 		}
-		if s.Network != nil {
-			attachment := domain.NetworkAttachment{
-				Tap:           machine.Runtime.Tap,
-				EgressSocket:  machine.Runtime.EgressSocket,
-				EgressPIDFile: machine.Runtime.EgressPIDFile,
-			}
-			if err := s.Network.Release(ctx, attachment); err != nil {
-				return err
-			}
+	}
+	return s.Store.Update(machine.ID, func(current *domain.Machine) error {
+		if current.State != domain.MachineRunning && current.State != domain.MachineFrozen {
+			return fmt.Errorf("%w: machine %q changed to %s while stopping", ErrInvalidState, current.Name, current.State)
 		}
-		machine.State = domain.MachineStopped
-		machine.Runtime = nil
+		current.State = domain.MachineStopped
+		current.Runtime = nil
 		return nil
 	})
 }

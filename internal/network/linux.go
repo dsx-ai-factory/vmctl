@@ -31,19 +31,69 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
 	return nil
 }
 
+type NamespaceProcesses interface {
+	Start(context.Context) (int, error)
+	Stop(int) error
+	Alive(int) bool
+}
+
+type ExecNamespaceProcesses struct{}
+
+func (ExecNamespaceProcesses) Start(ctx context.Context) (int, error) {
+	hostNamespace, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		return 0, fmt.Errorf("inspect host network namespace: %w", err)
+	}
+	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", "sleep", "infinity")
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+	if err := command.Start(); err != nil {
+		return 0, fmt.Errorf("start rootless network namespace: %w", err)
+	}
+	pid := command.Process.Pid
+	go func() { _ = command.Wait() }()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if !processAlive(pid) {
+			return 0, fmt.Errorf("rootless network namespace process exited; install the vm AppArmor profile on Ubuntu")
+		}
+		targetNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
+		if readErr == nil && targetNamespace != hostNamespace {
+			return pid, nil
+		}
+		select {
+		case <-ctx.Done():
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+			return 0, fmt.Errorf("wait for rootless network namespace: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func (ExecNamespaceProcesses) Stop(pid int) error {
+	if pid < 1 {
+		return nil
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+		return err
+	}
+	return nil
+}
+
+func (ExecNamespaceProcesses) Alive(pid int) bool { return processAlive(pid) }
+
 type LinuxManager struct {
 	Store      *state.Store
 	Runner     CommandRunner
-	UID        int
+	Processes  NamespaceProcesses
 	RuntimeDir string
-	NetdPath   string
-	UseSudo    bool
 }
 
-func NewLinuxManager(store *state.Store, uid int, runtimeDir string) *LinuxManager {
+func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
 	return &LinuxManager{
-		Store: store, Runner: ExecRunner{}, UID: uid, RuntimeDir: runtimeDir,
-		NetdPath: findNetd(), UseSudo: os.Geteuid() != 0,
+		Store: store, Runner: ExecRunner{}, Processes: ExecNamespaceProcesses{}, RuntimeDir: runtimeDir,
 	}
 }
 
@@ -53,20 +103,36 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		return domain.NetworkAttachment{}, err
 	}
 	tap := interfaceName("vmt", machine.ID)
-	if err := m.runNetd(ctx, "prepare", "--bridge", network.Bridge, "--tap", tap, "--uid", strconv.Itoa(m.UID), "--mtu", strconv.Itoa(network.MTU)); err != nil {
+	anchor, holder, err := m.namespace(ctx)
+	if err != nil {
+		return domain.NetworkAttachment{}, err
+	}
+	attachment := domain.NetworkAttachment{
+		NetworkID: network.ID, Bridge: network.Bridge, Tap: tap, MTU: network.MTU,
+		NamespacePID: anchor, NamespaceHolderPID: holder,
+	}
+	if err := m.reconcileBridges(ctx, anchor); err != nil {
+		_ = m.Processes.Stop(holder)
+		return domain.NetworkAttachment{}, err
+	}
+	if err := m.prepareTap(ctx, anchor, network, tap); err != nil {
+		_ = m.Processes.Stop(holder)
 		return domain.NetworkAttachment{}, fmt.Errorf("prepare network %q: %w", network.Name, err)
 	}
-	attachment := domain.NetworkAttachment{NetworkID: network.ID, Bridge: network.Bridge, Tap: tap, MTU: network.MTU}
 	if machine.AllowEgress {
 		dir := filepath.Join(m.RuntimeDir, machine.ID)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
-			_ = m.runNetd(ctx, "release", "--tap", tap)
+			_ = m.releaseTap(ctx, anchor, tap)
+			_ = m.Processes.Stop(holder)
 			return domain.NetworkAttachment{}, fmt.Errorf("create egress runtime directory: %w", err)
 		}
 		attachment.EgressSocket = filepath.Join(dir, "passt.sock")
 		attachment.EgressPIDFile = filepath.Join(dir, "passt.pid")
+		_ = os.Remove(attachment.EgressSocket)
+		_ = os.Remove(attachment.EgressPIDFile)
 		if err := m.Runner.Run(ctx, "passt", "--socket", attachment.EgressSocket, "--pid", attachment.EgressPIDFile); err != nil {
-			_ = m.runNetd(ctx, "release", "--tap", tap)
+			_ = m.releaseTap(ctx, anchor, tap)
+			_ = m.Processes.Stop(holder)
 			return domain.NetworkAttachment{}, fmt.Errorf("start host egress: %w", err)
 		}
 	}
@@ -83,11 +149,17 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 				}
 			}
 		}
+		_ = os.Remove(attachment.EgressSocket)
+		_ = os.Remove(attachment.EgressPIDFile)
 	}
 	if attachment.Tap == "" {
 		return nil
 	}
-	if err := m.runNetd(ctx, "release", "--tap", attachment.Tap); err != nil {
+	anchor := m.existingNamespace()
+	if anchor == 0 {
+		return nil
+	}
+	if err := m.releaseTap(ctx, anchor, attachment.Tap); err != nil {
 		return fmt.Errorf("release network: %w", err)
 	}
 	return nil
@@ -97,35 +169,109 @@ func (m *LinuxManager) Destroy(ctx context.Context, network domain.Network) erro
 	if network.Bridge == "" {
 		return nil
 	}
-	if err := m.runNetd(ctx, "delete-bridge", "--bridge", network.Bridge); err != nil {
+	anchor := m.existingNamespace()
+	if anchor == 0 {
+		return nil
+	}
+	if err := m.inNamespace(ctx, anchor, "ip", "link", "delete", network.Bridge); err != nil {
 		return fmt.Errorf("destroy network %q: %w", network.Name, err)
 	}
 	return nil
 }
 
-func (m *LinuxManager) runNetd(ctx context.Context, args ...string) error {
-	path := m.NetdPath
-	if path == "" {
-		path = "vm-netd"
+func (m *LinuxManager) namespace(ctx context.Context) (anchor, holder int, err error) {
+	if anchor = m.existingNamespace(); anchor != 0 {
+		return anchor, 0, nil
 	}
-	if m.UseSudo {
-		return m.Runner.Run(ctx, "sudo", append([]string{"--", path}, args...)...)
+	holder, err = m.Processes.Start(ctx)
+	if err != nil {
+		return 0, 0, err
 	}
-	return m.Runner.Run(ctx, path, args...)
+	return holder, holder, nil
 }
 
-func findNetd() string {
-	executable, err := os.Executable()
-	if err == nil {
-		candidate := filepath.Join(filepath.Dir(executable), "vm-netd")
-		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
-			return candidate
+func (m *LinuxManager) existingNamespace() int {
+	machines, err := m.Store.List()
+	if err != nil {
+		return 0
+	}
+	for _, machine := range machines {
+		if machine.State == domain.MachineStopped || machine.Runtime == nil {
+			continue
+		}
+		pid, err := readPID(machine.Runtime.PIDFile)
+		if err == nil && m.Processes.Alive(pid) {
+			return pid
 		}
 	}
-	if path, err := exec.LookPath("vm-netd"); err == nil {
-		return path
+	return 0
+}
+
+func (m *LinuxManager) reconcileBridges(ctx context.Context, anchor int) error {
+	networks, err := m.Store.ListNetworks()
+	if err != nil {
+		return err
 	}
-	return "vm-netd"
+	for _, network := range networks {
+		if err := m.ensureBridge(ctx, anchor, network); err != nil {
+			return fmt.Errorf("reconcile network %q: %w", network.Name, err)
+		}
+	}
+	return nil
+}
+
+func (m *LinuxManager) ensureBridge(ctx context.Context, anchor int, network domain.Network) error {
+	script := `
+if ! ip link show dev "$1" >/dev/null 2>&1; then
+    ip link add "$1" type bridge
+fi
+ip link set dev "$1" mtu "$2" up
+`
+	return m.inNamespace(ctx, anchor, "sh", "-eu", "-c", script, "sh", network.Bridge, strconv.Itoa(network.MTU))
+}
+
+func (m *LinuxManager) prepareTap(ctx context.Context, anchor int, network domain.Network, tap string) error {
+	script := `
+if ! ip link show dev "$2" >/dev/null 2>&1; then
+    ip tuntap add dev "$2" mode tap
+fi
+ip link set dev "$2" mtu "$3" master "$1" up
+`
+	return m.inNamespace(ctx, anchor, "sh", "-eu", "-c", script, "sh", network.Bridge, tap, strconv.Itoa(network.MTU))
+}
+
+func (m *LinuxManager) releaseTap(ctx context.Context, anchor int, tap string) error {
+	script := `
+if ip link show dev "$1" >/dev/null 2>&1; then
+    ip link delete "$1"
+fi
+`
+	return m.inNamespace(ctx, anchor, "sh", "-eu", "-c", script, "sh", tap)
+}
+
+func (m *LinuxManager) inNamespace(ctx context.Context, anchor int, command string, args ...string) error {
+	nsenterArgs := []string{"--target", strconv.Itoa(anchor), "--user", "--preserve-credentials", "--net", "--", command}
+	return m.Runner.Run(ctx, "nsenter", append(nsenterArgs, args...)...)
+}
+
+func readPID(path string) (int, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid < 1 {
+		return 0, fmt.Errorf("invalid PID file %q", path)
+	}
+	return pid, nil
+}
+
+func processAlive(pid int) bool {
+	if pid < 1 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
 }
 
 func (m *LinuxManager) resolve(name string) (domain.Network, error) {

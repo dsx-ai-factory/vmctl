@@ -44,6 +44,9 @@ func New(runtimeDir string) *Backend {
 }
 
 func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment) (*domain.Runtime, error) {
+	if attachment.NamespaceHolderPID > 0 {
+		defer syscall.Kill(attachment.NamespaceHolderPID, syscall.SIGTERM) //nolint:errcheck
+	}
 	dir := filepath.Join(b.RuntimeDir, machine.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create machine runtime directory: %w", err)
@@ -59,6 +62,12 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	executable, args, err := b.command(machine, *runtime, attachment)
 	if err != nil {
 		return nil, err
+	}
+	if attachment.NamespacePID > 0 {
+		args = append([]string{
+			"--target", strconv.Itoa(attachment.NamespacePID), "--user", "--preserve-credentials", "--net", "--", executable,
+		}, args...)
+		executable = "nsenter"
 	}
 	if err := b.Runner.Run(ctx, executable, args...); err != nil {
 		return nil, fmt.Errorf("start machine: %w", err)
