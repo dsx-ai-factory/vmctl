@@ -65,6 +65,7 @@ func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 	}
 	joined := strings.Join(runner.commands, "\n")
 	if !strings.Contains(joined, "passt --ipv4-only --interface eth0 --outbound-if4 eth0") ||
+		!strings.Contains(joined, "--debug --log-file ") || !strings.Contains(joined, "--mtu 1500") ||
 		!strings.Contains(joined, "--runas ") || !strings.Contains(joined, "--one-off --socket ") {
 		t.Fatalf("passt was not started as a same-user, single-client service:\n%s", joined)
 	}

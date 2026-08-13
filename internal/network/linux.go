@@ -131,6 +131,7 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		}
 		attachment.EgressSocket = filepath.Join(dir, "passt.sock")
 		attachment.EgressPIDFile = filepath.Join(dir, "passt.pid")
+		egressLog := filepath.Join(dir, "passt.log")
 		_ = os.Remove(attachment.EgressSocket)
 		_ = os.Remove(attachment.EgressPIDFile)
 		egressArgs := m.EgressArgs
@@ -144,6 +145,9 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 			return domain.NetworkAttachment{}, fmt.Errorf("configure host egress: %w", err)
 		}
 		passtArgs = append(passtArgs,
+			"--debug", "--log-file", egressLog,
+			"--log-size", "1048576",
+			"--mtu", strconv.Itoa(network.MTU),
 			"--runas", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 			"--one-off",
 			"--socket", attachment.EgressSocket,
