@@ -84,8 +84,8 @@ install-system: _require-go _require-apt
     for device in /dev/kvm /dev/vhost-vsock; do
         if [[ -e "$device" ]]; then
             device_path="$(udevadm info --query=path --name="$device" 2>/dev/null || true)"
-            if [[ -n "$device_path" ]]; then
-                sudo udevadm trigger --action=change --settle "$device_path"
+            if [[ -n "$device_path" && -e "/sys$device_path" ]]; then
+                sudo udevadm trigger --action=change --settle "/sys$device_path"
             fi
             sudo setfacl -m "u:$(id -u):rw" "$device"
         fi
