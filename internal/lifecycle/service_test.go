@@ -41,6 +41,10 @@ func (b *fakeBackend) Stop(context.Context, domain.Machine) error {
 	b.commands = append(b.commands, "stop")
 	return nil
 }
+func (b *fakeBackend) Kill(context.Context, domain.Machine) error {
+	b.commands = append(b.commands, "kill")
+	return nil
+}
 func (b *fakeBackend) Freeze(context.Context, domain.Machine) error {
 	b.commands = append(b.commands, "freeze")
 	return nil
@@ -91,6 +95,24 @@ func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := "unfreeze,stop"; join(backend.commands) != want {
+		t.Fatalf("commands = %q, want %q", join(backend.commands), want)
+	}
+}
+
+func TestKillFrozenImmediatelyStopsMachine(t *testing.T) {
+	store := state.New(t.TempDir())
+	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
+		t.Fatal(err)
+	}
+	backend := &fakeBackend{}
+	machine, err := (Service{Store: store, Backend: backend}).Kill(context.Background(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.State != domain.MachineStopped || machine.Runtime != nil {
+		t.Fatalf("Kill = %#v, want stopped machine without runtime", machine)
+	}
+	if want := "kill"; join(backend.commands) != want {
 		t.Fatalf("commands = %q, want %q", join(backend.commands), want)
 	}
 }

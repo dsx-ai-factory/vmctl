@@ -8,7 +8,8 @@
 - Machines and images receive UUIDs. Commands accept an exact UUID or any
   unique UUID prefix. An ambiguous prefix fails and lists all matches.
 - `vm ls -q` prints canonical machine UUIDs only. `vm destroy` accepts one or
-  more targets, allowing `vm destroy $(vm ls -q)` for bulk cleanup.
+  more targets, allowing `vm destroy $(vm ls -q)` for bulk cleanup. Passing
+  `-f` immediately terminates running or frozen targets before removing them.
 - `vm run` is detached by default. `--attach` requests foreground operation.
 - `vm shell` uses a host-private transport and must not require the caller to
   know the guest IP address.

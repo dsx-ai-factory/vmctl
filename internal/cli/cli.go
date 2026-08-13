@@ -693,11 +693,33 @@ func (c *CLI) clone(args []string) int {
 }
 
 func (c *CLI) destroy(args []string) int {
-	if len(args) == 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm destroy <machine> [machine...]")
+	flags := flag.NewFlagSet("destroy", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	force := flags.Bool("f", false, "force immediate termination of running machines")
+	flags.BoolVar(force, "force", false, "force immediate termination of running machines")
+	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	for _, target := range args {
+	if flags.NArg() == 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm destroy [-f] <machine> [machine...]")
+		return 2
+	}
+	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
+	for _, target := range flags.Args() {
+		if *force {
+			machine, err := c.Store.Resolve(target)
+			if err != nil {
+				return c.fail(err)
+			}
+			if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				_, err = service.Kill(ctx, machine.ID)
+				cancel()
+				if err != nil {
+					return c.fail(err)
+				}
+			}
+		}
 		machine, err := c.Store.Remove(target)
 		if err != nil {
 			return c.fail(err)

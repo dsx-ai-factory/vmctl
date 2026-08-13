@@ -27,13 +27,20 @@ func (d fakeDiskCloner) Copy(context.Context, string, string) (string, error) {
 	return d.path, nil
 }
 
-type fakeVMBackend struct{ started bool }
+type fakeVMBackend struct {
+	started bool
+	killed  []string
+}
 
 func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
 	b.started = true
 	return &domain.Runtime{QMPPath: "/qmp"}, nil
 }
-func (*fakeVMBackend) Stop(context.Context, domain.Machine) error     { return nil }
+func (*fakeVMBackend) Stop(context.Context, domain.Machine) error { return nil }
+func (b *fakeVMBackend) Kill(_ context.Context, machine domain.Machine) error {
+	b.killed = append(b.killed, machine.ID)
+	return nil
+}
 func (*fakeVMBackend) Freeze(context.Context, domain.Machine) error   { return nil }
 func (*fakeVMBackend) Unfreeze(context.Context, domain.Machine) error { return nil }
 
@@ -139,6 +146,57 @@ func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 	}
 	if len(machines) != 0 {
 		t.Fatalf("machines remain after destroy: %#v", machines)
+	}
+}
+
+func TestForceDestroyKillsRunningAndFrozenMachines(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	backend := &fakeVMBackend{}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Backend = backend
+	c.Network = nil
+	c.Reconciler = nil
+	for _, machine := range []domain.Machine{
+		{ID: "aa000000-0000-4000-8000-000000000000", Name: "running", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/running"}},
+		{ID: "bb000000-0000-4000-8000-000000000000", Name: "frozen", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/frozen"}},
+		{ID: "cc000000-0000-4000-8000-000000000000", Name: "stopped", State: domain.MachineStopped},
+	} {
+		if err := c.Store.Add(machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.Run([]string{"destroy", "-f", "running", "frozen", "stopped"}); code != 0 {
+		t.Fatalf("destroy -f code = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := strings.Join(backend.killed, ","), "aa000000-0000-4000-8000-000000000000,bb000000-0000-4000-8000-000000000000"; got != want {
+		t.Fatalf("killed IDs = %q, want %q", got, want)
+	}
+	machines, err := c.Store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(machines) != 0 {
+		t.Fatalf("machines remain after destroy -f: %#v", machines)
+	}
+}
+
+func TestDestroyWithoutForceRefusesRunningMachine(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	backend := &fakeVMBackend{}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Backend = backend
+	c.Network = nil
+	c.Reconciler = nil
+	if err := c.Store.Add(domain.Machine{ID: "id", Name: "running", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run([]string{"destroy", "running"}); code != 1 {
+		t.Fatalf("destroy code = %d, want 1", code)
+	}
+	if len(backend.killed) != 0 {
+		t.Fatalf("destroy without -f killed machine: %#v", backend.killed)
 	}
 }
 

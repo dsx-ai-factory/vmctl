@@ -103,6 +103,22 @@ func TestLifecycleUsesQMP(t *testing.T) {
 	}
 }
 
+func TestKillImmediatelyQuitsQEMU(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
+	if err := os.WriteFile(pidFile, []byte("4194303\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	q := &recordingQMP{}
+	backend := &Backend{QMP: q}
+	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{PIDFile: pidFile, QMPPath: "/run/qmp.sock"}}
+	if err := backend.Kill(context.Background(), machine); err != nil {
+		t.Fatal(err)
+	}
+	if q.socket != "/run/qmp.sock" || q.command != "quit" {
+		t.Fatalf("QMP call = %q %q, want quit", q.socket, q.command)
+	}
+}
+
 func TestCommandAppliesHardwareProfile(t *testing.T) {
 	backend := &Backend{}
 	machine := domain.Machine{

@@ -17,8 +17,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Machine, image, and flat-L2 network catalogs.
 - Exact name/UUID lookup and unique Docker-style UUID prefix matching, including
   useful ambiguity output.
-- Machine create, list, independent-disk clone, destroy, run, and lifecycle
-  commands.
+- Machine create, list, independent-disk clone, bulk destroy with optional
+  forced termination, run, and lifecycle commands.
 - Docker-shaped `vm build -t ... -f ... <context>` backed by Packer manifests.
 - Raw or qcow2 build artifacts converted into per-machine qcow2 overlays.
 - Rootless, namespaced L2 Linux bridges and per-machine TAPs with stable MACs

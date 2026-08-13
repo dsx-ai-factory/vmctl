@@ -88,6 +88,13 @@ func (b *Backend) Stop(ctx context.Context, machine domain.Machine) error {
 	return waitForExit(ctx, machine.Runtime.PIDFile)
 }
 
+func (b *Backend) Kill(ctx context.Context, machine domain.Machine) error {
+	if err := b.execute(ctx, machine, "quit"); err != nil {
+		return err
+	}
+	return waitForExit(ctx, machine.Runtime.PIDFile)
+}
+
 func waitForExit(ctx context.Context, pidFile string) error {
 	data, err := os.ReadFile(pidFile)
 	if err != nil {
