@@ -131,7 +131,7 @@ func packerEnvironment(variables map[string]string) []string {
 	sort.Strings(keys)
 	result := make([]string, 0, len(keys))
 	for _, key := range keys {
-		result = append(result, "PACKER_VAR_"+key+"="+variables[key])
+		result = append(result, "PKR_VAR_"+key+"="+variables[key])
 	}
 	return result
 }

@@ -33,7 +33,7 @@ func TestReadManifestUsesLastRunAndCustomMetadata(t *testing.T) {
 
 func TestPackerEnvironmentIsDeterministic(t *testing.T) {
 	got := packerEnvironment(map[string]string{"z": "last", "a": "first"})
-	if len(got) != 2 || got[0] != "PACKER_VAR_a=first" || got[1] != "PACKER_VAR_z=last" {
+	if len(got) != 2 || got[0] != "PKR_VAR_a=first" || got[1] != "PKR_VAR_z=last" {
 		t.Fatalf("environment = %#v", got)
 	}
 }
