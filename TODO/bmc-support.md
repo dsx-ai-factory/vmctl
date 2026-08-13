@@ -230,6 +230,11 @@ topology separates:
 The control transport is not an ordinary guest LAN merely because both VMs
 also share an admin plane.
 
+`TODO/dpu-emulation.md` extends this relationship to a composed node with two
+independent BMCs: one for the host VM and one for the DPU VM. The BMC model must
+therefore avoid assuming that one BMC implicitly owns every component in a
+system or chassis.
+
 ## Implementation phases
 
 1. Build a host-only proof of concept using QEMU's internal BMC simulator and

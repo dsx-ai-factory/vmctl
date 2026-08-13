@@ -255,3 +255,8 @@ code or tests.
 - Whether network names may be renamed after attachment or remain immutable.
 - Whether IP collision detection is strict canonical intent or advisory when
   DHCP/external configuration owns addressing.
+
+## Known consumers
+
+- `TODO/dpu-emulation.md` needs ordered host-facing, fabric, and admin-plane
+  NICs plus stable per-attachment identity.

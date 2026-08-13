@@ -1,0 +1,328 @@
+# DPU-emulated systems
+
+Status: recorded for future design; not scheduled
+
+## Motivation
+
+The long-term lab should model systems where networking and infrastructure
+services run on a DPU rather than directly on the compute host. A useful
+virtual node is therefore a composed system, not one VM:
+
+```text
+host BMC ──manages──> host VM
+                         │
+                  point-to-point link
+                         │
+DPU BMC ───manages──> DPU VM ──> external dataplane/fabric
+```
+
+Both the host and DPU need independent out-of-band management identities and
+Redfish endpoints. The DPU also needs host-facing links that are private to one
+host/DPU pair, plus one or more fabric, storage, admin, or service networks.
+
+This enables Kubernetes node labs, DPU operating-system development, network
+offload experiments, provisioning flows, independent failure injection, and
+Redfish automation without requiring physical SmartNIC hardware.
+
+## Scope
+
+- Model a composed virtual system containing a host VM, DPU VM, host BMC, and
+  DPU BMC.
+- Give the host and DPU independent lifecycle and failure state.
+- Give each compute component its own Redfish-capable BMC relationship.
+- Add private point-to-point L2 links between a host and its DPU.
+- Attach the DPU to additional managed fabric/dataplane networks.
+- Attach BMC client APIs to an explicit admin/management network.
+- Define fidelity levels so a networking-functional DPU is not confused with
+  vendor-accurate PCIe hardware emulation.
+- Provide an eventual multi-node example where every compute node owns one DPU
+  and two BMCs.
+
+## Non-goals for the first implementation
+
+- Emulating NVIDIA BlueField, AMD Pensando, Intel IPU, or another vendor device
+  register-for-register.
+- Claiming production-equivalent timing, DMA, IOMMU, SR-IOV, secure boot, or
+  firmware behavior.
+- Implementing physical Redfish/IPMI gateways.
+- Sharing one DPU among several hosts.
+- Sharing one BMC between host and DPU.
+- Automatically exposing management endpoints to the host LAN.
+- Requiring PCIe fidelity before behavioral packet processing is useful.
+
+## Fidelity levels
+
+### Level 1: topology and behavioral DPU
+
+The host sees ordinary virtual NICs. The DPU is a multi-NIC VM that forwards,
+filters, routes, tunnels, or terminates services between host-facing and fabric
+networks. Linux networking, OVS, eBPF, DPDK, or a custom dataplane may run in
+the DPU guest.
+
+This level is sufficient for:
+
+- isolated host-to-DPU ownership;
+- admin-plane and dataplane separation;
+- DPU boot/provisioning tests;
+- NAT, firewall, overlay, load-balancer, and storage-service experiments;
+- independent host and DPU power/reset failures; and
+- Kubernetes clusters whose node traffic traverses the DPU.
+
+This should be the first deliverable.
+
+### Level 2: device-backend DPU
+
+The host sees a conventional emulated PCI device such as virtio-net, while a
+DPU-side process owns or participates in its backend datapath. Candidate
+transports include inherited sockets, shared memory, and vhost-user-style
+backends. This level must preserve the rootless and daemonless design and must
+not expose arbitrary host sockets.
+
+This level is exploratory. A DPU VM cannot be assumed to act as a QEMU device
+backend merely because it has a network connection; memory sharing, queue
+ownership, lifecycle, and reconnect semantics require an explicit design.
+
+### Level 3: SmartNIC PF/VF and PCIe fidelity
+
+The host observes realistic physical functions, virtual functions, BARs,
+mailboxes, interrupts, DMA/IOMMU behavior, and possibly representors. This may
+require new QEMU devices or vendor-specific emulators and is a separate
+research project.
+
+Level 3 is not an acceptance requirement for the initial DPU feature.
+
+## Point-to-point network model
+
+A host-facing DPU link is an L2 segment with exactly two permitted
+attachments. The initial implementation can reuse the rootless Linux bridge
+and TAP machinery while adding an attachment limit:
+
+```sh
+vm network create --type point-to-point host1-dpu0
+```
+
+Proposed rules:
+
+- Exactly two machine NICs may reference a point-to-point network.
+- The two endpoints are recorded by machine and NIC UUID.
+- A third attachment is rejected before runtime mutation.
+- Destroy and detach operations preserve referential integrity.
+- The segment supplies no DHCP, addressing, routing, NAT, or DNS implicitly.
+- Broadcast and multicast frames remain valid between the two endpoints.
+- MTU is explicit and shared by both ends.
+- Reconciliation restores the link from canonical state.
+
+The bridge implementation is intentionally unsurprising. A later direct
+socket or queue transport is an optimization only if it preserves Ethernet
+semantics needed by PXE, IPv6 neighbor discovery, LLDP, and similar protocols.
+
+## Proposed CLI
+
+This sketch assumes multi-NIC and BMC binding support already exist:
+
+```sh
+vm network create admin
+vm network create fabric
+vm network create --type point-to-point node1-dpu
+
+vm run --name node1-host-bmc \
+  --profile bmc --network admin lab/bmc
+
+vm run --name node1-dpu-bmc \
+  --profile bmc --network admin lab/bmc
+
+vm run --name node1-dpu \
+  --bmc node1-dpu-bmc \
+  --network node1-dpu \
+  --network fabric \
+  lab/dpu
+
+vm run --name node1 \
+  --bmc node1-host-bmc \
+  --network node1-dpu \
+  lab/host
+```
+
+This explicit form should work without a higher-level composition language.
+After its behavior is understood, a declarative system or bundle file may
+describe repeated nodes without turning the basic CLI into a special-purpose
+DPU command.
+
+Possible future inspection:
+
+```sh
+vm system show node1
+vm system topology node1
+```
+
+The CLI must not infer that every two-NIC machine is a DPU or that every
+point-to-point link is host-facing.
+
+## Data model
+
+Extend networks with topology policy:
+
+```go
+type Network struct {
+    // ...
+    Type            string `json:"type"` // "l2" or "point-to-point"
+    AttachmentLimit int    `json:"attachment_limit,omitempty"`
+}
+```
+
+Represent composed topology independently from ordinary machine records:
+
+```go
+type SystemComponent struct {
+    Role      string `json:"role"`       // host, dpu, host-bmc, dpu-bmc
+    MachineID string `json:"machine_id"`
+}
+
+type VirtualSystem struct {
+    ID         string            `json:"id"`
+    Name       string            `json:"name"`
+    Components []SystemComponent `json:"components"`
+}
+```
+
+The BMC bindings remain canonical relationships from the BMC plan. The system
+object groups components for validation and lifecycle policy; it does not
+duplicate machine, network, or binding state.
+
+Avoid embedding the words `host` and `dpu` into the generic network model.
+Those are component roles, while a point-to-point network is reusable
+infrastructure.
+
+## BMC and Redfish model
+
+Every composed node initially has two independent BMC machines:
+
+- host BMC manages only the host VM;
+- DPU BMC manages only the DPU VM;
+- both expose distinct Redfish identities and credentials on the admin plane;
+- each reports its own managed `ComputerSystem`, power state, inventory, and
+  reset capabilities;
+- neither BMC can control the other component unless an explicit additional
+  binding is created; and
+- QMP remains private and is never exposed through the admin network.
+
+The DPU BMC should identify the DPU as a managed computer system rather than
+pretending it is merely a NIC sensor owned by the host BMC. A later aggregated
+chassis view may link host, DPU, and BMC resources, but it must preserve the two
+independent management authorities.
+
+Required failure tests include:
+
+- host off while DPU and both BMCs remain on;
+- DPU off while host remains on but loses its fabric path;
+- host BMC unavailable without affecting DPU BMC control;
+- DPU BMC unavailable without affecting host BMC control; and
+- both BMCs reporting state consistent with canonical `vm` lifecycle state.
+
+## DPU guest responsibilities
+
+The first DPU image should be deliberately small and transparent. It should:
+
+- assign stable names to host-facing and fabric NICs by MAC or metadata;
+- enable forwarding only when explicitly configured;
+- provide observable link and forwarding state;
+- support an uncomplicated reference dataplane such as Linux bridge/routing;
+- expose health information consumed by the DPU BMC; and
+- avoid embedding workstation-specific interfaces, routes, or addresses.
+
+OVS, eBPF, DPDK, vendor SDKs, and Kubernetes offload agents should be separate
+profiles or examples layered on the basic topology.
+
+## Dependencies
+
+This plan depends on:
+
+1. `TODO/multi-nic-support.md` for ordered host-facing, fabric, and admin NICs.
+2. `TODO/bmc-support.md` for durable BMC bindings and Redfish-capable power
+   control.
+3. Generic guest network configuration or a clearly documented build-time
+   configuration strategy.
+
+The multi-NIC and BMC designs should not become DPU-specific. DPU composition
+is a consumer of those generic capabilities.
+
+## Implementation phases
+
+1. Add generic point-to-point network policy and attachment-limit validation.
+2. Prove a host VM and DPU VM can exchange Ethernet frames over a private link
+   while the DPU independently joins a fabric network.
+3. Build a minimal behavioral DPU image and forwarding example.
+4. Launch independent host and DPU BMCs using the BMC plan.
+5. Add a composed-system model and topology validation.
+6. Exercise independent power and failure scenarios through both Redfish
+   endpoints.
+7. Build a two-node Kubernetes-oriented example whose node traffic traverses
+   each node's DPU.
+8. Investigate Level 2 device-backend fidelity as a separate proof of concept.
+9. Promote accepted contracts into `docs/` and remove this TODO file when the
+   feature is complete.
+
+## Verification strategy
+
+- Unit tests for point-to-point attachment limits and atomic rollback.
+- State tests for composed component roles, UUID references, cloning, and
+  deletion constraints.
+- Network tests using anonymous descriptors rather than real host interface
+  names.
+- L2 tests for unicast, broadcast, multicast, MTU, link loss, and reconnect.
+- Dataplane tests proving host traffic reaches the fabric only through its DPU.
+- Negative tests proving one host cannot attach to another host's private DPU
+  link.
+- Independent Redfish power and status tests for host and DPU BMCs.
+- Failure injection for each of the four component VMs.
+- Reconciliation tests after unclean host, DPU, or BMC exits.
+- Kubernetes smoke test with at least two DPU-backed nodes after the basic
+  behavioral topology is accepted.
+
+## Acceptance criteria
+
+- A composed system contains one host, one DPU, one host BMC, and one DPU BMC.
+- Host and DPU share a private point-to-point L2 link with an enforced
+  two-attachment limit.
+- The DPU independently attaches to a fabric/dataplane network.
+- Host-to-fabric traffic demonstrably traverses the DPU guest.
+- Host and DPU have distinct Redfish endpoints, credentials, inventory, power
+  state, and reset control.
+- Either compute component can be powered off or reset without incorrectly
+  changing the other's canonical lifecycle state.
+- BMC management traffic is isolated from the dataplane.
+- QMP remains private and no implementation selects a host network interface.
+- The documentation states the achieved fidelity level without implying
+  vendor-accurate PCIe/DMA/SR-IOV emulation.
+
+## Risks
+
+- A behavioral DPU may be mistaken for hardware-faithful SmartNIC emulation.
+- Four VMs per node significantly increase memory, CPU, image-build, and
+  lifecycle overhead.
+- Boot and power dependencies can create cycles between BMCs and managed
+  components.
+- A DPU failure can intentionally isolate host networking, including its admin
+  path, unless management topology is designed carefully.
+- Point-to-point membership races could briefly permit an invalid third
+  endpoint without atomic validation and locking.
+- Level 2 backend work may require shared memory or long-lived helpers that
+  challenge the current daemonless boundary.
+- Redfish identity and credential management doubles per composed node.
+
+## Unresolved decisions
+
+- Whether the host has a separate admin NIC that bypasses the DPU or all host
+  network access traverses it.
+- Whether host and DPU BMCs share one admin L2 network or use isolated
+  management segments.
+- Whether a declarative system/bundle file is needed before the first example.
+- Whether the initial DPU guest uses Linux networking, OVS, eBPF, or another
+  reference dataplane.
+- Whether point-to-point networks are user-created durable objects or implicit
+  links owned by a composed system.
+- How Redfish chassis/resource relationships represent host, DPU, and their
+  two BMCs without inventing vendor-specific semantics.
+- What concrete behavior qualifies Level 2 device-backend emulation.
+- Whether Kubernetes acceptance requires DPU-mediated admin traffic,
+  dataplane traffic, or both.
