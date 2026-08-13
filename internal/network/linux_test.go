@@ -56,7 +56,7 @@ func TestAllowEgressStartsPasstSeparately(t *testing.T) {
 		t.Fatalf("missing egress runtime paths: %#v", attachment)
 	}
 	joined := strings.Join(runner.commands, "\n")
-	if !strings.Contains(joined, "passt --socket ") {
+	if !strings.Contains(joined, "passt --ipv4-only --socket ") {
 		t.Fatalf("passt was not started:\n%s", joined)
 	}
 }
