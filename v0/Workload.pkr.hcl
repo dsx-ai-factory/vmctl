@@ -25,7 +25,7 @@ build {
       inline = [
         "mkdir -p output/workload",
         "rm -f output/workload/workload.qcow2",
-        "qemu-img create -f qcow2 output/workload/workload.qcow2 12G"
+        "qemu-img create -f qcow2 output/workload/workload.qcow2 20G"
       ]
     }
     post-processor "artifice" {
