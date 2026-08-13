@@ -17,4 +17,3 @@
 - When a plan is completed, transfer lasting design decisions to `docs/`, add
   the relevant verification to `docs/implementation-status.md`, and remove the
   completed TODO file in the same logical change.
-
