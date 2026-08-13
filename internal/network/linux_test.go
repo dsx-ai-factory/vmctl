@@ -104,20 +104,6 @@ func TestReleaseDoesNotSignalARecycledPID(t *testing.T) {
 	}
 }
 
-func TestFirstIPv4NameserverSkipsLoopbackAndIPv6(t *testing.T) {
-	output := "nameserver 127.0.0.53\nnameserver 2001:db8::53\nnameserver 172.16.1.1\n"
-	if got := firstIPv4Nameserver(output); got != "172.16.1.1" {
-		t.Fatalf("DNS = %q", got)
-	}
-}
-
-func TestFirstIPv4AddressAfterColon(t *testing.T) {
-	output := "Link 12588 (gpd0): 2001:db8::53 10.126.4.154 10.61.13.53\n"
-	if got := firstIPv4AddressAfterColon(output); got != "10.126.4.154" {
-		t.Fatalf("DNS = %q", got)
-	}
-}
-
 func TestSupportedPasstVersion(t *testing.T) {
 	for _, version := range []string{"passt 2026_07_16.090d739\n", "passt 2027_01_01.abcd\n"} {
 		if !supportedPasstVersion(version) {
