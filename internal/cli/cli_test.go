@@ -183,6 +183,46 @@ func TestBuildImagesAndRun(t *testing.T) {
 	}
 }
 
+func TestRunAcceptsDeterministicMAC(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
+	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
+	c.Backend = &fakeVMBackend{}
+	c.Network = nil
+	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
+		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"run", "--name", "node", "--mac", "02-00-00-00-00-21", "demo/base"}); code != 0 {
+		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
+	}
+	machine, err := c.Store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.MAC != "02:00:00:00:00:21" {
+		t.Fatalf("MAC = %q, want normalized override", machine.MAC)
+	}
+}
+
+func TestCreateRejectsInvalidOrDuplicateMAC(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	if code := c.Run([]string{"create", "--name", "bad", "--mac", "not-a-mac"}); code != 1 {
+		t.Fatalf("invalid MAC code = %d, want 1", code)
+	}
+	stderr.Reset()
+	if code := c.Run([]string{"create", "--name", "one", "--mac", "02:00:00:00:00:21"}); code != 0 {
+		t.Fatalf("first create code = %d, stderr = %q", code, stderr.String())
+	}
+	if code := c.Run([]string{"create", "--name", "two", "--mac", "02:00:00:00:00:21"}); code != 1 {
+		t.Fatalf("duplicate MAC code = %d, want 1", code)
+	}
+}
+
 func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)

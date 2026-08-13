@@ -19,6 +19,7 @@ var (
 	ErrNetworkInUse   = errors.New("network is in use")
 	ErrMachineRunning = errors.New("machine must be stopped before it can be destroyed")
 	ErrCIDExists      = errors.New("machine vsock CID already exists")
+	ErrMACExists      = errors.New("machine MAC address already exists on network")
 )
 
 type catalog struct {
@@ -199,6 +200,9 @@ func (s *Store) Add(machine domain.Machine) error {
 			}
 			if machine.VsockCID != 0 && existing.VsockCID == machine.VsockCID {
 				return fmt.Errorf("%w: %d", ErrCIDExists, machine.VsockCID)
+			}
+			if machine.MAC != "" && existing.Network == machine.Network && existing.MAC == machine.MAC {
+				return fmt.Errorf("%w: %s on %q", ErrMACExists, machine.MAC, machine.Network)
 			}
 		}
 		c.Machines = append(c.Machines, machine)

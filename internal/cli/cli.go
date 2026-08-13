@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -233,6 +234,7 @@ func (c *CLI) run(args []string) int {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
 	name := flags.String("name", "", "machine name")
+	mac := flags.String("mac", "", "guest MAC address override")
 	networkName := flags.String("network", "default", "flat L2 network name")
 	ip := flags.String("ip", "", "guest address in CIDR notation")
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
@@ -266,10 +268,15 @@ func (c *CLI) run(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
+	machineMAC, err := requestedMAC(*mac, id)
+	if err != nil {
+		_ = os.RemoveAll(machineDir)
+		return c.fail(err)
+	}
 	machine := domain.Machine{
 		ID: id, Name: *name, Image: image.Tag, DiskPath: diskPath,
 		Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
-		Network: *networkName, MAC: vmnetwork.MACForID(id), IP: *ip,
+		Network: *networkName, MAC: machineMAC, IP: *ip,
 		AllowEgress: *allowEgress, BootOnceNetwork: image.BootOnceNetwork,
 		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
@@ -404,6 +411,7 @@ func (c *CLI) create(args []string) int {
 	flags := flag.NewFlagSet("create", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
 	name := flags.String("name", "", "machine name")
+	mac := flags.String("mac", "", "guest MAC address override")
 	image := flags.String("image", "", "image tag or ID")
 	profileName := flags.String("profile", "default", "Go-authored hardware profile")
 	arch := flags.String("arch", "", "machine architecture override")
@@ -429,9 +437,13 @@ func (c *CLI) create(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
+	machineMAC, err := requestedMAC(*mac, id)
+	if err != nil {
+		return c.fail(err)
+	}
 	machine := domain.Machine{
 		ID: id, Name: *name, Image: *image,
-		Network: *network, MAC: vmnetwork.MACForID(id), IP: *ip, AllowEgress: *allowEgress,
+		Network: *network, MAC: machineMAC, IP: *ip, AllowEgress: *allowEgress,
 		VsockCID: vsock.CIDForID(id), SSHUser: "vm",
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
@@ -454,6 +466,20 @@ func (c *CLI) create(args []string) int {
 	}
 	fmt.Fprintln(c.Stdout, machine.ID)
 	return 0
+}
+
+func requestedMAC(raw, id string) (string, error) {
+	if raw == "" {
+		return vmnetwork.MACForID(id), nil
+	}
+	mac, err := net.ParseMAC(raw)
+	if err != nil || len(mac) != 6 {
+		return "", fmt.Errorf("invalid MAC address %q", raw)
+	}
+	if mac[0]&1 != 0 {
+		return "", fmt.Errorf("MAC address %q is multicast", raw)
+	}
+	return mac.String(), nil
 }
 
 func (c *CLI) profiles(args []string) int {

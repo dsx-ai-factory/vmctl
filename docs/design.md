@@ -29,6 +29,10 @@
   DHCP, DNS, PXE, routing, or NAT.
 - Omitting `--network` selects the network named `default`.
 - `--network <name>` contains only a network name. `--ip <CIDR>` is separate.
+- Machine MAC addresses are stable and derived from the machine UUID by
+  default. `vm create` and `vm run` accept `--mac` when a lab protocol needs a
+  predeclared identity; duplicate addresses on the same managed network are
+  rejected.
 - NAT gateways, DHCP servers, PXE servers, and DNS servers are ordinary VMs
   with explicit roles.
 - `--allow-egress` adds a second host-provided egress NIC backed by QEMU's
