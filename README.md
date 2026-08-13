@@ -19,8 +19,9 @@ just install-host
 vm doctor
 ```
 
-The host recipe installs QEMU, its PXE ROMs and image tools, `passt`, Packer,
-the ISO authoring support used by the build templates, a root-owned
+The host recipe installs QEMU, its PXE ROMs and image tools, a pinned and
+checksum-verified upstream `passt`, Packer, the ISO authoring support used by
+the build templates, a root-owned
 `/usr/local/bin/vm`, and the Ubuntu AppArmor/device-access policy needed for
 rootless namespaces and vsock. It expects Go 1.25 or newer to already be
 installed. Optional aarch64 QEMU and UEFI firmware are available through

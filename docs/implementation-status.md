@@ -24,6 +24,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Rootless, namespaced L2 Linux bridges and per-machine TAPs with stable MACs
   and explicit MTU.
 - `--allow-egress` as a second `passt` NIC, distinct from the private bridge.
+- Ethernet-only host route selection for `--allow-egress`; point-to-point VPN
+  interfaces are never selected implicitly. The host installer uses the tested
+  upstream passt release because Ubuntu Noble's 2024 snapshot stalls before
+  accepting its QEMU socket on newer kernels.
 - Detached QEMUs retain the shared namespace; canonical JSON network state is
   replayed whenever a new namespace is required.
 - Command-start reconciliation validates PID files against QEMU command lines,
@@ -84,9 +88,6 @@ disk is sparse and does not allocate 20 GiB on creation.
 - Add QEMU Guest Agent support for richer readiness and shutdown diagnostics.
 - Discover and validate architecture-specific firmware automatically. External
   profiles can already supply firmware paths.
-- Make the `passt` egress NIC acquire its guest address reliably on VPN hosts
-  whose preferred default-route interface is a point-to-point device. PXE
-  acceptance is intentionally offline and does not depend on this path.
 - Add graceful-shutdown escalation for installer/live environments that ignore
   ACPI powerdown, instead of only timing out.
 - Decide whether to internalize or replace QEMU image operations, Packer, and
