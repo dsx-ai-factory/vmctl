@@ -238,7 +238,7 @@ profiles or examples layered on the basic topology.
 This plan depends on:
 
 1. `TODO/multi-nic-support.md` for ordered host-facing, fabric, and admin NICs.
-2. `TODO/bmc-support.md` for durable BMC bindings and Redfish-capable power
+2. `TODO/bmc-stack-bindings.md` for durable BMC bindings and Redfish-capable power
    control.
 3. Generic guest network configuration or a clearly documented build-time
    configuration strategy.

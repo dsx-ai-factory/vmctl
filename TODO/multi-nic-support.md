@@ -27,6 +27,8 @@ must not imply routing, DHCP, DNS, NAT, or host-LAN attachment.
 - Add a runnable dual-plane example with nodes attached to `admin` and
   `dataplane`.
 - Preserve `--allow-egress` as a separate host-routed NIC capability.
+- Replace the stack VM's singular `network`/`ip` fields with deterministic
+  ordered network attachments while migrating existing example YAML.
 
 ## Non-goals for the first implementation
 
