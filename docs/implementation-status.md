@@ -4,11 +4,11 @@ Updated 2026-08-13.
 
 ## Outcome
 
-The four image builds have completed on the development workstation. Runtime
-acceptance exposed and fixed Packer variable propagation and a state-lock
-deadlock, then motivated replacement of privileged host bridges with a
-daemonless rootless network namespace. Full four-VM PXE acceptance remains
-open until the installed AppArmor and vhost-vsock access policy is exercised.
+The daemonless, rootless four-VM flow is accepted on the development
+workstation. The NAT gateway, PXE server, DHCP server, and blank-disk workload
+remain detached on one namespaced L2 bridge. The workload DHCP/PXE boots,
+downloads Ubuntu 26.04, performs an unattended offline minimal installation,
+reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 
 ## Implemented
 
@@ -28,8 +28,9 @@ open until the installed AppArmor and vhost-vsock access policy is exercised.
   replayed whenever a new namespace is required.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
-- Managed Ed25519 identity, virtio-vsock SSH proxy, known hosts, `vm shell`, and
-  SSH-banner `--wait-ready` behavior.
+- Managed Ed25519 identity, virtio-vsock SSH, known hosts, `vm shell`, and
+  SSH-banner `--wait-ready` behavior. Network-boot images must cross the
+  installer reboot boundary before readiness succeeds.
 - Bash, zsh, and fish completion, including machine UUIDs, image tags, network
   names, and built-in profiles.
 - Go-authored executable hardware profiles with architecture, QEMU machine,
@@ -48,25 +49,30 @@ open until the installed AppArmor and vhost-vsock access policy is exercised.
 - Packer 1.14.3 `fmt` and `validate -syntax-only` for all four HCL entrypoints.
 - Checksum verification for the temporary official Packer validation binary.
 - `git diff --check` and a clean worktree after each logical commit.
+- Rootless four-VM runtime under AppArmor with KVM and vhost-vsock ACLs.
+- DHCP lease issuance and complete iPXE kernel/initrd/ISO transfer over the
+  private bridge.
+- Ubuntu 26.04 unattended install to a sparse 20 GiB qcow2 target, followed by
+  target reboot and repeated successful `vm shell workload` connections.
 
 `vm doctor` confirms Linux, readable and writable KVM/vhost-vsock devices,
 QEMU, SSH, `ip`, `unshare`, and `nsenter`. Packer becomes required when invoking
 `vm build`; `passt` becomes required when using `--allow-egress`.
 
-## Host-integration gate
+## Reproduce the accepted flow
 
 After installing the missing host tools:
 
 ```sh
-just install-host
+just install-system
 vm doctor
 ./v0/run.sh
 vm shell workload
 ```
 
-Successful acceptance means all four runs remain detached, the blank workload
-PXE boots, autoinstalls the `ubuntu-server-minimal` source, reboots from disk,
-and exposes SSH only through the managed vsock path.
+The Ubuntu 26.04 live ISO needs substantial initramfs headroom during HTTP
+netboot, so the v0 workload uses 12 GiB RAM while installing. Its 20 GiB qcow2
+disk is sparse and does not allocate 20 GiB on creation.
 
 ## Known follow-up work
 
@@ -78,8 +84,10 @@ and exposes SSH only through the managed vsock path.
 - Add QEMU Guest Agent support for richer readiness and shutdown diagnostics.
 - Discover and validate architecture-specific firmware automatically. External
   profiles can already supply firmware paths.
-- Run and debug the real PXE flow on a host with the missing dependencies. In
-  particular, validate the distro's virtio PXE ROM, `socat` AF_VSOCK support,
-  NIC predictable names, and Ubuntu installer reboot behavior.
+- Make the `passt` egress NIC acquire its guest address reliably on VPN hosts
+  whose preferred default-route interface is a point-to-point device. PXE
+  acceptance is intentionally offline and does not depend on this path.
+- Add graceful-shutdown escalation for installer/live environments that ignore
+  ACPI powerdown, instead of only timing out.
 - Decide whether to internalize or replace QEMU image operations, Packer, and
   `passt`; each is behind a narrow interface to preserve that option.
