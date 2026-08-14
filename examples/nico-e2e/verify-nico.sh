@@ -11,7 +11,7 @@ vm_cmd() {
 }
 
 kubectl() {
-  vm_cmd shell site-controller-1 sudo k3s kubectl "$@"
+  vm_cmd shell site-controller-1 -- sudo k3s kubectl "$@"
 }
 
 kubectl wait --for=condition=Available deployment/nico-api \
@@ -39,7 +39,7 @@ if [ "$api_vip" != "10.120.0.176" ]; then
   echo "expected NICo API VIP 10.120.0.176, found ${api_vip:-<none>}" >&2
   exit 1
 fi
-vm_cmd shell site-controller-2 curl -kfsS --connect-timeout 5 \
+vm_cmd shell site-controller-2 -- curl -kfsS --connect-timeout 5 \
   "https://$api_vip/" >/dev/null
 
 unbound_pvcs=$(kubectl get pvc -A --no-headers |

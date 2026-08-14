@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"bytes"
 	"io"
 	"strings"
 	"testing"
@@ -10,12 +11,15 @@ import (
 )
 
 type recordingRunner struct {
-	name string
-	args []string
+	name           string
+	args           []string
+	stdin          io.Reader
+	stdout, stderr io.Writer
 }
 
-func (r *recordingRunner) Run(name string, args []string, _ io.Reader, _, _ io.Writer) error {
+func (r *recordingRunner) Run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	r.name, r.args = name, args
+	r.stdin, r.stdout, r.stderr = stdin, stdout, stderr
 	return nil
 }
 
@@ -34,5 +38,43 @@ func TestOpenUsesManagedSSHOverVsock(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("ssh args missing %q: %s", want, joined)
 		}
+	}
+}
+
+func TestOpenRunsQuotedRemoteCommandWithoutTTY(t *testing.T) {
+	runner := &recordingRunner{}
+	stdin := strings.NewReader("input")
+	var stdout, stderr bytes.Buffer
+	client := Client{
+		VMExecutable: "/usr/bin/vm",
+		Identity:     identity.Identity{PrivateKeyPath: "/state/identity"},
+		Runner:       runner,
+		Stdin:        stdin,
+		Stdout:       &stdout,
+		Stderr:       &stderr,
+	}
+	machine := domain.Machine{ID: "abcdef", Name: "node", VsockCID: 42, SSHUser: "ubuntu"}
+	command := []string{"printf", "%s\\n", "two words", "it's literal", "$HOME"}
+
+	if err := client.Open(machine, command); err != nil {
+		t.Fatal(err)
+	}
+
+	if runner.name != "ssh" {
+		t.Fatalf("runner name = %q, want ssh", runner.name)
+	}
+	if got, want := runner.args[len(runner.args)-2], "ubuntu@vm-abcdef"; got != want {
+		t.Fatalf("destination = %q, want %q", got, want)
+	}
+	if got, want := runner.args[len(runner.args)-1], `'printf' '%s\n' 'two words' 'it'\''s literal' '$HOME'`; got != want {
+		t.Fatalf("remote command = %q, want %q", got, want)
+	}
+	for _, argument := range runner.args {
+		if argument == "-t" {
+			t.Fatal("remote command unexpectedly allocated a TTY")
+		}
+	}
+	if runner.stdin != stdin || runner.stdout != &stdout || runner.stderr != &stderr {
+		t.Fatal("remote command did not preserve standard streams")
 	}
 }

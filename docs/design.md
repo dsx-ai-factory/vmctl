@@ -29,8 +29,13 @@
   more targets, allowing `vm destroy $(vm ls -q)` for bulk cleanup. Passing
   `-f` immediately terminates running or frozen targets before removing them.
 - `vm run` is detached by default. `--attach` requests foreground operation.
-- `vm shell` uses a host-private transport and must not require the caller to
-  know the guest IP address.
+- `vm shell <machine>` opens an interactive shell over a host-private transport
+  and must not require the caller to know the guest IP address. Supplying a
+  `--` followed by a command and its arguments after the machine, for example
+  `vm shell workload -- cat /proc/1/status`, executes that command without
+  allocating a TTY. Standard input, standard output, standard error, and the
+  remote command's exit status flow through the system SSH client. Inline
+  commands without the `--` separator are rejected.
 - Each machine has a stable, non-reserved AF_VSOCK CID. QEMU exposes
   `vhost-vsock-pci`; `vm shell` runs the system SSH client through `vm`'s own
   AF_VSOCK proxy and manages its private key. Guest host keys are ephemeral:

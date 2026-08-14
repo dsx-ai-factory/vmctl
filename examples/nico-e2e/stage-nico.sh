@@ -32,9 +32,9 @@ for required_path in helm-prereqs/setup.sh helm/Chart.yaml; do
   fi
 done
 
-vm_cmd shell site-controller-1 sudo rm -rf /opt/nico/src
-vm_cmd shell site-controller-1 sudo install -d -o vm -g vm -m 0755 /opt/nico/src
+vm_cmd shell site-controller-1 -- sudo rm -rf /opt/nico/src
+vm_cmd shell site-controller-1 -- sudo install -d -o vm -g vm -m 0755 /opt/nico/src
 tar -C "$source_dir" --exclude=.git -cf - . |
-  vm_cmd shell site-controller-1 tar -xf - -C /opt/nico/src
+  vm_cmd shell site-controller-1 -- tar -xf - -C /opt/nico/src
 printf '%s\n' "$actual_revision" |
-  vm_cmd shell site-controller-1 sudo tee /opt/nico/SOURCE_REVISION >/dev/null
+  vm_cmd shell site-controller-1 -- sudo tee /opt/nico/SOURCE_REVISION >/dev/null

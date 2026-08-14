@@ -45,7 +45,7 @@ planes are reachable from every controller, DNS and egress work through the
 gateway, and this command shows exactly three Ready nodes:
 
 ```sh
-build/bin/vm --state-dir .state shell site-controller-1 \
+build/bin/vm --state-dir .state shell site-controller-1 -- \
   sudo k3s kubectl get nodes -o wide
 ```
 

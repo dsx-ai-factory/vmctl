@@ -15,14 +15,14 @@ vm_cmd() {
 }
 
 node_ip() {
-  vm_cmd shell "$1" ip -4 -o addr show dev enp0s3 scope global |
+  vm_cmd shell "$1" -- ip -4 -o addr show dev enp0s3 scope global |
     awk '{split($4, address, "/"); print address[1]; exit}'
 }
 
 wait_for_node() {
   node=$1
   attempt=0
-  while ! vm_cmd shell kube-control-1 sudo k3s kubectl get node "$node" \
+  while ! vm_cmd shell kube-control-1 -- sudo k3s kubectl get node "$node" \
     >/dev/null 2>&1; do
     attempt=$((attempt + 1))
     if [ "$attempt" -ge 300 ]; then
@@ -72,19 +72,19 @@ if [ -z "$control_ip" ]; then
 fi
 
 write_server_config "$control_ip" |
-  vm_cmd shell kube-control-1 sudo tee /tmp/k3s-config.yaml >/dev/null
-vm_cmd shell kube-control-1 sudo install -d -m 0755 /etc/rancher/k3s
-vm_cmd shell kube-control-1 sudo install -m 0600 \
+  vm_cmd shell kube-control-1 -- sudo tee /tmp/k3s-config.yaml >/dev/null
+vm_cmd shell kube-control-1 -- sudo install -d -m 0755 /etc/rancher/k3s
+vm_cmd shell kube-control-1 -- sudo install -m 0600 \
   /tmp/k3s-config.yaml /etc/rancher/k3s/config.yaml
-vm_cmd shell kube-control-1 sudo rm -f /tmp/k3s-config.yaml
-vm_cmd shell kube-control-1 sudo env \
+vm_cmd shell kube-control-1 -- sudo rm -f /tmp/k3s-config.yaml
+vm_cmd shell kube-control-1 -- sudo env \
   INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC=server \
   /usr/local/libexec/k3s-install.sh
 wait_for_node kube-control-1
-vm_cmd shell kube-control-1 sudo k3s kubectl wait \
+vm_cmd shell kube-control-1 -- sudo k3s kubectl wait \
   --for=condition=Ready node/kube-control-1 --timeout=10m
 
-token=$(vm_cmd shell kube-control-1 sudo cat /var/lib/rancher/k3s/server/node-token)
+token=$(vm_cmd shell kube-control-1 -- sudo cat /var/lib/rancher/k3s/server/node-token)
 if [ -z "$token" ]; then
   echo "K3s did not create a worker join token" >&2
   exit 1
@@ -97,19 +97,19 @@ for node in kube-worker-1 kube-worker-2; do
     exit 1
   fi
   write_agent_config "$node" "$address" "$control_ip" "$token" |
-    vm_cmd shell "$node" sudo tee /tmp/k3s-config.yaml >/dev/null
-  vm_cmd shell "$node" sudo install -d -m 0755 /etc/rancher/k3s
-  vm_cmd shell "$node" sudo install -m 0600 \
+    vm_cmd shell "$node" -- sudo tee /tmp/k3s-config.yaml >/dev/null
+  vm_cmd shell "$node" -- sudo install -d -m 0755 /etc/rancher/k3s
+  vm_cmd shell "$node" -- sudo install -m 0600 \
     /tmp/k3s-config.yaml /etc/rancher/k3s/config.yaml
-  vm_cmd shell "$node" sudo rm -f /tmp/k3s-config.yaml
-  vm_cmd shell "$node" sudo env \
+  vm_cmd shell "$node" -- sudo rm -f /tmp/k3s-config.yaml
+  vm_cmd shell "$node" -- sudo env \
     INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SKIP_START=true \
     INSTALL_K3S_EXEC=agent \
     /usr/local/libexec/k3s-install.sh
-  vm_cmd shell "$node" sudo systemctl start --no-block k3s-agent
+  vm_cmd shell "$node" -- sudo systemctl start --no-block k3s-agent
 done
 
 wait_for_node kube-worker-1
 wait_for_node kube-worker-2
-vm_cmd shell kube-control-1 sudo k3s kubectl wait \
+vm_cmd shell kube-control-1 -- sudo k3s kubectl wait \
   --for=condition=Ready nodes --all --timeout=10m

@@ -17,7 +17,7 @@ vm_cmd() {
 wait_for_node() {
   node=$1
   attempt=0
-  while ! vm_cmd shell site-controller-1 sudo k3s kubectl get node "$node" \
+  while ! vm_cmd shell site-controller-1 -- sudo k3s kubectl get node "$node" \
     >/dev/null 2>&1; do
     attempt=$((attempt + 1))
     if [ "$attempt" -ge 300 ]; then
@@ -145,7 +145,7 @@ EOF
 
 # The reused gateway image has one managed NIC. Replace its network services
 # with the two-plane NICo topology before configuring the controllers.
-default_route=$(vm_cmd shell nico-gateway ip -4 route show default)
+default_route=$(vm_cmd shell nico-gateway -- ip -4 route show default)
 egress_interface=$(printf '%s\n' "$default_route" | awk 'NR == 1 {print $5}')
 if [ -z "$egress_interface" ]; then
   echo "could not discover the gateway egress interface" >&2
@@ -153,27 +153,27 @@ if [ -z "$egress_interface" ]; then
 fi
 
 write_gateway_netplan |
-  vm_cmd shell nico-gateway sudo tee /tmp/90-vm.yaml >/dev/null
+  vm_cmd shell nico-gateway -- sudo tee /tmp/90-vm.yaml >/dev/null
 write_dnsmasq_config |
-  vm_cmd shell nico-gateway sudo tee /tmp/vm-nico-dhcp.conf >/dev/null
+  vm_cmd shell nico-gateway -- sudo tee /tmp/vm-nico-dhcp.conf >/dev/null
 write_nftables_config "$egress_interface" |
-  vm_cmd shell nico-gateway sudo tee /tmp/vm-nico-gateway.nft >/dev/null
+  vm_cmd shell nico-gateway -- sudo tee /tmp/vm-nico-gateway.nft >/dev/null
 write_registry_proxy_service |
-  vm_cmd shell nico-gateway sudo tee /tmp/vm-nico-registry-proxy.service >/dev/null
-vm_cmd shell nico-gateway sudo install -m 0600 /tmp/90-vm.yaml /etc/netplan/90-vm.yaml
-vm_cmd shell nico-gateway sudo rm -f /etc/dnsmasq.d/vm-kubernetes.conf
-vm_cmd shell nico-gateway sudo install -m 0644 \
+  vm_cmd shell nico-gateway -- sudo tee /tmp/vm-nico-registry-proxy.service >/dev/null
+vm_cmd shell nico-gateway -- sudo install -m 0600 /tmp/90-vm.yaml /etc/netplan/90-vm.yaml
+vm_cmd shell nico-gateway -- sudo rm -f /etc/dnsmasq.d/vm-kubernetes.conf
+vm_cmd shell nico-gateway -- sudo install -m 0644 \
   /tmp/vm-nico-dhcp.conf /etc/dnsmasq.d/vm-nico.conf
-vm_cmd shell nico-gateway sudo install -m 0644 \
+vm_cmd shell nico-gateway -- sudo install -m 0644 \
   /tmp/vm-nico-gateway.nft /etc/nftables.conf
-vm_cmd shell nico-gateway sudo install -m 0644 \
+vm_cmd shell nico-gateway -- sudo install -m 0644 \
   /tmp/vm-nico-registry-proxy.service \
   /etc/systemd/system/vm-nico-registry-proxy.service
-vm_cmd shell nico-gateway sudo netplan apply
-vm_cmd shell nico-gateway sudo systemctl daemon-reload
-vm_cmd shell nico-gateway sudo systemctl restart nftables dnsmasq
-vm_cmd shell nico-gateway sudo systemctl enable --now vm-nico-registry-proxy.service
-vm_cmd shell nico-gateway sudo rm -f \
+vm_cmd shell nico-gateway -- sudo netplan apply
+vm_cmd shell nico-gateway -- sudo systemctl daemon-reload
+vm_cmd shell nico-gateway -- sudo systemctl restart nftables dnsmasq
+vm_cmd shell nico-gateway -- sudo systemctl enable --now vm-nico-registry-proxy.service
+vm_cmd shell nico-gateway -- sudo rm -f \
   /tmp/90-vm.yaml /tmp/vm-nico-dhcp.conf /tmp/vm-nico-gateway.nft \
   /tmp/vm-nico-registry-proxy.service
 
@@ -182,34 +182,34 @@ for node in site-controller-1 site-controller-2 site-controller-3; do
   site_address="10.120.0.1$index"
   oob_address="10.121.0.1$index"
   write_node_netplan "$site_address" "$oob_address" |
-    vm_cmd shell "$node" sudo tee /tmp/90-vm.yaml >/dev/null
-  vm_cmd shell "$node" sudo install -m 0600 /tmp/90-vm.yaml /etc/netplan/90-vm.yaml
-  vm_cmd shell "$node" sudo rm -f /etc/netplan/50-cloud-init.yaml
-  vm_cmd shell "$node" sudo rm -f /tmp/90-vm.yaml
-  vm_cmd shell "$node" sudo netplan apply
-  vm_cmd shell "$node" sudo install -d -m 0755 /etc/rancher/k3s
+    vm_cmd shell "$node" -- sudo tee /tmp/90-vm.yaml >/dev/null
+  vm_cmd shell "$node" -- sudo install -m 0600 /tmp/90-vm.yaml /etc/netplan/90-vm.yaml
+  vm_cmd shell "$node" -- sudo rm -f /etc/netplan/50-cloud-init.yaml
+  vm_cmd shell "$node" -- sudo rm -f /tmp/90-vm.yaml
+  vm_cmd shell "$node" -- sudo netplan apply
+  vm_cmd shell "$node" -- sudo install -d -m 0755 /etc/rancher/k3s
   write_registry_config |
-    vm_cmd shell "$node" sudo tee /tmp/registries.yaml >/dev/null
-  vm_cmd shell "$node" sudo install -m 0600 \
+    vm_cmd shell "$node" -- sudo tee /tmp/registries.yaml >/dev/null
+  vm_cmd shell "$node" -- sudo install -m 0600 \
     /tmp/registries.yaml /etc/rancher/k3s/registries.yaml
-  vm_cmd shell "$node" sudo rm -f /tmp/registries.yaml
+  vm_cmd shell "$node" -- sudo rm -f /tmp/registries.yaml
   index=$((index + 1))
 done
 
 write_server_config |
-  vm_cmd shell site-controller-1 sudo tee /tmp/k3s-config.yaml >/dev/null
-vm_cmd shell site-controller-1 sudo install -d -m 0755 /etc/rancher/k3s
-vm_cmd shell site-controller-1 sudo install -m 0600 \
+  vm_cmd shell site-controller-1 -- sudo tee /tmp/k3s-config.yaml >/dev/null
+vm_cmd shell site-controller-1 -- sudo install -d -m 0755 /etc/rancher/k3s
+vm_cmd shell site-controller-1 -- sudo install -m 0600 \
   /tmp/k3s-config.yaml /etc/rancher/k3s/config.yaml
-vm_cmd shell site-controller-1 sudo rm -f /tmp/k3s-config.yaml
-vm_cmd shell site-controller-1 sudo env \
+vm_cmd shell site-controller-1 -- sudo rm -f /tmp/k3s-config.yaml
+vm_cmd shell site-controller-1 -- sudo env \
   INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC=server \
   /usr/local/libexec/k3s-install.sh
 wait_for_node site-controller-1
-vm_cmd shell site-controller-1 sudo k3s kubectl wait \
+vm_cmd shell site-controller-1 -- sudo k3s kubectl wait \
   --for=condition=Ready node/site-controller-1 --timeout=10m
 
-token=$(vm_cmd shell site-controller-1 sudo cat /var/lib/rancher/k3s/server/node-token)
+token=$(vm_cmd shell site-controller-1 -- sudo cat /var/lib/rancher/k3s/server/node-token)
 if [ -z "$token" ]; then
   echo "K3s did not create an agent join token" >&2
   exit 1
@@ -219,19 +219,19 @@ for entry in site-controller-2:10.120.0.12 site-controller-3:10.120.0.13; do
   node=${entry%%:*}
   address=${entry#*:}
   write_agent_config "$node" "$address" "$token" |
-    vm_cmd shell "$node" sudo tee /tmp/k3s-config.yaml >/dev/null
-  vm_cmd shell "$node" sudo install -d -m 0755 /etc/rancher/k3s
-  vm_cmd shell "$node" sudo install -m 0600 \
+    vm_cmd shell "$node" -- sudo tee /tmp/k3s-config.yaml >/dev/null
+  vm_cmd shell "$node" -- sudo install -d -m 0755 /etc/rancher/k3s
+  vm_cmd shell "$node" -- sudo install -m 0600 \
     /tmp/k3s-config.yaml /etc/rancher/k3s/config.yaml
-  vm_cmd shell "$node" sudo rm -f /tmp/k3s-config.yaml
-  vm_cmd shell "$node" sudo env \
+  vm_cmd shell "$node" -- sudo rm -f /tmp/k3s-config.yaml
+  vm_cmd shell "$node" -- sudo env \
     INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_SKIP_START=true \
     INSTALL_K3S_EXEC=agent \
     /usr/local/libexec/k3s-install.sh
-  vm_cmd shell "$node" sudo systemctl start --no-block k3s-agent
+  vm_cmd shell "$node" -- sudo systemctl start --no-block k3s-agent
 done
 
 wait_for_node site-controller-2
 wait_for_node site-controller-3
-vm_cmd shell site-controller-1 sudo k3s kubectl wait \
+vm_cmd shell site-controller-1 -- sudo k3s kubectl wait \
   --for=condition=Ready nodes --all --timeout=10m

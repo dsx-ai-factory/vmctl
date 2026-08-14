@@ -61,6 +61,15 @@ func (c *CLI) complete(args []string) int {
 	}
 
 	prefix := args[len(args)-1]
+	if args[0] == "shell" {
+		if len(args) == 3 && strings.HasPrefix("--", prefix) {
+			fmt.Fprintln(c.Stdout, "--")
+			return 0
+		}
+		if len(args) > 2 {
+			return 0
+		}
+	}
 	if args[len(args)-2] == "--network" {
 		networks, err := c.Store.ListNetworks()
 		if err != nil {

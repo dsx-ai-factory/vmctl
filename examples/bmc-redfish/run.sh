@@ -13,7 +13,7 @@ vm() {
 wait_for_guest() {
   machine=$1
   shift
-  until vm shell "$machine" "$@" >/dev/null 2>&1; do
+  until vm shell "$machine" -- "$@" >/dev/null 2>&1; do
     sleep 2
   done
 }

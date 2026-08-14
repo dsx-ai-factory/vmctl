@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -562,8 +563,8 @@ func (c *CLI) run(args []string) int {
 }
 
 func (c *CLI) shell(args []string) int {
-	if len(args) < 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm shell <machine> [command...]")
+	if len(args) < 1 || (len(args) > 1 && (args[1] != "--" || len(args) == 2)) {
+		fmt.Fprintln(c.Stderr, "usage: vm shell <machine> [-- <command> [args...]]")
 		return 2
 	}
 	machine, err := c.Store.Resolve(args[0])
@@ -586,7 +587,18 @@ func (c *CLI) shell(args []string) int {
 		Identity:     sshIdentity, Runner: c.ShellRunner,
 		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr,
 	}
-	if err := client.Open(machine, args[1:]); err != nil {
+	var remoteCommand []string
+	if len(args) > 1 {
+		remoteCommand = args[2:]
+	}
+	if err := client.Open(machine, remoteCommand); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			code := exitErr.ExitCode()
+			if code > 0 {
+				return code
+			}
+		}
 		return c.fail(err)
 	}
 	return 0
@@ -1318,7 +1330,7 @@ Machine commands:
   stop       Stop a running machine
   freeze     Freeze a running machine
   unfreeze   Resume a frozen machine
-  shell      Open a shell in a machine
+  shell      Open a shell or run a command in a machine
   health     Actively check machine health
   inspect    Show probe configuration and machine diagnostics
 

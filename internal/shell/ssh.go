@@ -51,7 +51,13 @@ func (c Client) Open(machine domain.Machine, remoteCommand []string) error {
 		args = append(args, "-t")
 	}
 	args = append(args, user+"@"+alias)
-	args = append(args, remoteCommand...)
+	if len(remoteCommand) > 0 {
+		quoted := make([]string, 0, len(remoteCommand))
+		for _, argument := range remoteCommand {
+			quoted = append(quoted, shellQuote(argument))
+		}
+		args = append(args, strings.Join(quoted, " "))
+	}
 	if err := c.Runner.Run("ssh", args, c.Stdin, c.Stdout, c.Stderr); err != nil {
 		return fmt.Errorf("open shell to %q: %w", machine.Name, err)
 	}

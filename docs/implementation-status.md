@@ -52,7 +52,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,
   reconciliation, and forced destruction idempotent when kernel state is gone.
-- Managed Ed25519 identity, virtio-vsock SSH, known hosts, and `vm shell`.
+- Managed Ed25519 identity, virtio-vsock SSH, known hosts, interactive
+  `vm shell`, and quoted inline command execution with standard-stream and exit-
+  status passthrough.
 - Versioned, pluggable SSH, QEMU Guest Agent, AF_VSOCK HTTP, and explicit
   cloud-init serial-marker probes. Image metadata and structured machine
   overrides resolve to a persisted effective registration; `--wait-ready`
@@ -96,6 +98,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Probe schema, metadata, provider protocol, retry/deadline, multi-NIC QEMU
   argument and file-descriptor mapping, SQLite migration/round-trip,
   concurrency, observation invalidation, and CLI status unit tests.
+- Interactive and inline `vm shell` SSH construction, including literal
+  argument quoting, required `--`, TTY selection, standard streams, and remote
+  exit-status propagation.
 - Network-export migration, stable identity, privilege rollback, live-safe
   command construction, hide/repair, drift classification, and stack warning
   unit tests.

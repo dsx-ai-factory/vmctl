@@ -11,10 +11,10 @@ vm_cmd() {
 }
 
 for node in kube-control-1 kube-worker-1 kube-worker-2; do
-  vm_cmd shell "$node" true
+  vm_cmd shell "$node" -- true
 done
 
-nodes=$(vm_cmd shell kube-control-1 sudo k3s kubectl get nodes --no-headers)
+nodes=$(vm_cmd shell kube-control-1 -- sudo k3s kubectl get nodes --no-headers)
 printf '%s\n' "$nodes"
 
 count=$(printf '%s\n' "$nodes" | awk '$2 == "Ready" {count++} END {print count + 0}')
@@ -26,4 +26,4 @@ for node in kube-control-1 kube-worker-1 kube-worker-2; do
   printf '%s\n' "$nodes" | awk -v node="$node" '$1 == node && $2 == "Ready" {found=1} END {exit !found}'
 done
 
-vm_cmd shell kube-control-1 sudo k3s kubectl get nodes -o wide
+vm_cmd shell kube-control-1 -- sudo k3s kubectl get nodes -o wide

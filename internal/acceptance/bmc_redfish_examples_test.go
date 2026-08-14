@@ -85,7 +85,7 @@ func TestBMCRedfishExampleContainsInventoryResetInstallHandoff(t *testing.T) {
 	if !strings.Contains(run, `vm stack up --build -f "$example_dir/vm.yaml"`) {
 		t.Fatal("run script does not build the current stack config")
 	}
-	for _, want := range []string{"vm shell bmc-nat ip -4 address show dev enp0s3 | grep", `vm shell "$node" ip route get 10.90.0.2 | grep`} {
+	for _, want := range []string{"vm shell bmc-nat -- ip -4 address show dev enp0s3 | grep", `vm shell "$node" -- ip route get 10.90.0.2 | grep`} {
 		if !strings.Contains(verify, want) {
 			t.Fatalf("verification script missing host-side pipeline %q", want)
 		}

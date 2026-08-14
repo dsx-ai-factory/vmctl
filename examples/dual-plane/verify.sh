@@ -11,14 +11,14 @@ vm_cmd() {
 }
 
 for node in dual-node-1 dual-node-2; do
-  vm_cmd shell "$node" ip -brief address show admin0
-  vm_cmd shell "$node" ip -brief address show dataplane0
+  vm_cmd shell "$node" -- ip -brief address show admin0
+  vm_cmd shell "$node" -- ip -brief address show dataplane0
 done
 
-vm_cmd shell dual-node-1 ping -c 2 -I admin0 10.80.0.12
-vm_cmd shell dual-node-1 ping -c 2 -I dataplane0 10.81.0.12
-vm_cmd shell dual-node-2 ping -c 2 -I admin0 10.80.0.11
-vm_cmd shell dual-node-2 ping -c 2 -I dataplane0 10.81.0.11
+vm_cmd shell dual-node-1 -- ping -c 2 -I admin0 10.80.0.12
+vm_cmd shell dual-node-1 -- ping -c 2 -I dataplane0 10.81.0.12
+vm_cmd shell dual-node-2 -- ping -c 2 -I admin0 10.80.0.11
+vm_cmd shell dual-node-2 -- ping -c 2 -I dataplane0 10.81.0.11
 
-test "$(vm_cmd shell dual-node-1 cat /sys/class/net/admin0/mtu)" = 1500
-test "$(vm_cmd shell dual-node-1 cat /sys/class/net/dataplane0/mtu)" = 1400
+test "$(vm_cmd shell dual-node-1 -- cat /sys/class/net/admin0/mtu)" = 1500
+test "$(vm_cmd shell dual-node-1 -- cat /sys/class/net/dataplane0/mtu)" = 1400

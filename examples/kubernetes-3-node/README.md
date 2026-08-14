@@ -48,7 +48,7 @@ All administration occurs through `vm shell`; neither host-visible guest IPs
 nor a host-installed kubectl is required:
 
 ```sh
-build/bin/vm --state-dir .state shell kube-control-1 \
+build/bin/vm --state-dir .state shell kube-control-1 -- \
   sudo k3s kubectl get nodes -o wide
 ./examples/kubernetes-3-node/verify.sh
 ```

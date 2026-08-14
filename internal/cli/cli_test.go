@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +18,17 @@ import (
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/state"
 )
+
+type recordingShellRunner struct {
+	name string
+	args []string
+	err  error
+}
+
+func (r *recordingShellRunner) Run(name string, args []string, _ io.Reader, _, _ io.Writer) error {
+	r.name, r.args = name, args
+	return r.err
+}
 
 type fakeImageBuilder struct{ image domain.Image }
 
@@ -130,6 +143,64 @@ func TestHelp(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
+func TestShellRunsInlineCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	runner := &recordingShellRunner{}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.ShellRunner = runner
+	c.Reconciler = nil
+	if err := c.Store.Add(domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "node",
+		State: domain.MachineRunning, VsockCID: 42, SSHUser: "ubuntu",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run([]string{"shell", "node", "--", "cat", "/proc/1/status"}); code != 0 {
+		t.Fatalf("shell code = %d, stderr = %q", code, stderr.String())
+	}
+	if runner.name != "ssh" {
+		t.Fatalf("runner name = %q, want ssh", runner.name)
+	}
+	if got, want := runner.args[len(runner.args)-1], "'cat' '/proc/1/status'"; got != want {
+		t.Fatalf("remote command = %q, want %q", got, want)
+	}
+
+	runner.name, runner.args = "", nil
+	stderr.Reset()
+	if code := c.Run([]string{"shell", "node", "cat", "/proc/1/status"}); code != 2 {
+		t.Fatalf("shell without separator code = %d, want 2", code)
+	}
+	if runner.name != "" {
+		t.Fatal("shell without separator invoked SSH")
+	}
+	if !strings.Contains(stderr.String(), "vm shell <machine> [-- <command> [args...]]") {
+		t.Fatalf("shell usage = %q", stderr.String())
+	}
+}
+
+func TestShellReturnsRemoteCommandExitCode(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	command := exec.Command("sh", "-c", "exit 23")
+	exitErr := command.Run()
+	runner := &recordingShellRunner{err: exitErr}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.ShellRunner = runner
+	c.Reconciler = nil
+	if err := c.Store.Add(domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "node",
+		State: domain.MachineRunning, VsockCID: 42, SSHUser: "ubuntu",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run([]string{"shell", "node", "--", "false"}); code != 23 {
+		t.Fatalf("shell code = %d, want 23", code)
 	}
 }
 
@@ -947,6 +1018,17 @@ func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 	output := stdout.String()
 	if !strings.Contains(output, "aa000000") || !strings.Contains(output, "ab000000") || strings.Contains(output, "bb000000") {
 		t.Fatalf("unexpected completions: %q", output)
+	}
+}
+
+func TestShellCompletionOffersCommandSeparatorAfterMachine(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	if code := c.Run([]string{"__complete", "shell", "node", ""}); code != 0 {
+		t.Fatalf("completion code = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stdout.String(), "--\n"; got != want {
+		t.Fatalf("completion = %q, want %q", got, want)
 	}
 }
 

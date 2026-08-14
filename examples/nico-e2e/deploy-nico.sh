@@ -22,14 +22,14 @@ VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/install-deploy-tools.sh
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/stage-nico.sh" "$1"
 
 for file in metallb.yaml nico-core.yaml vault.yaml; do
-  vm_cmd shell site-controller-1 sudo install -d -o vm -g vm -m 0755 /opt/nico/lab-values
-  vm_cmd shell site-controller-1 tee "/opt/nico/lab-values/$file" <"$example_dir/values/$file" >/dev/null
+  vm_cmd shell site-controller-1 -- sudo install -d -o vm -g vm -m 0755 /opt/nico/lab-values
+  vm_cmd shell site-controller-1 -- tee "/opt/nico/lab-values/$file" <"$example_dir/values/$file" >/dev/null
 done
 
 # The upstream prerequisite chart enables REST and Flow database resources in
 # its default values even when their deployments are skipped. Keep this first
 # milestone internally consistent and give the site a deterministic identity.
-vm_cmd shell site-controller-1 sh -s <<'PATCH_PREREQUISITES'
+vm_cmd shell site-controller-1 -- sh -s <<'PATCH_PREREQUISITES'
 set -eu
 sed -i \
   -e 's/^siteName:.*/siteName: "nico-e2e"/' \
@@ -48,7 +48,7 @@ sed -i \
   /opt/nico/src/helm-prereqs/setup.sh
 PATCH_PREREQUISITES
 
-vm_cmd shell site-controller-1 sudo env \
+vm_cmd shell site-controller-1 -- sudo env \
   KUBECONFIG=/etc/rancher/k3s/k3s.yaml \
   NICO_IMAGE_REGISTRY="$NICO_IMAGE_REGISTRY" \
   NICO_CORE_IMAGE_TAG="$NICO_CORE_IMAGE_TAG" \
