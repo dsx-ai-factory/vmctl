@@ -208,6 +208,22 @@ func (c *CLI) useStateDir(dir string) {
 	if manager, ok := c.Network.(*vmnetwork.LinuxManager); ok {
 		manager.Store = store
 	}
+	switch runner := c.Probes.(type) {
+	case vmprobe.Runner:
+		setSSHProbeStateDir(runner, dir)
+		c.Probes = runner
+	case *vmprobe.Runner:
+		setSSHProbeStateDir(*runner, dir)
+	}
+}
+
+func setSSHProbeStateDir(runner vmprobe.Runner, dir string) {
+	provider, ok := runner.Providers["ssh"].(vmprobe.SSHProvider)
+	if !ok {
+		return
+	}
+	provider.StateDir = dir
+	runner.Providers["ssh"] = provider
 }
 
 func (c *CLI) tapOpen(args []string) int {

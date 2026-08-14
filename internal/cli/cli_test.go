@@ -13,6 +13,7 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	vmnetwork "github.com/awrenn/vm/internal/network"
+	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -140,6 +141,17 @@ func TestStateDirOverride(t *testing.T) {
 	}
 	if manager.Store.Dir() != dir {
 		t.Fatalf("network store dir = %q, want %q", manager.Store.Dir(), dir)
+	}
+	runner, ok := c.Probes.(vmprobe.Runner)
+	if !ok {
+		t.Fatalf("probe runner type = %T", c.Probes)
+	}
+	sshProvider, ok := runner.Providers["ssh"].(vmprobe.SSHProvider)
+	if !ok {
+		t.Fatalf("SSH probe provider type = %T", runner.Providers["ssh"])
+	}
+	if sshProvider.StateDir != dir {
+		t.Fatalf("SSH probe state dir = %q, want %q", sshProvider.StateDir, dir)
 	}
 	if _, err := state.New(dir).Resolve("node"); err != nil {
 		t.Fatalf("resolve node from overridden state: %v", err)
