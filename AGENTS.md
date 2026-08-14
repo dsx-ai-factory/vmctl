@@ -7,6 +7,12 @@
 - Build local binaries with `just build`. The recipe writes executables to
   `build/bin/`; use those binaries instead of installed copies when possible.
 
+## Version control
+
+- Do not push commits or branches automatically. Run `git push` only when the
+  user explicitly asks to push the current work; do not infer permission from
+  an earlier request or from permission to commit.
+
 ## Planned work
 
 - Keep work that is agreed but not yet implemented in `TODO/`.
