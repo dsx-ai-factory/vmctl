@@ -13,6 +13,13 @@
   fail closed. The database is not a supported user-editing API.
 - Machines and images receive UUIDs. Commands accept an exact UUID or any
   unique UUID prefix. An ambiguous prefix fails and lists all matches.
+- `vm images`, `vm images list`, and `vm images ls` list registered images.
+  Passing `-q` prints canonical image UUIDs only; `vm images delete` accepts
+  one or more tag, UUID, or unique UUID-prefix targets. `vm images prune`
+  removes images whose tags are not referenced by a machine. Deleting and
+  pruning also delete each exact registered disk artifact unless another
+  registered image references the same path. Already-missing artifacts do not
+  prevent catalog cleanup.
 - `vm ls -q` prints canonical machine UUIDs only. `vm destroy` accepts one or
   more targets, allowing `vm destroy $(vm ls -q)` for bulk cleanup. Passing
   `-f` immediately terminates running or frozen targets before removing them.

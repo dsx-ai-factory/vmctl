@@ -416,6 +416,136 @@ func TestBuildImagesAndRun(t *testing.T) {
 	}
 }
 
+func TestImageCatalogListDeleteAndPrune(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	now := time.Now()
+	artifactDir := t.TempDir()
+	images := []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "used", DiskPath: filepath.Join(artifactDir, "used.qcow2"), CreatedAt: now},
+		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "unused", DiskPath: filepath.Join(artifactDir, "unused.qcow2"), CreatedAt: now.Add(time.Second)},
+		{ID: "cc000000-0000-4000-8000-000000000000", Tag: "delete-me", DiskPath: filepath.Join(artifactDir, "delete.qcow2"), CreatedAt: now.Add(2 * time.Second)},
+	}
+	for _, image := range images {
+		if err := os.WriteFile(image.DiskPath, []byte(image.Tag), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Store.AddImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Store.Add(domain.Machine{ID: "machine-id", Name: "node", Image: "used", State: domain.MachineStopped, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run([]string{"images", "ls", "-q"}); code != 0 {
+		t.Fatalf("images ls -q code = %d, stderr = %q", code, stderr.String())
+	}
+	ids := strings.Fields(stdout.String())
+	if len(ids) != 3 {
+		t.Fatalf("images ls -q returned %d IDs: %q", len(ids), stdout.String())
+	}
+	for _, id := range ids {
+		if len(id) != 36 {
+			t.Fatalf("images ls -q returned non-canonical ID %q", id)
+		}
+	}
+
+	stdout.Reset()
+	if code := c.Run([]string{"images", "delete", images[2].ID}); code != 0 {
+		t.Fatalf("images delete code = %d, stderr = %q", code, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != images[2].ID {
+		t.Fatalf("images delete output = %q, want %q", got, images[2].ID)
+	}
+	if _, err := os.Stat(images[2].DiskPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleted image artifact stat error = %v, want not exist", err)
+	}
+
+	stdout.Reset()
+	if code := c.Run([]string{"images", "prune"}); code != 0 {
+		t.Fatalf("images prune code = %d, stderr = %q", code, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != images[1].ID {
+		t.Fatalf("images prune output = %q, want %q", got, images[1].ID)
+	}
+	if _, err := os.Stat(images[1].DiskPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pruned image artifact stat error = %v, want not exist", err)
+	}
+	if _, err := os.Stat(images[0].DiskPath); err != nil {
+		t.Fatalf("used image artifact was removed: %v", err)
+	}
+	remaining, err := c.Store.ListImages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].Tag != "used" {
+		t.Fatalf("remaining images = %#v, want used", remaining)
+	}
+}
+
+func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	artifact := filepath.Join(t.TempDir(), "shared.qcow2")
+	if err := os.WriteFile(artifact, []byte("disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "one", DiskPath: artifact},
+		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "two", DiskPath: artifact},
+	} {
+		if err := c.Store.AddImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.Run([]string{"images", "delete", "one"}); code != 0 {
+		t.Fatalf("delete first shared image code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("shared artifact removed with a registration remaining: %v", err)
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"images", "delete", "two"}); code != 0 {
+		t.Fatalf("delete last shared image code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("shared artifact stat error = %v, want not exist", err)
+	}
+}
+
+func TestImageQuietListFeedsBulkDelete(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	for index, image := range []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "one"},
+		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "two"},
+	} {
+		image.CreatedAt = time.Now().Add(time.Duration(index) * time.Second)
+		if err := c.Store.AddImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.Run([]string{"images", "list", "-q"}); code != 0 {
+		t.Fatalf("images list -q code = %d, stderr = %q", code, stderr.String())
+	}
+	deleteArgs := append([]string{"images", "rm"}, strings.Fields(stdout.String())...)
+	stdout.Reset()
+	if code := c.Run(deleteArgs); code != 0 {
+		t.Fatalf("images rm $(images list -q) code = %d, stderr = %q", code, stderr.String())
+	}
+	remaining, err := c.Store.ListImages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 0 {
+		t.Fatalf("images remain after bulk delete: %#v", remaining)
+	}
+}
+
 func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)

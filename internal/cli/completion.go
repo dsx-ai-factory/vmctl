@@ -103,6 +103,29 @@ func (c *CLI) complete(args []string) int {
 				fmt.Fprintln(c.Stdout, image.Tag)
 			}
 		}
+	case "images":
+		if len(args) == 2 {
+			for _, command := range []string{"delete", "list", "ls", "prune", "rm"} {
+				if strings.HasPrefix(command, prefix) {
+					fmt.Fprintln(c.Stdout, command)
+				}
+			}
+			return 0
+		}
+		if args[1] == "delete" || args[1] == "rm" {
+			images, err := c.Store.ListImages()
+			if err != nil {
+				return 0
+			}
+			for _, image := range images {
+				if strings.HasPrefix(strings.ToLower(image.ID), strings.ToLower(prefix)) {
+					fmt.Fprintln(c.Stdout, image.ID)
+				}
+				if strings.HasPrefix(image.Tag, prefix) {
+					fmt.Fprintln(c.Stdout, image.Tag)
+				}
+			}
+		}
 	case "network":
 		if len(args) == 2 {
 			for _, command := range []string{"create", "destroy", "list"} {

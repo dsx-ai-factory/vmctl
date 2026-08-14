@@ -53,11 +53,7 @@ func (s *Store) ResolveImage(target string) (domain.Image, error) {
 	if err != nil {
 		return domain.Image{}, err
 	}
-	items := make([]identifier.Candidate, 0, len(images))
-	for _, image := range images {
-		items = append(items, identifier.Candidate{ID: image.ID, Name: image.Tag})
-	}
-	candidate, err := identifier.Resolve(target, items)
+	candidate, err := resolveImageCandidate(target, images)
 	if err != nil {
 		return domain.Image{}, err
 	}
@@ -67,6 +63,71 @@ func (s *Store) ResolveImage(target string) (domain.Image, error) {
 		}
 	}
 	return domain.Image{}, identifier.ErrNotFound
+}
+
+func (s *Store) RemoveImage(target string) (domain.Image, error) {
+	var removed domain.Image
+	err := s.write(func(conn *sql.Conn) error {
+		images, err := listImages(conn)
+		if err != nil {
+			return err
+		}
+		candidate, err := resolveImageCandidate(target, images)
+		if err != nil {
+			return err
+		}
+		for _, image := range images {
+			if image.ID != candidate.ID {
+				continue
+			}
+			if _, err := conn.ExecContext(context.Background(), `DELETE FROM images WHERE id = ?`, image.ID); err != nil {
+				return fmt.Errorf("remove image %q: %w", image.Tag, err)
+			}
+			removed = image
+			return nil
+		}
+		return identifier.ErrNotFound
+	})
+	return removed, err
+}
+
+func (s *Store) PruneImages() ([]domain.Image, error) {
+	var removed []domain.Image
+	err := s.write(func(conn *sql.Conn) error {
+		images, err := listImages(conn)
+		if err != nil {
+			return err
+		}
+		machines, err := listMachines(conn)
+		if err != nil {
+			return err
+		}
+		usedTags := make(map[string]struct{}, len(machines))
+		for _, machine := range machines {
+			if machine.Image != "" {
+				usedTags[machine.Image] = struct{}{}
+			}
+		}
+		for _, image := range images {
+			if _, used := usedTags[image.Tag]; used {
+				continue
+			}
+			if _, err := conn.ExecContext(context.Background(), `DELETE FROM images WHERE id = ?`, image.ID); err != nil {
+				return fmt.Errorf("prune image %q: %w", image.Tag, err)
+			}
+			removed = append(removed, image)
+		}
+		return nil
+	})
+	return removed, err
+}
+
+func resolveImageCandidate(target string, images []domain.Image) (identifier.Candidate, error) {
+	items := make([]identifier.Candidate, 0, len(images))
+	for _, image := range images {
+		items = append(items, identifier.Candidate{ID: image.ID, Name: image.Tag})
+	}
+	return identifier.Resolve(target, items)
 }
 
 func (s *Store) AddNetwork(network domain.Network) error {

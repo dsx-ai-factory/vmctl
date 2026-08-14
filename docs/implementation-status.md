@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-08-13.
+Updated 2026-08-14.
 
 ## Outcome
 
@@ -17,7 +17,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   schema versioning, concurrent read snapshots, and serialized mutations.
 - Per-invocation persistent state override through `--state-dir`, in addition
   to the `VM_STATE_DIR` default override.
-- Machine, image, and flat-L2 network catalogs.
+- Machine, image, and flat-L2 network catalogs, including scriptable image
+  listing, bulk deletion, unused-image pruning, and safe reclamation of their
+  registered disk artifacts.
 - Exact name/UUID lookup and unique Docker-style UUID prefix matching, including
   useful ambiguity output.
 - Machine create, list, independent-disk clone, bulk destroy with optional

@@ -33,6 +33,63 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 	}
 }
 
+func TestImageRemovalAndPruning(t *testing.T) {
+	store := New(t.TempDir())
+	now := time.Now()
+	images := []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "used", DiskPath: "/images/used.qcow2", CreatedAt: now},
+		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "unused", DiskPath: "/images/unused.qcow2", CreatedAt: now.Add(time.Second)},
+		{ID: "cc000000-0000-4000-8000-000000000000", Tag: "delete-me", DiskPath: "/images/delete.qcow2", CreatedAt: now.Add(2 * time.Second)},
+	}
+	for _, image := range images {
+		if err := store.AddImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", Image: "used", State: domain.MachineStopped, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := store.RemoveImage("cc")
+	if err != nil || removed.Tag != "delete-me" {
+		t.Fatalf("RemoveImage(cc) = %#v, %v", removed, err)
+	}
+	pruned, err := store.PruneImages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pruned) != 1 || pruned[0].Tag != "unused" {
+		t.Fatalf("PruneImages() = %#v, want unused image", pruned)
+	}
+	remaining, err := store.ListImages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].Tag != "used" {
+		t.Fatalf("ListImages() = %#v, want used image", remaining)
+	}
+}
+
+func TestRemoveImageReportsAmbiguousPrefix(t *testing.T) {
+	store := New(t.TempDir())
+	for _, image := range []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "one"},
+		{ID: "ab000000-0000-4000-8000-000000000000", Tag: "two"},
+	} {
+		if err := store.AddImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.RemoveImage("a"); err == nil {
+		t.Fatal("RemoveImage(a) succeeded, want ambiguous error")
+	} else {
+		var ambiguous *identifier.AmbiguousError
+		if !errors.As(err, &ambiguous) {
+			t.Fatalf("RemoveImage(a) error = %T %v", err, err)
+		}
+	}
+}
+
 func TestFreshStoreCreatesSecureSQLiteState(t *testing.T) {
 	dir := t.TempDir()
 	store := New(dir)

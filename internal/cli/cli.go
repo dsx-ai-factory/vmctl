@@ -295,13 +295,47 @@ func (c *CLI) build(args []string) int {
 }
 
 func (c *CLI) images(args []string) int {
-	if len(args) != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm images")
+	if len(args) == 0 {
+		return c.imagesList(nil)
+	}
+	if strings.HasPrefix(args[0], "-") {
+		return c.imagesList(args)
+	}
+	switch args[0] {
+	case "list", "ls":
+		return c.imagesList(args[1:])
+	case "delete", "rm":
+		return c.imagesDelete(args[1:])
+	case "prune":
+		return c.imagesPrune(args[1:])
+	default:
+		fmt.Fprintf(c.Stderr, "vm: unknown images command %q\n", args[0])
+		return 2
+	}
+}
+
+func (c *CLI) imagesList(args []string) int {
+	flags := flag.NewFlagSet("images list", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	quiet := false
+	flags.BoolVar(&quiet, "q", false, "print only image IDs")
+	flags.BoolVar(&quiet, "quiet", false, "print only image IDs")
+	if err := flags.Parse(args); err != nil {
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm images list [-q]")
 		return 2
 	}
 	images, err := c.Store.ListImages()
 	if err != nil {
 		return c.fail(err)
+	}
+	if quiet {
+		for _, image := range images {
+			fmt.Fprintln(c.Stdout, image.ID)
+		}
+		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tTAG\tFORMAT\tARCH\tDISK")
@@ -312,6 +346,73 @@ func (c *CLI) images(args []string) int {
 		return c.fail(err)
 	}
 	return 0
+}
+
+func (c *CLI) imagesDelete(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm images delete <image> [image...]")
+		return 2
+	}
+	for _, target := range args {
+		image, err := c.Store.RemoveImage(target)
+		if err != nil {
+			return c.fail(err)
+		}
+		if err := c.removeImageArtifacts([]domain.Image{image}); err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintln(c.Stdout, image.ID)
+	}
+	return 0
+}
+
+func (c *CLI) imagesPrune(args []string) int {
+	if len(args) != 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm images prune")
+		return 2
+	}
+	images, err := c.Store.PruneImages()
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := c.removeImageArtifacts(images); err != nil {
+		return c.fail(err)
+	}
+	for _, image := range images {
+		fmt.Fprintln(c.Stdout, image.ID)
+	}
+	return 0
+}
+
+func (c *CLI) removeImageArtifacts(images []domain.Image) error {
+	remaining, err := c.Store.ListImages()
+	if err != nil {
+		return err
+	}
+	retainedPaths := make(map[string]struct{}, len(remaining))
+	for _, image := range remaining {
+		if image.DiskPath != "" {
+			retainedPaths[image.DiskPath] = struct{}{}
+		}
+	}
+	removedPaths := make(map[string]struct{}, len(images))
+	for _, image := range images {
+		path := image.DiskPath
+		if path == "" {
+			continue
+		}
+		if _, retained := retainedPaths[path]; retained {
+			continue
+		}
+		if _, removed := removedPaths[path]; removed {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove image artifact %q: %w", path, err)
+		}
+		removedPaths[path] = struct{}{}
+	}
+	return nil
 }
 
 func (c *CLI) run(args []string) int {
@@ -1065,7 +1166,7 @@ Machine commands:
 
 Image and network commands:
   build      Build and tag an image
-  images     List images
+  images     List, delete, and prune image registrations
   network    Manage flat L2 networks
   profiles   List built-in hardware profiles
 
