@@ -27,11 +27,14 @@ func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
 	runtimeDir := t.TempDir()
 	network := vmnetwork.NewLinuxManager(store, runtimeDir)
 	backend := qemubackend.New(runtimeDir)
+	if err := store.AddNetwork(domain.Network{ID: "data-network", Name: "data", Bridge: "vmbdata", MTU: 1400, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 
-	start := func(id, name string) domain.Machine {
+	start := func(id, name string, nics []domain.MachineNIC) domain.Machine {
 		machine := domain.Machine{
 			ID: id, Name: name, Arch: "x86_64", CPUs: 1, MemoryMiB: 128,
-			Network: "default", State: domain.MachineStopped, CreatedAt: time.Now(),
+			NICs: nics, State: domain.MachineStopped, CreatedAt: time.Now(),
 		}
 		if err := store.Add(machine); err != nil {
 			t.Fatal(err)
@@ -58,13 +61,20 @@ func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
 			if err == nil {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
-			_ = network.Release(context.Background(), []domain.NetworkAttachment{{Tap: runtime.Tap}})
+			attachment := domain.NetworkAttachment{}
+			for _, nic := range runtime.NICs {
+				attachment.NICs = append(attachment.NICs, domain.NICAttachment{Tap: nic.Tap})
+			}
+			_ = network.Release(context.Background(), attachment)
 		})
 		return machine
 	}
 
-	first := start("aaaaaaaa-0000-4000-8000-000000000000", "first")
-	second := start("bbbbbbbb-0000-4000-8000-000000000000", "second")
+	first := start("aaaaaaaa-0000-4000-8000-000000000000", "first", []domain.MachineNIC{{NetworkName: "default"}, {NetworkID: "data-network", NetworkName: "data"}})
+	second := start("bbbbbbbb-0000-4000-8000-000000000000", "second", []domain.MachineNIC{{NetworkName: "default"}})
+	if len(first.Runtime.NICs) != 2 || first.Runtime.NICs[0].Tap == first.Runtime.NICs[1].Tap {
+		t.Fatalf("multi-NIC runtime = %#v", first.Runtime.NICs)
+	}
 	firstPID, err := pidFromFile(first.Runtime.PIDFile)
 	if err != nil {
 		t.Fatal(err)

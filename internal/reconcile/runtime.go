@@ -43,13 +43,11 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 		}
 		stale[machine.ID] = machine.Runtime.PIDFile
 		if r.Network != nil {
-			attachments := make([]domain.NetworkAttachment, 0, len(machine.Runtime.NICs))
+			attachment := domain.NetworkAttachment{NamespacePID: machine.Runtime.NamespacePID}
 			for _, nic := range machine.Runtime.NICs {
-				attachments = append(attachments, domain.NetworkAttachment{
-					NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: machine.Runtime.NamespacePID,
-				})
+				attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap})
 			}
-			if err := r.Network.Release(ctx, attachments); err != nil {
+			if err := r.Network.Release(ctx, attachment); err != nil {
 				return fmt.Errorf("clean stale runtime for %q: %w", machine.Name, err)
 			}
 		}

@@ -63,7 +63,7 @@ type fakeVMBackend struct {
 	killed  []string
 }
 
-func (b *fakeVMBackend) Start(context.Context, domain.Machine, []domain.NetworkAttachment) (*domain.Runtime, error) {
+func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
 	b.started = true
 	return &domain.Runtime{QMPPath: "/qmp"}, nil
 }
@@ -411,7 +411,7 @@ func TestBuildImagesAndRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || machine.Network != "default" {
+	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || len(machine.NICs) != 1 || machine.NICs[0].NetworkName != "default" {
 		t.Fatalf("unexpected machine: %#v", machine)
 	}
 }
@@ -637,8 +637,14 @@ builds:
   base: {directory: ./base, tag: demo/base}
 networks:
   lab: {}
+  data: {mtu: 1400}
 vms:
-  first: {build: base, network: lab, wait_ready: true}
+  first:
+    build: base
+    nics:
+      - {network: lab, mac: "02:00:00:00:00:11"}
+      - {network: data}
+    wait_ready: true
   second: {build: base, network: lab, depends_on: [first]}
 `
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
@@ -683,6 +689,9 @@ vms:
 		machine, err := c.Store.Resolve(name)
 		if err != nil || machine.Stack != "demo" || machine.State != domain.MachineRunning {
 			t.Fatalf("machine %s = %#v, %v", name, machine, err)
+		}
+		if name == "first" && (len(machine.NICs) != 2 || machine.NICs[0].MAC != "02:00:00:00:00:11" || machine.NICs[1].NetworkName != "data") {
+			t.Fatalf("multi-NIC stack machine = %#v", machine.NICs)
 		}
 	}
 	if code := c.Run([]string{"destroy", "first"}); code != 1 {
@@ -742,8 +751,8 @@ func TestRunAcceptsDeterministicMAC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.MAC != "02:00:00:00:00:21" {
-		t.Fatalf("MAC = %q, want normalized override", machine.MAC)
+	if len(machine.NICs) != 1 || machine.NICs[0].MAC != "02:00:00:00:00:21" {
+		t.Fatalf("NICs = %#v, want normalized override", machine.NICs)
 	}
 }
 
@@ -760,6 +769,60 @@ func TestCreateRejectsInvalidOrDuplicateMAC(t *testing.T) {
 	}
 	if code := c.Run([]string{"create", "--name", "two", "--mac", "02:00:00:00:00:21"}); code != 1 {
 		t.Fatalf("duplicate MAC code = %d, want 1", code)
+	}
+}
+
+func TestCreatePersistsOrderedNICsWithOptionalMACs(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	for _, network := range []domain.Network{
+		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500},
+		{ID: "data-id", Name: "data", Bridge: "vmbdata", MTU: 1400},
+	} {
+		if err := c.Store.AddNetwork(network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := c.Run([]string{
+		"create", "--name", "node",
+		"--ip", "data:10.81.0.11/24",
+		"--network", "admin",
+		"--mac", "admin:02-00-00-00-80-11",
+		"--network", "data",
+	})
+	if code != 0 {
+		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
+	}
+	machine, err := c.Store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(machine.NICs) != 2 || machine.NICs[0].NetworkName != "admin" || machine.NICs[1].NetworkName != "data" {
+		t.Fatalf("ordered NICs = %#v", machine.NICs)
+	}
+	if machine.NICs[0].MAC != "02:00:00:00:80:11" || machine.NICs[1].IP != "10.81.0.11/24" {
+		t.Fatalf("configured NIC values = %#v", machine.NICs)
+	}
+	if want := vmnetwork.MACForAttachment(machine.ID, "data-id"); machine.NICs[1].MAC != want {
+		t.Fatalf("derived MAC = %q, want %q", machine.NICs[1].MAC, want)
+	}
+}
+
+func TestCreateRejectsUnqualifiedMultiNICIntent(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	for _, network := range []domain.Network{{ID: "one-id", Name: "one"}, {ID: "two-id", Name: "two"}} {
+		if err := c.Store.AddNetwork(network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.Run([]string{"create", "--name", "node", "--network", "one", "--network", "two", "--ip", "10.0.0.2/24"}); code != 1 {
+		t.Fatalf("create code = %d, want 1", code)
+	}
+	if !strings.Contains(stderr.String(), "must name an attached network") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 

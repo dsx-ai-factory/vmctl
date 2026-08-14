@@ -44,24 +44,20 @@ func New(runtimeDir string) *Backend {
 	return &Backend{RuntimeDir: runtimeDir, Runner: ExecRunner{}, QMP: qmp.NewClient()}
 }
 
-func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachments []domain.NetworkAttachment) (*domain.Runtime, error) {
-	for _, attachment := range attachments {
-		if attachment.TapFile != nil {
-			defer attachment.TapFile.Close()
+func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment) (*domain.Runtime, error) {
+	for _, nic := range attachment.NICs {
+		if nic.TapFile != nil {
+			defer nic.TapFile.Close()
 		}
-		if attachment.NamespaceFile != nil {
-			defer attachment.NamespaceFile.Close()
-		}
+	}
+	if attachment.NamespaceFile != nil {
+		defer attachment.NamespaceFile.Close()
 	}
 	started := false
-	holderPID := 0
-	if len(attachments) != 0 {
-		holderPID = attachments[0].NamespaceHolderPID
-	}
-	if holderPID > 0 {
+	if attachment.NamespaceHolderPID > 0 {
 		defer func() {
 			if !started {
-				_ = syscall.Kill(holderPID, syscall.SIGTERM)
+				_ = syscall.Kill(attachment.NamespaceHolderPID, syscall.SIGTERM)
 			}
 		}()
 	}
@@ -70,18 +66,15 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachments
 		return nil, fmt.Errorf("create machine runtime directory: %w", err)
 	}
 	runtime := &domain.Runtime{
-		PIDFile: filepath.Join(dir, "qemu.pid"),
-		QMPPath: filepath.Join(dir, "qmp.sock"),
-		LogPath: filepath.Join(dir, "qemu.log"),
-		BootID:  strconv.FormatInt(time.Now().UTC().UnixNano(), 36),
+		PIDFile:      filepath.Join(dir, "qemu.pid"),
+		QMPPath:      filepath.Join(dir, "qmp.sock"),
+		LogPath:      filepath.Join(dir, "qemu.log"),
+		BootID:       strconv.FormatInt(time.Now().UTC().UnixNano(), 36),
+		NamespacePID: attachment.NamespacePID,
 	}
-	if len(attachments) != 0 {
-		runtime.NamespacePID = attachments[0].NamespacePID
+	for _, nic := range attachment.NICs {
+		runtime.NICs = append(runtime.NICs, domain.RuntimeNIC{NetworkID: nic.NetworkID, Tap: nic.Tap})
 	}
-	for _, attachment := range attachments {
-		runtime.NICs = append(runtime.NICs, domain.RuntimeNIC{NetworkID: attachment.NetworkID, Tap: attachment.Tap})
-	}
-	runtime.SyncNICCompatibility()
 	if registeredProvider(machine, "guest-agent") {
 		runtime.GuestAgentPath = filepath.Join(dir, "guest-agent.sock")
 		if err := os.Remove(runtime.GuestAgentPath); err != nil && !os.IsNotExist(err) {
@@ -94,21 +87,18 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachments
 			return nil, fmt.Errorf("remove stale cloud-init serial socket: %w", err)
 		}
 	}
-	executable, args, err := b.command(machine, *runtime, attachments)
+	executable, args, err := b.command(machine, *runtime, attachment)
 	if err != nil {
 		return nil, err
 	}
-	files := make([]*os.File, 0, len(attachments)+1)
-	for _, attachment := range attachments {
-		if attachment.TapFile != nil {
-			files = append(files, attachment.TapFile)
+	files := []*os.File{}
+	for _, nic := range attachment.NICs {
+		if nic.TapFile != nil {
+			files = append(files, nic.TapFile)
 		}
 	}
-	for _, attachment := range attachments {
-		if attachment.NamespaceFile != nil {
-			files = append(files, attachment.NamespaceFile)
-			break
-		}
+	if attachment.NamespaceFile != nil {
+		files = append(files, attachment.NamespaceFile)
 	}
 	if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
 		return nil, fmt.Errorf("start machine: %w", err)
@@ -173,7 +163,7 @@ func (b *Backend) execute(ctx context.Context, machine domain.Machine, command s
 	return b.QMP.Execute(ctx, machine.Runtime.QMPPath, command)
 }
 
-func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attachments []domain.NetworkAttachment) (string, []string, error) {
+func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attachment domain.NetworkAttachment) (string, []string, error) {
 	var executable, machineType string
 	switch machine.Arch {
 	case "", "x86_64", "amd64":
@@ -236,49 +226,48 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 	if nicModel == "" {
 		nicModel = "virtio-net-pci"
 	}
-	tapFD := 3
-	for index, attachment := range attachments {
-		if attachment.Tap == "" {
+	nextFD := 3
+	for index, attachmentNIC := range attachment.NICs {
+		if attachmentNIC.Tap == "" {
 			continue
 		}
-		netdevID := fmt.Sprintf("l2-%d", index)
-		device := fmt.Sprintf("%s,addr=0x%x,netdev=%s", nicModel, nicPCIAddress(index), netdevID)
+		backendID := "l2"
+		if index > 0 {
+			backendID += "-" + strconv.Itoa(index)
+		}
+		device := nicModel + ",addr=" + pciAddress(index) + ",netdev=" + backendID
 		if index < len(machine.NICs) && machine.NICs[index].MAC != "" {
 			device += ",mac=" + machine.NICs[index].MAC
 		}
-		tapBackend := "tap,id=" + netdevID + ",ifname=" + attachment.Tap + ",script=no,downscript=no"
-		if attachment.TapFile != nil {
-			tapBackend = fmt.Sprintf("tap,id=%s,fd=%d", netdevID, tapFD)
-			tapFD++
+		tapBackend := "tap,id=" + backendID + ",ifname=" + attachmentNIC.Tap + ",script=no,downscript=no"
+		if attachmentNIC.TapFile != nil {
+			tapBackend = "tap,id=" + backendID + ",fd=" + strconv.Itoa(nextFD)
+			nextFD++
 		}
 		args = append(args,
 			"-netdev", tapBackend,
 			"-device", device)
 	}
-	hasNamespace := false
-	for _, attachment := range attachments {
-		if attachment.NamespaceFile != nil {
-			hasNamespace = true
-			break
-		}
+	if attachment.NamespaceFile != nil {
+		args = append(args, "-add-fd", "fd="+strconv.Itoa(nextFD)+",set=1,opaque=vm-network-namespace")
 	}
-	if hasNamespace {
-		args = append(args, "-add-fd", fmt.Sprintf("fd=%d,set=1,opaque=vm-network-namespace", tapFD))
-	}
-	if machine.AllowEgress {
+	if attachment.AllowEgress {
 		args = append(args,
 			"-netdev", "user,id=egress",
-			"-device", fmt.Sprintf("%s,addr=0x%x,netdev=egress", nicModel, nicPCIAddress(len(attachments))))
+			"-device", nicModel+",addr="+pciAddress(len(attachment.NICs))+",netdev=egress")
 	}
 	return executable, args, nil
 }
 
-func nicPCIAddress(index int) int {
-	address := 3 + index
-	if address >= 5 {
-		address += 2 // 0x5 is vsock; 0x6 is the probe serial bus.
+func pciAddress(index int) string {
+	address := 3
+	for current := 0; current < index; current++ {
+		address++
+		if address == 5 {
+			address = 7
+		}
 	}
-	return address
+	return fmt.Sprintf("0x%x", address)
 }
 
 func registeredProvider(machine domain.Machine, provider string) bool {

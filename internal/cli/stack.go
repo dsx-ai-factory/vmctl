@@ -176,7 +176,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			return c.fail(err)
 		}
 		runArgs := []string{"--name", name}
-		for _, nic := range vmstack.NICConfigs(vm) {
+		for _, nic := range vm.NICs {
 			network := nic.Network
 			if network != "default" {
 				network = stackNetworkName(network, config.Networks[network])
@@ -185,9 +185,9 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			if nic.IP != "" {
 				runArgs = append(runArgs, "--ip", network+":"+nic.IP)
 			}
-		}
-		if vm.MAC != "" {
-			runArgs = append(runArgs, "--mac", vm.MAC)
+			if nic.MAC != "" {
+				runArgs = append(runArgs, "--mac", network+":"+nic.MAC)
+			}
 		}
 		if vm.Profile != "" {
 			runArgs = append(runArgs, "--profile", vm.Profile)
@@ -223,22 +223,18 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 }
 
 func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig) error {
-	wantNICs := vmstack.NICConfigs(vm)
-	nicsMatch := len(machine.NICs) == len(wantNICs)
-	if nicsMatch {
-		for index, nic := range wantNICs {
-			network := nic.Network
-			if network != "default" {
-				network = stackNetworkName(network, config.Networks[network])
-			}
-			if machine.NICs[index].NetworkName != network || machine.NICs[index].IP != nic.IP {
-				nicsMatch = false
-				break
-			}
-		}
-	}
-	if machine.Image != config.ImageFor(vm) || !nicsMatch || machine.AllowEgress != vm.AllowEgress || (vm.MAC != "" && machine.MAC != vm.MAC) {
+	if machine.Image != config.ImageFor(vm) || machine.AllowEgress != vm.AllowEgress || len(machine.NICs) != len(vm.NICs) {
 		return fmt.Errorf("machine %q configuration changed; run stack down before recreating it", machine.Name)
+	}
+	for index, desired := range vm.NICs {
+		network := desired.Network
+		if network != "default" {
+			network = stackNetworkName(network, config.Networks[network])
+		}
+		actual := machine.NICs[index]
+		if actual.NetworkName != network || actual.IP != desired.IP || (desired.MAC != "" && actual.MAC != desired.MAC) {
+			return fmt.Errorf("machine %q configuration changed; run stack down before recreating it", machine.Name)
+		}
 	}
 	if vm.Profile != "" && machine.Profile != vm.Profile {
 		return fmt.Errorf("machine %q profile changed; run stack down before recreating it", machine.Name)
@@ -296,7 +292,7 @@ func (c *CLI) stackPS(config vmstack.Config) int {
 	fmt.Fprintln(w, "NAME\tSTATE\tIMAGE\tNETWORKS")
 	for _, machine := range machines {
 		if machine.Stack == config.Name {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, formatMachineNICs(machine.NICs))
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machineNetworks(machine))
 		}
 	}
 	if err := w.Flush(); err != nil {

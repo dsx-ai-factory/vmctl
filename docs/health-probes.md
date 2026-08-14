@@ -88,6 +88,6 @@ Stack VM entries accept the same registration under `probes`; a stack override
 replaces an entire image readiness or health slot and is persisted with the
 machine.
 
-State schema version 2 migrates legacy registered images and machines with an
-explicit saved SSH user to an explicit SSH readiness registration. New image
-builds receive no such fallback.
+The historical probe-state upgrade migrated legacy registered images and
+machines with an explicit saved SSH user to an explicit SSH readiness
+registration. New image builds receive no such fallback.

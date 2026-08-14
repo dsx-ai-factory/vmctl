@@ -1,6 +1,15 @@
 #!/bin/sh
 set -eu
 
+example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
+VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
+
+vm() {
+  "$VM_BIN" --state-dir "$STATE_DIR" "$@"
+}
+
 timeout_at=$(( $(date +%s) + 3600 ))
 for node in bmc-node-1 bmc-node-2; do
   until vm shell "$node" true >/dev/null 2>&1; do

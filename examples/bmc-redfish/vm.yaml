@@ -21,7 +21,7 @@ networks:
 vms:
   bmc-nat:
     build: nat-gateway
-    networks:
+    nics:
       - network: dataplane
         ip: 10.91.0.1/24
       - network: admin
@@ -35,8 +35,9 @@ vms:
         command: [sh, -c, "systemctl is-active --quiet nftables.service && systemctl is-active --quiet bmc-dhcp-relay.service"]
   bmc-pxe:
     build: pxe-server
-    network: admin
-    mac: "02:00:00:00:00:02"
+    nics:
+      - network: admin
+        mac: "02:00:00:00:00:02"
     wait_ready: true
     probes:
       readiness:
@@ -46,8 +47,9 @@ vms:
     depends_on: [bmc-nat]
   bmc-bmc-1:
     build: bmc
-    network: admin
-    mac: "02:00:00:00:00:11"
+    nics:
+      - network: admin
+        mac: "02:00:00:00:00:11"
     wait_ready: true
     probes:
       readiness:
@@ -57,8 +59,9 @@ vms:
     depends_on: [bmc-pxe]
   bmc-bmc-2:
     build: bmc
-    network: admin
-    mac: "02:00:00:00:00:12"
+    nics:
+      - network: admin
+        mac: "02:00:00:00:00:12"
     wait_ready: true
     probes:
       readiness:
@@ -69,8 +72,9 @@ vms:
   bmc-node-1:
     build: node
     memory_mib: 10240
-    network: dataplane
-    mac: "02:00:00:00:00:21"
+    nics:
+      - network: dataplane
+        mac: "02:00:00:00:00:21"
     wait_ready: true
     probes:
       readiness:
@@ -81,8 +85,9 @@ vms:
   bmc-node-2:
     build: node
     memory_mib: 10240
-    network: dataplane
-    mac: "02:00:00:00:00:22"
+    nics:
+      - network: dataplane
+        mac: "02:00:00:00:00:22"
     wait_ready: true
     probes:
       readiness:

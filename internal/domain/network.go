@@ -15,13 +15,17 @@ type Network struct {
 }
 
 type NetworkAttachment struct {
-	NetworkID          string
-	Bridge             string
-	Tap                string
-	MTU                int
+	NICs               []NICAttachment
 	AllowEgress        bool
 	NamespacePID       int
 	NamespaceHolderPID int
-	TapFile            *os.File
 	NamespaceFile      *os.File
+}
+
+type NICAttachment struct {
+	NetworkID string
+	Bridge    string
+	Tap       string
+	MTU       int
+	TapFile   *os.File
 }

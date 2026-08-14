@@ -235,12 +235,12 @@ profiles or examples layered on the basic topology.
 
 ## Dependencies
 
-This plan depends on:
+Ordered host-facing, fabric, and admin NICs are implemented as documented in
+`docs/design.md`. The remaining dependencies are:
 
-1. `TODO/multi-nic-support.md` for ordered host-facing, fabric, and admin NICs.
-2. `TODO/bmc-stack-bindings.md` for durable BMC bindings and Redfish-capable power
+1. `TODO/bmc-stack-bindings.md` for durable BMC bindings and Redfish-capable power
    control.
-3. Generic guest network configuration or a clearly documented build-time
+2. Generic guest network configuration or a clearly documented build-time
    configuration strategy.
 
 The multi-NIC and BMC designs should not become DPU-specific. DPU composition

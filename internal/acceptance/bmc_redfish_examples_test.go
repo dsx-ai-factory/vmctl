@@ -23,17 +23,17 @@ func TestBMCRedfishExampleHasDualPlaneContract(t *testing.T) {
 		}
 	}
 	nat := config.VMs["bmc-nat"]
-	natNICs := vmstack.NICConfigs(nat)
+	natNICs := nat.NICs
 	if !nat.AllowEgress || len(natNICs) != 2 || natNICs[0].Network != "dataplane" || natNICs[1].Network != "admin" {
 		t.Fatalf("NAT does not span dataplane and admin with egress: %+v", nat)
 	}
 	for _, name := range []string{"bmc-pxe", "bmc-bmc-1", "bmc-bmc-2"} {
-		if config.VMs[name].Network != "admin" {
+		if len(config.VMs[name].NICs) != 1 || config.VMs[name].NICs[0].Network != "admin" {
 			t.Fatalf("%s is not admin-only: %+v", name, config.VMs[name])
 		}
 	}
 	for _, name := range []string{"bmc-node-1", "bmc-node-2"} {
-		if config.VMs[name].Network != "dataplane" || config.VMs[name].AllowEgress {
+		if len(config.VMs[name].NICs) != 1 || config.VMs[name].NICs[0].Network != "dataplane" || config.VMs[name].AllowEgress {
 			t.Fatalf("%s is not dataplane-only behind NAT: %+v", name, config.VMs[name])
 		}
 	}
@@ -82,7 +82,7 @@ func TestBMCRedfishExampleContainsInventoryResetInstallHandoff(t *testing.T) {
 	if !strings.Contains(config, "directory: ../simple-pxe/workload") {
 		t.Fatal("node build does not reuse the simple-pxe workload build directory")
 	}
-	if !strings.Contains(run, "vm stack up --build -f examples/bmc-redfish/vm.yaml") {
+	if !strings.Contains(run, `vm stack up --build -f "$example_dir/vm.yaml"`) {
 		t.Fatal("run script does not build the current stack config")
 	}
 	for _, want := range []string{"vm shell bmc-nat ip -4 address show dev enp0s3 | grep", `vm shell "$node" ip route get 10.90.0.2 | grep`} {

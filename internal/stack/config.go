@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sort"
@@ -37,25 +39,26 @@ type NetworkConfig struct {
 }
 
 type VMConfig struct {
-	Build        string        `yaml:"build,omitempty"`
-	Image        string        `yaml:"image,omitempty"`
-	Profile      string        `yaml:"profile,omitempty"`
-	CPUs         int           `yaml:"cpus,omitempty"`
-	MemoryMiB    int           `yaml:"memory_mib,omitempty"`
-	Network      string        `yaml:"network,omitempty"`
-	IP           string        `yaml:"ip,omitempty"`
-	MAC          string        `yaml:"mac,omitempty"`
-	Networks     []VMNICConfig `yaml:"networks,omitempty"`
-	AllowEgress  bool          `yaml:"allow_egress,omitempty"`
-	WaitReady    bool          `yaml:"wait_ready,omitempty"`
-	ReadyTimeout string        `yaml:"ready_timeout,omitempty"`
-	Probes       *ProbeConfig  `yaml:"probes,omitempty"`
-	DependsOn    []string      `yaml:"depends_on,omitempty"`
+	Build        string       `yaml:"build,omitempty"`
+	Image        string       `yaml:"image,omitempty"`
+	Profile      string       `yaml:"profile,omitempty"`
+	CPUs         int          `yaml:"cpus,omitempty"`
+	MemoryMiB    int          `yaml:"memory_mib,omitempty"`
+	Network      string       `yaml:"network,omitempty"`
+	IP           string       `yaml:"ip,omitempty"`
+	MAC          string       `yaml:"mac,omitempty"`
+	NICs         []NICConfig  `yaml:"nics,omitempty"`
+	AllowEgress  bool         `yaml:"allow_egress,omitempty"`
+	WaitReady    bool         `yaml:"wait_ready,omitempty"`
+	ReadyTimeout string       `yaml:"ready_timeout,omitempty"`
+	Probes       *ProbeConfig `yaml:"probes,omitempty"`
+	DependsOn    []string     `yaml:"depends_on,omitempty"`
 }
 
-type VMNICConfig struct {
+type NICConfig struct {
 	Network string `yaml:"network"`
 	IP      string `yaml:"ip,omitempty"`
+	MAC     string `yaml:"mac,omitempty"`
 }
 
 type ProbeConfig struct {
@@ -134,8 +137,37 @@ func Load(path string) (Config, error) {
 		config.Networks[name] = network
 	}
 	for name, vm := range config.VMs {
-		if len(vm.Networks) == 0 && vm.Network == "" {
-			vm.Network = "default"
+		legacyNIC := vm.Network != "" || vm.IP != "" || vm.MAC != ""
+		if legacyNIC && len(vm.NICs) != 0 {
+			return Config{}, fmt.Errorf("VM %q mixes singular network fields with nics", name)
+		}
+		if len(vm.NICs) == 0 {
+			network := vm.Network
+			if network == "" {
+				network = "default"
+			}
+			vm.NICs = []NICConfig{{Network: network, IP: vm.IP, MAC: vm.MAC}}
+			vm.Network, vm.IP, vm.MAC = "", "", ""
+		}
+		for index := range vm.NICs {
+			nic := &vm.NICs[index]
+			if nic.IP != "" {
+				prefix, parseErr := netip.ParsePrefix(nic.IP)
+				if parseErr != nil {
+					return Config{}, fmt.Errorf("VM %q NIC %q has invalid IP %q: %w", name, nic.Network, nic.IP, parseErr)
+				}
+				nic.IP = prefix.String()
+			}
+			if nic.MAC != "" {
+				parsed, parseErr := net.ParseMAC(nic.MAC)
+				if parseErr != nil || len(parsed) != 6 {
+					return Config{}, fmt.Errorf("VM %q NIC %q has invalid MAC %q", name, nic.Network, nic.MAC)
+				}
+				if parsed[0]&1 != 0 {
+					return Config{}, fmt.Errorf("VM %q NIC %q has multicast MAC %q", name, nic.Network, nic.MAC)
+				}
+				nic.MAC = parsed.String()
+			}
 		}
 		if vm.WaitReady && vm.ReadyTimeout == "" {
 			vm.ReadyTimeout = "30m"
@@ -243,18 +275,20 @@ func (c Config) Validate() error {
 				return fmt.Errorf("VM %q references unknown build %q", name, vm.Build)
 			}
 		}
-		if len(vm.Networks) != 0 && (vm.Network != "" || vm.IP != "" || vm.MAC != "") {
-			return fmt.Errorf("VM %q cannot combine networks with legacy network, ip, or mac fields", name)
-		}
-		seenNetworks := make(map[string]struct{})
-		for _, nic := range NICConfigs(vm) {
+		seenNetworks := make(map[string]bool, len(vm.NICs))
+		seenMACs := make(map[string]bool, len(vm.NICs))
+		for _, nic := range vm.NICs {
 			if nic.Network == "" {
-				return fmt.Errorf("VM %q has a network attachment without a network name", name)
+				return fmt.Errorf("VM %q has a NIC without a network", name)
 			}
-			if _, exists := seenNetworks[nic.Network]; exists {
+			if seenNetworks[nic.Network] {
 				return fmt.Errorf("VM %q attaches network %q more than once", name, nic.Network)
 			}
-			seenNetworks[nic.Network] = struct{}{}
+			seenNetworks[nic.Network] = true
+			if nic.MAC != "" && seenMACs[nic.MAC] {
+				return fmt.Errorf("VM %q uses MAC %q more than once", name, nic.MAC)
+			}
+			seenMACs[nic.MAC] = nic.MAC != ""
 			if nic.Network != "default" {
 				if _, ok := c.Networks[nic.Network]; !ok {
 					return fmt.Errorf("VM %q references unknown network %q", name, nic.Network)
@@ -283,17 +317,6 @@ func (c Config) Validate() error {
 	}
 	_, err := c.VMOrder()
 	return err
-}
-
-func NICConfigs(vm VMConfig) []VMNICConfig {
-	if len(vm.Networks) != 0 {
-		return vm.Networks
-	}
-	network := vm.Network
-	if network == "" {
-		network = "default"
-	}
-	return []VMNICConfig{{Network: network, IP: vm.IP}}
 }
 
 func (c Config) VMOrder() ([]string, error) {

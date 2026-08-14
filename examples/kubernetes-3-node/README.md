@@ -7,9 +7,9 @@ reach registries through that ordinary VM.
 
 K3s supplies containerd, kubectl, and the default Flannel VXLAN pod network.
 
-The current example is deliberately single-plane because `vm` currently
-supports one managed NIC per machine. Kubernetes API, kubelet, and Flannel
-traffic share the private cluster network.
+This Kubernetes example remains deliberately single-plane: Kubernetes API,
+kubelet, and Flannel traffic share the private cluster network. See the
+separate `examples/dual-plane` stack for the focused multi-NIC contract.
 
 This is a development cluster with one server, not a highly available
 Kubernetes deployment.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/macaddr"
 )
 
 var (
@@ -17,7 +18,6 @@ var (
 	ErrMachineRunning = errors.New("machine must be stopped before it can be destroyed")
 	ErrCIDExists      = errors.New("machine vsock CID already exists")
 	ErrMACExists      = errors.New("machine MAC address already exists on network")
-	ErrIPExists       = errors.New("machine IP address already exists on network")
 )
 
 func (s *Store) AddImage(image domain.Image) error {
@@ -279,15 +279,16 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 				return fmt.Errorf("%w: %q is %s", ErrMachineRunning, source.Name, source.State)
 			}
 			result = source
+			result.NICs = append([]domain.MachineNIC(nil), source.NICs...)
 			result.ID = clone.ID
 			result.Name = clone.Name
-			if len(clone.NICs) != 0 {
-				result.NICs = append([]domain.MachineNIC(nil), clone.NICs...)
-			} else if clone.MAC != "" && len(result.NICs) != 0 {
-				result.NICs = append([]domain.MachineNIC(nil), result.NICs...)
-				result.NICs[0].MAC = clone.MAC
+			for index := range result.NICs {
+				identity := result.NICs[index].NetworkID
+				if identity == "" {
+					identity = result.NICs[index].NetworkName
+				}
+				result.NICs[index].MAC = macaddr.ForAttachment(clone.ID, identity)
 			}
-			result.SyncNICCompatibility()
 			result.VsockCID = clone.VsockCID
 			if clone.DiskPath != "" {
 				result.DiskPath = clone.DiskPath
@@ -449,7 +450,24 @@ func resolveNetworkCandidate(target string, networks []domain.Network) (identifi
 }
 
 func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, excludeID string) error {
-	machine = normalizeMachineNICs(machine)
+	networks := make(map[string]struct{}, len(machine.NICs))
+	macs := make(map[string]struct{}, len(machine.NICs))
+	for _, nic := range machine.NICs {
+		networkIdentity := nic.NetworkID
+		if networkIdentity == "" {
+			networkIdentity = nic.NetworkName
+		}
+		if _, duplicate := networks[networkIdentity]; duplicate {
+			return fmt.Errorf("machine %q attaches network %q more than once", machine.Name, nic.NetworkName)
+		}
+		networks[networkIdentity] = struct{}{}
+		if nic.MAC != "" {
+			if _, duplicate := macs[nic.MAC]; duplicate {
+				return fmt.Errorf("%w: %s appears on multiple NICs for %q", ErrMACExists, nic.MAC, machine.Name)
+			}
+			macs[nic.MAC] = struct{}{}
+		}
+	}
 	for _, current := range existing {
 		if current.ID == excludeID {
 			continue
@@ -460,16 +478,10 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 		if machine.VsockCID != 0 && current.VsockCID == machine.VsockCID {
 			return fmt.Errorf("%w: %d", ErrCIDExists, machine.VsockCID)
 		}
-		current = normalizeMachineNICs(current)
 		for _, nic := range machine.NICs {
 			for _, currentNIC := range current.NICs {
-				sameNetwork := nic.NetworkID != "" && nic.NetworkID == currentNIC.NetworkID ||
-					nic.NetworkID == "" && nic.NetworkName == currentNIC.NetworkName
-				if sameNetwork && nic.MAC != "" && nic.MAC == currentNIC.MAC {
+				if nic.MAC != "" && currentNIC.NetworkName == nic.NetworkName && currentNIC.MAC == nic.MAC {
 					return fmt.Errorf("%w: %s on %q", ErrMACExists, nic.MAC, nic.NetworkName)
-				}
-				if sameNetwork && nic.IP != "" && nic.IP == currentNIC.IP {
-					return fmt.Errorf("%w: %s on %q", ErrIPExists, nic.IP, nic.NetworkName)
 				}
 			}
 		}

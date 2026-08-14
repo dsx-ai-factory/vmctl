@@ -2,7 +2,6 @@ package network
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/macaddr"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -97,78 +97,63 @@ func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
 	}
 }
 
-func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) ([]domain.NetworkAttachment, error) {
-	nics := machine.NICs
-	if len(nics) == 0 && machine.Network != "" {
-		nics = []domain.MachineNIC{{NetworkName: machine.Network, MAC: machine.MAC, IP: machine.IP}}
-	}
-	if len(nics) == 0 {
-		return nil, nil
-	}
+func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (domain.NetworkAttachment, error) {
 	anchor, holder, err := m.namespace(ctx)
 	if err != nil {
-		return nil, err
+		return domain.NetworkAttachment{}, err
+	}
+	attachment := domain.NetworkAttachment{
+		NamespacePID: anchor, NamespaceHolderPID: holder, AllowEgress: machine.AllowEgress,
 	}
 	if err := m.reconcileBridges(ctx, anchor); err != nil {
 		_ = m.Processes.Stop(holder)
-		return nil, err
+		return domain.NetworkAttachment{}, err
 	}
 	openTap := m.OpenTap
 	if openTap == nil {
 		openTap = openTapFile
 	}
+	for index, nic := range machine.NICs {
+		network, resolveErr := m.resolve(nic.NetworkName)
+		if resolveErr != nil {
+			m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
+			return domain.NetworkAttachment{}, resolveErr
+		}
+		tap := tapName(machine.ID, network.ID, index)
+		if err := m.prepareTap(ctx, anchor, network, tap); err != nil {
+			m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
+			return domain.NetworkAttachment{}, fmt.Errorf("prepare network %q: %w", network.Name, err)
+		}
+		tapFile, openErr := openTap(ctx, anchor, tap)
+		if openErr != nil {
+			_ = m.releaseTap(ctx, anchor, tap)
+			m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
+			return domain.NetworkAttachment{}, fmt.Errorf("open network %q TAP: %w", network.Name, openErr)
+		}
+		attachment.NICs = append(attachment.NICs, domain.NICAttachment{
+			NetworkID: network.ID, Bridge: network.Bridge, Tap: tap, MTU: network.MTU, TapFile: tapFile,
+		})
+	}
 	openNetNS := m.OpenNetNS
 	if openNetNS == nil {
 		openNetNS = func(pid int) (*os.File, error) { return os.Open(fmt.Sprintf("/proc/%d/ns/net", pid)) }
 	}
-	attachments := make([]domain.NetworkAttachment, 0, len(nics))
-	rollback := func() {
-		for _, attachment := range attachments {
-			if attachment.TapFile != nil {
-				_ = attachment.TapFile.Close()
-			}
-			if attachment.NamespaceFile != nil {
-				_ = attachment.NamespaceFile.Close()
-			}
-			_ = m.releaseTap(ctx, anchor, attachment.Tap)
-		}
-		_ = m.Processes.Stop(holder)
-	}
-	for _, nic := range nics {
-		network, resolveErr := m.resolve(nic.NetworkName)
-		if resolveErr != nil {
-			rollback()
-			return nil, resolveErr
-		}
-		if nic.NetworkID != "" && nic.NetworkID != network.ID {
-			rollback()
-			return nil, fmt.Errorf("network %q identity changed", nic.NetworkName)
-		}
-		tap := attachmentInterfaceName(machine.ID, network.ID)
-		attachment := domain.NetworkAttachment{
-			NetworkID: network.ID, Bridge: network.Bridge, Tap: tap, MTU: network.MTU,
-			NamespacePID: anchor, NamespaceHolderPID: holder,
-		}
-		if err := m.prepareTap(ctx, anchor, network, tap); err != nil {
-			_ = m.releaseTap(ctx, anchor, tap)
-			rollback()
-			return nil, fmt.Errorf("prepare network %q: %w", network.Name, err)
-		}
-		attachment.TapFile, err = openTap(ctx, anchor, tap)
-		if err != nil {
-			_ = m.releaseTap(ctx, anchor, tap)
-			rollback()
-			return nil, fmt.Errorf("open network %q TAP: %w", network.Name, err)
-		}
-		attachments = append(attachments, attachment)
-	}
-	attachments[0].NamespaceFile, err = openNetNS(anchor)
+	attachment.NamespaceFile, err = openNetNS(anchor)
 	if err != nil {
-		rollback()
-		return nil, fmt.Errorf("retain network namespace: %w", err)
+		m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
+		return domain.NetworkAttachment{}, fmt.Errorf("retain network namespace: %w", err)
 	}
-	attachments[0].AllowEgress = machine.AllowEgress
-	return attachments, nil
+	return attachment, nil
+}
+
+func (m *LinuxManager) cleanupPrepared(ctx context.Context, anchor, holder int, nics []domain.NICAttachment) {
+	for _, nic := range nics {
+		if nic.TapFile != nil {
+			_ = nic.TapFile.Close()
+		}
+		_ = m.releaseTap(ctx, anchor, nic.Tap)
+	}
+	_ = m.Processes.Stop(holder)
 }
 
 func openTapFile(ctx context.Context, namespacePID int, tap string) (*os.File, error) {
@@ -222,11 +207,11 @@ func SendTapFile(tap string, socketFD int) error {
 	return syscall.Sendmsg(socketFD, []byte{1}, syscall.UnixRights(int(file.Fd())), nil, 0)
 }
 
-func (m *LinuxManager) Release(ctx context.Context, attachments []domain.NetworkAttachment) error {
-	if len(attachments) == 0 {
+func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAttachment) error {
+	if len(attachment.NICs) == 0 {
 		return nil
 	}
-	anchor := attachments[0].NamespacePID
+	anchor := attachment.NamespacePID
 	if anchor == 0 || !m.Processes.Alive(anchor) {
 		anchor = m.existingNamespace()
 	}
@@ -238,10 +223,8 @@ func (m *LinuxManager) Release(ctx context.Context, attachments []domain.Network
 	// exits, and the kernel removes all of its links when the namespace closes.
 	// A stale TAP in a namespace retained by another VM is also safe: Prepare
 	// reconciles it before reuse, and the namespace eventually disappears.
-	for _, attachment := range attachments {
-		if attachment.Tap != "" {
-			_ = m.releaseTap(ctx, anchor, attachment.Tap)
-		}
+	for _, nic := range attachment.NICs {
+		_ = m.releaseTap(ctx, anchor, nic.Tap)
 	}
 	machines, err := m.Store.List()
 	if err != nil {
@@ -368,18 +351,22 @@ func processAlive(pid int) bool {
 }
 
 func (m *LinuxManager) resolve(name string) (domain.Network, error) {
+	return Resolve(m.Store, name)
+}
+
+func Resolve(store *state.Store, name string) (domain.Network, error) {
 	if name == "" {
 		name = "default"
 	}
 	if name != "default" {
-		return m.Store.ResolveNetwork(name)
+		return store.ResolveNetwork(name)
 	}
 	id, err := identifier.New()
 	if err != nil {
 		return domain.Network{}, err
 	}
 	network := domain.Network{ID: id, Name: "default", Bridge: interfaceName("vmb", id), MTU: 1500, CreatedAt: time.Now().UTC()}
-	return m.Store.EnsureDefaultNetwork(network)
+	return store.EnsureDefaultNetwork(network)
 }
 
 func interfaceName(prefix, id string) string {
@@ -391,18 +378,15 @@ func interfaceName(prefix, id string) string {
 	return prefix + compact
 }
 
-func attachmentInterfaceName(machineID, networkID string) string {
-	digest := sha256.Sum256([]byte(machineID + "\x00" + networkID))
-	return fmt.Sprintf("vmt%x", digest[:6])
+func tapName(machineID, networkID string, index int) string {
+	compact := strings.ReplaceAll(macaddr.ForID(machineID+"\x00"+networkID+"\x00"+strconv.Itoa(index)), ":", "")
+	return "vmt" + compact
 }
 
 func MACForID(id string) string {
-	digest := sha256.Sum256([]byte(id))
-	// Set the locally administered bit and clear the multicast bit.
-	digest[0] = (digest[0] | 0x02) & 0xfe
-	return fmt.Sprintf("%02x:%02x:%02x:%02x:%02x:%02x", digest[0], digest[1], digest[2], digest[3], digest[4], digest[5])
+	return macaddr.ForID(id)
 }
 
 func MACForAttachment(machineID, networkID string) string {
-	return MACForID(machineID + "\x00" + networkID)
+	return macaddr.ForAttachment(machineID, networkID)
 }

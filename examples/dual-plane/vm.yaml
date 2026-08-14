@@ -1,0 +1,34 @@
+name: dual-plane
+
+builds:
+  node:
+    directory: node
+    tag: dual-plane/node
+
+networks:
+  admin:
+    mtu: 1500
+  dataplane:
+    mtu: 1400
+
+vms:
+  dual-node-1:
+    build: node
+    nics:
+      - network: admin
+        ip: 10.80.0.11/24
+        mac: "02:00:00:80:00:11"
+      - network: dataplane
+        ip: 10.81.0.11/24
+        mac: "02:00:00:81:00:11"
+    wait_ready: true
+  dual-node-2:
+    build: node
+    nics:
+      - network: admin
+        ip: 10.80.0.12/24
+        mac: "02:00:00:80:00:12"
+      - network: dataplane
+        ip: 10.81.0.12/24
+        mac: "02:00:00:81:00:12"
+    wait_ready: true

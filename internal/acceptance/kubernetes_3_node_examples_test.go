@@ -20,7 +20,7 @@ func TestKubernetesThreeNodeExampleContract(t *testing.T) {
 		t.Fatalf("got %d VMs, want gateway plus three Kubernetes nodes", len(config.VMs))
 	}
 	gateway := config.VMs["kube-gateway"]
-	if !gateway.AllowEgress || gateway.Network != "cluster" {
+	if !gateway.AllowEgress || len(gateway.NICs) != 1 || gateway.NICs[0].Network != "cluster" {
 		t.Fatalf("gateway must provide cluster egress: %+v", gateway)
 	}
 	for _, name := range []string{"kube-control-1", "kube-worker-1", "kube-worker-2"} {
@@ -31,7 +31,7 @@ func TestKubernetesThreeNodeExampleContract(t *testing.T) {
 		if vm.AllowEgress {
 			t.Fatalf("%s bypasses the gateway", name)
 		}
-		if vm.Network != "cluster" || len(vm.DependsOn) != 1 || vm.DependsOn[0] != "kube-gateway" {
+		if len(vm.NICs) != 1 || vm.NICs[0].Network != "cluster" || len(vm.DependsOn) != 1 || vm.DependsOn[0] != "kube-gateway" {
 			t.Fatalf("%s is not attached behind the gateway: %+v", name, vm)
 		}
 	}

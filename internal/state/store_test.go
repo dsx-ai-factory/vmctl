@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -153,14 +154,19 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		ID: "machine-id", Name: "node", Image: "demo/base", DiskPath: "/disk", Arch: "x86_64",
 		Profile: "smart", MachineType: "q35", CPUModel: "host", NICModel: "virtio-net-pci",
 		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048,
-		NICs:        []domain.MachineNIC{{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"}},
+		NICs: []domain.MachineNIC{
+			{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"},
+			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02", IP: "10.1.0.2/24"},
+		},
 		AllowEgress: true, BootOnceNetwork: true, VsockCID: 42, SSHUser: "vm",
 		ImageProbes: registration, ProbeOverride: override, Probes: registration,
 		ReadinessObservation: &domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, ObservedAt: now, BootID: "boot", ExitCode: &exitCode, Detail: "ready\nnow"},
 		HealthObservation:    &domain.ProbeObservation{Kind: "health", Status: domain.ProbeUnhealthy, ObservedAt: now, BootID: "boot", Detail: "not ready"},
 		State:                domain.MachineRunning,
-		Runtime:              &domain.Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{{NetworkID: "network-id", Tap: "tap0"}}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123},
-		CreatedAt:            now, Stack: "demo",
+		Runtime: &domain.Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
+			{NetworkID: "network-id", Tap: "tap0"}, {NetworkID: "data-id", Tap: "tap1"},
+		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123},
+		CreatedAt: now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, CreatedAt: now, Stack: "demo"}
 	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
@@ -208,7 +214,11 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, schemaVersion+1, formatTime(time.Now())); err != nil {
+	var currentVersion int
+	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&currentVersion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO goose_db_version (version_id, is_applied) VALUES (?, 1)`, currentVersion+1); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {
@@ -219,9 +229,113 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	}
 }
 
+func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
+	store := New(t.TempDir())
+	db, err := store.database()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version int
+	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 2 {
+		t.Fatalf("migration version = %d, want 2", version)
+	}
+	for _, table := range []string{"machine_nics", "machine_runtime_nics"} {
+		var exists int
+		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if exists != 1 {
+			t.Fatalf("migration did not create %s", table)
+		}
+	}
+}
+
+func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := migrationFiles.ReadFile("migrations/00001_initial.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := strings.Split(string(baseline), "-- +goose Down")[0]
+	up = strings.Replace(up, "DROP TABLE IF EXISTS schema_migrations;", "", 1)
+	if _, err := db.Exec(up); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO schema_migrations VALUES (1, '2026-08-14T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO networks VALUES ('network-id', 'lab', 'vmbr0', 1500, '2026-08-14T00:00:00Z', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO machines VALUES (
+'machine-id', 'node', '', '', 'x86_64', '', '', '', '', '', 1, 512,
+'lab', '02:00:00:00:00:01', '10.0.0.2/24', 0, 0, 3, 'vm', 'stopped',
+'2026-08-14T00:00:00Z', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO machines VALUES (
+'default-machine', 'default-node', '', '', 'x86_64', '', '', '', '', '', 1, 512,
+'default', '02:00:00:00:00:02', '', 0, 0, 4, 'vm', 'stopped',
+'2026-08-14T00:00:00Z', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO machine_runtimes VALUES (
+'machine-id', '/pid', '/qmp', '/log', 'tap0', 'boot', '', '', 123)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := initializeSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	var networkID, mac string
+	if err := db.QueryRow(`SELECT network_id, mac FROM machine_nics WHERE machine_id = 'machine-id'`).Scan(&networkID, &mac); err != nil {
+		t.Fatal(err)
+	}
+	if networkID != "network-id" || mac != "02:00:00:00:00:01" {
+		t.Fatalf("migrated NIC = %q %q", networkID, mac)
+	}
+	var tap string
+	if err := db.QueryRow(`SELECT tap FROM machine_runtime_nics WHERE machine_id = 'machine-id'`).Scan(&tap); err != nil {
+		t.Fatal(err)
+	}
+	if tap != "tap0" {
+		t.Fatalf("migrated runtime TAP = %q", tap)
+	}
+	var defaultNetworkID string
+	if err := db.QueryRow(`SELECT network_id FROM machine_nics WHERE machine_id = 'default-machine'`).Scan(&defaultNetworkID); err != nil {
+		t.Fatal(err)
+	}
+	if defaultNetworkID == "" {
+		t.Fatal("legacy default NIC did not receive a canonical network ID")
+	}
+	networks, err := listNetworks(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(networks) != 2 || networks[1].Name != "default" && networks[0].Name != "default" {
+		t.Fatalf("migrated networks = %#v", networks)
+	}
+	var legacy int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy != 0 {
+		t.Fatal("legacy migration table remains after Goose adoption")
+	}
+}
+
 func TestMachineConstraintsRetainSentinelErrors(t *testing.T) {
 	store := New(t.TempDir())
-	first := domain.Machine{ID: "one", Name: "one", Network: "lab", MAC: "02:00:00:00:00:01", VsockCID: 42, State: domain.MachineStopped}
+	first := domain.Machine{ID: "one", Name: "one", NICs: []domain.MachineNIC{{NetworkName: "lab", MAC: "02:00:00:00:00:01"}}, VsockCID: 42, State: domain.MachineStopped}
 	if err := store.Add(first); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +346,7 @@ func TestMachineConstraintsRetainSentinelErrors(t *testing.T) {
 	}{
 		{name: "name", machine: domain.Machine{ID: "two", Name: "one"}, want: ErrNameExists},
 		{name: "cid", machine: domain.Machine{ID: "two", Name: "two", VsockCID: 42}, want: ErrCIDExists},
-		{name: "mac", machine: domain.Machine{ID: "two", Name: "two", Network: "lab", MAC: first.MAC}, want: ErrMACExists},
+		{name: "mac", machine: domain.Machine{ID: "two", Name: "two", NICs: []domain.MachineNIC{{NetworkName: "lab", MAC: first.NICs[0].MAC}}}, want: ErrMACExists},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -339,7 +453,13 @@ func TestStorePreservesAmbiguousMatches(t *testing.T) {
 
 func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	store := New(t.TempDir())
-	source := domain.Machine{ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped}
+	source := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped,
+		NICs: []domain.MachineNIC{
+			{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:11", IP: "10.0.0.2/24"},
+			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:12", IP: "10.1.0.2/24"},
+		},
+	}
 	if err := store.Add(source); err != nil {
 		t.Fatal(err)
 	}
@@ -350,6 +470,9 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	if clone.Image != "ubuntu" || clone.CPUs != 4 || clone.State != domain.MachineStopped || clone.Name != "copy" {
 		t.Fatalf("unexpected clone: %#v", clone)
 	}
+	if len(clone.NICs) != 2 || clone.NICs[0].IP != source.NICs[0].IP || clone.NICs[0].MAC == source.NICs[0].MAC || clone.NICs[1].MAC == source.NICs[1].MAC {
+		t.Fatalf("clone NIC identities = %#v", clone.NICs)
+	}
 }
 
 func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
@@ -358,7 +481,7 @@ func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
 	if err := store.AddNetwork(network); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{ID: "machine", Name: "node", Network: "cluster", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(domain.Machine{ID: "machine", Name: "node", NICs: []domain.MachineNIC{{NetworkID: network.ID, NetworkName: "cluster"}}, State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.RemoveNetwork("aa"); !errors.Is(err, ErrNetworkInUse) {

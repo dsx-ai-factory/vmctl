@@ -2,7 +2,7 @@
 
 `vm stack` is a finite, daemonless orchestration layer over the same image,
 network, and machine state used by the imperative commands. A strict YAML file
-describes builds, flat L2 networks, and ordered multi-NIC VMs.
+describes builds, flat L2 networks, and VMs with ordered network attachments.
 
 ```sh
 vm stack validate -f path/to/vm.yaml
@@ -23,21 +23,31 @@ topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
 
 Builds require `directory` and `tag`. A VM requires exactly one of
-`build` or `image`; it may also set `profile`, `cpus`, `memory_mib`,
+`build` or `image`; it may also set `profile`, `cpus`, `memory_mib`, `nics`,
 `allow_egress`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
-Networking may use the legacy singular `network`, `ip`, and `mac` fields, or
-an ordered `networks` collection:
+`nics` is an ordered sequence whose entries require `network` and may set
+optional `ip` and `mac` values:
 
 ```yaml
-networks:
-  - network: dataplane
-    ip: 10.91.0.1/24
-  - network: admin
-    ip: 10.90.0.1/24
+vms:
+  node:
+    image: demo/node
+    nics:
+      - network: admin
+        ip: 10.80.0.11/24
+        mac: "02:00:00:80:00:11"
+      - network: dataplane
+        ip: 10.81.0.11/24
 ```
 
-The two forms cannot be combined. Attachment order is guest NIC order, and a
-network may occur only once per VM. `probes` uses the structured override model documented in
+The sequence order is the guest NIC order. Omitted MACs are derived from the
+machine and network UUIDs and remain stable across restarts. Explicit MACs are
+normalized and become part of the immutable stack definition. A VM cannot
+attach the same network twice or repeat a MAC. Existing singular `network`,
+`ip`, and `mac` fields remain a one-NIC input compatibility form; mixing them
+with `nics` is rejected, and `stack config` emits the normalized `nics` form.
+
+`probes` uses the structured override model documented in
 [health-probes.md](health-probes.md); an SSH readiness probe may set `reboots` to require a
 specific number of availability transitions before dependent VMs start.
 Networks accept `mtu`, or `external: true` with the canonical `name` of an
@@ -52,8 +62,9 @@ ownership marker. Images are retained. Imperative lifecycle and shell commands
 work on stack VMs, while imperative destruction of owned machines or networks
 is rejected so cleanup stays stack-scoped.
 
-The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml) and
-[BMC/Redfish stack](../examples/bmc-redfish/vm.yaml) are executable examples.
+The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
+[BMC/Redfish stack](../examples/bmc-redfish/vm.yaml), and
+[dual-plane stack](../examples/dual-plane/vm.yaml) are executable examples.
 Point-to-point networks, storage, BMC bindings, secret inputs, source-spanned
 diagnostics, and automatic update/recreate reconciliation are separate planned
 features in `TODO/`.

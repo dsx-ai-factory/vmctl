@@ -8,9 +8,11 @@
 - `vm --state-dir <path> <command>` overrides the persistent state directory
   for that invocation. Otherwise `VM_STATE_DIR`, when set, overrides the
   platform user configuration directory.
-- Durable state lives in the internal SQLite database `state.db`. Schema
-  migrations are ordered and transactional; unknown future schema versions
-  fail closed. The database is not a supported user-editing API.
+- Durable state lives in the internal SQLite database `state.db`. Ordered
+  Goose SQL migrations are embedded in the binary and applied transactionally
+  when the store opens. Unknown future migration versions fail closed. The
+  database is not a supported user-editing API. See
+  [state-migrations.md](state-migrations.md).
 - Machines and images receive UUIDs. Commands accept an exact UUID or any
   unique UUID prefix. An ambiguous prefix fails and lists all matches.
 - `vm images`, `vm images list`, and `vm images ls` list registered images.
@@ -47,16 +49,24 @@
 
 - A `vm` network is a flat Ethernet segment only. It does not implicitly run
   DHCP, DNS, PXE, routing, or NAT.
-- Omitting `--network` selects the network named `default`.
-- `--network <name>` contains only a network name. `--ip <CIDR>` is separate.
-- Machine MAC addresses are stable and derived from the machine UUID by
-  default. `vm create` and `vm run` accept `--mac` when a lab protocol needs a
-  predeclared identity; duplicate addresses on the same managed network are
-  rejected.
+- `--network <name>` is repeatable and its order is the stable guest NIC order.
+  Omitting it creates one attachment to the network named `default`.
+- `--ip <network>:<CIDR>` and `--mac <network>:<MAC>` assign intent to one
+  attachment and are repeatable. Their unqualified legacy forms remain valid
+  for a machine with exactly one managed NIC.
+- Each managed attachment has a stable MAC derived from the machine UUID and
+  immutable network UUID. `vm create`, `vm run`, and stack `nics` entries may
+  override it when a lab protocol needs a predeclared identity. MACs are
+  normalized to 48-bit unicast form; duplicate MACs within a VM or on the same
+  managed network are rejected.
+- Ordered NIC state stores the immutable network UUID, display name, normalized
+  MAC, and optional IP intent. IP intent is persisted metadata and does not by
+  itself configure an arbitrary guest.
 - NAT gateways, DHCP servers, PXE servers, and DNS servers are ordinary VMs
   with explicit roles.
-- `--allow-egress` adds a second host-provided egress NIC backed by QEMU's
-  built-in userspace network stack; that backend name is not public CLI.
+- `--allow-egress` appends a host-provided egress NIC after all managed NICs,
+  backed by QEMU's built-in userspace network stack; that backend name is not
+  public CLI.
 - `--allow-egress` does not alter the ordinary L2 network and does not place a
   VM on the host's physical LAN.
 - A future `--bridge-host <bridge>` may explicitly attach a NIC to an existing
@@ -94,12 +104,12 @@
 - `vm` remains a daemonless, unprivileged CLI.
 - Detached QEMU processes are their own lifecycle anchors and expose QMP for
   later commands.
-- Per-machine network release is idempotent and best-effort. TAPs and bridges
-  are disposable kernel state, and their namespace may vanish concurrently
-  with VM termination.
+- Per-machine network release is idempotent and best-effort. Every managed NIC
+  has an independent TAP; TAPs and bridges are disposable kernel state, and
+  their namespace may vanish concurrently with VM termination.
 - QEMU runs in the host network namespace and holds the per-user network
-  namespace open as an inherited file descriptor. Private L2 TAP descriptors
-  are opened in that namespace and passed directly to QEMU.
+  namespace open as an inherited file descriptor. One private L2 TAP descriptor
+  per managed NIC is opened in that namespace and passed directly to QEMU.
 - Durable SQLite state describes networks and machines that should exist.
   SQLite WAL transactions allow concurrent readers while serializing focused
   mutations; no `vm` daemon or system SQLite installation is required. Kernel

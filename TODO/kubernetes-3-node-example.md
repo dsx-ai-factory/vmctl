@@ -77,13 +77,12 @@ These ranges are documentation examples only. They must be configurable and
 must not appear as workstation-dependent fixtures in core unit tests.
 
 The Kubernetes node address and API advertise address use the admin NIC.
-Flannel interface selection is explicit. After multi-NIC support lands,
-Flannel uses the dataplane NIC rather than relying on automatic interface
-selection.
+Flannel interface selection is explicit and uses the implemented ordered
+dataplane NIC rather than relying on automatic interface selection.
 
 The checked-in first phase runs K3s and Flannel VXLAN traffic over one managed
 L2 network and combines DHCP, DNS, and NAT in one gateway VM. The accepted
-final example may use separate planes after multi-NIC support lands.
+final example moves those roles onto the implemented separate planes.
 
 ## Proposed CLI
 
@@ -441,7 +440,7 @@ belong in example scripts.
 ## Related plans
 
 - `docs/yaml-stacks.md`
-- `TODO/multi-nic-support.md`
+- `docs/design.md`
 - `TODO/storage-and-bind-mounts.md`
 - `TODO/dpu-emulation.md`
 

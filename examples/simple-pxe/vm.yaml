@@ -17,20 +17,28 @@ builds:
 vms:
   nat-gateway:
     build: nat-gateway
-    ip: 10.77.0.1/24
+    nics:
+      - network: default
+        ip: 10.77.0.1/24
     allow_egress: true
     wait_ready: true
   pxe-server:
     build: pxe-server
-    ip: 10.77.0.2/24
+    nics:
+      - network: default
+        ip: 10.77.0.2/24
     wait_ready: true
     depends_on: [nat-gateway]
   dhcp-server:
     build: dhcp-server
-    ip: 10.77.0.3/24
+    nics:
+      - network: default
+        ip: 10.77.0.3/24
     wait_ready: true
     depends_on: [pxe-server]
   workload:
     build: workload
+    nics:
+      - network: default
     wait_ready: true
     depends_on: [dhcp-server]

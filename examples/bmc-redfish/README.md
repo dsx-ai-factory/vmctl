@@ -42,6 +42,9 @@ Run it from the repository root:
 ./examples/bmc-redfish/verify.sh
 ```
 
+The wrappers use `build/bin/vm` with repository-local `.state/` by default.
+Set `VM_BIN=/usr/local/bin/vm` to validate an installed binary.
+
 The builds, two networks, deterministic service/target MAC addresses,
 dependencies, and six VMs are declared in `vm.yaml`. The wrapper retains only
 guest service and Redfish probes that are specific to this demonstration.

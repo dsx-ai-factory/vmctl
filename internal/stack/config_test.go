@@ -80,24 +80,52 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 	}
 }
 
-func TestLoadOrderedMultiNICVM(t *testing.T) {
-	path := writeConfig(t, `name: dual
-networks:
-  admin: {mtu: 1500}
-  dataplane: {mtu: 1400}
+func TestLoadNormalizesOrderedNICsAndLegacyForm(t *testing.T) {
+	config, err := Load(writeConfig(t, `networks:
+  admin: {}
+  data: {}
 vms:
-  node:
+  multi:
     image: demo/node
-    networks:
-      - {network: admin, ip: 10.80.0.11/24}
-      - {network: dataplane, ip: 10.81.0.11/24}
-`)
-	config, err := Load(path)
+    nics:
+      - {network: admin, ip: "10.0.0.2/24", mac: "02-00-00-00-00-11"}
+      - {network: data}
+  legacy:
+    image: demo/node
+    network: admin
+    mac: "02:00:00:00:00:12"
+`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	nics := NICConfigs(config.VMs["node"])
-	if len(nics) != 2 || nics[0].Network != "admin" || nics[1].Network != "dataplane" {
-		t.Fatalf("NICs = %#v", nics)
+	multi := config.VMs["multi"]
+	if len(multi.NICs) != 2 || multi.NICs[0].Network != "admin" || multi.NICs[0].MAC != "02:00:00:00:00:11" {
+		t.Fatalf("normalized multi NICs = %#v", multi.NICs)
+	}
+	legacy := config.VMs["legacy"]
+	if len(legacy.NICs) != 1 || legacy.NICs[0].Network != "admin" || legacy.Network != "" || legacy.MAC != "" {
+		t.Fatalf("normalized legacy NIC = %#v", legacy)
+	}
+	data, err := Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "nics:") {
+		t.Fatalf("normalized config did not emit nics only:\n%s", data)
+	}
+}
+
+func TestLoadRejectsInvalidNICForms(t *testing.T) {
+	for name, vm := range map[string]string{
+		"mixed":     "network: lab\n    nics: [{network: lab}]",
+		"duplicate": "nics: [{network: lab}, {network: lab}]",
+		"multicast": `nics: [{network: lab, mac: "01:00:00:00:00:01"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, "networks:\n  lab: {}\nvms:\n  node:\n    image: demo/node\n    "+vm+"\n")
+			if _, err := Load(path); err == nil {
+				t.Fatal("Load succeeded, want NIC validation error")
+			}
+		})
 	}
 }

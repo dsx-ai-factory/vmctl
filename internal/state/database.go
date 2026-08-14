@@ -9,15 +9,14 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
-	"time"
 
+	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 )
 
 const (
-	databaseName  = "state.db"
-	lockName      = "state.lock"
-	schemaVersion = 2
+	databaseName = "state.db"
+	lockName     = "state.lock"
 )
 
 type Store struct {
@@ -130,39 +129,55 @@ func openDatabase(path string) (*sql.DB, error) {
 
 func initializeSchema(db *sql.DB) error {
 	ctx := context.Background()
-	var exists int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&exists); err != nil {
-		return fmt.Errorf("inspect state schema: %w", err)
+	var legacy, gooseTable int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&legacy); err != nil {
+		return fmt.Errorf("inspect legacy state schema: %w", err)
 	}
-	if exists != 0 {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'goose_db_version'`).Scan(&gooseTable); err != nil {
+		return fmt.Errorf("inspect Goose state schema: %w", err)
+	}
+	if legacy != 0 && gooseTable == 0 {
 		var version int
 		if err := db.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) FROM schema_migrations`).Scan(&version); err != nil {
-			return fmt.Errorf("read state schema version: %w", err)
+			return fmt.Errorf("read legacy state schema version: %w", err)
 		}
-		if version > schemaVersion {
-			return fmt.Errorf("unsupported state database schema version %d", version)
+		if version != 1 {
+			return fmt.Errorf("unsupported legacy state database schema version %d", version)
 		}
-		if version != schemaVersion {
-			return fmt.Errorf("incomplete state database schema version %d", version)
-		}
-		return nil
 	}
-	var otherTables int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&otherTables); err != nil {
-		return fmt.Errorf("inspect empty state database: %w", err)
-	}
-	if otherTables != 0 {
-		return errors.New("state database has tables but no schema migration history")
-	}
-	return withImmediate(db, func(conn *sql.Conn) error {
-		if _, err := conn.ExecContext(ctx, initialSchema); err != nil {
-			return fmt.Errorf("create state schema: %w", err)
+	if legacy == 0 && gooseTable == 0 {
+		var otherTables int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`).Scan(&otherTables); err != nil {
+			return fmt.Errorf("inspect empty state database: %w", err)
 		}
-		if _, err := conn.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, schemaVersion, formatTime(time.Now())); err != nil {
-			return fmt.Errorf("record state schema version: %w", err)
+		if otherTables != 0 {
+			return errors.New("state database has tables but no migration history")
 		}
-		return nil
-	})
+	}
+	migrationFS, err := migrations()
+	if err != nil {
+		return fmt.Errorf("open embedded state migrations: %w", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		return fmt.Errorf("initialize state migrations: %w", err)
+	}
+	sources := provider.ListSources()
+	if len(sources) == 0 {
+		return errors.New("state database has no embedded migrations")
+	}
+	targetVersion := sources[len(sources)-1].Version
+	if _, err := provider.Up(ctx); err != nil {
+		return fmt.Errorf("migrate state database: %w", err)
+	}
+	version, err := provider.GetDBVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("read state database migration version: %w", err)
+	}
+	if version != targetVersion {
+		return fmt.Errorf("incomplete state database migration version %d, want %d", version, targetVersion)
+	}
+	return nil
 }
 
 func withImmediate(db *sql.DB, fn func(*sql.Conn) error) (err error) {
@@ -226,103 +241,3 @@ func regularFileExists(path string) (bool, error) {
 	}
 	return true, nil
 }
-
-const initialSchema = `
-CREATE TABLE schema_migrations (
-    version INTEGER PRIMARY KEY,
-    applied_at TEXT NOT NULL
-);
-CREATE TABLE machines (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
-    image TEXT NOT NULL,
-    disk_path TEXT NOT NULL,
-    arch TEXT NOT NULL,
-    profile TEXT NOT NULL,
-    machine_type TEXT NOT NULL,
-    cpu_model TEXT NOT NULL,
-    nic_model TEXT NOT NULL,
-    firmware TEXT NOT NULL,
-    cpus INTEGER NOT NULL,
-    memory_mib INTEGER NOT NULL,
-    allow_egress INTEGER NOT NULL CHECK (allow_egress IN (0, 1)),
-    boot_once_network INTEGER NOT NULL CHECK (boot_once_network IN (0, 1)),
-    vsock_cid INTEGER NOT NULL,
-    ssh_user TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('stopped', 'running', 'frozen', '')),
-    created_at TEXT NOT NULL,
-    stack TEXT NOT NULL
-);
-CREATE UNIQUE INDEX machines_vsock_cid_unique ON machines(vsock_cid) WHERE vsock_cid != 0;
-CREATE INDEX machines_created_at ON machines(created_at, id);
-CREATE TABLE machine_nics (
-    machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
-    position INTEGER NOT NULL CHECK (position >= 0),
-    network_id TEXT NOT NULL,
-    network_name TEXT NOT NULL,
-    mac TEXT NOT NULL,
-    ip TEXT NOT NULL,
-    PRIMARY KEY (machine_id, position),
-    UNIQUE (machine_id, network_id),
-    UNIQUE (machine_id, network_name)
-);
-CREATE UNIQUE INDEX machine_nics_network_mac_unique ON machine_nics(network_id, mac) WHERE mac != '';
-CREATE UNIQUE INDEX machine_nics_network_ip_unique ON machine_nics(network_id, ip) WHERE ip != '';
-CREATE TABLE machine_runtimes (
-    machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
-    pid_file TEXT NOT NULL,
-    qmp_path TEXT NOT NULL,
-    log_path TEXT NOT NULL,
-    boot_id TEXT NOT NULL,
-    guest_agent_path TEXT NOT NULL,
-    serial_path TEXT NOT NULL,
-    namespace_pid INTEGER NOT NULL
-);
-CREATE TABLE machine_runtime_nics (
-    machine_id TEXT NOT NULL REFERENCES machine_runtimes(machine_id) ON DELETE CASCADE,
-    position INTEGER NOT NULL CHECK (position >= 0),
-    network_id TEXT NOT NULL,
-    tap TEXT NOT NULL,
-    PRIMARY KEY (machine_id, position)
-);
-CREATE TABLE machine_probe_configs (
-    machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
-    image_probes_json TEXT,
-    probe_override_json TEXT,
-    probes_json TEXT
-);
-CREATE TABLE machine_observations (
-    machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
-    slot TEXT NOT NULL CHECK (slot IN ('readiness', 'health')),
-    kind TEXT NOT NULL,
-    status TEXT NOT NULL,
-    observed_at TEXT NOT NULL,
-    boot_id TEXT NOT NULL,
-    exit_code INTEGER,
-    detail TEXT NOT NULL,
-    PRIMARY KEY (machine_id, slot)
-);
-CREATE TABLE networks (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
-    bridge TEXT NOT NULL,
-    mtu INTEGER NOT NULL,
-    created_at TEXT NOT NULL,
-    stack TEXT NOT NULL
-);
-CREATE INDEX networks_created_at ON networks(created_at, id);
-CREATE TABLE images (
-    id TEXT PRIMARY KEY,
-    tag TEXT NOT NULL UNIQUE,
-    disk_path TEXT NOT NULL,
-    format TEXT NOT NULL,
-    arch TEXT NOT NULL,
-    cpus INTEGER NOT NULL,
-    memory_mib INTEGER NOT NULL,
-    boot_once_network INTEGER NOT NULL CHECK (boot_once_network IN (0, 1)),
-    ssh_user TEXT NOT NULL,
-    probes_json TEXT,
-    created_at TEXT NOT NULL
-);
-CREATE INDEX images_created_at ON images(created_at, id);
-`

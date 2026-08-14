@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -419,9 +420,10 @@ func (c *CLI) run(args []string) int {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
 	name := flags.String("name", "", "machine name")
-	mac := flags.String("mac", "", "guest MAC address override")
-	var networkOptions machineNetworkOptions
-	networkOptions.bind(flags)
+	var networkNames, ips, macs stringList
+	flags.Var(&networkNames, "network", "repeatable flat L2 network name")
+	flags.Var(&ips, "ip", "repeatable [network:]guest address in CIDR notation")
+	flags.Var(&macs, "mac", "repeatable [network:]guest MAC address override")
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
 	probesFile := flags.String("probes-file", "", "JSON or YAML readiness and health overrides")
 	waitReady := flags.Bool("wait-ready", false, "wait for guest readiness")
@@ -436,10 +438,6 @@ func (c *CLI) run(args []string) int {
 	if *name == "" || flags.NArg() != 1 {
 		fmt.Fprintln(c.Stderr, "usage: vm run --name <name> [options] <image>")
 		return 2
-	}
-	networkRequests, err := networkOptions.attachments()
-	if err != nil {
-		return c.fail(err)
 	}
 	if *attach {
 		fmt.Fprintln(c.Stderr, "vm: --attach is not implemented yet")
@@ -464,15 +462,16 @@ func (c *CLI) run(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	nics, err := c.resolveMachineNICs(id, networkRequests, *mac)
-	if err != nil {
-		return c.fail(err)
-	}
 	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	diskPath, err := c.Disk.Clone(ctx, image, machineDir)
 	if err != nil {
+		return c.fail(err)
+	}
+	nics, err := buildMachineNICs(c.Store, id, networkNames, ips, macs)
+	if err != nil {
+		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
 	machine := domain.Machine{
@@ -728,14 +727,15 @@ func (c *CLI) create(args []string) int {
 	flags := flag.NewFlagSet("create", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
 	name := flags.String("name", "", "machine name")
-	mac := flags.String("mac", "", "guest MAC address override")
+	var networkNames, ips, macs stringList
+	flags.Var(&networkNames, "network", "repeatable flat L2 network name")
+	flags.Var(&ips, "ip", "repeatable [network:]guest address in CIDR notation")
+	flags.Var(&macs, "mac", "repeatable [network:]guest MAC address override")
 	image := flags.String("image", "", "image tag or ID")
 	profileName := flags.String("profile", "default", "Go-authored hardware profile")
 	arch := flags.String("arch", "", "machine architecture override")
 	cpus := flags.Int("cpus", 0, "virtual CPU override")
 	memory := flags.Int("memory", 0, "memory override in MiB")
-	var networkOptions machineNetworkOptions
-	networkOptions.bind(flags)
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
 	probesFile := flags.String("probes-file", "", "JSON or YAML readiness and health overrides")
 	if err := flags.Parse(args); err != nil {
@@ -745,21 +745,17 @@ func (c *CLI) create(args []string) int {
 		fmt.Fprintln(c.Stderr, "usage: vm create --name <name> [--image <image>]")
 		return 2
 	}
-	networkRequests, err := networkOptions.attachments()
-	if err != nil {
-		return c.fail(err)
-	}
 	id, err := identifier.New()
-	if err != nil {
-		return c.fail(err)
-	}
-	nics, err := c.resolveMachineNICs(id, networkRequests, *mac)
 	if err != nil {
 		return c.fail(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	definition, err := c.Profiles.Resolve(ctx, *profileName)
+	if err != nil {
+		return c.fail(err)
+	}
+	nics, err := buildMachineNICs(c.Store, id, networkNames, ips, macs)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -837,34 +833,79 @@ func requestedMAC(raw, id string) (string, error) {
 	return mac.String(), nil
 }
 
-func (c *CLI) resolveMachineNICs(machineID string, requests []machineNetworkOption, macOverride string) ([]domain.MachineNIC, error) {
-	if macOverride != "" && len(requests) != 1 {
-		return nil, errors.New("--mac is accepted only with exactly one managed network")
+type stringList []string
+
+func (values *stringList) String() string { return strings.Join(*values, ",") }
+func (values *stringList) Set(value string) error {
+	*values = append(*values, value)
+	return nil
+}
+
+func buildMachineNICs(store *state.Store, machineID string, networkNames, ips, macs []string) ([]domain.MachineNIC, error) {
+	if len(networkNames) == 0 {
+		networkNames = []string{"default"}
 	}
-	nics := make([]domain.MachineNIC, 0, len(requests))
-	for _, request := range requests {
-		var network domain.Network
-		var err error
-		if request.Name == "default" {
-			network, err = c.ensureDefaultNetwork()
-		} else {
-			network, err = c.Store.ResolveNetwork(request.Name)
+	nics := make([]domain.MachineNIC, 0, len(networkNames))
+	byName := make(map[string]int, len(networkNames))
+	for _, requestedName := range networkNames {
+		if _, duplicate := byName[requestedName]; duplicate {
+			return nil, fmt.Errorf("network %q is attached more than once", requestedName)
 		}
+		network, err := vmnetwork.Resolve(store, requestedName)
 		if err != nil {
-			return nil, fmt.Errorf("resolve network %q: %w", request.Name, err)
+			return nil, err
 		}
-		mac := vmnetwork.MACForAttachment(machineID, network.ID)
-		if macOverride != "" {
-			mac, err = requestedMAC(macOverride, machineID)
-			if err != nil {
-				return nil, err
-			}
-		}
+		byName[requestedName] = len(nics)
 		nics = append(nics, domain.MachineNIC{
-			NetworkID: network.ID, NetworkName: network.Name, MAC: mac, IP: request.IP,
+			NetworkID: network.ID, NetworkName: network.Name,
+			MAC: vmnetwork.MACForAttachment(machineID, network.ID),
 		})
 	}
+	for _, raw := range ips {
+		index, value, err := attachmentValue(raw, networkNames, byName, "IP")
+		if err != nil {
+			return nil, err
+		}
+		if nics[index].IP != "" {
+			return nil, fmt.Errorf("network %q has more than one IP", networkNames[index])
+		}
+		prefix, err := netip.ParsePrefix(value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid IP address %q: %w", value, err)
+		}
+		nics[index].IP = prefix.String()
+	}
+	configuredMAC := make(map[int]bool, len(macs))
+	for _, raw := range macs {
+		index, value, err := attachmentValue(raw, networkNames, byName, "MAC")
+		if err != nil {
+			return nil, err
+		}
+		if configuredMAC[index] {
+			return nil, fmt.Errorf("network %q has more than one MAC", networkNames[index])
+		}
+		nics[index].MAC, err = requestedMAC(value, machineID)
+		if err != nil {
+			return nil, err
+		}
+		configuredMAC[index] = true
+	}
 	return nics, nil
+}
+
+func attachmentValue(raw string, networkNames []string, byName map[string]int, kind string) (int, string, error) {
+	for _, name := range networkNames {
+		if value, found := strings.CutPrefix(raw, name+":"); found {
+			if value == "" {
+				return 0, "", fmt.Errorf("%s for network %q is empty", kind, name)
+			}
+			return byName[name], value, nil
+		}
+	}
+	if len(networkNames) == 1 {
+		return 0, raw, nil
+	}
+	return 0, "", fmt.Errorf("%s %q must name an attached network as <network>:%s", kind, raw, strings.ToLower(kind))
 }
 
 func (c *CLI) profiles(args []string) int {
@@ -1023,15 +1064,15 @@ func (c *CLI) list(args []string) int {
 		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tSTATE\tHEALTH\tIMAGE\tCPUS\tMEMORY\tNETWORKS")
+	fmt.Fprintln(w, "ID\tNAME\tSTATE\tHEALTH\tIMAGE\tCPUS\tMEMORY\tNETWORKS\tIPS")
 	for _, machine := range machines {
 		health := "unknown"
 		if machine.HealthObservation != nil {
 			health = fmt.Sprintf("%s (%s ago)", machine.HealthObservation.Status, time.Since(machine.HealthObservation.ObservedAt).Round(time.Second))
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\n",
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
 			shortID(machine.ID), machine.Name, machine.State, health, valueOrDash(machine.Image),
-			machine.CPUs, machine.MemoryMiB, formatMachineNICs(machine.NICs))
+			machine.CPUs, machine.MemoryMiB, machineNetworks(machine), machineIPs(machine))
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
@@ -1039,19 +1080,22 @@ func (c *CLI) list(args []string) int {
 	return 0
 }
 
-func formatMachineNICs(nics []domain.MachineNIC) string {
-	if len(nics) == 0 {
-		return "-"
+func machineNetworks(machine domain.Machine) string {
+	values := make([]string, 0, len(machine.NICs))
+	for _, nic := range machine.NICs {
+		values = append(values, nic.NetworkName)
 	}
-	values := make([]string, 0, len(nics))
-	for _, nic := range nics {
-		value := nic.NetworkName
+	return valueOrDash(strings.Join(values, ","))
+}
+
+func machineIPs(machine domain.Machine) string {
+	values := make([]string, 0, len(machine.NICs))
+	for _, nic := range machine.NICs {
 		if nic.IP != "" {
-			value += "=" + nic.IP
+			values = append(values, nic.NetworkName+":"+nic.IP)
 		}
-		values = append(values, value)
 	}
-	return strings.Join(values, ",")
+	return valueOrDash(strings.Join(values, ","))
 }
 
 func (c *CLI) clone(args []string) int {
@@ -1089,13 +1133,8 @@ func (c *CLI) clone(args []string) int {
 			return c.fail(err)
 		}
 	}
-	cloneNICs := make([]domain.MachineNIC, len(source.NICs))
-	for index, nic := range source.NICs {
-		cloneNICs[index] = nic
-		cloneNICs[index].MAC = vmnetwork.MACForAttachment(id, nic.NetworkID)
-	}
 	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{
-		ID: id, Name: *name, NICs: cloneNICs, VsockCID: vsock.CIDForID(id),
+		ID: id, Name: *name, VsockCID: vsock.CIDForID(id),
 		DiskPath: diskPath, CreatedAt: time.Now().UTC(),
 	})
 	if err != nil {

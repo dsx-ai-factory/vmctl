@@ -24,9 +24,6 @@ type Machine struct {
 	CPUs                 int                `json:"cpus"`
 	MemoryMiB            int                `json:"memory_mib"`
 	NICs                 []MachineNIC       `json:"nics"`
-	Network              string             `json:"-"` // compatibility mirror of the first NIC
-	MAC                  string             `json:"-"` // compatibility mirror of the first NIC
-	IP                   string             `json:"-"` // compatibility mirror of the first NIC
 	AllowEgress          bool               `json:"allow_egress,omitempty"`
 	BootOnceNetwork      bool               `json:"boot_once_network,omitempty"`
 	VsockCID             uint32             `json:"vsock_cid"`
@@ -47,7 +44,6 @@ type Runtime struct {
 	QMPPath        string       `json:"qmp_path"`
 	LogPath        string       `json:"log_path"`
 	NICs           []RuntimeNIC `json:"nics,omitempty"`
-	Tap            string       `json:"-"` // compatibility mirror of the first runtime NIC
 	BootID         string       `json:"boot_id,omitempty"`
 	GuestAgentPath string       `json:"guest_agent_path,omitempty"`
 	SerialPath     string       `json:"serial_path,omitempty"`
@@ -64,20 +60,4 @@ type MachineNIC struct {
 type RuntimeNIC struct {
 	NetworkID string `json:"network_id"`
 	Tap       string `json:"tap"`
-}
-
-func (machine *Machine) SyncNICCompatibility() {
-	machine.Network, machine.MAC, machine.IP = "", "", ""
-	if len(machine.NICs) != 0 {
-		machine.Network = machine.NICs[0].NetworkName
-		machine.MAC = machine.NICs[0].MAC
-		machine.IP = machine.NICs[0].IP
-	}
-}
-
-func (runtime *Runtime) SyncNICCompatibility() {
-	runtime.Tap = ""
-	if len(runtime.NICs) != 0 {
-		runtime.Tap = runtime.NICs[0].Tap
-	}
 }
