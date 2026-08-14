@@ -1065,5 +1065,7 @@ Other commands:
 }
 
 func Main() {
-	os.Exit(New(os.Stdout, os.Stderr).Run(os.Args[1:]))
+	os.Exit(ExitCode())
 }
+
+func ExitCode() int { return New(os.Stdout, os.Stderr).Run(os.Args[1:]) }

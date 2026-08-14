@@ -1,0 +1,53 @@
+package main
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestProfilerServesPprofOnLoopback(t *testing.T) {
+	var stderr bytes.Buffer
+	profiler, err := startProfiler("127.0.0.1:0", &stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = profiler.Close() })
+
+	response, err := http.Get("http://" + profiler.listener.Addr().String() + "/debug/pprof/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %s", response.Status)
+	}
+	if _, err := io.Copy(io.Discard, response.Body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), "pprof listening") {
+		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestProfilerRejectsNonLoopbackAddress(t *testing.T) {
+	if _, err := startProfiler("0.0.0.0:0", io.Discard); err == nil {
+		t.Fatal("startProfiler accepted a non-loopback address")
+	}
+}
+
+func TestInternalCommandsDoNotStartProfiler(t *testing.T) {
+	t.Setenv(pprofAddressEnvironment, "127.0.0.1:0")
+	for _, command := range []string{"_vsock-connect", "_tap-open"} {
+		profiler, err := startProfilerFromEnvironment([]string{command}, io.Discard)
+		if err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		if profiler != nil {
+			_ = profiler.Close()
+			t.Fatalf("%s started a profiler", command)
+		}
+	}
+}
