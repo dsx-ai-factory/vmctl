@@ -13,7 +13,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 ## Implemented
 
 - Direct QEMU process launch and QMP start/stop/freeze/unfreeze lifecycle.
-- Atomic JSON state replacement with a process lock.
+- Owner-only SQLite state with WAL, full synchronous durability, transactional
+  schema versioning, concurrent read snapshots, and serialized mutations.
 - Per-invocation persistent state override through `--state-dir`, in addition
   to the `VM_STATE_DIR` default override.
 - Machine, image, and flat-L2 network catalogs.
@@ -31,7 +32,7 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   Wi-Fi, VPN, DNS, and route failover follow the host routing policy. QEMU runs
   in the host namespace while private L2 uses inherited TAP and network-
   namespace file descriptors.
-- Detached QEMUs retain the shared namespace; canonical JSON network state is
+- Detached QEMUs retain the shared namespace; canonical SQLite network state is
   replayed whenever a new namespace is required.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
@@ -75,7 +76,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Checksum verification for the temporary official Packer validation binary.
 - `git diff --check` and a clean worktree after each logical commit.
 - Probe schema, metadata, provider protocol, retry/deadline, QEMU argument,
-  state migration, observation invalidation, and CLI status unit tests.
+  SQLite round-trip, schema-version, concurrency, observation invalidation,
+  and CLI status unit tests.
 - Rootless four-VM runtime under AppArmor with KVM and vhost-vsock ACLs.
 - DHCP lease issuance and complete iPXE kernel/initrd/ISO transfer over the
   private bridge.

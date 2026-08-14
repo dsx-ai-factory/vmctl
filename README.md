@@ -49,6 +49,8 @@ build/bin/vm --state-dir .state doctor
 `--state-dir` overrides the persistent state location for one invocation. The
 `VM_STATE_DIR` environment variable remains available as a process-wide
 default; repository-local development uses the ignored `.state/` directory.
+The directory contains the internal `state.db` SQLite database and other
+owned runtime assets; callers should not edit the database directly.
 
 Runtime integration requires Linux/KVM plus QEMU. Packer remains an external
 build backend behind an interface. Egress uses QEMU's built-in userspace

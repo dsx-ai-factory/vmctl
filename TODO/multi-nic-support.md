@@ -198,7 +198,8 @@ code or tests.
 ## Implementation phases
 
 1. Add repeatable flag parsing and validation helpers with unit tests.
-2. Introduce ordered NIC domain/runtime models and legacy-state migration.
+2. Introduce ordered NIC domain/runtime models and a transactional SQLite
+   schema migration from the single-NIC tables.
 3. Generalize network preparation, TAP lifecycle, FD passing, and QEMU device
    addressing to slices.
 4. Update reconciliation, stop, destroy, clone, list output, and completion.
@@ -212,7 +213,7 @@ code or tests.
 
 - Parser tests for repeated flags, arbitrary ordering, legacy single-NIC
   syntax, duplicates, and unattached IP names.
-- State migration tests using a legacy one-NIC JSON fixture.
+- SQLite schema migration tests starting from the accepted single-NIC schema.
 - Stable MAC tests across reload/restart and distinct MAC tests across NICs and
   clones.
 - QEMU command tests for ordered NICs, calculated FD numbers, PCI addresses,
@@ -245,8 +246,8 @@ code or tests.
 - Ambiguous semantics if the same network is attached twice.
 - Misleading IP state until generic guest injection exists.
 - MTU mismatch between a dataplane underlay and guest overlay.
-- Destructive state migration if legacy fields are removed before a successful
-  atomic write.
+- Destructive schema migration if legacy columns are removed before the new
+  NIC rows are populated and verified in the same transaction.
 
 ## Unresolved decisions
 

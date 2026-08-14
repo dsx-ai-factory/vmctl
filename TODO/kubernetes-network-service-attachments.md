@@ -44,7 +44,7 @@ objects, or installation assumptions.
   verified live runtime resources.
 - Add `vm network ls` as an alias for `vm network list`, with runtime status,
   and add `--all` to include destroyed-network history.
-- Preserve atomic, locked state changes and rootless VM operation.
+- Preserve transactional SQLite state changes and rootless VM operation.
 - Provide a separate example adapter and MicroK8s/Multus PXE demonstration.
 
 ## Non-goals for the first implementation
@@ -497,7 +497,7 @@ portable source and tests must not contain developer-machine values.
 - Unknown or identity-mismatched namespace pins are reported rather than
   automatically entered or removed.
 - Export creation/removal and reconciliation are idempotent and do not corrupt
-  canonical JSON state or leak verified stale namespaces and veths.
+  canonical SQLite state or leak verified stale namespaces and veths.
 - Existing single- and multi-NIC VM behavior remains rootless and works across
   independently pinned per-network namespaces.
 - A MicroK8s PXE pod receives a secondary interface through a separate adapter,

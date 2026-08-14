@@ -116,6 +116,7 @@ func (c *CLI) Run(args []string) int {
 	if stateDir != "" {
 		c.useStateDir(stateDir)
 	}
+	defer c.Store.Close() //nolint:errcheck
 	if len(args) == 0 {
 		c.printHelp(c.Stderr)
 		return 2
@@ -201,6 +202,7 @@ func parseGlobalOptions(args []string) ([]string, string, error) {
 }
 
 func (c *CLI) useStateDir(dir string) {
+	_ = c.Store.Close()
 	store := state.New(dir)
 	c.Store = store
 	if manager, ok := c.Network.(*vmnetwork.LinuxManager); ok {

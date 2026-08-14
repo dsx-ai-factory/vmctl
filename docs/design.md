@@ -8,6 +8,9 @@
 - `vm --state-dir <path> <command>` overrides the persistent state directory
   for that invocation. Otherwise `VM_STATE_DIR`, when set, overrides the
   platform user configuration directory.
+- Durable state lives in the internal SQLite database `state.db`. Schema
+  migrations are ordered and transactional; unknown future schema versions
+  fail closed. The database is not a supported user-editing API.
 - Machines and images receive UUIDs. Commands accept an exact UUID or any
   unique UUID prefix. An ambiguous prefix fails and lists all matches.
 - `vm ls -q` prints canonical machine UUIDs only. `vm destroy` accepts one or
@@ -89,9 +92,11 @@
 - QEMU runs in the host network namespace and holds the per-user network
   namespace open as an inherited file descriptor. Private L2 TAP descriptors
   are opened in that namespace and passed directly to QEMU.
-- Durable JSON state describes networks and machines that should exist. Kernel
-  namespaces, bridges, TAPs, PIDs, and sockets are disposable runtime state and
-  are recreated or reconciled by later CLI invocations.
+- Durable SQLite state describes networks and machines that should exist.
+  SQLite WAL transactions allow concurrent readers while serializing focused
+  mutations; no `vm` daemon or system SQLite installation is required. Kernel
+  namespaces, bridges, TAPs, PIDs, and sockets are disposable runtime state
+  and are recreated or reconciled by later CLI invocations.
 - The userspace egress NIC opens ordinary host sockets, so it follows wired,
   Wi-Fi, VPN, DNS, and route changes without selecting a host interface.
 - On Ubuntu, the root-owned installed `vm` executable has a narrowly scoped

@@ -1,10 +1,11 @@
 package state
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,29 +33,205 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 	}
 }
 
-func TestVersionOneStateMigratesExplicitSSHMetadataIdempotently(t *testing.T) {
+func TestFreshStoreCreatesSecureSQLiteState(t *testing.T) {
 	dir := t.TempDir()
-	legacy := `{"version":1,"machines":[{"id":"machine","name":"node","ssh_user":"vm","state":"stopped"}],"networks":[],"images":[{"id":"image","tag":"demo/base","ssh_user":"vm"}]}`
-	if err := os.WriteFile(filepath.Join(dir, "state.json"), []byte(legacy), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	store := New(dir)
-	machine, err := store.Resolve("node")
+	if machines, err := store.List(); err != nil || len(machines) != 0 {
+		t.Fatalf("List() = %#v, %v", machines, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{databaseName, lockName} {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("%s mode = %o, want owner-only", name, info.Mode().Perm())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "state.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state.json stat error = %v, want not exist", err)
+	}
+}
+
+func TestDatabasePragmas(t *testing.T) {
+	store := New(t.TempDir())
+	db, err := store.database()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if machine.Probes == nil || machine.Probes.Readiness.Provider != "ssh" {
-		t.Fatalf("machine = %#v", machine)
+	var journalMode string
+	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode); err != nil {
+		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
+	if journalMode != "wal" {
+		t.Fatalf("journal_mode = %q, want wal", journalMode)
+	}
+	for name, want := range map[string]int{
+		"busy_timeout": 5000,
+		"foreign_keys": 1,
+		"synchronous":  2,
+	} {
+		var got int
+		if err := db.QueryRow(`PRAGMA ` + name).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("%s = %d, want %d", name, got, want)
+		}
+	}
+}
+
+func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 8, 13, 12, 34, 56, 789, time.UTC)
+	exitCode := 7
+	registration := &domain.ProbeRegistration{Version: 1, Readiness: &domain.ProbeSpec{
+		Provider: "ssh", User: "vm", Command: []string{"true"}, Timeout: domain.ProbeDuration(time.Second), Attempts: 2,
+	}}
+	override := &domain.ProbeOverride{Version: 1, HealthDisabled: true}
+	wantMachine := domain.Machine{
+		ID: "machine-id", Name: "node", Image: "demo/base", DiskPath: "/disk", Arch: "x86_64",
+		Profile: "smart", MachineType: "q35", CPUModel: "host", NICModel: "virtio-net-pci",
+		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048, Network: "lab", MAC: "02:00:00:00:00:01",
+		IP: "10.0.0.2/24", AllowEgress: true, BootOnceNetwork: true, VsockCID: 42, SSHUser: "vm",
+		ImageProbes: registration, ProbeOverride: override, Probes: registration,
+		ReadinessObservation: &domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, ObservedAt: now, BootID: "boot", ExitCode: &exitCode, Detail: "ready\nnow"},
+		HealthObservation:    &domain.ProbeObservation{Kind: "health", Status: domain.ProbeUnhealthy, ObservedAt: now, BootID: "boot", Detail: "not ready"},
+		State:                domain.MachineRunning,
+		Runtime:              &domain.Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log", Tap: "tap0", BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123},
+		CreatedAt:            now, Stack: "demo",
+	}
+	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, CreatedAt: now, Stack: "demo"}
+	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
+	store := New(dir)
+	if err := store.AddNetwork(wantNetwork); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddImage(wantImage); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(wantMachine); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = New(dir)
+	gotMachine, err := store.Resolve("node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"version": 2`) {
-		t.Fatalf("state was not migrated: %s", data)
-	}
-	if _, err := New(dir).Resolve("node"); err != nil {
+	gotNetwork, err := store.ResolveNetwork("lab")
+	if err != nil {
 		t.Fatal(err)
+	}
+	gotImage, err := store.ResolveImage("demo/base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSONEqual(t, gotMachine, wantMachine)
+	assertJSONEqual(t, gotNetwork, wantNetwork)
+	assertJSONEqual(t, gotImage, wantImage)
+}
+
+func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	if _, err := store.List(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, schemaVersion+1, formatTime(time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(dir).List(); err == nil {
+		t.Fatal("List() accepted a future database schema")
+	}
+}
+
+func TestMachineConstraintsRetainSentinelErrors(t *testing.T) {
+	store := New(t.TempDir())
+	first := domain.Machine{ID: "one", Name: "one", Network: "lab", MAC: "02:00:00:00:00:01", VsockCID: 42, State: domain.MachineStopped}
+	if err := store.Add(first); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name    string
+		machine domain.Machine
+		want    error
+	}{
+		{name: "name", machine: domain.Machine{ID: "two", Name: "one"}, want: ErrNameExists},
+		{name: "cid", machine: domain.Machine{ID: "two", Name: "two", VsockCID: 42}, want: ErrCIDExists},
+		{name: "mac", machine: domain.Machine{ID: "two", Name: "two", Network: "lab", MAC: first.MAC}, want: ErrMACExists},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if err := store.Add(test.machine); !errors.Is(err, test.want) {
+				t.Fatalf("Add() error = %v, want %v", err, test.want)
+			}
+		})
+	}
+}
+
+func TestConcurrentStoresSerializeDuplicateMachineNames(t *testing.T) {
+	dir := t.TempDir()
+	const count = 8
+	errorsByWriter := make(chan error, count)
+	var ready sync.WaitGroup
+	ready.Add(count)
+	start := make(chan struct{})
+	for index := 0; index < count; index++ {
+		go func(index int) {
+			ready.Done()
+			<-start
+			store := New(dir)
+			defer store.Close()
+			errorsByWriter <- store.Add(domain.Machine{ID: string(rune('a' + index)), Name: "node", State: domain.MachineStopped})
+		}(index)
+	}
+	ready.Wait()
+	close(start)
+	var succeeded, duplicates int
+	for index := 0; index < count; index++ {
+		err := <-errorsByWriter
+		switch {
+		case err == nil:
+			succeeded++
+		case errors.Is(err, ErrNameExists):
+			duplicates++
+		default:
+			t.Fatalf("concurrent Add error = %v", err)
+		}
+	}
+	if succeeded != 1 || duplicates != count-1 {
+		t.Fatalf("succeeded = %d, duplicates = %d", succeeded, duplicates)
+	}
+}
+
+func assertJSONEqual(t *testing.T, got, want any) {
+	t.Helper()
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("round trip mismatch:\n got %s\nwant %s", gotJSON, wantJSON)
 	}
 }
 

@@ -1,0 +1,348 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"reflect"
+	"time"
+
+	"github.com/awrenn/vm/internal/domain"
+)
+
+type sqlRunner interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+const machineColumns = `id, name, image, disk_path, arch, profile, machine_type,
+cpu_model, nic_model, firmware, cpus, memory_mib, network_name, mac, ip,
+allow_egress, boot_once_network, vsock_cid, ssh_user, state, created_at, stack`
+
+func listMachines(r sqlRunner) ([]domain.Machine, error) {
+	return queryMachines(r, `SELECT `+machineColumns+` FROM machines ORDER BY created_at, id`)
+}
+
+func queryMachines(r sqlRunner, query string, args ...any) ([]domain.Machine, error) {
+	ctx := context.Background()
+	rows, err := r.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query machines: %w", err)
+	}
+	var machines []domain.Machine
+	for rows.Next() {
+		machine, err := scanMachine(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		machines = append(machines, machine)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close machine rows: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read machines: %w", err)
+	}
+	for index := range machines {
+		if err := hydrateMachine(r, &machines[index]); err != nil {
+			return nil, err
+		}
+	}
+	return machines, nil
+}
+
+type scanner interface{ Scan(...any) error }
+
+func scanMachine(row scanner) (domain.Machine, error) {
+	var machine domain.Machine
+	var allowEgress, bootOnce int
+	var state, createdAt string
+	err := row.Scan(
+		&machine.ID, &machine.Name, &machine.Image, &machine.DiskPath, &machine.Arch,
+		&machine.Profile, &machine.MachineType, &machine.CPUModel, &machine.NICModel,
+		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB, &machine.Network,
+		&machine.MAC, &machine.IP, &allowEgress, &bootOnce, &machine.VsockCID,
+		&machine.SSHUser, &state, &createdAt, &machine.Stack,
+	)
+	if err != nil {
+		return machine, fmt.Errorf("decode machine row: %w", err)
+	}
+	machine.AllowEgress = allowEgress != 0
+	machine.BootOnceNetwork = bootOnce != 0
+	machine.State = domain.MachineState(state)
+	machine.CreatedAt, err = parseTime(createdAt)
+	if err != nil {
+		return machine, fmt.Errorf("decode machine %q creation time: %w", machine.Name, err)
+	}
+	return machine, nil
+}
+
+func hydrateMachine(r sqlRunner, machine *domain.Machine) error {
+	ctx := context.Background()
+	var runtime domain.Runtime
+	err := r.QueryRowContext(ctx, `SELECT pid_file, qmp_path, log_path, tap, boot_id,
+guest_agent_path, serial_path, namespace_pid FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+		&runtime.PIDFile, &runtime.QMPPath, &runtime.LogPath, &runtime.Tap, &runtime.BootID,
+		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
+	)
+	if err == nil {
+		machine.Runtime = &runtime
+	} else if err != sql.ErrNoRows {
+		return fmt.Errorf("load runtime for machine %q: %w", machine.Name, err)
+	}
+
+	var imageProbes, override, probes sql.NullString
+	err = r.QueryRowContext(ctx, `SELECT image_probes_json, probe_override_json, probes_json
+FROM machine_probe_configs WHERE machine_id = ?`, machine.ID).Scan(&imageProbes, &override, &probes)
+	if err == nil {
+		if err := decodeOptionalJSON(imageProbes, &machine.ImageProbes); err != nil {
+			return fmt.Errorf("decode image probes for machine %q: %w", machine.Name, err)
+		}
+		if err := decodeOptionalJSON(override, &machine.ProbeOverride); err != nil {
+			return fmt.Errorf("decode probe override for machine %q: %w", machine.Name, err)
+		}
+		if err := decodeOptionalJSON(probes, &machine.Probes); err != nil {
+			return fmt.Errorf("decode effective probes for machine %q: %w", machine.Name, err)
+		}
+	} else if err != sql.ErrNoRows {
+		return fmt.Errorf("load probes for machine %q: %w", machine.Name, err)
+	}
+
+	rows, err := r.QueryContext(ctx, `SELECT slot, kind, status, observed_at, boot_id, exit_code, detail
+FROM machine_observations WHERE machine_id = ? ORDER BY slot`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load observations for machine %q: %w", machine.Name, err)
+	}
+	for rows.Next() {
+		var slot, status, observedAt string
+		var observation domain.ProbeObservation
+		var exitCode sql.NullInt64
+		if err := rows.Scan(&slot, &observation.Kind, &status, &observedAt, &observation.BootID, &exitCode, &observation.Detail); err != nil {
+			rows.Close()
+			return fmt.Errorf("decode observation for machine %q: %w", machine.Name, err)
+		}
+		observation.Status = domain.ProbeStatus(status)
+		observation.ObservedAt, err = parseTime(observedAt)
+		if err != nil {
+			rows.Close()
+			return fmt.Errorf("decode observation time for machine %q: %w", machine.Name, err)
+		}
+		if exitCode.Valid {
+			value := int(exitCode.Int64)
+			observation.ExitCode = &value
+		}
+		if machine.Runtime == nil || observation.BootID != machine.Runtime.BootID {
+			continue
+		}
+		switch slot {
+		case "readiness":
+			machine.ReadinessObservation = &observation
+		case "health":
+			machine.HealthObservation = &observation
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close observations for machine %q: %w", machine.Name, err)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read observations for machine %q: %w", machine.Name, err)
+	}
+	return nil
+}
+
+func insertMachine(r sqlRunner, machine domain.Machine) error {
+	ctx := context.Background()
+	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		machine.ID, machine.Name, machine.Image, machine.DiskPath, machine.Arch,
+		machine.Profile, machine.MachineType, machine.CPUModel, machine.NICModel,
+		machine.Firmware, machine.CPUs, machine.MemoryMiB, machine.Network, machine.MAC,
+		machine.IP, boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
+		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
+	)
+	if err != nil {
+		return err
+	}
+	if machine.Runtime != nil {
+		runtime := machine.Runtime
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
+machine_id, pid_file, qmp_path, log_path, tap, boot_id, guest_agent_path, serial_path, namespace_pid
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, machine.ID, runtime.PIDFile, runtime.QMPPath,
+			runtime.LogPath, runtime.Tap, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
+			runtime.NamespacePID); err != nil {
+			return err
+		}
+	}
+	if machine.ImageProbes != nil || machine.ProbeOverride != nil || machine.Probes != nil {
+		imageProbes, err := encodeOptionalJSON(machine.ImageProbes)
+		if err != nil {
+			return err
+		}
+		override, err := encodeOptionalJSON(machine.ProbeOverride)
+		if err != nil {
+			return err
+		}
+		probes, err := encodeOptionalJSON(machine.Probes)
+		if err != nil {
+			return err
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_probe_configs (
+machine_id, image_probes_json, probe_override_json, probes_json) VALUES (?, ?, ?, ?)`,
+			machine.ID, imageProbes, override, probes); err != nil {
+			return err
+		}
+	}
+	for slot, observation := range map[string]*domain.ProbeObservation{
+		"readiness": machine.ReadinessObservation,
+		"health":    machine.HealthObservation,
+	} {
+		if observation == nil {
+			continue
+		}
+		var exitCode any
+		if observation.ExitCode != nil {
+			exitCode = *observation.ExitCode
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_observations (
+machine_id, slot, kind, status, observed_at, boot_id, exit_code, detail
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, machine.ID, slot, observation.Kind,
+			string(observation.Status), formatTime(observation.ObservedAt), observation.BootID,
+			exitCode, observation.Detail); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func replaceMachine(r sqlRunner, oldID string, machine domain.Machine) error {
+	if _, err := r.ExecContext(context.Background(), `DELETE FROM machines WHERE id = ?`, oldID); err != nil {
+		return err
+	}
+	return insertMachine(r, machine)
+}
+
+func listNetworks(r sqlRunner) ([]domain.Network, error) {
+	rows, err := r.QueryContext(context.Background(), `SELECT id, name, bridge, mtu, created_at, stack
+FROM networks ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("query networks: %w", err)
+	}
+	var networks []domain.Network
+	for rows.Next() {
+		var network domain.Network
+		var createdAt string
+		if err := rows.Scan(&network.ID, &network.Name, &network.Bridge, &network.MTU, &createdAt, &network.Stack); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode network row: %w", err)
+		}
+		network.CreatedAt, err = parseTime(createdAt)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode network %q creation time: %w", network.Name, err)
+		}
+		networks = append(networks, network)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close network rows: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read networks: %w", err)
+	}
+	return networks, nil
+}
+
+func insertNetwork(r sqlRunner, network domain.Network) error {
+	_, err := r.ExecContext(context.Background(), `INSERT INTO networks
+(id, name, bridge, mtu, created_at, stack) VALUES (?, ?, ?, ?, ?, ?)`, network.ID,
+		network.Name, network.Bridge, network.MTU, formatTime(network.CreatedAt), network.Stack)
+	return err
+}
+
+func listImages(r sqlRunner) ([]domain.Image, error) {
+	rows, err := r.QueryContext(context.Background(), `SELECT id, tag, disk_path, format, arch, cpus,
+memory_mib, boot_once_network, ssh_user, probes_json, created_at FROM images ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("query images: %w", err)
+	}
+	var images []domain.Image
+	for rows.Next() {
+		var image domain.Image
+		var bootOnce int
+		var probes sql.NullString
+		var createdAt string
+		if err := rows.Scan(&image.ID, &image.Tag, &image.DiskPath, &image.Format, &image.Arch,
+			&image.CPUs, &image.MemoryMiB, &bootOnce, &image.SSHUser, &probes, &createdAt); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode image row: %w", err)
+		}
+		image.BootOnceNetwork = bootOnce != 0
+		if err := decodeOptionalJSON(probes, &image.Probes); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode probes for image %q: %w", image.Tag, err)
+		}
+		image.CreatedAt, err = parseTime(createdAt)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode image %q creation time: %w", image.Tag, err)
+		}
+		images = append(images, image)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close image rows: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read images: %w", err)
+	}
+	return images, nil
+}
+
+func insertImage(r sqlRunner, image domain.Image) error {
+	probes, err := encodeOptionalJSON(image.Probes)
+	if err != nil {
+		return err
+	}
+	_, err = r.ExecContext(context.Background(), `INSERT INTO images (
+id, tag, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user, probes_json, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag, image.DiskPath,
+		image.Format, image.Arch, image.CPUs, image.MemoryMiB, boolInt(image.BootOnceNetwork),
+		image.SSHUser, probes, formatTime(image.CreatedAt))
+	return err
+}
+
+func encodeOptionalJSON(value any) (any, error) {
+	if value == nil || (reflect.ValueOf(value).Kind() == reflect.Pointer && reflect.ValueOf(value).IsNil()) {
+		return nil, nil
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, fmt.Errorf("encode nested state: %w", err)
+	}
+	return string(data), nil
+}
+
+func decodeOptionalJSON[T any](value sql.NullString, target **T) error {
+	if !value.Valid {
+		*target = nil
+		return nil
+	}
+	var decoded T
+	if err := json.Unmarshal([]byte(value.String), &decoded); err != nil {
+		return err
+	}
+	*target = &decoded
+	return nil
+}
+
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func formatTime(value time.Time) string { return value.UTC().Format(time.RFC3339Nano) }
+
+func parseTime(value string) (time.Time, error) { return time.Parse(time.RFC3339Nano, value) }
