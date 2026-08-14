@@ -102,6 +102,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Port-publication migration and persistence, host-port uniqueness, QMP/HMP
   command construction, restart argument replay, stack validation, forced
   destruction, and Ubuntu/nginx example-contract tests.
+- Live `examples/port-publish` build, boot, persisted restart replay, dynamic
+  unpublish/republish, exact host-side nginx response assertion, and cleanup
+  of all validation state through the installed rootless/AppArmor path.
 - Live unprivileged export against a temporary running VM, including retained
   user/network namespace descriptors, later namespace re-entry, the exact
   CAP_NET_ADMIN retry guidance, clean intent rollback, and removal of the
@@ -134,11 +137,6 @@ netboot, so the simple-PXE workload uses 12 GiB RAM while installing. Its 20 GiB
 disk is sparse and does not allocate 20 GiB on creation.
 
 ## Known follow-up work
-
-- Complete a live run of `examples/port-publish` after installing the newly
-  built binary and its path-bound AppArmor profile. The image build, cloud-init
-  nginx install, and custom-page assertion pass; launching `build/bin/vm` is
-  denied because the installed profile applies to `/usr/local/bin/vm`.
 
 - Complete privileged host-veth publication and stock Multus host-device live
   acceptance after installing the rebuilt binary; the unprivileged boundary

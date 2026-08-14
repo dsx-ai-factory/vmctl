@@ -429,10 +429,14 @@ func (c *CLI) stackDown(config vmstack.Config, force bool) int {
 		if machine.Stack != config.Name {
 			continue
 		}
-		if err := c.clearPublications(machine); err != nil {
+		current, err := c.Store.Resolve(machine.ID)
+		if err != nil {
 			return c.fail(err)
 		}
-		removed, err := c.Store.Remove(machine.ID)
+		if err := c.clearPublications(current); err != nil {
+			return c.fail(err)
+		}
+		removed, err := c.Store.Remove(current.ID)
 		if err != nil {
 			return c.fail(err)
 		}

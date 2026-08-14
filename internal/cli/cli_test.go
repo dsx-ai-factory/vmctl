@@ -736,6 +736,9 @@ networks:
 vms:
   first:
     build: base
+    allow_egress: true
+    publish:
+      - {host_port: 8888, guest_port: 80, protocol: tcp}
     nics:
       - {network: lab, mac: "02:00:00:00:00:11"}
       - {network: data}
@@ -757,7 +760,8 @@ vms:
 	c.Store = state.New(filepath.Join(dir, "state"))
 	c.Builder = builder
 	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
-	c.Backend = &fakeVMBackend{}
+	vmBackend := &fakeVMBackend{}
+	c.Backend = vmBackend
 	c.Network = nil
 	c.Ready = ready
 	c.Reconciler = nil
@@ -803,6 +807,9 @@ vms:
 	}
 	if _, err := c.Store.Resolve("first"); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("stack machine remains: %v", err)
+	}
+	if len(vmBackend.unpublished) != 0 {
+		t.Fatalf("stack down tried live unpublish after stopping QEMU: %#v", vmBackend.unpublished)
 	}
 }
 
