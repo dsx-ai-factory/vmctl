@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
+VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
+expected='vm port publishing reached nginx'
+
+"$VM_BIN" --state-dir "$STATE_DIR" publish list publish-nginx
+
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+  body=$(curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8888/ 2>/dev/null || true)
+  if [ "$body" = "$expected" ]; then
+    printf '%s\n' "$body"
+    exit 0
+  fi
+  attempt=$((attempt + 1))
+  sleep 1
+done
+
+printf 'expected %s from http://127.0.0.1:8888/\n' "$expected" >&2
+exit 1

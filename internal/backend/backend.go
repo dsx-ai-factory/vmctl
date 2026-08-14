@@ -13,3 +13,8 @@ type VM interface {
 	Freeze(context.Context, domain.Machine) error
 	Unfreeze(context.Context, domain.Machine) error
 }
+
+type PortPublisher interface {
+	Publish(context.Context, domain.Machine, domain.PortPublication) error
+	Unpublish(context.Context, domain.Machine, domain.PortPublication) error
+}

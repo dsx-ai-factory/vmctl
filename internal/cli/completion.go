@@ -7,7 +7,7 @@ import (
 
 var commands = []string{
 	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"health", "images", "inspect", "list", "network", "profiles", "run", "shell", "stack", "start", "stop", "unfreeze", "version",
+	"health", "images", "inspect", "list", "network", "profiles", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
 }
 
 func (c *CLI) completion(args []string) int {
@@ -104,6 +104,39 @@ func (c *CLI) complete(args []string) int {
 		for _, machine := range machines {
 			if strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
 				fmt.Fprintln(c.Stdout, machine.ID)
+			}
+		}
+	case "publish":
+		if len(args) == 2 {
+			for _, command := range []string{"list", "ls"} {
+				if strings.HasPrefix(command, prefix) {
+					fmt.Fprintln(c.Stdout, command)
+				}
+			}
+			return 0
+		}
+		if len(args) == 3 && (args[1] == "list" || args[1] == "ls") {
+			machines, err := c.Store.List()
+			if err != nil {
+				return 0
+			}
+			for _, machine := range machines {
+				if strings.HasPrefix(machine.Name, prefix) {
+					fmt.Fprintln(c.Stdout, machine.Name)
+				}
+			}
+		}
+	case "unpublish":
+		machines, err := c.Store.List()
+		if err != nil {
+			return 0
+		}
+		for _, machine := range machines {
+			for _, publication := range machine.Publications {
+				candidate := fmt.Sprintf("%d/%s", publication.HostPort, publication.Protocol)
+				if strings.HasPrefix(candidate, prefix) {
+					fmt.Fprintln(c.Stdout, candidate)
+				}
 			}
 		}
 	case "run":

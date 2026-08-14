@@ -156,6 +156,10 @@ func (c *CLI) Run(args []string) int {
 		return c.clone(args[1:])
 	case "destroy", "rm":
 		return c.destroy(args[1:])
+	case "publish":
+		return c.publish(args[1:])
+	case "unpublish":
+		return c.unpublish(args[1:])
 	case "start", "stop", "freeze", "unfreeze":
 		return c.lifecycle(args[0], args[1:])
 	case "network":
@@ -261,7 +265,7 @@ func commandUsesRuntimeState(args []string) bool {
 	switch command {
 	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "_tap-open", "profiles":
 		return false
-	case "create", "list", "ls", "clone", "destroy", "rm", "start", "stop", "freeze", "unfreeze", "network", "images", "run", "shell", "_vsock-connect", "stack":
+	case "create", "list", "ls", "clone", "destroy", "rm", "publish", "unpublish", "start", "stop", "freeze", "unfreeze", "network", "images", "run", "shell", "_vsock-connect", "stack":
 		return true
 	default:
 		return false
@@ -429,10 +433,11 @@ func (c *CLI) run(args []string) int {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
 	name := flags.String("name", "", "machine name")
-	var networkNames, ips, macs stringList
+	var networkNames, ips, macs, publications stringList
 	flags.Var(&networkNames, "network", "repeatable flat L2 network name")
 	flags.Var(&ips, "ip", "repeatable [network:]guest address in CIDR notation")
 	flags.Var(&macs, "mac", "repeatable [network:]guest MAC address override")
+	flags.Var(&publications, "publish", "repeatable HOST_PORT:GUEST_PORT TCP publication")
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
 	probesFile := flags.String("probes-file", "", "JSON or YAML readiness and health overrides")
 	waitReady := flags.Bool("wait-ready", false, "wait for guest readiness")
@@ -483,11 +488,20 @@ func (c *CLI) run(args []string) int {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
+	parsedPublications, err := parseRunPublications(publications)
+	if err != nil {
+		_ = os.RemoveAll(machineDir)
+		return c.fail(err)
+	}
+	if len(parsedPublications) != 0 && !*allowEgress {
+		_ = os.RemoveAll(machineDir)
+		return c.fail(errors.New("--publish requires --allow-egress"))
+	}
 	machine := domain.Machine{
 		ID: id, Name: *name, Image: image.Tag, DiskPath: diskPath,
 		Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
 		NICs:        nics,
-		AllowEgress: *allowEgress, BootOnceNetwork: image.BootOnceNetwork,
+		AllowEgress: *allowEgress, Publications: parsedPublications, BootOnceNetwork: image.BootOnceNetwork,
 		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
 		ImageProbes: image.Probes, ProbeOverride: probeOverride, Probes: effectiveProbes,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
@@ -518,6 +532,10 @@ func (c *CLI) run(args []string) int {
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
 	running, err := service.Start(ctx, machine.ID)
 	if err != nil {
+		_, _ = c.Store.Update(machine.ID, func(current *domain.Machine) error {
+			current.Publications = nil
+			return nil
+		})
 		_, _ = c.Store.Remove(machine.ID)
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
@@ -1205,6 +1223,10 @@ func (c *CLI) destroy(args []string) int {
 		}
 		if *force {
 			machine := owned
+			if err := c.clearPublications(machine); err != nil {
+				return c.fail(err)
+			}
+			machine.Publications = nil
 			if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				_, err = service.Kill(ctx, machine.ID)
@@ -1289,6 +1311,8 @@ Machine commands:
   list       List machines
   clone      Clone a machine definition
   destroy    Destroy a machine
+  publish    Publish a running machine's TCP port on host loopback
+  unpublish  Remove a host-loopback TCP publication
   run        Create and start a machine from an image
   start      Start a stopped machine
   stop       Stop a running machine

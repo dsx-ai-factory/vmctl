@@ -25,6 +25,7 @@ type Machine struct {
 	MemoryMiB            int                `json:"memory_mib"`
 	NICs                 []MachineNIC       `json:"nics"`
 	AllowEgress          bool               `json:"allow_egress,omitempty"`
+	Publications         []PortPublication  `json:"publications,omitempty"`
 	BootOnceNetwork      bool               `json:"boot_once_network,omitempty"`
 	VsockCID             uint32             `json:"vsock_cid"`
 	SSHUser              string             `json:"ssh_user"`
@@ -37,6 +38,13 @@ type Machine struct {
 	Runtime              *Runtime           `json:"runtime,omitempty"`
 	CreatedAt            time.Time          `json:"created_at"`
 	Stack                string             `json:"stack,omitempty"`
+}
+
+type PortPublication struct {
+	ListenAddress string `json:"listen_address"`
+	HostPort      int    `json:"host_port"`
+	GuestPort     int    `json:"guest_port"`
+	Protocol      string `json:"protocol"`
 }
 
 type Runtime struct {

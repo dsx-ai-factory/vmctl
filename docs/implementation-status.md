@@ -35,6 +35,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   reconciliation, and clone-safe attachment identities.
 - `--allow-egress` as a second QEMU userspace NIC, distinct from the private
   bridge.
+- Durable, machine-owned TCP publication on `127.0.0.1` through that QEMU
+  userspace NIC, including live QMP add/remove, restart replay, list/inspect,
+  strict stack YAML, host-port collision checks, and forced-destroy cleanup.
 - Host-routed `--allow-egress` without binding to a named interface, so wired,
   Wi-Fi, VPN, DNS, and route failover follow the host routing policy. QEMU runs
   in the host namespace while private L2 uses inherited TAP and network-
@@ -61,8 +64,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   names, and built-in profiles.
 - Go-authored executable hardware profiles with architecture, QEMU machine,
   CPU, NIC, firmware, CPU-count, and memory defaults.
-- Nine directory-scoped Packer targets across the simple-PXE, BMC/Redfish,
-  Kubernetes, and dual-plane examples.
+- Ten directory-scoped Packer targets across the simple-PXE, BMC/Redfish,
+  Kubernetes, dual-plane, and port-publish examples.
 - Strict YAML stack parsing and normalized configuration for builds, flat L2
   networks, and ordered multi-NIC VMs with optional explicit MACs, including
   relative paths, dependency ordering, idempotent `up`, stack-scoped
@@ -96,6 +99,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Network-export migration, stable identity, privilege rollback, live-safe
   command construction, hide/repair, drift classification, and stack warning
   unit tests.
+- Port-publication migration and persistence, host-port uniqueness, QMP/HMP
+  command construction, restart argument replay, stack validation, forced
+  destruction, and Ubuntu/nginx example-contract tests.
 - Live unprivileged export against a temporary running VM, including retained
   user/network namespace descriptors, later namespace re-entry, the exact
   CAP_NET_ADMIN retry guidance, clean intent rollback, and removal of the
@@ -128,6 +134,11 @@ netboot, so the simple-PXE workload uses 12 GiB RAM while installing. Its 20 GiB
 disk is sparse and does not allocate 20 GiB on creation.
 
 ## Known follow-up work
+
+- Complete a live run of `examples/port-publish` after installing the newly
+  built binary and its path-bound AppArmor profile. The image build, cloud-init
+  nginx install, and custom-page assertion pass; launching `build/bin/vm` is
+  denied because the installed profile applies to `/usr/local/bin/vm`.
 
 - Complete privileged host-veth publication and stock Multus host-device live
   acceptance after installing the rebuilt binary; the unprivileged boundary

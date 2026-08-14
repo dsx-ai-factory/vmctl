@@ -39,20 +39,27 @@ type NetworkConfig struct {
 }
 
 type VMConfig struct {
-	Build        string       `yaml:"build,omitempty"`
-	Image        string       `yaml:"image,omitempty"`
-	Profile      string       `yaml:"profile,omitempty"`
-	CPUs         int          `yaml:"cpus,omitempty"`
-	MemoryMiB    int          `yaml:"memory_mib,omitempty"`
-	Network      string       `yaml:"network,omitempty"`
-	IP           string       `yaml:"ip,omitempty"`
-	MAC          string       `yaml:"mac,omitempty"`
-	NICs         []NICConfig  `yaml:"nics,omitempty"`
-	AllowEgress  bool         `yaml:"allow_egress,omitempty"`
-	WaitReady    bool         `yaml:"wait_ready,omitempty"`
-	ReadyTimeout string       `yaml:"ready_timeout,omitempty"`
-	Probes       *ProbeConfig `yaml:"probes,omitempty"`
-	DependsOn    []string     `yaml:"depends_on,omitempty"`
+	Build        string                  `yaml:"build,omitempty"`
+	Image        string                  `yaml:"image,omitempty"`
+	Profile      string                  `yaml:"profile,omitempty"`
+	CPUs         int                     `yaml:"cpus,omitempty"`
+	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
+	Network      string                  `yaml:"network,omitempty"`
+	IP           string                  `yaml:"ip,omitempty"`
+	MAC          string                  `yaml:"mac,omitempty"`
+	NICs         []NICConfig             `yaml:"nics,omitempty"`
+	AllowEgress  bool                    `yaml:"allow_egress,omitempty"`
+	Publish      []PortPublicationConfig `yaml:"publish,omitempty"`
+	WaitReady    bool                    `yaml:"wait_ready,omitempty"`
+	ReadyTimeout string                  `yaml:"ready_timeout,omitempty"`
+	Probes       *ProbeConfig            `yaml:"probes,omitempty"`
+	DependsOn    []string                `yaml:"depends_on,omitempty"`
+}
+
+type PortPublicationConfig struct {
+	HostPort  int    `yaml:"host_port"`
+	GuestPort int    `yaml:"guest_port"`
+	Protocol  string `yaml:"protocol,omitempty"`
 }
 
 type NICConfig struct {
@@ -172,6 +179,17 @@ func Load(path string) (Config, error) {
 		if vm.WaitReady && vm.ReadyTimeout == "" {
 			vm.ReadyTimeout = "30m"
 		}
+		for index := range vm.Publish {
+			if vm.Publish[index].Protocol == "" {
+				vm.Publish[index].Protocol = "tcp"
+			}
+		}
+		sort.Slice(vm.Publish, func(i, j int) bool {
+			if vm.Publish[i].Protocol != vm.Publish[j].Protocol {
+				return vm.Publish[i].Protocol < vm.Publish[j].Protocol
+			}
+			return vm.Publish[i].HostPort < vm.Publish[j].HostPort
+		})
 		config.VMs[name] = vm
 	}
 	if config.Name == "" {
@@ -266,6 +284,7 @@ func (c Config) Validate() error {
 			return fmt.Errorf("external network %q requires name", name)
 		}
 	}
+	published := make(map[string]string)
 	for name, vm := range c.VMs {
 		if (vm.Build == "") == (vm.Image == "") {
 			return fmt.Errorf("VM %q must set exactly one of build or image", name)
@@ -297,6 +316,22 @@ func (c Config) Validate() error {
 		}
 		if vm.CPUs < 0 || vm.MemoryMiB < 0 {
 			return fmt.Errorf("VM %q CPU and memory overrides must be positive", name)
+		}
+		if len(vm.Publish) != 0 && !vm.AllowEgress {
+			return fmt.Errorf("VM %q publish requires allow_egress: true", name)
+		}
+		for _, publication := range vm.Publish {
+			if publication.Protocol != "tcp" {
+				return fmt.Errorf("VM %q publication protocol must be tcp", name)
+			}
+			if publication.HostPort < 1 || publication.HostPort > 65535 || publication.GuestPort < 1 || publication.GuestPort > 65535 {
+				return fmt.Errorf("VM %q publication ports must be between 1 and 65535", name)
+			}
+			key := fmt.Sprintf("%s/%d", publication.Protocol, publication.HostPort)
+			if owner, exists := published[key]; exists {
+				return fmt.Errorf("VM %q and VM %q both publish host port %d/%s", owner, name, publication.HostPort, publication.Protocol)
+			}
+			published[key] = name
 		}
 		if vm.ReadyTimeout != "" {
 			if _, err := time.ParseDuration(vm.ReadyTimeout); err != nil {

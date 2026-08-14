@@ -47,3 +47,42 @@ func TestExecuteNegotiatesAndSendsCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHumanMonitorCommandSendsArgumentsAndReturnsText(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	client := Client{Dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil }}
+	done := make(chan error, 1)
+	go func() {
+		defer serverConn.Close()
+		writer := json.NewEncoder(serverConn)
+		reader := json.NewDecoder(bufio.NewReader(serverConn))
+		_ = writer.Encode(map[string]any{"QMP": map[string]any{}})
+		var capabilities map[string]any
+		if err := reader.Decode(&capabilities); err != nil {
+			done <- err
+			return
+		}
+		_ = writer.Encode(map[string]any{"return": map[string]any{}})
+		var request struct {
+			Execute   string            `json:"execute"`
+			Arguments map[string]string `json:"arguments"`
+		}
+		if err := reader.Decode(&request); err != nil {
+			done <- err
+			return
+		}
+		if request.Execute != "human-monitor-command" || request.Arguments["command-line"] != "info usernet" {
+			done <- fmt.Errorf("request = %#v", request)
+			return
+		}
+		_ = writer.Encode(map[string]any{"return": "usernet output\r\n"})
+		done <- nil
+	}()
+	output, err := client.HumanMonitorCommand(context.Background(), "ignored", "info usernet")
+	if err != nil || output != "usernet output\r\n" {
+		t.Fatalf("output/error = %q, %v", output, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

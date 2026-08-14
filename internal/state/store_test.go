@@ -36,6 +36,27 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 	}
 }
 
+func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	publication := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}
+	first := domain.Machine{ID: "aa000000-0000-4000-8000-000000000000", Name: "web", AllowEgress: true, Publications: []domain.PortPublication{publication}, State: domain.MachineStopped, CreatedAt: time.Now()}
+	if err := store.Add(first); err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(dir).Resolve("web")
+	if err != nil || len(got.Publications) != 1 || got.Publications[0] != publication {
+		t.Fatalf("persisted publications = %#v, %v", got.Publications, err)
+	}
+	second := domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "other", AllowEgress: true, Publications: []domain.PortPublication{publication}, State: domain.MachineStopped, CreatedAt: time.Now()}
+	if err := store.Add(second); err == nil || !strings.Contains(err.Error(), "already published") {
+		t.Fatalf("duplicate host port error = %v", err)
+	}
+	if _, err := store.Remove("web"); err == nil || !strings.Contains(err.Error(), "destroy -f") {
+		t.Fatalf("remove published machine error = %v", err)
+	}
+}
+
 func TestImageRemovalAndPruning(t *testing.T) {
 	store := New(t.TempDir())
 	now := time.Now()
@@ -241,10 +262,10 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 3 {
-		t.Fatalf("migration version = %d, want 3", version)
+	if version != 4 {
+		t.Fatalf("migration version = %d, want 4", version)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)

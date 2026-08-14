@@ -59,8 +59,10 @@ func (*recordingDiskCloner) Copy(context.Context, string, string) (string, error
 }
 
 type fakeVMBackend struct {
-	started bool
-	killed  []string
+	started     bool
+	killed      []string
+	published   []domain.PortPublication
+	unpublished []domain.PortPublication
 }
 
 func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
@@ -74,6 +76,14 @@ func (b *fakeVMBackend) Kill(_ context.Context, machine domain.Machine) error {
 }
 func (*fakeVMBackend) Freeze(context.Context, domain.Machine) error   { return nil }
 func (*fakeVMBackend) Unfreeze(context.Context, domain.Machine) error { return nil }
+func (b *fakeVMBackend) Publish(_ context.Context, _ domain.Machine, publication domain.PortPublication) error {
+	b.published = append(b.published, publication)
+	return nil
+}
+func (b *fakeVMBackend) Unpublish(_ context.Context, _ domain.Machine, publication domain.PortPublication) error {
+	b.unpublished = append(b.unpublished, publication)
+	return nil
+}
 
 type fakeReadyWaiter struct {
 	waited   bool
@@ -382,6 +392,43 @@ func TestDestroyWithoutForceRefusesRunningMachine(t *testing.T) {
 	}
 	if len(backend.killed) != 0 {
 		t.Fatalf("destroy without -f killed machine: %#v", backend.killed)
+	}
+}
+
+func TestPublishListUnpublishAndForceDestroy(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	vmBackend := &fakeVMBackend{}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Backend = vmBackend
+	c.Network = nil
+	c.Reconciler = nil
+	machine := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "web", AllowEgress: true,
+		State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"},
+	}
+	if err := c.Store.Add(machine); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run([]string{"publish", "8888:web:80"}); code != 0 {
+		t.Fatalf("publish code = %d, stderr = %q", code, stderr.String())
+	}
+	stored, err := c.Store.Resolve("web")
+	if err != nil || len(stored.Publications) != 1 || stored.Publications[0].ListenAddress != "127.0.0.1" {
+		t.Fatalf("stored publication = %#v, %v", stored.Publications, err)
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"publish", "list", "web"}); code != 0 || !strings.Contains(stdout.String(), "127.0.0.1:8888") {
+		t.Fatalf("publish list code/output = %d %q", code, stdout.String())
+	}
+	if code := c.Run([]string{"destroy", "web"}); code != 1 || !strings.Contains(stderr.String(), "published ports") {
+		t.Fatalf("ordinary destroy code/stderr = %d %q", code, stderr.String())
+	}
+	if code := c.Run([]string{"destroy", "-f", "web"}); code != 0 {
+		t.Fatalf("destroy -f code = %d, stderr = %q", code, stderr.String())
+	}
+	if len(vmBackend.published) != 1 || len(vmBackend.unpublished) != 1 || len(vmBackend.killed) != 1 {
+		t.Fatalf("backend calls = publish %#v unpublish %#v kill %#v", vmBackend.published, vmBackend.unpublished, vmBackend.killed)
 	}
 }
 

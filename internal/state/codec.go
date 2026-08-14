@@ -83,6 +83,25 @@ func scanMachine(row scanner) (domain.Machine, error) {
 
 func hydrateMachine(r sqlRunner, machine *domain.Machine) error {
 	ctx := context.Background()
+	publicationRows, err := r.QueryContext(ctx, `SELECT listen_address, host_port, guest_port, protocol
+FROM machine_port_publications WHERE machine_id = ? ORDER BY protocol, host_port`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load port publications for machine %q: %w", machine.Name, err)
+	}
+	for publicationRows.Next() {
+		var publication domain.PortPublication
+		if err := publicationRows.Scan(&publication.ListenAddress, &publication.HostPort, &publication.GuestPort, &publication.Protocol); err != nil {
+			publicationRows.Close()
+			return fmt.Errorf("decode port publication for machine %q: %w", machine.Name, err)
+		}
+		machine.Publications = append(machine.Publications, publication)
+	}
+	if err := publicationRows.Close(); err != nil {
+		return fmt.Errorf("close port publications for machine %q: %w", machine.Name, err)
+	}
+	if err := publicationRows.Err(); err != nil {
+		return fmt.Errorf("read port publications for machine %q: %w", machine.Name, err)
+	}
 	nicRows, err := r.QueryContext(ctx, `SELECT network_id, network_name, mac, ip
 FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	if err != nil {
@@ -219,6 +238,13 @@ func insertMachine(r sqlRunner, machine domain.Machine) error {
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_nics (
 machine_id, ordinal, network_id, network_name, mac, ip) VALUES (?, ?, ?, ?, ?, ?)`,
 			machine.ID, ordinal, nic.NetworkID, nic.NetworkName, nic.MAC, nic.IP); err != nil {
+			return err
+		}
+	}
+	for _, publication := range machine.Publications {
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_port_publications (
+machine_id, listen_address, host_port, guest_port, protocol) VALUES (?, ?, ?, ?, ?)`,
+			machine.ID, publication.ListenAddress, publication.HostPort, publication.GuestPort, publication.Protocol); err != nil {
 			return err
 		}
 	}

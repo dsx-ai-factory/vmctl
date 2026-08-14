@@ -365,6 +365,7 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 			}
 			result.State = domain.MachineStopped
 			result.Runtime = nil
+			result.Publications = nil
 			result.ReadinessObservation = nil
 			result.HealthObservation = nil
 			result.CreatedAt = clone.CreatedAt
@@ -446,6 +447,9 @@ func (s *Store) Remove(target string) (domain.Machine, error) {
 			if machine.ID != candidate.ID {
 				continue
 			}
+			if len(machine.Publications) != 0 {
+				return fmt.Errorf("machine %q has published ports; run vm destroy -f to unpublish them", machine.Name)
+			}
 			if machine.State != domain.MachineStopped {
 				return fmt.Errorf("%w: %q is %s", ErrMachineRunning, machine.Name, machine.State)
 			}
@@ -520,6 +524,27 @@ func resolveNetworkCandidate(target string, networks []domain.Network) (identifi
 }
 
 func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, excludeID string) error {
+	localPublications := make(map[string]struct{}, len(machine.Publications))
+	for _, publication := range machine.Publications {
+		if publication.ListenAddress != "127.0.0.1" || publication.Protocol != "tcp" || publication.HostPort < 1 || publication.HostPort > 65535 || publication.GuestPort < 1 || publication.GuestPort > 65535 {
+			return fmt.Errorf("machine %q has invalid port publication", machine.Name)
+		}
+		key := fmt.Sprintf("%s:%d/%s", publication.ListenAddress, publication.HostPort, publication.Protocol)
+		if _, duplicate := localPublications[key]; duplicate {
+			return fmt.Errorf("machine %q publishes host port %s more than once", machine.Name, key)
+		}
+		localPublications[key] = struct{}{}
+		for _, other := range existing {
+			if other.ID == excludeID {
+				continue
+			}
+			for _, occupied := range other.Publications {
+				if publication.ListenAddress == occupied.ListenAddress && publication.Protocol == occupied.Protocol && publication.HostPort == occupied.HostPort {
+					return fmt.Errorf("host port %s:%d/%s is already published by machine %q", publication.ListenAddress, publication.HostPort, publication.Protocol, other.Name)
+				}
+			}
+		}
+	}
 	networks := make(map[string]struct{}, len(machine.NICs))
 	macs := make(map[string]struct{}, len(machine.NICs))
 	for _, nic := range machine.NICs {

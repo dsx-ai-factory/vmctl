@@ -32,6 +32,7 @@ func (ExecRunner) Run(ctx context.Context, name string, files []*os.File, args .
 
 type Commander interface {
 	Execute(context.Context, string, string) error
+	HumanMonitorCommand(context.Context, string, string) (string, error)
 }
 
 type Backend struct {
@@ -262,8 +263,12 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 		args = append(args, "-add-fd", "fd="+strconv.Itoa(nextFD)+",set=2,opaque=vm-user-namespace")
 	}
 	if attachment.AllowEgress {
+		usernet := "user,id=egress"
+		for _, publication := range machine.Publications {
+			usernet += fmt.Sprintf(",hostfwd=%s:%s:%d-:%d", publication.Protocol, publication.ListenAddress, publication.HostPort, publication.GuestPort)
+		}
 		args = append(args,
-			"-netdev", "user,id=egress",
+			"-netdev", usernet,
 			"-device", nicModel+",addr="+pciAddress(len(attachment.NICs))+",netdev=egress")
 	}
 	return executable, args, nil

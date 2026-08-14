@@ -202,6 +202,9 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		if vm.AllowEgress {
 			runArgs = append(runArgs, "--allow-egress")
 		}
+		for _, publication := range vm.Publish {
+			runArgs = append(runArgs, "--publish", fmt.Sprintf("%d:%d", publication.HostPort, publication.GuestPort))
+		}
 		if vm.WaitReady {
 			runArgs = append(runArgs, "--wait-ready")
 		}
@@ -285,8 +288,14 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 }
 
 func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig) error {
-	if machine.Image != config.ImageFor(vm) || machine.AllowEgress != vm.AllowEgress || len(machine.NICs) != len(vm.NICs) {
+	if machine.Image != config.ImageFor(vm) || machine.AllowEgress != vm.AllowEgress || len(machine.NICs) != len(vm.NICs) || len(machine.Publications) != len(vm.Publish) {
 		return fmt.Errorf("machine %q configuration changed; run stack down before recreating it", machine.Name)
+	}
+	for index, desired := range vm.Publish {
+		actual := machine.Publications[index]
+		if actual.ListenAddress != "127.0.0.1" || actual.HostPort != desired.HostPort || actual.GuestPort != desired.GuestPort || actual.Protocol != desired.Protocol {
+			return fmt.Errorf("machine %q port publications changed; run stack down before recreating it", machine.Name)
+		}
 	}
 	for index, desired := range vm.NICs {
 		network := desired.Network
@@ -419,6 +428,9 @@ func (c *CLI) stackDown(config vmstack.Config, force bool) int {
 	for _, machine := range machines {
 		if machine.Stack != config.Name {
 			continue
+		}
+		if err := c.clearPublications(machine); err != nil {
+			return c.fail(err)
 		}
 		removed, err := c.Store.Remove(machine.ID)
 		if err != nil {

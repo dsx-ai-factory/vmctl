@@ -34,6 +34,12 @@ func (r *recordingRunner) Run(_ context.Context, name string, files []*os.File, 
 type recordingQMP struct {
 	socket  string
 	command string
+	output  string
+}
+
+func (q *recordingQMP) HumanMonitorCommand(_ context.Context, socket, command string) (string, error) {
+	q.socket, q.command = socket, command
+	return q.output, nil
 }
 
 func (q *recordingQMP) Execute(_ context.Context, socket, command string) error {
@@ -58,6 +64,42 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
+	}
+}
+
+func TestStartReappliesPortPublicationsToEgress(t *testing.T) {
+	runner := &recordingRunner{}
+	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	machine := domain.Machine{
+		ID: "id", Name: "web", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true,
+		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}},
+	}
+	if _, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{AllowEgress: true}); err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(runner.args, " "); !strings.Contains(joined, "user,id=egress,hostfwd=tcp:127.0.0.1:8888-:80") {
+		t.Fatalf("QEMU args omit publication: %s", joined)
+	}
+}
+
+func TestPublishAndUnpublishUseEgressHMPCommands(t *testing.T) {
+	q := &recordingQMP{output: "host forwarding rule for tcp:127.0.0.1:8888 removed\r\n"}
+	backend := &Backend{QMP: q}
+	machine := domain.Machine{Name: "web", Runtime: &domain.Runtime{QMPPath: "/qmp"}}
+	publication := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}
+	q.output = ""
+	if err := backend.Publish(context.Background(), machine, publication); err != nil {
+		t.Fatal(err)
+	}
+	if q.command != "hostfwd_add egress tcp:127.0.0.1:8888-:80" {
+		t.Fatalf("publish command = %q", q.command)
+	}
+	q.output = "host forwarding rule for tcp:127.0.0.1:8888 removed\r\n"
+	if err := backend.Unpublish(context.Background(), machine, publication); err != nil {
+		t.Fatal(err)
+	}
+	if q.command != "hostfwd_remove egress tcp:127.0.0.1:8888" {
+		t.Fatalf("unpublish command = %q", q.command)
 	}
 }
 
