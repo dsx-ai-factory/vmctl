@@ -45,13 +45,19 @@ For development without changing host packages:
 ```sh
 just build
 just check
-build/bin/vm --state-dir .state help
 build/bin/vm --state-dir .state doctor
 ```
 
 `--state-dir` overrides the persistent state location for one invocation. The
+nearest `.vm.cfg` can provide the same default for every command in a project:
+
+```yaml
+state-dir: .state
+```
+
+Relative paths are resolved from the config file's directory. The
 `VM_STATE_DIR` environment variable remains available as a process-wide
-default; repository-local development uses the ignored `.state/` directory.
+fallback; repository-local development uses the ignored `.state/` directory.
 The directory contains the internal `state.db` SQLite database and other
 owned runtime assets; callers should not edit the database directly.
 
@@ -69,7 +75,8 @@ See [docs/design.md](docs/design.md) and
 can opt into SSH, QEMU Guest Agent, AF_VSOCK HTTP, or cloud-init serial
 readiness and health checks as described in
 [docs/health-probes.md](docs/health-probes.md). See
-[docs/yaml-stacks.md](docs/yaml-stacks.md) for declarative stack behavior.
+[docs/yaml-stacks.md](docs/yaml-stacks.md) for declarative stack behavior and
+[docs/project-config.md](docs/project-config.md) for per-project global defaults.
 
 ## Go hardware profiles
 

@@ -1,0 +1,69 @@
+package projectconfig
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestDiscoverUsesNearestAncestorAndResolvesRelativeStateDir(t *testing.T) {
+	root := t.TempDir()
+	child := filepath.Join(root, "services", "api")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, root, "state-dir: root-state\n")
+	nearest := filepath.Join(root, "services")
+	writeConfig(t, nearest, "state-dir: .state\n")
+
+	config, err := Discover(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Path != filepath.Join(nearest, Filename) {
+		t.Fatalf("path = %q, want nearest ancestor config", config.Path)
+	}
+	if want := filepath.Join(nearest, ".state"); config.StateDir != want {
+		t.Fatalf("state dir = %q, want %q", config.StateDir, want)
+	}
+}
+
+func TestDiscoverWithoutConfigReturnsZeroValue(t *testing.T) {
+	config, err := Discover(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config != (Config{}) {
+		t.Fatalf("config = %#v, want zero value", config)
+	}
+}
+
+func TestLoadRejectsUnknownAndEmptyValues(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		contents string
+		want     string
+	}{
+		"unknown":  {"state-dir: .state\ntyop: true\n", "field tyop not found"},
+		"empty":    {"state-dir: \"\"\n", "state-dir must not be empty"},
+		"document": {"state-dir: .state\n---\nstate-dir: other\n", "multiple YAML documents"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			if err := os.WriteFile(path, []byte(testCase.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("error = %v, want containing %q", err, testCase.want)
+			}
+		})
+	}
+}
+
+func writeConfig(t *testing.T, dir, contents string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, Filename), []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

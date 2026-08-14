@@ -16,8 +16,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Owner-only SQLite state with WAL, full synchronous durability, embedded
   transactional Goose migrations, concurrent read snapshots, and serialized
   mutations. Existing version-1 state is adopted and upgraded in place.
-- Per-invocation persistent state override through `--state-dir`, in addition
-  to the `VM_STATE_DIR` default override.
+- Per-invocation persistent state override through `--state-dir`, plus strict
+  nearest-ancestor `.vm.cfg` project defaults and the `VM_STATE_DIR` fallback.
 - Machine, image, and flat-L2 network catalogs, including scriptable image
   listing, bulk deletion, unused-image pruning, and safe reclamation of their
   registered disk artifacts.

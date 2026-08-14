@@ -168,6 +168,54 @@ func TestStateDirOverrideRequiresPath(t *testing.T) {
 	}
 }
 
+func TestProjectConfigStateDir(t *testing.T) {
+	project := t.TempDir()
+	child := filepath.Join(project, "services", "api")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte("state-dir: .state\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(child)
+
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"create", "--name", "project-node"}); code != 0 {
+		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
+	}
+	want := filepath.Join(project, ".state")
+	if c.Store.Dir() != want {
+		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), want)
+	}
+	if _, err := state.New(want).Resolve("project-node"); err != nil {
+		t.Fatalf("resolve node from project state: %v", err)
+	}
+}
+
+func TestStateDirFlagOverridesProjectConfig(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte("state-dir: config-state\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	override := filepath.Join(project, "flag-state")
+
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"--state-dir", override, "create", "--name", "flag-node"}); code != 0 {
+		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
+	}
+	if c.Store.Dir() != override {
+		t.Fatalf("store dir = %q, want flag override %q", c.Store.Dir(), override)
+	}
+	if _, err := os.Stat(filepath.Join(project, "config-state")); !os.IsNotExist(err) {
+		t.Fatalf("config state directory unexpectedly used: %v", err)
+	}
+}
+
 func TestMachineCatalogCommands(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)

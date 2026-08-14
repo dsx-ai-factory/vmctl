@@ -6,8 +6,11 @@
 - V0 controls QEMU directly and uses QMP for runtime lifecycle operations.
 - Durable state is owned by `vm`; callers do not edit it directly.
 - `vm --state-dir <path> <command>` overrides the persistent state directory
-  for that invocation. Otherwise `VM_STATE_DIR`, when set, overrides the
-  platform user configuration directory.
+  for that invocation. Otherwise the nearest ancestor `.vm.cfg` may set a
+  project-relative `state-dir`; `VM_STATE_DIR` and then the platform user
+  configuration directory provide the remaining fallbacks. Project config is
+  strict YAML and unknown global settings fail closed. See
+  [project-config.md](project-config.md).
 - Durable state lives in the internal SQLite database `state.db`. Ordered
   Goose SQL migrations are embedded in the binary and applied transactionally
   when the store opens. Unknown future migration versions fail closed. The

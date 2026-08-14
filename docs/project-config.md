@@ -1,0 +1,29 @@
+# Project configuration
+
+`vm` searches the current directory and each parent directory for the nearest
+`.vm.cfg` file. The file is strict YAML and supplies project-wide defaults for
+global CLI behavior.
+
+```yaml
+state-dir: .state
+```
+
+Relative `state-dir` values are resolved from the directory containing
+`.vm.cfg`, not from the caller's current subdirectory. This lets every command
+within a project share one state database while still allowing commands to run
+from nested directories.
+
+State-directory precedence, from highest to lowest, is:
+
+1. `--state-dir` on the current invocation.
+2. `state-dir` in the nearest `.vm.cfg`.
+3. `VM_STATE_DIR` in the process environment.
+4. The platform user configuration directory.
+
+An explicit `--state-dir` bypasses project-config loading, providing a recovery
+path if a project file is invalid. Unknown keys, empty values, malformed YAML,
+and multiple YAML documents fail closed. Paths are not subject to shell or
+environment-variable expansion.
+
+`state-dir` is currently the only global setting. New global options can be
+added to this strict schema as the CLI grows.

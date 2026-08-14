@@ -28,6 +28,7 @@ import (
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmprofile "github.com/awrenn/vm/internal/profile"
+	"github.com/awrenn/vm/internal/projectconfig"
 	"github.com/awrenn/vm/internal/readiness"
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	vmshell "github.com/awrenn/vm/internal/shell"
@@ -113,6 +114,14 @@ func (c *CLI) Run(args []string) int {
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "vm: %v\n", err)
 		return 2
+	}
+	if stateDir == "" {
+		config, err := projectconfig.Discover("")
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "vm: load project config: %v\n", err)
+			return 2
+		}
+		stateDir = config.StateDir
 	}
 	if stateDir != "" {
 		c.useStateDir(stateDir)
@@ -1245,6 +1254,9 @@ Usage:
 
 Global options:
   --state-dir <path>  Override the persistent state directory
+
+Project config:
+  The nearest ancestor .vm.cfg supplies project-wide global defaults.
 
 Machine commands:
   create     Create a machine definition
