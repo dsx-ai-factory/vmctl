@@ -2,7 +2,7 @@
 
 `vm stack` is a finite, daemonless orchestration layer over the same image,
 network, and machine state used by the imperative commands. A strict YAML file
-describes builds, flat L2 networks, and single-NIC VMs.
+describes builds, flat L2 networks, and ordered multi-NIC VMs.
 
 ```sh
 vm stack validate -f path/to/vm.yaml
@@ -23,9 +23,21 @@ topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
 
 Builds require `directory` and `tag`. A VM requires exactly one of
-`build` or `image`; it may also set `profile`, `cpus`, `memory_mib`, `network`,
-`ip`, `mac`, `allow_egress`, `wait_ready`, `ready_timeout`, `probes`, and
-`depends_on`. `probes` uses the structured override model documented in
+`build` or `image`; it may also set `profile`, `cpus`, `memory_mib`,
+`allow_egress`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
+Networking may use the legacy singular `network`, `ip`, and `mac` fields, or
+an ordered `networks` collection:
+
+```yaml
+networks:
+  - network: dataplane
+    ip: 10.91.0.1/24
+  - network: admin
+    ip: 10.90.0.1/24
+```
+
+The two forms cannot be combined. Attachment order is guest NIC order, and a
+network may occur only once per VM. `probes` uses the structured override model documented in
 [health-probes.md](health-probes.md); an SSH readiness probe may set `reboots` to require a
 specific number of availability transitions before dependent VMs start.
 Networks accept `mtu`, or `external: true` with the canonical `name` of an
@@ -42,6 +54,6 @@ is rejected so cleanup stays stack-scoped.
 
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml) and
 [BMC/Redfish stack](../examples/bmc-redfish/vm.yaml) are executable examples.
-Multi-NIC, point-to-point networks, storage, BMC bindings, secret inputs,
-source-spanned diagnostics, and automatic update/recreate reconciliation are
-separate planned features in `TODO/`.
+Point-to-point networks, storage, BMC bindings, secret inputs, source-spanned
+diagnostics, and automatic update/recreate reconciliation are separate planned
+features in `TODO/`.

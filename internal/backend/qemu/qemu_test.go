@@ -45,8 +45,9 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	runner := &recordingRunner{}
 	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", BootOnceNetwork: true, VsockCID: 42}
-	attachment := domain.NetworkAttachment{Tap: "vmtabcdef", AllowEgress: true}
-	runtime, err := backend.Start(context.Background(), machine, attachment)
+	machine.AllowEgress = true
+	attachments := []domain.NetworkAttachment{{Tap: "vmtabcdef"}}
+	runtime, err := backend.Start(context.Background(), machine, attachments)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestStartPassesRootlessNetworkFileDescriptors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = backend.Start(context.Background(), machine, domain.NetworkAttachment{Tap: "vmttest", TapFile: tap, NamespaceFile: netns})
+	_, err = backend.Start(context.Background(), machine, []domain.NetworkAttachment{{Tap: "vmttest", TapFile: tap, NamespaceFile: netns}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,13 +82,45 @@ func TestStartPassesRootlessNetworkFileDescriptors(t *testing.T) {
 		t.Fatalf("executable = %q, want direct QEMU", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"tap,id=l2,fd=3", "fd=4,set=1,opaque=vm-network-namespace"} {
+	for _, want := range []string{"tap,id=l2-0,fd=3", "fd=4,set=1,opaque=vm-network-namespace"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("namespaced QEMU args missing %q: %s", want, joined)
 		}
 	}
 	if len(runner.files) != 2 {
 		t.Fatalf("passed files = %d, want TAP and namespace", len(runner.files))
+	}
+}
+
+func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
+	runner := &recordingRunner{}
+	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	machine := domain.Machine{
+		ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true,
+		NICs: []domain.MachineNIC{{NetworkID: "admin", MAC: "02:00:00:00:00:01"}, {NetworkID: "data", MAC: "02:00:00:00:00:02"}},
+	}
+	tap1, _ := os.Open("/dev/null")
+	tap2, _ := os.Open("/dev/null")
+	netns, _ := os.Open("/dev/null")
+	runtime, err := backend.Start(context.Background(), machine, []domain.NetworkAttachment{
+		{NetworkID: "admin", Tap: "vmtadmin", TapFile: tap1, NamespaceFile: netns},
+		{NetworkID: "data", Tap: "vmtdata", TapFile: tap2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(runner.args, " ")
+	for _, want := range []string{
+		"tap,id=l2-0,fd=3", "tap,id=l2-1,fd=4", "fd=5,set=1,opaque=vm-network-namespace",
+		"addr=0x3,netdev=l2-0,mac=02:00:00:00:00:01", "addr=0x4,netdev=l2-1,mac=02:00:00:00:00:02",
+		"addr=0x7,netdev=egress",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("multi-NIC QEMU args missing %q: %s", want, joined)
+		}
+	}
+	if len(runner.files) != 3 || len(runtime.NICs) != 2 {
+		t.Fatalf("files = %d, runtime = %#v", len(runner.files), runtime)
 	}
 }
 
@@ -125,7 +158,7 @@ func TestCommandAppliesHardwareProfile(t *testing.T) {
 		Name: "arm", Arch: "aarch64", MachineType: "virt", CPUModel: "max",
 		NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
 	}
-	_, args, err := backend.command(machine, domain.Runtime{}, domain.NetworkAttachment{Tap: "vmttest"})
+	_, args, err := backend.command(machine, domain.Runtime{}, []domain.NetworkAttachment{{Tap: "vmttest"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +186,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{
 		Readiness: &domain.ProbeSpec{Provider: "cloud-init"}, Health: &domain.ProbeSpec{Provider: "guest-agent"},
 	}}
-	runtime, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{})
+	runtime, err := backend.Start(context.Background(), machine, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

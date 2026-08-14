@@ -16,5 +16,10 @@ vm shell bmc-pxe sudo test -s /var/lib/bmc-pxe/inventory/node-1.txt
 vm shell bmc-pxe sudo test -s /var/lib/bmc-pxe/inventory/node-2.txt
 vm shell bmc-pxe curl -ksfu admin:redfish https://10.90.0.11/redfish/v1/Systems/1
 vm shell bmc-pxe curl -ksfu admin:redfish https://10.90.0.12/redfish/v1/Systems/1
+vm shell bmc-nat ip -4 address show dev enp0s3 | grep -q '10.91.0.1/24'
+vm shell bmc-nat ip -4 address show dev enp0s4 | grep -q '10.90.0.1/24'
+for node in bmc-node-1 bmc-node-2; do
+  vm shell "$node" ip route get 10.90.0.2 | grep -q 'via 10.91.0.1'
+done
 
-echo "two inventory reports, two Redfish resets, and two Ubuntu nodes verified"
+echo "two-plane routing, two inventory reports, two Redfish resets, and two Ubuntu nodes verified"

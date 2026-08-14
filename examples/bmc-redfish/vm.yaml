@@ -7,17 +7,35 @@ builds:
   node:
     directory: ../simple-pxe/workload
     tag: bmc-redfish/node
+  nat-gateway:
+    directory: nat-gateway
+    tag: bmc-redfish/nat-gateway
   pxe-server:
     directory: pxe-server
     tag: bmc-redfish/pxe-server
 
 networks:
-  bmc-redfish: {}
+  admin: {}
+  dataplane: {}
 
 vms:
+  bmc-nat:
+    build: nat-gateway
+    networks:
+      - network: dataplane
+        ip: 10.91.0.1/24
+      - network: admin
+        ip: 10.90.0.1/24
+    allow_egress: true
+    wait_ready: true
+    probes:
+      readiness:
+        provider: ssh
+        user: vm
+        command: [sh, -c, "systemctl is-active --quiet nftables.service && systemctl is-active --quiet bmc-dhcp-relay.service"]
   bmc-pxe:
     build: pxe-server
-    network: bmc-redfish
+    network: admin
     mac: "02:00:00:00:00:02"
     wait_ready: true
     probes:
@@ -25,9 +43,10 @@ vms:
         provider: ssh
         user: vm
         command: [sh, -c, "systemctl is-active --quiet bmc-pxe.service && systemctl is-active --quiet dnsmasq.service"]
+    depends_on: [bmc-nat]
   bmc-bmc-1:
     build: bmc
-    network: bmc-redfish
+    network: admin
     mac: "02:00:00:00:00:11"
     wait_ready: true
     probes:
@@ -38,7 +57,7 @@ vms:
     depends_on: [bmc-pxe]
   bmc-bmc-2:
     build: bmc
-    network: bmc-redfish
+    network: admin
     mac: "02:00:00:00:00:12"
     wait_ready: true
     probes:
@@ -50,9 +69,8 @@ vms:
   bmc-node-1:
     build: node
     memory_mib: 10240
-    network: bmc-redfish
+    network: dataplane
     mac: "02:00:00:00:00:21"
-    allow_egress: true
     wait_ready: true
     probes:
       readiness:
@@ -63,9 +81,8 @@ vms:
   bmc-node-2:
     build: node
     memory_mib: 10240
-    network: bmc-redfish
+    network: dataplane
     mac: "02:00:00:00:00:22"
-    allow_egress: true
     wait_ready: true
     probes:
       readiness:

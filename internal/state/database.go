@@ -17,7 +17,7 @@ import (
 const (
 	databaseName  = "state.db"
 	lockName      = "state.lock"
-	schemaVersion = 1
+	schemaVersion = 2
 )
 
 type Store struct {
@@ -245,9 +245,6 @@ CREATE TABLE machines (
     firmware TEXT NOT NULL,
     cpus INTEGER NOT NULL,
     memory_mib INTEGER NOT NULL,
-    network_name TEXT NOT NULL,
-    mac TEXT NOT NULL,
-    ip TEXT NOT NULL,
     allow_egress INTEGER NOT NULL CHECK (allow_egress IN (0, 1)),
     boot_once_network INTEGER NOT NULL CHECK (boot_once_network IN (0, 1)),
     vsock_cid INTEGER NOT NULL,
@@ -257,18 +254,36 @@ CREATE TABLE machines (
     stack TEXT NOT NULL
 );
 CREATE UNIQUE INDEX machines_vsock_cid_unique ON machines(vsock_cid) WHERE vsock_cid != 0;
-CREATE UNIQUE INDEX machines_network_mac_unique ON machines(network_name, mac) WHERE mac != '';
 CREATE INDEX machines_created_at ON machines(created_at, id);
+CREATE TABLE machine_nics (
+    machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    network_id TEXT NOT NULL,
+    network_name TEXT NOT NULL,
+    mac TEXT NOT NULL,
+    ip TEXT NOT NULL,
+    PRIMARY KEY (machine_id, position),
+    UNIQUE (machine_id, network_id),
+    UNIQUE (machine_id, network_name)
+);
+CREATE UNIQUE INDEX machine_nics_network_mac_unique ON machine_nics(network_id, mac) WHERE mac != '';
+CREATE UNIQUE INDEX machine_nics_network_ip_unique ON machine_nics(network_id, ip) WHERE ip != '';
 CREATE TABLE machine_runtimes (
     machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
     pid_file TEXT NOT NULL,
     qmp_path TEXT NOT NULL,
     log_path TEXT NOT NULL,
-    tap TEXT NOT NULL,
     boot_id TEXT NOT NULL,
     guest_agent_path TEXT NOT NULL,
     serial_path TEXT NOT NULL,
     namespace_pid INTEGER NOT NULL
+);
+CREATE TABLE machine_runtime_nics (
+    machine_id TEXT NOT NULL REFERENCES machine_runtimes(machine_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL CHECK (position >= 0),
+    network_id TEXT NOT NULL,
+    tap TEXT NOT NULL,
+    PRIMARY KEY (machine_id, position)
 );
 CREATE TABLE machine_probe_configs (
     machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,

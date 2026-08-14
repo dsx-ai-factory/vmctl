@@ -1,15 +1,22 @@
-# Five-host BMC/Redfish PXE example
+# Dual-plane BMC/Redfish PXE example
 
-This example creates a dedicated `bmc-redfish` L2 network and starts exactly
-five VMs on it:
+This example creates isolated `admin` and `dataplane` L2 networks and starts
+six VMs. BMC and provisioning services live on admin, target hosts live on the
+dataplane, and a gateway routes and relays PXE traffic between them:
 
-| VM | Address | Role |
-| --- | --- | --- |
-| `bmc-pxe` | `10.90.0.2` | DHCP, TFTP, HTTP, inventory collector, and provisioning controller |
-| `bmc-bmc-1` | `10.90.0.11` | HTTPS Redfish service for node 1 |
-| `bmc-bmc-2` | `10.90.0.12` | HTTPS Redfish service for node 2 |
-| `bmc-node-1` | `10.90.0.21` | Blank target disk, first booted into inventory |
-| `bmc-node-2` | `10.90.0.22` | Blank target disk, first booted into inventory |
+| VM | Network | Address | Role |
+| --- | --- | --- | --- |
+| `bmc-nat` | dataplane / admin | `10.91.0.1` / `10.90.0.1` | Inter-plane router, DHCP relay, DNS forwarder, and outbound NAT |
+| `bmc-pxe` | admin | `10.90.0.2` | DHCP, TFTP, HTTP, inventory collector, and provisioning controller |
+| `bmc-bmc-1` | admin | `10.90.0.11` | HTTPS Redfish service for node 1 |
+| `bmc-bmc-2` | admin | `10.90.0.12` | HTTPS Redfish service for node 2 |
+| `bmc-node-1` | dataplane | `10.91.0.21` | Blank target disk, first booted into inventory |
+| `bmc-node-2` | dataplane | `10.91.0.22` | Blank target disk, first booted into inventory |
+
+The PXE server owns both DHCP scopes. Direct admin clients are served locally;
+dataplane broadcasts are relayed by `bmc-nat`. DHCP supplies the gateway for
+each subnet, so nodes can download PXE artifacts and reach their BMCs without
+placing either service directly on the dataplane.
 
 The target build directly reuses `examples/simple-pxe/workload/`. The PXE VM
 uses the same pinned Ubuntu 26.04 live-server ISO, kernel, initrd, and checksum
@@ -23,10 +30,10 @@ BMC. The node observes that reset request and reboots. Because its disk is
 still blank, QEMU falls back to PXE and installs `ubuntu-server-minimal`; the
 following reboot selects the now-bootable disk.
 
-Each target also receives `--allow-egress`, which is a QEMU userspace-network
-NIC rather than a sixth VM. Ubuntu uses it to retrieve packages that are not
-present in the live ISO; BMC, DHCP, PXE, and inventory traffic remain on the
-managed `bmc-redfish` L2 network.
+Only `bmc-nat` receives `--allow-egress`. The targets use its dataplane address
+as their default gateway and DNS server, while BMC and PXE services use its
+admin address. The gateway forwards DNS to its QEMU egress resolver and
+masquerades package traffic needed by the Ubuntu installer.
 
 Run it from the repository root:
 
@@ -35,9 +42,9 @@ Run it from the repository root:
 ./examples/bmc-redfish/verify.sh
 ```
 
-The builds, network, deterministic MAC addresses, dependencies, and five VMs
-are declared in `vm.yaml`. The wrapper retains only guest service and Redfish
-probes that are specific to this demonstration.
+The builds, two networks, deterministic service/target MAC addresses,
+dependencies, and six VMs are declared in `vm.yaml`. The wrapper retains only
+guest service and Redfish probes that are specific to this demonstration.
 
 `verify.sh` waits up to one hour for both Ubuntu installations, checks both
 inventory reports, and reads both Redfish ComputerSystem resources. The demo
@@ -46,8 +53,8 @@ certificate, so example clients pass `curl -k`.
 
 The declarative stack waits for node 1 to finish before starting node 2 and
 overrides each target to 10 GiB, which keeps the memory-intensive live
-installers deterministic on development hosts. The completed five-VM lab
-reserves about 24 GiB of guest memory.
+installers deterministic on development hosts. The completed six-VM lab
+reserves about 25 GiB of guest memory.
 
 ## Boundary of the example
 

@@ -58,7 +58,7 @@ func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
 			if err == nil {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
-			_ = network.Release(context.Background(), domain.NetworkAttachment{Tap: runtime.Tap})
+			_ = network.Release(context.Background(), []domain.NetworkAttachment{{Tap: runtime.Tap}})
 		})
 		return machine
 	}

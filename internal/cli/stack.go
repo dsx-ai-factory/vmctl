@@ -176,13 +176,15 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			return c.fail(err)
 		}
 		runArgs := []string{"--name", name}
-		network := vm.Network
-		if network != "" && network != "default" {
-			network = stackNetworkName(network, config.Networks[network])
+		for _, nic := range vmstack.NICConfigs(vm) {
+			network := nic.Network
+			if network != "default" {
+				network = stackNetworkName(network, config.Networks[network])
+			}
 			runArgs = append(runArgs, "--network", network)
-		}
-		if vm.IP != "" {
-			runArgs = append(runArgs, "--ip", vm.IP)
+			if nic.IP != "" {
+				runArgs = append(runArgs, "--ip", network+":"+nic.IP)
+			}
 		}
 		if vm.MAC != "" {
 			runArgs = append(runArgs, "--mac", vm.MAC)
@@ -221,14 +223,21 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 }
 
 func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig) error {
-	network := vm.Network
-	if network == "" {
-		network = "default"
+	wantNICs := vmstack.NICConfigs(vm)
+	nicsMatch := len(machine.NICs) == len(wantNICs)
+	if nicsMatch {
+		for index, nic := range wantNICs {
+			network := nic.Network
+			if network != "default" {
+				network = stackNetworkName(network, config.Networks[network])
+			}
+			if machine.NICs[index].NetworkName != network || machine.NICs[index].IP != nic.IP {
+				nicsMatch = false
+				break
+			}
+		}
 	}
-	if network != "default" {
-		network = stackNetworkName(network, config.Networks[network])
-	}
-	if machine.Image != config.ImageFor(vm) || machine.Network != network || machine.IP != vm.IP || machine.AllowEgress != vm.AllowEgress || (vm.MAC != "" && machine.MAC != vm.MAC) {
+	if machine.Image != config.ImageFor(vm) || !nicsMatch || machine.AllowEgress != vm.AllowEgress || (vm.MAC != "" && machine.MAC != vm.MAC) {
 		return fmt.Errorf("machine %q configuration changed; run stack down before recreating it", machine.Name)
 	}
 	if vm.Profile != "" && machine.Profile != vm.Profile {
@@ -284,10 +293,10 @@ func (c *CLI) stackPS(config vmstack.Config) int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tSTATE\tIMAGE\tNETWORK")
+	fmt.Fprintln(w, "NAME\tSTATE\tIMAGE\tNETWORKS")
 	for _, machine := range machines {
 		if machine.Stack == config.Name {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machine.Network)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, formatMachineNICs(machine.NICs))
 		}
 	}
 	if err := w.Flush(); err != nil {

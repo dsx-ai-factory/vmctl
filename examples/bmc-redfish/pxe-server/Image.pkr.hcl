@@ -67,6 +67,9 @@ build {
         ethernets:
           enp0s3:
             addresses: [10.90.0.2/24]
+            routes:
+              - to: default
+                via: 10.90.0.1
     NETPLAN
   }
   provisioner "file" {
@@ -75,11 +78,16 @@ build {
       interface=enp0s3
       bind-interfaces
       dhcp-authoritative
-      dhcp-range=10.90.0.100,10.90.0.120,255.255.255.0,12h
-      dhcp-host=02:00:00:00:00:11,10.90.0.11,bmc-bmc-1
-      dhcp-host=02:00:00:00:00:12,10.90.0.12,bmc-bmc-2
-      dhcp-host=02:00:00:00:00:21,10.90.0.21,bmc-node-1
-      dhcp-host=02:00:00:00:00:22,10.90.0.22,bmc-node-2
+      dhcp-range=set:admin,10.90.0.100,10.90.0.120,255.255.255.0,12h
+      dhcp-range=set:dataplane,10.91.0.100,10.91.0.120,255.255.255.0,12h
+      dhcp-host=set:admin,02:00:00:00:00:11,10.90.0.11,bmc-bmc-1
+      dhcp-host=set:admin,02:00:00:00:00:12,10.90.0.12,bmc-bmc-2
+      dhcp-host=set:dataplane,02:00:00:00:00:21,10.91.0.21,bmc-node-1
+      dhcp-host=set:dataplane,02:00:00:00:00:22,10.91.0.22,bmc-node-2
+      dhcp-option=tag:admin,option:router,10.90.0.1
+      dhcp-option=tag:dataplane,option:router,10.91.0.1
+      dhcp-option=tag:admin,option:dns-server,10.90.0.1
+      dhcp-option=tag:dataplane,option:dns-server,10.91.0.1
       dhcp-boot=boot.ipxe,bmc-pxe,10.90.0.2
       enable-tftp
       tftp-root=/srv/tftp

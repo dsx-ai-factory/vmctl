@@ -9,9 +9,9 @@ The project is under active construction. The simple-PXE demonstration builds
 and runs four machines: a NAT gateway, a PXE server, a DHCP server, and a workload
 machine that installs minimal Ubuntu 26.04 over PXE.
 
-`examples/bmc-redfish/` adds a five-host provisioning demonstration with two
-target nodes, one Redfish BMC appliance per target, and a PXE controller that
-collects inventory before requesting the Redfish reset into Ubuntu install.
+`examples/bmc-redfish/` adds a six-VM, dual-plane provisioning demonstration
+with two target nodes, one Redfish BMC appliance per target, a PXE controller,
+and a routing/NAT gateway between isolated admin and dataplane networks.
 
 `examples/kubernetes-3-node/` builds a private DHCP/NAT network, one K3s server,
 and two agents, then verifies the cluster through `vm shell`.

@@ -1,6 +1,6 @@
 # Multi-NIC support and dual-plane example
 
-Status: planned
+Status: in progress
 
 ## Motivation
 

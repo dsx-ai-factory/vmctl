@@ -8,13 +8,13 @@ import (
 	"github.com/awrenn/vm/internal/state"
 )
 
-type recordingNetwork struct{ released []domain.NetworkAttachment }
+type recordingNetwork struct{ released [][]domain.NetworkAttachment }
 
-func (n *recordingNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
-	return domain.NetworkAttachment{}, nil
+func (n *recordingNetwork) Prepare(context.Context, domain.Machine) ([]domain.NetworkAttachment, error) {
+	return nil, nil
 }
-func (n *recordingNetwork) Release(_ context.Context, attachment domain.NetworkAttachment) error {
-	n.released = append(n.released, attachment)
+func (n *recordingNetwork) Release(_ context.Context, attachments []domain.NetworkAttachment) error {
+	n.released = append(n.released, attachments)
 	return nil
 }
 func (n *recordingNetwork) Destroy(context.Context, domain.Network) error { return nil }
@@ -23,7 +23,9 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 	store := state.New(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "alive", Name: "alive", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/alive.pid", Tap: "vmtalive"}},
-		{ID: "dead", Name: "dead", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/dead.pid", Tap: "vmtdead"}},
+		{ID: "dead", Name: "dead", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/dead.pid", NICs: []domain.RuntimeNIC{
+			{NetworkID: "admin", Tap: "vmtdeadadmin"}, {NetworkID: "data", Tap: "vmtdeaddata"},
+		}}},
 	} {
 		if err := store.Add(machine); err != nil {
 			t.Fatal(err)
@@ -37,7 +39,7 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 	if err := reconciler.Reconcile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if len(network.released) != 1 || network.released[0].Tap != "vmtdead" {
+	if len(network.released) != 1 || len(network.released[0]) != 2 || network.released[0][0].Tap != "vmtdeadadmin" || network.released[0][1].Tap != "vmtdeaddata" {
 		t.Fatalf("released = %#v", network.released)
 	}
 	dead, err := store.Resolve("dead")

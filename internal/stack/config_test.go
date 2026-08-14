@@ -79,3 +79,25 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadOrderedMultiNICVM(t *testing.T) {
+	path := writeConfig(t, `name: dual
+networks:
+  admin: {mtu: 1500}
+  dataplane: {mtu: 1400}
+vms:
+  node:
+    image: demo/node
+    networks:
+      - {network: admin, ip: 10.80.0.11/24}
+      - {network: dataplane, ip: 10.81.0.11/24}
+`)
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nics := NICConfigs(config.VMs["node"])
+	if len(nics) != 2 || nics[0].Network != "admin" || nics[1].Network != "dataplane" {
+		t.Fatalf("NICs = %#v", nics)
+	}
+}

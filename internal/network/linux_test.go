@@ -61,14 +61,14 @@ func TestAllowEgressUsesHostRoutedBackend(t *testing.T) {
 		Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, RuntimeDir: t.TempDir(),
 	}
 	fakeNetworkFiles(t, manager)
-	attachment, err := manager.Prepare(context.Background(), domain.Machine{
+	attachments, err := manager.Prepare(context.Background(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Network: "default", AllowEgress: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !attachment.AllowEgress {
-		t.Fatalf("missing host-routed egress marker: %#v", attachment)
+	if len(attachments) != 1 || !attachments[0].AllowEgress {
+		t.Fatalf("missing host-routed egress marker: %#v", attachments)
 	}
 }
 
@@ -77,10 +77,14 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	runner := &recordingRunner{}
 	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}}
 	fakeNetworkFiles(t, manager)
-	attachment, err := manager.Prepare(context.Background(), domain.Machine{ID: "abcdef00-0000-4000-8000-000000000000", Network: "default"})
+	attachments, err := manager.Prepare(context.Background(), domain.Machine{ID: "abcdef00-0000-4000-8000-000000000000", Network: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(attachments) != 1 {
+		t.Fatalf("attachments = %#v", attachments)
+	}
+	attachment := attachments[0]
 	if len(attachment.Tap) > 15 || len(attachment.Bridge) > 15 {
 		t.Fatalf("interface names exceed Linux limit: %#v", attachment)
 	}
@@ -93,6 +97,43 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	for _, forbidden := range []string{"address add", "dhcp", "nft", "masquerade"} {
 		if strings.Contains(strings.ToLower(joined), forbidden) {
 			t.Fatalf("pure L2 preparation contains %q:\n%s", forbidden, joined)
+		}
+	}
+}
+
+func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
+	store := state.New(t.TempDir())
+	for _, network := range []domain.Network{
+		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500},
+		{ID: "data-id", Name: "dataplane", Bridge: "vmbdata", MTU: 1400},
+	} {
+		if err := store.AddNetwork(network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runner := &recordingRunner{}
+	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}}
+	fakeNetworkFiles(t, manager)
+	attachments, err := manager.Prepare(context.Background(), domain.Machine{
+		ID: "abcdef00-0000-4000-8000-000000000000",
+		NICs: []domain.MachineNIC{
+			{NetworkID: "admin-id", NetworkName: "admin"},
+			{NetworkID: "data-id", NetworkName: "dataplane"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attachments) != 2 || attachments[0].NetworkID != "admin-id" || attachments[1].NetworkID != "data-id" {
+		t.Fatalf("attachments = %#v", attachments)
+	}
+	if attachments[0].Tap == attachments[1].Tap {
+		t.Fatalf("TAP names collide: %#v", attachments)
+	}
+	joined := strings.Join(runner.commands, "\n")
+	for _, want := range []string{"vmbadmin", "vmbdata", "1500", "1400", attachments[0].Tap, attachments[1].Tap} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("commands missing %q:\n%s", want, joined)
 		}
 	}
 }
@@ -111,7 +152,7 @@ func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
 	}
 	runner := &recordingRunner{err: syscall.EINVAL}
 	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}}
-	if err := manager.Release(context.Background(), domain.NetworkAttachment{Tap: "vmttest"}); err != nil {
+	if err := manager.Release(context.Background(), []domain.NetworkAttachment{{Tap: "vmttest"}}); err != nil {
 		t.Fatalf("Release returned an error after namespace teardown: %v", err)
 	}
 	if len(runner.commands) != 1 {

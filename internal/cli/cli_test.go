@@ -63,7 +63,7 @@ type fakeVMBackend struct {
 	killed  []string
 }
 
-func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
+func (b *fakeVMBackend) Start(context.Context, domain.Machine, []domain.NetworkAttachment) (*domain.Runtime, error) {
 	b.started = true
 	return &domain.Runtime{QMPPath: "/qmp"}, nil
 }

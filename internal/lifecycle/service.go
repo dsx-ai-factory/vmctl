@@ -28,17 +28,17 @@ func (s Service) Start(ctx context.Context, target string) (domain.Machine, erro
 		return domain.Machine{}, invalid(&machine, domain.MachineStopped)
 	}
 
-	var attachment domain.NetworkAttachment
+	var attachments []domain.NetworkAttachment
 	if s.Network != nil {
-		attachment, err = s.Network.Prepare(ctx, machine)
+		attachments, err = s.Network.Prepare(ctx, machine)
 		if err != nil {
 			return domain.Machine{}, err
 		}
 	}
-	runtime, err := s.Backend.Start(ctx, machine, attachment)
+	runtime, err := s.Backend.Start(ctx, machine, attachments)
 	if err != nil {
 		if s.Network != nil {
-			_ = s.Network.Release(ctx, attachment)
+			_ = s.Network.Release(ctx, attachments)
 		}
 		return domain.Machine{}, err
 	}
@@ -58,7 +58,7 @@ func (s Service) Start(ctx context.Context, target string) (domain.Machine, erro
 		machine.State = domain.MachineRunning
 		_ = s.Backend.Stop(ctx, machine)
 		if s.Network != nil {
-			_ = s.Network.Release(ctx, attachment)
+			_ = s.Network.Release(ctx, attachments)
 		}
 		return domain.Machine{}, err
 	}
@@ -82,11 +82,13 @@ func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error
 		return domain.Machine{}, err
 	}
 	if s.Network != nil && machine.Runtime != nil {
-		attachment := domain.NetworkAttachment{
-			Tap:          machine.Runtime.Tap,
-			NamespacePID: machine.Runtime.NamespacePID,
+		attachments := make([]domain.NetworkAttachment, 0, len(machine.Runtime.NICs))
+		for _, nic := range machine.Runtime.NICs {
+			attachments = append(attachments, domain.NetworkAttachment{
+				NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: machine.Runtime.NamespacePID,
+			})
 		}
-		if err := s.Network.Release(ctx, attachment); err != nil {
+		if err := s.Network.Release(ctx, attachments); err != nil {
 			return domain.Machine{}, err
 		}
 	}
@@ -114,8 +116,11 @@ func (s Service) Kill(ctx context.Context, target string) (domain.Machine, error
 		return domain.Machine{}, err
 	}
 	if s.Network != nil && machine.Runtime != nil {
-		attachment := domain.NetworkAttachment{Tap: machine.Runtime.Tap, NamespacePID: machine.Runtime.NamespacePID}
-		if err := s.Network.Release(ctx, attachment); err != nil {
+		attachments := make([]domain.NetworkAttachment, 0, len(machine.Runtime.NICs))
+		for _, nic := range machine.Runtime.NICs {
+			attachments = append(attachments, domain.NetworkAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: machine.Runtime.NamespacePID})
+		}
+		if err := s.Network.Release(ctx, attachments); err != nil {
 			return domain.Machine{}, err
 		}
 	}

@@ -73,6 +73,19 @@ func (c *CLI) complete(args []string) int {
 		}
 		return 0
 	}
+	if args[len(args)-2] == "--ip" {
+		networks, err := c.Store.ListNetworks()
+		if err != nil {
+			return 0
+		}
+		for _, network := range networks {
+			candidate := network.Name + ":"
+			if strings.HasPrefix(candidate, prefix) {
+				fmt.Fprintln(c.Stdout, candidate)
+			}
+		}
+		return 0
+	}
 	if args[len(args)-2] == "--profile" {
 		for _, definition := range c.Profiles.Builtins() {
 			if strings.HasPrefix(definition.Name, prefix) {

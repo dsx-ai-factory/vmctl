@@ -27,10 +27,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Directory-shaped `vm build -t ... <directory>` targets with a conventional
   `Image.pkr.hcl` entrypoint, backed by Packer manifests.
 - Raw or qcow2 build artifacts converted into per-machine qcow2 overlays.
-- Rootless, namespaced L2 Linux bridges and per-machine TAPs with stable MACs
-  and explicit MTU.
-- `--allow-egress` as a second QEMU userspace NIC, distinct from the private
-  bridge.
+- Rootless, namespaced L2 Linux bridges and ordered per-machine TAPs with stable
+  per-network MACs and explicit MTU.
+- `--allow-egress` as a separate QEMU userspace NIC after the ordered managed
+  attachments.
 - Host-routed `--allow-egress` without binding to a named interface, so wired,
   Wi-Fi, VPN, DNS, and route failover follow the host routing policy. QEMU runs
   in the host namespace while private L2 uses inherited TAP and network-
@@ -53,11 +53,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   names, and built-in profiles.
 - Go-authored executable hardware profiles with architecture, QEMU machine,
   CPU, NIC, firmware, CPU-count, and memory defaults.
-- Six directory-scoped Packer targets across the simple-PXE and BMC/Redfish examples.
+- Seven directory-scoped Packer targets across the simple-PXE and BMC/Redfish examples.
 - Strict YAML stack parsing and normalized configuration for builds, flat L2
-  networks, and single-NIC VMs, including relative paths, dependency ordering,
+  networks, and ordered multi-NIC VMs, including relative paths, dependency ordering,
   idempotent `up`, stack-scoped `ps`/`stop`/`down`, and ownership safety.
-- Declarative simple-PXE four-VM and BMC/Redfish five-VM stack configurations.
+- Declarative simple-PXE four-VM and dual-plane BMC/Redfish six-VM stack configurations.
 
 ## Verification completed
 
@@ -72,9 +72,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Parser fixtures for strict fields, aliases, relative paths, references, and
   dependency cycles; fake-runtime lifecycle coverage for idempotent stack up
   and ownership-scoped down.
-- Clean live execution of `examples/simple-pxe/vm.yaml` through installed-workload SSH
-  and of `examples/bmc-redfish/vm.yaml` through two inventory reports, two Redfish
-  resets, and authenticated SSH to both installed nodes.
+- Clean live execution of `examples/simple-pxe/vm.yaml` through installed-workload SSH.
+- Clean live acceptance of the six-VM dual-plane BMC stack: dataplane DHCP was
+  relayed to the admin-only PXE server, both nodes reported inventory, both
+  Redfish services recorded a reset, gateway DNS/NAT supplied installer package
+  access, both Ubuntu installs rebooted into SSH, and their admin routes used
+  `10.91.0.1`.
 - Packer `fmt` and `validate -syntax-only` for all six HCL entrypoints.
 - Checksum verification for the temporary official Packer validation binary.
 - `git diff --check` and a clean worktree after each logical commit.

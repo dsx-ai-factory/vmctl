@@ -152,13 +152,14 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	wantMachine := domain.Machine{
 		ID: "machine-id", Name: "node", Image: "demo/base", DiskPath: "/disk", Arch: "x86_64",
 		Profile: "smart", MachineType: "q35", CPUModel: "host", NICModel: "virtio-net-pci",
-		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048, Network: "lab", MAC: "02:00:00:00:00:01",
-		IP: "10.0.0.2/24", AllowEgress: true, BootOnceNetwork: true, VsockCID: 42, SSHUser: "vm",
+		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048,
+		NICs:        []domain.MachineNIC{{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"}},
+		AllowEgress: true, BootOnceNetwork: true, VsockCID: 42, SSHUser: "vm",
 		ImageProbes: registration, ProbeOverride: override, Probes: registration,
 		ReadinessObservation: &domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, ObservedAt: now, BootID: "boot", ExitCode: &exitCode, Detail: "ready\nnow"},
 		HealthObservation:    &domain.ProbeObservation{Kind: "health", Status: domain.ProbeUnhealthy, ObservedAt: now, BootID: "boot", Detail: "not ready"},
 		State:                domain.MachineRunning,
-		Runtime:              &domain.Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log", Tap: "tap0", BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123},
+		Runtime:              &domain.Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{{NetworkID: "network-id", Tap: "tap0"}}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123},
 		CreatedAt:            now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, CreatedAt: now, Stack: "demo"}
