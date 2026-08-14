@@ -469,7 +469,7 @@ belong in example scripts.
 
 ## Related plans
 
-- `TODO/yaml-stack-config.md`
+- `docs/yaml-stacks.md`
 - `TODO/multi-nic-support.md`
 - `TODO/storage-and-bind-mounts.md`
 - `TODO/dpu-emulation.md`

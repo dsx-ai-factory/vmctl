@@ -38,20 +38,22 @@ import (
 const version = "0.0.0-dev"
 
 type CLI struct {
-	Stdout      io.Writer
-	Stderr      io.Writer
-	Store       *state.Store
-	Backend     backend.VM
-	Network     vmnetwork.Manager
-	Builder     ImageBuilder
-	Disk        disk.Cloner
-	Dialer      readiness.Dialer
-	Ready       ReadyWaiter
-	Probes      ProbeRunner
-	ShellRunner vmshell.Runner
-	Stdin       io.Reader
-	Profiles    vmprofile.Resolver
-	Reconciler  RuntimeReconciler
+	Stdout             io.Writer
+	Stderr             io.Writer
+	Store              *state.Store
+	Backend            backend.VM
+	Network            vmnetwork.Manager
+	Builder            ImageBuilder
+	Disk               disk.Cloner
+	Dialer             readiness.Dialer
+	Ready              ReadyWaiter
+	Probes             ProbeRunner
+	ShellRunner        vmshell.Runner
+	Stdin              io.Reader
+	Profiles           vmprofile.Resolver
+	Reconciler         RuntimeReconciler
+	stackOwner         string
+	stackProbeOverride *domain.ProbeOverride
 }
 
 type ImageBuilder interface {
@@ -118,7 +120,7 @@ func (c *CLI) Run(args []string) int {
 		c.printHelp(c.Stderr)
 		return 2
 	}
-	if c.Reconciler != nil && commandUsesRuntimeState(args[0]) {
+	if c.Reconciler != nil && commandUsesRuntimeState(args) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := c.Reconciler.Reconcile(ctx); err != nil {
@@ -169,6 +171,8 @@ func (c *CLI) Run(args []string) int {
 		return c.tapOpen(args[1:])
 	case "profiles":
 		return c.profiles(args[1:])
+	case "stack":
+		return c.stack(args[1:])
 	default:
 		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
 		c.printHelp(c.Stderr)
@@ -218,11 +222,18 @@ func (c *CLI) tapOpen(args []string) int {
 	return 0
 }
 
-func commandUsesRuntimeState(command string) bool {
+func commandUsesRuntimeState(args []string) bool {
+	command := args[0]
+	if command == "stack" && len(args) > 1 {
+		switch args[1] {
+		case "validate", "config", "build":
+			return false
+		}
+	}
 	switch command {
 	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "_tap-open", "profiles":
 		return false
-	case "create", "list", "ls", "clone", "destroy", "rm", "start", "stop", "freeze", "unfreeze", "network", "images", "run", "shell", "_vsock-connect":
+	case "create", "list", "ls", "clone", "destroy", "rm", "start", "stop", "freeze", "unfreeze", "network", "images", "run", "shell", "_vsock-connect", "stack":
 		return true
 	default:
 		return false
@@ -299,6 +310,8 @@ func (c *CLI) run(args []string) int {
 	readyTimeout := flags.Duration("ready-timeout", 30*time.Minute, "maximum guest readiness wait")
 	attach := flags.Bool("attach", false, "attach to the machine console")
 	profileName := flags.String("profile", "", "Go-authored hardware profile")
+	cpus := flags.Int("cpus", 0, "virtual CPU override")
+	memory := flags.Int("memory", 0, "memory override in MiB")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -314,7 +327,7 @@ func (c *CLI) run(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	var probeOverride *domain.ProbeOverride
+	probeOverride := c.stackProbeOverride
 	if *probesFile != "" {
 		probeOverride, err = vmprobe.ReadOverride(*probesFile)
 		if err != nil {
@@ -349,6 +362,7 @@ func (c *CLI) run(args []string) int {
 		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
 		ImageProbes: image.Probes, ProbeOverride: probeOverride, Probes: effectiveProbes,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
+		Stack: c.stackOwner,
 	}
 	if *profileName != "" {
 		definition, err := c.Profiles.Resolve(ctx, *profileName)
@@ -357,6 +371,16 @@ func (c *CLI) run(args []string) int {
 			return c.fail(err)
 		}
 		applyProfile(&machine, definition)
+	}
+	if *cpus != 0 {
+		machine.CPUs = *cpus
+	}
+	if *memory != 0 {
+		machine.MemoryMiB = *memory
+	}
+	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
+		_ = os.RemoveAll(machineDir)
+		return c.fail(errors.New("CPU and memory values must be positive"))
 	}
 	if err := c.Store.Add(machine); err != nil {
 		_ = os.RemoveAll(machineDir)
@@ -724,7 +748,7 @@ func (c *CLI) network(args []string) int {
 		if err != nil {
 			return c.fail(err)
 		}
-		network := domain.Network{ID: id, Name: flags.Arg(0), Bridge: linuxInterfaceName("vmb", id), MTU: *mtu, CreatedAt: time.Now().UTC()}
+		network := domain.Network{ID: id, Name: flags.Arg(0), Bridge: linuxInterfaceName("vmb", id), MTU: *mtu, CreatedAt: time.Now().UTC(), Stack: c.stackOwner}
 		if err := c.Store.AddNetwork(network); err != nil {
 			return c.fail(err)
 		}
@@ -755,6 +779,13 @@ func (c *CLI) network(args []string) int {
 		if len(args) != 2 {
 			fmt.Fprintln(c.Stderr, "usage: vm network destroy <network>")
 			return 2
+		}
+		owned, err := c.Store.ResolveNetwork(args[1])
+		if err != nil {
+			return c.fail(err)
+		}
+		if owned.Stack != "" {
+			return c.fail(fmt.Errorf("network %q is owned by stack %q; use vm stack down with its config", owned.Name, owned.Stack))
 		}
 		network, err := c.Store.RemoveNetwork(args[1])
 		if err != nil {
@@ -899,11 +930,15 @@ func (c *CLI) destroy(args []string) int {
 	}
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
 	for _, target := range flags.Args() {
+		owned, err := c.Store.Resolve(target)
+		if err != nil {
+			return c.fail(err)
+		}
+		if owned.Stack != "" {
+			return c.fail(fmt.Errorf("machine %q is owned by stack %q; use vm stack down with its config", owned.Name, owned.Stack))
+		}
 		if *force {
-			machine, err := c.Store.Resolve(target)
-			if err != nil {
-				return c.fail(err)
-			}
+			machine := owned
 			if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				_, err = service.Kill(ctx, machine.ID)
@@ -999,6 +1034,9 @@ Image and network commands:
   images     List images
   network    Manage flat L2 networks
   profiles   List built-in hardware profiles
+
+Stack commands:
+  stack      Validate and manage a declarative YAML stack
 
 Other commands:
   completion Generate shell completion

@@ -13,6 +13,13 @@ machine that installs minimal Ubuntu 26.04 over PXE.
 target nodes, one Redfish BMC appliance per target, and a PXE controller that
 collects inventory before requesting the Redfish reset into Ubuntu install.
 
+Both demonstrations are declared as strict YAML stacks. For example:
+
+```sh
+vm stack validate -f v0/vm.yaml
+vm stack up -f v0/vm.yaml
+```
+
 ## Development
 
 On Debian or Ubuntu, install the x86 v0 host dependencies and production CLI
@@ -56,7 +63,8 @@ See [docs/design.md](docs/design.md) and
 [docs/v0-acceptance.md](docs/v0-acceptance.md) for the agreed contract. Images
 can opt into SSH, QEMU Guest Agent, AF_VSOCK HTTP, or cloud-init serial
 readiness and health checks as described in
-[docs/health-probes.md](docs/health-probes.md).
+[docs/health-probes.md](docs/health-probes.md). See
+[docs/yaml-stacks.md](docs/yaml-stacks.md) for declarative stack behavior.
 
 ## Go hardware profiles
 

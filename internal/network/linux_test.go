@@ -105,7 +105,7 @@ func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
 	}
 	if err := store.Add(domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Name: "node", State: domain.MachineRunning,
-		Runtime: &domain.Runtime{PIDFile: pidFile, Tap: "vmttest"},
+		Runtime: &domain.Runtime{PIDFile: pidFile, Tap: "vmttest", NamespacePID: 4242},
 	}); err != nil {
 		t.Fatal(err)
 	}

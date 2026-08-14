@@ -45,8 +45,6 @@ func (ExecNamespaceProcesses) Start(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("inspect host network namespace: %w", err)
 	}
 	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", "sleep", "infinity")
-	command.Stdout = os.Stdout
-	command.Stderr = os.Stderr
 	if err := command.Start(); err != nil {
 		return 0, fmt.Errorf("start rootless network namespace: %w", err)
 	}
@@ -203,7 +201,10 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 	if attachment.Tap == "" {
 		return nil
 	}
-	anchor := m.existingNamespace()
+	anchor := attachment.NamespacePID
+	if anchor == 0 || !m.Processes.Alive(anchor) {
+		anchor = m.existingNamespace()
+	}
 	if anchor == 0 {
 		return nil
 	}
@@ -213,6 +214,19 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 	// A stale TAP in a namespace retained by another VM is also safe: Prepare
 	// reconciles it before reuse, and the namespace eventually disappears.
 	_ = m.releaseTap(ctx, anchor, attachment.Tap)
+	machines, err := m.Store.List()
+	if err != nil {
+		return err
+	}
+	running := 0
+	for _, machine := range machines {
+		if machine.State != domain.MachineStopped && machine.Runtime != nil && machine.Runtime.NamespacePID == anchor {
+			running++
+		}
+	}
+	if running <= 1 {
+		_ = m.Processes.Stop(anchor)
+	}
 	return nil
 }
 
@@ -250,9 +264,8 @@ func (m *LinuxManager) existingNamespace() int {
 		if machine.State == domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
-		pid, err := readPID(machine.Runtime.PIDFile)
-		if err == nil && m.Processes.Alive(pid) {
-			return pid
+		if machine.Runtime.NamespacePID > 0 && m.Processes.Alive(machine.Runtime.NamespacePID) {
+			return machine.Runtime.NamespacePID
 		}
 	}
 	return 0

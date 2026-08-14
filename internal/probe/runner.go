@@ -57,7 +57,11 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 		observation := r.observation(machine, kind, domain.ProbeUnknown, "no "+kind+" probe registered", nil)
 		return observation, fmt.Errorf("machine %q has no %s probe", machine.Name, kind)
 	}
-	seenInstaller, seenReboot := false, false
+	requiredReboots := spec.Reboots
+	if requiredReboots == 0 && spec.Provider == "ssh" && machine.BootOnceNetwork {
+		requiredReboots = 1
+	}
+	seenReady, online, reboots := false, false, 0
 	for {
 		observation := r.Check(ctx, machine, kind)
 		if observation.Status == domain.ProbeUnavailable {
@@ -67,12 +71,13 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 			return observation, fmt.Errorf("machine %q cloud-init readiness failed", machine.Name)
 		}
 		if observation.Status == domain.ProbeHealthy {
-			if kind != "readiness" || spec.Provider != "ssh" || !machine.BootOnceNetwork || seenReboot {
+			if kind != "readiness" || spec.Provider != "ssh" || requiredReboots == 0 || reboots >= requiredReboots {
 				return observation, nil
 			}
-			seenInstaller = true
-		} else if seenInstaller {
-			seenReboot = true
+			seenReady, online = true, true
+		} else if seenReady && online {
+			reboots++
+			online = false
 		}
 		if !waitInterval(ctx, spec.Interval.Duration()) {
 			observation = r.observation(machine, kind, domain.ProbeUnhealthy, ctx.Err().Error(), nil)

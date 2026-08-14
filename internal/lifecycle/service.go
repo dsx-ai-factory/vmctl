@@ -83,7 +83,8 @@ func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error
 	}
 	if s.Network != nil && machine.Runtime != nil {
 		attachment := domain.NetworkAttachment{
-			Tap: machine.Runtime.Tap,
+			Tap:          machine.Runtime.Tap,
+			NamespacePID: machine.Runtime.NamespacePID,
 		}
 		if err := s.Network.Release(ctx, attachment); err != nil {
 			return domain.Machine{}, err
@@ -113,7 +114,7 @@ func (s Service) Kill(ctx context.Context, target string) (domain.Machine, error
 		return domain.Machine{}, err
 	}
 	if s.Network != nil && machine.Runtime != nil {
-		attachment := domain.NetworkAttachment{Tap: machine.Runtime.Tap}
+		attachment := domain.NetworkAttachment{Tap: machine.Runtime.Tap, NamespacePID: machine.Runtime.NamespacePID}
 		if err := s.Network.Release(ctx, attachment); err != nil {
 			return domain.Machine{}, err
 		}

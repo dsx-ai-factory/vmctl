@@ -1,0 +1,392 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/lifecycle"
+	vmstack "github.com/awrenn/vm/internal/stack"
+)
+
+func (c *CLI) stack(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm stack <validate|config|build|up|ps|stop|down> [-f vm.yaml]")
+		return 2
+	}
+	command := args[0]
+	flags := flag.NewFlagSet("stack "+command, flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	file := flags.String("f", "vm.yaml", "stack YAML file")
+	buildImages := false
+	forceDown := false
+	if command == "up" {
+		flags.BoolVar(&buildImages, "build", false, "rebuild all stack images")
+	}
+	if command == "down" {
+		flags.BoolVar(&forceDown, "force", false, "force immediate termination of running VMs")
+	}
+	if err := flags.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if command != "build" && command != "stop" && flags.NArg() != 0 {
+		fmt.Fprintf(c.Stderr, "vm: stack %s does not accept resource arguments\n", command)
+		return 2
+	}
+	config, err := vmstack.Load(*file)
+	if err != nil {
+		return c.fail(err)
+	}
+	switch command {
+	case "validate":
+		fmt.Fprintf(c.Stdout, "%s is valid\n", config.Source)
+		return 0
+	case "config":
+		data, err := vmstack.Marshal(config)
+		if err != nil {
+			return c.fail(err)
+		}
+		_, err = c.Stdout.Write(data)
+		if err != nil {
+			return c.fail(err)
+		}
+		return 0
+	case "build":
+		return c.stackBuild(config, flags.Args())
+	case "up":
+		return c.stackUp(config, buildImages)
+	case "ps":
+		return c.stackPS(config)
+	case "stop":
+		return c.stackStop(config, flags.Args())
+	case "down":
+		return c.stackDown(config, forceDown)
+	default:
+		fmt.Fprintf(c.Stderr, "vm: unknown stack command %q\n", command)
+		return 2
+	}
+}
+
+func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
+	names := selected
+	if len(names) == 0 {
+		names = vmstack.SortedKeys(config.Builds)
+	}
+	for _, name := range names {
+		build, ok := config.Builds[name]
+		if !ok {
+			return c.fail(fmt.Errorf("unknown build %q", name))
+		}
+		if code := c.build([]string{"-t", build.Tag, "-f", build.File, build.Context}); code != 0 {
+			return code
+		}
+	}
+	return 0
+}
+
+func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
+	if rebuild {
+		if code := c.stackBuild(config, nil); code != 0 {
+			return code
+		}
+	} else {
+		for _, name := range vmstack.SortedKeys(config.Builds) {
+			build := config.Builds[name]
+			if _, err := c.Store.ResolveImage(build.Tag); err != nil {
+				if !errors.Is(err, identifier.ErrNotFound) {
+					return c.fail(err)
+				}
+				if code := c.stackBuild(config, []string{name}); code != 0 {
+					return code
+				}
+			}
+		}
+	}
+	for _, localName := range vmstack.SortedKeys(config.Networks) {
+		networkConfig := config.Networks[localName]
+		actualName := stackNetworkName(localName, networkConfig)
+		existing, err := c.Store.ResolveNetwork(actualName)
+		if err == nil {
+			if networkConfig.External {
+				continue
+			}
+			if existing.Stack != config.Name {
+				return c.fail(fmt.Errorf("network %q already exists and is not owned by stack %q", actualName, config.Name))
+			}
+			mtu := networkConfig.MTU
+			if mtu == 0 {
+				mtu = 1500
+			}
+			if existing.MTU != mtu {
+				return c.fail(fmt.Errorf("network %q has MTU %d, want %d; run stack down before changing it", actualName, existing.MTU, mtu))
+			}
+			continue
+		}
+		if !errors.Is(err, identifier.ErrNotFound) {
+			return c.fail(err)
+		}
+		if networkConfig.External {
+			return c.fail(fmt.Errorf("external network %q does not exist", actualName))
+		}
+		mtu := networkConfig.MTU
+		if mtu == 0 {
+			mtu = 1500
+		}
+		c.stackOwner = config.Name
+		code := c.network([]string{"create", "--mtu", fmt.Sprint(mtu), actualName})
+		c.stackOwner = ""
+		if code != 0 {
+			return code
+		}
+	}
+	order, _ := config.VMOrder()
+	for _, name := range order {
+		vm := config.VMs[name]
+		existing, err := c.Store.Resolve(name)
+		if err == nil {
+			if existing.Stack != config.Name {
+				return c.fail(fmt.Errorf("machine %q already exists and is not owned by stack %q", name, config.Name))
+			}
+			if err := matchesStackVM(existing, config, vm); err != nil {
+				return c.fail(err)
+			}
+			if existing.State == domain.MachineStopped {
+				if code := c.lifecycle("start", []string{existing.ID}); code != 0 {
+					return code
+				}
+			}
+			if vm.WaitReady {
+				if err := c.waitStackReady(existing.ID, vm.ReadyTimeout); err != nil {
+					return c.fail(err)
+				}
+			}
+			continue
+		}
+		if !errors.Is(err, identifier.ErrNotFound) {
+			return c.fail(err)
+		}
+		runArgs := []string{"--name", name}
+		network := vm.Network
+		if network != "" && network != "default" {
+			network = stackNetworkName(network, config.Networks[network])
+			runArgs = append(runArgs, "--network", network)
+		}
+		if vm.IP != "" {
+			runArgs = append(runArgs, "--ip", vm.IP)
+		}
+		if vm.MAC != "" {
+			runArgs = append(runArgs, "--mac", vm.MAC)
+		}
+		if vm.Profile != "" {
+			runArgs = append(runArgs, "--profile", vm.Profile)
+		}
+		if vm.CPUs != 0 {
+			runArgs = append(runArgs, "--cpus", fmt.Sprint(vm.CPUs))
+		}
+		if vm.MemoryMiB != 0 {
+			runArgs = append(runArgs, "--memory", fmt.Sprint(vm.MemoryMiB))
+		}
+		if vm.AllowEgress {
+			runArgs = append(runArgs, "--allow-egress")
+		}
+		if vm.WaitReady {
+			runArgs = append(runArgs, "--wait-ready")
+		}
+		if vm.ReadyTimeout != "" {
+			runArgs = append(runArgs, "--ready-timeout", vm.ReadyTimeout)
+		}
+		runArgs = append(runArgs, config.ImageFor(vm))
+		c.stackOwner = config.Name
+		if vm.Probes != nil {
+			c.stackProbeOverride = vm.Probes.Override
+		}
+		code := c.run(runArgs)
+		c.stackOwner = ""
+		c.stackProbeOverride = nil
+		if code != 0 {
+			return code
+		}
+	}
+	return 0
+}
+
+func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig) error {
+	network := vm.Network
+	if network == "" {
+		network = "default"
+	}
+	if network != "default" {
+		network = stackNetworkName(network, config.Networks[network])
+	}
+	if machine.Image != config.ImageFor(vm) || machine.Network != network || machine.IP != vm.IP || machine.AllowEgress != vm.AllowEgress || (vm.MAC != "" && machine.MAC != vm.MAC) {
+		return fmt.Errorf("machine %q configuration changed; run stack down before recreating it", machine.Name)
+	}
+	if vm.Profile != "" && machine.Profile != vm.Profile {
+		return fmt.Errorf("machine %q profile changed; run stack down before recreating it", machine.Name)
+	}
+	if vm.CPUs != 0 && machine.CPUs != vm.CPUs {
+		return fmt.Errorf("machine %q CPU count changed; run stack down before recreating it", machine.Name)
+	}
+	if vm.MemoryMiB != 0 && machine.MemoryMiB != vm.MemoryMiB {
+		return fmt.Errorf("machine %q memory changed; run stack down before recreating it", machine.Name)
+	}
+	var override *domain.ProbeOverride
+	if vm.Probes != nil {
+		override = vm.Probes.Override
+	}
+	if !reflect.DeepEqual(machine.ProbeOverride, override) {
+		return fmt.Errorf("machine %q probe override changed; run stack down before recreating it", machine.Name)
+	}
+	return nil
+}
+
+func stackNetworkName(local string, network vmstack.NetworkConfig) string {
+	if network.Name != "" {
+		return network.Name
+	}
+	return local
+}
+
+func (c *CLI) waitStackReady(target, rawTimeout string) error {
+	timeout := 30 * time.Minute
+	if rawTimeout != "" {
+		timeout, _ = time.ParseDuration(rawTimeout)
+	}
+	machine, err := c.Store.Resolve(target)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if c.Ready != nil {
+		return c.Ready.Wait(ctx, machine)
+	}
+	observation, waitErr := c.Probes.Wait(ctx, machine, "readiness")
+	if saveErr := c.saveObservation(machine.ID, observation); saveErr != nil {
+		return saveErr
+	}
+	return waitErr
+}
+
+func (c *CLI) stackPS(config vmstack.Config) int {
+	machines, err := c.Store.List()
+	if err != nil {
+		return c.fail(err)
+	}
+	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tSTATE\tIMAGE\tNETWORK")
+	for _, machine := range machines {
+		if machine.Stack == config.Name {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machine.Network)
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) stackStop(config vmstack.Config, selected []string) int {
+	wanted := map[string]bool{}
+	for _, name := range selected {
+		if _, ok := config.VMs[name]; !ok {
+			return c.fail(fmt.Errorf("unknown VM %q", name))
+		}
+		wanted[name] = true
+	}
+	order, _ := config.VMOrder()
+	for i := len(order) - 1; i >= 0; i-- {
+		name := order[i]
+		if len(wanted) > 0 && !wanted[name] {
+			continue
+		}
+		machine, err := c.Store.Resolve(name)
+		if errors.Is(err, identifier.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return c.fail(err)
+		}
+		if machine.Stack != config.Name {
+			return c.fail(fmt.Errorf("machine %q is not owned by stack %q", name, config.Name))
+		}
+		if machine.State != domain.MachineStopped {
+			if code := c.lifecycle("stop", []string{machine.ID}); code != 0 {
+				return code
+			}
+		}
+	}
+	return 0
+}
+
+func (c *CLI) stackDown(config vmstack.Config, force bool) int {
+	machines, err := c.Store.List()
+	if err != nil {
+		return c.fail(err)
+	}
+	for i := len(machines) - 1; i >= 0; i-- {
+		machine := machines[i]
+		if machine.Stack == config.Name && machine.State != domain.MachineStopped {
+			if force {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				_, err := (lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}).Kill(ctx, machine.ID)
+				cancel()
+				if err != nil {
+					return c.fail(err)
+				}
+			} else if code := c.lifecycle("stop", []string{machine.ID}); code != 0 {
+				return code
+			}
+		}
+	}
+	for _, machine := range machines {
+		if machine.Stack != config.Name {
+			continue
+		}
+		removed, err := c.Store.Remove(machine.ID)
+		if err != nil {
+			return c.fail(err)
+		}
+		if err := os.RemoveAll(filepath.Join(c.Store.Dir(), "machines", removed.ID)); err != nil {
+			return c.fail(err)
+		}
+		fmt.Fprintln(c.Stdout, removed.ID)
+	}
+	networks, err := c.Store.ListNetworks()
+	if err != nil {
+		return c.fail(err)
+	}
+	sort.Slice(networks, func(i, j int) bool { return strings.Compare(networks[i].Name, networks[j].Name) > 0 })
+	for _, network := range networks {
+		if network.Stack != config.Name {
+			continue
+		}
+		removed, err := c.Store.RemoveNetwork(network.ID)
+		if err != nil {
+			return c.fail(err)
+		}
+		if c.Network != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			err = c.Network.Destroy(ctx, removed)
+			cancel()
+			if err != nil {
+				if rollbackErr := c.Store.AddNetwork(removed); rollbackErr != nil {
+					return c.fail(fmt.Errorf("%v; additionally failed to restore network state: %w", err, rollbackErr))
+				}
+				return c.fail(err)
+			}
+		}
+		fmt.Fprintln(c.Stdout, removed.ID)
+	}
+	return 0
+}

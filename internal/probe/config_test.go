@@ -38,6 +38,8 @@ func TestDecodeRegistrationRejectsInvalidSchemas(t *testing.T) {
 		{"network HTTP", `{"version":1,"readiness":{"provider":"http","transport":"network","port":80}}`, "only vsock"},
 		{"cloud health", `{"version":1,"health":{"provider":"cloud-init","success_marker":"READY","failure_marker":"ERROR"}}`, "readiness-only"},
 		{"numeric duration", `{"version":1,"readiness":{"provider":"ssh","timeout":3}}`, "duration string"},
+		{"health reboots", `{"version":1,"health":{"provider":"ssh","reboots":1}}`, "readiness-only"},
+		{"HTTP reboots", `{"version":1,"readiness":{"provider":"http","port":80,"reboots":1}}`, "incompatible"},
 		{"trailing", `{"version":1,"readiness":{"provider":"ssh"}} {}`, "trailing"},
 	}
 	for _, test := range tests {

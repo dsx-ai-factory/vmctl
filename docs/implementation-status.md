@@ -49,7 +49,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   names, and built-in profiles.
 - Go-authored executable hardware profiles with architecture, QEMU machine,
   CPU, NIC, firmware, CPU-count, and memory defaults.
-- Four Packer entrypoints and an eight-command Ubuntu 26.04 PXE demonstration.
+- Four Packer entrypoints and a declarative Ubuntu 26.04 PXE stack.
+- Strict YAML stack parsing and normalized configuration for builds, flat L2
+  networks, and single-NIC VMs, including relative paths, dependency ordering,
+  idempotent `up`, stack-scoped `ps`/`stop`/`down`, and ownership safety.
+- Declarative v0 four-VM and BMC/Redfish five-VM stack configurations.
 
 ## Verification completed
 
@@ -60,9 +64,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Build of the example `vm-profile-smartnic` plugin.
 - A process-boundary profile discovery and persistence smoke test.
 - OpenSSH parsing of the generated managed private key.
-- `sh -n v0/run.sh` and an automated four-build/four-run count.
-- Packer 1.14.3 `fmt` and `validate -syntax-only` for all checked-in HCL
-  entrypoints.
+- `sh -n v0/run.sh` and validation of its four-build/four-VM YAML stack.
+- Parser fixtures for strict fields, aliases, relative paths, references, and
+  dependency cycles; fake-runtime lifecycle coverage for idempotent stack up
+  and ownership-scoped down.
+- Clean live execution of `v0/vm.yaml` through installed-workload SSH and of
+  `bmc-redfish-examples/vm.yaml` through two inventory reports, two Redfish
+  resets, and authenticated SSH to both installed nodes.
+- Packer 1.14.3 `fmt` and `validate -syntax-only` for all four HCL entrypoints.
 - Checksum verification for the temporary official Packer validation binary.
 - `git diff --check` and a clean worktree after each logical commit.
 - Probe schema, metadata, provider protocol, retry/deadline, QEMU argument,
@@ -99,8 +108,8 @@ disk is sparse and does not allocate 20 GiB on creation.
 - Generalize `--ip` into guest configuration injection. The v0 service IPs are
   intentionally baked into their build files; `--ip` is persisted and checked
   by the CLI but is not yet applied to arbitrary images.
-- Integrate probe overrides and health checks with the planned stack
-  dependency/reconciliation subsystem.
+- Add active stack-wide health inspection and define how observations affect
+  future reconciliation; readiness overrides already gate dependencies.
 - Discover and validate architecture-specific firmware automatically. External
   profiles can already supply firmware paths.
 - Add graceful-shutdown escalation for installer/live environments that ignore

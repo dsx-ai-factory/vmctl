@@ -37,6 +37,25 @@ func TestRunnerAttemptsAndBootScopedObservation(t *testing.T) {
 	}
 }
 
+func TestSSHReadinessWaitSupportsMultipleReboots(t *testing.T) {
+	provider := &fakeProvider{statuses: []domain.ProbeStatus{
+		domain.ProbeHealthy, domain.ProbeUnhealthy,
+		domain.ProbeHealthy, domain.ProbeUnhealthy,
+		domain.ProbeHealthy,
+	}}
+	runner := Runner{Providers: map[string]Provider{"ssh": provider}}
+	machine := domain.Machine{Name: "node", Probes: &domain.ProbeRegistration{Readiness: &domain.ProbeSpec{
+		Provider: "ssh", Reboots: 2, Timeout: domain.ProbeDuration(time.Second),
+		Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1,
+	}}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	observation, err := runner.Wait(ctx, machine, "readiness")
+	if err != nil || observation.Status != domain.ProbeHealthy || provider.calls != 5 {
+		t.Fatalf("observation = %#v, calls = %d, error = %v", observation, provider.calls, err)
+	}
+}
+
 type pipeDialer struct{ dial func() (net.Conn, error) }
 
 func (d pipeDialer) DialContext(context.Context, uint32, uint32) (net.Conn, error) { return d.dial() }

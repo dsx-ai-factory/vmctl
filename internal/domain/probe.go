@@ -12,6 +12,10 @@ type ProbeDuration time.Duration
 
 func (d ProbeDuration) Duration() time.Duration { return time.Duration(d) }
 
+func (d ProbeDuration) MarshalText() ([]byte, error) {
+	return []byte(time.Duration(d).String()), nil
+}
+
 func (d ProbeDuration) MarshalJSON() ([]byte, error) {
 	return json.Marshal(time.Duration(d).String())
 }
@@ -57,6 +61,7 @@ type ProbeSpec struct {
 	Timeout         ProbeDuration `json:"timeout,omitempty" yaml:"timeout,omitempty"`
 	Interval        ProbeDuration `json:"interval,omitempty" yaml:"interval,omitempty"`
 	Attempts        int           `json:"attempts,omitempty" yaml:"attempts,omitempty"`
+	Reboots         int           `json:"reboots,omitempty" yaml:"reboots,omitempty"`
 	User            string        `json:"user,omitempty" yaml:"user,omitempty"`
 	Command         []string      `json:"command,omitempty" yaml:"command,omitempty"`
 	Transport       string        `json:"transport,omitempty" yaml:"transport,omitempty"`

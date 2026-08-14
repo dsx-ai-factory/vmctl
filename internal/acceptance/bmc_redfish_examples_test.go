@@ -5,34 +5,25 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
 func TestBMCRedfishExampleHasFiveHostContract(t *testing.T) {
-	data := readBMCExample(t, "run.sh")
-	var builds, runs, bmcs, nodes int
-	for _, line := range strings.Split(data, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "vm build ") {
-			builds++
-		}
-		if strings.HasPrefix(line, "vm run ") {
-			runs++
-			if !strings.Contains(line, "--network bmc-redfish") {
-				t.Fatalf("run is not isolated on the example network: %s", line)
-			}
-			if strings.Contains(line, "--name bmc-bmc-") {
-				bmcs++
-			}
-			if strings.Contains(line, "--name bmc-node-") {
-				nodes++
-			}
-			if !strings.Contains(line, "--mac 02:00:00:00:00:") {
-				t.Fatalf("run is missing deterministic MAC: %s", line)
-			}
+	if _, err := vmstack.Load(filepath.Join("..", "..", "bmc-redfish-examples", "vm.yaml")); err != nil {
+		t.Fatalf("BMC stack does not validate: %v", err)
+	}
+	data := readBMCExample(t, "vm.yaml")
+	for _, want := range []string{"bmc-pxe:", "bmc-bmc-1:", "bmc-bmc-2:", "bmc-node-1:", "bmc-node-2:", "network: bmc-redfish"} {
+		if !strings.Contains(data, want) {
+			t.Fatalf("stack config missing %q", want)
 		}
 	}
-	if builds != 3 || runs != 5 || bmcs != 2 || nodes != 2 {
-		t.Fatalf("builds=%d runs=%d BMCs=%d nodes=%d, want 3, 5, 2, 2", builds, runs, bmcs, nodes)
+	if strings.Count(data, `mac: "02:00:00:00:00:`) != 5 {
+		t.Fatal("stack does not define five deterministic MACs")
+	}
+	if strings.Count(data, "reboots: 2") != 2 || strings.Count(data, "memory_mib: 10240") != 2 {
+		t.Fatal("target VMs must declare two readiness reboots and the validated memory override")
 	}
 }
 
@@ -56,8 +47,12 @@ func TestBMCRedfishExampleContainsInventoryResetInstallHandoff(t *testing.T) {
 			t.Fatalf("PXE image missing %q", want)
 		}
 	}
-	if !strings.Contains(run, "-f v0/Workload.pkr.hcl v0") {
+	config := readBMCExample(t, "vm.yaml")
+	if !strings.Contains(config, "file: ../v0/Workload.pkr.hcl") || !strings.Contains(config, "context: ../v0") {
 		t.Fatal("node build does not reuse the v0 workload image definition")
+	}
+	if !strings.Contains(run, "vm stack up -f bmc-redfish-examples/vm.yaml") {
+		t.Fatal("run script does not use stack config")
 	}
 }
 

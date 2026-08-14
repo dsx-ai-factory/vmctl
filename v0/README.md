@@ -1,6 +1,7 @@
 # Four-VM PXE demonstration
 
-`run.sh` contains exactly four image builds and four detached VM runs. The
+`vm.yaml` declares four image builds and four detached VM runs; `run.sh`
+applies that stack. The
 implicit `default` network is a pure L2 bridge. The gateway is its only member
 with host-provided egress; DHCP, DNS forwarding, TFTP, HTTP, and autoinstall are
 provided by ordinary VMs.

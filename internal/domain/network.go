@@ -11,6 +11,7 @@ type Network struct {
 	Bridge    string    `json:"bridge"`
 	MTU       int       `json:"mtu"`
 	CreatedAt time.Time `json:"created_at"`
+	Stack     string    `json:"stack,omitempty"`
 }
 
 type NetworkAttachment struct {

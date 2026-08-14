@@ -5,28 +5,29 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
-func TestV0ScriptKeepsEightCommandContract(t *testing.T) {
+func TestV0ExampleUsesStackConfig(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", "v0", "run.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var builds, runs int
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "vm build ") {
-			builds++
-		}
-		if strings.HasPrefix(line, "vm run ") {
-			runs++
-			if strings.Contains(line, " --network ") || strings.Contains(line, " -d ") {
-				t.Fatalf("run must use implicit default network and detached default: %s", line)
-			}
-		}
+	if !strings.Contains(string(data), "vm stack up -f v0/vm.yaml") {
+		t.Fatalf("run script does not use the v0 stack: %q", data)
 	}
-	if builds != 4 || runs != 4 {
-		t.Fatalf("script has %d builds and %d runs, want 4 and 4", builds, runs)
+	config, err := os.ReadFile(filepath.Join("..", "..", "v0", "vm.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vmstack.Load(filepath.Join("..", "..", "v0", "vm.yaml")); err != nil {
+		t.Fatalf("v0 stack does not validate: %v", err)
+	}
+	for _, want := range []string{"nat-gateway:", "pxe-server:", "dhcp-server:", "workload:", "allow_egress: true", "wait_ready: true"} {
+		if !strings.Contains(string(config), want) {
+			t.Fatalf("v0 config missing %q", want)
+		}
 	}
 	for _, forbidden := range []string{"qemu-system", "qemu-img", " ip ", "nft ", "dnsmasq ", "curl ", "sleep "} {
 		if strings.Contains(string(data), forbidden) {

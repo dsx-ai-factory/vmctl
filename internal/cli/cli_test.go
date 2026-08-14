@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/state"
 )
@@ -17,6 +19,16 @@ import (
 type fakeImageBuilder struct{ image domain.Image }
 
 func (b fakeImageBuilder) Build(context.Context, string, string, map[string]string) (domain.Image, error) {
+	return b.image, nil
+}
+
+type countingImageBuilder struct {
+	image domain.Image
+	count int
+}
+
+func (b *countingImageBuilder) Build(context.Context, string, string, map[string]string) (domain.Image, error) {
+	b.count++
 	return b.image, nil
 }
 
@@ -46,10 +58,14 @@ func (b *fakeVMBackend) Kill(_ context.Context, machine domain.Machine) error {
 func (*fakeVMBackend) Freeze(context.Context, domain.Machine) error   { return nil }
 func (*fakeVMBackend) Unfreeze(context.Context, domain.Machine) error { return nil }
 
-type fakeReadyWaiter struct{ waited bool }
+type fakeReadyWaiter struct {
+	waited   bool
+	machines []domain.Machine
+}
 
-func (w *fakeReadyWaiter) Wait(context.Context, domain.Machine) error {
+func (w *fakeReadyWaiter) Wait(_ context.Context, machine domain.Machine) error {
 	w.waited = true
+	w.machines = append(w.machines, machine)
 	return nil
 }
 
@@ -417,6 +433,98 @@ func TestHealthDistinguishesStoppedAndUnknown(t *testing.T) {
 	}
 	if output := stdout.String(); !strings.Contains(output, "stopped\tstopped") || !strings.Contains(output, "unknown\tunknown") {
 		t.Fatalf("output = %q", output)
+	}
+}
+
+func TestStackUpIsIdempotentAndDownRemovesOnlyOwnedResources(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `name: demo
+builds:
+  base: {context: ., file: Base.pkr.hcl, tag: demo/base}
+networks:
+  lab: {}
+vms:
+  first: {build: base, network: lab, wait_ready: true}
+  second: {build: base, network: lab, depends_on: [first]}
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Base.pkr.hcl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	builder := &countingImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true}}
+	ready := &fakeReadyWaiter{}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Builder = builder
+	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
+	c.Backend = &fakeVMBackend{}
+	c.Network = nil
+	c.Ready = ready
+	c.Reconciler = nil
+	if err := c.Store.Add(domain.Machine{ID: "unrelated", Name: "unrelated", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+			t.Fatalf("stack up attempt %d code = %d, stderr = %q", attempt+1, code, stderr.String())
+		}
+	}
+	if builder.count != 1 {
+		t.Fatalf("build count = %d, want 1", builder.count)
+	}
+	if len(ready.machines) != 2 {
+		t.Fatalf("stack readiness waits = %d, want one per up", len(ready.machines))
+	}
+	for _, machine := range ready.machines {
+		if machine.Name != "first" || !machine.BootOnceNetwork {
+			t.Fatalf("stack readiness machine = %#v, want PXE metadata from built image", machine)
+		}
+	}
+	for _, name := range []string{"first", "second"} {
+		machine, err := c.Store.Resolve(name)
+		if err != nil || machine.Stack != "demo" || machine.State != domain.MachineRunning {
+			t.Fatalf("machine %s = %#v, %v", name, machine, err)
+		}
+	}
+	if code := c.Run([]string{"destroy", "first"}); code != 1 {
+		t.Fatalf("imperative destroy of stack VM code = %d, want 1", code)
+	}
+	if code := c.Run([]string{"network", "destroy", "lab"}); code != 1 {
+		t.Fatalf("imperative destroy of stack network code = %d, want 1", code)
+	}
+	if code := c.Run([]string{"stack", "down", "-f", configPath}); code != 0 {
+		t.Fatalf("stack down code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := c.Store.Resolve("unrelated"); err != nil {
+		t.Fatalf("stack down removed unrelated machine: %v", err)
+	}
+	if _, err := c.Store.Resolve("first"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("stack machine remains: %v", err)
+	}
+}
+
+func TestStackValidateDoesNotReconcileRuntimeState(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	if err := os.WriteFile(configPath, []byte("name: demo\nvms:\n  node: {image: demo/base}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reconciled := false
+	c := New(&stdout, &stderr)
+	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
+		reconciled = true
+		return nil
+	})
+	if code := c.Run([]string{"stack", "validate", "-f", configPath}); code != 0 {
+		t.Fatalf("validate code = %d, stderr = %q", code, stderr.String())
+	}
+	if reconciled {
+		t.Fatal("stack validate reconciled runtime state")
 	}
 }
 

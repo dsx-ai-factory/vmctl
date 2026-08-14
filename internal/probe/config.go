@@ -46,6 +46,10 @@ func ReadOverride(path string) (*domain.ProbeOverride, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read probes file %q: %w", path, err)
 	}
+	return DecodeOverride(data)
+}
+
+func DecodeOverride(data []byte) (*domain.ProbeOverride, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
 		return nil, fmt.Errorf("decode probes file: %w", err)
@@ -183,6 +187,9 @@ func NormalizeSpec(spec *domain.ProbeSpec, kind string) error {
 	if spec.Attempts < 1 || spec.Attempts > 100 {
 		return fmt.Errorf("%s.attempts: must be between 1 and 100", prefix)
 	}
+	if spec.Reboots < 0 || spec.Reboots > 100 {
+		return fmt.Errorf("%s.reboots: must be between 0 and 100", prefix)
+	}
 	if len(spec.Command) > 128 {
 		return fmt.Errorf("%s.command: too many arguments", prefix)
 	}
@@ -193,10 +200,16 @@ func NormalizeSpec(spec *domain.ProbeSpec, kind string) error {
 	}
 	switch spec.Provider {
 	case "ssh":
+		if kind != "readiness" && spec.Reboots != 0 {
+			return fmt.Errorf("%s.reboots: SSH reboot transitions are readiness-only", prefix)
+		}
 		if err := reject(spec, prefix, "transport", spec.Transport != "", "port", spec.Port != 0, "path", spec.Path != "", "method", spec.Method != "", "success_statuses", len(spec.SuccessStatuses) != 0, "success_marker", spec.SuccessMarker != "", "failure_marker", spec.FailureMarker != ""); err != nil {
 			return err
 		}
 	case "guest-agent":
+		if spec.Reboots != 0 {
+			return fmt.Errorf("%s.reboots: incompatible with provider", prefix)
+		}
 		if len(spec.Command) == 0 || spec.Command[0] == "" {
 			return fmt.Errorf("%s.command: guest-agent requires an executable", prefix)
 		}
@@ -204,6 +217,9 @@ func NormalizeSpec(spec *domain.ProbeSpec, kind string) error {
 			return err
 		}
 	case "http":
+		if spec.Reboots != 0 {
+			return fmt.Errorf("%s.reboots: incompatible with provider", prefix)
+		}
 		if spec.Transport == "" {
 			spec.Transport = "vsock"
 		}
@@ -239,6 +255,9 @@ func NormalizeSpec(spec *domain.ProbeSpec, kind string) error {
 			return err
 		}
 	case "cloud-init":
+		if spec.Reboots != 0 {
+			return fmt.Errorf("%s.reboots: incompatible with provider", prefix)
+		}
 		if kind == "health" {
 			return fmt.Errorf("%s.provider: cloud-init is readiness-only", prefix)
 		}

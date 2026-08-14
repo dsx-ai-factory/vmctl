@@ -41,7 +41,9 @@ state.
 
 - `ssh` with no command accepts an SSH banner over AF_VSOCK port 22. With a
   command argument vector, it uses the managed key and requires exit status
-  zero. There is no implicit shell.
+  zero. There is no implicit shell. Readiness probes may set `reboots` to the
+  number of SSH availability transitions required before success;
+  network-boot images default to one when it is omitted.
 - `guest-agent` exposes a machine-private QEMU Guest Agent socket, verifies
   `guest-exec` capabilities, executes the declared argument vector, and polls
   for exit. A host timeout stops waiting but does not claim to terminate the
@@ -81,6 +83,10 @@ on lifecycle transitions, and discarded when its boot identifier is stale.
 `vm list` shows cached health with its age and performs no probe I/O.
 `vm inspect` emits the persisted image defaults, override, effective
 registration, runtime transport paths, and current observations as JSON.
+
+Stack VM entries accept the same registration under `probes`; a stack override
+replaces an entire image readiness or health slot and is persisted with the
+machine.
 
 State schema version 2 migrates legacy registered images and machines with an
 explicit saved SSH user to an explicit SSH readiness registration. New image

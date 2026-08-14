@@ -38,6 +38,7 @@ type Machine struct {
 	State                MachineState       `json:"state"`
 	Runtime              *Runtime           `json:"runtime,omitempty"`
 	CreatedAt            time.Time          `json:"created_at"`
+	Stack                string             `json:"stack,omitempty"`
 }
 
 type Runtime struct {
@@ -48,4 +49,5 @@ type Runtime struct {
 	BootID         string `json:"boot_id,omitempty"`
 	GuestAgentPath string `json:"guest_agent_path,omitempty"`
 	SerialPath     string `json:"serial_path,omitempty"`
+	NamespacePID   int    `json:"namespace_pid,omitempty"`
 }

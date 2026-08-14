@@ -7,7 +7,7 @@ import (
 
 var commands = []string{
 	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"health", "images", "inspect", "list", "network", "profiles", "run", "shell", "start", "stop", "unfreeze", "version",
+	"health", "images", "inspect", "list", "network", "profiles", "run", "shell", "stack", "start", "stop", "unfreeze", "version",
 }
 
 func (c *CLI) completion(args []string) int {
@@ -106,6 +106,14 @@ func (c *CLI) complete(args []string) int {
 	case "network":
 		if len(args) == 2 {
 			for _, command := range []string{"create", "destroy", "list"} {
+				if strings.HasPrefix(command, prefix) {
+					fmt.Fprintln(c.Stdout, command)
+				}
+			}
+		}
+	case "stack":
+		if len(args) == 2 {
+			for _, command := range []string{"build", "config", "down", "ps", "stop", "up", "validate"} {
 				if strings.HasPrefix(command, prefix) {
 					fmt.Fprintln(c.Stdout, command)
 				}

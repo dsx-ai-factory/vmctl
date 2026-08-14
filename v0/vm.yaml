@@ -1,0 +1,40 @@
+name: v0
+
+builds:
+  dhcp-server:
+    context: .
+    file: DHCPServer.pkr.hcl
+    tag: v0/dhcp-server
+  nat-gateway:
+    context: .
+    file: NatGateway.pkr.hcl
+    tag: v0/nat-gateway
+  pxe-server:
+    context: .
+    file: PXEServer.pkr.hcl
+    tag: v0/pxe-server
+  workload:
+    context: .
+    file: Workload.pkr.hcl
+    tag: v0/workload
+
+vms:
+  nat-gateway:
+    build: nat-gateway
+    ip: 10.77.0.1/24
+    allow_egress: true
+    wait_ready: true
+  pxe-server:
+    build: pxe-server
+    ip: 10.77.0.2/24
+    wait_ready: true
+    depends_on: [nat-gateway]
+  dhcp-server:
+    build: dhcp-server
+    ip: 10.77.0.3/24
+    wait_ready: true
+    depends_on: [pxe-server]
+  workload:
+    build: workload
+    wait_ready: true
+    depends_on: [dhcp-server]

@@ -35,12 +35,19 @@ Run it from the repository root:
 ./bmc-redfish-examples/verify.sh
 ```
 
+The builds, network, deterministic MAC addresses, dependencies, and five VMs
+are declared in `vm.yaml`. The wrapper retains only guest service and Redfish
+probes that are specific to this demonstration.
+
 `verify.sh` waits up to one hour for both Ubuntu installations, checks both
 inventory reports, and reads both Redfish ComputerSystem resources. The demo
 credentials are `admin:redfish`. The BMC uses a deliberately self-signed TLS
 certificate, so example clients pass `curl -k`.
 
-The running lab uses about 30 GiB of RAM when both installers are active.
+The declarative stack waits for node 1 to finish before starting node 2 and
+overrides each target to 10 GiB, which keeps the memory-intensive live
+installers deterministic on development hosts. The completed five-VM lab
+reserves about 24 GiB of guest memory.
 
 ## Boundary of the example
 
@@ -50,4 +57,4 @@ environment: the Redfish appliance records the reset action and the inventory
 environment performs the reboot when it observes that action. It does not
 expose QMP and a BMC cannot power on an absent QEMU process. Native external
 BMC transport, durable bindings, and true off-to-on behavior remain tracked in
-`TODO/bmc-support.md`.
+`TODO/bmc-stack-bindings.md`.

@@ -51,19 +51,25 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	if attachment.NamespaceFile != nil {
 		defer attachment.NamespaceFile.Close()
 	}
+	started := false
 	if attachment.NamespaceHolderPID > 0 {
-		defer syscall.Kill(attachment.NamespaceHolderPID, syscall.SIGTERM) //nolint:errcheck
+		defer func() {
+			if !started {
+				_ = syscall.Kill(attachment.NamespaceHolderPID, syscall.SIGTERM)
+			}
+		}()
 	}
 	dir := filepath.Join(b.RuntimeDir, machine.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create machine runtime directory: %w", err)
 	}
 	runtime := &domain.Runtime{
-		PIDFile: filepath.Join(dir, "qemu.pid"),
-		QMPPath: filepath.Join(dir, "qmp.sock"),
-		LogPath: filepath.Join(dir, "qemu.log"),
-		Tap:     attachment.Tap,
-		BootID:  strconv.FormatInt(time.Now().UTC().UnixNano(), 36),
+		PIDFile:      filepath.Join(dir, "qemu.pid"),
+		QMPPath:      filepath.Join(dir, "qmp.sock"),
+		LogPath:      filepath.Join(dir, "qemu.log"),
+		Tap:          attachment.Tap,
+		BootID:       strconv.FormatInt(time.Now().UTC().UnixNano(), 36),
+		NamespacePID: attachment.NamespacePID,
 	}
 	if registeredProvider(machine, "guest-agent") {
 		runtime.GuestAgentPath = filepath.Join(dir, "guest-agent.sock")
@@ -91,6 +97,7 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
 		return nil, fmt.Errorf("start machine: %w", err)
 	}
+	started = true
 	return runtime, nil
 }
 
