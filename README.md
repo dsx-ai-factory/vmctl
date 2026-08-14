@@ -13,6 +13,9 @@ machine that installs minimal Ubuntu 26.04 over PXE.
 target nodes, one Redfish BMC appliance per target, and a PXE controller that
 collects inventory before requesting the Redfish reset into Ubuntu install.
 
+`examples/kubernetes-3-node/` builds a private DHCP/NAT network, one K3s server,
+and two agents, then verifies the cluster through `vm shell`.
+
 Both demonstrations are declared as strict YAML stacks. For example:
 
 ```sh

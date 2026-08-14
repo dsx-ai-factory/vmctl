@@ -1,0 +1,49 @@
+name: kubernetes-3-node
+
+builds:
+  gateway:
+    directory: gateway
+    tag: kubernetes-3-node/gateway
+  node:
+    directory: node
+    tag: kubernetes-3-node/node
+
+networks:
+  cluster:
+    mtu: 1500
+
+vms:
+  kube-gateway:
+    build: gateway
+    network: cluster
+    ip: 10.78.0.1/24
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 10m
+
+  kube-control-1:
+    build: node
+    network: cluster
+    cpus: 2
+    memory_mib: 4096
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [kube-gateway]
+
+  kube-worker-1:
+    build: node
+    network: cluster
+    cpus: 2
+    memory_mib: 4096
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [kube-gateway]
+
+  kube-worker-2:
+    build: node
+    network: cluster
+    cpus: 2
+    memory_mib: 4096
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [kube-gateway]

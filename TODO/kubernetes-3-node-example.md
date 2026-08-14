@@ -1,6 +1,6 @@
 # Three-node Kubernetes cluster example
 
-Status: planned
+Status: in progress
 
 ## Motivation
 
@@ -10,19 +10,19 @@ stable machine identity, multi-NIC networking, MTU propagation, host-routed
 egress through a gateway VM, guest bootstrap, storage persistence, and
 cross-node overlay traffic.
 
-The initial topology is one control-plane node and two workers. This is a
-useful development cluster but not a highly available control plane. A genuine
-kubeadm HA topology requires multiple control-plane nodes and a stable shared
-API endpoint; it should be added as a separate variant rather than implied by
-the words “three-node cluster.”
+The initial topology is one K3s server and two K3s agents. This is a useful
+development cluster but not a highly available control plane. A genuine HA
+topology requires multiple server nodes and stable datastore/API behavior; it
+should be added as a separate variant rather than implied by the words
+“three-node cluster.”
 
 ## Scope
 
 - Build one reusable Ubuntu-based Kubernetes node image.
 - Launch one control-plane VM and two worker VMs.
-- Use containerd as the CRI runtime.
-- Bootstrap the cluster with kubeadm.
-- Install Calico using VXLAN for the first overlay example.
+- Use K3s to package Kubernetes, containerd, and Flannel behind a small
+  server/agent installation contract.
+- Keep Flannel VXLAN as the default pod network.
 - Separate admin/control traffic from pod dataplane traffic when multi-NIC
   support is available.
 - Route outbound image/package traffic through a gateway VM.
@@ -61,7 +61,7 @@ the words “three-node cluster.”
                   │                      │                      │
                   └──────────────────────┼──────────────────────┘
                                       dataplane
-                               Calico VXLAN overlay
+                              Flannel VXLAN overlay
 ```
 
 Example intent:
@@ -76,14 +76,14 @@ service CIDR:      10.96.0.0/12
 These ranges are documentation examples only. They must be configurable and
 must not appear as workstation-dependent fixtures in core unit tests.
 
-The Kubernetes node address and API advertise address use the admin NIC. Calico
-node-address autodetection is explicitly directed to the dataplane NIC. VXLAN
-uses the dataplane underlay and a pod MTU derived from the dataplane MTU rather
-than relying on automatic interface selection.
+The Kubernetes node address and API advertise address use the admin NIC.
+Flannel interface selection is explicit. After multi-NIC support lands,
+Flannel uses the dataplane NIC rather than relying on automatic interface
+selection.
 
-Before multi-NIC support lands, an optional bring-up phase may run both control
-and overlay traffic over one managed L2 network. The accepted final example
-must use separate planes.
+The checked-in first phase runs K3s and Flannel VXLAN traffic over one managed
+L2 network and combines DHCP, DNS, and NAT in one gateway VM. The accepted
+final example may use separate planes after multi-NIC support lands.
 
 ## Proposed CLI
 
@@ -203,9 +203,7 @@ Build one immutable base image used by all three nodes. It contains:
 
 - Ubuntu 26.04 amd64 or the currently accepted project base;
 - the managed `vm` SSH identity and vsock SSH bridge;
-- containerd configured for systemd cgroups;
-- pinned kubeadm, kubelet, and kubectl binaries/packages from official
-  Kubernetes sources;
+- a pinned, checksummed K3s binary and pinned official installer;
 - kernel modules and sysctls required for container and bridged traffic;
 - swap disabled according to the chosen kubelet policy;
 - tools needed for diagnostics, including `crictl`; and
@@ -214,13 +212,13 @@ Build one immutable base image used by all three nodes. It contains:
 
 The image must not contain:
 
-- a kubeadm bootstrap token;
+- a K3s server or agent token;
 - cluster CA private keys;
 - generated kubeconfig files;
 - node-specific addresses or hostnames; or
 - an unpinned “latest” Kubernetes/CNI dependency.
 
-Kubernetes, containerd, crictl, and Calico versions are centralized in one
+K3s and workload versions are centralized in one
 example versions file or build-variable block. Updating them is a reviewable
 change with refreshed checksums and compatibility notes.
 
@@ -236,7 +234,7 @@ narrow guest metadata channel. Requirements:
 - configure DNS explicitly without inheriting workstation-specific values;
 - avoid a default route on the dataplane;
 - ensure kubelet uses the admin address; and
-- expose the dataplane interface/address to Calico configuration.
+- expose the dataplane interface/address to Flannel configuration.
 
 This configuration belongs to a generic guest-network facility or the example
 image contract. It must not be embedded as Kubernetes-specific behavior in the
@@ -244,49 +242,32 @@ network manager.
 
 ## Kubernetes bootstrap
 
-Use kubeadm configuration files instead of a long collection of command-line
-flags. Render only node-specific values at bootstrap time.
+Use the pinned official K3s installer with download disabled around the
+checksummed binary already present in the node image. Render only node-specific
+values into restrictive K3s configuration files at bootstrap time.
 
-Control-plane sequence:
+Server sequence:
 
-1. Confirm containerd and kubelet prerequisites.
-2. Pre-pull the pinned Kubernetes control-plane images if not included in the
-   image.
-3. Run `kubeadm init` with:
-   - pinned Kubernetes version;
-   - admin advertise address;
-   - explicit pod and service CIDRs;
-   - containerd CRI socket; and
-   - a stable cluster name.
-4. Install kubeconfig for the `vm` user with restrictive permissions.
-5. Install the pinned Calico operator/manifests and explicit VXLAN settings.
-6. Generate a short-lived worker join command.
+1. Discover the DHCP address through `vm shell`.
+2. Write explicit node IP, advertise address, pod/service CIDRs, and Flannel
+   interface configuration.
+3. Install and start the K3s server systemd service.
+4. Wait for the server node and read its generated agent token.
 
-Worker sequence:
+Agent sequence:
 
-1. Confirm the expected admin and dataplane addresses.
-2. Run the generated `kubeadm join` through `vm shell`.
-3. Delete transient token material after a successful join.
+1. Confirm the expected DHCP address.
+2. Write the server URL, token, node name/IP, and Flannel interface.
+3. Install and start the K3s agent service through `vm shell`.
 
-Bootstrap tokens and CA hashes must not be written into committed YAML,
-canonical `vm` state, command logs, or image artifacts. A failed join can
-generate a new token.
+The server token must not be committed, stored in canonical `vm` state, or
+printed by shell tracing.
 
-## Calico dataplane
+## Flannel dataplane
 
-Use the operator-managed Calico installation with:
-
-- a pinned release and checked artifacts;
-- Kubernetes API datastore;
-- VXLAN encapsulation;
-- BGP disabled for the first example;
-- explicit pod CIDR matching kubeadm;
-- explicit node-address/interface selection for the dataplane NIC;
-- explicit MTU derived from the 1450-byte underlay; and
-- NetworkManager exclusions if the base image runs NetworkManager.
-
-The example must verify UDP 4789 connectivity between dataplane addresses and
-must not rely on Calico choosing the first/default-route interface.
+Keep K3s's default Flannel VXLAN network for pod networking and select its
+underlay interface explicitly. Workload package managers and charts belong in
+separate examples built on top of this base cluster.
 
 ## Egress and image pulls
 
@@ -301,16 +282,16 @@ This proves that:
   changes through the gateway's host-routed egress; and
 - the pod overlay remains on the private dataplane.
 
-An offline variant may mirror Kubernetes and Calico artifacts through the PXE
+An offline variant may mirror K3s and container artifacts through the PXE
 or control-services VM later. It is not required for the first cluster example.
 
 ## Storage
 
-The baseline may use each node's boot overlay for containerd and kubelet state.
+The baseline may use each node's boot overlay for K3s and containerd state.
 After named volumes land, add an optional profile:
 
 - control-plane volume for `/var/lib/etcd`;
-- per-node volume for `/var/lib/containerd`; and
+- per-node volume for `/var/lib/rancher/k3s`; and
 - explicit retention across machine recreation.
 
 The example must not claim persistent application storage until it installs a
@@ -334,10 +315,7 @@ Example-specific normalized configuration may define:
 
 ```go
 type ClusterVersions struct {
-    Kubernetes string
-    Containerd string
-    CRITools   string
-    Calico     string
+    K3s        string
 }
 
 type ClusterNetwork struct {
@@ -364,13 +342,8 @@ versions.env              # or equivalent pinned version source
 build/
   node/
     Image.pkr.hcl
-    files/
-      kubeadm-cluster.yaml
-      calico-installation.yaml
   gateway/
     Image.pkr.hcl
-workloads/
-  cross-node.yaml
 ```
 
 Scripts must be short, strict-shell, idempotent where practical, and explain
@@ -379,14 +352,14 @@ belong in example scripts.
 
 ## Implementation phases
 
-1. Pin Kubernetes/containerd/crictl/Calico versions and build a reusable node
-   image with offline validation of its configuration files.
+1. Pin K3s and build a reusable node image with checksummed binary and
+   installer.
 2. Bring up one control-plane and two workers on one L2 network to validate
-   kubeadm and basic CNI behavior.
+   K3s server/agent and Flannel behavior.
 3. Apply generic multi-NIC guest configuration and split admin/dataplane
    traffic.
 4. Add the gateway VM and remove direct egress NICs from all Kubernetes nodes.
-5. Configure Calico VXLAN to use only the dataplane addresses and explicit MTU.
+5. Move Flannel VXLAN to the dedicated dataplane NIC with explicit MTU.
 6. Add deterministic bootstrap and verification scripts.
 7. Add the YAML stack definition and compare it to the imperative walkthrough.
 8. Add optional named storage volumes and reboot/recreation tests.
@@ -397,15 +370,15 @@ belong in example scripts.
 
 - Packer formatting and syntax validation.
 - Checksum verification for all downloaded binaries, packages, and manifests.
-- Image tests for containerd CRI, cgroups, swap policy, sysctls, modules,
-  kubelet service, and locked/passwordless-sudo user policy.
+- Image tests for K3s checksums, swap policy, sysctls, modules, and
+  locked/passwordless-sudo user policy.
 - YAML stack validation from a caller directory outside the example.
 - Network probes proving admin and dataplane paths are distinct.
 - `kubectl get nodes` showing exactly three `Ready` nodes.
-- All kube-system and Calico components reaching healthy/available state.
-- Cross-node pod traffic in both directions.
+- All kube-system components reaching healthy state.
+- Cross-node pod traffic.
 - ClusterIP Service DNS and connectivity from pods on different workers.
-- Calico VXLAN traffic observed on the dataplane NIC and absent from admin.
+- Flannel VXLAN traffic observed on the dataplane NIC and absent from admin.
 - Outbound registry access through the gateway VM.
 - Sequential worker restart with node returning `Ready`.
 - Control-plane restart with API, etcd, DNS, and workloads recovering.
@@ -418,13 +391,12 @@ belong in example scripts.
 - One command sequence or `vm stack up` launches one control-plane and two
   worker VMs from one reusable node image.
 - All three VMs remain detached and accessible with `vm shell`.
-- kubeadm initializes the control plane and joins both workers without manual
-  console interaction.
+- K3s initializes the server and joins both agents without manual console
+  interaction.
 - `kubectl get nodes` reports three `Ready` nodes with expected roles and admin
   addresses.
-- CoreDNS and Calico become healthy.
-- Pods scheduled on different workers communicate through Calico VXLAN over
-  the dataplane network.
+- CoreDNS and Flannel become healthy.
+- Pods scheduled on different workers communicate over Flannel VXLAN.
 - The Kubernetes API and kubelet control traffic use the admin network.
 - Nodes pull an external image through the gateway VM, and no node has a
   host-provided egress NIC.
@@ -436,15 +408,15 @@ belong in example scripts.
 
 ## Risks
 
-- Kubernetes, containerd, kubeadm, and Calico compatibility changes rapidly.
+- K3s compatibility changes rapidly.
 - Registry/package availability can make online acceptance flaky.
 - Incorrect MTU propagation can produce subtle pod-network failures.
-- Multi-NIC address autodetection can place kubelet or Calico on the wrong
+- Multi-NIC address autodetection can place K3s or Flannel on the wrong
   plane.
 - A single control-plane VM remains a cluster availability bottleneck.
 - Gateway/DNS failure can look like Kubernetes failure.
 - VM restart timing may exceed simplistic readiness deadlines.
-- Bootstrap token handling may leak secrets through shell tracing or process
+- Agent token handling may leak secrets through shell tracing or process
   arguments.
 - Twelve-plus GiB of node memory plus infrastructure VMs may strain smaller
   development hosts.
@@ -455,8 +427,7 @@ belong in example scripts.
   multi-NIC to make the final topology the first topology.
 - Whether Ubuntu 26.04 remains the node base or a smaller Kubernetes-focused
   distribution is added later.
-- Exact pinned Kubernetes and Calico versions at implementation time.
-- Whether kubeadm packages or verified standalone binaries are preferred.
+- Exact pinned K3s version at implementation time.
 - Whether bootstrap is an explicit script, a stack provisioner, or a small
   purpose-built example command.
 - Whether the gateway also supplies DHCP/DNS or those remain separate service
@@ -476,10 +447,5 @@ belong in example scripts.
 
 ## Primary references
 
-- [Kubernetes: creating a cluster with kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/create-cluster-kubeadm/)
-- [Kubernetes: installing kubeadm](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/)
-- [Kubernetes: container runtimes](https://kubernetes.io/docs/setup/production-environment/container-runtimes/)
-- [Kubernetes: highly available kubeadm clusters](https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/high-availability/)
-- [Calico: installation customization](https://docs.tigera.io/calico/latest/getting-started/kubernetes/self-managed-onprem/config-options)
-- [Calico: overlay networking](https://docs.tigera.io/calico/latest/networking/configuring/vxlan-ipip)
-- [Calico: system requirements](https://docs.tigera.io/calico/latest/getting-started/kubernetes/requirements)
+- [K3s: quick start](https://docs.k3s.io/quick-start)
+- [K3s: network options](https://docs.k3s.io/networking/basic-network-options)
