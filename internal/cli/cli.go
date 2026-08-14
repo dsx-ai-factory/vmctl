@@ -644,13 +644,17 @@ func (c *CLI) create(args []string) int {
 		VsockCID: vsock.CIDForID(id), SSHUser: "vm",
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
+	var registeredImage *domain.Image
 	if *image != "" {
 		registered, resolveErr := c.Store.ResolveImage(*image)
-		if resolveErr == nil {
-			machine.Image = registered.Tag
-			machine.SSHUser = registered.SSHUser
-			machine.ImageProbes = registered.Probes
+		if resolveErr != nil {
+			return c.fail(resolveErr)
 		}
+		registeredImage = &registered
+		machine.Image = registered.Tag
+		machine.SSHUser = registered.SSHUser
+		machine.ImageProbes = registered.Probes
+		machine.BootOnceNetwork = registered.BootOnceNetwork
 	}
 	if *probesFile != "" {
 		override, readErr := vmprobe.ReadOverride(*probesFile)
@@ -674,7 +678,20 @@ func (c *CLI) create(args []string) int {
 		fmt.Fprintln(c.Stderr, "vm: --cpus and --memory must be positive")
 		return 2
 	}
+	var machineDir string
+	if registeredImage != nil {
+		machineDir = filepath.Join(c.Store.Dir(), "machines", id)
+		diskPath, cloneErr := c.Disk.Clone(ctx, *registeredImage, machineDir)
+		if cloneErr != nil {
+			_ = os.RemoveAll(machineDir)
+			return c.fail(cloneErr)
+		}
+		machine.DiskPath = diskPath
+	}
 	if err := c.Store.Add(machine); err != nil {
+		if machineDir != "" {
+			_ = os.RemoveAll(machineDir)
+		}
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, machine.ID)

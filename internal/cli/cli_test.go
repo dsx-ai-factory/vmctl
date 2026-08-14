@@ -41,6 +41,22 @@ func (d fakeDiskCloner) Copy(context.Context, string, string) (string, error) {
 	return d.path, nil
 }
 
+type recordingDiskCloner struct {
+	path         string
+	images       []domain.Image
+	destinations []string
+}
+
+func (d *recordingDiskCloner) Clone(_ context.Context, image domain.Image, destination string) (string, error) {
+	d.images = append(d.images, image)
+	d.destinations = append(d.destinations, destination)
+	return d.path, nil
+}
+
+func (*recordingDiskCloner) Copy(context.Context, string, string) (string, error) {
+	return "", errors.New("unexpected disk copy")
+}
+
 type fakeVMBackend struct {
 	started bool
 	killed  []string
@@ -145,7 +161,7 @@ func TestMachineCatalogCommands(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 
-	if code := c.Run([]string{"create", "--name", "node", "--image", "ubuntu", "--cpus", "4"}); code != 0 {
+	if code := c.Run([]string{"create", "--name", "node", "--cpus", "4"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	id := strings.TrimSpace(stdout.String())
@@ -169,7 +185,7 @@ func TestMachineCatalogCommands(t *testing.T) {
 	if code := c.Run([]string{"list"}); code != 0 {
 		t.Fatalf("list code = %d, stderr = %q", code, stderr.String())
 	}
-	if output := stdout.String(); !strings.Contains(output, "node") || !strings.Contains(output, "copy") || !strings.Contains(output, "ubuntu") {
+	if output := stdout.String(); !strings.Contains(output, "node") || !strings.Contains(output, "copy") {
 		t.Fatalf("list output missing machines: %q", output)
 	}
 
@@ -183,6 +199,40 @@ func TestMachineCatalogCommands(t *testing.T) {
 	}
 	if _, err := os.Stat(machineDir); !os.IsNotExist(err) {
 		t.Fatalf("machine directory still exists: %v", err)
+	}
+}
+
+func TestCreateFromRegisteredImageClonesWritableDisk(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Reconciler = nil
+	image := domain.Image{
+		ID: "11111111-1111-4111-8111-111111111111", Tag: "ubuntu",
+		DiskPath: "/images/ubuntu.qcow2", Format: "qcow2", BootOnceNetwork: true,
+	}
+	if err := c.Store.AddImage(image); err != nil {
+		t.Fatal(err)
+	}
+	cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
+	c.Disk = cloner
+
+	if code := c.Run([]string{"create", "--name", "node", "--image", image.ID[:8]}); code != 0 {
+		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
+	}
+	machine, err := c.Store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Image != image.Tag || machine.DiskPath != cloner.path || !machine.BootOnceNetwork {
+		t.Fatalf("created machine did not retain cloned image state: %#v", machine)
+	}
+	if len(cloner.images) != 1 || cloner.images[0].ID != image.ID {
+		t.Fatalf("cloned images = %#v, want registered image %q", cloner.images, image.ID)
+	}
+	wantDestination := filepath.Join(c.Store.Dir(), "machines", machine.ID)
+	if len(cloner.destinations) != 1 || cloner.destinations[0] != wantDestination {
+		t.Fatalf("clone destinations = %#v, want %q", cloner.destinations, wantDestination)
 	}
 }
 
