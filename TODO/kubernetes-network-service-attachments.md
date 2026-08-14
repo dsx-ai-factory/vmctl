@@ -1,552 +1,336 @@
-# Export managed networks to external processes
+# Export managed networks to the host
 
-Status: planned
+Status: implemented; pending privileged host and Multus live acceptance
 
 ## Motivation
 
-Services such as DHCP, PXE, DNS, routing, provisioning, and packet capture may
-run outside a VM. A service process still needs to be a real Ethernet peer on
-the same managed flat L2 segment as the VMs. An ordinary TCP or UDP port
-forward is insufficient for protocols such as DHCP and PXE that begin with L2
+Services such as DHCP, PXE, DNS, provisioning, and packet capture sometimes
+run in a host process or a node-local Kubernetes pod while their clients run
+in VMs. These services need a real Ethernet attachment to a managed VM bridge;
+ordinary TCP or UDP forwarding cannot carry protocols that begin with L2
 broadcast traffic.
 
-The generic feature is a network export:
+The generic feature publishes one stable host-side veth for a managed network:
 
 ```text
-external process namespace
-           │
-        veth peer
-           │
-   pinned vm network namespace
-           │
-       Linux bridge ── VM TAP interfaces
+VM network namespace                         initial host network namespace
+
+VM TAPs ── managed bridge ── veth end  ═════  exported host veth
+                                                     │
+                                      host process, bridge, OVS, or Multus
 ```
 
-Kubernetes and Multus are one consumer of this feature, not part of its core
-contract. A separate adapter may move an exported veth peer into a pod network
-namespace. `vm` must not contain Multus-specific lifecycle, annotations, API
-objects, or installation assumptions.
+This is a host-network export, not a Kubernetes integration. Stock Multus
+plugins can consume the published interface: `host-device` may move it into
+one pod, or an operator may attach it to a host bridge/OVS used by the normal
+bridge plugin. `vm` does not ship a CNI plugin, helper binary, daemon, or
+Kubernetes-facing adapter.
 
 ## Scope
 
-- Give every materialized managed network its own pinned user and network
-  namespaces.
-- Name namespace pins predictably from a magic `vmnet-` prefix, a sanitized
-  network name, and an immutable network UUID prefix.
-- Add `vm network export <network>` to create a veth endpoint on a named
-  managed bridge for use by an external process.
-- Add commands to inspect, list, verify, and remove exports.
-- Keep an exported network materialized without a QEMU process or daemon.
-- Let a privileged external adapter move the exported peer into another
-  process or container network namespace.
-- Track active networks and destroyed-network tombstones in canonical state.
-- Reconcile pinned namespaces and veth exports against canonical state and
-  verified live runtime resources.
-- Add `vm network ls` as an alias for `vm network list`, with runtime status,
-  and add `--all` to include destroyed-network history.
-- Preserve transactional SQLite state changes and rootless VM operation.
-- Provide a separate example adapter and MicroK8s/Multus PXE demonstration.
+- Add one durable export identity per managed network.
+- Add `vm network export <network>` to publish a stable veth in the initial host
+  network namespace without stopping attached VMs.
+- Add `vm network hide <network>` to withdraw the host veth while preserving
+  its identity and the managed network.
+- Keep desired export state in SQLite and treat kernel interfaces and
+  namespaces as observed, disposable runtime state.
+- Detect drift, including the normal loss of runtime links on reboot.
+- Warn during `vm stack up` when a previously visible export is absent, while
+  allowing the stack to start normally.
+- Make export and hide idempotent and safe to retry after partial failure.
+- Attempt the operation as invoked, clearly report missing host-network
+  privilege, and let the user explicitly retry the same `vm` binary with
+  `sudo`.
+- Document stock Multus `host-device` and bridge/OVS consumption patterns.
 
 ## Non-goals for the first implementation
 
-- Running a `vm` daemon, network daemon, or namespace-holder process.
-- Teaching `vm` how to call Kubernetes, install Multus, or apply manifests.
-- Moving an export into an arbitrary target namespace from the ordinary
-  unprivileged `vm network export` command.
-- Making Kubernetes Services, `hostPort`, or `hostNetwork` carry Ethernet
-  broadcasts from a managed bridge.
-- Exporting one L2 segment across multiple physical hosts.
-- Connecting a managed bridge directly to a physical host interface or Wi-Fi
-  device.
-- Automatically assigning an IP address to an external endpoint.
-- Treating `--allow-egress` as a bridge export.
+- A `vm` daemon, privileged service, setuid executable, or separate helper.
+- A custom CNI plugin or Multus-facing adapter.
+- Calling Kubernetes, installing Multus, or applying Kubernetes manifests.
+- Automatically invoking `sudo` or otherwise escalating privilege.
+- Moving an interface directly into a pod namespace.
+- Sharing one direct `host-device` export among multiple pods concurrently.
+- Assigning an IP address or providing IPAM for the exported endpoint.
+- Exporting an L2 segment across multiple physical hosts.
+- Attaching arbitrary physical host interfaces to managed networks.
 - Applying Kubernetes NetworkPolicy to an exported secondary interface.
-- Keeping an unlimited permanent audit log of every destroyed network.
 
 ## Proposed CLI
 
-### Network inventory
-
-`ls` and `list` are equivalent:
+### Publish or repair an export
 
 ```sh
-vm network ls
+vm network export provisioning
+```
+
+The operation:
+
+1. Resolves the managed network by name, UUID, or unique UUID prefix.
+2. Loads or creates its single durable export identity in SQLite.
+3. Observes the expected bridge-side and host-side veths.
+4. If they are healthy, reports the existing export without changing it.
+5. If they are absent, creates the pair, attaches the VM-side end to the
+   managed bridge, and publishes the peer in the initial host network
+   namespace.
+6. Records completion and prints the stable interface name, MAC, MTU, and
+   observed state.
+
+Publishing a veth in the initial host network namespace requires
+`CAP_NET_ADMIN` there. The CLI first attempts the requested operation and
+never invokes `sudo` itself. An unprivileged failure is rolled back and shown
+without wrapping the useful kernel error in excessive punctuation:
+
+```text
+export network "provisioning" failed to publish host veth: operation not permitted
+this action requires CAP_NET_ADMIN in the host network namespace
+retry with: sudo vm network export provisioning
+```
+
+The same executable handles both unprivileged and privileged invocations. It
+must retain the invoking user's selected state directory and must not leave
+root-owned database, WAL, lock, configuration, or runtime files in it.
+
+Exporting is live-safe: adding a port to the existing bridge does not restart
+or pause running VMs. A direct `host-device` consumer may move the host peer
+out of the initial namespace; that is an attached observation, not a missing
+or broken export.
+
+### Withdraw an export
+
+```sh
+vm network hide provisioning
+```
+
+`hide` removes the published veth and sets desired state to `hidden`. It does
+not destroy the managed network, disconnect VM TAPs, or discard the export's
+stable name and MAC. A later `vm network export provisioning` restores the same
+identity.
+
+If the host peer appears to be owned by a live direct consumer, `hide` refuses
+instead of pulling the interface from that consumer. Withdrawing host links
+requires the same host-network privilege and follows the same explicit retry
+model.
+
+### Inspect and reconcile
+
+```sh
 vm network list
-vm network ls --all
-vm network inspect <network>
-```
-
-The default listing shows active canonical networks and their observed runtime
-status:
-
-```text
-ID        NAME          STATE   RUNTIME       EXPORTS  MTU
-2f41a9c3  default       active  materialized  1        1500
-883d2aa1  provisioning  active  absent        0        1500
-```
-
-`--all` also shows tombstoned networks:
-
-```text
-ID        NAME     STATE      RUNTIME  EXPORTS  MTU
-91ad0012  default  destroyed  stale    0        1500
-```
-
-Human output may abbreviate UUIDs. Machine-readable output always carries the
-complete UUID. `inspect` reports the canonical network, pin names and paths,
-namespace identity, bridge, current exports, consumers, and any reconciliation
-warning.
-
-### Creating an export
-
-The basic command creates one veth pair and prints a handoff description:
-
-```sh
-vm network export default
-```
-
-Example human output:
-
-```text
-ID        4c8e6290-6e7c-49bb-b699-4da98b7ca791
-NETWORK   default (2f41a9c3)
-PEER      vmx4c8e6290
-NETNS     /run/user/1000/vm/netns/vmnet-default-2f41a9c3
-MTU       1500
-```
-
-The export operation:
-
-1. Resolves the network by exact name, UUID, or unique UUID prefix.
-2. Materializes and pins that network's namespaces and bridge if absent.
-3. Creates a veth pair inside the pinned namespace.
-4. Attaches one end to the managed bridge and leaves the peer unattached for
-   handoff to an external consumer.
-5. Atomically records the export and prints its immutable identity.
-
-Useful forms:
-
-```sh
-vm network export default --name pxe
-vm network export default --format json
-vm network exports default
-vm network export inspect <export>
-vm network export check <export>
-vm network unexport <export>
-```
-
-Rules:
-
-- An omitted `--name` creates a unique export.
-- A user-supplied name is unique within its network and makes repeated setup
-  scripts easier to reconcile.
-- Repeating a named export returns the existing healthy export. It fails if
-  the existing export conflicts or is unhealthy; it never silently replaces
-  a live link.
-- `--format json` is the stable handoff format for adapters and includes full
-  network/export UUIDs, namespace paths and identities, peer name, and MTU.
-- `unexport` accepts an exact name, full UUID, or unique UUID prefix and is
-  idempotent when the recorded export is already absent.
-- Removing an export does not destroy its canonical network.
-- Export names and veth names are not IP addresses and do not imply IPAM.
-
-The verb `export` means “make a bridge endpoint available for handoff.” It
-does not mean “move this interface into a caller-selected PID namespace.”
-That privileged step belongs to the consumer adapter.
-
-### Cleanup
-
-```sh
+vm network inspect provisioning
 vm network reconcile
-vm network prune
 ```
 
-Normal network and lifecycle commands perform safe reconciliation. The
-explicit command shows its decisions. `prune` removes only runtime objects
-proven stale; it does not remove active networks or erase history.
+Human output distinguishes durable intent from observation:
 
-Destroy remains conservative:
-
-```sh
-vm network destroy <network>
+```text
+NAME          EXPORT   RUNTIME  HOST IFACE       MAC
+provisioning  visible  absent   vmx-4c8e6290     02:76:6d:4c:8e:62
 ```
 
-It fails while a machine or live export references the network. A future
-`--force` may remove exports only after its destructive behavior is designed
-separately.
+`inspect` and machine-readable output include the export UUID, stable
+interface names and MAC, MTU, desired state, observed state, and an actionable
+drift message. Unprivileged reconciliation detects and reports drift but does
+not elevate or make host-network changes.
 
 ## Data model
 
-Canonical state retains active networks and adds bounded tombstones:
+Add a Goose migration for a single export row per network:
 
-```go
-type Network struct {
-    ID        string    `json:"id"`
-    Name      string    `json:"name"`
-    Bridge    string    `json:"bridge"`
-    MTU       int       `json:"mtu"`
-    CreatedAt time.Time `json:"created_at"`
-}
-
-type NetworkTombstone struct {
-    ID          string    `json:"id"`
-    Name        string    `json:"name"`
-    Bridge      string    `json:"bridge"`
-    MTU         int       `json:"mtu"`
-    CreatedAt   time.Time `json:"created_at"`
-    DestroyedAt time.Time `json:"destroyed_at"`
-}
+```sql
+CREATE TABLE network_exports (
+    id                 TEXT PRIMARY KEY,
+    network_id         TEXT NOT NULL UNIQUE REFERENCES networks(id),
+    host_interface     TEXT NOT NULL UNIQUE,
+    network_interface  TEXT NOT NULL UNIQUE,
+    host_mac           TEXT NOT NULL UNIQUE,
+    mtu                INTEGER NOT NULL,
+    desired_state      TEXT NOT NULL CHECK (desired_state IN ('visible', 'hidden')),
+    operation_state    TEXT NOT NULL CHECK (operation_state IN ('ready', 'applying')),
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+);
 ```
 
-Exports are desired external endpoints and survive individual consumer
-process restarts until explicitly removed:
+Exact column types and foreign-key spelling should match the existing schema.
+The contract is:
 
-```go
-type NetworkExport struct {
-    ID        string    `json:"id"`
-    Name      string    `json:"name,omitempty"`
-    NetworkID string    `json:"network_id"`
-    Peer      string    `json:"peer"`
-    BridgeEnd string    `json:"bridge_end"`
-    CreatedAt time.Time `json:"created_at"`
-}
-```
+- the export UUID, interface names, locally administered MAC, MTU, and desired
+  state are durable intent;
+- the host interface's presence, namespace, link identity, bridge membership,
+  and operational state are observations and are not treated as durable truth;
+- one export per network avoids accidental L2 loops and ambiguous ownership;
+- `operation_state` journals a mutation so recovery can distinguish an
+  interrupted operation from ordinary reboot drift; and
+- a failed initial publish must not leave unintended `visible` intent.
 
-Persisting the export allows a failed CNI `DEL`, killed adapter, or reboot to
-be reconciled without guessing ownership from an interface name. Kernel link
-and namespace identities remain observed runtime data. The state records
-intent and immutable identifiers, not PIDs.
+Interface names are derived from the immutable export UUID and fit Linux's
+name limit. Their full values, rather than a fresh derivation algorithm, are
+persisted so future implementation changes cannot rename an existing export.
+The stable MAC is locally administered and collision-checked before commit.
 
-Consumer-specific fields such as Kubernetes pod names, container IDs, Multus
-resources, and target namespace paths do not enter canonical `vm` state. An
-adapter may keep its own disposable attachment registry keyed by export UUID.
+## Drift and reboot behavior
 
-### Network history policy
+SQLite stores desired state; Linux stores the current realization. They are
+expected to disagree after reboot because veths and unpinned network runtime
+do not survive it.
 
-Destroy moves a network from the active collection to tombstones in the same
-atomic state transaction. A tombstone exists to make post-crash runtime
-cleanup safe, distinguish network reincarnations with the same display name,
-and explain stale pins in `network ls --all`.
+The required sequence is:
 
-History is bounded by a documented count or age policy. Automatic expiry is
-allowed only after no matching namespace pin, bridge, veth, machine, export,
-or adapter attachment remains. A later explicit history-pruning command may
-be added; `vm network prune` does not erase tombstones in the first version.
-
-## Namespace identity and pin naming
-
-Each canonical network receives its own rootless user/network namespace pair.
-The human-readable pin stem is:
+1. The user runs `vm stack up`.
+2. The user runs `vm network export provisioning`; SQLite records `visible` and the
+   host veth is present.
+3. The host reboots; SQLite still says `visible`, but the runtime veth is gone.
+4. The user runs `vm stack up` again; the stack and internal VM networking
+   start normally.
+5. The command emits one warning:
 
 ```text
-vmnet-<sanitized-network-name>-<uuid-prefix>
+warning: network "provisioning" was exported but its host veth is absent; run `vm network export provisioning` to repair it
 ```
 
-For example:
+`stack up` must not silently recreate the host veth, invoke `sudo`, fail the
+stack, or repeat the warning once per VM. `vm network export provisioning` is
+the explicit, idempotent repair and restores the recorded interface name,
+MAC, and MTU.
 
-```text
-vmnet-default-2f41a9c3
-vmnet-provisioning-883d2aa1
-```
+Reconciliation classifies observations as:
 
-`vmnet-` is the magic ownership prefix. The network name aids inspection. The
-UUID prefix prevents a stale pin from being mistaken for a newly created
-network that reuses the same display name. The complete UUID remains in state
-and pin metadata; filenames alone are never authoritative.
+- `present`: expected links exist with the expected identity and attachment;
+- `attached`: the direct-consumer peer is absent from the host namespace but
+  can be safely identified as moved to a live consumer;
+- `absent`: expected runtime is missing, including after reboot;
+- `partial`: only part of the expected topology exists; and
+- `conflict`: a foreign or identity-mismatched interface occupies a recorded
+  name.
 
-Pins live below the current user's runtime directory rather than assuming
-permission to write `/run/netns`:
-
-```text
-$XDG_RUNTIME_DIR/vm/userns/<pin-stem>
-$XDG_RUNTIME_DIR/vm/netns/<pin-stem>
-```
-
-The actual paths come from the configured runtime directory. Production code
-and tests must not hard-code a UID, username, home, or workstation path.
-
-Both namespace handles are pinned because management of a rootless bridge may
-require entering its owning user namespace as well as its network namespace.
-The implementation opens descriptors and validates namespace device/inode
-identity; it does not trust a PID or filename alone.
-
-### No process-based retention
-
-Namespace bind mounts are the only accepted retention design for this feature.
-There is no fallback namespace-holder process. The feasibility prototype must
-prove that the supported host can:
-
-- create the rootless user/network namespace pair;
-- pin both namespace handles from the unprivileged workflow;
-- reopen and enter them in later `vm` processes;
-- let QEMU use TAP file descriptors from one or more pinned namespaces;
-- let an explicitly privileged adapter manipulate the exported veth peer; and
-- unpin both handles deterministically.
-
-If host kernel, mount propagation, or AppArmor policy prevents safe pinning,
-implementation pauses for a design decision. It must not silently add a
-keeper process or daemon.
-
-## Network lifecycle and reconciliation
-
-One namespace per network makes runtime ownership and cleanup local. Starting
-a VM materializes only its attached networks. Multi-NIC QEMU opens TAPs from
-each relevant namespace and retains the required descriptors independently.
-
-Reconciliation classifies every `vmnet-` pin:
-
-- Active UUID with live machines or exports: validate and retain.
-- Active UUID without consumers: safely unpin and let disposable bridge state
-  disappear; rematerialize on demand.
-- Tombstoned UUID without consumers: remove its links and pins.
-- Tombstoned UUID with a verified live attachment: report an invariant error
-  and require the attachment to be resolved before cleanup.
-- Unknown UUID or invalid metadata: report it as suspicious and leave it
-  untouched unless an explicit, identity-verifying cleanup path is used.
-- Active network without pins: valid absent runtime; materialize on demand.
-- Pin whose namespace identity does not match recorded metadata: never enter
-  or unmount it automatically.
-
-Network destruction is crash-safe:
-
-1. Verify there are no machine or export references.
-2. Atomically move the canonical network into tombstone history.
-3. Remove its bridge and unpin its namespaces.
-4. If runtime cleanup fails, leave the tombstone so later reconciliation can
-   recognize and finish removing the stale resources.
-
-An export holds the network materialized even before any VM starts. When the
-last export is removed, the namespace remains only if a running VM has an open
-resource in it. Otherwise it is unpinned and reconstructed from canonical
-state on the next use.
-
-## External adapter contract
-
-The JSON result from `vm network export` is the generic integration boundary.
-An adapter is responsible for:
-
-1. Requesting or resolving a named export.
-2. Opening and validating the pinned user/network namespace handles.
-3. Moving the peer into the consumer's target network namespace.
-4. Renaming it, applying the exported MTU, and setting it up.
-5. Remembering the consumer-to-export relationship.
-6. Returning or deleting the peer and invoking `vm network unexport` when the
-   consumer attachment is removed.
-
-The first adapter may be a small CNI executable invoked by Multus. It converts
-CNI `ADD`, `CHECK`, and `DEL` into the generic export lifecycle. The adapter,
-not `vm`, owns Kubernetes container IDs, pod network namespaces, interface
-names such as `net1`, CNI result JSON, and retry behavior.
-
-The adapter is privileged because Kubernetes CNI manipulates pod network
-namespaces. It must not infer a user from `$HOME`, `SUDO_USER`, a directory
-scan, or the first QEMU process. Root-controlled configuration selects an
-allowlisted numeric owner UID, runtime/state paths, and canonical network UUID.
-
-Multus then remains ordinary orchestration:
-
-```text
-Multus ── invokes adapter ── consumes vm export ── pod net1
-vm CLI ───────────────────── owns bridge/export ── VM TAPs
-```
-
-## State and locking
-
-Network, tombstone, and export mutations use the existing process lock and
-atomic JSON replacement. Export creation must not print success until both
-kernel setup and durable intent are consistent. Failures unwind a newly
-created veth and newly pinned namespaces in reverse order.
-
-Lock ordering between canonical state, namespace materialization, and adapter
-state must be documented. The design must tolerate concurrent `vm run`,
-`network export`, `unexport`, `network destroy`, reconciliation, and CNI calls
-without deadlocks or partially stealing an endpoint.
-
-Because a privileged adapter may interact with unprivileged user state:
-
-- it must not create root-owned files in the user's canonical state directory;
-- it should invoke a narrowly scoped library/helper contract rather than run
-  arbitrary user-controlled commands;
-- path traversal and symlink substitution must be prevented with descriptor-
-  relative operations and ownership checks; and
-- state and runtime identity must be revalidated after acquiring locks.
+Automatic cleanup or repair is allowed only for resources whose ownership can
+be proven. Conflicts are reported and left untouched.
 
 ## Privilege and security boundary
 
-`vm network export` remains rootless and cannot target arbitrary processes.
-It creates only links owned by the selected managed network. The ordinary CLI
-accepts no PID, `/proc/.../ns/net` path, host interface, bridge name, command,
-or foreign state directory for this operation.
+The rootless VM dataplane remains rootless. Only mutation of the initial host
+network namespace is privileged. The implementation should minimize the
+privileged section inside the existing `vm` executable and avoid accepting
+arbitrary PIDs, namespace paths, interface names, commands, or host bridges
+from the user-facing export operation.
 
-An optional consumer adapter has a separate security boundary:
+Under `sudo`, state-path selection must be explicit and validated. The command
+must preserve the original user's ownership and must not discover state by
+scanning home directories or selecting a running QEMU process. State locks and
+database records are acquired as the owning user where possible; kernel
+mutation occurs only after revalidating the recorded network and export
+identity.
 
-- installation is explicit and root-owned;
-- workload-controlled input cannot select an arbitrary host user, bridge,
-  process, namespace pin, or state directory;
-- the target namespace comes only from the consumer runtime's trusted
-  protocol and is held by descriptor during use;
-- export and network identities are complete UUIDs in adapter configuration;
-- interface names are derived or strictly validated to Linux limits;
-- commands avoid a shell; and
-- failures cannot delete an interface not proven to belong to the selected
-  export.
+An exported L2 interface can sniff or spoof Ethernet, ARP, DHCP, IPv6 router
+advertisements, DNS, and PXE traffic. This is intentional connectivity, not a
+security boundary. Operators are responsible for restricting which host
+process, bridge, OVS instance, or pod receives it.
 
-An external process connected to the L2 segment can sniff and spoof Ethernet,
-ARP, DHCP, IPv6 router advertisements, and PXE content. This is intentional
-connectivity, not a security boundary. Kubernetes NetworkPolicy may not govern
-a secondary exported interface.
+## Multus usage
 
-## PXE service example
+For a single pod, a stock `host-device` NetworkAttachmentDefinition selects
+the published host veth by its stable interface name or MAC. The plugin moves
+that interface into the pod and returns it on CNI deletion. While attached,
+the export serves that pod only.
 
-Add `examples/kubernetes-pxe/` after the generic export is accepted. It should
-contain:
+For multiple pods, the operator attaches the exported peer to a host
+bridge/OVS instance and uses the corresponding stock CNI plugin to create one
+pod-side veth per attachment. That fanout and its lifecycle belong outside
+`vm`.
 
-- explicit MicroK8s and Multus prerequisites;
-- the separate CNI adapter installation and root-controlled configuration;
-- a `NetworkAttachmentDefinition` using the adapter;
-- a pinned or reproducibly built DHCP/PXE service image;
-- a pod with normal `eth0` management and exported `net1` provisioning;
-- DHCP bound only to `net1`;
-- a static service address on the provisioning segment;
-- a blank workload VM using network-first boot; and
-- packet-level verification of DHCP discovery, lease issuance, boot-file
-  selection, and TFTP or HTTP kernel/initrd retrieval.
-
-The pod is node-local and pinned to the host owning the `vm` state. Generated
-configuration may contain the selected node name, UID, and absolute paths, but
-portable source and tests must not contain developer-machine values.
-
-## Interaction with planned features
-
-- Multi-NIC support lets VMs consume several independently pinned network
-  namespaces and lets services receive separate admin, provisioning, or
-  dataplane exports.
-- YAML stack support may declare named exports in the future, but Kubernetes
-  objects remain outside `vm stack up` unless separately designed.
-- The three-node Kubernetes example runs Kubernetes inside VMs and is distinct
-  from attaching a host MicroK8s pod to a VM network.
-- Point-to-point and DPU networks may reuse the export abstraction only after
-  their endpoint-count and ownership rules are defined.
-- BMC and control-service networks are likely consumers of exports.
+Examples must use generated or inspected interface identity rather than a
+developer-specific device, username, UID, path, or Kubernetes node name.
 
 ## Implementation phases
 
-1. Prototype rootless user/net namespace bind-mount pinning, later reopening,
-   veth creation, privileged peer movement, DHCP broadcast, and deterministic
-   unpinning on the supported Ubuntu host.
-2. Refactor the existing shared process-retained namespace into one pinned
-   namespace pair per canonical network, updating QEMU TAP acquisition.
-3. Add network tombstones, `network ls`, `--all`, `inspect`, runtime status,
-   and reconciliation tests.
-4. Add the canonical export model and rootless `export`, `exports`, `inspect`,
-   `check`, and `unexport` commands.
-5. Add crash-safe reconciliation and explicit runtime pruning for pins,
-   bridges, veths, exports, and tombstones.
-6. Define and implement the generic machine-readable export handoff contract.
-7. Build the separate CNI adapter and test CNI `ADD`, `CHECK`, and `DEL` with
-   Multus on single-node MicroK8s.
-8. Build and verify the Kubernetes PXE example.
-9. Complete a privilege threat-model review, transfer durable contracts to
-   `docs/`, update implementation status, and remove this TODO file.
+1. Add the Goose migration, domain model, SQLite queries, and migration tests.
+2. Add deterministic interface identity and runtime observation behind a
+   Linux-network backend that can be faked in tests.
+3. Implement the live-safe, idempotent export and hide transactions, including
+   rollback, operation journaling, privilege errors, and state ownership under
+   `sudo`.
+4. Add list, inspect, and reconcile reporting for present, attached, absent,
+   partial, and conflicting runtime.
+5. Integrate one deduplicated drift warning into `stack up` without changing
+   stack success or attempting repair.
+6. Add stock Multus `host-device` and host bridge/OVS examples and validate the
+   node-local flow on the supported host.
+7. Transfer durable behavior to `docs/`, update
+   `docs/implementation-status.md`, and remove this TODO after acceptance.
 
 ## Verification strategy
 
-- Namespace-pin tests cover create, reopen, identity verification, unpin,
-  reboot-cleared runtime, stale pins, and recreated network names.
-- A host feasibility test proves pinning without any holder process or daemon.
-- State migration tests add empty tombstone/export collections without
-  changing existing networks or machines.
-- CLI tests cover `ls`/`list` equivalence, `--all`, exact and prefix matching,
-  named and anonymous exports, JSON output, inspection, checks, and idempotent
-  removal.
-- Export tests prove unique veth names, bridge membership, MTU propagation,
-  atomic state, and reverse cleanup at every injected failure point.
-- Reconciliation tests cover active, absent, tombstoned, unknown, mismatched,
-  and partially deleted runtime resources.
-- Destruction tests prove the tombstone is committed before cleanup and later
-  reconciliation completes cleanup after a simulated crash.
-- Concurrent subprocess tests exercise `run`, `export`, `unexport`, `destroy`,
-  and reconcile under the state lock and race detector.
-- Multi-NIC QEMU tests prove TAP descriptors from different pinned namespaces
-  remain live and ordered.
-- CNI adapter tests prove idempotent `ADD`, `CHECK`, and `DEL`, missing pod
-  namespaces, retries, clean stdout, and no root-owned canonical state files.
-- Live MicroK8s testing proves a pod retains its primary CNI while raw Ethernet
-  broadcast and unicast work through the exported secondary interface.
-- PXE testing proves DHCP and boot traffic remain inside the managed network
-  and never reach host Wi-Fi, VPN, or physical LAN interfaces.
-- Core tests and fixtures contain no workstation-specific interface, username,
-  UID, path, route, DNS address, or Kubernetes node name.
-- Run `go test -race ./...`, `go vet ./...`, `git diff --check`, and the full
-  live example verification.
+- Migration tests cover upgrade from every supported schema revision and
+  verify one export per network.
+- Model tests cover stable names, locally administered MACs, collision
+  handling, and persisted identity across hide/export cycles.
+- Backend tests inject failures after every kernel mutation and prove rollback
+  leaves neither foreign links nor incorrect desired state.
+- CLI tests cover export, hide, exact and prefix resolution, idempotency, JSON
+  output, and the exact privilege guidance.
+- Live tests export a network while its VMs are running and prove existing
+  connectivity is uninterrupted.
+- Drift tests delete either or both veth ends and cover present, attached,
+  absent, partial, conflict, and interrupted-operation recovery.
+- Reboot simulation retains SQLite, clears observed runtime, brings the stack
+  up successfully, emits one repair warning, and verifies explicit export
+  recreates the same interface name, MAC, and MTU.
+- Ownership tests run the privileged path with a non-root-owned state
+  directory and verify no database, WAL, lock, config, or runtime file becomes
+  root-owned.
+- Live Multus tests verify stock `host-device` can attach the exported veth to
+  one pod and return it on deletion. A bridge/OVS example verifies multi-pod
+  fanout separately.
+- Run `go test -race ./...`, `go vet ./...`, `git diff --check`, and the live
+  example verification.
 
 ## Acceptance criteria
 
-- `vm network export <network>` creates a uniquely identified veth endpoint on
-  the selected managed L2 bridge and emits a stable machine-readable handoff.
-- An exported network remains materialized before the first VM starts and
-  after the last VM stops, without a daemon or holder process.
-- A privileged external adapter can move the exported peer into a process or
-  pod namespace while `vm` remains unaware of that consumer technology.
-- `vm network ls` and `list` agree; `--all` shows bounded destroyed-network
-  history and observed stale runtime state.
-- Destroying and recreating a network with the same display name cannot reuse
-  or enter its old namespace pins.
-- Destroy records a tombstone before runtime cleanup, and reconciliation can
-  safely finish cleanup after a crash.
-- Unknown or identity-mismatched namespace pins are reported rather than
-  automatically entered or removed.
-- Export creation/removal and reconciliation are idempotent and do not corrupt
-  canonical SQLite state or leak verified stale namespaces and veths.
-- Existing single- and multi-NIC VM behavior remains rootless and works across
-  independently pinned per-network namespaces.
-- A MicroK8s PXE pod receives a secondary interface through a separate adapter,
-  answers a blank VM's DHCP request, and serves its PXE boot artifacts.
-- No `vm` core package imports Kubernetes, Multus, or CNI-specific behavior.
-- No implementation path introduces a daemon or namespace-holder process.
+- `vm network export <network>` publishes exactly one stable host veth for that
+  managed network while attached VMs remain live.
+- Repeating export is idempotent and repairing absent runtime preserves the
+  persisted interface name, MAC, and MTU.
+- An unprivileged publish failure is cleanly rolled back and tells the user to
+  run `sudo vm network export <network>` with the agreed concise error style.
+- The privileged path uses the same `vm` executable and leaves user state
+  owned by the invoking user.
+- `vm network hide <network>` withdraws host access without disrupting VM-to-
+  VM networking and preserves the export identity for later reuse.
+- After reboot, `vm stack up` succeeds and warns once that a previously
+  exported network is absent, including the exact repair command.
+- Desired and observed state are separately inspectable, and drift repair
+  never silently replaces an unverified foreign interface.
+- Stock Multus `host-device` can attach one export to one node-local pod with
+  no custom adapter or additional `vm` binary.
+- Existing single- and multi-NIC VM behavior remains rootless.
+- No implementation path introduces a daemon, holder process, custom CNI
+  plugin, automatic elevation, or Kubernetes dependency in core packages.
 
 ## Risks
 
-- Unprivileged namespace bind mounting or reopening may be blocked by a
-  supported kernel, mount-propagation setup, or AppArmor profile.
-- Moving veth peers between namespaces owned by different user namespaces may
-  vary across supported kernels and security policies.
-- A pin bind mount can leak if crashes occur between kernel mutation and state
-  updates; reconciliation must identify ownership without trusting filenames.
-- Per-network namespaces require QEMU multi-NIC handling to coordinate TAPs
-  and descriptors from multiple namespace owners.
-- A privileged adapter can become a confused deputy if it trusts user-writable
-  paths or workload-controlled network identities.
-- Concurrent CLI and CNI operations can race over export ownership, last-user
-  unpinning, and network destruction.
+- Linux capability and user-namespace rules vary across kernels and security
+  policies; failures must name the actual operation that was denied.
+- A crash between SQLite and kernel mutations can leave partial topology;
+  operation journaling and identity checks must make retries safe.
+- A veth moved by `host-device` is absent from the initial namespace but is
+  not necessarily broken; incorrectly classifying it could cause duplicate
+  interfaces or disrupt a pod.
+- Running through `sudo` can accidentally create root-owned SQLite side files
+  unless ownership is deliberately preserved.
+- Connecting an export to a second host bridge can create an L2 loop.
 - Secondary pod interfaces may bypass NetworkPolicy and permit DHCP, ARP, RA,
   DNS, or PXE spoofing.
-- Incorrect DHCP binding could affect the Kubernetes primary network or a host
-  LAN.
-- Tombstone history can grow without a safe, bounded retention policy.
 
 ## Unresolved decisions
 
-- The exact pin implementation and whether both user and network namespaces
-  require bind-mounted handles on every supported host.
-- The pin UUID-prefix length and collision handling. Full UUID metadata remains
-  authoritative regardless of the display prefix.
-- The bounded tombstone retention count or duration and future explicit
-  history-pruning UX.
-- Whether a named export is durable desired state across reboot or is marked
-  absent and rematerialized only when its consumer asks again.
-- Whether `unexport` is the final removal spelling or should become
-  `vm network export remove <export>` for command-family consistency.
-- Whether an external adapter moves the existing peer, recreates it from the
-  export identity after reboot, or requests a short-lived handoff token.
-- The safest IPC/library boundary between a privileged adapter and rootless
-  export state without introducing a daemon.
-- Whether the first CNI adapter is maintained in this repository or as a
-  separate package consuming the documented JSON contract.
-- Which DHCP/PXE implementation is used in the MicroK8s example.
+- How to distinguish a peer currently moved into a live pod from a genuinely
+  missing peer without depending on Kubernetes APIs.
+- Whether a later fanout example should fully automate a Linux bridge or OVS
+  setup; the first checked-in example intentionally uses direct host-device.
 
 ## Known consumers
 
-- Host MicroK8s-managed DHCP, PXE, DNS, and provisioning services.
+- Node-local Kubernetes DHCP, PXE, DNS, and provisioning services.
 - Local non-Kubernetes control services that need full L2 connectivity.
 - Future BMC, Redfish, DPU, packet-capture, and DHCP-relay lab components.

@@ -196,6 +196,67 @@ func (s *Store) ResolveNetwork(target string) (domain.Network, error) {
 	return domain.Network{}, identifier.ErrNotFound
 }
 
+func (s *Store) ListNetworkExports() ([]domain.NetworkExport, error) {
+	db, err := s.database()
+	if err != nil {
+		return nil, err
+	}
+	return withRead(db, listNetworkExports)
+}
+
+func (s *Store) NetworkExport(networkID string) (domain.NetworkExport, error) {
+	exports, err := s.ListNetworkExports()
+	if err != nil {
+		return domain.NetworkExport{}, err
+	}
+	for _, export := range exports {
+		if export.NetworkID == networkID {
+			return export, nil
+		}
+	}
+	return domain.NetworkExport{}, identifier.ErrNotFound
+}
+
+func (s *Store) AddNetworkExport(export domain.NetworkExport) error {
+	return s.write(func(conn *sql.Conn) error {
+		if err := insertNetworkExport(conn, export); err != nil {
+			return fmt.Errorf("add network export: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) UpdateNetworkExport(export domain.NetworkExport) error {
+	return s.write(func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(context.Background(), `UPDATE network_exports SET
+host_interface = ?, network_interface = ?, host_mac = ?, mtu = ?, desired_state = ?,
+operation_state = ?, updated_at = ? WHERE id = ?`, export.HostInterface,
+			export.NetworkInterface, export.HostMAC, export.MTU, string(export.DesiredState),
+			string(export.OperationState), formatTime(export.UpdatedAt), export.ID)
+		if err != nil {
+			return fmt.Errorf("update network export: %w", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect network export update: %w", err)
+		}
+		if rows != 1 {
+			return identifier.ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) RemoveNetworkExport(id string) error {
+	return s.write(func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(context.Background(), `DELETE FROM network_exports WHERE id = ?`, id)
+		if err != nil {
+			return fmt.Errorf("remove network export: %w", err)
+		}
+		return nil
+	})
+}
+
 func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
 	var removed domain.Network
 	err := s.write(func(conn *sql.Conn) error {
@@ -220,6 +281,15 @@ func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
 					if nic.NetworkID == network.ID || nic.NetworkName == network.Name {
 						return fmt.Errorf("%w: machine %q uses %q", ErrNetworkInUse, machine.Name, network.Name)
 					}
+				}
+			}
+			exports, err := listNetworkExports(conn)
+			if err != nil {
+				return err
+			}
+			for _, export := range exports {
+				if export.NetworkID == network.ID && (export.DesiredState == domain.ExportVisible || export.OperationState == domain.ExportApplying) {
+					return fmt.Errorf("%w: network %q has a visible export; run vm network hide %s first", ErrNetworkInUse, network.Name, network.Name)
 				}
 			}
 			if _, err := conn.ExecContext(context.Background(), `DELETE FROM networks WHERE id = ?`, network.ID); err != nil {

@@ -83,12 +83,16 @@ func (ExecNamespaceProcesses) Stop(pid int) error {
 func (ExecNamespaceProcesses) Alive(pid int) bool { return processAlive(pid) }
 
 type LinuxManager struct {
-	Store      *state.Store
-	Runner     CommandRunner
-	Processes  NamespaceProcesses
-	RuntimeDir string
-	OpenTap    func(context.Context, int, string) (*os.File, error)
-	OpenNetNS  func(int) (*os.File, error)
+	Store                 *state.Store
+	Runner                CommandRunner
+	Processes             NamespaceProcesses
+	RuntimeDir            string
+	OpenTap               func(context.Context, int, string) (*os.File, error)
+	OpenNetNS             func(int) (*os.File, error)
+	OpenUserNS            func(int) (*os.File, error)
+	LookupHostLink        func(string) (HostLink, bool, error)
+	LookupExportNamespace func() (ExportNamespace, bool)
+	EnterExportNamespace  func(context.Context, ExportNamespace) (int, func(), error)
 }
 
 func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
@@ -142,6 +146,16 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 	if err != nil {
 		m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
 		return domain.NetworkAttachment{}, fmt.Errorf("retain network namespace: %w", err)
+	}
+	openUserNS := m.OpenUserNS
+	if openUserNS == nil {
+		openUserNS = func(pid int) (*os.File, error) { return os.Open(fmt.Sprintf("/proc/%d/ns/user", pid)) }
+	}
+	attachment.UserNamespaceFile, err = openUserNS(anchor)
+	if err != nil {
+		_ = attachment.NamespaceFile.Close()
+		m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
+		return domain.NetworkAttachment{}, fmt.Errorf("retain user namespace: %w", err)
 	}
 	return attachment, nil
 }
@@ -326,7 +340,11 @@ fi
 }
 
 func (m *LinuxManager) inNamespace(ctx context.Context, anchor int, command string, args ...string) error {
-	nsenterArgs := []string{"--target", strconv.Itoa(anchor), "--user", "--preserve-credentials", "--net", "--", command}
+	nsenterArgs := []string{"--target", strconv.Itoa(anchor)}
+	if os.Geteuid() != 0 {
+		nsenterArgs = append(nsenterArgs, "--user", "--preserve-credentials")
+	}
+	nsenterArgs = append(nsenterArgs, "--net", "--", command)
 	return m.Runner.Run(ctx, "nsenter", append(nsenterArgs, args...)...)
 }
 

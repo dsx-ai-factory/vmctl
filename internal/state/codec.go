@@ -328,6 +328,56 @@ func insertNetwork(r sqlRunner, network domain.Network) error {
 	return err
 }
 
+func listNetworkExports(r sqlRunner) ([]domain.NetworkExport, error) {
+	rows, err := r.QueryContext(context.Background(), `SELECT id, network_id, host_interface,
+network_interface, host_mac, mtu, desired_state, operation_state, created_at, updated_at
+FROM network_exports ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("query network exports: %w", err)
+	}
+	var exports []domain.NetworkExport
+	for rows.Next() {
+		var export domain.NetworkExport
+		var desired, operation, createdAt, updatedAt string
+		if err := rows.Scan(&export.ID, &export.NetworkID, &export.HostInterface,
+			&export.NetworkInterface, &export.HostMAC, &export.MTU, &desired, &operation,
+			&createdAt, &updatedAt); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode network export row: %w", err)
+		}
+		export.DesiredState = domain.ExportDesiredState(desired)
+		export.OperationState = domain.ExportOperationState(operation)
+		export.CreatedAt, err = parseTime(createdAt)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode network export creation time: %w", err)
+		}
+		export.UpdatedAt, err = parseTime(updatedAt)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("decode network export update time: %w", err)
+		}
+		exports = append(exports, export)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close network export rows: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read network exports: %w", err)
+	}
+	return exports, nil
+}
+
+func insertNetworkExport(r sqlRunner, export domain.NetworkExport) error {
+	_, err := r.ExecContext(context.Background(), `INSERT INTO network_exports (
+id, network_id, host_interface, network_interface, host_mac, mtu, desired_state,
+operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		export.ID, export.NetworkID, export.HostInterface, export.NetworkInterface,
+		export.HostMAC, export.MTU, string(export.DesiredState), string(export.OperationState),
+		formatTime(export.CreatedAt), formatTime(export.UpdatedAt))
+	return err
+}
+
 func listImages(r sqlRunner) ([]domain.Image, error) {
 	rows, err := r.QueryContext(context.Background(), `SELECT id, tag, disk_path, format, arch, cpus,
 memory_mib, boot_once_network, ssh_user, probes_json, created_at FROM images ORDER BY created_at, id`)

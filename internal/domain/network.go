@@ -14,12 +14,50 @@ type Network struct {
 	Stack     string    `json:"stack,omitempty"`
 }
 
+type ExportDesiredState string
+
+const (
+	ExportVisible ExportDesiredState = "visible"
+	ExportHidden  ExportDesiredState = "hidden"
+)
+
+type ExportOperationState string
+
+const (
+	ExportReady    ExportOperationState = "ready"
+	ExportApplying ExportOperationState = "applying"
+)
+
+type NetworkExport struct {
+	ID               string               `json:"id"`
+	NetworkID        string               `json:"network_id"`
+	HostInterface    string               `json:"host_interface"`
+	NetworkInterface string               `json:"network_interface"`
+	HostMAC          string               `json:"host_mac"`
+	MTU              int                  `json:"mtu"`
+	DesiredState     ExportDesiredState   `json:"desired_state"`
+	OperationState   ExportOperationState `json:"operation_state"`
+	CreatedAt        time.Time            `json:"created_at"`
+	UpdatedAt        time.Time            `json:"updated_at"`
+}
+
+type ExportRuntimeState string
+
+const (
+	ExportRuntimePresent  ExportRuntimeState = "present"
+	ExportRuntimeAttached ExportRuntimeState = "attached"
+	ExportRuntimeAbsent   ExportRuntimeState = "absent"
+	ExportRuntimePartial  ExportRuntimeState = "partial"
+	ExportRuntimeConflict ExportRuntimeState = "conflict"
+)
+
 type NetworkAttachment struct {
 	NICs               []NICAttachment
 	AllowEgress        bool
 	NamespacePID       int
 	NamespaceHolderPID int
 	NamespaceFile      *os.File
+	UserNamespaceFile  *os.File
 }
 
 type NICAttachment struct {

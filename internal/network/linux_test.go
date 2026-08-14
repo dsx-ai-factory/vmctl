@@ -2,12 +2,14 @@ package network
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
@@ -16,6 +18,7 @@ import (
 type recordingRunner struct {
 	commands []string
 	err      error
+	run      func(string) error
 }
 
 type fakeProcesses struct {
@@ -27,6 +30,7 @@ func fakeNetworkFiles(t *testing.T, manager *LinuxManager) {
 	t.Helper()
 	manager.OpenTap = func(context.Context, int, string) (*os.File, error) { return os.Open("/dev/null") }
 	manager.OpenNetNS = func(int) (*os.File, error) { return os.Open("/dev/null") }
+	manager.OpenUserNS = func(int) (*os.File, error) { return os.Open("/dev/null") }
 }
 
 func (p *fakeProcesses) Start(context.Context) (int, error) { return p.next, nil }
@@ -37,7 +41,11 @@ func (p *fakeProcesses) Stop(pid int) error {
 func (p *fakeProcesses) Alive(pid int) bool { return pid == p.next }
 
 func (r *recordingRunner) Run(_ context.Context, name string, args ...string) error {
-	r.commands = append(r.commands, name+" "+strings.Join(args, " "))
+	command := name + " " + strings.Join(args, " ")
+	r.commands = append(r.commands, command)
+	if r.run != nil {
+		return r.run(command)
+	}
 	return r.err
 }
 
@@ -147,5 +155,104 @@ func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
 	}
 	if len(runner.commands) != 1 {
 		t.Fatalf("release attempts = %d, want 1", len(runner.commands))
+	}
+}
+
+func TestNewExportHasStableLinuxIdentity(t *testing.T) {
+	network := domain.Network{ID: "network-id", MTU: 9000}
+	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
+	first := NewExport(network, "aaaaaaaa-0000-4000-8000-000000000000", now)
+	second := NewExport(network, "aaaaaaaa-0000-4000-8000-000000000000", now)
+	if first != second {
+		t.Fatalf("NewExport identity is unstable: %#v %#v", first, second)
+	}
+	if len(first.HostInterface) > 15 || len(first.NetworkInterface) > 15 {
+		t.Fatalf("export interface names exceed Linux limit: %#v", first)
+	}
+	mac, err := net.ParseMAC(first.HostMAC)
+	if err != nil || mac[0]&0x03 != 0x02 {
+		t.Fatalf("export MAC is not locally administered unicast: %q", first.HostMAC)
+	}
+}
+
+func TestPublishCreatesHostVethAndAttachesPeerLive(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{run: func(command string) error {
+		if strings.Contains(command, "ip link show dev") {
+			return errors.New("exit status 1")
+		}
+		return nil
+	}}
+	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, LookupHostLink: func(string) (HostLink, bool, error) {
+		return HostLink{}, false, nil
+	}, LookupExportNamespace: func() (ExportNamespace, bool) {
+		return ExportNamespace{Network: "/proc/fake/fd/7", User: "/proc/fake/fd/8"}, true
+	}, EnterExportNamespace: func(context.Context, ExportNamespace) (int, func(), error) { return 4242, func() {}, nil }}
+	export := NewExport(network, "aaaaaaaa-0000-4000-8000-000000000000", time.Now())
+	if err := manager.Publish(context.Background(), network, export); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(runner.commands, "\n")
+	for _, want := range []string{
+		"ip link add name " + export.HostInterface,
+		"ip link set dev " + export.NetworkInterface + " netns 4242",
+		"master " + network.Bridge + " up",
+		"ip link set dev " + export.HostInterface + " up",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("publish commands missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestPublishReportsHostNetworkPrivilegeAndRollsBack(t *testing.T) {
+	store := state.New(t.TempDir())
+	if err := store.Add(domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{run: func(command string) error {
+		if strings.Contains(command, "ip link show dev") {
+			return errors.New("exit status 1")
+		}
+		if strings.Contains(command, "ip link add") {
+			return syscall.EPERM
+		}
+		return nil
+	}}
+	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, LookupHostLink: func(string) (HostLink, bool, error) {
+		return HostLink{}, false, nil
+	}, LookupExportNamespace: func() (ExportNamespace, bool) {
+		return ExportNamespace{Network: "/proc/fake/fd/7", User: "/proc/fake/fd/8"}, true
+	}}
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
+	err := manager.Publish(context.Background(), network, NewExport(network, "export-id", time.Now()))
+	var privilege *HostPrivilegeError
+	if !errors.As(err, &privilege) || privilege.Operation != "publish host veth" {
+		t.Fatalf("Publish error = %T %v, want host privilege error", err, err)
+	}
+}
+
+func TestObserveRecognizesPeerMovedToConsumer(t *testing.T) {
+	store := state.New(t.TempDir())
+	if err := store.Add(domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{}
+	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, LookupHostLink: func(string) (HostLink, bool, error) {
+		return HostLink{}, false, nil
+	}, LookupExportNamespace: func() (ExportNamespace, bool) {
+		return ExportNamespace{Network: "/proc/fake/fd/7", User: "/proc/fake/fd/8"}, true
+	}}
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
+	observed, err := manager.Observe(context.Background(), network, NewExport(network, "export-id", time.Now()))
+	if err != nil || observed != domain.ExportRuntimeAttached {
+		t.Fatalf("Observe = %q, %v, want attached", observed, err)
 	}
 }

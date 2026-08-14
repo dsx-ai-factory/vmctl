@@ -41,6 +41,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   namespace file descriptors.
 - Detached QEMUs retain the shared namespace; canonical SQLite network state is
   replayed whenever a new namespace is required.
+- Durable single-uplink network exports with stable veth names and MACs,
+  explicit `network export`/`hide`, desired-versus-observed drift reporting,
+  concise host `CAP_NET_ADMIN` guidance, and post-reboot stack-up repair
+  warnings. Stock Multus host-device consumption requires no custom adapter.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,
@@ -89,6 +93,15 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Probe schema, metadata, provider protocol, retry/deadline, multi-NIC QEMU
   argument and file-descriptor mapping, SQLite migration/round-trip,
   concurrency, observation invalidation, and CLI status unit tests.
+- Network-export migration, stable identity, privilege rollback, live-safe
+  command construction, hide/repair, drift classification, and stack warning
+  unit tests.
+- Live unprivileged export against a temporary running VM, including retained
+  user/network namespace descriptors, later namespace re-entry, the exact
+  CAP_NET_ADMIN retry guidance, clean intent rollback, and removal of the
+  validation VM.
+- Disposable user-namespace kernel validation of veth creation, stable host
+  MAC and aliases, peer movement, bridge attachment, MTU, and link activation.
 - Rootless four-VM runtime under AppArmor with KVM and vhost-vsock ACLs.
 - DHCP lease issuance and complete iPXE kernel/initrd/ISO transfer over the
   private bridge.
@@ -115,6 +128,10 @@ netboot, so the simple-PXE workload uses 12 GiB RAM while installing. Its 20 GiB
 disk is sparse and does not allocate 20 GiB on creation.
 
 ## Known follow-up work
+
+- Complete privileged host-veth publication and stock Multus host-device live
+  acceptance after installing the rebuilt binary; the unprivileged boundary
+  and rollback path are verified.
 
 - Implement `--attach`; detached operation is complete, but the explicit
   foreground console mode currently returns an unsupported error.

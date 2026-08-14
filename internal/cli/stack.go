@@ -16,6 +16,7 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/lifecycle"
+	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
@@ -219,7 +220,68 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			return code
 		}
 	}
+	if err := c.warnStackExportDrift(config); err != nil {
+		return c.fail(err)
+	}
 	return 0
+}
+
+func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
+	manager, ok := c.Network.(vmnetwork.ExportManager)
+	if !ok {
+		return nil
+	}
+	networks, err := c.Store.ListNetworks()
+	if err != nil {
+		return err
+	}
+	wanted := make(map[string]struct{})
+	for localName, networkConfig := range config.Networks {
+		wanted[stackNetworkName(localName, networkConfig)] = struct{}{}
+	}
+	for _, vm := range config.VMs {
+		for _, nic := range vm.NICs {
+			name := nic.Network
+			if name != "default" {
+				name = stackNetworkName(name, config.Networks[name])
+			}
+			wanted[name] = struct{}{}
+		}
+	}
+	for _, network := range networks {
+		if network.Stack == config.Name {
+			wanted[network.Name] = struct{}{}
+		}
+	}
+	exports, err := c.Store.ListNetworkExports()
+	if err != nil {
+		return err
+	}
+	exportsByNetwork := make(map[string]domain.NetworkExport, len(exports))
+	for _, export := range exports {
+		exportsByNetwork[export.NetworkID] = export
+	}
+	for _, network := range networks {
+		if _, used := wanted[network.Name]; !used {
+			continue
+		}
+		export, exists := exportsByNetwork[network.ID]
+		if !exists || export.DesiredState != domain.ExportVisible {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		observed, observeErr := manager.Observe(ctx, network, export)
+		cancel()
+		if observeErr != nil {
+			return fmt.Errorf("inspect network %q export: %w", network.Name, observeErr)
+		}
+		if observed == domain.ExportRuntimePresent || observed == domain.ExportRuntimeAttached {
+			continue
+		}
+		fmt.Fprintf(c.Stderr, "warning: network %q was exported but its host veth is %s; run `vm network export %s` to repair it\n",
+			network.Name, observed, network.Name)
+	}
+	return nil
 }
 
 func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig) error {

@@ -53,6 +53,9 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	if attachment.NamespaceFile != nil {
 		defer attachment.NamespaceFile.Close()
 	}
+	if attachment.UserNamespaceFile != nil {
+		defer attachment.UserNamespaceFile.Close()
+	}
 	started := false
 	if attachment.NamespaceHolderPID > 0 {
 		defer func() {
@@ -99,6 +102,9 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	}
 	if attachment.NamespaceFile != nil {
 		files = append(files, attachment.NamespaceFile)
+	}
+	if attachment.UserNamespaceFile != nil {
+		files = append(files, attachment.UserNamespaceFile)
 	}
 	if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
 		return nil, fmt.Errorf("start machine: %w", err)
@@ -250,6 +256,10 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 	}
 	if attachment.NamespaceFile != nil {
 		args = append(args, "-add-fd", "fd="+strconv.Itoa(nextFD)+",set=1,opaque=vm-network-namespace")
+		nextFD++
+	}
+	if attachment.UserNamespaceFile != nil {
+		args = append(args, "-add-fd", "fd="+strconv.Itoa(nextFD)+",set=2,opaque=vm-user-namespace")
 	}
 	if attachment.AllowEgress {
 		args = append(args,

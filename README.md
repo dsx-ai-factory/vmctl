@@ -70,6 +70,20 @@ per-user network namespace containing the managed bridges and TAPs. The first
 QEMU holds a newly created namespace; later launches join it, and the kernel
 removes its network objects when the last QEMU exits.
 
+A managed network can be published as one stable host veth while its VMs are
+live. This is an explicit host-network operation:
+
+```sh
+sudo vm network export default
+vm network inspect default
+sudo vm network hide default
+```
+
+Export identity remains in SQLite when runtime links disappear, so a later
+`vm stack up` warns and `vm network export default` repairs the same interface
+name and MAC. Stock Multus `host-device` can attach it to one node-local pod;
+see [docs/network-exports.md](docs/network-exports.md).
+
 See [docs/design.md](docs/design.md) and
 [docs/simple-pxe-acceptance.md](docs/simple-pxe-acceptance.md) for the agreed contract. Images
 can opt into SSH, QEMU Guest Agent, AF_VSOCK HTTP, or cloud-init serial

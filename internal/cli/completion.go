@@ -141,9 +141,21 @@ func (c *CLI) complete(args []string) int {
 		}
 	case "network":
 		if len(args) == 2 {
-			for _, command := range []string{"create", "destroy", "list"} {
+			for _, command := range []string{"create", "destroy", "export", "hide", "inspect", "list", "reconcile"} {
 				if strings.HasPrefix(command, prefix) {
 					fmt.Fprintln(c.Stdout, command)
+				}
+			}
+			return 0
+		}
+		if len(args) == 3 && (args[1] == "destroy" || args[1] == "export" || args[1] == "hide" || args[1] == "inspect") {
+			networks, err := c.Store.ListNetworks()
+			if err != nil {
+				return 0
+			}
+			for _, network := range networks {
+				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
+					fmt.Fprintln(c.Stdout, network.Name)
 				}
 			}
 		}

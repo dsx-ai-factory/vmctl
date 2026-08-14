@@ -896,6 +896,23 @@ func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 	}
 }
 
+func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Reconciler = nil
+	if err := c.Store.AddNetwork(domain.Network{ID: "network-id", Name: "provisioning"}); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run([]string{"__complete", "network", "e"}); code != 0 || !strings.Contains(stdout.String(), "export") {
+		t.Fatalf("network command completion = %d, %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"__complete", "network", "export", "pro"}); code != 0 || stdout.String() != "provisioning\n" {
+		t.Fatalf("network name completion = %d, %q", code, stdout.String())
+	}
+}
+
 func TestCompletionScripts(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		var stdout, stderr bytes.Buffer

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 
@@ -26,6 +28,11 @@ type Store struct {
 	db *sql.DB
 }
 
+type sudoOwner struct {
+	uid int
+	gid int
+}
+
 func New(dir string) *Store { return &Store{dir: dir} }
 
 func (s *Store) Dir() string { return s.dir }
@@ -38,12 +45,25 @@ func (s *Store) Close() error {
 	}
 	err := s.db.Close()
 	s.db = nil
+	if ownershipErr := s.restoreSudoOwnership(); err == nil {
+		err = ownershipErr
+	}
 	return err
 }
 
 func DefaultDir() (string, error) {
 	if dir := os.Getenv("VM_STATE_DIR"); dir != "" {
 		return dir, nil
+	}
+	if owner, ok := invokingSudoOwner(); ok {
+		invokingUser, err := user.LookupId(strconv.Itoa(owner.uid))
+		if err != nil {
+			return "", fmt.Errorf("locate invoking user for state directory: %w", err)
+		}
+		if invokingUser.HomeDir == "" {
+			return "", errors.New("invoking user has no home directory")
+		}
+		return filepath.Join(invokingUser.HomeDir, ".config", "vm"), nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -70,8 +90,31 @@ func (s *Store) initialize() (*sql.DB, error) {
 	if s.dir == "" {
 		return nil, errors.New("state directory is empty")
 	}
+	directoryExisted := true
+	if _, err := os.Stat(s.dir); errors.Is(err, os.ErrNotExist) {
+		directoryExisted = false
+	} else if err != nil {
+		return nil, fmt.Errorf("inspect state directory: %w", err)
+	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create state directory: %w", err)
+	}
+	if !directoryExisted {
+		if owner, ok := invokingSudoOwner(); ok {
+			if err := os.Chown(s.dir, owner.uid, owner.gid); err != nil {
+				return nil, fmt.Errorf("restore state directory ownership: %w", err)
+			}
+		}
+	}
+	if owner, ok := invokingSudoOwner(); ok {
+		info, err := os.Stat(s.dir)
+		if err != nil {
+			return nil, fmt.Errorf("inspect state directory ownership: %w", err)
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || int(stat.Uid) != owner.uid {
+			return nil, fmt.Errorf("refuse sudo state directory %s not owned by invoking user", s.dir)
+		}
 	}
 	lock, err := os.OpenFile(filepath.Join(s.dir, lockName), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -109,7 +152,47 @@ func (s *Store) initialize() (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := s.restoreSudoOwnership(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+func invokingSudoOwner() (sudoOwner, bool) {
+	if os.Geteuid() != 0 {
+		return sudoOwner{}, false
+	}
+	uid, uidErr := strconv.Atoi(os.Getenv("SUDO_UID"))
+	gid, gidErr := strconv.Atoi(os.Getenv("SUDO_GID"))
+	if uidErr != nil || gidErr != nil || uid <= 0 || gid < 0 {
+		return sudoOwner{}, false
+	}
+	return sudoOwner{uid: uid, gid: gid}, true
+}
+
+func (s *Store) restoreSudoOwnership() error {
+	owner, ok := invokingSudoOwner()
+	if !ok || s.dir == "" {
+		return nil
+	}
+	for _, name := range []string{lockName, databaseName, databaseName + "-wal", databaseName + "-shm"} {
+		path := filepath.Join(s.dir, name)
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect state ownership for %s: %w", path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refuse to change ownership of non-regular state path %s", path)
+		}
+		if err := os.Chown(path, owner.uid, owner.gid); err != nil {
+			return fmt.Errorf("restore state ownership for %s: %w", path, err)
+		}
+	}
+	return nil
 }
 
 func openDatabase(path string) (*sql.DB, error) {

@@ -951,10 +951,18 @@ func applyProfile(machine *domain.Machine, definition profileapi.Definition) {
 
 func (c *CLI) network(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm network <create|list|destroy> [options]")
+		fmt.Fprintln(c.Stderr, "usage: vm network <create|list|inspect|export|hide|reconcile|destroy> [options]")
 		return 2
 	}
 	switch args[0] {
+	case "export":
+		return c.networkExport(args[1:])
+	case "hide":
+		return c.networkHide(args[1:])
+	case "inspect":
+		return c.networkInspect(args[1:])
+	case "reconcile":
+		return c.networkReconcile(args[1:])
 	case "create":
 		flags := flag.NewFlagSet("network create", flag.ContinueOnError)
 		flags.SetOutput(c.Stderr)
@@ -989,9 +997,27 @@ func (c *CLI) network(args []string) int {
 			return c.fail(err)
 		}
 		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU")
+		exports, err := c.Store.ListNetworkExports()
+		if err != nil {
+			return c.fail(err)
+		}
+		exportsByNetwork := make(map[string]domain.NetworkExport, len(exports))
+		for _, export := range exports {
+			exportsByNetwork[export.NetworkID] = export
+		}
+		fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
 		for _, network := range networks {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
+			export, ok := exportsByNetwork[network.ID]
+			if !ok {
+				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
+				continue
+			}
+			observed, observeErr := c.observeExport(network, export)
+			if observeErr != nil {
+				return c.fail(observeErr)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
+				network.Bridge, network.MTU, export.DesiredState, observed, export.HostInterface, export.HostMAC)
 		}
 		if err := w.Flush(); err != nil {
 			return c.fail(err)

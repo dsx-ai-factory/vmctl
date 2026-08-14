@@ -76,6 +76,12 @@
   host bridge. It is a different capability from host-provided egress.
 - The underlay preserves Ethernet semantics so guests may run overlays such as
   Calico VXLAN. `vm` owns underlay MTU validation and propagation.
+- `vm network export <network>` publishes one stable host veth for a managed
+  bridge. One durable export identity is retained per network in SQLite while
+  link presence remains observed runtime. `vm network hide <network>` removes
+  host access but preserves that identity. Export and hide require explicit
+  host `CAP_NET_ADMIN`; the CLI never elevates itself. See
+  [network-exports.md](network-exports.md).
 
 ## Images and extensibility
 
@@ -104,15 +110,18 @@
 
 ## Process boundaries
 
-- `vm` remains a daemonless, unprivileged CLI.
+- `vm` remains daemonless. Ordinary VM lifecycle is unprivileged; host network
+  export and hide are explicit one-time privileged network actions.
 - Detached QEMU processes are their own lifecycle anchors and expose QMP for
   later commands.
 - Per-machine network release is idempotent and best-effort. Every managed NIC
   has an independent TAP; TAPs and bridges are disposable kernel state, and
   their namespace may vanish concurrently with VM termination.
-- QEMU runs in the host network namespace and holds the per-user network
-  namespace open as an inherited file descriptor. One private L2 TAP descriptor
-  per managed NIC is opened in that namespace and passed directly to QEMU.
+- QEMU runs in the host network namespace and holds the per-user user and
+  network namespaces open as inherited file descriptors. Retaining both lets
+  later unprivileged commands inspect exported links safely. One private L2 TAP
+  descriptor per managed NIC is opened in that namespace and passed directly
+  to QEMU.
 - Durable SQLite state describes networks and machines that should exist.
   SQLite WAL transactions allow concurrent readers while serializing focused
   mutations; no `vm` daemon or system SQLite installation is required. Kernel

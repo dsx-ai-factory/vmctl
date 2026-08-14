@@ -1,6 +1,7 @@
 package state
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/pressly/goose/v3"
 )
 
 func TestStoreLifecycleAndPersistence(t *testing.T) {
@@ -239,10 +241,10 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 2 {
-		t.Fatalf("migration version = %d, want 2", version)
+	if version != 3 {
+		t.Fatalf("migration version = %d, want 3", version)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -250,6 +252,115 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 		if exists != 1 {
 			t.Fatalf("migration did not create %s", table)
 		}
+	}
+}
+
+func TestGooseUpgradesVersionTwoStateWithEmptyExports(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationFS, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(context.Background(), 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO networks VALUES ('network-id', 'lab', 'vmbr0', 1500, '2026-08-14T00:00:00Z', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := New(dir)
+	exports, err := store.ListNetworkExports()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(exports) != 0 {
+		t.Fatalf("exports after version 2 upgrade = %#v", exports)
+	}
+	if network, err := store.ResolveNetwork("lab"); err != nil || network.ID != "network-id" {
+		t.Fatalf("network after version 2 upgrade = %#v, %v", network, err)
+	}
+}
+
+func TestNetworkExportLifecycleAndPersistence(t *testing.T) {
+	store := New(t.TempDir())
+	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: now}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.NetworkExport{
+		ID: "export-id", NetworkID: network.ID, HostInterface: "vmxexportid",
+		NetworkInterface: "vmeexportid", HostMAC: "02:76:6d:00:00:01", MTU: 1500,
+		DesiredState: domain.ExportHidden, OperationState: domain.ExportApplying,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.AddNetworkExport(want); err != nil {
+		t.Fatal(err)
+	}
+	want.DesiredState = domain.ExportVisible
+	want.OperationState = domain.ExportReady
+	want.UpdatedAt = now.Add(time.Second)
+	if err := store.UpdateNetworkExport(want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.NetworkExport(network.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSONEqual(t, got, want)
+	if err := store.RemoveNetworkExport(want.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.NetworkExport(network.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("NetworkExport after removal error = %v, want not found", err)
+	}
+}
+
+func TestNetworkExportIsUniquePerNetworkAndCascadesOnDestroy(t *testing.T) {
+	store := New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	first := domain.NetworkExport{ID: "one", NetworkID: network.ID, HostInterface: "vmxone", NetworkInterface: "vmeone", HostMAC: "02:00:00:00:00:01", MTU: 1500, DesiredState: domain.ExportHidden, OperationState: domain.ExportReady}
+	if err := store.AddNetworkExport(first); err != nil {
+		t.Fatal(err)
+	}
+	second := first
+	second.ID, second.HostInterface, second.NetworkInterface, second.HostMAC = "two", "vmxtwo", "vmetwo", "02:00:00:00:00:02"
+	if err := store.AddNetworkExport(second); err == nil {
+		t.Fatal("second export for one network succeeded")
+	}
+	if _, err := store.RemoveNetwork(network.Name); err != nil {
+		t.Fatal(err)
+	}
+	if exports, err := store.ListNetworkExports(); err != nil || len(exports) != 0 {
+		t.Fatalf("exports after network destroy = %#v, %v", exports, err)
+	}
+}
+
+func TestVisibleNetworkExportBlocksNetworkDestroy(t *testing.T) {
+	store := New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	export := domain.NetworkExport{ID: "export-id", NetworkID: network.ID, HostInterface: "vmxexport", NetworkInterface: "vmeexport", HostMAC: "02:00:00:00:00:01", MTU: 1500, DesiredState: domain.ExportVisible, OperationState: domain.ExportReady}
+	if err := store.AddNetworkExport(export); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RemoveNetwork(network.Name); !errors.Is(err, ErrNetworkInUse) || !strings.Contains(err.Error(), "vm network hide provisioning") {
+		t.Fatalf("RemoveNetwork error = %v, want visible export guidance", err)
 	}
 }
 
