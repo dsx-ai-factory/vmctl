@@ -32,6 +32,10 @@ func TestNICoE2EControlPlaneTopology(t *testing.T) {
 	if !gateway.AllowEgress || len(gateway.NICs) != 2 {
 		t.Fatalf("gateway must be the dual-plane egress VM: %+v", gateway)
 	}
+	if len(gateway.Publish) != 1 || gateway.Publish[0].HostPort != 8443 ||
+		gateway.Publish[0].GuestPort != 8443 || gateway.Publish[0].Protocol != "tcp" {
+		t.Fatalf("gateway must publish the NICo UI on host port 8443: %+v", gateway.Publish)
+	}
 
 	macs := make(map[string]string)
 	for index, name := range []string{"site-controller-1", "site-controller-2", "site-controller-3"} {
@@ -74,6 +78,8 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		"flannel-iface: enp0s3",
 		"addresses: [$oob_address/24]",
 		"vm-nico-registry-proxy.service",
+		"vm-nico-api-proxy.service",
+		"TCP-LISTEN:8443,reuseaddr,fork TCP:10.120.0.176:443",
 		"INSTALL_K3S_SKIP_DOWNLOAD=true",
 	} {
 		if !strings.Contains(bootstrap, want) {
@@ -173,6 +179,9 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		"three Ready Vault replicas",
 		"10.120.0.176",
 		"curl -kfsS --connect-timeout 5",
+		"127\\.0\\.0\\.1:8443[[:space:]]+nico-gateway",
+		"https://127.0.0.1:8443/admin/",
+		"expected host-published NICo UI to require authentication",
 		"unbound PVCs",
 	} {
 		if !strings.Contains(verifyNICo, want) {

@@ -104,6 +104,23 @@ WantedBy=multi-user.target
 EOF
 }
 
+write_nico_api_proxy_service() {
+  cat <<'EOF'
+[Unit]
+Description=Proxy the host-published NICo API and debug UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/socat TCP-LISTEN:8443,reuseaddr,fork TCP:10.120.0.176:443
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
 write_server_config() {
   cat <<EOF
 node-name: site-controller-1
@@ -160,6 +177,8 @@ write_nftables_config "$egress_interface" |
   vm_cmd shell nico-gateway -- sudo tee /tmp/vm-nico-gateway.nft >/dev/null
 write_registry_proxy_service |
   vm_cmd shell nico-gateway -- sudo tee /tmp/vm-nico-registry-proxy.service >/dev/null
+write_nico_api_proxy_service |
+  vm_cmd shell nico-gateway -- sudo tee /tmp/vm-nico-api-proxy.service >/dev/null
 vm_cmd shell nico-gateway -- sudo install -m 0600 /tmp/90-vm.yaml /etc/netplan/90-vm.yaml
 vm_cmd shell nico-gateway -- sudo rm -f /etc/dnsmasq.d/vm-kubernetes.conf
 vm_cmd shell nico-gateway -- sudo install -m 0644 \
@@ -169,13 +188,17 @@ vm_cmd shell nico-gateway -- sudo install -m 0644 \
 vm_cmd shell nico-gateway -- sudo install -m 0644 \
   /tmp/vm-nico-registry-proxy.service \
   /etc/systemd/system/vm-nico-registry-proxy.service
+vm_cmd shell nico-gateway -- sudo install -m 0644 \
+  /tmp/vm-nico-api-proxy.service \
+  /etc/systemd/system/vm-nico-api-proxy.service
 vm_cmd shell nico-gateway -- sudo netplan apply
 vm_cmd shell nico-gateway -- sudo systemctl daemon-reload
 vm_cmd shell nico-gateway -- sudo systemctl restart nftables dnsmasq
 vm_cmd shell nico-gateway -- sudo systemctl enable --now vm-nico-registry-proxy.service
+vm_cmd shell nico-gateway -- sudo systemctl enable --now vm-nico-api-proxy.service
 vm_cmd shell nico-gateway -- sudo rm -f \
   /tmp/90-vm.yaml /tmp/vm-nico-dhcp.conf /tmp/vm-nico-gateway.nft \
-  /tmp/vm-nico-registry-proxy.service
+  /tmp/vm-nico-registry-proxy.service /tmp/vm-nico-api-proxy.service
 
 index=1
 for node in site-controller-1 site-controller-2 site-controller-3; do

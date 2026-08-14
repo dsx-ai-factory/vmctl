@@ -42,6 +42,18 @@ fi
 vm_cmd shell site-controller-2 -- curl -kfsS --connect-timeout 5 \
   "https://$api_vip/" >/dev/null
 
+vm_cmd shell nico-gateway -- sudo systemctl is-active --quiet \
+  vm-nico-api-proxy.service
+vm_cmd publish list nico-gateway |
+  grep -E '^127\.0\.0\.1:8443[[:space:]]+nico-gateway[[:space:]]+8443[[:space:]]+tcp$' \
+    >/dev/null
+ui_status=$(curl -ksS -o /dev/null -w '%{http_code}' --connect-timeout 5 \
+  https://127.0.0.1:8443/admin/)
+if [ "$ui_status" != "401" ]; then
+  echo "expected host-published NICo UI to require authentication, found HTTP $ui_status" >&2
+  exit 1
+fi
+
 unbound_pvcs=$(kubectl get pvc -A --no-headers |
   awk '$3 != "Bound" {print}')
 if [ -n "$unbound_pvcs" ]; then

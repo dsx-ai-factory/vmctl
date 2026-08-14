@@ -25,6 +25,10 @@ vms:
         ip: 10.121.0.1/24
         mac: 52:54:00:12:10:01
     allow_egress: true
+    publish:
+      - host_port: 8443
+        guest_port: 8443
+        protocol: tcp
     wait_ready: true
     ready_timeout: 10m
 

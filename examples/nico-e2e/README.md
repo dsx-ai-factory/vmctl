@@ -109,7 +109,26 @@ After deployment, rerun the durable NICo acceptance checks with:
 
 Success requires both NICo deployments available, the three-replica Postgres
 and Vault clusters healthy, every PVC bound, and the NICo API assigned the
-expected `10.120.0.176` MetalLB VIP.
+expected `10.120.0.176` MetalLB VIP. The stack also publishes the NICo API and
+debug UI through `nico-gateway` on host loopback. Open:
+
+```text
+https://127.0.0.1:8443/admin/
+```
+
+The pinned NICo revision uses HTTP Basic authentication with username `admin`.
+Read its generated password from the Kubernetes secret with:
+
+```sh
+build/bin/vm --state-dir .state shell site-controller-1 -- \
+  sudo k3s kubectl -n nico-system get secret nico-api-web-basic-auth \
+  -o 'jsonpath={.data.password}' | base64 -d; echo
+```
+
+The browser may warn about the lab TLS certificate because its hostname does
+not match `127.0.0.1`. The gateway proxy is installed during control-plane
+bootstrap and persists across VM restarts; the stack's declarative port
+publication is replayed when `nico-gateway` starts.
 
 This deliberately differs from upstream `make images-core`, which also builds
 and publishes arm64 variants. Full DPU tiers will need the upstream multi-arch
