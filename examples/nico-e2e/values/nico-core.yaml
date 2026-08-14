@@ -1,0 +1,140 @@
+global:
+  image:
+    pullPolicy: IfNotPresent
+  imagePullSecrets: []
+
+nico-api:
+  hostname: nico-api.lab.nico
+  legacyAlias:
+    enabled: false
+  componentManager:
+    enabled: false
+  rms:
+    enabled: false
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "3"
+      memory: 6Gi
+  envFrom:
+    databaseCredentials:
+      secretName: nico-system.nico.nico-pg-cluster.credentials
+  externalService:
+    enabled: true
+    externalTrafficPolicy: Cluster
+    annotations:
+      metallb.universe.tf/loadBalancerIPs: "10.120.0.176"
+  certificate:
+    extraDnsNames:
+      - nico-api.lab.nico
+  siteConfig:
+    enabled: true
+    nicoApiSiteConfig: |
+      sitename = "nico-e2e"
+      initial_domain_name = "lab.nico"
+      bypass_rbac = true
+      attestation_enabled = false
+      dpu_ipmi_tool_impl = "test"
+      allow_insecure_discovery = true
+      initial_dpu_agent_upgrade_policy = "off"
+      max_database_connections = 64
+      dhcp_servers = []
+      route_servers = []
+      enable_route_servers = false
+      site_fabric_prefixes = ["10.122.0.0/24"]
+      deny_prefixes = ["10.120.0.0/24", "10.121.0.0/24"]
+
+      [pools.lo-ip]
+      type = "ipv4"
+      ranges = [{ start = "10.122.0.10", end = "10.122.0.99" }]
+
+      [pools.vlan-id]
+      type = "integer"
+      ranges = [{ start = "100", end = "501" }]
+
+      [pools.vni]
+      type = "integer"
+      ranges = [{ start = "1024500", end = "1024550" }]
+
+      [pools.vpc-vni]
+      type = "integer"
+      ranges = [{ start = "2024500", end = "2024550" }]
+
+      [pools.fnn-asn]
+      type = "integer"
+      ranges = [{ start = "64520", end = "64550" }]
+
+      [networks.admin]
+      type = "admin"
+      prefix = "10.121.0.0/24"
+      gateway = "10.121.0.1"
+      mtu = 1500
+      reserve_first = 20
+
+      [networks.lab-fabric]
+      type = "underlay"
+      prefix = "10.122.0.0/24"
+      gateway = "10.122.0.1"
+      mtu = 1500
+      reserve_first = 10
+
+      [auth]
+      permissive_mode = true
+
+      [auth.trust]
+      spiffe_trust_domain = "nico.local"
+      spiffe_service_base_paths = ["/nico-system/sa/", "/default/sa/"]
+      spiffe_machine_base_path = "/nico-system/machine/"
+      additional_issuer_cns = ["site-root"]
+
+      [host_health]
+      hardware_health_reports = "MonitorOnly"
+
+      [machine_state_controller]
+      dpu_wait_time = "1s"
+      skip_polling_checks = true
+
+      [machine_state_controller.controller]
+      iteration_time = "30s"
+      max_concurrency = 20
+
+      [machine_validation_config]
+      enabled = false
+
+      [bom_validation]
+      enabled = false
+
+      [site_explorer]
+      enabled = false
+
+      [firmware_global]
+      autoupdate = false
+      no_reset_retries = true
+
+nico-bmc-proxy:
+  enabled: true
+  replicas: 1
+  envFrom:
+    databaseCredentials:
+      secretName: nico-system.nico.nico-pg-cluster.credentials
+
+nico-dhcp:
+  enabled: false
+nico-dns:
+  enabled: false
+nico-dsx-exchange-consumer:
+  enabled: false
+nico-hardware-health:
+  enabled: false
+nico-ntp:
+  enabled: false
+nico-pxe:
+  enabled: false
+nico-ssh-console-rs:
+  enabled: false
+unbound:
+  enabled: false
+nico-machine-a-tron:
+  enabled: false

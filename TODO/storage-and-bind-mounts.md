@@ -297,6 +297,14 @@ scoped to one mount—not a global disable switch.
 - No unit test depends on real workstation paths, devices, mounts, or process
   IDs.
 
+## Known consumers
+
+- `TODO/nico-e2e-lab.md` may require named persistent volumes for Kubernetes,
+  PostgreSQL, Vault, registry, and diagnostic state when tests replace VMs
+  rather than merely rebooting them. Repository source injection should use an
+  explicit read-only bind only if building NICo entirely inside the lab is an
+  accepted deployment mode.
+
 ## Risks
 
 - virtio-fs shared-memory requirements alter QEMU memory and NUMA behavior.

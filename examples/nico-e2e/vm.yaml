@@ -1,0 +1,74 @@
+name: nico-e2e
+
+builds:
+  gateway:
+    directory: ../kubernetes-3-node/gateway
+    tag: kubernetes-3-node/gateway
+  site-controller:
+    directory: site-controller
+    tag: nico-e2e/site-controller
+
+networks:
+  site-controller:
+    mtu: 1500
+  oob:
+    mtu: 1500
+
+vms:
+  nico-gateway:
+    build: gateway
+    nics:
+      - network: site-controller
+        ip: 10.120.0.1/24
+        mac: 52:54:00:12:00:01
+      - network: oob
+        ip: 10.121.0.1/24
+        mac: 52:54:00:12:10:01
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 10m
+
+  site-controller-1:
+    build: site-controller
+    nics:
+      - network: site-controller
+        ip: 10.120.0.11/24
+        mac: 52:54:00:12:00:11
+      - network: oob
+        ip: 10.121.0.11/24
+        mac: 52:54:00:12:10:11
+    cpus: 4
+    memory_mib: 8192
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [nico-gateway]
+
+  site-controller-2:
+    build: site-controller
+    nics:
+      - network: site-controller
+        ip: 10.120.0.12/24
+        mac: 52:54:00:12:00:12
+      - network: oob
+        ip: 10.121.0.12/24
+        mac: 52:54:00:12:10:12
+    cpus: 4
+    memory_mib: 8192
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [nico-gateway]
+
+  site-controller-3:
+    build: site-controller
+    nics:
+      - network: site-controller
+        ip: 10.120.0.13/24
+        mac: 52:54:00:12:00:13
+      - network: oob
+        ip: 10.121.0.13/24
+        mac: 52:54:00:12:10:13
+    cpus: 4
+    memory_mib: 8192
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [nico-gateway]

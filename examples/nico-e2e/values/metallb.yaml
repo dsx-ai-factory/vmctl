@@ -1,0 +1,39 @@
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: vip-pool-internal
+  namespace: metallb-system
+spec:
+  addresses:
+    - 10.121.0.160-10.121.0.175
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: vip-pool-external
+  namespace: metallb-system
+spec:
+  addresses:
+    - 10.120.0.176-10.120.0.191
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: nico-lab-internal
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - vip-pool-internal
+  interfaces:
+    - enp0s4
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: nico-lab-external
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - vip-pool-external
+  interfaces:
+    - enp0s3

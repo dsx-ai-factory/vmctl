@@ -49,6 +49,8 @@ tests, missing-input cases, and secret-leak assertions for stdout and state.
 - Path security and symlink behavior are documented and enforced.
 - Missing inputs fail before mutation.
 - Config output and state never reveal secret values.
+- A large stack can identify the exact VM, NIC, BMC binding, network, build, or
+  readiness dependency responsible for a failed plan or launch.
 
 ## Risks
 
@@ -60,3 +62,9 @@ policy may reduce portability.
 - Input allow-list syntax and precedence.
 - Initial secret provider and file permissions.
 - Whether aliases remain permanently prohibited.
+
+## Known consumers
+
+- `TODO/nico-e2e-lab.md` needs protected registry, BMC, Vault, Keycloak, and
+  bootstrap inputs plus source-aware diagnostics across 15 core VMs and multiple
+  long-running NICo state machines.

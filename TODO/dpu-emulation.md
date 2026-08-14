@@ -1,6 +1,6 @@
 # DPU-emulated systems
 
-Status: recorded for future design; not scheduled
+Status: planned; required by the NICo end-to-end lab
 
 ## Motivation
 
@@ -242,6 +242,9 @@ Ordered host-facing, fabric, and admin NICs are implemented as documented in
    control.
 2. Generic guest network configuration or a clearly documented build-time
    configuration strategy.
+3. `TODO/nico-e2e-lab.md` defines the first concrete three-system consumer and
+   the progressive distinction between NICo control-plane, discovery,
+   behavioral DPU, and hardware-incomplete acceptance tiers.
 
 The multi-NIC and BMC designs should not become DPU-specific. DPU composition
 is a consumer of those generic capabilities.
@@ -294,6 +297,8 @@ is a consumer of those generic capabilities.
 - QMP remains private and no implementation selects a host network interface.
 - The documentation states the achieved fidelity level without implying
   vendor-accurate PCIe/DMA/SR-IOV emulation.
+- NICo can distinguish and pair three stable host, host-BMC, DPU, and DPU-BMC
+  identity sets using its supported discovery contracts.
 
 ## Risks
 
@@ -326,3 +331,5 @@ is a consumer of those generic capabilities.
 - What concrete behavior qualifies Level 2 device-backend emulation.
 - Whether Kubernetes acceptance requires DPU-mediated admin traffic,
   dataplane traffic, or both.
+- Whether NICo's DPF path has a supported simulator that can run in a generic
+  VM or the first lab must stop honestly at a behavioral DPU-agent boundary.

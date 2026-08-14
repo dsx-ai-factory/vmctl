@@ -1,0 +1,298 @@
+# NICo end-to-end virtual lab
+
+Status: in progress on `scratch/nico-e2e`; site-controller control-plane and reduced NICo Core tier live-accepted
+
+## Motivation
+
+The repository needs a reproducible virtual lab that deploys NVIDIA Infra
+Controller (NICo) from the `NVIDIA/infra-controller` repository and exercises
+its host and DPU lifecycle workflows without physical racks. The target lab
+contains three composed systems. Each system has four independently observable
+and controllable VMs:
+
+```text
+system-1: host-1 + host-bmc-1 + dpu-1 + dpu-bmc-1
+system-2: host-2 + host-bmc-2 + dpu-2 + dpu-bmc-2
+system-3: host-3 + host-bmc-3 + dpu-3 + dpu-bmc-3
+
+site controllers: site-controller-1 + site-controller-2 + site-controller-3
+```
+
+The managed systems account for 12 VMs, not nine: each DPU has its own BMC in
+addition to the host BMC. NICo runs on three separate Kubernetes
+site-controller VMs. Managed hosts and site-controller nodes must never
+overlap, making the core lab 15 VMs before any dedicated gateway, registry, or
+other service appliance is added.
+
+NICo already provides `machine-a-tron` for simulated hosts, DPUs, and BMC
+endpoints. The lab should reuse its supported discovery payloads and hardware
+models where possible while using distinct VMs to validate real network,
+boot, power, and failure boundaries that an in-cluster mock cannot prove.
+
+## Scope
+
+- Add `examples/nico-e2e/` as the eventual runnable example.
+- Boot a three-node Kubernetes cluster on `site-controller-1` through
+  `site-controller-3`.
+- Deploy NICo prerequisites and NICo services from an explicitly pinned
+  `NVIDIA/infra-controller` revision.
+- Model one host, one host BMC, one DPU, and one DPU BMC per composed system.
+- Give host and DPU BMCs distinct Redfish identities, credentials, inventory,
+  firmware state, health state, and lifecycle authority.
+- Provide separate OOB, Kubernetes/site-controller, DPU-control/provisioning,
+  fabric, and per-system host-facing networks.
+- Reuse NICo `machine-a-tron`, BMC mock, discovery fixtures, and expected
+  machine formats rather than inventing incompatible Redfish resources.
+- Exercise discovery, expected-machine matching, BMC exploration, host/DPU
+  pairing, power control, PXE or HTTP boot, and failure recovery in progressive
+  acceptance tiers.
+- Produce deterministic setup, verification, diagnostics, and teardown scripts.
+- Keep the example rootless and daemonless from `vm`'s perspective.
+
+## Non-goals
+
+- Register-accurate BlueField PCIe, DMA, IOMMU, SR-IOV, representor, or firmware
+  emulation.
+- Claiming that a generic aarch64 VM is hardware-equivalent to BlueField.
+- Running production credentials, production PKI, or an externally reachable
+  NICo deployment.
+- Testing thousands of machines; NICo's in-cluster `machine-a-tron` scale mode
+  remains the appropriate tool for that.
+- Making every NICo service mandatory in the first bootable milestone.
+- Hiding unsupported behavior behind a passing smoke test. Each acceptance tier
+  must state what is simulated and what is exercised across real VM boundaries.
+
+## Proposed CLI and example workflow
+
+The stable user workflow should remain ordinary stack and shell operations:
+
+```sh
+just build
+build/bin/vm --state-dir .state stack validate examples/nico-e2e/vm.yaml
+build/bin/vm --state-dir .state stack up --build examples/nico-e2e/vm.yaml
+./examples/nico-e2e/deploy-nico.sh /path/to/infra-controller
+./examples/nico-e2e/verify.sh
+build/bin/vm --state-dir .state stack down -f examples/nico-e2e/vm.yaml
+```
+
+The example may add a higher-level repeated-system declaration only after the
+ordinary explicit YAML is proven. A possible future form is:
+
+```yaml
+systems:
+  system-1:
+    host: host-1
+    host_bmc: host-bmc-1
+    dpu: dpu-1
+    dpu_bmc: dpu-bmc-1
+```
+
+Secrets required by NICo must use protected input or secret references rather
+than literals committed to `vm.yaml`. The deployment script may invoke the
+Helm, Helmfile, and kubectl tooling required by the pinned NICo checkout; those
+tools are deployment dependencies, not additions to the minimal K3s example.
+
+## Proposed topology and data model
+
+The initial network plan is:
+
+```text
+oob                host BMCs, DPU BMCs, NICo DHCP/DNS/PXE/health clients
+site-controller    three Kubernetes hosts and NICo service VIPs
+dpu-control        DPU management/provisioning endpoints and DPU cluster VIP
+fabric             DPU underlay/dataplane interfaces
+system-N-host      private host-N <-> DPU-N point-to-point Ethernet
+```
+
+The generic `vm` model should gain ordered NIC attachments and durable BMC and
+system relationships rather than NICo-specific fields:
+
+```go
+type MachineNIC struct {
+    NetworkID   string
+    NetworkName string
+    Role        string
+    MAC         string
+    IP          string
+}
+
+type BMCBinding struct {
+    ID            string
+    BMCID         string
+    TargetID      string
+    Transport     string
+    CredentialRef string
+}
+
+type VirtualSystem struct {
+    ID         string
+    Name       string
+    Components map[string]string // host, host-bmc, dpu, dpu-bmc -> machine UUID
+}
+```
+
+Host and DPU identities used for NICo discovery must be stable across restarts:
+machine UUID, serial number, BMC MAC, DPU MAC, Redfish system UUID, and any LLDP
+chassis/port identifiers must not be regenerated by guest boot scripts.
+
+## Required `vm` features
+
+1. Ordered multi-NIC support in CLI, SQLite state, stack YAML, QEMU launch,
+   reconciliation, cloning, and destruction.
+2. Point-to-point networks with an enforced two-attachment limit for each
+   host/DPU link.
+3. Durable host-BMC and DPU-BMC bindings with least-privilege power/reset
+   mediation and no guest access to raw QMP.
+4. A composed-system relationship joining the four VMs without merging their
+   independent lifecycle state.
+5. Stable guest-visible NIC ordering, MAC identity, and role metadata.
+6. Optional software TPM attachment and persistent TPM state if the selected
+   NICo discovery/attestation tier requires it.
+7. Stack inputs and redacted secret references for registry, BMC, Vault,
+   Keycloak, and NICo bootstrap credentials.
+8. Persistent data volumes for Kubernetes/NICo state when destructive and
+   restart recovery tests require VM replacement rather than simple reboot.
+9. Stack diagnostics that expose which component, network, probe, or binding
+   blocked a large topology.
+10. Explicit CPU, memory, and disk capacity planning so the 15-VM lab fails
+    before mutation when the workstation cannot host the requested footprint.
+
+## NICo deployment requirements
+
+- Pin a tested NICo commit and record its Kubernetes, container runtime, CNI,
+  Helm, Helmfile, DPF, DOCA, and container-image expectations in `SOURCES.md`.
+- Provide three schedulable Kubernetes nodes with forwarding and bridge
+  netfilter sysctls, cluster DNS, persistent storage, and registry reachability.
+- Use MetalLB L2 advertisement initially; BGP mode is a later fabric-fidelity
+  tier.
+- Allocate reachable VIPs for NICo API, DHCP, DNS, PXE, NTP, SSH console, and
+  any DPU-cluster control plane.
+- Decide whether NICo images are built in the lab, loaded into K3s, or pushed to
+  a local registry. The decision must be reproducible and avoid hidden host
+  image state.
+- Start with the NICo setup path that skips DPF only for the control-plane
+  deployment milestone. Full DPU acceptance must not be claimed while DPF or
+  an explicit supported DPU simulation path is skipped.
+
+## Implementation phases
+
+1. Capture the pinned NICo revision, supported quick-start prerequisites,
+   `machine-a-tron` fixtures, expected-machine format, and minimum useful E2E
+   test selection.
+2. Implement and accept generic multi-NIC runtime/state/stack support.
+3. Implement point-to-point attachment policy and prove one host/DPU pair can
+   exchange traffic while the DPU also reaches the fabric.
+4. Implement native BMC bindings and adapt NICo's BMC mock behavior into
+   separate host-BMC and DPU-BMC guest images.
+5. Boot the 12 downstream-system VMs plus three separate site-controller VMs
+   and verify all independent network and lifecycle boundaries before
+   installing NICo.
+6. Form the three-site-controller Kubernetes cluster and deploy NICo
+   prerequisites plus NICo Core in a reduced control-plane smoke tier.
+7. Connect OOB services, register deterministic expected machines, and pass
+   host/DPU BMC discovery and pairing using NICo-supported payloads.
+8. Add PXE/HTTP boot, power-cycle, reprovision, and recovery scenarios.
+9. Add the highest feasible DPU tier: DPF with an accepted simulator, or a
+   clearly labeled behavioral DPU-agent/HBN substitute when hardware semantics
+   cannot be reproduced by QEMU.
+10. Make setup and teardown idempotent, capture diagnostics, record resource
+    sizing, and promote accepted contracts to `docs/`.
+
+## Verification strategy
+
+- Static acceptance tests for exactly 15 core VM declarations: four managed
+  roles per system plus three dedicated site-controller nodes, with stable
+  MACs, unique identities, and the required networks.
+- Stack normalization and dependency tests for all NICs and both BMC bindings
+  per system.
+- Live L2 tests proving OOB isolation, private host/DPU links, DPU-to-fabric
+  reachability, service VIP reachability, MTU consistency, and link failure.
+- `kubectl get nodes` must show all three site-controller VMs `Ready` and
+  schedulable, and must not include any of the 12 managed-system VMs.
+- NICo deployment checks must cover pods, PVCs, jobs, service VIPs, DNS, and
+  site-agent/API connectivity rather than checking only Helm release state.
+- Redfish contract tests for both BMC types, including inventory, credentials,
+  health, power state, reset, and independent failure.
+- NICo discovery tests must prove expected-machine matching and correct
+  host/DPU/BMC relationships for all three systems.
+- Boot and lifecycle tests must include clean install, idempotent rerun, one
+  host reset, one DPU reset, one BMC outage, and full teardown/recreate.
+- Failure output must collect `vm inspect`, guest serial logs, Kubernetes
+  events, pod logs, NICo state-machine status, and relevant Redfish responses.
+- Repository validation remains `go test -race ./...`, `go vet ./...`, shell
+  syntax checks, strict stack validation, and `git diff --check`.
+
+## Acceptance criteria
+
+- The example starts exactly three composed four-VM managed systems plus three
+  dedicated Kubernetes site-controller VMs, for 15 core VMs total.
+- Each system has distinct host, host BMC, DPU, and DPU BMC identities and
+  independently correct lifecycle state.
+- The three site-controller VMs form a healthy Kubernetes cluster capable of
+  scheduling NICo's HA prerequisites. Managed host and DPU VMs are not members
+  of this cluster.
+- The pinned NICo deployment reaches its documented healthy state with
+  reachable service VIPs and no manually pre-existing cluster resources.
+- NICo discovers and pairs all three hosts, three DPUs, three host BMCs, and
+  three DPU BMCs using stable lab identities.
+- A NICo-initiated supported reset or provisioning action changes only the
+  intended target VM and the corresponding BMC reports the result.
+- Host traffic uses the correct host-facing DPU link and DPU fabric path for
+  the accepted fidelity tier.
+- Clean teardown removes VMs, transient networks, bindings, secrets, and
+  generated artifacts according to their documented ownership rules.
+- `verify.sh` exits nonzero with actionable diagnostics for every unmet tier.
+- The README explicitly distinguishes control-plane deployment, simulated
+  discovery, behavioral DPU testing, and any hardware-incomplete workflows.
+
+## Risks
+
+- Fifteen guest operating systems plus NICo's full HA prerequisite stack may
+  exceed workstation RAM, CPU, and disk before optional gateway and registry
+  appliances are added.
+- K3s version/CNI behavior may differ from NICo's validated Kubernetes and
+  Calico baseline.
+- DPF and BlueField provisioning may require hardware contracts that generic
+  QEMU cannot emulate, making behavioral DPU acceptance the honest ceiling.
+- Four or more networks per system increase TAP/FD/PCI-address and guest naming
+  complexity.
+- Redfish support sufficient for the existing BMC example is much smaller than
+  the inventory, firmware, credential, and update surface NICo explores.
+- Container builds and DPU boot artifacts can consume tens of gigabytes and
+  require authenticated registries.
+- A broad BMC-to-host control bridge would violate the rootless security model
+  unless it is tightly scoped and authenticated.
+- Long-running state machines make retries, diagnostics, and cleanup as
+  important as the happy path.
+
+## Unresolved decisions
+
+- Whether NAT/DHCP/registry functions run on the site-controller nodes or on
+  dedicated service appliances beyond the fixed 15 core VMs.
+- Whether the Kubernetes distribution remains K3s or moves to NICo's validated
+  kubeadm/containerd/Calico baseline.
+- Whether the first accepted deployment uses `--skip-dpf`, and which later
+  milestone is allowed to remove that flag.
+- Whether to run `machine-a-tron` logic inside the six BMC VMs, adapt only its
+  Redfish fixtures, or use a smaller compatible mock implementation.
+- Whether DPU VMs are x86_64 behavioral appliances or aarch64 guests, and what
+  NICo/DPF agent can legitimately run inside them.
+- How NICo DHCP/PXE services reach pre-boot host and DPU interfaces while the
+  services themselves run behind Kubernetes networking.
+- Whether the lab builds NICo images from source, consumes published images,
+  or supports both through explicit modes.
+- What minimum NICo upstream E2E test subset defines success before adding
+  destructive provisioning and sanitization flows.
+- Whether TPM, UEFI variable persistence, IPMI/SOL, virtual media, firmware
+  update, and secure-boot emulation are required for the first full tier.
+- Whether a repeated `systems:` stack abstraction is justified or explicit 12
+  VM YAML remains preferable for transparency.
+
+## Primary references
+
+- [NICo overview](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico)
+- [NICo quick start](https://docs.nvidia.com/infra-controller/documentation/getting-started/quick-start-guide)
+- [NICo prerequisite installer](https://github.com/NVIDIA/infra-controller/tree/main/helm-prereqs)
+- [NICo machine-a-tron chart](https://github.com/NVIDIA/infra-controller/tree/main/helm/charts/nico-machine-a-tron)
+- [NICo machine-a-tron source](https://github.com/NVIDIA/infra-controller/tree/main/crates/machine-a-tron)
+- [NICo QEMU PXE development notes](https://github.com/NVIDIA/infra-controller/blob/main/docs/development/vm_pxe_client.md)
