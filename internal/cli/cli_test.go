@@ -18,7 +18,7 @@ import (
 
 type fakeImageBuilder struct{ image domain.Image }
 
-func (b fakeImageBuilder) Build(context.Context, string, string, map[string]string) (domain.Image, error) {
+func (b fakeImageBuilder) Build(context.Context, string, map[string]string) (domain.Image, error) {
 	return b.image, nil
 }
 
@@ -27,7 +27,7 @@ type countingImageBuilder struct {
 	count int
 }
 
-func (b *countingImageBuilder) Build(context.Context, string, string, map[string]string) (domain.Image, error) {
+func (b *countingImageBuilder) Build(context.Context, string, map[string]string) (domain.Image, error) {
 	b.count++
 	return b.image, nil
 }
@@ -378,7 +378,7 @@ func TestBuildImagesAndRun(t *testing.T) {
 	ready := &fakeReadyWaiter{}
 	c.Ready = ready
 
-	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
+	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
@@ -411,7 +411,7 @@ func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
 	backend := &fakeVMBackend{}
 	c.Backend, c.Network, c.Reconciler = backend, nil, nil
-	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
+	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build = %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
@@ -435,7 +435,7 @@ func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
 	c.Backend, c.Network, c.Reconciler = backend, nil, nil
 	probes := &fakeProbeRunner{observation: domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "HTTP 200"}}
 	c.Probes = probes
-	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
+	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build = %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
@@ -492,7 +492,7 @@ func TestStackUpIsIdempotentAndDownRemovesOnlyOwnedResources(t *testing.T) {
 	configPath := filepath.Join(dir, "vm.yaml")
 	config := `name: demo
 builds:
-  base: {context: ., file: Base.pkr.hcl, tag: demo/base}
+  base: {directory: ./base, tag: demo/base}
 networks:
   lab: {}
 vms:
@@ -502,7 +502,10 @@ vms:
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "Base.pkr.hcl"), nil, 0o600); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "base"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base", "Image.pkr.hcl"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	builder := &countingImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true}}
@@ -586,7 +589,7 @@ func TestRunAcceptsDeterministicMAC(t *testing.T) {
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend = &fakeVMBackend{}
 	c.Network = nil
-	if code := c.Run([]string{"build", "-t", "demo/base", "-f", "Base.pkr.hcl", "."}); code != 0 {
+	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()

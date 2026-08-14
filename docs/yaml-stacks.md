@@ -14,14 +14,15 @@ vm stack stop -f path/to/vm.yaml
 vm stack down -f path/to/vm.yaml
 ```
 
-`-f` defaults to `vm.yaml`. Relative build contexts and Packer files resolve
-from the directory containing that file, independent of the caller's current
-directory. Unknown fields, duplicate YAML keys, aliases/anchors, invalid
+`-f` defaults to `vm.yaml`. Relative build directories resolve from the
+directory containing that file, independent of the caller's current directory.
+Each directory must contain `Image.pkr.hcl`. Unknown fields, duplicate YAML
+keys, aliases/anchors, invalid
 references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
 
-Builds require `context`, `file`, and `tag`. A VM requires exactly one of
+Builds require `directory` and `tag`. A VM requires exactly one of
 `build` or `image`; it may also set `profile`, `cpus`, `memory_mib`, `network`,
 `ip`, `mac`, `allow_egress`, `wait_ready`, `ready_timeout`, `probes`, and
 `depends_on`. `probes` uses the structured override model documented in
@@ -39,8 +40,8 @@ ownership marker. Images are retained. Imperative lifecycle and shell commands
 work on stack VMs, while imperative destruction of owned machines or networks
 is rejected so cleanup stays stack-scoped.
 
-The checked-in [v0 stack](../v0/vm.yaml) and
-[BMC/Redfish stack](../bmc-redfish-examples/vm.yaml) are executable examples.
+The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml) and
+[BMC/Redfish stack](../examples/bmc-redfish/vm.yaml) are executable examples.
 Multi-NIC, point-to-point networks, storage, BMC bindings, secret inputs,
 source-spanned diagnostics, and automatic update/recreate reconciliation are
 separate planned features in `TODO/`.

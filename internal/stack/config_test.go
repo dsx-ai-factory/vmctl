@@ -20,7 +20,7 @@ func writeConfig(t *testing.T, data string) string {
 func TestLoadStrictConfigAndResolvePaths(t *testing.T) {
 	path := writeConfig(t, `name: demo
 builds:
-  base: {context: ./build, file: ./Base.pkr.hcl, tag: demo/base}
+  base: {directory: ./build, tag: demo/base}
 networks:
   lab: {mtu: 1400}
 vms:
@@ -36,14 +36,14 @@ vms:
 	if err := os.Mkdir(filepath.Join(filepath.Dir(path), "build"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "Base.pkr.hcl"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "build", "Image.pkr.hcl"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	config, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !filepath.IsAbs(config.Builds["base"].Context) || !filepath.IsAbs(config.Builds["base"].File) {
+	if !filepath.IsAbs(config.Builds["base"].Directory) {
 		t.Fatalf("paths were not resolved: %#v", config.Builds["base"])
 	}
 	order, err := config.VMOrder()

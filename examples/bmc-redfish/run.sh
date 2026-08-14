@@ -9,9 +9,9 @@ wait_for_guest() {
   done
 }
 
-vm stack up -f bmc-redfish-examples/vm.yaml &&
+vm stack up -f examples/bmc-redfish/vm.yaml &&
   wait_for_guest bmc-pxe systemctl is-active --quiet bmc-pxe.service &&
   wait_for_guest bmc-pxe systemctl is-active --quiet dnsmasq.service &&
   wait_for_guest bmc-pxe curl -ksfu admin:redfish https://10.90.0.11/redfish/v1/Systems/1 &&
   wait_for_guest bmc-pxe curl -ksfu admin:redfish https://10.90.0.12/redfish/v1/Systems/1 &&
-  ./bmc-redfish-examples/verify.sh
+  ./examples/bmc-redfish/verify.sh

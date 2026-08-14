@@ -9,24 +9,24 @@ import (
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
-func TestV0ExampleUsesStackConfig(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "v0", "run.sh"))
+func TestSimplePXEExampleUsesStackConfig(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "simple-pxe", "run.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "vm stack up -f v0/vm.yaml") {
-		t.Fatalf("run script does not use the v0 stack: %q", data)
+	if !strings.Contains(string(data), "vm stack up -f examples/simple-pxe/vm.yaml") {
+		t.Fatalf("run script does not use the simple-pxe stack: %q", data)
 	}
-	config, err := os.ReadFile(filepath.Join("..", "..", "v0", "vm.yaml"))
+	config, err := os.ReadFile(filepath.Join("..", "..", "examples", "simple-pxe", "vm.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := vmstack.Load(filepath.Join("..", "..", "v0", "vm.yaml")); err != nil {
-		t.Fatalf("v0 stack does not validate: %v", err)
+	if _, err := vmstack.Load(filepath.Join("..", "..", "examples", "simple-pxe", "vm.yaml")); err != nil {
+		t.Fatalf("simple-pxe stack does not validate: %v", err)
 	}
 	for _, want := range []string{"nat-gateway:", "pxe-server:", "dhcp-server:", "workload:", "allow_egress: true", "wait_ready: true"} {
 		if !strings.Contains(string(config), want) {
-			t.Fatalf("v0 config missing %q", want)
+			t.Fatalf("simple-pxe config missing %q", want)
 		}
 	}
 	for _, forbidden := range []string{"qemu-system", "qemu-img", " ip ", "nft ", "dnsmasq ", "curl ", "sleep "} {
@@ -36,10 +36,10 @@ func TestV0ExampleUsesStackConfig(t *testing.T) {
 	}
 }
 
-func TestV0RoleAndPXEContractsAreExplicit(t *testing.T) {
-	dhcp := read(t, "DHCPServer.pkr.hcl")
-	pxe := read(t, "PXEServer.pkr.hcl")
-	workload := read(t, "Workload.pkr.hcl")
+func TestSimplePXERoleAndPXEContractsAreExplicit(t *testing.T) {
+	dhcp := readSimplePXE(t, "dhcp-server", "Image.pkr.hcl")
+	pxe := readSimplePXE(t, "pxe-server", "Image.pkr.hcl")
+	workload := readSimplePXE(t, "workload", "Image.pkr.hcl")
 	for _, want := range []string{"10.77.0.97,10.77.0.110", "dhcp-boot=boot.ipxe", "10.77.0.2"} {
 		if !strings.Contains(dhcp, want) {
 			t.Fatalf("DHCP build missing %q", want)
@@ -57,9 +57,10 @@ func TestV0RoleAndPXEContractsAreExplicit(t *testing.T) {
 	}
 }
 
-func read(t *testing.T, name string) string {
+func readSimplePXE(t *testing.T, path ...string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "v0", name))
+	parts := append([]string{"..", "..", "examples", "simple-pxe"}, path...)
+	data, err := os.ReadFile(filepath.Join(parts...))
 	if err != nil {
 		t.Fatal(err)
 	}

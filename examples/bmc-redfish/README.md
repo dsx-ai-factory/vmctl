@@ -11,9 +11,9 @@ five VMs on it:
 | `bmc-node-1` | `10.90.0.21` | Blank target disk, first booted into inventory |
 | `bmc-node-2` | `10.90.0.22` | Blank target disk, first booted into inventory |
 
-The target build directly reuses `v0/Workload.pkr.hcl`. The PXE VM uses the
-same pinned Ubuntu 26.04 live-server ISO, kernel, initrd, and checksum as
-`v0/PXEServer.pkr.hcl`; there is no separate inventory OS image. Each blank
+The target build directly reuses `examples/simple-pxe/workload/`. The PXE VM
+uses the same pinned Ubuntu 26.04 live-server ISO, kernel, initrd, and checksum
+as `examples/simple-pxe/pxe-server/`; there is no separate inventory OS image. Each blank
 node boots that Ubuntu live environment with an inventory-only autoinstall
 seed. The environment sends CPU, memory, disk, and NIC data to `bmc-pxe` and
 waits for its assigned BMC's reset generation to change. The PXE controller
@@ -31,8 +31,8 @@ managed `bmc-redfish` L2 network.
 Run it from the repository root:
 
 ```sh
-./bmc-redfish-examples/run.sh
-./bmc-redfish-examples/verify.sh
+./examples/bmc-redfish/run.sh
+./examples/bmc-redfish/verify.sh
 ```
 
 The builds, network, deterministic MAC addresses, dependencies, and five VMs

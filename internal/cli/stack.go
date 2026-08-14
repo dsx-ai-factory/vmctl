@@ -87,7 +87,7 @@ func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 		if !ok {
 			return c.fail(fmt.Errorf("unknown build %q", name))
 		}
-		if code := c.build([]string{"-t", build.Tag, "-f", build.File, build.Context}); code != 0 {
+		if code := c.build([]string{"-t", build.Tag, build.Directory}); code != 0 {
 			return code
 		}
 	}

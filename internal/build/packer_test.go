@@ -1,11 +1,64 @@
 package build
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+type recordedPackerRun struct {
+	dir  string
+	args []string
+}
+
+type recordingPackerRunner struct {
+	runs []recordedPackerRun
+}
+
+func (r *recordingPackerRunner) Run(_ context.Context, dir string, _ []string, executable string, args ...string) error {
+	r.runs = append(r.runs, recordedPackerRun{dir: dir, args: append([]string{executable}, args...)})
+	return nil
+}
+
+func TestPackerBuildUsesDirectoryEntrypoint(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, Entrypoint), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest := []byte(`{"builds":[{"artifact_id":"disk.qcow2"}]}`)
+	if err := os.WriteFile(filepath.Join(dir, "packer-manifest.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingPackerRunner{}
+	image, err := (Packer{Runner: runner}).Build(context.Background(), dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []recordedPackerRun{
+		{dir: absDir, args: []string{"packer", "init", Entrypoint}},
+		{dir: absDir, args: []string{"packer", "build", "-force", Entrypoint}},
+	}
+	if !reflect.DeepEqual(runner.runs, want) {
+		t.Fatalf("runs = %#v, want %#v", runner.runs, want)
+	}
+	if image.DiskPath != filepath.Join(absDir, "disk.qcow2") {
+		t.Fatalf("disk path = %q", image.DiskPath)
+	}
+}
+
+func TestPackerBuildRequiresConventionalEntrypoint(t *testing.T) {
+	_, err := (Packer{Runner: &recordingPackerRunner{}}).Build(context.Background(), t.TempDir(), nil)
+	if err == nil || !strings.Contains(err.Error(), Entrypoint) {
+		t.Fatalf("error = %v", err)
+	}
+}
 
 func TestReadManifestUsesLastRunAndCustomMetadata(t *testing.T) {
 	dir := t.TempDir()

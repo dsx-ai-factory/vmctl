@@ -59,14 +59,15 @@
 
 ## Images and extensibility
 
-- `vm build -t <tag> -f <file> <context>` provides Docker-like workflow and
-  delegates the first build backend to Packer.
-- V0 uses one ordinary `.pkr.hcl` entrypoint per image, not a custom wrapper
-  plus a Packer file.
+- `vm build -t <tag> <directory>` provides a Docker-like workflow and delegates
+  the first build backend to Packer.
+- Every build directory has one ordinary Packer entrypoint named
+  `Image.pkr.hcl`. Packer runs from that directory, so template files, build
+  assets, outputs, and `packer-manifest.json` are local to the build target.
 - Runtime metadata is carried in Packer manifest `custom_data`.
 - Versioned readiness and health defaults are carried atomically in the
   `vm.probes` custom-data value. Missing metadata does not imply SSH support.
-- V0 templates emit `packer-manifest.json`. `vm.disk_path` identifies the disk;
+- Build templates emit `packer-manifest.json`. `vm.disk_path` identifies the disk;
   `vm.format`, `vm.arch`, `vm.cpus`, `vm.memory_mib`, and `vm.boot_once` carry
   optional runtime defaults. Recorded disk files and `artifact_id` are fallback
   artifact locators when `vm.disk_path` is absent.

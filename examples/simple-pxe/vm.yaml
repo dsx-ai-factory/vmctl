@@ -1,22 +1,18 @@
-name: v0
+name: simple-pxe
 
 builds:
   dhcp-server:
-    context: .
-    file: DHCPServer.pkr.hcl
-    tag: v0/dhcp-server
+    directory: dhcp-server
+    tag: simple-pxe/dhcp-server
   nat-gateway:
-    context: .
-    file: NatGateway.pkr.hcl
-    tag: v0/nat-gateway
+    directory: nat-gateway
+    tag: simple-pxe/nat-gateway
   pxe-server:
-    context: .
-    file: PXEServer.pkr.hcl
-    tag: v0/pxe-server
+    directory: pxe-server
+    tag: simple-pxe/pxe-server
   workload:
-    context: .
-    file: Workload.pkr.hcl
-    tag: v0/workload
+    directory: workload
+    tag: simple-pxe/workload
 
 vms:
   nat-gateway:

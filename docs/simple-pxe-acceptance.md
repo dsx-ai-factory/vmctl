@@ -1,11 +1,11 @@
-# V0 acceptance
+# Simple PXE acceptance
 
-V0 is accepted when the checked-in declarative stack can build and start four
+The simple-PXE example is accepted when the checked-in declarative stack can build and start four
 detached VMs on the implicit `default` flat L2 network.
 
 ```sh
-vm stack validate -f v0/vm.yaml
-vm stack up -f v0/vm.yaml
+vm stack validate -f examples/simple-pxe/vm.yaml
+vm stack up -f examples/simple-pxe/vm.yaml
 ```
 
 The infrastructure images contain static build-time configuration. DHCP uses

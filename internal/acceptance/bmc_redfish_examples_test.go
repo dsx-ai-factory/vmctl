@@ -10,7 +10,7 @@ import (
 )
 
 func TestBMCRedfishExampleHasFiveHostContract(t *testing.T) {
-	if _, err := vmstack.Load(filepath.Join("..", "..", "bmc-redfish-examples", "vm.yaml")); err != nil {
+	if _, err := vmstack.Load(filepath.Join("..", "..", "examples", "bmc-redfish", "vm.yaml")); err != nil {
 		t.Fatalf("BMC stack does not validate: %v", err)
 	}
 	data := readBMCExample(t, "vm.yaml")
@@ -28,9 +28,9 @@ func TestBMCRedfishExampleHasFiveHostContract(t *testing.T) {
 }
 
 func TestBMCRedfishExampleContainsInventoryResetInstallHandoff(t *testing.T) {
-	controller := readBMCExample(t, "pxe-controller.py")
-	redfish := readBMCExample(t, "redfish-service.py")
-	pxe := readBMCExample(t, "PXEServer.pkr.hcl")
+	controller := readBMCExample(t, "pxe-server", "pxe-controller.py")
+	redfish := readBMCExample(t, "bmc", "redfish-service.py")
+	pxe := readBMCExample(t, "pxe-server", "Image.pkr.hcl")
 	run := readBMCExample(t, "run.sh")
 	for _, want := range []string{"inventory_user_data", "install_user_data", "redfish_reset", `set_stage(name, "install")`, `"ResetType": "ForceRestart"`} {
 		if !strings.Contains(controller, want) {
@@ -48,17 +48,18 @@ func TestBMCRedfishExampleContainsInventoryResetInstallHandoff(t *testing.T) {
 		}
 	}
 	config := readBMCExample(t, "vm.yaml")
-	if !strings.Contains(config, "file: ../v0/Workload.pkr.hcl") || !strings.Contains(config, "context: ../v0") {
-		t.Fatal("node build does not reuse the v0 workload image definition")
+	if !strings.Contains(config, "directory: ../simple-pxe/workload") {
+		t.Fatal("node build does not reuse the simple-pxe workload build directory")
 	}
-	if !strings.Contains(run, "vm stack up -f bmc-redfish-examples/vm.yaml") {
+	if !strings.Contains(run, "vm stack up -f examples/bmc-redfish/vm.yaml") {
 		t.Fatal("run script does not use stack config")
 	}
 }
 
-func readBMCExample(t *testing.T, name string) string {
+func readBMCExample(t *testing.T, path ...string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "bmc-redfish-examples", name))
+	parts := append([]string{"..", "..", "examples", "bmc-redfish"}, path...)
+	data, err := os.ReadFile(filepath.Join(parts...))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -57,7 +57,7 @@ type CLI struct {
 }
 
 type ImageBuilder interface {
-	Build(context.Context, string, string, map[string]string) (domain.Image, error)
+	Build(context.Context, string, map[string]string) (domain.Image, error)
 }
 
 type ReadyWaiter interface {
@@ -246,12 +246,11 @@ func (c *CLI) build(args []string) int {
 	flags := flag.NewFlagSet("build", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
 	tag := flags.String("t", "", "image tag")
-	template := flags.String("f", "", "Packer HCL entrypoint")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if *tag == "" || *template == "" || flags.NArg() != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm build -t <tag> -f <file.pkr.hcl> <context>")
+	if *tag == "" || flags.NArg() != 1 {
+		fmt.Fprintln(c.Stderr, "usage: vm build -t <tag> <directory>")
 		return 2
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -260,7 +259,7 @@ func (c *CLI) build(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	image, err := c.Builder.Build(ctx, flags.Arg(0), *template, map[string]string{
+	image, err := c.Builder.Build(ctx, flags.Arg(0), map[string]string{
 		"vm_ssh_authorized_key":   strings.TrimSpace(sshIdentity.PublicKey),
 		"vm_ssh_private_key_file": sshIdentity.PrivateKeyPath,
 	})

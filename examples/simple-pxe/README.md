@@ -18,7 +18,7 @@ Prerequisites are reported by `vm doctor`. Bridges, TAPs, QEMU, and egress
 processes remain unprivileged inside a per-user network namespace.
 
 ```sh
-./v0/run.sh
+./examples/simple-pxe/run.sh
 vm shell workload
 ```
 

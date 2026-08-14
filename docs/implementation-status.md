@@ -22,7 +22,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   useful ambiguity output.
 - Machine create, list, independent-disk clone, bulk destroy with optional
   forced termination, run, and lifecycle commands.
-- Docker-shaped `vm build -t ... -f ... <context>` backed by Packer manifests.
+- Directory-shaped `vm build -t ... <directory>` targets with a conventional
+  `Image.pkr.hcl` entrypoint, backed by Packer manifests.
 - Raw or qcow2 build artifacts converted into per-machine qcow2 overlays.
 - Rootless, namespaced L2 Linux bridges and per-machine TAPs with stable MACs
   and explicit MTU.
@@ -50,11 +51,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   names, and built-in profiles.
 - Go-authored executable hardware profiles with architecture, QEMU machine,
   CPU, NIC, firmware, CPU-count, and memory defaults.
-- Four Packer entrypoints and a declarative Ubuntu 26.04 PXE stack.
+- Six directory-scoped Packer targets across the simple-PXE and BMC/Redfish examples.
 - Strict YAML stack parsing and normalized configuration for builds, flat L2
   networks, and single-NIC VMs, including relative paths, dependency ordering,
   idempotent `up`, stack-scoped `ps`/`stop`/`down`, and ownership safety.
-- Declarative v0 four-VM and BMC/Redfish five-VM stack configurations.
+- Declarative simple-PXE four-VM and BMC/Redfish five-VM stack configurations.
 
 ## Verification completed
 
@@ -65,14 +66,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Build of the example `vm-profile-smartnic` plugin.
 - A process-boundary profile discovery and persistence smoke test.
 - OpenSSH parsing of the generated managed private key.
-- `sh -n v0/run.sh` and validation of its four-build/four-VM YAML stack.
+- `sh -n examples/simple-pxe/run.sh` and validation of its four-build/four-VM YAML stack.
 - Parser fixtures for strict fields, aliases, relative paths, references, and
   dependency cycles; fake-runtime lifecycle coverage for idempotent stack up
   and ownership-scoped down.
-- Clean live execution of `v0/vm.yaml` through installed-workload SSH and of
-  `bmc-redfish-examples/vm.yaml` through two inventory reports, two Redfish
+- Clean live execution of `examples/simple-pxe/vm.yaml` through installed-workload SSH
+  and of `examples/bmc-redfish/vm.yaml` through two inventory reports, two Redfish
   resets, and authenticated SSH to both installed nodes.
-- Packer 1.14.3 `fmt` and `validate -syntax-only` for all four HCL entrypoints.
+- Packer `fmt` and `validate -syntax-only` for all six HCL entrypoints.
 - Checksum verification for the temporary official Packer validation binary.
 - `git diff --check` and a clean worktree after each logical commit.
 - Probe schema, metadata, provider protocol, retry/deadline, QEMU argument,
@@ -95,19 +96,19 @@ After installing the missing host tools:
 ```sh
 just install-system
 vm doctor
-./v0/run.sh
+./examples/simple-pxe/run.sh
 vm shell workload
 ```
 
 The Ubuntu 26.04 live ISO needs substantial initramfs headroom during HTTP
-netboot, so the v0 workload uses 12 GiB RAM while installing. Its 20 GiB qcow2
+netboot, so the simple-PXE workload uses 12 GiB RAM while installing. Its 20 GiB qcow2
 disk is sparse and does not allocate 20 GiB on creation.
 
 ## Known follow-up work
 
 - Implement `--attach`; detached operation is complete, but the explicit
   foreground console mode currently returns an unsupported error.
-- Generalize `--ip` into guest configuration injection. The v0 service IPs are
+- Generalize `--ip` into guest configuration injection. The simple-PXE service IPs are
   intentionally baked into their build files; `--ip` is persisted and checked
   by the CLI but is not yet applied to arbitrary images.
 - Add active stack-wide health inspection and define how observations affect

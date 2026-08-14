@@ -103,7 +103,7 @@ the example does not hide toolkit behavior:
 ```sh
 vm network create admin
 vm network create --mtu 1450 dataplane
-vm build -t examples/kubernetes-node -f build/Node.pkr.hcl build
+vm build -t examples/kubernetes-node build/node
 
 vm run --name kube-gateway --network admin --allow-egress examples/gateway
 vm run --name kube-control-1 \
@@ -139,12 +139,10 @@ name: kubernetes-3-node
 
 builds:
   node:
-    context: ./build
-    file: Node.pkr.hcl
+    directory: ./build/node
     tag: examples/kubernetes-node
   gateway:
-    context: ./build/gateway
-    file: Gateway.pkr.hcl
+    directory: ./build/gateway
     tag: examples/kubernetes-gateway
 
 networks:
@@ -364,11 +362,13 @@ bootstrap.sh
 verify.sh
 versions.env              # or equivalent pinned version source
 build/
-  Node.pkr.hcl
-  Gateway.pkr.hcl
-  files/
-    kubeadm-cluster.yaml
-    calico-installation.yaml
+  node/
+    Image.pkr.hcl
+    files/
+      kubeadm-cluster.yaml
+      calico-installation.yaml
+  gateway/
+    Image.pkr.hcl
 workloads/
   cross-node.yaml
 ```

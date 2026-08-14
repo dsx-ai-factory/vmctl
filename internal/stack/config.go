@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	vmbuild "github.com/awrenn/vm/internal/build"
 	"github.com/awrenn/vm/internal/domain"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	"gopkg.in/yaml.v3"
@@ -25,9 +26,8 @@ type Config struct {
 }
 
 type BuildConfig struct {
-	Context string `yaml:"context"`
-	File    string `yaml:"file"`
-	Tag     string `yaml:"tag"`
+	Directory string `yaml:"directory"`
+	Tag       string `yaml:"tag"`
 }
 
 type NetworkConfig struct {
@@ -118,8 +118,7 @@ func Load(path string) (Config, error) {
 	config.Source = abs
 	base := filepath.Dir(abs)
 	for name, build := range config.Builds {
-		build.Context = resolvePath(base, build.Context)
-		build.File = resolvePath(base, build.File)
+		build.Directory = resolvePath(base, build.Directory)
 		config.Builds[name] = build
 	}
 	for name, network := range config.Networks {
@@ -167,7 +166,7 @@ func rejectAliases(node *yaml.Node) error {
 
 func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
-		"name": true, "context": true, "file": true, "tag": true,
+		"name": true, "directory": true, "tag": true,
 		"build": true, "image": true, "profile": true, "network": true,
 		"ip": true, "mac": true, "ready_timeout": true,
 	}
@@ -202,22 +201,23 @@ func (c Config) Validate() error {
 		return errors.New("stack must define at least one build, network, or VM")
 	}
 	for name, build := range c.Builds {
-		if name == "" || build.Context == "" || build.File == "" || build.Tag == "" {
-			return fmt.Errorf("build %q requires context, file, and tag", name)
+		if name == "" || build.Directory == "" || build.Tag == "" {
+			return fmt.Errorf("build %q requires directory and tag", name)
 		}
-		contextInfo, err := os.Stat(build.Context)
+		directoryInfo, err := os.Stat(build.Directory)
 		if err != nil {
-			return fmt.Errorf("build %q context %q: %w", name, build.Context, err)
+			return fmt.Errorf("build %q directory %q: %w", name, build.Directory, err)
 		}
-		if !contextInfo.IsDir() {
-			return fmt.Errorf("build %q context %q is not a directory", name, build.Context)
+		if !directoryInfo.IsDir() {
+			return fmt.Errorf("build %q directory %q is not a directory", name, build.Directory)
 		}
-		fileInfo, err := os.Stat(build.File)
+		entrypoint := filepath.Join(build.Directory, vmbuild.Entrypoint)
+		fileInfo, err := os.Stat(entrypoint)
 		if err != nil {
-			return fmt.Errorf("build %q file %q: %w", name, build.File, err)
+			return fmt.Errorf("build %q entrypoint %q: %w", name, entrypoint, err)
 		}
 		if fileInfo.IsDir() {
-			return fmt.Errorf("build %q file %q is not a file", name, build.File)
+			return fmt.Errorf("build %q entrypoint %q is not a file", name, entrypoint)
 		}
 	}
 	for name, network := range c.Networks {

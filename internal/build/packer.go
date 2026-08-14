@@ -35,25 +35,38 @@ func (ExecRunner) Run(ctx context.Context, dir string, environment []string, exe
 
 type Packer struct{ Runner Runner }
 
+const Entrypoint = "Image.pkr.hcl"
+
 func NewPacker() Packer { return Packer{Runner: ExecRunner{}} }
 
-func (p Packer) Build(ctx context.Context, contextDir, template string, variables map[string]string) (domain.Image, error) {
-	absContext, err := filepath.Abs(contextDir)
+func (p Packer) Build(ctx context.Context, directory string, variables map[string]string) (domain.Image, error) {
+	absDirectory, err := filepath.Abs(directory)
 	if err != nil {
-		return domain.Image{}, fmt.Errorf("resolve build context: %w", err)
+		return domain.Image{}, fmt.Errorf("resolve build directory: %w", err)
 	}
-	absTemplate, err := filepath.Abs(template)
+	info, err := os.Stat(absDirectory)
 	if err != nil {
-		return domain.Image{}, fmt.Errorf("resolve build file: %w", err)
+		return domain.Image{}, fmt.Errorf("build directory %q: %w", absDirectory, err)
+	}
+	if !info.IsDir() {
+		return domain.Image{}, fmt.Errorf("build directory %q is not a directory", absDirectory)
+	}
+	entrypoint := filepath.Join(absDirectory, Entrypoint)
+	info, err = os.Stat(entrypoint)
+	if err != nil {
+		return domain.Image{}, fmt.Errorf("build entrypoint %q: %w", entrypoint, err)
+	}
+	if info.IsDir() {
+		return domain.Image{}, fmt.Errorf("build entrypoint %q is not a file", entrypoint)
 	}
 	environment := packerEnvironment(variables)
-	if err := p.Runner.Run(ctx, absContext, environment, "packer", "init", absTemplate); err != nil {
+	if err := p.Runner.Run(ctx, absDirectory, environment, "packer", "init", Entrypoint); err != nil {
 		return domain.Image{}, err
 	}
-	if err := p.Runner.Run(ctx, absContext, environment, "packer", "build", "-force", absTemplate); err != nil {
+	if err := p.Runner.Run(ctx, absDirectory, environment, "packer", "build", "-force", Entrypoint); err != nil {
 		return domain.Image{}, err
 	}
-	return ReadManifest(filepath.Join(absContext, "packer-manifest.json"), absContext)
+	return ReadManifest(filepath.Join(absDirectory, "packer-manifest.json"), absDirectory)
 }
 
 type manifest struct {

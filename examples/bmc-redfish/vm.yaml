@@ -2,16 +2,13 @@ name: bmc-redfish
 
 builds:
   bmc:
-    context: .
-    file: BMC.pkr.hcl
+    directory: bmc
     tag: bmc-redfish/bmc
   node:
-    context: ../v0
-    file: ../v0/Workload.pkr.hcl
+    directory: ../simple-pxe/workload
     tag: bmc-redfish/node
   pxe-server:
-    context: .
-    file: PXEServer.pkr.hcl
+    directory: pxe-server
     tag: bmc-redfish/pxe-server
 
 networks:

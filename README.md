@@ -5,19 +5,19 @@ It aims to make VM lifecycle, flat L2 lab networks, PXE booting, and reusable
 Go-based profiles feel as approachable as a container CLI without hiding the
 machine model.
 
-The project is under active construction. The v0 demonstration will build and
-run four machines: a NAT gateway, a PXE server, a DHCP server, and a workload
+The project is under active construction. The simple-PXE demonstration builds
+and runs four machines: a NAT gateway, a PXE server, a DHCP server, and a workload
 machine that installs minimal Ubuntu 26.04 over PXE.
 
-`bmc-redfish-examples/` adds a five-host provisioning demonstration with two
+`examples/bmc-redfish/` adds a five-host provisioning demonstration with two
 target nodes, one Redfish BMC appliance per target, and a PXE controller that
 collects inventory before requesting the Redfish reset into Ubuntu install.
 
 Both demonstrations are declared as strict YAML stacks. For example:
 
 ```sh
-vm stack validate -f v0/vm.yaml
-vm stack up -f v0/vm.yaml
+vm stack validate -f examples/simple-pxe/vm.yaml
+vm stack up -f examples/simple-pxe/vm.yaml
 ```
 
 ## Development
@@ -62,7 +62,7 @@ QEMU holds a newly created namespace; later launches join it, and the kernel
 removes its network objects when the last QEMU exits.
 
 See [docs/design.md](docs/design.md) and
-[docs/v0-acceptance.md](docs/v0-acceptance.md) for the agreed contract. Images
+[docs/simple-pxe-acceptance.md](docs/simple-pxe-acceptance.md) for the agreed contract. Images
 can opt into SSH, QEMU Guest Agent, AF_VSOCK HTTP, or cloud-init serial
 readiness and health checks as described in
 [docs/health-probes.md](docs/health-probes.md). See
