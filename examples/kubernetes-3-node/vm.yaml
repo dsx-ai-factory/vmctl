@@ -1,12 +1,10 @@
 name: kubernetes-3-node
 
-builds:
-  gateway:
-    directory: gateway
-    tag: kubernetes-3-node/gateway
-  node:
-    directory: node
-    tag: kubernetes-3-node/node
+images:
+  kubernetes-3-node/gateway:
+    build: gateway
+  kubernetes-3-node/node:
+    build: node
 
 networks:
   cluster:
@@ -14,7 +12,7 @@ networks:
 
 vms:
   kube-gateway:
-    build: gateway
+    image: kubernetes-3-node/gateway
     nics:
       - network: cluster
         ip: 10.78.0.1/24
@@ -23,7 +21,7 @@ vms:
     ready_timeout: 10m
 
   kube-control-1:
-    build: node
+    image: kubernetes-3-node/node
     nics:
       - network: cluster
     cpus: 2
@@ -33,7 +31,7 @@ vms:
     depends_on: [kube-gateway]
 
   kube-worker-1:
-    build: node
+    image: kubernetes-3-node/node
     nics:
       - network: cluster
     cpus: 2
@@ -43,7 +41,7 @@ vms:
     depends_on: [kube-gateway]
 
   kube-worker-2:
-    build: node
+    image: kubernetes-3-node/node
     nics:
       - network: cluster
     cpus: 2

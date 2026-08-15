@@ -82,8 +82,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   CPU, NIC, firmware, CPU-count, and memory defaults.
 - Ten directory-scoped Packer targets across the simple-PXE, BMC/Redfish,
   Kubernetes, dual-plane, and port-publish examples.
-- Strict YAML stack parsing and normalized configuration for builds, flat L2
-  networks, and ordered multi-NIC VMs with optional explicit MACs, including
+- Strict YAML stack parsing and normalized configuration for image-owned build
+  directives, flat L2 networks, and ordered multi-NIC VMs with optional explicit
+  MACs, including
   relative paths, dependency ordering, idempotent `up`, stack-scoped
   `ps`/`stop`/`down`, and ownership safety.
 - Declarative simple-PXE four-VM, BMC/Redfish five-VM, Kubernetes four-VM, and

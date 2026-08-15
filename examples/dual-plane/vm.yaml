@@ -1,9 +1,8 @@
 name: dual-plane
 
-builds:
-  node:
-    directory: node
-    tag: dual-plane/node
+images:
+  dual-plane/node:
+    build: node
 
 networks:
   admin:
@@ -13,7 +12,7 @@ networks:
 
 vms:
   dual-node-1:
-    build: node
+    image: dual-plane/node
     nics:
       - network: admin
         ip: 10.80.0.11/24
@@ -23,7 +22,7 @@ vms:
         mac: "02:00:00:81:00:11"
     wait_ready: true
   dual-node-2:
-    build: node
+    image: dual-plane/node
     nics:
       - network: admin
         ip: 10.80.0.12/24

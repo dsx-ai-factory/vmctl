@@ -1,18 +1,14 @@
 name: bmc-redfish
 
-builds:
-  bmc:
-    directory: bmc
-    tag: bmc-redfish/bmc
-  node:
-    directory: ../simple-pxe/workload
-    tag: bmc-redfish/node
-  nat-gateway:
-    directory: nat-gateway
-    tag: bmc-redfish/nat-gateway
-  pxe-server:
-    directory: pxe-server
-    tag: bmc-redfish/pxe-server
+images:
+  bmc-redfish/bmc:
+    build: bmc
+  bmc-redfish/node:
+    build: ../simple-pxe/workload
+  bmc-redfish/nat-gateway:
+    build: nat-gateway
+  bmc-redfish/pxe-server:
+    build: pxe-server
 
 networks:
   admin: {}
@@ -20,7 +16,7 @@ networks:
 
 vms:
   bmc-nat:
-    build: nat-gateway
+    image: bmc-redfish/nat-gateway
     nics:
       - network: dataplane
         ip: 10.91.0.1/24
@@ -34,7 +30,7 @@ vms:
         user: vm
         command: [sh, -c, "systemctl is-active --quiet nftables.service && systemctl is-active --quiet bmc-dhcp-relay.service"]
   bmc-pxe:
-    build: pxe-server
+    image: bmc-redfish/pxe-server
     nics:
       - network: admin
         mac: "02:00:00:00:00:02"
@@ -46,7 +42,7 @@ vms:
         command: [sh, -c, "systemctl is-active --quiet bmc-pxe.service && systemctl is-active --quiet dnsmasq.service"]
     depends_on: [bmc-nat]
   bmc-bmc-1:
-    build: bmc
+    image: bmc-redfish/bmc
     nics:
       - network: admin
         mac: "02:00:00:00:00:11"
@@ -58,7 +54,7 @@ vms:
         command: [systemctl, is-active, --quiet, bmc-redfish.service]
     depends_on: [bmc-pxe]
   bmc-bmc-2:
-    build: bmc
+    image: bmc-redfish/bmc
     nics:
       - network: admin
         mac: "02:00:00:00:00:12"
@@ -70,7 +66,7 @@ vms:
         command: [systemctl, is-active, --quiet, bmc-redfish.service]
     depends_on: [bmc-pxe]
   bmc-node-1:
-    build: node
+    image: bmc-redfish/node
     memory_mib: 10240
     nics:
       - network: dataplane
@@ -83,7 +79,7 @@ vms:
         reboots: 2
     depends_on: [bmc-bmc-1, bmc-bmc-2]
   bmc-node-2:
-    build: node
+    image: bmc-redfish/node
     memory_mib: 10240
     nics:
       - network: dataplane

@@ -882,14 +882,14 @@ func TestStackUpIsIdempotentAndDownRemovesOnlyOwnedResources(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "vm.yaml")
 	config := `name: demo
-builds:
-  base: {directory: ./base, tag: demo/base}
+images:
+  demo/base: {build: ./base}
 networks:
   lab: {}
   data: {mtu: 1400}
 vms:
   first:
-    build: base
+    image: demo/base
     env:
       DHCP_CIDR: 10.0.0.0/8
     allow_egress: true
@@ -899,7 +899,7 @@ vms:
       - {network: lab, mac: "02:00:00:00:00:11"}
       - {network: data}
     wait_ready: true
-  second: {build: base, network: lab, depends_on: [first]}
+  second: {image: demo/base, network: lab, depends_on: [first]}
 `
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)

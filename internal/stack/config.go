@@ -22,15 +22,14 @@ import (
 
 type Config struct {
 	Name     string                   `yaml:"name,omitempty"`
-	Builds   map[string]BuildConfig   `yaml:"builds,omitempty"`
+	Images   map[string]ImageConfig   `yaml:"images,omitempty"`
 	Networks map[string]NetworkConfig `yaml:"networks,omitempty"`
 	VMs      map[string]VMConfig      `yaml:"vms,omitempty"`
 	Source   string                   `yaml:"-"`
 }
 
-type BuildConfig struct {
-	Directory string `yaml:"directory"`
-	Tag       string `yaml:"tag"`
+type ImageConfig struct {
+	Build string `yaml:"build"`
 }
 
 type NetworkConfig struct {
@@ -40,7 +39,6 @@ type NetworkConfig struct {
 }
 
 type VMConfig struct {
-	Build        string                  `yaml:"build,omitempty"`
 	Image        string                  `yaml:"image,omitempty"`
 	Profile      string                  `yaml:"profile,omitempty"`
 	CPUs         int                     `yaml:"cpus,omitempty"`
@@ -135,9 +133,9 @@ func Load(path string) (Config, error) {
 	}
 	config.Source = abs
 	base := filepath.Dir(abs)
-	for name, build := range config.Builds {
-		build.Directory = resolvePath(base, build.Directory)
-		config.Builds[name] = build
+	for tag, image := range config.Images {
+		image.Build = resolvePath(base, image.Build)
+		config.Images[tag] = image
 	}
 	for name, network := range config.Networks {
 		if network.MTU == 0 && !network.External {
@@ -224,7 +222,7 @@ func rejectAliases(node *yaml.Node) error {
 
 func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
-		"name": true, "directory": true, "tag": true,
+		"name":  true,
 		"build": true, "image": true, "profile": true, "network": true,
 		"ip": true, "mac": true, "ready_timeout": true,
 	}
@@ -266,27 +264,27 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.Name) == "" {
 		return errors.New("stack name must not be empty")
 	}
-	if len(c.Builds) == 0 && len(c.Networks) == 0 && len(c.VMs) == 0 {
-		return errors.New("stack must define at least one build, network, or VM")
+	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.VMs) == 0 {
+		return errors.New("stack must define at least one image, network, or VM")
 	}
-	for name, build := range c.Builds {
-		if name == "" || build.Directory == "" || build.Tag == "" {
-			return fmt.Errorf("build %q requires directory and tag", name)
+	for tag, image := range c.Images {
+		if strings.TrimSpace(tag) == "" || image.Build == "" {
+			return fmt.Errorf("image %q requires build", tag)
 		}
-		directoryInfo, err := os.Stat(build.Directory)
+		directoryInfo, err := os.Stat(image.Build)
 		if err != nil {
-			return fmt.Errorf("build %q directory %q: %w", name, build.Directory, err)
+			return fmt.Errorf("image %q build directory %q: %w", tag, image.Build, err)
 		}
 		if !directoryInfo.IsDir() {
-			return fmt.Errorf("build %q directory %q is not a directory", name, build.Directory)
+			return fmt.Errorf("image %q build directory %q is not a directory", tag, image.Build)
 		}
-		entrypoint := filepath.Join(build.Directory, vmbuild.Entrypoint)
+		entrypoint := filepath.Join(image.Build, vmbuild.Entrypoint)
 		fileInfo, err := os.Stat(entrypoint)
 		if err != nil {
-			return fmt.Errorf("build %q entrypoint %q: %w", name, entrypoint, err)
+			return fmt.Errorf("image %q build entrypoint %q: %w", tag, entrypoint, err)
 		}
 		if fileInfo.IsDir() {
-			return fmt.Errorf("build %q entrypoint %q is not a file", name, entrypoint)
+			return fmt.Errorf("image %q build entrypoint %q is not a file", tag, entrypoint)
 		}
 	}
 	for name, network := range c.Networks {
@@ -299,13 +297,8 @@ func (c Config) Validate() error {
 	}
 	published := make(map[string]string)
 	for name, vm := range c.VMs {
-		if (vm.Build == "") == (vm.Image == "") {
-			return fmt.Errorf("VM %q must set exactly one of build or image", name)
-		}
-		if vm.Build != "" {
-			if _, ok := c.Builds[vm.Build]; !ok {
-				return fmt.Errorf("VM %q references unknown build %q", name, vm.Build)
-			}
+		if vm.Image == "" {
+			return fmt.Errorf("VM %q requires image", name)
 		}
 		if err := guestenv.Validate(vm.Env); err != nil {
 			return fmt.Errorf("VM %q env: %w", name, err)
@@ -406,10 +399,7 @@ func (c Config) VMOrder() ([]string, error) {
 }
 
 func (c Config) ImageFor(vm VMConfig) string {
-	if vm.Image != "" {
-		return vm.Image
-	}
-	return c.Builds[vm.Build].Tag
+	return vm.Image
 }
 
 func SortedKeys[V any](items map[string]V) []string {

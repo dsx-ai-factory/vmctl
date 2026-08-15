@@ -136,13 +136,11 @@ The finished `examples/kubernetes-3-node/vm.yaml` should resemble:
 ```yaml
 name: kubernetes-3-node
 
-builds:
-  node:
-    directory: ./build/node
-    tag: examples/kubernetes-node
-  gateway:
-    directory: ./build/gateway
-    tag: examples/kubernetes-gateway
+images:
+  examples/kubernetes-node:
+    build: ./build/node
+  examples/kubernetes-gateway:
+    build: ./build/gateway
 
 networks:
   admin:
@@ -152,14 +150,14 @@ networks:
 
 vms:
   gateway:
-    build: gateway
+    image: examples/kubernetes-gateway
     allow_egress: true
     networks:
       admin:
         ip: 10.80.0.1/24
 
   control-1:
-    build: node
+    image: examples/kubernetes-node
     cpus: 2
     memory: 4GiB
     depends_on: [gateway]
@@ -170,7 +168,7 @@ vms:
         ip: 10.81.0.11/24
 
   worker-1:
-    build: node
+    image: examples/kubernetes-node
     cpus: 2
     memory: 4GiB
     depends_on: [control-1]
@@ -181,7 +179,7 @@ vms:
         ip: 10.81.0.12/24
 
   worker-2:
-    build: node
+    image: examples/kubernetes-node
     cpus: 2
     memory: 4GiB
     depends_on: [control-1]

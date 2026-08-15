@@ -1,12 +1,10 @@
 name: nico-e2e
 
-builds:
-  gateway:
-    directory: ../kubernetes-3-node/gateway
-    tag: kubernetes-3-node/gateway
-  site-controller:
-    directory: site-controller
-    tag: nico-e2e/site-controller
+images:
+  kubernetes-3-node/gateway:
+    build: ../kubernetes-3-node/gateway
+  nico-e2e/site-controller:
+    build: site-controller
 
 networks:
   site-controller:
@@ -16,7 +14,7 @@ networks:
 
 vms:
   nico-gateway:
-    build: gateway
+    image: kubernetes-3-node/gateway
     nics:
       - network: site-controller
         ip: 10.120.0.1/24
@@ -33,7 +31,7 @@ vms:
     ready_timeout: 10m
 
   site-controller-1:
-    build: site-controller
+    image: nico-e2e/site-controller
     nics:
       - network: site-controller
         ip: 10.120.0.11/24
@@ -48,7 +46,7 @@ vms:
     depends_on: [nico-gateway]
 
   site-controller-2:
-    build: site-controller
+    image: nico-e2e/site-controller
     nics:
       - network: site-controller
         ip: 10.120.0.12/24
@@ -63,7 +61,7 @@ vms:
     depends_on: [nico-gateway]
 
   site-controller-3:
-    build: site-controller
+    image: nico-e2e/site-controller
     nics:
       - network: site-controller
         ip: 10.120.0.13/24

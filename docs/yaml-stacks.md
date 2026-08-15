@@ -22,13 +22,18 @@ references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
 
-Builds require `directory` and `tag`. A VM requires exactly one of
-`build` or `image`; it may also set `profile`, `cpus`, `memory_mib`, `nics`,
+Locally built images are declared under `images`, keyed by their image tag;
+each image requires a `build` directory containing `Image.pkr.hcl`. A VM
+requires `image`; it may also set `profile`, `cpus`, `memory_mib`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
 `nics` is an ordered sequence whose entries require `network` and may set
 optional `ip` and `mac` values:
 
 ```yaml
+images:
+  demo/node:
+    build: ./node
+
 vms:
   node:
     image: demo/node
@@ -39,6 +44,10 @@ vms:
       - network: dataplane
         ip: 10.81.0.11/24
 ```
+
+Images without a local build do not need an `images` entry; VMs refer to their
+existing catalog tag directly. `stack build` accepts image tags to select a
+subset of locally built images.
 
 The sequence order is the guest NIC order. Omitted MACs are derived from the
 machine and network UUIDs and remain stable across restarts. Explicit MACs are

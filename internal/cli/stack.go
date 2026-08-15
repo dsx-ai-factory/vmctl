@@ -82,14 +82,14 @@ func (c *CLI) stack(args []string) int {
 func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 	names := selected
 	if len(names) == 0 {
-		names = vmstack.SortedKeys(config.Builds)
+		names = vmstack.SortedKeys(config.Images)
 	}
-	for _, name := range names {
-		build, ok := config.Builds[name]
+	for _, tag := range names {
+		image, ok := config.Images[tag]
 		if !ok {
-			return c.fail(fmt.Errorf("unknown build %q", name))
+			return c.fail(fmt.Errorf("unknown image %q", tag))
 		}
-		if code := c.build([]string{"-t", build.Tag, build.Directory}); code != 0 {
+		if code := c.build([]string{"-t", tag, image.Build}); code != 0 {
 			return code
 		}
 	}
@@ -102,13 +102,12 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			return code
 		}
 	} else {
-		for _, name := range vmstack.SortedKeys(config.Builds) {
-			build := config.Builds[name]
-			if _, err := c.Store.ResolveImage(build.Tag); err != nil {
+		for _, tag := range vmstack.SortedKeys(config.Images) {
+			if _, err := c.Store.ResolveImage(tag); err != nil {
 				if !errors.Is(err, identifier.ErrNotFound) {
 					return c.fail(err)
 				}
-				if code := c.stackBuild(config, []string{name}); code != 0 {
+				if code := c.stackBuild(config, []string{tag}); code != 0 {
 					return code
 				}
 			}

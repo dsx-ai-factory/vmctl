@@ -19,12 +19,12 @@ func writeConfig(t *testing.T, data string) string {
 
 func TestLoadStrictConfigAndResolvePaths(t *testing.T) {
 	path := writeConfig(t, `name: demo
-builds:
-  base: {directory: ./build, tag: demo/base}
+images:
+  demo/base: {build: ./build}
 networks:
   lab: {mtu: 1400}
 vms:
-  gateway: {build: base, network: lab}
+  gateway: {image: demo/base, network: lab}
   node:
     image: demo/node
     network: lab
@@ -43,8 +43,8 @@ vms:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !filepath.IsAbs(config.Builds["base"].Directory) {
-		t.Fatalf("paths were not resolved: %#v", config.Builds["base"])
+	if !filepath.IsAbs(config.Images["demo/base"].Build) {
+		t.Fatalf("paths were not resolved: %#v", config.Images["demo/base"])
 	}
 	order, err := config.VMOrder()
 	if err != nil || strings.Join(order, ",") != "gateway,node" {
@@ -58,6 +58,9 @@ vms:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(normalized), "images:\n") || strings.Contains(string(normalized), "builds:\n") {
+		t.Fatalf("normalized config did not emit image-owned builds:\n%s", normalized)
+	}
 	if strings.Contains(string(normalized), "1000000000") || !strings.Contains(string(normalized), "interval: 1s") {
 		t.Fatalf("normalized probe durations are not strings:\n%s", normalized)
 	}
@@ -65,12 +68,14 @@ vms:
 
 func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 	for name, data := range map[string]string{
-		"unknown":   "vms:\n  node: {image: x, surprise: true}\n",
-		"alias":     "vms:\n  node: &node {image: x}\n",
-		"duplicate": "vms:\n  one: {image: x}\nvms:\n  two: {image: x}\n",
-		"scalar":    "vms:\n  node: {image: 42}\n",
-		"duration":  "vms:\n  node: {image: x, wait_ready: true, ready_timeout: soon}\n",
-		"cycle":     "vms:\n  one: {image: x, depends_on: [two]}\n  two: {image: x, depends_on: [one]}\n",
+		"unknown":          "vms:\n  node: {image: x, surprise: true}\n",
+		"alias":            "vms:\n  node: &node {image: x}\n",
+		"duplicate":        "vms:\n  one: {image: x}\nvms:\n  two: {image: x}\n",
+		"scalar":           "vms:\n  node: {image: 42}\n",
+		"duration":         "vms:\n  node: {image: x, wait_ready: true, ready_timeout: soon}\n",
+		"cycle":            "vms:\n  one: {image: x, depends_on: [two]}\n  two: {image: x, depends_on: [one]}\n",
+		"old builds block": "builds:\n  base: {directory: ./build, tag: demo/base}\n",
+		"old VM build":     "vms:\n  node: {build: base}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writeConfig(t, data)); err == nil {
