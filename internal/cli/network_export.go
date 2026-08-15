@@ -6,9 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	vmnetwork "github.com/awrenn/vm/internal/network"
@@ -22,14 +26,16 @@ type networkExportView struct {
 
 func (c *CLI) networkExport(args []string) int {
 	flags := flag.NewFlagSet("network export", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	format := flags.String("format", "text", "output format: text or json")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm network export", err))
 	}
 	if flags.NArg() != 1 || (*format != "text" && *format != "json") {
-		fmt.Fprintln(c.Stderr, "usage: vm network export [--format text|json] <network>")
-		return 2
+		return c.usageFail(requiredInput("network", "vm network export", "vm network export [--format text|json] <network>"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	network, err := c.resolveNetwork(flags.Arg(0))
 	if err != nil {
@@ -37,7 +43,7 @@ func (c *CLI) networkExport(args []string) int {
 	}
 	manager, ok := c.Network.(vmnetwork.ExportManager)
 	if !ok {
-		return c.fail(errors.New("network backend does not support host exports"))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network exports are not supported by this VM backend"})
 	}
 	export, err := c.Store.NetworkExport(network.ID)
 	created := false
@@ -78,7 +84,7 @@ func (c *CLI) networkExport(args []string) int {
 	export.OperationState = domain.ExportReady
 	export.UpdatedAt = time.Now().UTC()
 	if err := c.Store.UpdateNetworkExport(export); err != nil {
-		return c.fail(fmt.Errorf("record published network export: %w", err))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network export changed but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "observed runtime state", Value: "exported"}, {Label: "saved state", Value: "hidden"}}, Hint: fmt.Sprintf("run 'vm network inspect %s' before retrying", network.Name), Cause: err})
 	}
 	observed, err := manager.Observe(ctx, network, export)
 	if err != nil {
@@ -89,8 +95,10 @@ func (c *CLI) networkExport(args []string) int {
 
 func (c *CLI) networkHide(args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm network hide <network>")
-		return 2
+		return c.usageFail(requiredInput("network", "vm network hide", "vm network hide <network>"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	network, err := c.resolveNetwork(args[0])
 	if err != nil {
@@ -98,14 +106,14 @@ func (c *CLI) networkHide(args []string) int {
 	}
 	export, err := c.Store.NetworkExport(network.ID)
 	if errors.Is(err, identifier.ErrNotFound) {
-		return c.fail(fmt.Errorf("network %q has never been exported", network.Name))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "network has not been exported", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Hint: fmt.Sprintf("run 'vm network export %s' to export it", network.Name), Cause: err})
 	}
 	if err != nil {
 		return c.fail(err)
 	}
 	manager, ok := c.Network.(vmnetwork.ExportManager)
 	if !ok {
-		return c.fail(errors.New("network backend does not support host exports"))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network exports are not supported by this VM backend"})
 	}
 	previous := export
 	export.OperationState = domain.ExportApplying
@@ -125,7 +133,7 @@ func (c *CLI) networkHide(args []string) int {
 	export.OperationState = domain.ExportReady
 	export.UpdatedAt = time.Now().UTC()
 	if err := c.Store.UpdateNetworkExport(export); err != nil {
-		return c.fail(fmt.Errorf("record hidden network export: %w", err))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network export changed but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "observed runtime state", Value: "hidden"}, {Label: "saved state", Value: "exported"}}, Hint: fmt.Sprintf("run 'vm network inspect %s' before retrying", network.Name), Cause: err})
 	}
 	fmt.Fprintln(c.Stdout, network.Name)
 	return 0
@@ -133,14 +141,16 @@ func (c *CLI) networkHide(args []string) int {
 
 func (c *CLI) networkInspect(args []string) int {
 	flags := flag.NewFlagSet("network inspect", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	format := flags.String("format", "text", "output format: text or json")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm network inspect", err))
 	}
 	if flags.NArg() != 1 || (*format != "text" && *format != "json") {
-		fmt.Fprintln(c.Stderr, "usage: vm network inspect [--format text|json] <network>")
-		return 2
+		return c.usageFail(requiredInput("network", "vm network inspect", "vm network inspect [--format text|json] <network>"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	network, err := c.resolveNetwork(flags.Arg(0))
 	if err != nil {
@@ -172,8 +182,10 @@ func (c *CLI) networkInspect(args []string) int {
 
 func (c *CLI) networkReconcile(args []string) int {
 	if len(args) != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm network reconcile")
-		return 2
+		return c.usageFail(unexpectedArguments("vm network reconcile", args, "vm network reconcile"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	networks, err := c.Store.ListNetworks()
 	if err != nil {
@@ -237,16 +249,21 @@ func (c *CLI) writeJSON(value any) int {
 func (c *CLI) exportFailure(err error, network, command string) int {
 	var privilege *vmnetwork.HostPrivilegeError
 	if errors.As(err, &privilege) {
-		if command == "hide" {
-			fmt.Fprintf(c.Stderr, "hide network %q failed to %s: %v\n", network, privilege.Operation, privilege.Err)
-		} else {
-			fmt.Fprintln(c.Stderr, privilege.Error())
+		executable, executableErr := os.Executable()
+		if executableErr != nil {
+			executable = "vm"
 		}
-		fmt.Fprintf(c.Stderr, "this action requires %s in the host network namespace\n", privilege.RequiredCapability())
-		fmt.Fprintf(c.Stderr, "retry with: sudo vm network %s %s\n", command, network)
-		return 1
+		retry := fmt.Sprintf("sudo %s --state-dir %s network %s %s", shellArgument(executable), shellArgument(c.Store.Dir()), command, shellArgument(network))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to " + map[string]string{"export": "export the network", "hide": "hide the network export"}[command], Fields: []diagnostic.Field{{Label: "network", Value: network}, {Label: "required capability", Value: privilege.RequiredCapability()}}, Hint: "retry with '" + retry + "'", Cause: err, Related: []error{executableErr}})
 	}
 	return c.fail(err)
+}
+
+func shellArgument(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n'\"") {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
 func (c *CLI) resolveNetwork(target string) (domain.Network, error) {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/state"
@@ -48,15 +49,22 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 				attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap})
 			}
 			if err := r.Network.Release(ctx, attachment); err != nil {
-				return fmt.Errorf("clean stale runtime for %q: %w", machine.Name, err)
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stale machine runtime could not be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "stage", Value: "release machine networking"}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: "inspect the machine and its network interfaces before retrying", Cause: err}
 			}
 		}
 	}
 	if len(stale) == 0 {
 		return nil
 	}
-	_, err = r.Store.ReconcileRuntimes(stale)
-	return err
+	reconciled, err := r.Store.ReconcileRuntimes(stale)
+	if err == nil {
+		return nil
+	}
+	fields := []diagnostic.Field{{Label: "saved state", Value: "running"}, {Label: "observed runtime state", Value: "stopped"}}
+	if len(reconciled) == 1 {
+		fields = append([]diagnostic.Field{{Label: "machine", Value: reconciled[0].Name}}, fields...)
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stale machine runtime was cleaned but its saved state could not be updated", Fields: fields, Hint: "resolve the state database problem and retry machine inspection", Cause: err}
 }
 
 func QEMUAlive(machine domain.Machine) bool {

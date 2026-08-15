@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"strings"
+
+	"github.com/awrenn/vm/internal/diagnostic"
 )
 
 type repeatedString []string
@@ -41,10 +43,10 @@ func (options machineNetworkOptions) attachments() ([]machineNetworkOption, erro
 	indexes := make(map[string]int, len(networks))
 	for _, name := range networks {
 		if name == "" {
-			return nil, fmt.Errorf("--network requires a non-empty name")
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network name cannot be empty", Fields: []diagnostic.Field{{Label: "option", Value: "--network"}}}
 		}
 		if _, exists := indexes[name]; exists {
-			return nil, fmt.Errorf("network %q may be attached only once", name)
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "network", Value: name}}, Hint: "specify each network only once"}
 		}
 		indexes[name] = len(attachments)
 		attachments = append(attachments, machineNetworkOption{Name: name})
@@ -57,16 +59,16 @@ func (options machineNetworkOptions) attachments() ([]machineNetworkOption, erro
 		}
 		if !qualified {
 			if len(attachments) != 1 {
-				return nil, fmt.Errorf("unqualified --ip %q requires exactly one network; use --ip <network>:<CIDR>", value)
+				return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address does not identify a network", Fields: []diagnostic.Field{{Label: "received IP", Value: value}, {Label: "attached networks", Value: strings.Join(networks, ", ")}}, Hint: "use '--ip <network>:<CIDR>'"}
 			}
 			name = attachments[0].Name
 		}
 		index, attached := indexes[name]
 		if !attached {
-			return nil, fmt.Errorf("--ip references unattached network %q", name)
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address references an unattached network", Fields: []diagnostic.Field{{Label: "network", Value: name}, {Label: "received IP", Value: value}}, Hint: fmt.Sprintf("attach the network with '--network %s' or correct the --ip value", name)}
 		}
 		if attachments[index].IP != "" {
-			return nil, fmt.Errorf("network %q may have only one --ip value", name)
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network has more than one IP address", Fields: []diagnostic.Field{{Label: "network", Value: name}, {Label: "received IPs", Value: attachments[index].IP + ", " + cidr}}, Hint: "specify at most one --ip value for each network"}
 		}
 		attachments[index].IP = cidr
 	}
@@ -79,13 +81,17 @@ func parseIPOption(value string) (name, cidr string, qualified bool, err error) 
 	}
 	name, rawCIDR, found := strings.Cut(value, ":")
 	if !found || name == "" || rawCIDR == "" {
-		return "", "", false, fmt.Errorf("invalid --ip %q: want CIDR or <network>:<CIDR>", value)
+		return "", "", false, invalidIP(value, nil)
 	}
 	normalized, normalizeErr := normalizeCIDR(rawCIDR)
 	if normalizeErr != nil {
-		return "", "", false, fmt.Errorf("invalid --ip %q: %w", value, normalizeErr)
+		return "", "", false, invalidIP(value, normalizeErr)
 	}
 	return name, normalized, true, nil
+}
+
+func invalidIP(value string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--ip"}, {Label: "received value", Value: value}, {Label: "expected format", Value: "<CIDR> or <network>:<CIDR>"}}, Cause: cause}
 }
 
 func normalizeCIDR(value string) (string, error) {

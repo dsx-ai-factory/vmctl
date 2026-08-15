@@ -2,6 +2,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/macaddr"
@@ -90,7 +92,10 @@ func retainedNamespace(pid int, prefix string) (string, error) {
 
 func startNamespaceProcess(ctx context.Context, command *exec.Cmd, ready func(string) bool) (int, error) {
 	if err := command.Start(); err != nil {
-		return 0, fmt.Errorf("start rootless network namespace: %w", err)
+		if errors.Is(err, exec.ErrNotFound) {
+			return 0, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a required networking tool is not installed", Fields: []diagnostic.Field{{Label: "required executable", Value: command.Args[0]}, {Label: "provided by", Value: networkingPackage(command.Args[0])}}, Hint: "install " + networkingPackage(command.Args[0]) + " and retry", Cause: err}
+		}
+		return 0, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "rootless network namespace could not start", Fields: []diagnostic.Field{{Label: "executable", Value: command.Args[0]}}, Hint: "run 'vm doctor' to inspect host networking support", Cause: err}
 	}
 	pid := command.Process.Pid
 	go func() { _ = command.Wait() }()
@@ -99,7 +104,7 @@ func startNamespaceProcess(ctx context.Context, command *exec.Cmd, ready func(st
 	defer ticker.Stop()
 	for {
 		if !processAlive(pid) {
-			return 0, fmt.Errorf("rootless network namespace process exited; install the vm AppArmor profile on Ubuntu")
+			return 0, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "rootless network namespace could not start", Fields: []diagnostic.Field{{Label: "executable", Value: command.Args[0]}, {Label: "reason", Value: "blocked by host security policy"}}, Hint: "run 'just setup-dev' to authorize the repository-built vm executable"}
 		}
 		targetNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
 		if readErr == nil && ready(targetNamespace) {
@@ -108,9 +113,20 @@ func startNamespaceProcess(ctx context.Context, command *exec.Cmd, ready func(st
 		select {
 		case <-ctx.Done():
 			_ = syscall.Kill(pid, syscall.SIGTERM)
-			return 0, fmt.Errorf("wait for rootless network namespace: %w", ctx.Err())
+			return 0, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "rootless network namespace did not become ready", Fields: []diagnostic.Field{{Label: "timeout", Value: "15s"}}, Hint: "run 'vm doctor' to inspect host networking support", Cause: ctx.Err()}
 		case <-ticker.C:
 		}
+	}
+}
+
+func networkingPackage(executable string) string {
+	switch filepath.Base(executable) {
+	case "unshare", "nsenter":
+		return "util-linux"
+	case "ip":
+		return "iproute2"
+	default:
+		return filepath.Base(executable)
 	}
 }
 
@@ -151,14 +167,14 @@ func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
 func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (domain.NetworkAttachment, error) {
 	anchor, holder, err := m.namespace(ctx)
 	if err != nil {
-		return domain.NetworkAttachment{}, err
+		return domain.NetworkAttachment{}, networkPreparationError(machine, "create or recover shared network namespace", "", "", err)
 	}
 	attachment := domain.NetworkAttachment{
 		NamespacePID: anchor, NamespaceHolderPID: holder, AllowEgress: machine.AllowEgress,
 	}
 	if err := m.reconcileBridges(ctx, anchor); err != nil {
 		_ = m.Processes.Stop(holder)
-		return domain.NetworkAttachment{}, err
+		return domain.NetworkAttachment{}, networkPreparationError(machine, "prepare network bridges", "", "", err)
 	}
 	openTap := m.OpenTap
 	if openTap == nil {
@@ -173,13 +189,13 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		tap := tapName(machine.ID, network.ID, index)
 		if err := m.prepareTap(ctx, anchor, network, tap); err != nil {
 			m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
-			return domain.NetworkAttachment{}, fmt.Errorf("prepare network %q: %w", network.Name, err)
+			return domain.NetworkAttachment{}, networkPreparationError(machine, "attach TAP interface to bridge", network.Name, tap, err)
 		}
 		tapFile, openErr := openTap(ctx, anchor, tap)
 		if openErr != nil {
 			_ = m.releaseTap(ctx, anchor, tap)
 			m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
-			return domain.NetworkAttachment{}, fmt.Errorf("open network %q TAP: %w", network.Name, openErr)
+			return domain.NetworkAttachment{}, networkPreparationError(machine, "open TAP interface", network.Name, tap, openErr)
 		}
 		attachment.NICs = append(attachment.NICs, domain.NICAttachment{
 			NetworkID: network.ID, Bridge: network.Bridge, Tap: tap, MTU: network.MTU, TapFile: tapFile,
@@ -192,7 +208,7 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 	attachment.NamespaceFile, err = openNetNS(anchor)
 	if err != nil {
 		m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
-		return domain.NetworkAttachment{}, fmt.Errorf("retain network namespace: %w", err)
+		return domain.NetworkAttachment{}, networkPreparationError(machine, "retain network namespace", "", "", err)
 	}
 	openUserNS := m.OpenUserNS
 	if openUserNS == nil {
@@ -202,9 +218,25 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 	if err != nil {
 		_ = attachment.NamespaceFile.Close()
 		m.cleanupPrepared(ctx, anchor, holder, attachment.NICs)
-		return domain.NetworkAttachment{}, fmt.Errorf("retain user namespace: %w", err)
+		return domain.NetworkAttachment{}, networkPreparationError(machine, "retain user namespace", "", "", err)
 	}
 	return attachment, nil
+}
+
+func networkPreparationError(machine domain.Machine, stage, network, iface string, cause error) error {
+	var structured *diagnostic.Error
+	if errors.As(cause, &structured) {
+		return cause
+	}
+	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
+	if network != "" {
+		fields = append(fields, diagnostic.Field{Label: "network", Value: network})
+	}
+	if iface != "" {
+		fields = append(fields, diagnostic.Field{Label: "interface", Value: iface})
+	}
+	fields = append(fields, diagnostic.Field{Label: "stage", Value: stage})
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine network preparation failed", Fields: fields, Hint: "run 'vm doctor' to inspect host networking support", Cause: cause}
 }
 
 func (m *LinuxManager) cleanupPrepared(ctx context.Context, anchor, holder int, nics []domain.NICAttachment) {
@@ -312,7 +344,7 @@ func (m *LinuxManager) Destroy(ctx context.Context, network domain.Network) erro
 		return nil
 	}
 	if err := m.inNamespace(ctx, anchor, "ip", "link", "delete", network.Bridge); err != nil {
-		return fmt.Errorf("destroy network %q: %w", network.Name, err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network runtime cleanup failed", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stage", Value: "delete bridge"}}, Hint: "inspect the network namespace before retrying", Cause: err}
 	}
 	return nil
 }

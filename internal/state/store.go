@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"maps"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/macaddr"
@@ -79,14 +81,14 @@ func (s *Store) ResolveImage(target string) (domain.Image, error) {
 	}
 	candidate, err := resolveImageVersionCandidate(target, images)
 	if err != nil {
-		return domain.Image{}, err
+		return domain.Image{}, resourceLookupError("image", target, "hash", "image list", err)
 	}
 	for _, image := range images {
 		if strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:") == candidate.ID {
 			return image, nil
 		}
 	}
-	return domain.Image{}, identifier.ErrNotFound
+	return domain.Image{}, resourceLookupError("image", target, "hash", "image list", identifier.ErrNotFound)
 }
 
 // CheckImageBuild prevents a legacy, externally-owned artifact from being
@@ -154,7 +156,12 @@ func (s *Store) RemoveImage(target string) ([]domain.Image, error) {
 		}
 		if len(blockers) != 0 {
 			sort.Slice(blockers, func(i, j int) bool { return blockers[i].Name < blockers[j].Name })
-			return &ImageInUseError{Target: target, Machines: blockers}
+			cause := &ImageInUseError{Target: target, Machines: blockers}
+			lines := make([]string, 0, len(blockers))
+			for _, blocker := range blockers {
+				lines = append(lines, fmt.Sprintf("%s  %s", shortReference(blocker.ID), blocker.Name))
+			}
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "image cannot be deleted while machines use it", Fields: []diagnostic.Field{{Label: "requested image", Value: target}, {Label: "dependent machines", Lines: lines}}, Hint: fmt.Sprintf("destroy the machines first, or use 'vm image delete --force %s'", target), Cause: cause}
 		}
 		if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_tags
 WHERE version_id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
@@ -247,7 +254,14 @@ func (s *Store) AddNetwork(network domain.Network) error {
 		}
 		for _, existing := range networks {
 			if existing.Name == network.Name {
-				return fmt.Errorf("%w: %q", ErrNetworkExists, network.Name)
+				return &diagnostic.Error{
+					Code: diagnostic.CodeConflict, Summary: "network name is already in use",
+					Fields: []diagnostic.Field{
+						{Label: "requested name", Value: network.Name},
+						{Label: "existing network", Value: fmt.Sprintf("%s (%s)", existing.Name, shortReference(existing.ID))},
+					},
+					Hint: "choose a different network name", Cause: ErrNetworkExists,
+				}
 			}
 		}
 		if err := insertNetwork(conn, network); err != nil {
@@ -294,14 +308,14 @@ func (s *Store) ResolveNetwork(target string) (domain.Network, error) {
 	}
 	candidate, err := resolveNetworkCandidate(target, networks)
 	if err != nil {
-		return domain.Network{}, err
+		return domain.Network{}, resourceLookupError("network", target, "ID", "network list", err)
 	}
 	for _, network := range networks {
 		if network.ID == candidate.ID {
 			return network, nil
 		}
 	}
-	return domain.Network{}, identifier.ErrNotFound
+	return domain.Network{}, resourceLookupError("network", target, "ID", "network list", identifier.ErrNotFound)
 }
 
 func (s *Store) ListNetworkExports() ([]domain.NetworkExport, error) {
@@ -374,7 +388,7 @@ func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
 		}
 		candidate, err := resolveNetworkCandidate(target, networks)
 		if err != nil {
-			return err
+			return resourceLookupError("network", target, "ID", "network list", err)
 		}
 		for _, network := range networks {
 			if network.ID != candidate.ID {
@@ -384,12 +398,18 @@ func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
 			if err != nil {
 				return err
 			}
+			var attached []string
 			for _, machine := range machines {
 				for _, nic := range machine.NICs {
 					if nic.NetworkID == network.ID || nic.NetworkName == network.Name {
-						return fmt.Errorf("%w: machine %q uses %q", ErrNetworkInUse, machine.Name, network.Name)
+						attached = append(attached, fmt.Sprintf("%s  %s", shortReference(machine.ID), machine.Name))
+						break
 					}
 				}
+			}
+			if len(attached) != 0 {
+				sort.Strings(attached)
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while machines use it", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "attached machines", Lines: attached}}, Hint: "destroy the attached machines before deleting the network", Cause: ErrNetworkInUse}
 			}
 			exports, err := listNetworkExports(conn)
 			if err != nil {
@@ -397,7 +417,7 @@ func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
 			}
 			for _, export := range exports {
 				if export.NetworkID == network.ID && (export.DesiredState == domain.ExportVisible || export.OperationState == domain.ExportApplying) {
-					return fmt.Errorf("%w: network %q has a visible export; run vm network hide %s first", ErrNetworkInUse, network.Name, network.Name)
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while it is exported", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Hint: fmt.Sprintf("run 'vm network hide %s' first", network.Name), Cause: ErrNetworkInUse}
 				}
 			}
 			if _, err := conn.ExecContext(context.Background(), `DELETE FROM networks WHERE id = ?`, network.ID); err != nil {
@@ -406,7 +426,7 @@ func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
 			removed = network
 			return nil
 		}
-		return identifier.ErrNotFound
+		return resourceLookupError("network", target, "ID", "network list", identifier.ErrNotFound)
 	})
 	return removed, err
 }
@@ -457,7 +477,7 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 		}
 		candidate, err := identifier.Resolve(target, candidates(machines))
 		if err != nil {
-			return err
+			return resourceLookupError("machine", target, "ID", "list", err)
 		}
 		if err := checkMachineConflicts(clone, machines, ""); err != nil {
 			return err
@@ -547,14 +567,14 @@ func (s *Store) Resolve(target string) (domain.Machine, error) {
 	}
 	candidate, err := identifier.Resolve(target, candidates(machines))
 	if err != nil {
-		return domain.Machine{}, err
+		return domain.Machine{}, resourceLookupError("machine", target, "ID", "list", err)
 	}
 	for _, machine := range machines {
 		if machine.ID == candidate.ID {
 			return machine, nil
 		}
 	}
-	return domain.Machine{}, identifier.ErrNotFound
+	return domain.Machine{}, resourceLookupError("machine", target, "ID", "list", identifier.ErrNotFound)
 }
 
 func (s *Store) Remove(target string) (domain.Machine, error) {
@@ -573,10 +593,18 @@ func (s *Store) Remove(target string) (domain.Machine, error) {
 				continue
 			}
 			if len(machine.Publications) != 0 {
-				return fmt.Errorf("machine %q has published ports; run vm destroy -f to unpublish them", machine.Name)
+				return &diagnostic.Error{
+					Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed while ports are published",
+					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "published ports", Value: strconv.Itoa(len(machine.Publications))}},
+					Hint:   fmt.Sprintf("use 'vm destroy --force %s' to unpublish its ports and destroy it", machine.Name),
+				}
 			}
 			if machine.State != domain.MachineStopped {
-				return fmt.Errorf("%w: %q is %s", ErrMachineRunning, machine.Name, machine.State)
+				return &diagnostic.Error{
+					Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed",
+					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "stopped"}},
+					Hint:   fmt.Sprintf("run 'vm stop %s' first, or use 'vm destroy --force %s'", machine.Name, machine.Name), Cause: ErrMachineRunning,
+				}
 			}
 			if _, err := conn.ExecContext(context.Background(), `DELETE FROM machines WHERE id = ?`, machine.ID); err != nil {
 				return fmt.Errorf("remove machine %q: %w", machine.Name, err)
@@ -584,7 +612,7 @@ func (s *Store) Remove(target string) (domain.Machine, error) {
 			removed = machine
 			return nil
 		}
-		return identifier.ErrNotFound
+		return resourceLookupError("machine", target, "ID", "list", identifier.ErrNotFound)
 	})
 	return removed, err
 }
@@ -652,11 +680,11 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 	localPublications := make(map[string]struct{}, len(machine.Publications))
 	for _, publication := range machine.Publications {
 		if publication.ListenAddress != "127.0.0.1" || publication.Protocol != "tcp" || publication.HostPort < 1 || publication.HostPort > 65535 || publication.GuestPort < 1 || publication.GuestPort > 65535 {
-			return fmt.Errorf("machine %q has invalid port publication", machine.Name)
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publication is invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)}, {Label: "guest endpoint", Value: fmt.Sprintf("%d/%s", publication.GuestPort, publication.Protocol)}}}
 		}
 		key := fmt.Sprintf("%s:%d/%s", publication.ListenAddress, publication.HostPort, publication.Protocol)
 		if _, duplicate := localPublications[key]; duplicate {
-			return fmt.Errorf("machine %q publishes host port %s more than once", machine.Name, key)
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host port is already published", Fields: []diagnostic.Field{{Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)}, {Label: "existing machine", Value: machine.Name}, {Label: "existing guest port", Value: strconv.Itoa(publication.GuestPort)}}, Hint: "choose another host port or remove the existing publication"}
 		}
 		localPublications[key] = struct{}{}
 		for _, other := range existing {
@@ -665,7 +693,7 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 			}
 			for _, occupied := range other.Publications {
 				if publication.ListenAddress == occupied.ListenAddress && publication.Protocol == occupied.Protocol && publication.HostPort == occupied.HostPort {
-					return fmt.Errorf("host port %s:%d/%s is already published by machine %q", publication.ListenAddress, publication.HostPort, publication.Protocol, other.Name)
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host port is already published", Fields: []diagnostic.Field{{Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)}, {Label: "existing machine", Value: other.Name}, {Label: "existing guest port", Value: strconv.Itoa(occupied.GuestPort)}}, Hint: "choose another host port or remove the existing publication"}
 				}
 			}
 		}
@@ -678,12 +706,12 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 			networkIdentity = nic.NetworkName
 		}
 		if _, duplicate := networks[networkIdentity]; duplicate {
-			return fmt.Errorf("machine %q attaches network %q more than once", machine.Name, nic.NetworkName)
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: nic.NetworkName}}, Hint: "specify each network only once"}
 		}
 		networks[networkIdentity] = struct{}{}
 		if nic.MAC != "" {
 			if _, duplicate := macs[nic.MAC]; duplicate {
-				return fmt.Errorf("%w: %s appears on multiple NICs for %q", ErrMACExists, nic.MAC, machine.Name)
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "MAC address is used by more than one NIC", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "MAC address", Value: nic.MAC}}, Cause: ErrMACExists}
 			}
 			macs[nic.MAC] = struct{}{}
 		}
@@ -693,15 +721,22 @@ func checkMachineConflicts(machine domain.Machine, existing []domain.Machine, ex
 			continue
 		}
 		if current.Name == machine.Name {
-			return fmt.Errorf("%w: %q", ErrNameExists, machine.Name)
+			return &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "machine name is already in use",
+				Fields: []diagnostic.Field{
+					{Label: "requested name", Value: machine.Name},
+					{Label: "existing machine", Value: fmt.Sprintf("%s (%s)", current.Name, shortReference(current.ID))},
+				},
+				Hint: "choose a different machine name", Cause: ErrNameExists,
+			}
 		}
 		if machine.VsockCID != 0 && current.VsockCID == machine.VsockCID {
-			return fmt.Errorf("%w: %d", ErrCIDExists, machine.VsockCID)
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "vsock CID is already in use", Fields: []diagnostic.Field{{Label: "requested CID", Value: strconv.FormatUint(uint64(machine.VsockCID), 10)}, {Label: "existing machine", Value: current.Name}}, Cause: ErrCIDExists}
 		}
 		for _, nic := range machine.NICs {
 			for _, currentNIC := range current.NICs {
 				if nic.MAC != "" && currentNIC.NetworkName == nic.NetworkName && currentNIC.MAC == nic.MAC {
-					return fmt.Errorf("%w: %s on %q", ErrMACExists, nic.MAC, nic.NetworkName)
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "MAC address is already in use on the network", Fields: []diagnostic.Field{{Label: "network", Value: nic.NetworkName}, {Label: "MAC address", Value: nic.MAC}, {Label: "existing machine", Value: current.Name}}, Cause: ErrMACExists}
 				}
 			}
 		}

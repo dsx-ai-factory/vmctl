@@ -30,7 +30,7 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 	if len(spec.Command) == 0 {
 		conn, err := p.Dialer.DialContext(ctx, machine.VsockCID, 22)
 		if err != nil {
-			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: err.Error()}
+			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: connectionReason(ctx, err)}
 		}
 		defer conn.Close()
 		deadline, ok := ctx.Deadline()
@@ -41,10 +41,10 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 		}
 		banner := make([]byte, 4)
 		if _, err := io.ReadFull(conn, banner); err != nil {
-			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: err.Error()}
+			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: connectionReason(ctx, err)}
 		}
 		if string(banner) != "SSH-" {
-			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: fmt.Sprintf("invalid SSH banner prefix %q", banner)}
+			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: "invalid SSH response"}
 		}
 		return domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "SSH banner received"}
 	}
@@ -79,15 +79,14 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 	var stdout, stderr cappedBuffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err = command.Run()
-	detail := bounded(strings.TrimSpace(stdout.String() + "\n" + stderr.String()))
 	if err == nil {
-		return domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: detail}
+		return domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "command completed"}
 	}
 	if exit, ok := err.(*exec.ExitError); ok {
 		code := exit.ExitCode()
-		return domain.ProbeObservation{Status: domain.ProbeUnhealthy, ExitCode: &code, Detail: detail}
+		return domain.ProbeObservation{Status: domain.ProbeUnhealthy, ExitCode: &code, Detail: fmt.Sprintf("command exited with status %d", code)}
 	}
-	return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+	return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "SSH client could not be started"}
 }
 
 type cappedBuffer struct{ bytes.Buffer }

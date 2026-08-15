@@ -2,11 +2,14 @@ package probe
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 )
 
@@ -55,7 +58,11 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 	spec := selectedSpec(machine.Probes, kind)
 	if spec == nil {
 		observation := r.observation(machine, kind, domain.ProbeUnknown, "no "+kind+" probe registered", nil)
-		return observation, fmt.Errorf("machine %q has no %s probe", machine.Name, kind)
+		hint := ""
+		if kind == "readiness" {
+			hint = "configure a readiness probe or omit '--wait-ready'"
+		}
+		return observation, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine has no " + kind + " probe", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: hint}
 	}
 	requiredReboots := spec.Reboots
 	if requiredReboots == 0 && spec.Provider == "ssh" && machine.BootOnceNetwork {
@@ -65,10 +72,10 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 	for {
 		observation := r.Check(ctx, machine, kind)
 		if observation.Status == domain.ProbeUnavailable {
-			return observation, fmt.Errorf("machine %q %s probe unavailable: %s", machine.Name, kind, observation.Detail)
+			return observation, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "probe provider is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "probe", Value: kind}, {Label: "provider", Value: spec.Provider}}, Hint: "install or enable the provider before retrying"}
 		}
 		if spec.Provider == "cloud-init" && observation.Status == domain.ProbeUnhealthy && observation.Detail == "cloud-init failure marker received" {
-			return observation, fmt.Errorf("machine %q cloud-init readiness failed", machine.Name)
+			return observation, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cloud-init reported a readiness failure", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "inspect the machine console or cloud-init logs"}
 		}
 		if observation.Status == domain.ProbeHealthy {
 			if kind != "readiness" || spec.Provider != "ssh" || requiredReboots == 0 || reboots >= requiredReboots {
@@ -81,7 +88,8 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 		}
 		if !waitInterval(ctx, spec.Interval.Duration()) {
 			observation = r.observation(machine, kind, domain.ProbeUnhealthy, ctx.Err().Error(), nil)
-			return observation, fmt.Errorf("wait for machine %q %s: %w", machine.Name, kind, ctx.Err())
+			summary := "machine did not become " + map[string]string{"readiness": "ready", "health": "healthy"}[kind] + " before the timeout"
+			return observation, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "provider", Value: spec.Provider}, {Label: "last status", Value: observation.Detail}}, Hint: fmt.Sprintf("run 'vm health %s' and inspect the machine console", machine.Name), Cause: ctx.Err()}
 		}
 	}
 }
@@ -137,4 +145,20 @@ func BoundDetail(value string) string {
 		value = value[:len(value)-1]
 	}
 	return value + suffix
+}
+
+func connectionReason(ctx context.Context, err error) string {
+	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		return "connection timed out"
+	}
+	var op *net.OpError
+	if errors.As(err, &op) {
+		if strings.Contains(strings.ToLower(op.Err.Error()), "refused") {
+			return "connection refused"
+		}
+	}
+	if strings.Contains(strings.ToLower(err.Error()), "refused") {
+		return "connection refused"
+	}
+	return "connection unavailable"
 }

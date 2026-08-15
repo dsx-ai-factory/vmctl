@@ -37,3 +37,15 @@ func TestEnsureCreatesAndReusesIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestEnsureRejectsIncompleteIdentity(t *testing.T) {
+	dir := t.TempDir()
+	privatePath := dir + "/identity"
+	if err := os.WriteFile(privatePath, []byte("private"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Ensure(dir)
+	if err == nil || !strings.Contains(err.Error(), "managed SSH identity is incomplete") || !strings.Contains(err.Error(), "missing file: "+privatePath+".pub") {
+		t.Fatalf("Ensure error = %v", err)
+	}
+}

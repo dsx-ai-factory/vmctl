@@ -11,18 +11,18 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 )
 
-func TestQEMUStartErrorIsStructuredAndBounded(t *testing.T) {
+func TestQEMUStartErrorHidesRawLog(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "qemu.log")
 	if err := os.WriteFile(logPath, []byte("earlier detail\nqemu-system: failed to open /dev/example: Permission denied\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("exit status 1")
 	err := qemuStartError(domain.Machine{Name: "client"}, logPath, cause)
-	want := "could not start machine\n" +
+	want := "machine could not be started\n" +
 		"  machine: client\n" +
-		"  reason: qemu-system: failed to open /dev/example: Permission denied\n" +
-		"  hint: run `vm doctor` and retry the machine start"
-	if err.Error() != want || !errors.Is(err, cause) {
+		"  executable: qemu-system-x86_64\n" +
+		"  QEMU log: " + logPath
+	if err.Error() != want || !errors.Is(err, cause) || strings.Contains(err.Error(), "failed to open") {
 		t.Fatalf("start error = %q, want %q", err.Error(), want)
 	}
 }

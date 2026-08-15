@@ -3,7 +3,6 @@ package probe
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -31,17 +30,10 @@ func (p HTTPProvider) Check(ctx context.Context, machine domain.Machine, spec do
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: connectionReason(ctx, err)}
 	}
 	defer response.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(response.Body, maxDetail+1))
-	if readErr != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: readErr.Error()}
-	}
 	detail := "HTTP " + strconv.Itoa(response.StatusCode)
-	if len(body) != 0 {
-		detail += ": " + bounded(string(body))
-	}
 	for _, status := range spec.SuccessStatuses {
 		if response.StatusCode == status {
 			return domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: detail}

@@ -1,6 +1,6 @@
 # Error handling
 
-`vm` is incrementally adopting structured user-facing errors. A structured
+`vm` uses structured user-facing errors. A structured
 error has a short summary, ordered labeled context, an optional hint, a stable
 classification, and a wrapped cause. Its default `Error()` rendering omits the
 cause and omits `hint:` entirely when no hint exists.
@@ -17,8 +17,26 @@ failures are classified at a semantic boundary and remain available through
 message. Normal output does not expose implementation-oriented cause chains or
 secret values.
 
-The current structured vertical slice covers stack command validation and stack
-file access, type, and decoding errors. Other commands retain their historical
-messages while the staged migration in
-[`TODO/structured-errors-and-diagnostics.md`](../TODO/structured-errors-and-diagnostics.md)
-is completed.
+The stable classifications are `invalid_input`, `not_found`, `conflict`,
+`permission_denied`, `unavailable`, `timeout`, `corrupt`, and `internal`.
+Classifications are intended for Go error inspection; normal human output does
+not print the code.
+
+Structured diagnostics cover command and option validation, project and stack
+configuration, resource lookup and ambiguity, lifecycle and ownership
+conflicts, image builds and artifacts, machine disks and config drives, QEMU
+and QMP, networking and exports, publications, shell and probes, and state
+directory/SQLite failures. Resource ambiguity and dependency errors may carry
+indented multi-line fields. Degraded operations retain a primary cause and
+separate related cleanup or rollback causes; `errors.Is` and `errors.As`
+traverse all of them.
+
+Invocation errors exit with status 2. Operational failures exit with status 1.
+An unexpected error that has not reached a semantic adapter renders only
+`vm: operation failed`; this fail-closed fallback prevents accidental exposure
+of SQL, subprocess output, host paths, or credentials.
+
+Raw managed-subcommand capture remains opt-in planned work documented in
+[`TODO/subcommand-debug-logs.md`](../TODO/subcommand-debug-logs.md). Setting
+`VM_SUBCOMMAND_DEBUG_DIR` does not have an effect until that feature is
+implemented; normal diagnostics do not direct users to a nonexistent log.

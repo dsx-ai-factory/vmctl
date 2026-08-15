@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -96,6 +97,25 @@ func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
 	}
 	if want := "unfreeze,stop"; join(backend.commands) != want {
 		t.Fatalf("commands = %q, want %q", join(backend.commands), want)
+	}
+}
+
+func TestLifecycleStateErrorIsStructured(t *testing.T) {
+	store := state.New(t.TempDir())
+	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := (Service{Store: store, Backend: &fakeBackend{}}).Freeze(context.Background(), "node")
+	want := "machine cannot be frozen\n" +
+		"  machine: node\n" +
+		"  current state: stopped\n" +
+		"  required state: running\n" +
+		"  hint: run 'vm start node' first"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Freeze error = %q, want %q", err, want)
+	}
+	if !errors.Is(err, ErrInvalidState) {
+		t.Fatal("structured lifecycle error does not retain ErrInvalidState")
 	}
 }
 

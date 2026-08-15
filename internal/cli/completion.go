@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"strings"
+
+	"github.com/awrenn/vm/internal/diagnostic"
 )
 
 var commands = []string{
@@ -12,8 +14,7 @@ var commands = []string{
 
 func (c *CLI) completion(args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm completion <bash|zsh|fish>")
-		return 2
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "completion shell is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm completion <bash|zsh|fish>"}}})
 	}
 	var script string
 	switch args[0] {
@@ -37,8 +38,7 @@ compdef __vm_complete vm
 		script = `complete -c vm -f -a '(vm __complete (commandline -opc)[2..-1])'
 `
 	default:
-		fmt.Fprintf(c.Stderr, "vm: unsupported shell %q\n", args[0])
-		return 2
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "completion shell is not supported", Fields: []diagnostic.Field{{Label: "received shell", Value: args[0]}, {Label: "supported shells", Value: "bash, zsh, fish"}}})
 	}
 	fmt.Fprint(c.Stdout, script)
 	return 0

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 )
 
@@ -19,15 +20,15 @@ import (
 func (s *Store) PublishImage(image domain.Image) (domain.Image, error) {
 	source, err := os.Open(image.DiskPath)
 	if err != nil {
-		return domain.Image{}, fmt.Errorf("open built image artifact %q: %w", image.DiskPath, err)
+		return domain.Image{}, builtArtifactError(image.DiskPath, "missing or unreadable", err)
 	}
 	defer source.Close()
 	info, err := source.Stat()
 	if err != nil {
-		return domain.Image{}, fmt.Errorf("inspect built image artifact %q: %w", image.DiskPath, err)
+		return domain.Image{}, builtArtifactError(image.DiskPath, "cannot be inspected", err)
 	}
 	if !info.Mode().IsRegular() {
-		return domain.Image{}, fmt.Errorf("built image artifact %q is not a regular file", image.DiskPath)
+		return domain.Image{}, builtArtifactError(image.DiskPath, "expected a regular file", nil)
 	}
 	if err := os.MkdirAll(filepath.Join(s.dir, "images"), 0o700); err != nil {
 		return domain.Image{}, fmt.Errorf("create image storage: %w", err)
@@ -110,26 +111,26 @@ func (s *Store) VerifyImage(image domain.Image) error {
 	if !image.Managed {
 		info, err := os.Stat(image.DiskPath)
 		if err != nil {
-			return fmt.Errorf("legacy image %s version %d artifact is unavailable: %w", image.Tag, image.Version, err)
+			return imageArtifactUnavailable(image, "legacy image artifact is unavailable", "restore the legacy image file or recreate the image", err)
 		}
 		if !info.Mode().IsRegular() {
-			return fmt.Errorf("legacy image %s version %d artifact is not a regular file", image.Tag, image.Version)
+			return imageArtifactUnavailable(image, "legacy image artifact has the wrong type", "restore the legacy image file or recreate the image", nil)
 		}
 		return nil
 	}
 	file, err := os.Open(image.DiskPath)
 	if err != nil {
-		return fmt.Errorf("image %s version %d artifact is unavailable: %w", image.Tag, image.Version, err)
+		return imageArtifactUnavailable(image, "managed image artifact is unavailable", "rebuild the image or recreate this version", err)
 	}
 	defer file.Close()
 	hasher := sha256.New()
 	size, err := io.Copy(hasher, file)
 	if err != nil {
-		return fmt.Errorf("verify image %s version %d: %w", image.Tag, image.Version, err)
+		return imageArtifactUnavailable(image, "managed image artifact could not be verified", "rebuild the image or recreate this version", err)
 	}
 	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
 	if size != image.SizeBytes || digest != image.ContentDigest {
-		return fmt.Errorf("image %s version %d artifact changed (hash %s)", image.Tag, image.Version, image.Hash)
+		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "managed image artifact failed integrity verification", Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "version", Value: fmt.Sprint(image.Version)}, {Label: "hash", Value: image.Hash}, {Label: "expected path", Value: image.DiskPath}, {Label: "expected size", Value: fmt.Sprint(image.SizeBytes)}, {Label: "observed size", Value: fmt.Sprint(size)}, {Label: "expected digest", Value: image.ContentDigest}, {Label: "observed digest", Value: digest}}, Hint: "rebuild the image or recreate this version"}
 	}
 	return nil
 }
@@ -147,7 +148,15 @@ func (s *Store) VerifyMachineImage(machine domain.Machine) error {
 			return s.VerifyImage(image)
 		}
 	}
-	return fmt.Errorf("machine %q backing image %s is missing", machine.Name, machine.BackingImageHash)
+	return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine backing image record is missing", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "image hash", Value: machine.BackingImageHash}}, Hint: "restore the image state record or recreate the machine"}
+}
+
+func builtArtifactError(path, problem string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "built image artifact is invalid", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "problem", Value: problem}}, Hint: "inspect the image builder output", Cause: cause}
+}
+
+func imageArtifactUnavailable(image domain.Image, summary, hint string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "version", Value: fmt.Sprint(image.Version)}, {Label: "hash", Value: image.Hash}, {Label: "expected path", Value: image.DiskPath}}, Hint: hint, Cause: cause}
 }
 
 func syncDirectory(path string) error {

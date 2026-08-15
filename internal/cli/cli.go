@@ -21,6 +21,7 @@ import (
 	"github.com/awrenn/vm/internal/backend"
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
 	vmbuild "github.com/awrenn/vm/internal/build"
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/guestenv"
@@ -120,36 +121,34 @@ func New(stdout, stderr io.Writer) *CLI {
 	return c
 }
 
-func (c *CLI) Run(args []string) int {
+func (c *CLI) Run(args []string) (exitCode int) {
 	args, stateDir, err := parseGlobalOptions(args)
 	if err != nil {
-		fmt.Fprintf(c.Stderr, "vm: %v\n", err)
-		return 2
+		return c.usageFail(err)
 	}
 	if stateDir == "" {
 		config, err := projectconfig.Discover("")
 		if err != nil {
-			fmt.Fprintf(c.Stderr, "vm: load project config: %v\n", err)
-			return 2
+			return c.usageFail(err)
 		}
 		stateDir = config.StateDir
 	}
 	if stateDir != "" {
 		c.useStateDir(stateDir)
 	}
-	defer c.Store.Close() //nolint:errcheck
-	if len(args) == 0 {
-		c.printHelp(c.Stderr)
-		return 2
-	}
-	if c.Reconciler != nil && commandUsesRuntimeState(args) {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := c.Reconciler.Reconcile(ctx); err != nil {
-			return c.fail(fmt.Errorf("reconcile runtime state: %w", err))
+	defer func() {
+		if err := c.Store.Close(); err != nil && exitCode == 0 {
+			exitCode = c.fail(err)
 		}
+	}()
+	if len(args) == 0 {
+		return c.usageFail(&diagnostic.Error{
+			Code:    diagnostic.CodeInvalidInput,
+			Summary: "command required",
+			Fields:  []diagnostic.Field{{Label: "usage", Value: "vm [--state-dir <path>] <command> [options]"}},
+			Hint:    "run 'vm help' to see available commands",
+		})
 	}
-
 	switch args[0] {
 	case "help", "-h", "--help":
 		c.printHelp(c.Stdout)
@@ -202,9 +201,12 @@ func (c *CLI) Run(args []string) int {
 	case "stack":
 		return c.stack(args[1:])
 	default:
-		fmt.Fprintf(c.Stderr, "vm: unknown command %q\n\n", args[0])
-		c.printHelp(c.Stderr)
-		return 2
+		return c.usageFail(&diagnostic.Error{
+			Code:    diagnostic.CodeInvalidInput,
+			Summary: fmt.Sprintf("unknown command %q", args[0]),
+			Fields:  []diagnostic.Field{{Label: "requested command", Value: args[0]}},
+			Hint:    "run 'vm help' to see available commands",
+		})
 	}
 }
 
@@ -214,14 +216,28 @@ func parseGlobalOptions(args []string) ([]string, string, error) {
 	}
 	if args[0] == "--state-dir" {
 		if len(args) < 2 || args[1] == "" {
-			return nil, "", errors.New("--state-dir requires a path")
+			return nil, "", &diagnostic.Error{
+				Code:    diagnostic.CodeInvalidInput,
+				Summary: "state directory path is required",
+				Fields: []diagnostic.Field{
+					{Label: "option", Value: "--state-dir"},
+					{Label: "expected", Value: "a path after '--state-dir'"},
+				},
+			}
 		}
 		return args[2:], args[1], nil
 	}
 	if strings.HasPrefix(args[0], "--state-dir=") {
 		dir := strings.TrimPrefix(args[0], "--state-dir=")
 		if dir == "" {
-			return nil, "", errors.New("--state-dir requires a path")
+			return nil, "", &diagnostic.Error{
+				Code:    diagnostic.CodeInvalidInput,
+				Summary: "state directory path is required",
+				Fields: []diagnostic.Field{
+					{Label: "option", Value: "--state-dir"},
+					{Label: "expected", Value: "a non-empty path after '--state-dir='"},
+				},
+			}
 		}
 		return args[1:], dir, nil
 	}
@@ -262,42 +278,37 @@ func (c *CLI) tapOpen(args []string) int {
 		return 2
 	}
 	if err := vmnetwork.SendTapFile(args[0], fd); err != nil {
-		return c.fail(fmt.Errorf("open TAP: %w", err))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "TAP device cannot be opened", Fields: []diagnostic.Field{{Label: "expected path", Value: "/dev/net/tun"}}, Hint: "run 'vm doctor' to inspect host permissions", Cause: err})
 	}
 	return 0
 }
 
-func commandUsesRuntimeState(args []string) bool {
-	command := args[0]
-	if command == "stack" && len(args) > 1 {
-		switch args[1] {
-		case "validate", "config", "build":
-			return false
-		}
+func (c *CLI) reconcileRuntimeState() error {
+	if c.Reconciler == nil {
+		return nil
 	}
-	if command == "network" && len(args) > 1 && args[1] == "pair" {
-		return false
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.Reconciler.Reconcile(ctx); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
 	}
-	switch command {
-	case "help", "-h", "--help", "version", "--version", "doctor", "host", "build", "completion", "__complete", "_tap-open", "profiles":
-		return false
-	case "create", "list", "ls", "clone", "destroy", "rm", "publish", "unpublish", "start", "stop", "freeze", "unfreeze", "network", "image", "images", "run", "shell", "health", "_vsock-connect", "stack":
-		return true
-	default:
-		return false
-	}
+	return nil
 }
 
 func (c *CLI) build(args []string) int {
 	flags := flag.NewFlagSet("build", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	tag := flags.String("t", "", "image tag")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm build", err))
 	}
 	if *tag == "" || flags.NArg() != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm build -t <tag> <directory>")
-		return 2
+		summary := "image tag is required"
+		fields := []diagnostic.Field{{Label: "command", Value: "vm build"}, {Label: "expected option", Value: "-t <tag>"}, {Label: "usage", Value: "vm build -t <tag> <directory>"}}
+		if *tag != "" {
+			summary, fields = "build directory is required", []diagnostic.Field{{Label: "command", Value: "vm build"}, {Label: "usage", Value: "vm build -t <tag> <directory>"}}
+		}
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Fields: fields})
 	}
 	if err := c.Store.CheckImageBuild(*tag); err != nil {
 		return c.fail(err)
@@ -343,23 +354,24 @@ func (c *CLI) images(args []string) int {
 	case "prune":
 		return c.imagesPrune(args[1:])
 	default:
-		fmt.Fprintf(c.Stderr, "vm: unknown images command %q\n", args[0])
-		return 2
+		return c.usageFail(unknownSubcommand("image", args[0], "delete, list, ls, prune, or rm"))
 	}
 }
 
 func (c *CLI) imagesList(args []string) int {
 	flags := flag.NewFlagSet("images list", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	quiet := false
 	flags.BoolVar(&quiet, "q", false, "print only image IDs")
 	flags.BoolVar(&quiet, "quiet", false, "print only image IDs")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm images list", err))
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm images list [-q]")
-		return 2
+		return c.usageFail(unexpectedArguments("vm images list", flags.Args(), "vm images list [-q]"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	images, err := c.Store.ListImages()
 	if err != nil {
@@ -389,15 +401,17 @@ func (c *CLI) imagesList(args []string) int {
 
 func (c *CLI) imagesDelete(args []string) int {
 	flags := flag.NewFlagSet("images delete", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	force := flags.Bool("f", false, "destroy dependent machines and their storage")
 	flags.BoolVar(force, "force", false, "destroy dependent machines and their storage")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm images delete", err))
 	}
 	if flags.NArg() == 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm images delete [--force] <name|hash> [name|hash...]")
-		return 2
+		return c.usageFail(requiredInput("image", "vm images delete", "vm images delete [--force] <name|hash> [name|hash...]"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	for _, target := range flags.Args() {
 		images, err := c.Store.RemoveImage(target)
@@ -414,7 +428,7 @@ func (c *CLI) imagesDelete(args []string) int {
 		if err != nil {
 			return c.fail(err)
 		}
-		if err := c.removeImageArtifacts(images); err != nil {
+		if err := c.removeImageArtifacts(images, false); err != nil {
 			return c.fail(err)
 		}
 		for _, image := range images {
@@ -426,14 +440,16 @@ func (c *CLI) imagesDelete(args []string) int {
 
 func (c *CLI) imagesPrune(args []string) int {
 	if len(args) != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm images prune")
-		return 2
+		return c.usageFail(unexpectedArguments("vm images prune", args, "vm images prune"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	images, err := c.Store.PruneImages()
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := c.removeImageArtifacts(images); err != nil {
+	if err := c.removeImageArtifacts(images, true); err != nil {
 		return c.fail(err)
 	}
 	for _, image := range images {
@@ -442,7 +458,7 @@ func (c *CLI) imagesPrune(args []string) int {
 	return 0
 }
 
-func (c *CLI) removeImageArtifacts(images []domain.Image) error {
+func (c *CLI) removeImageArtifacts(images []domain.Image, pruned bool) error {
 	remaining, err := c.Store.ListImages()
 	if err != nil {
 		return err
@@ -468,22 +484,30 @@ func (c *CLI) removeImageArtifacts(images []domain.Image) error {
 		if image.Managed {
 			expected := filepath.Join(c.Store.Dir(), "images", strings.TrimPrefix(image.Hash, "sha256:"))
 			if filepath.Clean(filepath.Dir(path)) != filepath.Clean(expected) || !strings.HasPrefix(filepath.Base(path), "disk.") {
-				return fmt.Errorf("refuse to remove managed image artifact outside its hash directory: %q", path)
+				return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "managed image artifact failed deletion safety validation", Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "hash", Value: image.Hash}, {Label: "recorded path", Value: path}, {Label: "expected directory", Value: expected}}, Hint: "inspect the state database and image storage; no artifact was removed"}
 			}
 			if err := os.RemoveAll(expected); err != nil {
-				return fmt.Errorf("remove managed image artifact %q: %w", path, err)
+				return deletedImageArtifactError(image, expected, pruned, err)
 			}
 		} else if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove legacy image artifact %q: %w", path, err)
+			return deletedImageArtifactError(image, path, pruned, err)
 		}
 		removedPaths[path] = struct{}{}
 	}
 	return nil
 }
 
+func deletedImageArtifactError(image domain.Image, path string, pruned bool, cause error) error {
+	summary := "image was deleted but its artifact could not be removed"
+	if pruned {
+		summary = "image version was pruned but its artifact could not be removed"
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "version", Value: strconv.FormatInt(image.Version, 10)}, {Label: "hash", Value: image.Hash}, {Label: "orphaned path", Value: path}}, Hint: "inspect and remove the orphaned directory manually", Cause: cause}
+}
+
 func (c *CLI) run(args []string) int {
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	name := flags.String("name", "", "machine name")
 	var networkNames, ips, macs, publications stringList
 	flags.Var(&networkNames, "network", "repeatable flat L2 network name")
@@ -499,15 +523,19 @@ func (c *CLI) run(args []string) int {
 	cpus := flags.Int("cpus", 0, "virtual CPU override")
 	memory := flags.Int("memory", 0, "memory override in MiB")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm run", err))
 	}
 	if *name == "" || flags.NArg() != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm run --name <name> [options] <image>")
-		return 2
+		if *name == "" {
+			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "expected option", Value: "--name <name>"}}})
+		}
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "usage", Value: "vm run --name <name> [options] <image>"}}})
 	}
 	if *attach {
-		fmt.Fprintln(c.Stderr, "vm: --attach is not implemented yet")
-		return 1
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "attached mode is not supported", Fields: []diagnostic.Field{{Label: "option", Value: "--attach"}}, Hint: "omit '--attach' to start the machine in detached mode"})
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	image, err := c.Store.ResolveImage(flags.Arg(0))
 	if err != nil {
@@ -522,7 +550,7 @@ func (c *CLI) run(args []string) int {
 	}
 	effectiveProbes := vmprobe.Resolve(image.Probes, probeOverride)
 	if *waitReady && c.Ready == nil && (effectiveProbes == nil || effectiveProbes.Readiness == nil) {
-		return c.fail(fmt.Errorf("image %q and probes override provide no readiness probe", image.Tag))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine cannot wait for a disabled readiness probe", Fields: []diagnostic.Field{{Label: "machine", Value: *name}, {Label: "image", Value: image.Tag}}, Hint: "enable the readiness probe or omit '--wait-ready'"})
 	}
 	id, err := identifier.New()
 	if err != nil {
@@ -535,7 +563,7 @@ func (c *CLI) run(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	nics, err := buildMachineNICs(c.Store, id, networkNames, ips, macs)
+	nics, err := buildMachineNICs(c.Store, id, *name, networkNames, ips, macs)
 	if err != nil {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
@@ -547,7 +575,7 @@ func (c *CLI) run(args []string) int {
 	}
 	if len(parsedPublications) != 0 && !*allowEgress {
 		_ = os.RemoveAll(machineDir)
-		return c.fail(errors.New("--publish requires --allow-egress"))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publishing requires an egress NIC", Fields: []diagnostic.Field{{Label: "machine", Value: *name}}, Hint: "add '--allow-egress' when creating or running the machine"})
 	}
 	machine := domain.Machine{
 		ID: id, Name: *name, Image: image.Tag, BackingImageID: image.ID,
@@ -577,7 +605,7 @@ func (c *CLI) run(args []string) int {
 	}
 	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
 		_ = os.RemoveAll(machineDir)
-		return c.fail(errors.New("CPU and memory values must be positive"))
+		return c.fail(machineResourcesError(machine))
 	}
 	machine.ConfigDrivePath, err = guestenv.CreateConfigDrive(machineDir, machine.ID, machine.Env)
 	if err != nil {
@@ -622,15 +650,17 @@ func (c *CLI) run(args []string) int {
 
 func (c *CLI) shell(args []string) int {
 	if len(args) < 1 || (len(args) > 1 && (args[1] != "--" || len(args) == 2)) {
-		fmt.Fprintln(c.Stderr, "usage: vm shell <machine> [-- <command> [args...]]")
-		return 2
+		return c.usageFail(requiredInput("machine", "vm shell", "vm shell <machine> [-- <command> [args...]]"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	machine, err := c.Store.Resolve(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
 	if machine.State != domain.MachineRunning {
-		return c.fail(fmt.Errorf("machine %q is %s, want running", machine.Name, machine.State))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine shell is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "running"}}, Hint: fmt.Sprintf("run 'vm start %s' first", machine.Name)})
 	}
 	sshIdentity, err := identity.Ensure(filepath.Join(c.Store.Dir(), "ssh"))
 	if err != nil {
@@ -638,7 +668,7 @@ func (c *CLI) shell(args []string) int {
 	}
 	executable, err := os.Executable()
 	if err != nil {
-		return c.fail(fmt.Errorf("locate vm executable: %w", err))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm executable path could not be determined", Hint: "retry using the repository-built vm executable", Cause: err})
 	}
 	client := vmshell.Client{
 		VMExecutable: executable,
@@ -664,24 +694,29 @@ func (c *CLI) shell(args []string) int {
 
 func (c *CLI) health(args []string) int {
 	flags := flag.NewFlagSet("health", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	wait := flags.Bool("wait", false, "retry until healthy")
 	timeout := flags.Duration("timeout", 2*time.Minute, "overall health-check deadline")
 	quiet := false
 	flags.BoolVar(&quiet, "q", false, "print stable name and status fields only")
 	flags.BoolVar(&quiet, "quiet", false, "print stable name and status fields only")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm health", err))
 	}
-	if flags.NArg() == 0 || *timeout <= 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm health [--wait] [--timeout <duration>] [-q] <machine> [machine...]")
-		return 2
+	if flags.NArg() == 0 {
+		return c.usageFail(requiredInput("machine", "vm health", "vm health [--wait] [--timeout <duration>] [-q] <machine> [machine...]"))
+	}
+	if *timeout <= 0 {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm health"}, {Label: "received timeout", Value: timeout.String()}}})
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	failed := false
 	for _, target := range flags.Args() {
 		machine, err := c.Store.Resolve(target)
 		if err != nil {
-			fmt.Fprintf(c.Stderr, "vm: %v\n", err)
+			c.printError(err)
 			failed = true
 			continue
 		}
@@ -723,8 +758,10 @@ func (c *CLI) health(args []string) int {
 
 func (c *CLI) inspect(args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm inspect <machine>")
-		return 2
+		return c.usageFail(requiredInput("machine", "vm inspect", "vm inspect <machine>"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	machine, err := c.Store.Resolve(args[0])
 	if err != nil {
@@ -741,7 +778,7 @@ func (c *CLI) inspect(args []string) int {
 func (c *CLI) saveObservation(target string, observation domain.ProbeObservation) error {
 	_, err := c.Store.Update(target, func(machine *domain.Machine) error {
 		if machine.Runtime == nil || observation.BootID != machine.Runtime.BootID {
-			return fmt.Errorf("discard stale %s observation for machine %q", observation.Kind, machine.Name)
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "probe result is stale", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "probe", Value: observation.Kind}, {Label: "reason", Value: "machine runtime changed during the probe"}}, Hint: "run the probe again"}
 		}
 		copy := observation
 		copy.Detail = vmprobe.BoundDetail(copy.Detail)
@@ -757,16 +794,15 @@ func (c *CLI) saveObservation(target string, observation domain.ProbeObservation
 
 func (c *CLI) vsockConnect(args []string) int {
 	if len(args) != 2 {
-		fmt.Fprintln(c.Stderr, "vm: internal vsock proxy requires CID and port")
 		return 2
 	}
 	cid, err := strconv.ParseUint(args[0], 10, 32)
 	if err != nil {
-		return c.fail(fmt.Errorf("invalid vsock CID: %w", err))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vsock endpoint is invalid", Fields: []diagnostic.Field{{Label: "field", Value: "CID"}}, Cause: err})
 	}
 	port, err := strconv.ParseUint(args[1], 10, 32)
 	if err != nil {
-		return c.fail(fmt.Errorf("invalid vsock port: %w", err))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vsock endpoint is invalid", Fields: []diagnostic.Field{{Label: "field", Value: "port"}}, Cause: err})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -795,8 +831,10 @@ func (c *CLI) vsockConnect(args []string) int {
 
 func (c *CLI) lifecycle(command string, args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintf(c.Stderr, "usage: vm %s <machine>\n", command)
-		return 2
+		return c.usageFail(requiredInput("machine", "vm "+command, "vm "+command+" <machine>"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -822,7 +860,7 @@ func (c *CLI) lifecycle(command string, args []string) int {
 
 func (c *CLI) create(args []string) int {
 	flags := flag.NewFlagSet("create", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	name := flags.String("name", "", "machine name")
 	var networkNames, ips, macs stringList
 	flags.Var(&networkNames, "network", "repeatable flat L2 network name")
@@ -836,11 +874,16 @@ func (c *CLI) create(args []string) int {
 	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
 	probesFile := flags.String("probes-file", "", "JSON or YAML readiness and health overrides")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm create", err))
 	}
 	if *name == "" || flags.NArg() != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm create --name <name> [--image <image>]")
-		return 2
+		if *name == "" {
+			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm create"}, {Label: "expected option", Value: "--name <name>"}, {Label: "usage", Value: "vm create --name <name> [--image <image>]"}}})
+		}
+		return c.usageFail(unexpectedArguments("vm create", flags.Args(), "vm create --name <name> [--image <image>]"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	id, err := identifier.New()
 	if err != nil {
@@ -852,7 +895,7 @@ func (c *CLI) create(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	nics, err := buildMachineNICs(c.Store, id, networkNames, ips, macs)
+	nics, err := buildMachineNICs(c.Store, id, *name, networkNames, ips, macs)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -895,8 +938,7 @@ func (c *CLI) create(args []string) int {
 		machine.MemoryMiB = *memory
 	}
 	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
-		fmt.Fprintln(c.Stderr, "vm: --cpus and --memory must be positive")
-		return 2
+		return c.usageFail(machineResourcesError(machine))
 	}
 	var machineDir string
 	if registeredImage != nil {
@@ -924,10 +966,10 @@ func requestedMAC(raw, id string) (string, error) {
 	}
 	mac, err := net.ParseMAC(raw)
 	if err != nil || len(mac) != 6 {
-		return "", fmt.Errorf("invalid MAC address %q", raw)
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "MAC address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--mac"}, {Label: "received value", Value: raw}, {Label: "expected format", Value: "a unicast 48-bit MAC address"}}, Cause: err}
 	}
 	if mac[0]&1 != 0 {
-		return "", fmt.Errorf("MAC address %q is multicast", raw)
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "MAC address is multicast", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "expected", Value: "a unicast MAC address"}}}
 	}
 	return mac.String(), nil
 }
@@ -940,7 +982,7 @@ func (values *stringList) Set(value string) error {
 	return nil
 }
 
-func buildMachineNICs(store *state.Store, machineID string, networkNames, ips, macs []string) ([]domain.MachineNIC, error) {
+func buildMachineNICs(store *state.Store, machineID, machineName string, networkNames, ips, macs []string) ([]domain.MachineNIC, error) {
 	if len(networkNames) == 0 {
 		networkNames = []string{"default"}
 	}
@@ -948,7 +990,7 @@ func buildMachineNICs(store *state.Store, machineID string, networkNames, ips, m
 	byName := make(map[string]int, len(networkNames))
 	for _, requestedName := range networkNames {
 		if _, duplicate := byName[requestedName]; duplicate {
-			return nil, fmt.Errorf("network %q is attached more than once", requestedName)
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machineName}, {Label: "network", Value: requestedName}}, Hint: "specify each network only once"}
 		}
 		network, err := vmnetwork.Resolve(store, requestedName)
 		if err != nil {
@@ -966,11 +1008,11 @@ func buildMachineNICs(store *state.Store, machineID string, networkNames, ips, m
 			return nil, err
 		}
 		if nics[index].IP != "" {
-			return nil, fmt.Errorf("network %q has more than one IP", networkNames[index])
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network has more than one IP address", Fields: []diagnostic.Field{{Label: "network", Value: networkNames[index]}, {Label: "received IPs", Value: nics[index].IP + ", " + value}}, Hint: "specify at most one --ip value for each network"}
 		}
 		prefix, err := netip.ParsePrefix(value)
 		if err != nil {
-			return nil, fmt.Errorf("invalid IP address %q: %w", value, err)
+			return nil, invalidIP(raw, err)
 		}
 		nics[index].IP = prefix.String()
 	}
@@ -981,7 +1023,7 @@ func buildMachineNICs(store *state.Store, machineID string, networkNames, ips, m
 			return nil, err
 		}
 		if configuredMAC[index] {
-			return nil, fmt.Errorf("network %q has more than one MAC", networkNames[index])
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network has more than one MAC address", Fields: []diagnostic.Field{{Label: "network", Value: networkNames[index]}}, Hint: "specify at most one --mac value for each network"}
 		}
 		nics[index].MAC, err = requestedMAC(value, machineID)
 		if err != nil {
@@ -1004,13 +1046,15 @@ func attachmentValue(raw string, networkNames []string, byName map[string]int, k
 	if len(networkNames) == 1 {
 		return 0, raw, nil
 	}
-	return 0, "", fmt.Errorf("%s %q must name an attached network as <network>:%s", kind, raw, strings.ToLower(kind))
+	if kind == "IP" {
+		return 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address does not identify a network", Fields: []diagnostic.Field{{Label: "received IP", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: "use '--ip <network>:<CIDR>'"}
+	}
+	return 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: kind + " does not identify a network", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: fmt.Sprintf("use '--%s <network>:%s'", strings.ToLower(kind), strings.ToLower(kind))}
 }
 
 func (c *CLI) profiles(args []string) int {
 	if len(args) != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm profiles")
-		return 2
+		return c.usageFail(unexpectedArguments("vm profiles", args, "vm profiles"))
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tARCH\tCPUS\tMEMORY\tNIC\tDESCRIPTION")
@@ -1041,8 +1085,7 @@ func applyProfile(machine *domain.Machine, definition profileapi.Definition) {
 
 func (c *CLI) network(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm network <create|list|inspect|export|hide|reconcile|destroy|pair> [options]")
-		return 2
+		return c.usageFail(requiredInput("network command", "vm network", "vm network <create|list|inspect|export|hide|reconcile|destroy|pair> [options]"))
 	}
 	switch args[0] {
 	case "pair":
@@ -1057,14 +1100,19 @@ func (c *CLI) network(args []string) int {
 		return c.networkReconcile(args[1:])
 	case "create":
 		flags := flag.NewFlagSet("network create", flag.ContinueOnError)
-		flags.SetOutput(c.Stderr)
+		flags.SetOutput(io.Discard)
 		mtu := flags.Int("mtu", 1500, "network MTU")
 		if err := flags.Parse(args[1:]); err != nil {
-			return 2
+			return c.usageFail(flagParseError("vm network create", err))
 		}
-		if flags.NArg() != 1 || *mtu < 576 || *mtu > 65535 {
-			fmt.Fprintln(c.Stderr, "usage: vm network create [--mtu <576-65535>] <name>")
-			return 2
+		if flags.NArg() != 1 {
+			return c.usageFail(requiredInput("network name", "vm network create", "vm network create [--mtu <576-65535>] <name>"))
+		}
+		if *mtu < 576 || *mtu > 65535 {
+			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network MTU is invalid", Fields: []diagnostic.Field{{Label: "received MTU", Value: strconv.Itoa(*mtu)}, {Label: "expected range", Value: "576–65535"}}})
+		}
+		if err := c.reconcileRuntimeState(); err != nil {
+			return c.fail(err)
 		}
 		id, err := identifier.New()
 		if err != nil {
@@ -1078,8 +1126,10 @@ func (c *CLI) network(args []string) int {
 		return 0
 	case "list", "ls":
 		if len(args) != 1 {
-			fmt.Fprintln(c.Stderr, "usage: vm network list")
-			return 2
+			return c.usageFail(unexpectedArguments("vm network list", args[1:], "vm network list"))
+		}
+		if err := c.reconcileRuntimeState(); err != nil {
+			return c.fail(err)
 		}
 		if _, err := c.ensureDefaultNetwork(); err != nil {
 			return c.fail(err)
@@ -1117,15 +1167,17 @@ func (c *CLI) network(args []string) int {
 		return 0
 	case "destroy", "rm":
 		if len(args) != 2 {
-			fmt.Fprintln(c.Stderr, "usage: vm network destroy <network>")
-			return 2
+			return c.usageFail(requiredInput("network", "vm network destroy", "vm network destroy <network>"))
+		}
+		if err := c.reconcileRuntimeState(); err != nil {
+			return c.fail(err)
 		}
 		owned, err := c.Store.ResolveNetwork(args[1])
 		if err != nil {
 			return c.fail(err)
 		}
 		if owned.Stack != "" {
-			return c.fail(fmt.Errorf("network %q is owned by stack %q; use vm stack down with its config", owned.Name, owned.Stack))
+			return c.fail(stackOwnedError("network", owned.Name, owned.Stack))
 		}
 		network, err := c.Store.RemoveNetwork(args[1])
 		if err != nil {
@@ -1136,7 +1188,7 @@ func (c *CLI) network(args []string) int {
 			defer cancel()
 			if err := c.Network.Destroy(ctx, network); err != nil {
 				if rollbackErr := c.Store.AddNetwork(network); rollbackErr != nil {
-					return c.fail(fmt.Errorf("%v; additionally failed to restore network state: %w", err, rollbackErr))
+					return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network runtime cleanup failed and its saved state could not be restored", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "possible saved state", Value: "deleted"}, {Label: "possible runtime state", Value: "present"}}, Hint: "inspect the state database and network namespace before retrying", Cause: err, Related: []error{rollbackErr}})
 				}
 				return c.fail(err)
 			}
@@ -1144,8 +1196,7 @@ func (c *CLI) network(args []string) int {
 		fmt.Fprintln(c.Stdout, network.ID)
 		return 0
 	default:
-		fmt.Fprintf(c.Stderr, "vm: unknown network command %q\n", args[0])
-		return 2
+		return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, hide, reconcile, destroy, or pair"))
 	}
 }
 
@@ -1169,16 +1220,18 @@ func linuxInterfaceName(prefix, id string) string {
 
 func (c *CLI) list(args []string) int {
 	flags := flag.NewFlagSet("list", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	quiet := false
 	flags.BoolVar(&quiet, "q", false, "print only machine IDs")
 	flags.BoolVar(&quiet, "quiet", false, "print only machine IDs")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm list", err))
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm list [-q]")
-		return 2
+		return c.usageFail(unexpectedArguments("vm list", flags.Args(), "vm list [-q]"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	machines, err := c.Store.List()
 	if err != nil {
@@ -1227,17 +1280,19 @@ func machineIPs(machine domain.Machine) string {
 
 func (c *CLI) clone(args []string) int {
 	flags := flag.NewFlagSet("clone", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	name := flags.String("name", "", "new machine name")
 	if len(args) == 3 && !strings.HasPrefix(args[0], "-") && args[1] == "--name" {
 		args = []string{args[1], args[2], args[0]}
 	}
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm clone", err))
 	}
 	if flags.NArg() != 1 || *name == "" {
-		fmt.Fprintln(c.Stderr, "usage: vm clone <machine> --name <new-name>")
-		return 2
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "clone source and name are required", Fields: []diagnostic.Field{{Label: "command", Value: "vm clone"}, {Label: "usage", Value: "vm clone <machine> --name <new-name>"}}})
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	id, err := identifier.New()
 	if err != nil {
@@ -1248,7 +1303,7 @@ func (c *CLI) clone(args []string) int {
 		return c.fail(err)
 	}
 	if source.State != domain.MachineStopped {
-		return c.fail(fmt.Errorf("%w: %q is %s", state.ErrMachineRunning, source.Name, source.State))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine cannot be cloned", Fields: []diagnostic.Field{{Label: "machine", Value: source.Name}, {Label: "current state", Value: string(source.State)}, {Label: "required state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm stop %s' first", source.Name), Cause: state.ErrMachineRunning})
 	}
 	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
 	var diskPath string
@@ -1281,15 +1336,17 @@ func (c *CLI) clone(args []string) int {
 
 func (c *CLI) destroy(args []string) int {
 	flags := flag.NewFlagSet("destroy", flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	force := flags.Bool("f", false, "force immediate termination of running machines")
 	flags.BoolVar(force, "force", false, "force immediate termination of running machines")
 	if err := flags.Parse(args); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm destroy", err))
 	}
 	if flags.NArg() == 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm destroy [-f] <machine> [machine...]")
-		return 2
+		return c.usageFail(requiredInput("machine", "vm destroy", "vm destroy [-f] <machine> [machine...]"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
 	for _, target := range flags.Args() {
@@ -1298,7 +1355,7 @@ func (c *CLI) destroy(args []string) int {
 			return c.fail(err)
 		}
 		if owned.Stack != "" {
-			return c.fail(fmt.Errorf("machine %q is owned by stack %q; use vm stack down with its config", owned.Name, owned.Stack))
+			return c.fail(stackOwnedError("machine", owned.Name, owned.Stack))
 		}
 		if *force {
 			machine := owned
@@ -1321,11 +1378,15 @@ func (c *CLI) destroy(args []string) int {
 		}
 		machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
 		if err := os.RemoveAll(machineDir); err != nil {
-			return c.fail(fmt.Errorf("remove machine storage %q: %w", machine.Name, err))
+			return c.fail(deletedMachineStorageError(machine, machineDir, err))
 		}
 		fmt.Fprintln(c.Stdout, machine.ID)
 	}
 	return 0
+}
+
+func stackOwnedError(resource, name, stack string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: resource + " is managed by a stack", Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "stack", Value: stack}}, Hint: "use 'vm stack down -f <path>' with the owning stack file"}
 }
 
 func (c *CLI) destroyImageMachines(machines []identifier.Candidate) error {
@@ -1359,10 +1420,14 @@ func (c *CLI) destroyImageMachines(machines []identifier.Candidate) error {
 		}
 		machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
 		if err := os.RemoveAll(machineDir); err != nil {
-			return fmt.Errorf("remove machine storage %q: %w", machine.Name, err)
+			return deletedMachineStorageError(machine, machineDir, err)
 		}
 	}
 	return nil
+}
+
+func deletedMachineStorageError(machine domain.Machine, path string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine was deleted but its storage could not be removed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "orphaned path", Value: path}}, Hint: "inspect and remove the orphaned directory manually", Cause: cause}
 }
 
 func (c *CLI) fail(err error) int {
@@ -1375,20 +1440,64 @@ func (c *CLI) usageFail(err error) int {
 	return 2
 }
 
+func requiredInput(resource, command, usage string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: resource + " is required", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "usage", Value: usage}}}
+}
+
+func unexpectedArguments(command string, args []string, usage string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "command does not accept these arguments", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "unexpected arguments", Value: strings.Join(args, " ")}, {Label: "usage", Value: usage}}}
+}
+
+func unknownSubcommand(resource, received, accepted string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: fmt.Sprintf("unknown %s command %q", resource, received), Fields: []diagnostic.Field{{Label: "requested command", Value: received}, {Label: "expected", Value: accepted}}, Hint: "run 'vm help' to see available commands"}
+}
+
+func flagParseError(command string, err error) error {
+	message := err.Error()
+	if option, found := strings.CutPrefix(message, "flag provided but not defined: -"); found {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option is not supported", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "received option", Value: "--" + strings.TrimSpace(option)}}, Hint: "run 'vm help' for command usage", Cause: err}
+	}
+	if option, found := strings.CutPrefix(message, "flag needs an argument: -"); found {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option value is required", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "option", Value: "--" + strings.TrimSpace(option)}}, Hint: "run 'vm help' for command usage", Cause: err}
+	}
+	if strings.HasPrefix(message, "invalid value ") {
+		option := ""
+		received := ""
+		if quoted := strings.TrimPrefix(message, "invalid value "); strings.HasPrefix(quoted, "\"") {
+			if end := strings.Index(quoted[1:], "\""); end >= 0 {
+				received = quoted[1 : end+1]
+			}
+		}
+		if marker := strings.Index(message, " for flag -"); marker >= 0 {
+			remainder := message[marker+len(" for flag -"):]
+			option, _, _ = strings.Cut(remainder, ":")
+		}
+		fields := []diagnostic.Field{{Label: "command", Value: command}}
+		if option != "" {
+			fields = append(fields, diagnostic.Field{Label: "option", Value: "--" + option})
+		}
+		if received != "" {
+			fields = append(fields, diagnostic.Field{Label: "received value", Value: received})
+		}
+		if strings.Contains(option, "timeout") || option == "persistent-keepalive" {
+			fields = append(fields, diagnostic.Field{Label: "expected", Value: "a duration such as '30s' or '2m'"})
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option value is invalid", Fields: fields, Hint: "run 'vm help' for command usage", Cause: err}
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "command options are invalid", Fields: []diagnostic.Field{{Label: "command", Value: command}}, Hint: "run 'vm help' for command usage", Cause: err}
+}
+
+func machineResourcesError(machine domain.Machine) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine resources are invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "resolved CPUs", Value: strconv.Itoa(machine.CPUs)}, {Label: "resolved memory", Value: fmt.Sprintf("%d MiB", machine.MemoryMiB)}, {Label: "expected", Value: "CPUs and memory greater than zero"}}}
+}
+
 func (c *CLI) printError(err error) {
-	fmt.Fprintf(c.Stderr, "vm: %v\n", err)
-	var ambiguous *identifier.AmbiguousError
-	if errors.As(err, &ambiguous) {
-		for _, match := range ambiguous.Matches {
-			fmt.Fprintf(c.Stderr, "  %s  %s\n", match.ID, match.Name)
-		}
+	var structured *diagnostic.Error
+	if errors.As(err, &structured) {
+		fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
+		return
 	}
-	var inUse *state.ImageInUseError
-	if errors.As(err, &inUse) {
-		for _, machine := range inUse.Machines {
-			fmt.Fprintf(c.Stderr, "  %s  %s\n", machine.ID, machine.Name)
-		}
-	}
+	fmt.Fprintln(c.Stderr, "vm: operation failed")
 }
 
 func shortID(id string) string {
@@ -1424,8 +1533,7 @@ func (c *CLI) doctor() int {
 		fmt.Fprintf(c.Stdout, "%-10s %-8s %-8s %s\n", check.Name, status, requirement, check.Detail)
 	}
 	if !host.Ready(checks) {
-		fmt.Fprintln(c.Stderr, "vm: host is not ready; install required components shown above")
-		return 1
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host is not ready", Fields: []diagnostic.Field{{Label: "required components", Value: "one or more checks shown above are missing"}}, Hint: "install the required components and run 'vm doctor' again"})
 	}
 	return 0
 }

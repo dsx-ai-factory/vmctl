@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -25,8 +26,7 @@ import (
 
 func (c *CLI) stack(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm stack <validate|config|build|up|ps|stop|down> [-f vm.yaml]")
-		return 2
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|up|ps|stop|down> [-f vm.yaml]"}}, Hint: "run 'vm help' to see available commands"})
 	}
 	command := args[0]
 	if command == "ls" {
@@ -46,7 +46,7 @@ func (c *CLI) stack(args []string) int {
 		})
 	}
 	flags := flag.NewFlagSet("stack "+command, flag.ContinueOnError)
-	flags.SetOutput(c.Stderr)
+	flags.SetOutput(io.Discard)
 	file := flags.String("f", "vm.yaml", "stack YAML file")
 	buildImages := false
 	forceDown := false
@@ -66,23 +66,25 @@ func (c *CLI) stack(args []string) int {
 		flags.DurationVar(&checkTimeout, "timeout", 2*time.Minute, "overall health-check deadline")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
-		return 2
+		return c.usageFail(flagParseError("vm stack "+command, err))
 	}
 	if command != "build" && command != "stop" && flags.NArg() != 0 {
-		fmt.Fprintf(c.Stderr, "vm: stack %s does not accept resource arguments\n", command)
-		return 2
+		return c.usageFail(unexpectedArguments("vm stack "+command, flags.Args(), "vm stack "+command+" [-f vm.yaml]"))
 	}
 	if command == "ps" && quiet && !checkHealth {
-		fmt.Fprintln(c.Stderr, "vm: stack ps --quiet requires --check")
-		return 2
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option requires another option", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "option", Value: "--quiet"}, {Label: "required option", Value: "--check"}}})
 	}
 	if command == "ps" && checkTimeout <= 0 {
-		fmt.Fprintln(c.Stderr, "vm: stack ps --timeout must be positive")
-		return 2
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "received timeout", Value: checkTimeout.String()}}})
 	}
 	config, err := vmstack.Load(*file)
 	if err != nil {
 		return c.fail(err)
+	}
+	if command == "up" || command == "ps" || command == "stop" || command == "down" {
+		if err := c.reconcileRuntimeState(); err != nil {
+			return c.fail(err)
+		}
 	}
 	switch command {
 	case "validate":
@@ -120,7 +122,7 @@ func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 	for _, tag := range names {
 		image, ok := config.Images[tag]
 		if !ok {
-			return c.fail(fmt.Errorf("unknown image %q", tag))
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack image not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested image", Value: tag}}, Hint: "declare the image under 'images' or build it before running the stack"})
 		}
 		if code := c.build([]string{"-t", tag, image.Build}); code != 0 {
 			return code
@@ -134,7 +136,11 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 	for _, name := range vmstack.SortedKeys(config.VMs) {
 		resolved, err := config.VMs[name].ResolveEnv(os.LookupEnv)
 		if err != nil {
-			return c.fail(fmt.Errorf("VM %q env: %w", name, err))
+			var missing *vmstack.MissingEnvironmentError
+			if errors.As(err, &missing) {
+				return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "required environment variable is not set", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "machine", Value: name}, {Label: "guest variable", Value: missing.Guest}, {Label: "expected host variable", Value: missing.Host}}, Hint: fmt.Sprintf("set '%s' before running 'vm stack up'", missing.Host), Cause: err})
+			}
+			return c.fail(err)
 		}
 		resolvedEnvironments[name] = resolved
 	}
@@ -163,14 +169,14 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 				continue
 			}
 			if existing.Stack != config.Name {
-				return c.fail(fmt.Errorf("network %q already exists and is not owned by stack %q", actualName, config.Name))
+				return c.fail(stackAdoptionError("network", actualName, existing.Stack, config.Name))
 			}
 			mtu := networkConfig.MTU
 			if mtu == 0 {
 				mtu = 1500
 			}
 			if existing.MTU != mtu {
-				return c.fail(fmt.Errorf("network %q has MTU %d, want %d; run stack down before changing it", actualName, existing.MTU, mtu))
+				return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack network configuration changed", Fields: []diagnostic.Field{{Label: "network", Value: actualName}, {Label: "current MTU", Value: fmt.Sprint(existing.MTU)}, {Label: "requested MTU", Value: fmt.Sprint(mtu)}}, Hint: "run 'vm stack down' before recreating it"})
 			}
 			continue
 		}
@@ -178,7 +184,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			return c.fail(err)
 		}
 		if networkConfig.External {
-			return c.fail(fmt.Errorf("external network %q does not exist", actualName))
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "external network not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested network", Value: actualName}}, Hint: "create the network before running the stack"})
 		}
 		mtu := networkConfig.MTU
 		if mtu == 0 {
@@ -197,7 +203,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		existing, err := c.Store.Resolve(name)
 		if err == nil {
 			if existing.Stack != config.Name {
-				return c.fail(fmt.Errorf("machine %q already exists and is not owned by stack %q", name, config.Name))
+				return c.fail(stackAdoptionError("machine", name, existing.Stack, config.Name))
 			}
 			if err := matchesStackVM(existing, config, vm, resolvedEnvironments[name]); err != nil {
 				return c.fail(err)
@@ -366,7 +372,7 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 		observed, observeErr := manager.Observe(ctx, network, export)
 		cancel()
 		if observeErr != nil {
-			return fmt.Errorf("inspect network %q export: %w", network.Name, observeErr)
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network export could not be inspected", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Cause: observeErr}
 		}
 		if observed == domain.ExportRuntimePresent || observed == domain.ExportRuntimeAttached {
 			continue
@@ -379,12 +385,12 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 
 func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig, resolvedEnv map[string]string) error {
 	if machine.Image != config.ImageFor(vm) || machine.AllowEgress != vm.AllowEgress || len(machine.NICs) != len(vm.NICs) || len(machine.Publications) != len(vm.Publish) {
-		return fmt.Errorf("machine %q configuration changed; run stack down before recreating it", machine.Name)
+		return stackMachineChanged(machine.Name, "machine configuration")
 	}
 	for index, desired := range vm.Publish {
 		actual := machine.Publications[index]
 		if actual.ListenAddress != "127.0.0.1" || actual.HostPort != desired.HostPort || actual.GuestPort != desired.GuestPort || actual.Protocol != desired.Protocol {
-			return fmt.Errorf("machine %q port publications changed; run stack down before recreating it", machine.Name)
+			return stackMachineChanged(machine.Name, "port publications")
 		}
 	}
 	for index, desired := range vm.NICs {
@@ -394,29 +400,40 @@ func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VM
 		}
 		actual := machine.NICs[index]
 		if actual.NetworkName != network || actual.IP != desired.IP || (desired.MAC != "" && actual.MAC != desired.MAC) {
-			return fmt.Errorf("machine %q configuration changed; run stack down before recreating it", machine.Name)
+			return stackMachineChanged(machine.Name, "network configuration")
 		}
 	}
 	if vm.Profile != "" && machine.Profile != vm.Profile {
-		return fmt.Errorf("machine %q profile changed; run stack down before recreating it", machine.Name)
+		return stackMachineChanged(machine.Name, "profile")
 	}
 	if vm.CPUs != 0 && machine.CPUs != vm.CPUs {
-		return fmt.Errorf("machine %q CPU count changed; run stack down before recreating it", machine.Name)
+		return stackMachineChanged(machine.Name, "CPU count")
 	}
 	if vm.MemoryMiB != 0 && machine.MemoryMiB != vm.MemoryMiB {
-		return fmt.Errorf("machine %q memory changed; run stack down before recreating it", machine.Name)
+		return stackMachineChanged(machine.Name, "memory")
 	}
 	var override *domain.ProbeOverride
 	if vm.Probes != nil {
 		override = vm.Probes.Override
 	}
 	if !reflect.DeepEqual(machine.ProbeOverride, override) {
-		return fmt.Errorf("machine %q probe override changed; run stack down before recreating it", machine.Name)
+		return stackMachineChanged(machine.Name, "probe override")
 	}
 	if !maps.Equal(machine.Env, resolvedEnv) {
-		return fmt.Errorf("machine %q environment changed; run stack down before recreating it", machine.Name)
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack machine configuration changed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "changed field", Value: "environment"}}, Hint: "run 'vm stack down' before recreating it"}
 	}
 	return nil
+}
+
+func stackMachineChanged(machine, field string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack machine configuration changed", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "changed field", Value: field}}, Hint: "run 'vm stack down' before recreating it"}
+}
+
+func stackAdoptionError(resource, name, owner, requestedStack string) error {
+	if owner == "" {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot adopt an existing " + resource, Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "existing owner", Value: "unmanaged"}, {Label: "requested stack", Value: requestedStack}}, Hint: "rename or destroy the existing " + resource}
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot adopt a resource owned by another stack", Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "existing stack", Value: owner}, {Label: "requested stack", Value: requestedStack}}, Hint: "use the owning stack file to remove or rename the existing resource"}
 }
 
 func stackNetworkName(local string, network vmstack.NetworkConfig) string {
@@ -575,7 +592,7 @@ func (c *CLI) stackStop(config vmstack.Config, selected []string) int {
 	wanted := map[string]bool{}
 	for _, name := range selected {
 		if _, ok := config.VMs[name]; !ok {
-			return c.fail(fmt.Errorf("unknown VM %q", name))
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack machine not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested machine", Value: name}}})
 		}
 		wanted[name] = true
 	}
@@ -593,7 +610,7 @@ func (c *CLI) stackStop(config vmstack.Config, selected []string) int {
 			return c.fail(err)
 		}
 		if machine.Stack != config.Name {
-			return c.fail(fmt.Errorf("machine %q is not owned by stack %q", name, config.Name))
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine is owned by another stack", Fields: []diagnostic.Field{{Label: "machine", Value: name}, {Label: "requested stack", Value: config.Name}, {Label: "existing stack", Value: machine.Stack}}, Hint: "use the owning stack file to manage the machine"})
 		}
 		if machine.State != domain.MachineStopped {
 			if code := c.lifecycle("stop", []string{machine.ID}); code != 0 {
@@ -609,7 +626,7 @@ func (c *CLI) stackDown(config vmstack.Config, force bool) int {
 	if deploymentErr == nil {
 		pair, pairErr := c.Store.StackPairForDeployment(deployment.ID)
 		if pairErr == nil && pair.State == domain.PairPaired && len(pair.Segments) != 0 {
-			return c.fail(fmt.Errorf("stack has cross-node segments bound to pair %s; remove the pair before stack down", pair.ID))
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot be removed while cross-node networks use a pair", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "network pair", Value: pair.ID}}, Hint: fmt.Sprintf("run 'vm network pair remove %s' before bringing the stack down", pair.ID)})
 		}
 		if pairErr != nil && !errors.Is(pairErr, identifier.ErrNotFound) {
 			return c.fail(pairErr)
@@ -675,9 +692,9 @@ func (c *CLI) stackDown(config vmstack.Config, force bool) int {
 			cancel()
 			if err != nil {
 				if rollbackErr := c.Store.AddNetwork(removed); rollbackErr != nil {
-					return c.fail(fmt.Errorf("%v; additionally failed to restore network state: %w", err, rollbackErr))
+					return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network runtime and saved state may disagree", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "operation", Value: "delete"}, {Label: "saved state", Value: "network may be absent"}, {Label: "possible runtime state", Value: "network may still exist"}}, Hint: "inspect the network runtime and state database before retrying", Cause: err, Related: []error{rollbackErr}})
 				}
-				return c.fail(err)
+				return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network could not be deleted", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "stage", Value: "remove network runtime"}, {Label: "recovery", Value: "the network record was restored"}}, Hint: "inspect the network runtime before retrying", Cause: err})
 			}
 		}
 		fmt.Fprintln(c.Stdout, removed.ID)

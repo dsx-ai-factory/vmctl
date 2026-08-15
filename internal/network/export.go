@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/macaddr"
 )
@@ -86,13 +87,13 @@ func (m *LinuxManager) Publish(ctx context.Context, network domain.Network, expo
 	case domain.ExportRuntimePresent, domain.ExportRuntimeAttached:
 		return nil
 	case domain.ExportRuntimeConflict:
-		return fmt.Errorf("host interface %q conflicts with recorded export identity", export.HostInterface)
+		return exportConflict(network, export)
 	case domain.ExportRuntimePartial:
-		return fmt.Errorf("network export has partial runtime; run vm network inspect %s", network.Name)
+		return partialExport(network, export)
 	}
 	namespace, ok := m.exportNamespace()
 	if !ok {
-		return fmt.Errorf("network %q has no live VM network namespace; start an attached VM first", network.Name)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network cannot be exported without a running attached machine", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Hint: "start a machine attached to the network and retry"}
 	}
 	if err := m.Runner.Run(ctx, "ip", "link", "add", "name", export.HostInterface,
 		"address", export.HostMAC, "mtu", strconv.Itoa(export.MTU), "type", "veth",
@@ -149,11 +150,11 @@ func (m *LinuxManager) Hide(ctx context.Context, network domain.Network, export 
 	case domain.ExportRuntimeAbsent:
 		return nil
 	case domain.ExportRuntimeAttached:
-		return fmt.Errorf("network %q export is attached to a live consumer; detach it before hiding", network.Name)
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network export is still in use", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "consumer interface", Value: export.NetworkInterface}}, Hint: "detach the live consumer before hiding the network"}
 	case domain.ExportRuntimeConflict:
-		return fmt.Errorf("host interface %q conflicts with recorded export identity", export.HostInterface)
+		return exportConflict(network, export)
 	case domain.ExportRuntimePartial:
-		return fmt.Errorf("network export has partial runtime; run vm network inspect %s", network.Name)
+		return partialExport(network, export)
 	}
 	if err := m.Runner.Run(ctx, "ip", "link", "delete", export.HostInterface); err != nil {
 		return publishError(network.Name, "withdraw host veth", err)
@@ -333,7 +334,15 @@ func publishError(network, operation string, err error) error {
 	if isPermissionError(err) {
 		return &HostPrivilegeError{Network: network, Operation: operation, Err: syscall.EPERM}
 	}
-	return fmt.Errorf("export network %q failed to %s: %w", network, operation, err)
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network export failed", Fields: []diagnostic.Field{{Label: "network", Value: network}, {Label: "stage", Value: operation}}, Cause: err}
+}
+
+func exportConflict(network domain.Network, export domain.NetworkExport) error {
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network export conflicts with an existing host interface", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "host interface", Value: export.HostInterface}}, Hint: "inspect the existing interface before retrying"}
+}
+
+func partialExport(network domain.Network, export domain.NetworkExport) error {
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network export is partially configured", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "host interface", Value: export.HostInterface}, {Label: "VM interface", Value: export.NetworkInterface}}, Hint: fmt.Sprintf("run 'vm network inspect %s' to inspect its runtime state", network.Name)}
 }
 
 func isPermissionError(err error) bool {

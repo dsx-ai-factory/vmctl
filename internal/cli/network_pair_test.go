@@ -103,7 +103,11 @@ func TestNetworkPairOfferRequiresExplicitEndpointWhenNonInteractive(t *testing.T
 	c.Reconciler = nil
 	c.PairEndpoints = staticEndpoints{{Endpoint: "192.168.1.20:51820", Interface: "eth0", Scope: "private", DefaultRoute: true}}
 	code := c.Run([]string{"--state-dir", filepath.Join(t.TempDir(), "state"), "network", "pair", "offer", "-f", config})
-	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "--advertise") || !strings.Contains(stderr.String(), "192.168.1.20:51820") {
+	want := "vm: advertised endpoint is required\n" +
+		"  option: --advertise\n" +
+		"  reason: input is non-interactive or quiet mode is enabled\n" +
+		"  hint: retry with '--advertise <IP>:51820'\n"
+	if code != 2 || stdout.Len() != 0 || stderr.String() != want {
 		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
 	}
 }

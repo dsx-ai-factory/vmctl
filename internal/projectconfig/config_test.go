@@ -44,7 +44,7 @@ func TestLoadRejectsUnknownAndEmptyValues(t *testing.T) {
 		contents string
 		want     string
 	}{
-		"unknown":  {"state-dir: .state\ntyop: true\n", "field tyop not found"},
+		"unknown":  {"state-dir: .state\ntyop: true\n", `field "tyop" is not supported`},
 		"empty":    {"state-dir: \"\"\n", "state-dir must not be empty"},
 		"document": {"state-dir: .state\n---\nstate-dir: other\n", "multiple YAML documents"},
 	} {

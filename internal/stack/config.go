@@ -80,6 +80,13 @@ type EnvValue struct {
 	ValueFrom *EnvValueSource `yaml:"valueFrom,omitempty"`
 }
 
+type MissingEnvironmentError struct {
+	Guest string
+	Host  string
+}
+
+func (e *MissingEnvironmentError) Error() string { return "required environment variable is not set" }
+
 type EnvValueSource struct {
 	Env string `yaml:"env"`
 }
@@ -135,7 +142,7 @@ func (vm VMConfig) ResolveEnv(lookup func(string) (string, bool)) (map[string]st
 		}
 		value, ok := lookup(configured.ValueFrom.Env)
 		if !ok {
-			return nil, fmt.Errorf("env %q: environment variable %q is not set", name, configured.ValueFrom.Env)
+			return nil, &MissingEnvironmentError{Guest: name, Host: configured.ValueFrom.Env}
 		}
 		resolved[name] = value
 	}

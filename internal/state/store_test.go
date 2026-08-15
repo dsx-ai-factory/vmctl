@@ -75,7 +75,7 @@ func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
 	if err := store.Add(second); err == nil || !strings.Contains(err.Error(), "already published") {
 		t.Fatalf("duplicate host port error = %v", err)
 	}
-	if _, err := store.Remove("web"); err == nil || !strings.Contains(err.Error(), "destroy -f") {
+	if _, err := store.Remove("web"); err == nil || !strings.Contains(err.Error(), "destroy --force web") {
 		t.Fatalf("remove published machine error = %v", err)
 	}
 }
@@ -878,7 +878,7 @@ func TestManagedImageDriftIsDetected(t *testing.T) {
 	if err := os.WriteFile(image.DiskPath, []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.VerifyImage(image); err == nil || !strings.Contains(err.Error(), "artifact changed") {
+	if err := store.VerifyImage(image); err == nil || !strings.Contains(err.Error(), "failed integrity verification") {
 		t.Fatalf("VerifyImage error = %v", err)
 	}
 }

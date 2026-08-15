@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/backend"
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 )
 
@@ -17,11 +18,13 @@ func (c *CLI) publish(args []string) int {
 		return c.publishList(args[1:])
 	}
 	if len(args) != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm publish <host-port>:<machine>:<guest-port>")
-		return 2
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "publication is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm publish"}, {Label: "usage", Value: "vm publish <host-port>:<machine>:<guest-port>"}}})
 	}
 	publication, target, err := parsePublication(args[0])
 	if err != nil {
+		return c.fail(err)
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
 	machine, err := c.Store.Resolve(target)
@@ -29,19 +32,19 @@ func (c *CLI) publish(args []string) int {
 		return c.fail(err)
 	}
 	if machine.State != domain.MachineRunning {
-		return c.fail(fmt.Errorf("machine %q is %s, want running", machine.Name, machine.State))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "port cannot be published for a stopped machine", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "running"}}, Hint: fmt.Sprintf("start the machine with 'vm start %s' and retry", machine.Name)})
 	}
 	if !machine.AllowEgress {
-		return c.fail(fmt.Errorf("machine %q has no egress NIC; publishing requires --allow-egress", machine.Name))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publishing requires an egress NIC", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "add '--allow-egress' when creating or running the machine"})
 	}
 	for _, existing := range machine.Publications {
 		if existing.Protocol == publication.Protocol && existing.HostPort == publication.HostPort {
-			return c.fail(fmt.Errorf("host port %s:%d/%s is already published", existing.ListenAddress, existing.HostPort, existing.Protocol))
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "host port is already published", Fields: []diagnostic.Field{{Label: "host endpoint", Value: fmt.Sprintf("%s:%d", existing.ListenAddress, existing.HostPort)}, {Label: "existing machine", Value: machine.Name}, {Label: "existing guest port", Value: strconv.Itoa(existing.GuestPort)}}, Hint: "choose another host port or remove the existing publication"})
 		}
 	}
 	manager, ok := c.Backend.(backend.PortPublisher)
 	if !ok {
-		return c.fail(fmt.Errorf("VM backend does not support port publishing"))
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "port publishing is not supported by this VM backend"})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -52,8 +55,11 @@ func (c *CLI) publish(args []string) int {
 		current.Publications = append(current.Publications, publication)
 		return nil
 	}); err != nil {
-		_ = manager.Unpublish(ctx, machine, publication)
-		return c.fail(err)
+		rollbackErr := manager.Unpublish(ctx, machine, publication)
+		if rollbackErr == nil {
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "port publication could not be saved", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)}, {Label: "recovery", Value: "the runtime change was rolled back"}}, Hint: "retry the operation", Cause: err})
+		}
+		return c.fail(publicationStateDisagreement(machine, publication, "publish port", "port is not published", "port is published", err, rollbackErr))
 	}
 	fmt.Fprintf(c.Stdout, "%s:%d -> %s:%d/%s\n", publication.ListenAddress, publication.HostPort, machine.Name, publication.GuestPort, publication.Protocol)
 	return 0
@@ -61,11 +67,13 @@ func (c *CLI) publish(args []string) int {
 
 func (c *CLI) unpublish(args []string) int {
 	if len(args) != 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm unpublish <host-port>[/tcp]")
-		return 2
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "host port is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm unpublish"}, {Label: "usage", Value: "vm unpublish <host-port>[/tcp]"}}})
 	}
 	hostPort, err := parseHostPort(args[0])
 	if err != nil {
+		return c.fail(err)
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
 	machines, err := c.Store.List()
@@ -84,13 +92,15 @@ func (c *CLI) unpublish(args []string) int {
 			return 0
 		}
 	}
-	return c.fail(fmt.Errorf("host port 127.0.0.1:%d/tcp is not published", hostPort))
+	return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "host port is not published", Fields: []diagnostic.Field{{Label: "host endpoint", Value: fmt.Sprintf("127.0.0.1:%d", hostPort)}}, Hint: "run 'vm publish list' to see active publications"})
 }
 
 func (c *CLI) publishList(args []string) int {
 	if len(args) > 1 {
-		fmt.Fprintln(c.Stderr, "usage: vm publish list [machine]")
-		return 2
+		return c.usageFail(unexpectedArguments("vm publish list", args[1:], "vm publish list [machine]"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
 	}
 	machines, err := c.Store.List()
 	if err != nil {
@@ -117,16 +127,18 @@ func (c *CLI) publishList(args []string) int {
 }
 
 func (c *CLI) removePublication(machine domain.Machine, publication domain.PortPublication) error {
+	runtimeRemoved := false
 	if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
 		manager, ok := c.Backend.(backend.PortPublisher)
 		if !ok {
-			return fmt.Errorf("VM backend does not support port publishing")
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "port publishing is not supported by this VM backend"}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := manager.Unpublish(ctx, machine, publication); err != nil {
 			return err
 		}
+		runtimeRemoved = true
 	}
 	_, err := c.Store.Update(machine.ID, func(current *domain.Machine) error {
 		kept := current.Publications[:0]
@@ -138,7 +150,14 @@ func (c *CLI) removePublication(machine domain.Machine, publication domain.PortP
 		current.Publications = kept
 		return nil
 	})
+	if err != nil && runtimeRemoved {
+		return publicationStateDisagreement(machine, publication, "remove port publication", "port is published", "port is not published", err)
+	}
 	return err
+}
+
+func publicationStateDisagreement(machine domain.Machine, publication domain.PortPublication, operation, saved, possible string, primary error, related ...error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine runtime and saved state may disagree", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "operation", Value: operation}, {Label: "host endpoint", Value: fmt.Sprintf("%s:%d", publication.ListenAddress, publication.HostPort)}, {Label: "saved state", Value: saved}, {Label: "possible runtime state", Value: possible}}, Hint: "inspect the machine before retrying", Cause: primary, Related: related}
 }
 
 func (c *CLI) clearPublications(machine domain.Machine) error {
@@ -159,17 +178,17 @@ func (c *CLI) clearPublications(machine domain.Machine) error {
 func parsePublication(raw string) (domain.PortPublication, string, error) {
 	parts := strings.Split(raw, ":")
 	if len(parts) != 3 || parts[1] == "" {
-		return domain.PortPublication{}, "", fmt.Errorf("invalid publication %q; want HOST_PORT:MACHINE:GUEST_PORT", raw)
+		return domain.PortPublication{}, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publication is invalid", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "expected format", Value: "<host-port>:<machine>:<guest-port>"}}}
 	}
 	guestText := strings.TrimSuffix(parts[2], "/tcp")
 	if strings.Contains(guestText, "/") || (guestText == parts[2] && strings.Contains(parts[2], "/")) {
-		return domain.PortPublication{}, "", fmt.Errorf("invalid publication %q; only tcp is supported", raw)
+		return domain.PortPublication{}, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "publication protocol is not supported", Fields: []diagnostic.Field{{Label: "received protocol", Value: strings.TrimPrefix(parts[2][strings.LastIndex(parts[2], "/"):], "/")}, {Label: "supported protocols", Value: "tcp"}}}
 	}
-	host, err := portNumber(parts[0])
+	host, err := portNumber(parts[0], "host port")
 	if err != nil {
 		return domain.PortPublication{}, "", err
 	}
-	guest, err := portNumber(guestText)
+	guest, err := portNumber(guestText, "guest port")
 	if err != nil {
 		return domain.PortPublication{}, "", err
 	}
@@ -181,13 +200,13 @@ func parseRunPublications(values []string) ([]domain.PortPublication, error) {
 	for _, raw := range values {
 		parts := strings.Split(raw, ":")
 		if len(parts) != 2 {
-			return nil, fmt.Errorf("invalid --publish %q; want HOST_PORT:GUEST_PORT", raw)
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publication is invalid", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "expected format", Value: "<host-port>:<guest-port>"}}}
 		}
-		host, err := portNumber(parts[0])
+		host, err := portNumber(parts[0], "host port")
 		if err != nil {
 			return nil, err
 		}
-		guest, err := portNumber(parts[1])
+		guest, err := portNumber(parts[1], "guest port")
 		if err != nil {
 			return nil, err
 		}
@@ -199,15 +218,19 @@ func parseRunPublications(values []string) ([]domain.PortPublication, error) {
 func parseHostPort(raw string) (int, error) {
 	parts := strings.Split(raw, "/")
 	if len(parts) > 2 || (len(parts) == 2 && parts[1] != "tcp") {
-		return 0, fmt.Errorf("invalid host port %q; only tcp is supported", raw)
+		protocol := ""
+		if len(parts) > 1 {
+			protocol = parts[len(parts)-1]
+		}
+		return 0, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "publication protocol is not supported", Fields: []diagnostic.Field{{Label: "received protocol", Value: protocol}, {Label: "supported protocols", Value: "tcp"}}}
 	}
-	return portNumber(parts[0])
+	return portNumber(parts[0], "host port")
 }
 
-func portNumber(raw string) (int, error) {
+func portNumber(raw, field string) (int, error) {
 	port, err := strconv.Atoi(raw)
 	if err != nil || port < 1 || port > 65535 {
-		return 0, fmt.Errorf("invalid port %q; want 1-65535", raw)
+		return 0, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "publication port is invalid", Fields: []diagnostic.Field{{Label: "field", Value: field}, {Label: "received value", Value: raw}, {Label: "expected range", Value: "1-65535"}}, Cause: err}
 	}
 	return port, nil
 }

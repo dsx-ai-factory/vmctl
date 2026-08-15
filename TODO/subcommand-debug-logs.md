@@ -176,4 +176,4 @@ the successfully written path for that invocation only.
 - Packer image initialization and builds.
 - `qemu-img` overlay creation and machine disk copying.
 - Managed networking and namespace helper subprocesses after individual review.
-- Structured error rendering through `TODO/structured-errors-and-diagnostics.md`.
+- Structured error rendering documented in `docs/error-handling.md`.

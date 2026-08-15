@@ -3,7 +3,6 @@ package probe
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"net"
 
 	"github.com/awrenn/vm/internal/domain"
@@ -48,7 +47,7 @@ func (CloudInitProvider) Check(ctx context.Context, machine domain.Machine, spec
 			if ctx.Err() != nil {
 				return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: ctx.Err().Error()}
 			}
-			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: fmt.Sprintf("read serial marker: %v", readErr)}
+			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: "serial connection closed before a readiness marker"}
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	filebackend "github.com/diskfs/go-diskfs/backend/file"
 	"github.com/diskfs/go-diskfs/filesystem/fat12"
 )
@@ -36,7 +37,7 @@ func RenderEnvironment(values map[string]string) string {
 
 func Validate(values map[string]string) error {
 	if len(values) > maxVariables {
-		return fmt.Errorf("environment has %d variables, maximum is %d", len(values), maxVariables)
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "guest environment has too many variables", Fields: []diagnostic.Field{{Label: "received variables", Value: fmt.Sprint(len(values))}, {Label: "maximum variables", Value: fmt.Sprint(maxVariables)}}}
 	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
@@ -46,22 +47,26 @@ func Validate(values map[string]string) error {
 	encodedSize := 0
 	for _, name := range keys {
 		if name == "" || !isNameStart(name[0]) {
-			return fmt.Errorf("invalid name %q", name)
+			return invalidEnvironmentName(name)
 		}
 		for index := 1; index < len(name); index++ {
 			if !isNamePart(name[index]) {
-				return fmt.Errorf("invalid name %q", name)
+				return invalidEnvironmentName(name)
 			}
 		}
 		if strings.ContainsAny(values[name], "\x00\r\n") {
-			return fmt.Errorf("%q contains a NUL or newline", name)
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "guest environment value contains unsupported characters", Fields: []diagnostic.Field{{Label: "variable", Value: name}, {Label: "unsupported characters", Value: "NUL, carriage return, or newline"}}}
 		}
 		encodedSize += len(name) + len(values[name]) + 4
 		if encodedSize > maxEncodedSize {
-			return fmt.Errorf("encoded environment exceeds %d bytes", maxEncodedSize)
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "guest environment is too large", Fields: []diagnostic.Field{{Label: "maximum encoded size", Value: fmt.Sprintf("%d bytes", maxEncodedSize)}}}
 		}
 	}
 	return nil
+}
+
+func invalidEnvironmentName(name string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "guest environment variable name is invalid", Fields: []diagnostic.Field{{Label: "variable", Value: name}, {Label: "expected", Value: "a shell variable name"}}}
 }
 
 func isNameStart(value byte) bool {
@@ -92,33 +97,33 @@ func CreateConfigDrive(machineDir, machineID string, values map[string]string) (
 		return "", nil
 	}
 	if err := Validate(values); err != nil {
-		return "", fmt.Errorf("validate guest environment: %w", err)
+		return "", err
 	}
 	if err := os.MkdirAll(machineDir, 0o700); err != nil {
-		return "", fmt.Errorf("create machine directory: %w", err)
+		return "", configDriveError(machineID, "create", machineDir, err)
 	}
 	temporary, err := os.CreateTemp(machineDir, ".config-drive-*")
 	if err != nil {
-		return "", fmt.Errorf("create temporary config drive: %w", err)
+		return "", configDriveError(machineID, "create", machineDir, err)
 	}
 	temporaryPath := temporary.Name()
 	if err := temporary.Close(); err != nil {
 		os.Remove(temporaryPath)
-		return "", fmt.Errorf("close temporary config drive: %w", err)
+		return "", configDriveError(machineID, "create", temporaryPath, err)
 	}
 	if err := os.Remove(temporaryPath); err != nil {
-		return "", fmt.Errorf("prepare temporary config drive: %w", err)
+		return "", configDriveError(machineID, "create", temporaryPath, err)
 	}
 	defer os.Remove(temporaryPath)
 
 	storage, err := filebackend.CreateFromPath(temporaryPath, configDriveSize)
 	if err != nil {
-		return "", fmt.Errorf("create config drive: %w", err)
+		return "", configDriveError(machineID, "create", temporaryPath, err)
 	}
 	fs, err := fat12.Create(storage, configDriveSize, 0, 512, "CIDATA", true)
 	if err != nil {
 		storage.Close()
-		return "", fmt.Errorf("format config drive: %w", err)
+		return "", configDriveError(machineID, "format filesystem", temporaryPath, err)
 	}
 	files := []struct {
 		name, content string
@@ -130,31 +135,42 @@ func CreateConfigDrive(machineDir, machineID string, values map[string]string) (
 		file, createErr := fs.OpenFile(seedFile.name, os.O_CREATE|os.O_TRUNC|os.O_RDWR)
 		if createErr != nil {
 			storage.Close()
-			return "", fmt.Errorf("create %s: %w", seedFile.name, createErr)
+			return "", configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, createErr)
 		}
 		if _, writeErr := file.Write([]byte(seedFile.content)); writeErr != nil {
 			file.Close()
 			storage.Close()
-			return "", fmt.Errorf("write %s: %w", seedFile.name, writeErr)
+			return "", configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, writeErr)
 		}
 		if closeErr := file.Close(); closeErr != nil {
 			storage.Close()
-			return "", fmt.Errorf("close %s: %w", seedFile.name, closeErr)
+			return "", configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, closeErr)
 		}
 	}
 	if err := fs.Close(); err != nil {
 		storage.Close()
-		return "", fmt.Errorf("close config filesystem: %w", err)
+		return "", configDriveError(machineID, "format filesystem", temporaryPath, err)
 	}
 	if err := storage.Close(); err != nil {
-		return "", fmt.Errorf("close config drive: %w", err)
+		return "", configDriveError(machineID, "create", temporaryPath, err)
 	}
 	if err := os.Chmod(temporaryPath, 0o600); err != nil {
-		return "", fmt.Errorf("protect config drive: %w", err)
+		return "", configDriveError(machineID, "protect", temporaryPath, err)
 	}
 	destination := filepath.Join(machineDir, ConfigDriveName)
 	if err := os.Rename(temporaryPath, destination); err != nil {
-		return "", fmt.Errorf("install config drive: %w", err)
+		return "", configDriveError(machineID, "install", destination, err)
 	}
 	return destination, nil
+}
+
+func configDriveWriteStage(path string) string {
+	if path == "/meta-data" {
+		return "write metadata"
+	}
+	return "write user data"
+}
+
+func configDriveError(machineID, stage, path string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine config drive could not be created", Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "stage", Value: stage}, {Label: "expected path", Value: path}}, Cause: cause}
 }

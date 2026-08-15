@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"gopkg.in/yaml.v3"
 )
 
@@ -26,12 +27,12 @@ func Discover(startDir string) (Config, error) {
 		var err error
 		startDir, err = os.Getwd()
 		if err != nil {
-			return Config{}, fmt.Errorf("get working directory: %w", err)
+			return Config{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "working directory cannot be determined", Cause: err}
 		}
 	}
 	dir, err := filepath.Abs(startDir)
 	if err != nil {
-		return Config{}, fmt.Errorf("resolve config search directory: %w", err)
+		return Config{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "project configuration search path is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: startDir}}, Cause: err}
 	}
 	for {
 		path := filepath.Join(dir, Filename)
@@ -40,7 +41,7 @@ func Discover(startDir string) (Config, error) {
 		case err == nil:
 			return Load(path)
 		case !os.IsNotExist(err):
-			return Config{}, fmt.Errorf("inspect %s: %w", path, err)
+			return Config{}, fileAccessError("project configuration cannot be inspected", path, err)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -53,7 +54,7 @@ func Discover(startDir string) (Config, error) {
 func Load(path string) (Config, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("open %s: %w", path, err)
+		return Config{}, fileAccessError("project configuration cannot be read", path, err)
 	}
 	defer file.Close()
 
@@ -62,22 +63,22 @@ func Load(path string) (Config, error) {
 	var raw fileConfig
 	if err := decoder.Decode(&raw); err != nil {
 		if err == io.EOF {
-			return Config{}, fmt.Errorf("parse %s: configuration is empty", path)
+			return Config{}, invalidConfig(path, "configuration is empty", nil)
 		}
-		return Config{}, fmt.Errorf("parse %s: %w", path, err)
+		return Config{}, invalidConfig(path, normalizeYAMLProblem(err), err)
 	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		if err == nil {
-			return Config{}, fmt.Errorf("parse %s: multiple YAML documents are not supported", path)
+			return Config{}, invalidConfig(path, "multiple YAML documents are not supported", nil)
 		}
-		return Config{}, fmt.Errorf("parse %s: %w", path, err)
+		return Config{}, invalidConfig(path, normalizeYAMLProblem(err), err)
 	}
 
 	config := Config{Path: path}
 	if raw.StateDir != nil {
 		if strings.TrimSpace(*raw.StateDir) == "" {
-			return Config{}, fmt.Errorf("parse %s: state-dir must not be empty", path)
+			return Config{}, invalidConfig(path, "state-dir must not be empty", nil)
 		}
 		config.StateDir = *raw.StateDir
 		if !filepath.IsAbs(config.StateDir) {
@@ -86,4 +87,28 @@ func Load(path string) (Config, error) {
 		config.StateDir = filepath.Clean(config.StateDir)
 	}
 	return config, nil
+}
+
+func fileAccessError(summary, path string, cause error) error {
+	reason := "filesystem error"
+	code := diagnostic.CodeUnavailable
+	if os.IsPermission(cause) {
+		reason, code = "permission denied", diagnostic.CodePermission
+	}
+	return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "reason", Value: reason}}, Cause: cause}
+}
+
+func invalidConfig(path, problem string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "project configuration is invalid", Fields: []diagnostic.Field{{Label: "source", Value: path}, {Label: "problem", Value: problem}}, Cause: cause}
+}
+
+func normalizeYAMLProblem(err error) string {
+	message := err.Error()
+	if marker := strings.Index(message, "field "); marker >= 0 {
+		field := strings.Fields(message[marker:])
+		if len(field) >= 2 {
+			return fmt.Sprintf("field %q is not supported", field[1])
+		}
+	}
+	return "malformed YAML"
 }

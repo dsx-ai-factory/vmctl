@@ -1,6 +1,10 @@
 package diagnostic
 
-import "strings"
+import (
+	"errors"
+	"reflect"
+	"strings"
+)
 
 // Code is a stable, machine-comparable classification for an error. It is not
 // rendered in the default human-readable message.
@@ -21,6 +25,7 @@ const (
 type Field struct {
 	Label string
 	Value string
+	Lines []string
 }
 
 // Error carries a user-facing message while retaining its underlying cause.
@@ -32,6 +37,7 @@ type Error struct {
 	Fields  []Field
 	Hint    string
 	Cause   error
+	Related []error
 }
 
 func (e *Error) Error() string {
@@ -41,13 +47,23 @@ func (e *Error) Error() string {
 	var message strings.Builder
 	message.WriteString(e.Summary)
 	for _, field := range e.Fields {
-		if field.Label == "" || field.Value == "" {
+		if field.Label == "" || (field.Value == "" && len(field.Lines) == 0) {
 			continue
 		}
 		message.WriteString("\n  ")
 		message.WriteString(field.Label)
-		message.WriteString(": ")
-		message.WriteString(field.Value)
+		message.WriteString(":")
+		if field.Value != "" {
+			message.WriteString(" ")
+			message.WriteString(field.Value)
+		}
+		for _, line := range field.Lines {
+			if line == "" {
+				continue
+			}
+			message.WriteString("\n    ")
+			message.WriteString(line)
+		}
 	}
 	if e.Hint != "" {
 		message.WriteString("\n  hint: ")
@@ -63,17 +79,48 @@ func (e *Error) Unwrap() error {
 	return e.Cause
 }
 
-func IsCode(err error, code Code) bool {
-	for err != nil {
-		if structured, ok := err.(*Error); ok && structured.Code == code {
+func (e *Error) Is(target error) bool {
+	for _, related := range e.Related {
+		if errors.Is(related, target) {
 			return true
 		}
-		type unwrapper interface{ Unwrap() error }
-		wrapped, ok := err.(unwrapper)
-		if !ok {
-			return false
+	}
+	return false
+}
+
+func (e *Error) As(target any) bool {
+	value := reflect.ValueOf(target)
+	if value.Kind() != reflect.Pointer || value.IsNil() {
+		return false
+	}
+	for _, related := range e.Related {
+		if errors.As(related, target) {
+			return true
 		}
-		err = wrapped.Unwrap()
+	}
+	return false
+}
+
+func IsCode(err error, code Code) bool {
+	if err == nil {
+		return false
+	}
+	if structured, ok := err.(*Error); ok && structured.Code == code {
+		return true
+	}
+	if structured, ok := err.(*Error); ok {
+		if IsCode(structured.Cause, code) {
+			return true
+		}
+		for _, related := range structured.Related {
+			if IsCode(related, code) {
+				return true
+			}
+		}
+		return false
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return IsCode(wrapped.Unwrap(), code)
 	}
 	return false
 }

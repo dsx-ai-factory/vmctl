@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/awrenn/vm/internal/diagnostic"
 )
 
 type Identity struct {
@@ -20,29 +22,43 @@ type Identity struct {
 func Ensure(dir string) (Identity, error) {
 	privatePath := filepath.Join(dir, "identity")
 	publicPath := privatePath + ".pub"
-	if public, err := os.ReadFile(publicPath); err == nil {
-		if _, err := os.Stat(privatePath); err == nil {
-			return Identity{PrivateKeyPath: privatePath, PublicKey: string(public)}, nil
+	public, publicErr := os.ReadFile(publicPath)
+	_, privateErr := os.Stat(privatePath)
+	if publicErr == nil && privateErr == nil {
+		return Identity{PrivateKeyPath: privatePath, PublicKey: string(public)}, nil
+	}
+	publicMissing, privateMissing := os.IsNotExist(publicErr), os.IsNotExist(privateErr)
+	if publicErr != nil && !publicMissing {
+		return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: publicPath}}, Cause: publicErr}
+	}
+	if privateErr != nil && !privateMissing {
+		return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity cannot be inspected", Fields: []diagnostic.Field{{Label: "expected path", Value: privatePath}}, Cause: privateErr}
+	}
+	if publicMissing != privateMissing {
+		missing := publicPath
+		if privateMissing {
+			missing = privatePath
 		}
+		return Identity{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "managed SSH identity is incomplete", Fields: []diagnostic.Field{{Label: "expected private key", Value: privatePath}, {Label: "expected public key", Value: publicPath}, {Label: "missing file", Value: missing}}, Hint: "restore the missing file or remove both files to generate a new identity"}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return Identity{}, fmt.Errorf("create identity directory: %w", err)
+		return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity directory cannot be written", Fields: []diagnostic.Field{{Label: "expected path", Value: dir}}, Hint: "verify ownership and permissions for the state directory", Cause: err}
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return Identity{}, fmt.Errorf("generate SSH identity: %w", err)
+		return Identity{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "managed SSH identity could not be generated", Cause: err}
 	}
 	encoded, err := marshalPrivate(public, private)
 	if err != nil {
-		return Identity{}, fmt.Errorf("encode SSH identity: %w", err)
+		return Identity{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "managed SSH identity could not be generated", Cause: err}
 	}
 	privatePEM := pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: encoded})
 	publicSSH := marshalPublic(public) + " vm-managed\n"
 	if err := writeAtomic(privatePath, privatePEM, 0o600); err != nil {
-		return Identity{}, err
+		return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity could not be installed", Fields: []diagnostic.Field{{Label: "expected path", Value: privatePath}}, Cause: err}
 	}
 	if err := writeAtomic(publicPath, []byte(publicSSH), 0o644); err != nil {
-		return Identity{}, err
+		return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity could not be installed", Fields: []diagnostic.Field{{Label: "expected path", Value: publicPath}}, Cause: err}
 	}
 	return Identity{PrivateKeyPath: privatePath, PublicKey: publicSSH}, nil
 }

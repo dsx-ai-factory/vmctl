@@ -106,10 +106,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   MACs, including
   relative paths, dependency ordering, idempotent `up`, stack-scoped
   `ps`/`stop`/`down`, and ownership safety.
-- Structured diagnostic errors with stable classifications, ordered context,
-  optional hints, unrendered wrapped causes, and centralized CLI rendering. The
-  accepted first slice covers stack command validation, the `stack ls` alias,
-  and stack-file missing, permission, wrong-type, and invalid-content errors.
+- Structured diagnostic errors with stable classifications, ordered and
+  multi-line context, optional hints, multi-cause inspection, and centralized
+  CLI rendering. Command parsing, configuration, resource lookup, lifecycle,
+  image/disk operations, QEMU, networking, shell/probes, and SQLite boundaries
+  provide semantic messages while default output hides raw wrapped causes.
 - Declarative simple-PXE four-VM, BMC/Redfish five-VM, Kubernetes four-VM, and
   dual-plane two-VM stack configurations.
 
@@ -180,7 +181,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   vsock probe reported `healthy` with `HTTP 200: ready`, machines without health
   probes reported `unknown`, quiet output remained complete and ordered, the
   aggregate status was nonzero, and the tower observation was persisted.
-- Exact structured-diagnostic rendering, empty-hint omission, cause preservation,
+- Exact structured-diagnostic rendering, empty-hint omission, primary and
+  related-cause preservation, command/option validation, and fail-closed raw
+  cause suppression,
   and stack-file classification tests, plus live repository-built CLI checks of
   the missing-default-stack message, pre-I/O unknown-command rejection, and
   `stack ls` against the running NICo stack.

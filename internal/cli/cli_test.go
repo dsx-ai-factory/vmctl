@@ -258,8 +258,24 @@ func TestStateDirOverrideRequiresPath(t *testing.T) {
 	if code := New(&stdout, &stderr).Run([]string{"--state-dir"}); code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
-	if !strings.Contains(stderr.String(), "--state-dir requires a path") {
-		t.Fatalf("stderr = %q", stderr.String())
+	want := "vm: state directory path is required\n" +
+		"  option: --state-dir\n" +
+		"  expected: a path after '--state-dir'\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestCommandIsRequired(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := New(&stdout, &stderr).Run(nil); code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+	want := "vm: command required\n" +
+		"  usage: vm [--state-dir <path>] <command> [options]\n" +
+		"  hint: run 'vm help' to see available commands\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
 }
 
@@ -981,7 +997,7 @@ vms:
 		t.Fatal(err)
 	}
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 || !strings.Contains(stderr.String(), "environment changed") {
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 || !strings.Contains(stderr.String(), "changed field: environment") {
 		t.Fatalf("changed environment code/stderr = %d %q", code, stderr.String())
 	}
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
@@ -1038,7 +1054,8 @@ vms:
 	}
 	stderr.Reset()
 	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 ||
-		!strings.Contains(stderr.String(), `environment variable "VM_TEST_STACK_MISSING_INPUT" is not set`) {
+		!strings.Contains(stderr.String(), "required environment variable is not set") ||
+		!strings.Contains(stderr.String(), "expected host variable: VM_TEST_STACK_MISSING_INPUT") {
 		t.Fatalf("stack up code/stderr = %d %q", code, stderr.String())
 	}
 	if networks, err := c.Store.ListNetworks(); err != nil || len(networks) != 0 {
@@ -1197,7 +1214,7 @@ func TestCreateRejectsUnqualifiedMultiNICIntent(t *testing.T) {
 	if code := c.Run([]string{"create", "--name", "node", "--network", "one", "--network", "two", "--ip", "10.0.0.2/24"}); code != 1 {
 		t.Fatalf("create code = %d, want 1", code)
 	}
-	if !strings.Contains(stderr.String(), "must name an attached network") {
+	if !strings.Contains(stderr.String(), "IP address does not identify a network") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
@@ -1277,7 +1294,53 @@ func TestUnknownCommand(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
-	if !strings.Contains(stderr.String(), `unknown command "wat"`) {
-		t.Fatalf("stderr missing error: %q", stderr.String())
+	want := "vm: unknown command \"wat\"\n" +
+		"  requested command: wat\n" +
+		"  hint: run 'vm help' to see available commands\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestUnsupportedOptionIsStructured(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	reconciled := false
+	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
+		reconciled = true
+		return nil
+	})
+	code := c.Run([]string{"run", "--memroy", "2048"})
+	if code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+	want := "vm: option is not supported\n" +
+		"  command: vm run\n" +
+		"  received option: --memroy\n" +
+		"  hint: run 'vm help' for command usage\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+	if reconciled {
+		t.Fatal("invalid command options reconciled runtime state")
+	}
+}
+
+func TestInvalidDurationOptionIsStructured(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	code := c.Run([]string{"health", "--timeout", "soon", "node"})
+	if code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+	want := "vm: option value is invalid\n" +
+		"  command: vm health\n" +
+		"  option: --timeout\n" +
+		"  received value: soon\n" +
+		"  expected: a duration such as '30s' or '2m'\n" +
+		"  hint: run 'vm help' for command usage\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
 }

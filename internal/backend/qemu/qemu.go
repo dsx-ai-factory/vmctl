@@ -2,6 +2,7 @@ package qemu
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -42,6 +43,8 @@ type Backend struct {
 	QMP        Commander
 }
 
+var errInvalidPIDFile = errors.New("invalid QEMU PID file")
+
 func New(runtimeDir string) *Backend {
 	return &Backend{RuntimeDir: runtimeDir, Runner: ExecRunner{}, QMP: qmp.NewClient()}
 }
@@ -68,7 +71,7 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	}
 	dir := filepath.Join(b.RuntimeDir, machine.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create machine runtime directory: %w", err)
+		return nil, pathDiagnostic("machine runtime directory cannot be created", machine.Name, "", dir, err)
 	}
 	runtime := &domain.Runtime{
 		PIDFile:      filepath.Join(dir, "qemu.pid"),
@@ -83,13 +86,13 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	if registeredProvider(machine, "guest-agent") {
 		runtime.GuestAgentPath = filepath.Join(dir, "guest-agent.sock")
 		if err := os.Remove(runtime.GuestAgentPath); err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("remove stale guest-agent socket: %w", err)
+			return nil, pathDiagnostic("stale machine runtime socket cannot be removed", machine.Name, "guest agent", runtime.GuestAgentPath, err)
 		}
 	}
 	if registeredProvider(machine, "cloud-init") {
 		runtime.SerialPath = filepath.Join(dir, "cloud-init.sock")
 		if err := os.Remove(runtime.SerialPath); err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("remove stale cloud-init serial socket: %w", err)
+			return nil, pathDiagnostic("stale machine runtime socket cannot be removed", machine.Name, "cloud-init serial", runtime.SerialPath, err)
 		}
 	}
 	executable, args, err := b.command(machine, *runtime, attachment)
@@ -116,51 +119,53 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 }
 
 func qemuStartError(machine domain.Machine, logPath string, cause error) error {
-	reason := "QEMU exited before startup completed"
-	if data, err := os.ReadFile(logPath); err == nil {
-		if summary := summarizeQEMUDiagnostic(string(data)); summary != "" {
-			reason = summary
-		}
+	executable := "qemu-system-x86_64"
+	if machine.Arch == "aarch64" || machine.Arch == "arm64" {
+		executable = "qemu-system-aarch64"
+	}
+	summary := "machine could not be started"
+	hint := ""
+	if errors.Is(cause, exec.ErrNotFound) || errors.Is(cause, os.ErrNotExist) {
+		summary = "QEMU is not installed"
+		hint = "install QEMU and retry"
+	}
+	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "executable", Value: executable}}
+	if logPath != "" {
+		fields = append(fields, diagnostic.Field{Label: "QEMU log", Value: logPath})
 	}
 	return &diagnostic.Error{
 		Code:    diagnostic.CodeUnavailable,
-		Summary: "could not start machine",
-		Fields: []diagnostic.Field{
-			{Label: "machine", Value: machine.Name},
-			{Label: "reason", Value: reason},
-		},
-		Hint:  "run `vm doctor` and retry the machine start",
+		Summary: summary, Fields: fields, Hint: hint,
 		Cause: cause,
 	}
 }
 
-func summarizeQEMUDiagnostic(value string) string {
-	lines := strings.Split(strings.TrimSpace(value), "\n")
-	for index := len(lines) - 1; index >= 0; index-- {
-		line := strings.Join(strings.Fields(lines[index]), " ")
-		if line == "" {
-			continue
-		}
-		if len(line) > 300 {
-			line = line[:297] + "..."
-		}
-		return line
+func pathDiagnostic(summary, machine, socket, path string, cause error) error {
+	reason := "filesystem error"
+	code := diagnostic.CodeUnavailable
+	if errors.Is(cause, os.ErrPermission) {
+		reason, code = "permission denied", diagnostic.CodePermission
 	}
-	return ""
+	fields := []diagnostic.Field{{Label: "machine", Value: machine}}
+	if socket != "" {
+		fields = append(fields, diagnostic.Field{Label: "socket", Value: socket})
+	}
+	fields = append(fields, diagnostic.Field{Label: "expected path", Value: path}, diagnostic.Field{Label: "reason", Value: reason})
+	return &diagnostic.Error{Code: code, Summary: summary, Fields: fields, Cause: cause}
 }
 
 func (b *Backend) Stop(ctx context.Context, machine domain.Machine) error {
 	if err := b.execute(ctx, machine, "system_powerdown"); err != nil {
 		return err
 	}
-	return waitForExit(ctx, machine.Runtime.PIDFile)
+	return processWaitError(machine, "graceful", waitForExit(ctx, machine.Runtime.PIDFile), ctx)
 }
 
 func (b *Backend) Kill(ctx context.Context, machine domain.Machine) error {
 	if err := b.execute(ctx, machine, "quit"); err != nil {
 		return err
 	}
-	return waitForExit(ctx, machine.Runtime.PIDFile)
+	return processWaitError(machine, "forced", waitForExit(ctx, machine.Runtime.PIDFile), ctx)
 }
 
 func waitForExit(ctx context.Context, pidFile string) error {
@@ -170,7 +175,7 @@ func waitForExit(ctx context.Context, pidFile string) error {
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
 	if err != nil || pid < 1 {
-		return fmt.Errorf("invalid QEMU PID file %q", pidFile)
+		return fmt.Errorf("%w: %s", errInvalidPIDFile, pidFile)
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -199,10 +204,53 @@ func (b *Backend) Unfreeze(ctx context.Context, machine domain.Machine) error {
 }
 
 func (b *Backend) execute(ctx context.Context, machine domain.Machine, command string) error {
+	operation := map[string]string{"stop": "freeze", "cont": "resume", "system_powerdown": "request shutdown", "quit": "force stop"}[command]
 	if machine.Runtime == nil || machine.Runtime.QMPPath == "" {
-		return fmt.Errorf("machine %q has no QMP endpoint", machine.Name)
+		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine runtime information is incomplete", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "missing field", Value: "QMP endpoint"}}, Hint: "inspect the machine and recreate it if its runtime state is corrupt"}
 	}
-	return b.QMP.Execute(ctx, machine.Runtime.QMPPath, command)
+	if err := b.QMP.Execute(ctx, machine.Runtime.QMPPath, command); err != nil {
+		return qmpControlError(machine, operation, err)
+	}
+	return nil
+}
+
+func qmpControlError(machine domain.Machine, operation string, cause error) error {
+	path := ""
+	if machine.Runtime != nil {
+		path = machine.Runtime.QMPPath
+	}
+	if errors.Is(cause, os.ErrNotExist) {
+		return &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "machine control socket was not found", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "expected path", Value: path}}, Hint: fmt.Sprintf("run 'vm inspect %s' to check whether the machine is still running", machine.Name), Cause: cause}
+	}
+	if errors.Is(cause, os.ErrPermission) {
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "machine control socket cannot be opened", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "expected path", Value: path}, {Label: "reason", Value: "permission denied"}}, Hint: "verify ownership and permissions for the state directory", Cause: cause}
+	}
+	if errors.Is(cause, context.DeadlineExceeded) {
+		return &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "machine control operation timed out", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "operation", Value: operation}}, Cause: cause}
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine control channel is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "operation", Value: operation}}, Hint: fmt.Sprintf("run 'vm inspect %s' to check the machine runtime", machine.Name), Cause: cause}
+}
+
+func processWaitError(machine domain.Machine, mode string, cause error, ctx context.Context) error {
+	if cause == nil {
+		return nil
+	}
+	pidPath := machine.Runtime.PIDFile
+	if errors.Is(cause, os.ErrNotExist) {
+		return &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "machine process information was not found", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "expected path", Value: pidPath}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its runtime state", machine.Name), Cause: cause}
+	}
+	if errors.Is(cause, errInvalidPIDFile) {
+		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine process information is invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "source", Value: pidPath}}, Hint: "recreate the machine if its runtime state cannot be reconciled", Cause: cause}
+	}
+	if ctx.Err() != nil {
+		summary := "machine did not stop before the timeout"
+		hint := fmt.Sprintf("run 'vm kill %s' to force the machine to stop", machine.Name)
+		if mode == "forced" {
+			summary, hint = "machine did not exit after a forced stop", "inspect the process and QEMU log before retrying"
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: hint, Cause: cause}
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine process cannot be inspected", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: cause}
 }
 
 func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attachment domain.NetworkAttachment) (string, []string, error) {
@@ -213,7 +261,7 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 	case "aarch64", "arm64":
 		executable, machineType = "qemu-system-aarch64", "virt,accel=kvm"
 	default:
-		return "", nil, fmt.Errorf("unsupported architecture %q", machine.Arch)
+		return "", nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine architecture is not supported", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "received architecture", Value: machine.Arch}, {Label: "supported architectures", Value: "x86_64, amd64, aarch64, arm64"}}}
 	}
 	if machine.MachineType != "" {
 		machineType = machine.MachineType + ",accel=kvm"

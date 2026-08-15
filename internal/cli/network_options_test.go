@@ -20,7 +20,7 @@ func TestMachineNetworkOptions(t *testing.T) {
 		wantErr string
 	}{
 		{name: "default", want: []machineNetworkOption{{Name: "default"}}},
-		{name: "legacy single network and IP", args: []string{"--network", "admin", "--ip", "10.80.0.011/24"}, wantErr: "invalid --ip"},
+		{name: "legacy single network and IP", args: []string{"--network", "admin", "--ip", "10.80.0.011/24"}, wantErr: "IP address is invalid"},
 		{name: "legacy single network", args: []string{"--network", "admin", "--ip", "10.80.0.11/24"}, want: []machineNetworkOption{{Name: "admin", IP: "10.80.0.11/24"}}},
 		{
 			name: "ordered named attachments",
@@ -28,11 +28,11 @@ func TestMachineNetworkOptions(t *testing.T) {
 			want: []machineNetworkOption{{Name: "admin", IP: "10.80.0.11/24"}, {Name: "dataplane", IP: "10.81.0.11/24"}},
 		},
 		{name: "IPv6 legacy", args: []string{"--network", "admin", "--ip", "2001:db8::1/64"}, want: []machineNetworkOption{{Name: "admin", IP: "2001:db8::1/64"}}},
-		{name: "duplicate network", args: []string{"--network", "admin", "--network", "admin"}, wantErr: "may be attached only once"},
-		{name: "unqualified multi NIC IP", args: []string{"--network", "admin", "--network", "data", "--ip", "10.0.0.2/24"}, wantErr: "use --ip <network>:<CIDR>"},
-		{name: "unattached named IP", args: []string{"--network", "admin", "--ip", "data:10.0.0.2/24"}, wantErr: "unattached network \"data\""},
-		{name: "duplicate IP", args: []string{"--network", "admin", "--ip", "admin:10.0.0.2/24", "--ip", "admin:10.0.0.3/24"}, wantErr: "only one --ip"},
-		{name: "invalid CIDR", args: []string{"--ip", "not-a-cidr"}, wantErr: "invalid --ip"},
+		{name: "duplicate network", args: []string{"--network", "admin", "--network", "admin"}, wantErr: "network is attached more than once"},
+		{name: "unqualified multi NIC IP", args: []string{"--network", "admin", "--network", "data", "--ip", "10.0.0.2/24"}, wantErr: "use '--ip <network>:<CIDR>'"},
+		{name: "unattached named IP", args: []string{"--network", "admin", "--ip", "data:10.0.0.2/24"}, wantErr: "references an unattached network"},
+		{name: "duplicate IP", args: []string{"--network", "admin", "--ip", "admin:10.0.0.2/24", "--ip", "admin:10.0.0.3/24"}, wantErr: "more than one IP address"},
+		{name: "invalid CIDR", args: []string{"--ip", "not-a-cidr"}, wantErr: "IP address is invalid"},
 	}
 
 	for _, test := range tests {

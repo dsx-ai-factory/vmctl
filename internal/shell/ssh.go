@@ -1,12 +1,13 @@
 package shell
 
 import (
-	"fmt"
+	"errors"
 	"io"
 	"os/exec"
 	"strconv"
 	"strings"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identity"
 )
@@ -33,6 +34,9 @@ type Client struct {
 }
 
 func (c Client) Open(machine domain.Machine, remoteCommand []string) error {
+	if machine.VsockCID < 3 {
+		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine does not expose a shell connection", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "missing field", Value: "vsock CID"}}, Hint: "recreate the machine with a valid runtime configuration"}
+	}
 	user := machine.SSHUser
 	if user == "" {
 		user = "vm"
@@ -59,7 +63,14 @@ func (c Client) Open(machine domain.Machine, remoteCommand []string) error {
 		args = append(args, strings.Join(quoted, " "))
 	}
 	if err := c.Runner.Run("ssh", args, c.Stdin, c.Stdout, c.Stderr); err != nil {
-		return fmt.Errorf("open shell to %q: %w", machine.Name, err)
+		if errors.Is(err, exec.ErrNotFound) {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "SSH client is not installed", Fields: []diagnostic.Field{{Label: "required executable", Value: "ssh"}}, Hint: "install an OpenSSH client and retry", Cause: err}
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return err
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "SSH client could not be started", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "executable", Value: "ssh"}}, Cause: err}
 	}
 	return nil
 }

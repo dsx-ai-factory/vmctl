@@ -31,7 +31,7 @@ func (p GuestAgentProvider) Check(ctx context.Context, machine domain.Machine, s
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", machine.Runtime.GuestAgentPath)
 	if err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: connectionReason(ctx, err)}
 	}
 	defer conn.Close()
 	if deadline, ok := ctx.Deadline(); ok {
@@ -39,7 +39,7 @@ func (p GuestAgentProvider) Check(ctx context.Context, machine domain.Machine, s
 	}
 	client := agentClient{conn: conn, reader: bufio.NewReader(conn)}
 	if err := client.sync(); err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "guest-agent synchronization failed"}
 	}
 	var info struct {
 		Supported []struct {
@@ -48,7 +48,7 @@ func (p GuestAgentProvider) Check(ctx context.Context, machine domain.Machine, s
 		} `json:"supported_commands"`
 	}
 	if err := client.call("guest-info", nil, &info); err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "guest-agent capabilities are unavailable"}
 	}
 	for _, required := range []string{"guest-exec", "guest-exec-status"} {
 		found := false
@@ -69,7 +69,7 @@ func (p GuestAgentProvider) Check(ctx context.Context, machine domain.Machine, s
 		PID int `json:"pid"`
 	}
 	if err := client.call("guest-exec", arguments, &started); err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "guest command was rejected"}
 	}
 	interval := p.PollInterval
 	if interval == 0 {
@@ -86,14 +86,13 @@ func (p GuestAgentProvider) Check(ctx context.Context, machine domain.Machine, s
 			if ctx.Err() != nil {
 				return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: "host timeout; guest process may still be running"}
 			}
-			return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+			return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "guest command status is unavailable"}
 		}
 		if status.Exited {
-			detail := decodeAgentOutput(status.OutData, status.ErrData)
 			if status.ExitCode == 0 {
-				return domain.ProbeObservation{Status: domain.ProbeHealthy, ExitCode: &status.ExitCode, Detail: detail}
+				return domain.ProbeObservation{Status: domain.ProbeHealthy, ExitCode: &status.ExitCode, Detail: "command completed"}
 			}
-			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, ExitCode: &status.ExitCode, Detail: detail}
+			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, ExitCode: &status.ExitCode, Detail: fmt.Sprintf("command exited with status %d", status.ExitCode)}
 		}
 		if !waitInterval(ctx, interval) {
 			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: "host timeout; guest process may still be running"}

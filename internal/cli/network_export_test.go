@@ -108,11 +108,11 @@ func TestNetworkExportPermissionFailureRollsBackInitialIntent(t *testing.T) {
 	if code := c.Run([]string{"network", "export", network.Name}); code != 1 {
 		t.Fatalf("export code = %d, want 1", code)
 	}
-	want := "export network \"provisioning\" failed to publish host veth: operation not permitted\n" +
-		"this action requires CAP_NET_ADMIN in the host network namespace\n" +
-		"retry with: sudo vm network export provisioning\n"
-	if stderr.String() != want {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	wantPrefix := "vm: host privileges are required to export the network\n" +
+		"  network: provisioning\n" +
+		"  required capability: CAP_NET_ADMIN\n"
+	if !strings.HasPrefix(stderr.String(), wantPrefix) || !strings.Contains(stderr.String(), "--state-dir "+store.Dir()+" network export provisioning") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 	if exports, err := store.ListNetworkExports(); err != nil || len(exports) != 0 {
 		t.Fatalf("exports after failed initial publish = %#v, %v", exports, err)
@@ -140,11 +140,11 @@ func TestNetworkHidePermissionFailureKeepsVisibleIntent(t *testing.T) {
 	if code := c.Run([]string{"network", "hide", network.Name}); code != 1 {
 		t.Fatalf("hide code = %d, want 1", code)
 	}
-	want := "hide network \"provisioning\" failed to withdraw host veth: operation not permitted\n" +
-		"this action requires CAP_NET_ADMIN in the host network namespace\n" +
-		"retry with: sudo vm network hide provisioning\n"
-	if stderr.String() != want {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	wantPrefix := "vm: host privileges are required to hide the network export\n" +
+		"  network: provisioning\n" +
+		"  required capability: CAP_NET_ADMIN\n"
+	if !strings.HasPrefix(stderr.String(), wantPrefix) || !strings.Contains(stderr.String(), "--state-dir "+store.Dir()+" network hide provisioning") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 	got, err := store.NetworkExport(network.ID)
 	if err != nil || got.DesiredState != domain.ExportVisible || got.OperationState != domain.ExportReady {
