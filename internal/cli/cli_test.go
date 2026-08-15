@@ -1344,3 +1344,147 @@ func TestInvalidDurationOptionIsStructured(t *testing.T) {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
 }
+
+func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
+	sourceDir, destinationDir := t.TempDir(), t.TempDir()
+	disk := filepath.Join(t.TempDir(), "disk.qcow2")
+	if err := os.WriteFile(disk, []byte("portable image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sourceStore := state.New(sourceDir)
+	sourceImage, err := sourceStore.PublishImage(domain.Image{
+		ID: "source-version", Tag: "demo/base", DiskPath: disk, Format: "qcow2",
+		Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, CreatedAt: time.Now().UTC().Add(-time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sourceStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(t.TempDir(), "base.vmi")
+	var exportOut, exportErr bytes.Buffer
+	exporter := New(&exportOut, &exportErr)
+	exporter.Reconciler = nil
+	if code := exporter.Run([]string{"--state-dir", sourceDir, "image", "export", "demo/base", "--output", artifact}); code != 0 {
+		t.Fatalf("export code = %d, stderr = %q", code, exportErr.String())
+	}
+	if strings.TrimSpace(exportOut.String()) != sourceImage.Hash {
+		t.Fatalf("export output = %q", exportOut.String())
+	}
+	var importOut, importErr bytes.Buffer
+	importer := New(&importOut, &importErr)
+	importer.Reconciler = nil
+	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
+		t.Fatalf("import code = %d, stderr = %q", code, importErr.String())
+	}
+	destinationStore := state.New(destinationDir)
+	images, err := destinationStore.ListImages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 1 || images[0].Tag != "copied/base" || images[0].Version != 1 || images[0].Hash != sourceImage.Hash {
+		t.Fatalf("imported images = %#v", images)
+	}
+	if !images[0].CreatedAt.After(sourceImage.CreatedAt) {
+		t.Fatalf("import timestamp %s did not remain local after source timestamp %s", images[0].CreatedAt, sourceImage.CreatedAt)
+	}
+	if err := destinationStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	importOut.Reset()
+	importErr.Reset()
+	importer = New(&importOut, &importErr)
+	importer.Reconciler = nil
+	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
+		t.Fatalf("idempotent import code = %d, stderr = %q", code, importErr.String())
+	}
+	destinationStore = state.New(destinationDir)
+	images, err = destinationStore.ListImages()
+	if err != nil || len(images) != 1 {
+		t.Fatalf("idempotent import created versions: %#v, %v", images, err)
+	}
+}
+
+func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
+	sourceDir, destinationDir := t.TempDir(), t.TempDir()
+	makeImage := func(storeDir, id, name, contents string) domain.Image {
+		t.Helper()
+		disk := filepath.Join(t.TempDir(), "disk.raw")
+		if err := os.WriteFile(disk, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		store := state.New(storeDir)
+		image, err := store.PublishImage(domain.Image{ID: id, Tag: name, DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return image
+	}
+	wanted := makeImage(sourceDir, "wanted", "base", "wanted")
+	_ = makeImage(destinationDir, "existing", "base", "existing")
+	artifact := filepath.Join(t.TempDir(), "wanted.vmi")
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"--state-dir", sourceDir, "image", "export", "base", "--output", artifact}); code != 0 {
+		t.Fatalf("export failed: %s", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	c = New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"--state-dir", destinationDir, "image", "import", artifact}); code == 0 {
+		t.Fatal("import moved existing name without --replace")
+	}
+	if !strings.Contains(stderr.String(), "--replace") {
+		t.Fatalf("collision diagnostic = %q", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	c = New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--replace"}); code != 0 {
+		t.Fatalf("replace import failed: %s", stderr.String())
+	}
+	store := state.New(destinationDir)
+	images, err := store.ListImages()
+	if err != nil || len(images) != 2 || images[1].Version != 2 || images[1].Hash != wanted.Hash || !images[1].Current {
+		t.Fatalf("replacement versions = %#v, %v", images, err)
+	}
+}
+
+func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
+	sourceDir, destinationDir := t.TempDir(), t.TempDir()
+	disk := filepath.Join(t.TempDir(), "disk.raw")
+	if err := os.WriteFile(disk, []byte("streamed image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.New(sourceDir)
+	want, err := store.PublishImage(domain.Image{ID: "stream-source", Tag: "stream/base", DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var stream, stderr bytes.Buffer
+	exporter := New(&stream, &stderr)
+	exporter.Reconciler = nil
+	if code := exporter.Run([]string{"--state-dir", sourceDir, "image", "export", "stream/base", "--output", "-"}); code != 0 {
+		t.Fatalf("stream export failed: %s", stderr.String())
+	}
+	var stdout bytes.Buffer
+	importer := New(&stdout, &stderr)
+	importer.Stdin = bytes.NewReader(stream.Bytes())
+	importer.Reconciler = nil
+	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", "-"}); code != 0 {
+		t.Fatalf("stream import failed: %s", stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != want.Hash {
+		t.Fatalf("stream import output = %q", stdout.String())
+	}
+}

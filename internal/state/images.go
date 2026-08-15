@@ -3,7 +3,6 @@ package state
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,11 +12,20 @@ import (
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/imageartifact"
 )
 
 // PublishImage copies a completed builder artifact into immutable state-owned
 // storage before atomically advancing the image name to the new version.
 func (s *Store) PublishImage(image domain.Image) (domain.Image, error) {
+	return s.publishImage(image, nil)
+}
+
+func (s *Store) PublishImportedImage(image domain.Image, replace bool) (domain.Image, error) {
+	return s.publishImage(image, &replace)
+}
+
+func (s *Store) publishImage(image domain.Image, replace *bool) (domain.Image, error) {
 	source, err := os.Open(image.DiskPath)
 	if err != nil {
 		return domain.Image{}, builtArtifactError(image.DiskPath, "missing or unreadable", err)
@@ -65,46 +73,80 @@ func (s *Store) PublishImage(image domain.Image) (domain.Image, error) {
 	}
 	image.SizeBytes = written
 	image.ContentDigest = "sha256:" + hex.EncodeToString(hasher.Sum(nil))
-	identity, err := json.Marshal(struct {
-		ID              string
-		Name            string
-		ContentDigest   string
-		Format          string
-		Arch            string
-		CPUs            int
-		MemoryMiB       int
-		BootOnceNetwork bool
-		SSHUser         string
-	}{image.ID, image.Tag, image.ContentDigest, image.Format, image.Arch, image.CPUs,
-		image.MemoryMiB, image.BootOnceNetwork, image.SSHUser})
-	if err != nil {
-		return domain.Image{}, fmt.Errorf("encode image identity: %w", err)
+	if image.IdentityVersion == 0 {
+		image.IdentityVersion = imageartifact.IdentityVersion
 	}
-	versionHash := sha256.Sum256(identity)
-	image.Hash = "sha256:" + hex.EncodeToString(versionHash[:])
+	if image.IdentityVersion == imageartifact.IdentityVersion {
+		calculated, hashErr := imageartifact.Hash(image)
+		if hashErr != nil {
+			return domain.Image{}, hashErr
+		}
+		if image.Hash != "" && image.Hash != calculated {
+			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image identity does not match its artifact", Fields: []diagnostic.Field{{Label: "expected hash", Value: image.Hash}, {Label: "observed hash", Value: calculated}}}
+		}
+		image.Hash = calculated
+	} else if image.IdentityVersion != 1 || image.Hash == "" {
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image identity version is unsupported", Fields: []diagnostic.Field{{Label: "identity version", Value: fmt.Sprint(image.IdentityVersion)}}}
+	}
 	finalDirectory := filepath.Join(s.dir, "images", strings.TrimPrefix(image.Hash, "sha256:"))
 	image.DiskPath = filepath.Join(finalDirectory, filepath.Base(temporaryDisk))
 	image.Managed = true
 	if err := syncDirectory(temporary); err != nil {
 		return domain.Image{}, err
 	}
+	createdArtifact := false
 	if err := os.Rename(temporary, finalDirectory); err != nil {
-		return domain.Image{}, fmt.Errorf("publish image directory: %w", err)
+		if _, statErr := os.Stat(finalDirectory); statErr != nil {
+			return domain.Image{}, fmt.Errorf("publish image directory: %w", err)
+		}
+		if verifyErr := verifyDiskFile(image.DiskPath, image.SizeBytes, image.ContentDigest); verifyErr != nil {
+			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "existing image artifact conflicts with published content", Fields: []diagnostic.Field{{Label: "hash", Value: image.Hash}, {Label: "expected path", Value: image.DiskPath}}, Hint: "preserve the existing artifact and inspect the state directory", Cause: verifyErr}
+		}
+	} else {
+		createdArtifact = true
+		cleanup = false
 	}
-	cleanup = false
 	if err := syncDirectory(filepath.Join(s.dir, "images")); err != nil {
-		_ = os.RemoveAll(finalDirectory)
+		if createdArtifact {
+			_ = os.RemoveAll(finalDirectory)
+		}
 		return domain.Image{}, err
 	}
-	if err := s.AddImage(image); err != nil {
-		_ = os.RemoveAll(finalDirectory)
-		return domain.Image{}, err
+	var addErr error
+	if replace == nil {
+		addErr = s.AddImage(image)
+	} else {
+		_, addErr = s.AddImportedImage(image, *replace)
 	}
-	published, err := s.ResolveImage(image.Hash)
+	if addErr != nil {
+		if createdArtifact {
+			_ = os.RemoveAll(finalDirectory)
+		}
+		return domain.Image{}, addErr
+	}
+	published, err := s.ResolveImage(image.Tag)
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("resolve published image: %w", err)
 	}
 	return published, nil
+}
+
+func verifyDiskFile(path string, expectedSize int64, expectedDigest string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hasher := sha256.New()
+	size, err := io.Copy(hasher, file)
+	if err != nil {
+		return err
+	}
+	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
+	if size != expectedSize || digest != expectedDigest {
+		return fmt.Errorf("disk content is %d bytes with digest %s", size, digest)
+	}
+	return nil
 }
 
 func (s *Store) VerifyImage(image domain.Image) error {

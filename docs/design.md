@@ -24,8 +24,9 @@
   `list`/`ls` forms list every hash, name, version, creation timestamp, and
   current-name target. Passing `-q` prints full version hashes.
 - `vm image delete <name>` deletes every version of a name. Deleting by hash
-  deletes only that version and moves the name back to its newest remaining
-  version when necessary. A referenced version cannot be deleted normally;
+  deletes every name version backed by that content-addressed artifact and
+  moves affected names back to their newest remaining versions when possible.
+  A referenced version cannot be deleted normally;
   the error lists every dependent machine. `--force` kills running dependents,
   removes all dependent machine records and overlays, and then deletes the
   selected version or name. Multi-target deletion is processed left to right.
@@ -110,6 +111,14 @@
   selected state directory before its name is advanced. Publication records a
   strong content digest, byte size, version identity hash, version counter, and
   timestamp. Published artifact paths are never reused or modified in place.
+- New image hashes cover disk content and functional boot/runtime metadata but
+  exclude the name, local version, timestamp, path, and internal database ID.
+  Identical rebuilds therefore advance the local version while sharing one
+  immutable artifact. See [image-transfer.md](image-transfer.md).
+- `vm image export` writes a verified, gzip-compressed `.vmi` artifact by name
+  or hash. `vm image import` verifies and atomically publishes the same hash
+  under a locally allocated name version; moving an existing name requires
+  explicit `--replace`.
 - Creating or running a machine resolves its configured image name to the
   current version once. The machine retains the human-facing name and pins the
   resolved version identity for its qcow2 backing chain. Later rebuilds advance

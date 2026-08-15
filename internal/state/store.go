@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -40,25 +41,66 @@ func (e *ImageInUseError) Unwrap() error { return ErrImageInUse }
 
 func (s *Store) AddImage(image domain.Image) error {
 	return s.write(func(conn *sql.Conn) error {
-		if image.Version == 0 {
-			if err := conn.QueryRowContext(context.Background(), `SELECT coalesce(max(version), 0) + 1
-FROM image_versions WHERE name = ?`, image.Tag).Scan(&image.Version); err != nil {
-				return fmt.Errorf("allocate image %q version: %w", image.Tag, err)
+		return addImageVersion(conn, image)
+	})
+}
+
+// AddImportedImage publishes one local name version without moving an existing
+// name unless replace is explicit. It reports false for an idempotent import of
+// the artifact already selected by that name.
+func (s *Store) AddImportedImage(image domain.Image, replace bool) (bool, error) {
+	added := false
+	err := s.write(func(conn *sql.Conn) error {
+		if err := validateImageArtifactCollision(conn, image); err != nil {
+			return err
+		}
+		var currentHash string
+		err := conn.QueryRowContext(context.Background(), `SELECT v.artifact_hash
+FROM image_tags t JOIN image_versions v ON v.id = t.version_id WHERE t.name = ?`, image.Tag).Scan(&currentHash)
+		if err == nil {
+			if currentHash == image.Hash {
+				return nil
 			}
+			if !replace {
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "image name already points to a different artifact", Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "current hash", Value: currentHash}, {Label: "imported hash", Value: image.Hash}}, Hint: fmt.Sprintf("use '--replace' to publish the import as the next version of %q", image.Tag)}
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("inspect image name %q: %w", image.Tag, err)
 		}
-		if image.Hash == "" {
-			image.Hash = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(image.ID)))
+		if err := addImageVersion(conn, image); err != nil {
+			return err
 		}
-		if err := insertImage(conn, image); err != nil {
-			return fmt.Errorf("add image %q: %w", image.Tag, err)
-		}
-		if _, err := conn.ExecContext(context.Background(), `INSERT INTO image_tags (name, version_id, updated_at)
-VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET version_id = excluded.version_id,
-updated_at = excluded.updated_at`, image.Tag, image.ID, formatTime(image.CreatedAt)); err != nil {
-			return fmt.Errorf("tag image %q: %w", image.Tag, err)
-		}
+		added = true
 		return nil
 	})
+	return added, err
+}
+
+func addImageVersion(conn *sql.Conn, image domain.Image) error {
+	if image.Version == 0 {
+		if err := conn.QueryRowContext(context.Background(), `SELECT coalesce(max(version), 0) + 1
+FROM image_versions WHERE name = ?`, image.Tag).Scan(&image.Version); err != nil {
+			return fmt.Errorf("allocate image %q version: %w", image.Tag, err)
+		}
+	}
+	if image.Hash == "" {
+		image.Hash = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(image.ID)))
+	}
+	if image.IdentityVersion == 0 {
+		image.IdentityVersion = 1
+	}
+	if err := validateImageArtifactCollision(conn, image); err != nil {
+		return err
+	}
+	if err := insertImage(conn, image); err != nil {
+		return fmt.Errorf("add image %q: %w", image.Tag, err)
+	}
+	if _, err := conn.ExecContext(context.Background(), `INSERT INTO image_tags (name, version_id, updated_at)
+VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET version_id = excluded.version_id,
+updated_at = excluded.updated_at`, image.Tag, image.ID, formatTime(image.CreatedAt)); err != nil {
+		return fmt.Errorf("tag image %q: %w", image.Tag, err)
+	}
+	return nil
 }
 
 func (s *Store) ListImages() ([]domain.Image, error) {
@@ -83,10 +125,23 @@ func (s *Store) ResolveImage(target string) (domain.Image, error) {
 	if err != nil {
 		return domain.Image{}, resourceLookupError("image", target, "hash", "image list", err)
 	}
+	var matches []domain.Image
 	for _, image := range images {
 		if strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:") == candidate.ID {
-			return image, nil
+			matches = append(matches, image)
 		}
+	}
+	if len(matches) != 0 {
+		sort.SliceStable(matches, func(i, j int) bool {
+			if matches[i].Current != matches[j].Current {
+				return matches[i].Current
+			}
+			if !matches[i].CreatedAt.Equal(matches[j].CreatedAt) {
+				return matches[i].CreatedAt.After(matches[j].CreatedAt)
+			}
+			return matches[i].Version > matches[j].Version
+		})
+		return matches[0], nil
 	}
 	return domain.Image{}, resourceLookupError("image", target, "hash", "image list", identifier.ErrNotFound)
 }
@@ -123,8 +178,10 @@ func (s *Store) RemoveImage(target string) ([]domain.Image, error) {
 		if err != nil {
 			return err
 		}
+		deletingByName := false
 		for _, image := range images {
 			if image.Tag == target {
+				deletingByName = true
 				removed = append(removed, image)
 			}
 		}
@@ -136,7 +193,6 @@ func (s *Store) RemoveImage(target string) ([]domain.Image, error) {
 			for _, image := range images {
 				if strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:") == candidate.ID {
 					removed = append(removed, image)
-					break
 				}
 			}
 		}
@@ -171,13 +227,21 @@ WHERE version_id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); er
 WHERE id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
 			return fmt.Errorf("remove image %q: %w", target, err)
 		}
-		if len(removed) == 1 {
-			image := removed[0]
-			if _, err := conn.ExecContext(context.Background(), `INSERT INTO image_tags (name, version_id, updated_at)
-SELECT name, id, created_at FROM image_versions WHERE name = ? ORDER BY version DESC LIMIT 1
-ON CONFLICT(name) DO UPDATE SET version_id = excluded.version_id, updated_at = excluded.updated_at`, image.Tag); err != nil {
-				return fmt.Errorf("retag image %q: %w", image.Tag, err)
+		if !deletingByName {
+			names := make(map[string]struct{}, len(removed))
+			for _, image := range removed {
+				names[image.Tag] = struct{}{}
 			}
+			for name := range names {
+				if _, err := conn.ExecContext(context.Background(), `INSERT INTO image_tags (name, version_id, updated_at)
+SELECT name, id, created_at FROM image_versions WHERE name = ? ORDER BY version DESC LIMIT 1
+				ON CONFLICT(name) DO UPDATE SET version_id = excluded.version_id, updated_at = excluded.updated_at`, name); err != nil {
+					return fmt.Errorf("retag image %q: %w", name, err)
+				}
+			}
+		}
+		if err := removeUnreferencedImageArtifacts(conn, removed); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -213,6 +277,9 @@ func (s *Store) PruneImages() ([]domain.Image, error) {
 			}
 			removed = append(removed, image)
 		}
+		if err := removeUnreferencedImageArtifacts(conn, removed); err != nil {
+			return err
+		}
 		return nil
 	})
 	return removed, err
@@ -221,10 +288,85 @@ func (s *Store) PruneImages() ([]domain.Image, error) {
 func resolveImageVersionCandidate(target string, images []domain.Image) (identifier.Candidate, error) {
 	target = strings.TrimPrefix(strings.ToLower(target), "sha256:")
 	items := make([]identifier.Candidate, 0, len(images))
+	seen := make(map[string]struct{}, len(images))
 	for _, image := range images {
-		items = append(items, identifier.Candidate{ID: strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:"), Name: fmt.Sprintf("%s:v%d", image.Tag, image.Version)})
+		hash := strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:")
+		if _, exists := seen[hash]; exists {
+			continue
+		}
+		seen[hash] = struct{}{}
+		items = append(items, identifier.Candidate{ID: hash, Name: fmt.Sprintf("%s:v%d", image.Tag, image.Version)})
 	}
 	return identifier.Resolve(target, items)
+}
+
+func validateImageArtifactCollision(conn *sql.Conn, image domain.Image) error {
+	var existing domain.Image
+	var bootOnce, managed int
+	var probes sql.NullString
+	err := conn.QueryRowContext(context.Background(), `SELECT disk_path, format, arch, cpus,
+memory_mib, boot_once_network, ssh_user, probes_json, size_bytes, content_digest,
+managed, identity_version FROM image_artifacts WHERE hash = ?`, image.Hash).Scan(
+		&existing.DiskPath, &existing.Format, &existing.Arch, &existing.CPUs,
+		&existing.MemoryMiB, &bootOnce, &existing.SSHUser, &probes, &existing.SizeBytes,
+		&existing.ContentDigest, &managed, &existing.IdentityVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect image artifact %q: %w", image.Hash, err)
+	}
+	existing.BootOnceNetwork, existing.Managed = bootOnce != 0, managed != 0
+	if err := decodeOptionalJSON(probes, &existing.Probes); err != nil {
+		return fmt.Errorf("decode image artifact %q probes: %w", image.Hash, err)
+	}
+	left, _ := json.Marshal(struct {
+		Format          string
+		Arch            string
+		CPUs            int
+		MemoryMiB       int
+		BootOnceNetwork bool
+		SSHUser         string
+		Probes          *domain.ProbeRegistration
+		SizeBytes       int64
+		ContentDigest   string
+		Managed         bool
+		IdentityVersion int
+	}{image.Format, image.Arch, image.CPUs, image.MemoryMiB, image.BootOnceNetwork,
+		image.SSHUser, image.Probes, image.SizeBytes, image.ContentDigest, image.Managed, image.IdentityVersion})
+	right, _ := json.Marshal(struct {
+		Format          string
+		Arch            string
+		CPUs            int
+		MemoryMiB       int
+		BootOnceNetwork bool
+		SSHUser         string
+		Probes          *domain.ProbeRegistration
+		SizeBytes       int64
+		ContentDigest   string
+		Managed         bool
+		IdentityVersion int
+	}{existing.Format, existing.Arch, existing.CPUs, existing.MemoryMiB, existing.BootOnceNetwork,
+		existing.SSHUser, existing.Probes, existing.SizeBytes, existing.ContentDigest, existing.Managed, existing.IdentityVersion})
+	if string(left) != string(right) {
+		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image hash conflicts with different artifact metadata", Fields: []diagnostic.Field{{Label: "hash", Value: image.Hash}}, Hint: "preserve the existing artifact and inspect the import or build metadata"}
+	}
+	return nil
+}
+
+func removeUnreferencedImageArtifacts(conn *sql.Conn, images []domain.Image) error {
+	seen := make(map[string]struct{}, len(images))
+	for _, image := range images {
+		if _, exists := seen[image.Hash]; exists {
+			continue
+		}
+		seen[image.Hash] = struct{}{}
+		if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_artifacts
+WHERE hash = ? AND NOT EXISTS (SELECT 1 FROM image_versions WHERE artifact_hash = ?)`, image.Hash, image.Hash); err != nil {
+			return fmt.Errorf("remove image artifact %q: %w", image.Hash, err)
+		}
+	}
+	return nil
 }
 
 func imageIDs(images []domain.Image) []any {

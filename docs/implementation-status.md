@@ -32,6 +32,13 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Name-wide and hash-specific image deletion with dependent-machine diagnostics,
   restrictive reference integrity, dangling-version pruning, and explicit
   `--force` destruction of dependent runtimes, records, and overlays.
+- Content-addressed image artifacts normalized from local name/version history,
+  with name-independent identity-v2 hashes, identical-rebuild deduplication,
+  preserved legacy identities, and shared-artifact-aware deletion.
+- Atomic local `vm image export`/`import` through strict gzip-compressed `.vmi`
+  streams, including stdin/stdout operation, source provenance, local import
+  timestamps, idempotency, explicit `--replace`, and complete digest and
+  metadata verification before publication.
 - Exact name/UUID lookup, unique UUID prefix matching, and unique image-hash
   prefix matching, including useful ambiguity output.
 - Machine create, list, independent-disk clone, bulk destroy with optional
@@ -166,6 +173,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   refusal, forced dependent cleanup, artifact drift detection, and tag rollback
   unit tests, plus race-tested concurrent machine-registration/image-deletion
   coverage.
+- Image-artifact migration and round-trip tests covering name-independent
+  hashes, identical rebuild sharing, strict manifests, compressed disk streams,
+  truncation and digest rejection, local version allocation, idempotent import,
+  and explicit replacement of an existing name.
+- Live repository-built CLI export/import between isolated state directories:
+  the `.vmi` file was owner-only, the destination retained the exact source
+  hash under local version 1, and a VM launched from the imported image before
+  complete CLI-managed teardown.
 - Live `examples/port-publish` build, boot, persisted restart replay, dynamic
   unpublish/republish, exact host-side nginx response assertion, and cleanup
   of all validation state through the installed rootless/AppArmor path.

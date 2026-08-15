@@ -28,6 +28,7 @@ import (
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/identity"
+	"github.com/awrenn/vm/internal/imageartifact"
 	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
@@ -351,11 +352,228 @@ func (c *CLI) images(args []string) int {
 		return c.imagesList(args[1:])
 	case "delete", "rm":
 		return c.imagesDelete(args[1:])
+	case "export":
+		return c.imageExport(args[1:])
+	case "import":
+		return c.imageImport(args[1:])
 	case "prune":
 		return c.imagesPrune(args[1:])
 	default:
-		return c.usageFail(unknownSubcommand("image", args[0], "delete, list, ls, prune, or rm"))
+		return c.usageFail(unknownSubcommand("image", args[0], "delete, export, import, list, ls, prune, or rm"))
 	}
+}
+
+func (c *CLI) imageExport(args []string) int {
+	target, output, err := parseImageExportArgs(args)
+	if err != nil {
+		return c.usageFail(err)
+	}
+	image, err := c.Store.ResolveImage(target)
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := c.Store.VerifyImage(image); err != nil {
+		return c.fail(err)
+	}
+	if output == "-" {
+		if err := imageartifact.Write(c.Stdout, image); err != nil {
+			return c.fail(imageExportError(target, "standard output", err))
+		}
+		return 0
+	}
+	if err := writeImageArtifactFile(output, func(writer io.Writer) error {
+		return imageartifact.Write(writer, image)
+	}); err != nil {
+		return c.fail(imageExportError(target, output, err))
+	}
+	fmt.Fprintln(c.Stdout, image.Hash)
+	return 0
+}
+
+func (c *CLI) imageImport(args []string) int {
+	sourcePath, tag, replace, err := parseImageImportArgs(args)
+	if err != nil {
+		return c.usageFail(err)
+	}
+	var source io.Reader = c.Stdin
+	var sourceFile *os.File
+	if sourcePath != "-" {
+		sourceFile, err = os.Open(sourcePath)
+		if err != nil {
+			code := diagnostic.CodeUnavailable
+			summary := "image artifact cannot be opened"
+			hint := "verify the artifact path and its permissions"
+			if errors.Is(err, os.ErrNotExist) {
+				code, summary = diagnostic.CodeNotFound, "image artifact was not found"
+				hint = "correct the artifact path or use '-' to read from standard input"
+			} else if errors.Is(err, os.ErrPermission) {
+				code, summary = diagnostic.CodePermission, "image artifact cannot be read"
+			}
+			return c.fail(&diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "expected path", Value: sourcePath}}, Hint: hint, Cause: err})
+		}
+		defer sourceFile.Close()
+		info, statErr := sourceFile.Stat()
+		if statErr != nil || !info.Mode().IsRegular() {
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image artifact must be a regular file", Fields: []diagnostic.Field{{Label: "expected path", Value: sourcePath}}, Cause: statErr})
+		}
+		source = sourceFile
+	}
+	if _, err := c.Store.ListImages(); err != nil {
+		return c.fail(err)
+	}
+	imageDirectory := filepath.Join(c.Store.Dir(), "images")
+	if err := os.MkdirAll(imageDirectory, 0o700); err != nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image import storage cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err})
+	}
+	temporary, err := os.MkdirTemp(imageDirectory, ".import-")
+	if err != nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary image import storage cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err})
+	}
+	defer os.RemoveAll(temporary)
+	image, provenance, err := imageartifact.Read(source, filepath.Join(temporary, "disk.import"))
+	if err != nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image artifact is invalid", Fields: []diagnostic.Field{{Label: "source", Value: sourcePath}, {Label: "problem", Value: err.Error()}}, Hint: "obtain a complete artifact exported by a compatible vm version", Cause: err})
+	}
+	if tag == "" {
+		tag = provenance.Name
+	}
+	id, err := identifier.New()
+	if err != nil {
+		return c.fail(err)
+	}
+	image.ID, image.Tag, image.CreatedAt = id, tag, time.Now().UTC()
+	published, err := c.Store.PublishImportedImage(image, replace)
+	if err != nil {
+		var structured *diagnostic.Error
+		if errors.As(err, &structured) {
+			return c.fail(err)
+		}
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image artifact could not be published", Fields: []diagnostic.Field{{Label: "source", Value: sourcePath}, {Label: "image", Value: tag}}, Cause: err})
+	}
+	fmt.Fprintln(c.Stdout, published.Hash)
+	return 0
+}
+
+func parseImageExportArgs(args []string) (string, string, error) {
+	var target, output string
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--output":
+			index++
+			if index >= len(args) || args[index] == "" {
+				return "", "", requiredInput("output path", "vm image export", "vm image export <name|hash> --output <path|->")
+			}
+			output = args[index]
+		case strings.HasPrefix(argument, "--output="):
+			output = strings.TrimPrefix(argument, "--output=")
+		case strings.HasPrefix(argument, "-"):
+			return "", "", imageTransferOptionError("vm image export", argument)
+		case target == "":
+			target = argument
+		default:
+			return "", "", unexpectedArguments("vm image export", []string{argument}, "vm image export <name|hash> --output <path|->")
+		}
+	}
+	if target == "" {
+		return "", "", requiredInput("image", "vm image export", "vm image export <name|hash> --output <path|->")
+	}
+	if output == "" {
+		return "", "", requiredInput("output path", "vm image export", "vm image export <name|hash> --output <path|->")
+	}
+	return target, output, nil
+}
+
+func parseImageImportArgs(args []string) (string, string, bool, error) {
+	var source, tag string
+	var replace bool
+	for index := 0; index < len(args); index++ {
+		argument := args[index]
+		switch {
+		case argument == "--tag":
+			index++
+			if index >= len(args) || args[index] == "" {
+				return "", "", false, requiredInput("image name", "vm image import", "vm image import <path|-> [--tag <name>] [--replace]")
+			}
+			tag = args[index]
+		case strings.HasPrefix(argument, "--tag="):
+			tag = strings.TrimPrefix(argument, "--tag=")
+		case argument == "--replace":
+			replace = true
+		case strings.HasPrefix(argument, "-") && argument != "-":
+			return "", "", false, imageTransferOptionError("vm image import", argument)
+		case source == "":
+			source = argument
+		default:
+			return "", "", false, unexpectedArguments("vm image import", []string{argument}, "vm image import <path|-> [--tag <name>] [--replace]")
+		}
+	}
+	if source == "" {
+		return "", "", false, requiredInput("image artifact", "vm image import", "vm image import <path|-> [--tag <name>] [--replace]")
+	}
+	return source, tag, replace, nil
+}
+
+func writeImageArtifactFile(path string, write func(io.Writer) error) error {
+	directory := filepath.Dir(path)
+	temporary, err := os.CreateTemp(directory, ".vm-image-export-")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(0o600); err != nil {
+		temporary.Close()
+		return err
+	}
+	writeErr := write(temporary)
+	if writeErr == nil {
+		writeErr = temporary.Sync()
+	}
+	if closeErr := temporary.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	if err := os.Link(temporaryPath, path); err != nil {
+		return err
+	}
+	if err := os.Remove(temporaryPath); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	directoryFile, err := os.Open(directory)
+	if err != nil {
+		return err
+	}
+	syncErr := directoryFile.Sync()
+	closeErr := directoryFile.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return nil
+}
+
+func imageExportError(target, destination string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	summary := "image artifact could not be exported"
+	hint := "verify the destination directory and available space"
+	if errors.Is(cause, os.ErrExist) {
+		code, summary = diagnostic.CodeConflict, "image artifact destination already exists"
+		hint = "choose a different destination or remove the existing file"
+	} else if errors.Is(cause, os.ErrPermission) {
+		code, summary = diagnostic.CodePermission, "image artifact destination is not writable"
+		hint = "choose a writable destination or correct its permissions"
+	}
+	return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "image", Value: target}, {Label: "destination", Value: destination}}, Hint: hint, Cause: cause}
+}
+
+func imageTransferOptionError(command, option string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "unknown option", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "option", Value: option}}}
 }
 
 func (c *CLI) imagesList(args []string) int {
@@ -1569,7 +1787,7 @@ Machine commands:
 
 Image and network commands:
   build      Build and tag an image
-  image      List, delete, and prune versioned images (images is an alias)
+  image      List, transfer, delete, and prune versioned images (images is an alias)
   network    Manage flat L2 networks
   profiles   List built-in hardware profiles
 

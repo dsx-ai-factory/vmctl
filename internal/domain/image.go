@@ -19,5 +19,6 @@ type Image struct {
 	SizeBytes       int64              `json:"size_bytes,omitempty"`
 	ContentDigest   string             `json:"content_digest,omitempty"`
 	Managed         bool               `json:"managed"`
+	IdentityVersion int                `json:"identity_version,omitempty"`
 	CreatedAt       time.Time          `json:"created_at"`
 }

@@ -34,3 +34,8 @@ become version 1 with their UUID retained as an explicit legacy hash. Their
 external artifact paths are not silently rebased: starts check that the path
 still exists, deletion remains reference-protected, and builds fail closed
 while any machine depends on a legacy artifact.
+
+Migration 8 separates content-addressed image artifacts from local name/version
+history. Existing version hashes and paths become identity-version-1 artifact
+rows without rewriting machine backing references. New builds and imports use
+identity version 2, and multiple local versions may reference one artifact.

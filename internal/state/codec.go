@@ -442,11 +442,12 @@ operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 }
 
 func listImages(r sqlRunner) ([]domain.Image, error) {
-	rows, err := r.QueryContext(context.Background(), `SELECT v.id, v.name, v.version, v.hash,
-v.disk_path, v.format, v.arch, v.cpus, v.memory_mib, v.boot_once_network, v.ssh_user,
-v.probes_json, v.size_bytes, v.content_digest, v.managed, v.created_at,
+	rows, err := r.QueryContext(context.Background(), `SELECT v.id, v.name, v.version, a.hash,
+a.disk_path, a.format, a.arch, a.cpus, a.memory_mib, a.boot_once_network, a.ssh_user,
+a.probes_json, a.size_bytes, a.content_digest, a.managed, a.identity_version, v.created_at,
 CASE WHEN t.version_id = v.id THEN 1 ELSE 0 END
-FROM image_versions v LEFT JOIN image_tags t ON t.name = v.name
+FROM image_versions v JOIN image_artifacts a ON a.hash = v.artifact_hash
+LEFT JOIN image_tags t ON t.name = v.name
 ORDER BY v.name, v.version`)
 	if err != nil {
 		return nil, fmt.Errorf("query images: %w", err)
@@ -460,6 +461,7 @@ ORDER BY v.name, v.version`)
 		if err := rows.Scan(&image.ID, &image.Tag, &image.Version, &image.Hash, &image.DiskPath,
 			&image.Format, &image.Arch, &image.CPUs, &image.MemoryMiB, &bootOnce,
 			&image.SSHUser, &probes, &image.SizeBytes, &image.ContentDigest, &managed,
+			&image.IdentityVersion,
 			&createdAt, &current); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("decode image row: %w", err)
@@ -492,13 +494,23 @@ func insertImage(r sqlRunner, image domain.Image) error {
 	if err != nil {
 		return err
 	}
+	if _, err = r.ExecContext(context.Background(), `INSERT INTO image_artifacts (
+hash, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user,
+probes_json, size_bytes, content_digest, managed, identity_version
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING`,
+		image.Hash, image.DiskPath, image.Format, image.Arch, image.CPUs, image.MemoryMiB,
+		boolInt(image.BootOnceNetwork), image.SSHUser, probes, image.SizeBytes,
+		image.ContentDigest, boolInt(image.Managed), image.IdentityVersion); err != nil {
+		return err
+	}
+	versionKey := image.ID
 	_, err = r.ExecContext(context.Background(), `INSERT INTO image_versions (
 id, name, version, hash, disk_path, format, arch, cpus, memory_mib, boot_once_network,
-ssh_user, probes_json, size_bytes, content_digest, managed, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag,
-		image.Version, image.Hash, image.DiskPath, image.Format, image.Arch, image.CPUs,
+ssh_user, probes_json, size_bytes, content_digest, managed, created_at, artifact_hash
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag,
+		image.Version, versionKey, image.DiskPath, image.Format, image.Arch, image.CPUs,
 		image.MemoryMiB, boolInt(image.BootOnceNetwork), image.SSHUser, probes,
-		image.SizeBytes, image.ContentDigest, boolInt(image.Managed), formatTime(image.CreatedAt))
+		image.SizeBytes, image.ContentDigest, boolInt(image.Managed), formatTime(image.CreatedAt), image.Hash)
 	return err
 }
 

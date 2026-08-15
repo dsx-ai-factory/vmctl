@@ -160,14 +160,14 @@ func (c *CLI) complete(args []string) int {
 		}
 	case "image", "images":
 		if len(args) == 2 {
-			for _, command := range []string{"delete", "list", "ls", "prune", "rm"} {
+			for _, command := range []string{"delete", "export", "import", "list", "ls", "prune", "rm"} {
 				if strings.HasPrefix(command, prefix) {
 					fmt.Fprintln(c.Stdout, command)
 				}
 			}
 			return 0
 		}
-		if args[1] == "delete" || args[1] == "rm" {
+		if args[1] == "delete" || args[1] == "rm" || args[1] == "export" {
 			images, err := c.Store.ListImages()
 			if err != nil {
 				return 0

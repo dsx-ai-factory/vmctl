@@ -291,10 +291,10 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 7 {
-		t.Fatalf("migration version = %d, want 7", version)
+	if version != 8 {
+		t.Fatalf("migration version = %d, want 8", version)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_versions", "image_tags", "stack_deployments", "stack_pairs", "stack_pair_segments"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "stack_deployments", "stack_pairs", "stack_pair_segments"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -464,6 +464,47 @@ boot_once_network, vsock_cid, ssh_user, state, created_at, stack, config_drive_p
 	}
 	if err := store.CheckImageBuild("base"); err == nil || !strings.Contains(err.Error(), "destroy the machine") {
 		t.Fatalf("legacy rebuild guard error = %v", err)
+	}
+}
+
+func TestGooseUpgradesVersionSevenImagesToArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationFS, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO image_versions (
+id, name, version, hash, disk_path, format, arch, cpus, memory_mib,
+boot_once_network, ssh_user, size_bytes, content_digest, managed, created_at
+) VALUES ('version-id', 'base', 1, 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+'/state/images/aa/disk.qcow2', 'qcow2', 'x86_64', 2, 1024, 0, 'vm', 4,
+'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 1,
+'2026-08-14T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO image_tags VALUES ('base', 'version-id', '2026-08-14T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	image, err := New(dir).ResolveImage("base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.IdentityVersion != 1 || image.Hash != "sha256:"+strings.Repeat("a", 64) || image.DiskPath != "/state/images/aa/disk.qcow2" {
+		t.Fatalf("migrated artifact = %#v", image)
 	}
 }
 
@@ -859,6 +900,67 @@ func TestPublishedImageVersionsAreImmutableAndMachinesStayPinned(t *testing.T) {
 	}
 	if _, err := store.RemoveImage("demo/base"); !errors.Is(err, ErrImageInUse) {
 		t.Fatalf("remove referenced name error = %v, want ErrImageInUse", err)
+	}
+}
+
+func TestIdenticalPublishedVersionsShareContentAddressedArtifact(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	source := filepath.Join(t.TempDir(), "disk.qcow2")
+	if err := os.WriteFile(source, []byte("identical image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	metadata := domain.Image{Tag: "demo/base", DiskPath: source, Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048}
+	first := metadata
+	first.ID, first.CreatedAt = "first-version", time.Now().UTC()
+	first, err := store.PublishImage(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := metadata
+	second.ID, second.CreatedAt = "second-version", time.Now().UTC().Add(time.Second)
+	second, err = store.PublishImage(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Hash != second.Hash || first.DiskPath != second.DiskPath {
+		t.Fatalf("identical versions did not share artifact: %#v, %#v", first, second)
+	}
+	if first.Version != 1 || second.Version != 2 {
+		t.Fatalf("versions = %d, %d", first.Version, second.Version)
+	}
+	removed, err := store.RemoveImage(first.Hash)
+	if err != nil || len(removed) != 2 {
+		t.Fatalf("RemoveImage(hash) = %#v, %v", removed, err)
+	}
+	if images, err := store.ListImages(); err != nil || len(images) != 0 {
+		t.Fatalf("remaining images = %#v, %v", images, err)
+	}
+}
+
+func TestHashDeletionRemovesEveryNameVersionSharingArtifact(t *testing.T) {
+	store := New(t.TempDir())
+	source := filepath.Join(t.TempDir(), "disk.raw")
+	if err := os.WriteFile(source, []byte("shared"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.PublishImage(domain.Image{ID: "first", Tag: "one", DiskPath: source, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := store.PublishImage(domain.Image{ID: "second", Tag: "two", DiskPath: source, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Hash != second.Hash {
+		t.Fatalf("shared artifact hashes = %q, %q", first.Hash, second.Hash)
+	}
+	removed, err := store.RemoveImage(first.Hash)
+	if err != nil || len(removed) != 2 {
+		t.Fatalf("RemoveImage(hash) = %#v, %v", removed, err)
+	}
+	if images, err := store.ListImages(); err != nil || len(images) != 0 {
+		t.Fatalf("remaining images = %#v, %v", images, err)
 	}
 }
 
