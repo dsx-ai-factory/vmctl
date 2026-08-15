@@ -48,6 +48,17 @@ just check
 build/bin/vm --state-dir .state doctor
 ```
 
+On Ubuntu 24.04 and newer, live VM operations from the checkout additionally
+need an executable-specific AppArmor opt-in:
+
+```sh
+just setup-dev
+```
+
+This builds `build/bin/vm` and authorizes that exact checkout-local path. See
+[`docs/development-apparmor.md`](docs/development-apparmor.md) for the security
+contract and relocation behavior.
+
 `--state-dir` overrides the persistent state location for one invocation. The
 nearest `.vm.cfg` can provide the same default for every command in a project:
 

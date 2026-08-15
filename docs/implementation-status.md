@@ -18,6 +18,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   mutations. Existing version-1 state is adopted and upgraded in place.
 - Per-invocation persistent state override through `--state-dir`, plus strict
   nearest-ancestor `.vm.cfg` project defaults and the `VM_STATE_DIR` fallback.
+- Explicit `just setup-dev` installation of a development-only AppArmor
+  `userns` profile attached to the current checkout's exact `build/bin/vm`
+  path, independently of the production `/usr/local/bin/vm` profile.
 - Machine, image, and flat-L2 network catalogs, including scriptable image
   listing, bulk deletion, unused-image pruning, and safe reclamation of their
   registered disk artifacts.
@@ -84,6 +87,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - `go vet ./...`
 - Production builds for `vm`.
 - Local executable builds under `build/bin/` through `just build`.
+- Development AppArmor template compilation without kernel loading, plus a
+  `setup-dev` dry run from a repository subdirectory proving checkout-relative
+  path resolution through `justfile_directory()`.
 - Build of the example `vm-profile-smartnic` plugin.
 - A process-boundary profile discovery and persistence smoke test.
 - OpenSSH parsing of the generated managed private key.

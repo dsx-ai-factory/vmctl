@@ -60,6 +60,29 @@ install-tools: _require-go
     go install ./cmd/vm
     @install_dir="$(go env GOBIN)"; if [[ -z "$install_dir" ]]; then install_dir="$(go env GOPATH)/bin"; fi; echo "Installed vm to $install_dir."
 
+# Build vm and authorize this checkout for rootless networking on Ubuntu.
+setup-dev: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    command -v sudo >/dev/null || { echo "sudo is required to install the development AppArmor profile." >&2; exit 1; }
+    command -v apparmor_parser >/dev/null || { echo "apparmor_parser is required to install the development AppArmor profile." >&2; exit 1; }
+    [[ -d /etc/apparmor.d ]] || { echo "/etc/apparmor.d is required to install the development AppArmor profile." >&2; exit 1; }
+
+    repo_root="{{ justfile_directory() }}"
+    dev_binary="$repo_root/build/bin/vm"
+    template="$repo_root/packaging/apparmor/vm-dev.in"
+    profile_file="$(mktemp)"
+    trap 'rm -f "$profile_file"' EXIT
+
+    [[ "$dev_binary" != *$'\n'* ]] || { echo "The repository path cannot contain a newline." >&2; exit 1; }
+    escaped_binary="$(printf '%s' "$dev_binary" | sed -e 's/[\\&|\"]/\\&/g')"
+    sed "s|@VM_DEV_BINARY@|$escaped_binary|g" "$template" >"$profile_file"
+
+    sudo install -o root -g root -m 0644 "$profile_file" /etc/apparmor.d/vm-dev
+    sudo apparmor_parser -r /etc/apparmor.d/vm-dev
+    echo "Authorized development vm binary: $dev_binary"
+
 # Install root-owned vm, its AppArmor userns policy, and device ACL policy.
 install-system: _require-go _require-apt build
     #!/usr/bin/env bash
