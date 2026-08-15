@@ -1,0 +1,69 @@
+# Code organization
+
+File length is a review signal, not a limit. A Go file should be reviewed when
+it grows beyond roughly 500 lines, and a file above 1,000 lines needs either a
+clear responsibility-based split or a recorded reason to remain whole. Package
+ownership and change boundaries matter more than reaching a particular count.
+
+## Accepted boundaries
+
+The 2026-08-15 review made these structural changes without changing package
+APIs or user-visible behavior:
+
+- `internal/cli/cli.go` fell from about 1,810 to 797 lines. It retains command
+  dispatch, dependency assembly, common parsing, and rendering. Machine, image,
+  and image-transfer implementations now live in `machine.go`, `image.go`, and
+  `image_transfer.go` in the same package.
+- `internal/state/store.go` fell from about 887 to 535 lines. It retains the
+  shared store and machine/network transactions; image catalog transactions
+  now live beside artifact publication in `images.go`.
+- `internal/cli/cli_test.go` fell from 1,490 to 896 lines. Image and stack
+  scenarios now live in `image_test.go` and `stack_test.go`.
+- `internal/state/store_test.go` fell from more than 1,100 to 796 lines. Image
+  persistence, integrity, deletion, and concurrency scenarios now live in
+  `images_test.go`.
+
+Test helpers remain package-local and may be shared across test files. Keeping
+the fakes near the general CLI harness avoids a second abstraction layer while
+the test names and behavior-specific files remain directly navigable.
+
+## Reviewed files retained as cohesive
+
+Every file above 500 lines after the review has an explicit decision:
+
+| File | Decision |
+| --- | --- |
+| `internal/cli/cli_test.go` | Keep the general CLI, machine, health, completion, and diagnostic harness together; command families with substantial scenarios have dedicated test files. |
+| `internal/cli/cli.go` | Keep centralized dispatch, dependency defaults, shared option parsing, and output rendering together. Command implementations belong in family files. |
+| `internal/state/store_test.go` | Keep generic store lifecycle, schema, migration, machine, network, and transaction tests together; resource-specific image tests are separate. |
+| `internal/cli/stack.go` | Keep stack orchestration together because validation, dependency ordering, reconciliation, rollback, and down are one ownership transaction. |
+| `internal/cli/machine.go` | Keep imperative machine creation, inspection, health, shell, and lifecycle commands together around one machine workflow. |
+| `internal/stack/config.go` | Keep strict YAML decoding, normalization, reference validation, and dependency validation visible as one configuration contract. |
+| `internal/state/images.go` | Keep image catalog transactions and immutable artifact publication together so identity and deletion invariants remain reviewable in one resource domain. |
+| `internal/state/codec.go` | Keep persisted row codecs centralized so the SQLite schema-to-domain mapping can be audited without crossing resource files. |
+| `internal/state/store.go` | Keep shared machine/network transaction behavior and store-wide constraints together; new resource-specific persistence should use a resource file. |
+| `internal/network/linux.go` | Keep the Linux namespace, bridge, TAP, and link realization adapter together because it owns one kernel boundary and shared rollback rules. |
+| `TODO/kubernetes-vm-operator.md` | Keep as one planned project: its phases share a single operator API and acceptance contract. TODO length is reviewed for independently deliverable scope, not subjected to Go-file splits. |
+
+No large shell script or other non-generated source file crossed the 500-line
+review signal. Generated output, `.state`, vendored dependencies, and build
+artifacts are excluded from the inventory.
+
+## Future review guidance
+
+Prefer a same-package file split when a command family or persisted resource
+has its own vocabulary, invariants, and focused tests. Introduce a package or
+interface only when dependency direction or independently testable ownership
+requires it. Do not split strict codecs, transactional workflows, or kernel
+adapters merely to shorten them.
+
+When reviewing a large file:
+
+1. Record its responsibilities and mutation boundary.
+2. Identify a behavior-owned extraction that can compile and test independently.
+3. Move one responsibility without changing exported APIs or runtime behavior.
+4. Run focused tests after each move and full repository verification at the end.
+5. Update this document if the accepted ownership boundary changes.
+
+The 500- and 1,000-line signals remain advisory; there is no automated line
+count gate.

@@ -1,0 +1,123 @@
+# Testing contract
+
+The repository uses several test layers because no single layer can establish
+the behavior of a daemonless VM manager. Statement coverage is supporting
+evidence, not the acceptance target.
+
+## Required layers
+
+### Pure unit tests
+
+Deterministic parsing, encoding, identity, validation, and formatting belong in
+small package-local tests. These tests should cover valid round trips,
+boundaries, malformed input, and stable user-facing errors. Examples include
+MAC derivation, probe durations, image manifests, pairing tokens, project
+configuration, and diagnostic rendering.
+
+### State and migration tests
+
+SQLite behavior is tested through real temporary databases, not mocked SQL.
+Tests cover fresh state, round trips, restrictive references, transactional
+rollback, concurrency, deletion, corruption, and upgrades from the preceding
+accepted migration. A new migration must update the fresh-schema assertion and
+add an upgrade fixture before production readers depend on the new shape.
+
+### Orchestration tests
+
+Lifecycle and CLI tests use narrow fakes at external boundaries while retaining
+real domain and state behavior. They assert mutation order, rollback,
+idempotency, dependency closure, standard streams, exit status, and structured
+diagnostics. A fake should model an external boundary, not reimplement the
+production algorithm under test.
+
+### Process and kernel-bound tests
+
+QEMU, QMP, `qemu-img`, Packer, SSH, host networking, namespaces, WireGuard,
+VXLAN, and subprocess capture are tested first through exact command/protocol
+construction and injected failures. Disposable namespace tests exercise safe
+kernel behavior where possible. Tests must not require a developer's ambient
+host network or mutate unrelated host state.
+
+### Live acceptance
+
+Guest boot, DHCP/PXE, SSH/vsock, Kubernetes, Redfish, port publication,
+cross-node networking, and transferred-image boot require live acceptance.
+These flows use `build/bin/vm --state-dir .state`; they never invoke Packer,
+QEMU, `qemu-img`, namespace tools, or hypervisor helpers directly to bypass the
+CLI. Live evidence complements unit tests and does not excuse missing tests for
+deterministic logic.
+
+## Critical contract map
+
+| Contract | Primary tests | Additional evidence |
+| --- | --- | --- |
+| State durability and migrations | `internal/state` | CLI restart and live flows |
+| Image identity, versions, import, deletion | `internal/imageartifact`, `internal/state`, `internal/cli` | transferred-image live boot |
+| Machine lifecycle and QMP control | `internal/lifecycle`, `internal/backend/qemu` | rootless QEMU acceptance |
+| Network attachment and cleanup | `internal/network`, `internal/reconcile`, `internal/cli` | disposable namespaces and live stacks |
+| Pair tokens, keys, lifecycle, and cross-node state | `internal/pairing`, `internal/state`, `internal/cli` | two-host DHCP acceptance |
+| Stack schema and orchestration | `internal/stack`, `internal/cli` | checked-in example acceptance |
+| Guest environment and config drives | `internal/guestenv`, `internal/cli` | live cloud-init environment boot |
+| Probes, shell, and vsock identity | `internal/probe`, `internal/readiness`, `internal/shell`, `internal/vsock` | live shell and health checks |
+| Structured errors and debug artifacts | `internal/diagnostic`, boundary package tests | repository-built CLI error checks |
+| Host setup and dependency inspection | `internal/host`, `internal/acceptance` | explicit setup dry runs |
+
+The Linux AF_VSOCK dial syscall, privileged namespace realization, and actual
+hypervisor behavior are intentionally not treated as ordinary unit-test
+targets. Their deterministic inputs and failure classification are unit-tested;
+their system behavior is accepted live. Executable hardware-profile protocol
+direction remains under `TODO/hardware-profile-direction.md`, so its tiny
+`os.Exit` wrapper is compile-checked rather than expanded into a new test seam
+before that product decision.
+
+## Error tests
+
+User-facing error tests assert the stable classification, summary, ordered
+fields, and optional hint. They should use `errors.Is` or `errors.As` to verify
+retained causes while ensuring the ordinary rendered message does not expose
+raw OS, repository, or subprocess text. Tests may assert an exact complete
+message when the CLI contract is intentionally stable; otherwise they should
+avoid coupling to irrelevant internal wording.
+
+Every meaningful external boundary should cover the applicable cases:
+
+- missing input or resource;
+- permission denial;
+- malformed or corrupt data;
+- process start, nonzero exit, signal, timeout, and cancellation;
+- partial I/O or interrupted mutation;
+- rollback and retry;
+- concurrent mutation where state ownership can race.
+
+## Coverage review
+
+Use a temporary profile outside tracked source:
+
+```sh
+go test -coverprofile=/tmp/vm.cover ./...
+go tool cover -func=/tmp/vm.cover
+```
+
+The 2026-08-15 review baseline after targeted additions was 63.1 percent of
+statements. Package percentages are diagnostic signals only. Low coverage in a
+syscall adapter may be acceptable when its construction and live boundary are
+covered; high coverage in a parser does not excuse a missing corruption or
+rollback case. The project does not impose a numeric coverage floor.
+
+## Required verification
+
+Normal feature verification is proportional to risk. Before completing a
+cross-cutting or persisted-state change, run:
+
+```sh
+go test -race ./...
+go vet ./...
+just build
+git diff --check
+```
+
+Run the smallest relevant live acceptance whenever a change affects external
+command construction, privilege boundaries, lifecycle ordering, artifact
+compatibility, or guest-visible behavior. Record newly accepted live contracts
+in `docs/implementation-status.md`.
+

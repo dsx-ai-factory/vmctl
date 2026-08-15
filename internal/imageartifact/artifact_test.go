@@ -1,9 +1,12 @@
 package imageartifact
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,6 +115,117 @@ func TestReadRejectsTrailingData(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "trailing data") {
 		t.Fatalf("Read error = %v, want trailing data", err)
 	}
+}
+
+func TestReadRejectsUntrustedManifestAndArchiveContent(t *testing.T) {
+	payload := []byte("verified disk")
+	manifest := testManifest(t, payload)
+	tests := []struct {
+		name      string
+		mutate    func(map[string]any)
+		extraName string
+		want      string
+	}{
+		{name: "unknown field", mutate: func(fields map[string]any) { fields["unknown"] = true }, want: "unknown field"},
+		{name: "unsupported schema", mutate: func(fields map[string]any) { fields["schema"] = "vm.image/v99" }, want: "unsupported image artifact schema"},
+		{name: "identity mismatch", mutate: func(fields map[string]any) { fields["hash"] = "sha256:" + strings.Repeat("0", 64) }, want: "identity hash"},
+		{name: "disk digest mismatch", mutate: func(fields map[string]any) {
+			disk := fields["disk"].(map[string]any)
+			disk["contentDigest"] = "sha256:" + strings.Repeat("0", 64)
+		}, want: "disk digest"},
+		{name: "unexpected entry", extraName: "extra", want: "unexpected entry"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			encoded, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(encoded, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if test.mutate != nil {
+				test.mutate(fields)
+			}
+			encoded, err = json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			archive := testArchive(t, encoded, manifest.Disk.Name, payload, test.extraName)
+			_, _, err = Read(bytes.NewReader(archive), filepath.Join(t.TempDir(), "disk.raw"))
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Read error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
+func TestReadCreatesOwnerOnlyDisk(t *testing.T) {
+	payload := []byte("disk")
+	manifest := testManifest(t, payload)
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(t.TempDir(), "disk.raw")
+	if _, _, err := Read(bytes.NewReader(testArchive(t, encoded, manifest.Disk.Name, payload, "")), destination); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("imported disk mode = %o, want 600", info.Mode().Perm())
+	}
+}
+
+func testManifest(t *testing.T, payload []byte) Manifest {
+	t.Helper()
+	image := domain.Image{Format: "raw", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, ContentDigest: digest(payload)}
+	hash, err := Hash(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Manifest{
+		Schema: Schema, IdentityVersion: IdentityVersion, Hash: hash,
+		Source:   Source{Name: "base", Version: 1, CreatedAt: time.Now().UTC()},
+		Disk:     Disk{Name: "disk.raw", Format: "raw", SizeBytes: int64(len(payload)), ContentDigest: image.ContentDigest},
+		Hardware: Hardware{Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB},
+	}
+}
+
+func testArchive(t *testing.T, manifest []byte, diskName string, payload []byte, extraName string) []byte {
+	t.Helper()
+	var result bytes.Buffer
+	gz := gzip.NewWriter(&result)
+	tw := tar.NewWriter(gz)
+	entries := []struct {
+		name string
+		data []byte
+	}{{manifestName, manifest}, {diskName, payload}}
+	if extraName != "" {
+		entries = append(entries, struct {
+			name string
+			data []byte
+		}{extraName, []byte("extra")})
+	}
+	for _, entry := range entries {
+		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Mode: 0o600, Size: int64(len(entry.data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(entry.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return result.Bytes()
 }
 
 func digest(data []byte) string {

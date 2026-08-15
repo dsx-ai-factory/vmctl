@@ -177,6 +177,16 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   hashes, identical rebuild sharing, strict manifests, compressed disk streams,
   truncation and digest rejection, local version allocation, idempotent import,
   and explicit replacement of an existing name.
+- Repository-wide unit-test review mapping critical contracts to pure, state,
+  orchestration, kernel/process, and live-acceptance layers. Targeted additions
+  cover MAC identity, probe-duration serialization, hostile image envelopes,
+  atomic import policy, backing-image corruption, pairing token and removal
+  behavior, and QMP lifecycle errors; the accepted guidance is in
+  `docs/testing.md`.
+- Repository-wide large-file review with responsibility-based CLI, image-state,
+  and test-suite splits. Every remaining file above the advisory 500-line
+  signal has an explicit ownership decision in `docs/code-organization.md`;
+  no Go test file remains above 1,000 lines.
 - Live repository-built CLI export/import between isolated state directories:
   the `.vmi` file was owner-only, the destination retained the exact source
   hash under local version 1, and a VM launched from the imported image before

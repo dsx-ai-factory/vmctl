@@ -69,6 +69,7 @@ type recordingQMP struct {
 	socket  string
 	command string
 	output  string
+	err     error
 }
 
 func (q *recordingQMP) HumanMonitorCommand(_ context.Context, socket, command string) (string, error) {
@@ -78,7 +79,7 @@ func (q *recordingQMP) HumanMonitorCommand(_ context.Context, socket, command st
 
 func (q *recordingQMP) Execute(_ context.Context, socket, command string) error {
 	q.socket, q.command = socket, command
-	return nil
+	return q.err
 }
 
 func TestStartBuildsDirectQEMUCommand(t *testing.T) {
@@ -232,6 +233,50 @@ func TestLifecycleUsesQMP(t *testing.T) {
 	}
 	if q.socket != "/run/qmp.sock" || q.command != "stop" {
 		t.Fatalf("QMP call = %q %q", q.socket, q.command)
+	}
+	if err := backend.Unfreeze(context.Background(), machine); err != nil {
+		t.Fatal(err)
+	}
+	if q.command != "cont" {
+		t.Fatalf("unfreeze QMP command = %q", q.command)
+	}
+	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
+	if err := os.WriteFile(pidFile, []byte("4194303\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	machine.Runtime.PIDFile = pidFile
+	if err := backend.Stop(context.Background(), machine); err != nil {
+		t.Fatal(err)
+	}
+	if q.command != "system_powerdown" {
+		t.Fatalf("stop QMP command = %q", q.command)
+	}
+}
+
+func TestLifecycleQMPFailuresAreStructured(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "missing", err: os.ErrNotExist, want: "control socket was not found"},
+		{name: "permission", err: os.ErrPermission, want: "control socket cannot be opened"},
+		{name: "timeout", err: context.DeadlineExceeded, want: "operation timed out"},
+		{name: "other", err: errors.New("transport failed"), want: "control channel is unavailable"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			backend := &Backend{QMP: &recordingQMP{err: test.err}}
+			machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "/state/qmp.sock"}}
+			err := backend.Unfreeze(context.Background(), machine)
+			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, test.err) {
+				t.Fatalf("Unfreeze error = %v", err)
+			}
+		})
+	}
+	backend := &Backend{QMP: &recordingQMP{}}
+	if err := backend.Unfreeze(context.Background(), domain.Machine{Name: "node"}); err == nil || !strings.Contains(err.Error(), "runtime information is incomplete") {
+		t.Fatalf("missing runtime error = %v", err)
 	}
 }
 

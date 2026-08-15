@@ -1,12 +1,14 @@
 package pairing
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/identifier"
 	vmstack "github.com/awrenn/vm/internal/stack"
 	"github.com/awrenn/vm/internal/state"
 )
@@ -76,5 +78,44 @@ func TestAdvertisingResponderUsesAdvertisedEndpointPort(t *testing.T) {
 	}
 	if pair.ListenPort != 51999 {
 		t.Fatalf("advertising responder listen port = %d", pair.ListenPort)
+	}
+}
+
+func TestCancelAndRemoveDeletePairKeysAndState(t *testing.T) {
+	store := state.New(filepath.Join(t.TempDir(), "state"))
+	service := Service{Store: store}
+	config := vmstack.Config{Name: "site", Source: "/site/vm.yaml"}
+	pending, _, err := service.Offer(config, OfferOptions{Endpoint: "203.0.113.10:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Cancel(pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pending.PrivateKeyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cancelled private key stat error = %v", err)
+	}
+	if _, err := store.StackPair(pending.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("cancelled pair lookup error = %v", err)
+	}
+	paired, _, err := service.Offer(config, OfferOptions{Endpoint: "203.0.113.10:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired.State = "paired"
+	if err := store.UpdateStackPair(paired); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Cancel(paired); err == nil {
+		t.Fatal("Cancel accepted a completed pair")
+	}
+	if err := service.Remove(paired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(paired.PrivateKeyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("removed private key stat error = %v", err)
+	}
+	if _, err := store.StackPair(paired.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("removed pair lookup error = %v", err)
 	}
 }

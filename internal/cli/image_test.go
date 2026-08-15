@@ -1,0 +1,396 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/state"
+)
+
+func TestBuildImagesAndRun(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
+	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
+	backend := &fakeVMBackend{}
+	c.Backend = backend
+	c.Network = nil
+	ready := &fakeReadyWaiter{}
+	c.Ready = ready
+
+	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"images"}); code != 0 || !strings.Contains(stdout.String(), "demo/base") {
+		t.Fatalf("images code/output = %d, %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 0 {
+		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
+	}
+	if !backend.started {
+		t.Fatal("run did not start backend")
+	}
+	if !ready.waited {
+		t.Fatal("run --wait-ready did not wait for guest readiness")
+	}
+	machine, err := c.Store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || len(machine.NICs) != 1 || machine.NICs[0].NetworkName != "default" {
+		t.Fatalf("unexpected machine: %#v", machine)
+	}
+}
+
+func TestImageCatalogListDeleteAndPrune(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	now := time.Now()
+	artifactDir := t.TempDir()
+	images := []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "used", DiskPath: filepath.Join(artifactDir, "used.qcow2"), CreatedAt: now},
+		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "unused", DiskPath: filepath.Join(artifactDir, "unused.qcow2"), CreatedAt: now.Add(time.Second)},
+		{ID: "cc000000-0000-4000-8000-000000000000", Tag: "delete-me", DiskPath: filepath.Join(artifactDir, "delete.qcow2"), CreatedAt: now.Add(2 * time.Second)},
+	}
+	for _, image := range images {
+		if err := os.WriteFile(image.DiskPath, []byte(image.Tag), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Store.AddImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.Store.Add(domain.Machine{ID: "machine-id", Name: "node", Image: "used", State: domain.MachineStopped, CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run([]string{"images", "ls", "-q"}); code != 0 {
+		t.Fatalf("images ls -q code = %d, stderr = %q", code, stderr.String())
+	}
+	ids := strings.Fields(stdout.String())
+	if len(ids) != 3 {
+		t.Fatalf("images ls -q returned %d IDs: %q", len(ids), stdout.String())
+	}
+	for _, id := range ids {
+		if len(id) != 71 {
+			t.Fatalf("images ls -q returned non-canonical hash %q", id)
+		}
+	}
+
+	stdout.Reset()
+	deleteImage, err := c.Store.ResolveImage(images[2].Tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run([]string{"images", "delete", images[2].Tag}); code != 0 {
+		t.Fatalf("images delete code = %d, stderr = %q", code, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != deleteImage.Hash {
+		t.Fatalf("images delete output = %q, want %q", got, deleteImage.Hash)
+	}
+	if _, err := os.Stat(images[2].DiskPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleted image artifact stat error = %v, want not exist", err)
+	}
+
+	stdout.Reset()
+	if code := c.Run([]string{"images", "prune"}); code != 0 {
+		t.Fatalf("images prune code = %d, stderr = %q", code, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != "" {
+		t.Fatalf("images prune output = %q, want empty", got)
+	}
+	if _, err := os.Stat(images[1].DiskPath); err != nil {
+		t.Fatalf("current unused image artifact was removed: %v", err)
+	}
+	if _, err := os.Stat(images[0].DiskPath); err != nil {
+		t.Fatalf("used image artifact was removed: %v", err)
+	}
+	remaining, err := c.Store.ListImages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 2 {
+		t.Fatalf("remaining images = %#v, want used and unused", remaining)
+	}
+}
+
+func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	artifact := filepath.Join(t.TempDir(), "shared.qcow2")
+	if err := os.WriteFile(artifact, []byte("disk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "one", DiskPath: artifact},
+		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "two", DiskPath: artifact},
+	} {
+		if err := c.Store.AddImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.Run([]string{"images", "delete", "one"}); code != 0 {
+		t.Fatalf("delete first shared image code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("shared artifact removed with a registration remaining: %v", err)
+	}
+	stdout.Reset()
+	if code := c.Run([]string{"images", "delete", "two"}); code != 0 {
+		t.Fatalf("delete last shared image code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("shared artifact stat error = %v, want not exist", err)
+	}
+}
+
+func TestImageQuietListFeedsBulkDelete(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	for index, image := range []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "one"},
+		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "two"},
+	} {
+		image.CreatedAt = time.Now().Add(time.Duration(index) * time.Second)
+		if err := c.Store.AddImage(image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := c.Run([]string{"images", "list", "-q"}); code != 0 {
+		t.Fatalf("images list -q code = %d, stderr = %q", code, stderr.String())
+	}
+	deleteArgs := append([]string{"images", "rm"}, strings.Fields(stdout.String())...)
+	stdout.Reset()
+	if code := c.Run(deleteArgs); code != 0 {
+		t.Fatalf("images rm $(images list -q) code = %d, stderr = %q", code, stderr.String())
+	}
+	remaining, err := c.Store.ListImages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 0 {
+		t.Fatalf("images remain after bulk delete: %#v", remaining)
+	}
+}
+
+func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Reconciler = nil
+	c.Network = nil
+	backend := &fakeVMBackend{}
+	c.Backend = backend
+	artifact := filepath.Join(t.TempDir(), "base.qcow2")
+	if err := os.WriteFile(artifact, []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.AddImage(domain.Image{
+		ID: "44444444-4444-4444-8444-444444444444", Tag: "base",
+		DiskPath: artifact, Format: "qcow2", CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	machineID := "55555555-5555-4555-8555-555555555555"
+	machineDir := filepath.Join(c.Store.Dir(), "machines", machineID)
+	if err := os.MkdirAll(machineDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(machineDir, "disk.qcow2"), []byte("overlay"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.Add(domain.Machine{
+		ID: machineID, Name: "node", Image: "base", DiskPath: filepath.Join(machineDir, "disk.qcow2"),
+		State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}, CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run([]string{"images", "delete", "base"}); code != 1 {
+		t.Fatalf("non-force delete code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := c.Store.Resolve("node"); err != nil {
+		t.Fatalf("non-force delete removed machine: %v", err)
+	}
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("non-force delete removed artifact: %v", err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"images", "delete", "--force", "base"}); code != 0 {
+		t.Fatalf("force delete code = %d, stderr = %q", code, stderr.String())
+	}
+	if len(backend.killed) != 1 || backend.killed[0] != machineID {
+		t.Fatalf("force delete killed = %#v", backend.killed)
+	}
+	if _, err := c.Store.Resolve("node"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("force delete machine resolve error = %v", err)
+	}
+	if _, err := os.Stat(machineDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("force delete machine storage stat error = %v", err)
+	}
+	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("force delete artifact stat error = %v", err)
+	}
+	if images, err := c.Store.ListImages(); err != nil || len(images) != 0 {
+		t.Fatalf("force delete images = %#v, %v", images, err)
+	}
+}
+
+func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
+	sourceDir, destinationDir := t.TempDir(), t.TempDir()
+	disk := filepath.Join(t.TempDir(), "disk.qcow2")
+	if err := os.WriteFile(disk, []byte("portable image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sourceStore := state.New(sourceDir)
+	sourceImage, err := sourceStore.PublishImage(domain.Image{
+		ID: "source-version", Tag: "demo/base", DiskPath: disk, Format: "qcow2",
+		Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, CreatedAt: time.Now().UTC().Add(-time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sourceStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	artifact := filepath.Join(t.TempDir(), "base.vmi")
+	var exportOut, exportErr bytes.Buffer
+	exporter := New(&exportOut, &exportErr)
+	exporter.Reconciler = nil
+	if code := exporter.Run([]string{"--state-dir", sourceDir, "image", "export", "demo/base", "--output", artifact}); code != 0 {
+		t.Fatalf("export code = %d, stderr = %q", code, exportErr.String())
+	}
+	if strings.TrimSpace(exportOut.String()) != sourceImage.Hash {
+		t.Fatalf("export output = %q", exportOut.String())
+	}
+	var importOut, importErr bytes.Buffer
+	importer := New(&importOut, &importErr)
+	importer.Reconciler = nil
+	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
+		t.Fatalf("import code = %d, stderr = %q", code, importErr.String())
+	}
+	destinationStore := state.New(destinationDir)
+	images, err := destinationStore.ListImages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(images) != 1 || images[0].Tag != "copied/base" || images[0].Version != 1 || images[0].Hash != sourceImage.Hash {
+		t.Fatalf("imported images = %#v", images)
+	}
+	if !images[0].CreatedAt.After(sourceImage.CreatedAt) {
+		t.Fatalf("import timestamp %s did not remain local after source timestamp %s", images[0].CreatedAt, sourceImage.CreatedAt)
+	}
+	if err := destinationStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	importOut.Reset()
+	importErr.Reset()
+	importer = New(&importOut, &importErr)
+	importer.Reconciler = nil
+	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
+		t.Fatalf("idempotent import code = %d, stderr = %q", code, importErr.String())
+	}
+	destinationStore = state.New(destinationDir)
+	images, err = destinationStore.ListImages()
+	if err != nil || len(images) != 1 {
+		t.Fatalf("idempotent import created versions: %#v, %v", images, err)
+	}
+}
+
+func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
+	sourceDir, destinationDir := t.TempDir(), t.TempDir()
+	makeImage := func(storeDir, id, name, contents string) domain.Image {
+		t.Helper()
+		disk := filepath.Join(t.TempDir(), "disk.raw")
+		if err := os.WriteFile(disk, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		store := state.New(storeDir)
+		image, err := store.PublishImage(domain.Image{ID: id, Tag: name, DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return image
+	}
+	wanted := makeImage(sourceDir, "wanted", "base", "wanted")
+	_ = makeImage(destinationDir, "existing", "base", "existing")
+	artifact := filepath.Join(t.TempDir(), "wanted.vmi")
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"--state-dir", sourceDir, "image", "export", "base", "--output", artifact}); code != 0 {
+		t.Fatalf("export failed: %s", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	c = New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"--state-dir", destinationDir, "image", "import", artifact}); code == 0 {
+		t.Fatal("import moved existing name without --replace")
+	}
+	if !strings.Contains(stderr.String(), "--replace") {
+		t.Fatalf("collision diagnostic = %q", stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	c = New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--replace"}); code != 0 {
+		t.Fatalf("replace import failed: %s", stderr.String())
+	}
+	store := state.New(destinationDir)
+	images, err := store.ListImages()
+	if err != nil || len(images) != 2 || images[1].Version != 2 || images[1].Hash != wanted.Hash || !images[1].Current {
+		t.Fatalf("replacement versions = %#v, %v", images, err)
+	}
+}
+
+func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
+	sourceDir, destinationDir := t.TempDir(), t.TempDir()
+	disk := filepath.Join(t.TempDir(), "disk.raw")
+	if err := os.WriteFile(disk, []byte("streamed image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.New(sourceDir)
+	want, err := store.PublishImage(domain.Image{ID: "stream-source", Tag: "stream/base", DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var stream, stderr bytes.Buffer
+	exporter := New(&stream, &stderr)
+	exporter.Reconciler = nil
+	if code := exporter.Run([]string{"--state-dir", sourceDir, "image", "export", "stream/base", "--output", "-"}); code != 0 {
+		t.Fatalf("stream export failed: %s", stderr.String())
+	}
+	var stdout bytes.Buffer
+	importer := New(&stdout, &stderr)
+	importer.Stdin = bytes.NewReader(stream.Bytes())
+	importer.Reconciler = nil
+	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", "-"}); code != 0 {
+		t.Fatalf("stream import failed: %s", stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != want.Hash {
+		t.Fatalf("stream import output = %q", stdout.String())
+	}
+}

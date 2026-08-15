@@ -88,3 +88,38 @@ func TestGeneratedWireGuardKeysHaveExpectedEncoding(t *testing.T) {
 		}
 	}
 }
+
+func TestGenericDecodeAndFingerprintCoverBothTokenKinds(t *testing.T) {
+	offer := testOffer(t)
+	offerToken, err := EncodeOffer(offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedOffer, err := Decode(offerToken)
+	if err != nil || !reflect.DeepEqual(decodedOffer, offer) {
+		t.Fatalf("Decode(offer) = %#v, %v", decodedOffer, err)
+	}
+	hash, _ := OfferHash(offer)
+	keys, _ := (X25519KeyGenerator{}).Generate()
+	response := Response{PairID: offer.PairID, OfferHash: hash, Deployment: "b0598aaf-7e44-4288-b552-09b6c7960ac5", PublicKey: keys.Public}
+	responseToken, err := EncodeResponse(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedResponse, err := Decode(responseToken)
+	if err != nil || !reflect.DeepEqual(decodedResponse, response) {
+		t.Fatalf("Decode(response) = %#v, %v", decodedResponse, err)
+	}
+	for name, value := range map[string]any{"offer": offer, "response": response} {
+		fingerprint, err := Fingerprint(value)
+		if err != nil || len(strings.Split(fingerprint, "-")) != 4 {
+			t.Fatalf("Fingerprint(%s) = %q, %v", name, fingerprint, err)
+		}
+	}
+	if _, err := Decode("unknown"); err == nil {
+		t.Fatal("Decode accepted unknown prefix")
+	}
+	if _, err := Fingerprint(struct{}{}); err == nil {
+		t.Fatal("Fingerprint accepted unsupported value")
+	}
+}
