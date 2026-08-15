@@ -57,6 +57,7 @@ type CLI struct {
 	Stdin              io.Reader
 	Profiles           vmprofile.Resolver
 	Reconciler         RuntimeReconciler
+	HostSetup          HostSetupManager
 	stackOwner         string
 	stackProbeOverride *domain.ProbeOverride
 	stackEnv           map[string]string
@@ -100,6 +101,7 @@ func New(stdout, stderr io.Writer) *CLI {
 		Dialer: dialer, ShellRunner: vmshell.ExecRunner{},
 		Profiles: vmprofile.NewResolver(),
 	}
+	c.HostSetup = host.NewSetupManager(stdout, stderr)
 	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
 		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: store.Dir()},
 		"guest-agent": vmprobe.GuestAgentProvider{},
@@ -152,6 +154,8 @@ func (c *CLI) Run(args []string) int {
 		return 0
 	case "doctor":
 		return c.doctor()
+	case "host":
+		return c.host(args[1:])
 	case "create":
 		return c.create(args[1:])
 	case "list", "ls":
@@ -267,7 +271,7 @@ func commandUsesRuntimeState(args []string) bool {
 		}
 	}
 	switch command {
-	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "_tap-open", "profiles":
+	case "help", "-h", "--help", "version", "--version", "doctor", "host", "build", "completion", "__complete", "_tap-open", "profiles":
 		return false
 	case "create", "list", "ls", "clone", "destroy", "rm", "publish", "unpublish", "start", "stop", "freeze", "unfreeze", "network", "image", "images", "run", "shell", "health", "_vsock-connect", "stack":
 		return true
@@ -1456,6 +1460,7 @@ Stack commands:
 Other commands:
   completion Generate shell completion
   doctor     Check host readiness
+  host       Inspect, install, and configure host dependencies
   version    Print the version
   help       Show this help
 `)

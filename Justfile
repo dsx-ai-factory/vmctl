@@ -26,7 +26,7 @@ install-host: install-runtime install-packer install-system
 # Install QEMU, PXE ROMs, and host networking tools.
 install-runtime: _require-apt
     sudo apt-get update
-    sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu iproute2 openssh-client sudo acl util-linux
+    sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu iproute2 openssh-client sudo acl util-linux wireguard-tools
 
 # Install Packer from HashiCorp's apt repository and its ISO authoring dependency.
 install-packer: _require-apt
