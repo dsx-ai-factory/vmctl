@@ -95,6 +95,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   MACs, including
   relative paths, dependency ordering, idempotent `up`, stack-scoped
   `ps`/`stop`/`down`, and ownership safety.
+- Structured diagnostic errors with stable classifications, ordered context,
+  optional hints, unrendered wrapped causes, and centralized CLI rendering. The
+  accepted first slice covers stack command validation, the `stack ls` alias,
+  and stack-file missing, permission, wrong-type, and invalid-content errors.
 - Declarative simple-PXE four-VM, BMC/Redfish five-VM, Kubernetes four-VM, and
   dual-plane two-VM stack configurations.
 
@@ -165,6 +169,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   vsock probe reported `healthy` with `HTTP 200: ready`, machines without health
   probes reported `unknown`, quiet output remained complete and ordered, the
   aggregate status was nonzero, and the tower observation was persisted.
+- Exact structured-diagnostic rendering, empty-hint omission, cause preservation,
+  and stack-file classification tests, plus live repository-built CLI checks of
+  the missing-default-stack message, pre-I/O unknown-command rejection, and
+  `stack ls` against the running NICo stack.
 - Disposable user-namespace kernel validation of veth creation, stable host
   MAC and aliases, peer movement, bridge attachment, MTU, and link activation.
 - Rootless four-VM runtime under AppArmor with KVM and vhost-vsock ACLs.

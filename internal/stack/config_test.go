@@ -1,11 +1,56 @@
 package stack
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLoadReportsStructuredStackFileErrors(t *testing.T) {
+	t.Run("missing", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "vm.yaml")
+		_, err := Load(path)
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("Load error = %v, want fs.ErrNotExist", err)
+		}
+		want := "stack file not found\n  expected path: " + path + "\n  hint: use '-f <path>' to select a stack file"
+		if err.Error() != want {
+			t.Fatalf("Load error = %q, want %q", err, want)
+		}
+	})
+
+	t.Run("permission", func(t *testing.T) {
+		err := stackFileAccessError("/work/vm.yaml", fs.ErrPermission)
+		want := "cannot read stack file\n  expected path: /work/vm.yaml\n  reason: permission denied\n  hint: grant read access or select another file"
+		if err.Error() != want || !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("stackFileAccessError = %q", err)
+		}
+	})
+
+	t.Run("directory", func(t *testing.T) {
+		path := t.TempDir()
+		_, err := Load(path)
+		want := "expected a stack file\n  expected path: " + path + "\n  found: directory"
+		if err == nil || err.Error() != want {
+			t.Fatalf("Load error = %q, want %q", err, want)
+		}
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		path := writeConfig(t, "vms:\n  node: {image: demo/node, surprise: true}\n")
+		_, err := Load(path)
+		want := "stack file is invalid\n  source: " + path + "\n  location: line 2\n  problem: field \"surprise\" is not supported"
+		if err == nil || err.Error() != want {
+			t.Fatalf("Load error = %q, want %q", err, want)
+		}
+		if strings.Contains(err.Error(), "hint:") {
+			t.Fatalf("empty hint was rendered: %q", err)
+		}
+	})
+}
 
 func writeConfig(t *testing.T, data string) string {
 	t.Helper()

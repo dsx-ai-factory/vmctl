@@ -24,6 +24,25 @@
   user explicitly asks to push the current work; do not infer permission from
   an earlier request or from permission to commit.
 
+## Error handling
+
+- Treat user-facing errors as product output. Write a short plain-language
+  summary followed by indented, labeled context and an actionable `hint:` when
+  one exists. Omit `hint:` entirely when the hint is empty.
+- Use precise labels that explain the value, such as `expected path:` rather
+  than a generic `path:` when reporting a missing expected file.
+- Return errors from lower layers instead of printing or logging them. Render
+  each error once at the command boundary; do not log an error and also return
+  it.
+- Classify OS and third-party failures at the nearest semantic boundary and
+  wrap the original cause so `errors.Is` and `errors.As` continue to work.
+- Use the repository's structured diagnostic error type for user-facing
+  failures. Its `Error()` method is the default human renderer; raw wrapped
+  causes are reserved for explicit debug output rather than normal CLI output.
+- Keep messages deterministic, preserve approved wording, and add exact-output
+  tests for new or changed diagnostics. Never include secrets or resolved
+  credential values in errors, hints, or debug context.
+
 ## Planned work
 
 - Keep work that is agreed but not yet implemented in `TODO/`.

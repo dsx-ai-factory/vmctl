@@ -172,15 +172,30 @@ func (c ProbeConfig) MarshalYAML() (any, error) {
 func Load(path string) (Config, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return Config{}, fmt.Errorf("resolve config path: %w", err)
+		return Config{}, stackPathError(path, err)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return Config{}, stackFileAccessError(abs, err)
+	}
+	if !info.Mode().IsRegular() {
+		return Config{}, stackFileTypeError(abs, info)
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
-		return Config{}, fmt.Errorf("read stack config: %w", err)
+		return Config{}, stackFileAccessError(abs, err)
 	}
+	config, err := decode(abs, data)
+	if err != nil {
+		return Config{}, invalidStackFileError(abs, err)
+	}
+	return config, nil
+}
+
+func decode(abs string, data []byte) (Config, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal(data, &document); err != nil {
-		return Config{}, fmt.Errorf("decode stack config: %w", err)
+		return Config{}, err
 	}
 	if err := rejectAliases(&document); err != nil {
 		return Config{}, err
@@ -192,14 +207,14 @@ func Load(path string) (Config, error) {
 	decoder.KnownFields(true)
 	var config Config
 	if err := decoder.Decode(&config); err != nil {
-		return Config{}, fmt.Errorf("decode stack config: %w", err)
+		return Config{}, err
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return Config{}, errors.New("stack config contains multiple YAML documents")
 		}
-		return Config{}, fmt.Errorf("decode stack config: %w", err)
+		return Config{}, err
 	}
 	config.Source = abs
 	base := filepath.Dir(abs)

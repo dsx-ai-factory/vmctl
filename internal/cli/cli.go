@@ -1352,6 +1352,16 @@ func (c *CLI) destroyImageMachines(machines []identifier.Candidate) error {
 }
 
 func (c *CLI) fail(err error) int {
+	c.printError(err)
+	return 1
+}
+
+func (c *CLI) usageFail(err error) int {
+	c.printError(err)
+	return 2
+}
+
+func (c *CLI) printError(err error) {
 	fmt.Fprintf(c.Stderr, "vm: %v\n", err)
 	var ambiguous *identifier.AmbiguousError
 	if errors.As(err, &ambiguous) {
@@ -1365,7 +1375,6 @@ func (c *CLI) fail(err error) int {
 			fmt.Fprintf(c.Stderr, "  %s  %s\n", machine.ID, machine.Name)
 		}
 	}
-	return 1
 }
 
 func shortID(id string) string {

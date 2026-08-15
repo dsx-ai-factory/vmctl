@@ -1070,6 +1070,44 @@ func TestStackValidateDoesNotReconcileRuntimeState(t *testing.T) {
 	}
 }
 
+func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	if err := os.WriteFile(configPath, []byte("name: demo\nvms:\n  node: {image: demo/base}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Reconciler = nil
+	if err := c.Store.Add(domain.Machine{ID: "node-id", Name: "node", Image: "demo/base", Stack: "demo", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run([]string{"stack", "ls", "-f", configPath}); code != 0 {
+		t.Fatalf("stack ls code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "NAME") || !strings.Contains(stdout.String(), "node") {
+		t.Fatalf("stack ls output = %q", stdout.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	missing := filepath.Join(dir, "missing.yaml")
+	if code := c.Run([]string{"stack", "frobnicate", "-f", missing}); code != 2 {
+		t.Fatalf("unknown stack command code = %d, stderr = %q", code, stderr.String())
+	}
+	want := "vm: unknown stack command \"frobnicate\"\n" +
+		"  expected: validate, config, build, up, ps, stop, or down\n" +
+		"  hint: run 'vm help'\n"
+	if stderr.String() != want {
+		t.Fatalf("unknown stack command error = %q, want %q", stderr.String(), want)
+	}
+	if strings.Contains(stderr.String(), missing) {
+		t.Fatalf("unknown command tried to load stack file: %q", stderr.String())
+	}
+}
+
 func TestRunAcceptsDeterministicMAC(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)

@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/lifecycle"
@@ -28,6 +29,22 @@ func (c *CLI) stack(args []string) int {
 		return 2
 	}
 	command := args[0]
+	if command == "ls" {
+		command = "ps"
+	}
+	switch command {
+	case "validate", "config", "build", "up", "ps", "stop", "down":
+	default:
+		return c.usageFail(&diagnostic.Error{
+			Code:    diagnostic.CodeInvalidInput,
+			Summary: fmt.Sprintf("unknown stack command %q", command),
+			Fields: []diagnostic.Field{{
+				Label: "expected",
+				Value: "validate, config, build, up, ps, stop, or down",
+			}},
+			Hint: "run 'vm help'",
+		})
+	}
 	flags := flag.NewFlagSet("stack "+command, flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
 	file := flags.String("f", "vm.yaml", "stack YAML file")
@@ -91,10 +108,8 @@ func (c *CLI) stack(args []string) int {
 		return c.stackStop(config, flags.Args())
 	case "down":
 		return c.stackDown(config, forceDown)
-	default:
-		fmt.Fprintf(c.Stderr, "vm: unknown stack command %q\n", command)
-		return 2
 	}
+	return 2
 }
 
 func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
