@@ -32,6 +32,11 @@ Redfish automation without requiring physical SmartNIC hardware.
 - Give each compute component its own Redfish-capable BMC relationship.
 - Add private point-to-point L2 links between a host and its DPU.
 - Attach the DPU to additional managed fabric/dataplane networks.
+- Run a real Open vSwitch instance inside the behavioral DPU guest used by the
+  NICo lab; host-side bridges provide attachment only and do not substitute
+  for the DPU dataplane.
+- Prove a NICo-created VPC programs the selected supported VPC/OVN path and
+  produces working tenant connectivity through the DPU guests.
 - Attach BMC client APIs to an explicit admin/management network.
 - Define fidelity levels so a networking-functional DPU is not confused with
   vendor-accurate PCIe hardware emulation.
@@ -233,6 +238,38 @@ The first DPU image should be deliberately small and transparent. It should:
 OVS, eBPF, DPDK, vendor SDKs, and Kubernetes offload agents should be separate
 profiles or examples layered on the basic topology.
 
+The NICo consumer is more specific: its behavioral DPU image must run real OVS
+with persistent integration-bridge identity and observable ports, tunnels, and
+flows. NICo or its selected supported DPF/VPC agents own VPC intent and OVS
+programming. Host-side `vm` networking must not pre-create the tenant overlay
+that the test claims NICo created.
+
+## NICo VPC dataplane proof
+
+The first concrete OVS acceptance uses two composed systems on two physical
+hosts when available:
+
+```text
+workload A -- private host-link -- DPU A / OVS
+                                      |
+                         vm-managed cross-node underlay
+                                      |
+workload B -- private host-link -- DPU B / OVS
+```
+
+Only the DPU underlay and management planes use `vm` cross-node networks. The
+tenant VPC is created through NICo. The DPU guests must then create the
+corresponding OVS/OVN ports, flows, tunnel state, and VPC isolation needed for
+the two workloads to communicate. A host-created cross-node tenant bridge is a
+test failure because it bypasses the dataplane under test.
+
+Acceptance records the NICo VPC, prefix, VNI, allocation, and instance
+attachments; OVS bridge, port, flow, and tunnel state from both DPU guests; and
+guest traffic proving that the dataplane works. Before VPC attachment, and
+between different VPCs, the same traffic must fail. Restarting one DPU or its
+OVS services must either reconcile the same state or surface an actionable
+NICo failure.
+
 ## Dependencies
 
 Ordered host-facing, fabric, and admin NICs are implemented as documented in
@@ -245,6 +282,9 @@ Ordered host-facing, fabric, and admin NICs are implemented as documented in
 3. `TODO/nico-e2e-lab.md` defines the first concrete three-system consumer and
    the progressive distinction between NICo control-plane, discovery,
    behavioral DPU, and hardware-incomplete acceptance tiers.
+4. `docs/cross-node-networks.md` provides the accepted two-host underlay. The
+   remaining multi-member fabric work in `TODO/cross-node-l2-networks.md` is
+   required before distributing larger NICo simulations across many hosts.
 
 The multi-NIC and BMC designs should not become DPU-specific. DPU composition
 is a consumer of those generic capabilities.
@@ -255,14 +295,18 @@ is a consumer of those generic capabilities.
 2. Prove a host VM and DPU VM can exchange Ethernet frames over a private link
    while the DPU independently joins a fabric network.
 3. Build a minimal behavioral DPU image and forwarding example.
-4. Launch independent host and DPU BMCs using the BMC plan.
-5. Add a composed-system model and topology validation.
-6. Exercise independent power and failure scenarios through both Redfish
+4. Add a NICo DPU image that runs real OVS and exposes deterministic bridge,
+   port, tunnel, flow, and health inspection through `vm shell --`.
+5. On two physical hosts, use only the `vm`-managed cross-node underlay while
+   NICo creates a VPC spanning workloads behind the two DPU VMs.
+6. Launch independent host and DPU BMCs using the BMC plan.
+7. Add a composed-system model and topology validation.
+8. Exercise independent power and failure scenarios through both Redfish
    endpoints.
-7. Build a two-node Kubernetes-oriented example whose node traffic traverses
+9. Build a two-node Kubernetes-oriented example whose node traffic traverses
    each node's DPU.
-8. Investigate Level 2 device-backend fidelity as a separate proof of concept.
-9. Promote accepted contracts into `docs/` and remove this TODO file when the
+10. Investigate Level 2 device-backend fidelity as a separate proof of concept.
+11. Promote accepted contracts into `docs/` and remove this TODO file when the
    feature is complete.
 
 ## Verification strategy
@@ -274,6 +318,12 @@ is a consumer of those generic capabilities.
   names.
 - L2 tests for unicast, broadcast, multicast, MTU, link loss, and reconnect.
 - Dataplane tests proving host traffic reaches the fabric only through its DPU.
+- Guest-side OVS inspection proving both DPU VMs run the expected integration
+  bridge, NICo-selected VPC tunnel, attachment ports, and programmed flows.
+- A two-physical-host VPC test proving same-VPC DHCP or addressed unicast,
+  broadcast/ARP, and bidirectional traffic traverse the DPU-created overlay.
+- Negative tests proving no tenant connectivity exists before NICo creates the
+  VPC, across distinct VPCs, or when the DPU OVS tunnel is removed.
 - Negative tests proving one host cannot attach to another host's private DPU
   link.
 - Independent Redfish power and status tests for host and DPU BMCs.
@@ -289,6 +339,10 @@ is a consumer of those generic capabilities.
   two-attachment limit.
 - The DPU independently attaches to a fabric/dataplane network.
 - Host-to-fabric traffic demonstrably traverses the DPU guest.
+- The NICo acceptance DPU image runs real OVS, and its OVS state changes in
+  response to NICo VPC lifecycle rather than host-side tenant-network setup.
+- Two workloads on different physical hosts communicate after attachment to
+  the same NICo-created VPC, while different VPCs remain isolated.
 - Host and DPU have distinct Redfish endpoints, credentials, inventory, power
   state, and reset control.
 - Either compute component can be powered off or reset without incorrectly
@@ -305,6 +359,9 @@ is a consumer of those generic capabilities.
 - A behavioral DPU may be mistaken for hardware-faithful SmartNIC emulation.
 - Four VMs per node significantly increase memory, CPU, image-build, and
   lifecycle overhead.
+- OVS or OVN inside the DPU guest over a `vm` VXLAN-over-WireGuard underlay
+  creates nested encapsulation; MTU and throughput are functional-lab
+  properties, not hardware-performance claims.
 - Boot and power dependencies can create cycles between BMCs and managed
   components.
 - A DPU failure can intentionally isolate host networking, including its admin
@@ -322,8 +379,8 @@ is a consumer of those generic capabilities.
 - Whether host and DPU BMCs share one admin L2 network or use isolated
   management segments.
 - Whether a declarative system/bundle file is needed before the first example.
-- Whether the initial DPU guest uses Linux networking, OVS, eBPF, or another
-  reference dataplane.
+- Which NICo-supported VPC virtualization path and DPU/DPF agent combination
+  can legitimately program OVS in a generic VM without BlueField hardware.
 - Whether point-to-point networks are user-created durable objects or implicit
   links owned by a composed system.
 - How Redfish chassis/resource relationships represent host, DPU, and their
