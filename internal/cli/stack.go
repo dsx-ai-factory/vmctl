@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -32,17 +33,34 @@ func (c *CLI) stack(args []string) int {
 	file := flags.String("f", "vm.yaml", "stack YAML file")
 	buildImages := false
 	forceDown := false
+	checkHealth := false
+	quiet := false
+	checkTimeout := 2 * time.Minute
 	if command == "up" {
 		flags.BoolVar(&buildImages, "build", false, "rebuild all stack images")
 	}
 	if command == "down" {
 		flags.BoolVar(&forceDown, "force", false, "force immediate termination of running VMs")
 	}
+	if command == "ps" {
+		flags.BoolVar(&checkHealth, "check", false, "actively check VM health probes")
+		flags.BoolVar(&quiet, "q", false, "with --check, print stable name and health fields only")
+		flags.BoolVar(&quiet, "quiet", false, "with --check, print stable name and health fields only")
+		flags.DurationVar(&checkTimeout, "timeout", 2*time.Minute, "overall health-check deadline")
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
 	if command != "build" && command != "stop" && flags.NArg() != 0 {
 		fmt.Fprintf(c.Stderr, "vm: stack %s does not accept resource arguments\n", command)
+		return 2
+	}
+	if command == "ps" && quiet && !checkHealth {
+		fmt.Fprintln(c.Stderr, "vm: stack ps --quiet requires --check")
+		return 2
+	}
+	if command == "ps" && checkTimeout <= 0 {
+		fmt.Fprintln(c.Stderr, "vm: stack ps --timeout must be positive")
 		return 2
 	}
 	config, err := vmstack.Load(*file)
@@ -68,7 +86,7 @@ func (c *CLI) stack(args []string) int {
 	case "up":
 		return c.stackUp(config, buildImages)
 	case "ps":
-		return c.stackPS(config)
+		return c.stackPS(config, checkHealth, quiet, checkTimeout)
 	case "stop":
 		return c.stackStop(config, flags.Args())
 	case "down":
@@ -367,22 +385,128 @@ func (c *CLI) waitStackReady(target, rawTimeout string) error {
 	return waitErr
 }
 
-func (c *CLI) stackPS(config vmstack.Config) int {
+func (c *CLI) stackPS(config vmstack.Config, checkHealth, quiet bool, timeout time.Duration) int {
 	machines, err := c.Store.List()
 	if err != nil {
 		return c.fail(err)
 	}
+	machines = stackMachines(config.Name, machines)
+	if checkHealth {
+		return c.stackPSCheck(machines, quiet, timeout)
+	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tSTATE\tIMAGE\tNETWORKS")
 	for _, machine := range machines {
-		if machine.Stack == config.Name {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machineNetworks(machine))
-		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machineNetworks(machine))
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
 	}
 	return 0
+}
+
+const stackHealthConcurrency = 8
+
+type stackHealthResult struct {
+	machine domain.Machine
+	status  string
+	detail  string
+	err     error
+}
+
+func stackMachines(stackName string, machines []domain.Machine) []domain.Machine {
+	selected := make([]domain.Machine, 0, len(machines))
+	for _, machine := range machines {
+		if machine.Stack == stackName {
+			selected = append(selected, machine)
+		}
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].Name < selected[j].Name })
+	return selected
+}
+
+func (c *CLI) stackPSCheck(machines []domain.Machine, quiet bool, timeout time.Duration) int {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	results := make([]stackHealthResult, len(machines))
+	jobs := make(chan int)
+	workerCount := min(stackHealthConcurrency, len(machines))
+	var workers sync.WaitGroup
+	workers.Add(workerCount)
+	for range workerCount {
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				results[index] = c.checkStackMachineHealth(ctx, machines[index])
+			}
+		}()
+	}
+	for index := range machines {
+		jobs <- index
+	}
+	close(jobs)
+	workers.Wait()
+
+	for _, result := range results {
+		if result.err != nil {
+			return c.fail(result.err)
+		}
+	}
+
+	failed := false
+	if quiet {
+		for _, result := range results {
+			fmt.Fprintf(c.Stdout, "%s\t%s\n", result.machine.Name, result.status)
+			failed = failed || result.status != string(domain.ProbeHealthy)
+		}
+	} else {
+		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tSTATE\tHEALTH\tIMAGE\tNETWORKS\tDETAIL")
+		for _, result := range results {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+				result.machine.Name, result.machine.State, result.status, result.machine.Image,
+				machineNetworks(result.machine), oneLine(result.detail))
+			failed = failed || result.status != string(domain.ProbeHealthy)
+		}
+		if err := w.Flush(); err != nil {
+			return c.fail(err)
+		}
+	}
+	if failed {
+		return 1
+	}
+	return 0
+}
+
+func (c *CLI) checkStackMachineHealth(ctx context.Context, machine domain.Machine) stackHealthResult {
+	result := stackHealthResult{machine: machine}
+	if machine.State != domain.MachineRunning {
+		result.status = string(machine.State)
+		result.detail = "QEMU is not running"
+		return result
+	}
+	if machine.Probes == nil || machine.Probes.Health == nil {
+		result.status = string(domain.ProbeUnknown)
+		result.detail = "no health probe registered"
+		return result
+	}
+	if c.Probes == nil {
+		result.status = string(domain.ProbeUnavailable)
+		result.detail = "probe runner is unavailable"
+		return result
+	}
+	observation := c.Probes.Check(ctx, machine, "health")
+	result.status = string(observation.Status)
+	result.detail = observation.Detail
+	if err := c.saveObservation(machine.ID, observation); err != nil {
+		result.err = err
+	}
+	return result
+}
+
+func oneLine(value string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(value)
 }
 
 func (c *CLI) stackStop(config vmstack.Config, selected []string) int {

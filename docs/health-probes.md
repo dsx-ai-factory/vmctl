@@ -69,6 +69,8 @@ a subsequent banner before it reports the installed target ready.
 vm health appliance
 vm health --wait --timeout 2m appliance
 vm health -q appliance
+vm stack ps --check -f vm.yaml
+vm stack ps --check --quiet --timeout 30s -f vm.yaml
 vm inspect appliance
 ```
 
@@ -77,12 +79,22 @@ it exits one for unhealthy, unavailable, unknown/no-probe, stopped, frozen, or
 unresolved targets. Quiet output is one tab-separated `name status` record per
 resolved target. Human output adds a bounded diagnostic.
 
+`vm stack ps --check` applies the same one-shot health rules to every machine
+owned by the selected stack. It checks only running machines with registered
+health probes, using at most eight concurrent checks and one overall deadline;
+the output remains ordered by machine name. Running machines without a health
+probe report `unknown`, and non-running machines report their runtime state.
+Quiet output includes every owned machine so scripts receive a complete stack
+snapshot. Plain `vm stack ps` performs no probe I/O.
+
 The last readiness and health observations are diagnostic caches. Each is
 timestamped, tied to a runtime boot identifier, bounded to 4096 bytes, cleared
 on lifecycle transitions, and discarded when its boot identifier is stale.
 `vm list` shows cached health with its age and performs no probe I/O.
 `vm inspect` emits the persisted image defaults, override, effective
 registration, runtime transport paths, and current observations as JSON.
+Health observations, including stack-wide checks, are informational only and
+never trigger restart, recreation, or other reconciliation.
 
 Stack VM entries accept the same registration under `probes`; a stack override
 replaces an entire image readiness or health slot and is persisted with the

@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-08-14.
+Updated 2026-08-15.
 
 ## Outcome
 
@@ -80,6 +80,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   reboot boundary.
 - Explicit `vm health`, bounded boot-scoped observation caching, cached health
   age in `vm list`, and probe/default/override diagnostics in `vm inspect`.
+- Active `vm stack ps --check` health inspection with an eight-probe concurrency
+  bound, one overall deadline, deterministic complete output, aggregate status,
+  and informational-only boot-scoped observations. Plain `stack ps` performs no
+  probe I/O.
 - Bash, zsh, and fish completion, including machine UUIDs, image tags, network
   names, and built-in profiles.
 - Go-authored executable hardware profiles with architecture, QEMU machine,
@@ -157,6 +161,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   `valueFrom.env` K3s credential, exactly three Ready controller nodes, tower
   vsock health, the `10.120.0.176` service VIP, host port publication, expected
   HTTP 401 authentication response, and forced stack cleanup.
+- Live stack-wide health inspection of the running NICo stack: the tower's
+  vsock probe reported `healthy` with `HTTP 200: ready`, machines without health
+  probes reported `unknown`, quiet output remained complete and ordered, the
+  aggregate status was nonzero, and the tower observation was persisted.
 - Disposable user-namespace kernel validation of veth creation, stable host
   MAC and aliases, peer movement, bridge attachment, MTU, and link activation.
 - Rootless four-VM runtime under AppArmor with KVM and vhost-vsock ACLs.
@@ -195,8 +203,6 @@ disk is sparse and does not allocate 20 GiB on creation.
 - Generalize `--ip` into guest configuration injection. The simple-PXE service IPs are
   intentionally baked into their build files; `--ip` is persisted and checked
   by the CLI but is not yet applied to arbitrary images.
-- Add active stack-wide health inspection and define how observations affect
-  future reconciliation; readiness overrides already gate dependencies.
 - Discover and validate architecture-specific firmware automatically. External
   profiles can already supply firmware paths.
 - Add graceful-shutdown escalation for installer/live environments that ignore

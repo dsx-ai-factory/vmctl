@@ -10,6 +10,7 @@ vm stack config -f path/to/vm.yaml
 vm stack build -f path/to/vm.yaml
 vm stack up -f path/to/vm.yaml
 vm stack ps -f path/to/vm.yaml
+vm stack ps --check -f path/to/vm.yaml
 vm stack stop -f path/to/vm.yaml
 vm stack down -f path/to/vm.yaml
 ```
@@ -92,6 +93,16 @@ with instructions to run `down`; convergence never silently replaces a disk.
 ownership marker. Images are retained. Imperative lifecycle and shell commands
 work on stack VMs, while imperative destruction of owned machines or networks
 is rejected so cleanup stays stack-scoped.
+
+Plain `stack ps` reads runtime and cached state without contacting guests.
+`stack ps --check` performs a one-shot health check for each running,
+stack-owned machine with a registered health probe. It reports `unknown` for a
+running machine without a health probe and the runtime state for a machine that
+is not running. At most eight probes run concurrently, results are printed in
+machine-name order, and `--timeout` (default `2m`) bounds the whole sweep.
+`--check --quiet` emits one tab-separated `name health` record for every owned
+machine. The command exits zero only when all report `healthy`; observations
+are diagnostic and do not cause `stack up` to restart or replace machines.
 
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
 [BMC/Redfish stack](../examples/bmc-redfish/vm.yaml), and

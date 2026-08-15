@@ -269,7 +269,7 @@ func commandUsesRuntimeState(args []string) bool {
 	switch command {
 	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "_tap-open", "profiles":
 		return false
-	case "create", "list", "ls", "clone", "destroy", "rm", "publish", "unpublish", "start", "stop", "freeze", "unfreeze", "network", "image", "images", "run", "shell", "_vsock-connect", "stack":
+	case "create", "list", "ls", "clone", "destroy", "rm", "publish", "unpublish", "start", "stop", "freeze", "unfreeze", "network", "image", "images", "run", "shell", "health", "_vsock-connect", "stack":
 		return true
 	default:
 		return false
