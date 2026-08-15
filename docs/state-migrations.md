@@ -27,3 +27,10 @@ embedded migrations also fail closed.
 Migrations are an internal storage contract. Users should back up `state.db`
 before moving durable state to an older `vm` binary and should not run Goose or
 edit the migration table directly.
+
+Migration 6 separates mutable image names from immutable image versions and
+adds each machine's restrictive backing-version reference. Existing image rows
+become version 1 with their UUID retained as an explicit legacy hash. Their
+external artifact paths are not silently rebased: starts check that the path
+still exists, deletion remains reference-protected, and builds fail closed
+while any machine depends on a legacy artifact.

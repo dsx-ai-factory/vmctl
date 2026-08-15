@@ -33,6 +33,20 @@ func (r *recordingShellRunner) Run(name string, args []string, _ io.Reader, _, _
 type fakeImageBuilder struct{ image domain.Image }
 
 func (b fakeImageBuilder) Build(context.Context, string, map[string]string) (domain.Image, error) {
+	if _, err := os.Stat(b.image.DiskPath); errors.Is(err, os.ErrNotExist) {
+		file, createErr := os.CreateTemp("", "vm-test-image-")
+		if createErr != nil {
+			return domain.Image{}, createErr
+		}
+		if _, writeErr := file.WriteString("test image"); writeErr != nil {
+			_ = file.Close()
+			return domain.Image{}, writeErr
+		}
+		if closeErr := file.Close(); closeErr != nil {
+			return domain.Image{}, closeErr
+		}
+		b.image.DiskPath = file.Name()
+	}
 	return b.image, nil
 }
 
@@ -43,7 +57,7 @@ type countingImageBuilder struct {
 
 func (b *countingImageBuilder) Build(context.Context, string, map[string]string) (domain.Image, error) {
 	b.count++
-	return b.image, nil
+	return fakeImageBuilder{image: b.image}.Build(context.Background(), "", nil)
 }
 
 type fakeDiskCloner struct{ path string }
@@ -358,7 +372,7 @@ func TestCreateFromRegisteredImageClonesWritableDisk(t *testing.T) {
 	cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Disk = cloner
 
-	if code := c.Run([]string{"create", "--name", "node", "--image", image.ID[:8]}); code != 0 {
+	if code := c.Run([]string{"create", "--name", "node", "--image", image.Tag}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	machine, err := c.Store.Resolve("node")
@@ -613,17 +627,21 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 		t.Fatalf("images ls -q returned %d IDs: %q", len(ids), stdout.String())
 	}
 	for _, id := range ids {
-		if len(id) != 36 {
-			t.Fatalf("images ls -q returned non-canonical ID %q", id)
+		if len(id) != 71 {
+			t.Fatalf("images ls -q returned non-canonical hash %q", id)
 		}
 	}
 
 	stdout.Reset()
-	if code := c.Run([]string{"images", "delete", images[2].ID}); code != 0 {
+	deleteImage, err := c.Store.ResolveImage(images[2].Tag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run([]string{"images", "delete", images[2].Tag}); code != 0 {
 		t.Fatalf("images delete code = %d, stderr = %q", code, stderr.String())
 	}
-	if got := strings.TrimSpace(stdout.String()); got != images[2].ID {
-		t.Fatalf("images delete output = %q, want %q", got, images[2].ID)
+	if got := strings.TrimSpace(stdout.String()); got != deleteImage.Hash {
+		t.Fatalf("images delete output = %q, want %q", got, deleteImage.Hash)
 	}
 	if _, err := os.Stat(images[2].DiskPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("deleted image artifact stat error = %v, want not exist", err)
@@ -633,11 +651,11 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	if code := c.Run([]string{"images", "prune"}); code != 0 {
 		t.Fatalf("images prune code = %d, stderr = %q", code, stderr.String())
 	}
-	if got := strings.TrimSpace(stdout.String()); got != images[1].ID {
-		t.Fatalf("images prune output = %q, want %q", got, images[1].ID)
+	if got := strings.TrimSpace(stdout.String()); got != "" {
+		t.Fatalf("images prune output = %q, want empty", got)
 	}
-	if _, err := os.Stat(images[1].DiskPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("pruned image artifact stat error = %v, want not exist", err)
+	if _, err := os.Stat(images[1].DiskPath); err != nil {
+		t.Fatalf("current unused image artifact was removed: %v", err)
 	}
 	if _, err := os.Stat(images[0].DiskPath); err != nil {
 		t.Fatalf("used image artifact was removed: %v", err)
@@ -646,8 +664,8 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(remaining) != 1 || remaining[0].Tag != "used" {
-		t.Fatalf("remaining images = %#v, want used", remaining)
+	if len(remaining) != 2 {
+		t.Fatalf("remaining images = %#v, want used and unused", remaining)
 	}
 }
 
@@ -709,6 +727,71 @@ func TestImageQuietListFeedsBulkDelete(t *testing.T) {
 	}
 	if len(remaining) != 0 {
 		t.Fatalf("images remain after bulk delete: %#v", remaining)
+	}
+}
+
+func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Reconciler = nil
+	c.Network = nil
+	backend := &fakeVMBackend{}
+	c.Backend = backend
+	artifact := filepath.Join(t.TempDir(), "base.qcow2")
+	if err := os.WriteFile(artifact, []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.AddImage(domain.Image{
+		ID: "44444444-4444-4444-8444-444444444444", Tag: "base",
+		DiskPath: artifact, Format: "qcow2", CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	machineID := "55555555-5555-4555-8555-555555555555"
+	machineDir := filepath.Join(c.Store.Dir(), "machines", machineID)
+	if err := os.MkdirAll(machineDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(machineDir, "disk.qcow2"), []byte("overlay"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.Add(domain.Machine{
+		ID: machineID, Name: "node", Image: "base", DiskPath: filepath.Join(machineDir, "disk.qcow2"),
+		State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}, CreatedAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run([]string{"images", "delete", "base"}); code != 1 {
+		t.Fatalf("non-force delete code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := c.Store.Resolve("node"); err != nil {
+		t.Fatalf("non-force delete removed machine: %v", err)
+	}
+	if _, err := os.Stat(artifact); err != nil {
+		t.Fatalf("non-force delete removed artifact: %v", err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"images", "delete", "--force", "base"}); code != 0 {
+		t.Fatalf("force delete code = %d, stderr = %q", code, stderr.String())
+	}
+	if len(backend.killed) != 1 || backend.killed[0] != machineID {
+		t.Fatalf("force delete killed = %#v", backend.killed)
+	}
+	if _, err := c.Store.Resolve("node"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("force delete machine resolve error = %v", err)
+	}
+	if _, err := os.Stat(machineDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("force delete machine storage stat error = %v", err)
+	}
+	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("force delete artifact stat error = %v", err)
+	}
+	if images, err := c.Store.ListImages(); err != nil || len(images) != 0 {
+		t.Fatalf("force delete images = %#v, %v", images, err)
 	}
 }
 

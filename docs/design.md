@@ -16,15 +16,22 @@
   when the store opens. Unknown future migration versions fail closed. The
   database is not a supported user-editing API. See
   [state-migrations.md](state-migrations.md).
-- Machines and images receive UUIDs. Commands accept an exact UUID or any
-  unique UUID prefix. An ambiguous prefix fails and lists all matches.
-- `vm images`, `vm images list`, and `vm images ls` list registered images.
-  Passing `-q` prints canonical image UUIDs only; `vm images delete` accepts
-  one or more tag, UUID, or unique UUID-prefix targets. `vm images prune`
-  removes images whose tags are not referenced by a machine. Deleting and
-  pruning also delete each exact registered disk artifact unless another
-  registered image references the same path. Already-missing artifacts do not
-  prevent catalog cleanup.
+- Machines and networks receive UUIDs. Commands accept an exact UUID or any
+  unique UUID prefix. Image versions instead have Docker-style SHA-256
+  identities; commands accept a full hash or unique hash prefix.
+- An image name has monotonically increasing integer versions and points to its
+  latest successfully published version. `vm image`, `vm images`, and their
+  `list`/`ls` forms list every hash, name, version, creation timestamp, and
+  current-name target. Passing `-q` prints full version hashes.
+- `vm image delete <name>` deletes every version of a name. Deleting by hash
+  deletes only that version and moves the name back to its newest remaining
+  version when necessary. A referenced version cannot be deleted normally;
+  the error lists every dependent machine. `--force` kills running dependents,
+  removes all dependent machine records and overlays, and then deletes the
+  selected version or name. Multi-target deletion is processed left to right.
+- `vm images prune` removes only non-current versions that are not pinned by a
+  machine. Image deletion and pruning reclaim their exact artifacts;
+  already-missing artifacts do not prevent catalog cleanup.
 - `vm ls -q` prints canonical machine UUIDs only. `vm destroy` accepts one or
   more targets, allowing `vm destroy $(vm ls -q)` for bulk cleanup. Passing
   `-f` immediately terminates running or frozen targets before removing them.
@@ -98,6 +105,23 @@
 
 - `vm build -t <tag> <directory>` provides a Docker-like workflow and delegates
   the first build backend to Packer.
+- Every successful build is copied into a new owner-only directory beneath the
+  selected state directory before its name is advanced. Publication records a
+  strong content digest, byte size, version identity hash, version counter, and
+  timestamp. Published artifact paths are never reused or modified in place.
+- Creating or running a machine resolves its configured image name to the
+  current version once. The machine retains the human-facing name and pins the
+  resolved version identity for its qcow2 backing chain. Later rebuilds advance
+  the name for future machines without rebasing existing overlays.
+- Machine registration and image deletion are serialized in the state
+  transaction and linked by a restrictive foreign key. A concurrent creator
+  either registers first and blocks deletion, or loses the race and discards
+  its unregistered overlay.
+- Start verifies state-owned backing bytes against their recorded size and
+  digest. Version-5 image registrations migrate as explicitly legacy versions;
+  their existing paths are retained and checked for presence. Any new build is
+  refused while a machine depends on a legacy external artifact, preventing a
+  builder from overwriting an active pre-migration backing file.
 - Every build directory has one ordinary Packer entrypoint named
   `Image.pkr.hcl`. Packer runs from that directory, so template files, build
   assets, outputs, and `packer-manifest.json` are local to the build target.
@@ -108,7 +132,7 @@
   `vm.format`, `vm.arch`, `vm.cpus`, `vm.memory_mib`, and `vm.boot_once` carry
   optional runtime defaults. Recorded disk files and `artifact_id` are fallback
   artifact locators when `vm.disk_path` is absent.
-- Running an image creates a writable qcow2 overlay; the registered build
+- Running an image creates a writable qcow2 overlay; the pinned version
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.
 - Go profiles describe machine hardware, architecture,

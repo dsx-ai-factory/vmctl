@@ -7,7 +7,7 @@ import (
 
 var commands = []string{
 	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"health", "images", "inspect", "list", "network", "profiles", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
+	"health", "image", "images", "inspect", "list", "network", "profiles", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
 }
 
 func (c *CLI) completion(args []string) int {
@@ -154,11 +154,11 @@ func (c *CLI) complete(args []string) int {
 			return 0
 		}
 		for _, image := range images {
-			if strings.HasPrefix(image.Tag, prefix) {
+			if image.Current && strings.HasPrefix(image.Tag, prefix) {
 				fmt.Fprintln(c.Stdout, image.Tag)
 			}
 		}
-	case "images":
+	case "image", "images":
 		if len(args) == 2 {
 			for _, command := range []string{"delete", "list", "ls", "prune", "rm"} {
 				if strings.HasPrefix(command, prefix) {
@@ -173,8 +173,8 @@ func (c *CLI) complete(args []string) int {
 				return 0
 			}
 			for _, image := range images {
-				if strings.HasPrefix(strings.ToLower(image.ID), strings.ToLower(prefix)) {
-					fmt.Fprintln(c.Stdout, image.ID)
+				if strings.HasPrefix(strings.ToLower(image.Hash), strings.ToLower(prefix)) {
+					fmt.Fprintln(c.Stdout, image.Hash)
 				}
 				if strings.HasPrefix(image.Tag, prefix) {
 					fmt.Fprintln(c.Stdout, image.Tag)

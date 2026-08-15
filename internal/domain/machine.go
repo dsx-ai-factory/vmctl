@@ -14,6 +14,8 @@ type Machine struct {
 	ID                   string             `json:"id"`
 	Name                 string             `json:"name"`
 	Image                string             `json:"image"`
+	BackingImageID       string             `json:"-"`
+	BackingImageHash     string             `json:"image_hash,omitempty"`
 	DiskPath             string             `json:"disk_path,omitempty"`
 	ConfigDrivePath      string             `json:"config_drive_path,omitempty"`
 	Arch                 string             `json:"arch"`

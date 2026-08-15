@@ -2,10 +2,13 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
+	"sort"
+	"strings"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
@@ -19,24 +22,38 @@ var (
 	ErrMachineRunning = errors.New("machine must be stopped before it can be destroyed")
 	ErrCIDExists      = errors.New("machine vsock CID already exists")
 	ErrMACExists      = errors.New("machine MAC address already exists on network")
+	ErrImageInUse     = errors.New("image is in use")
 )
+
+type ImageInUseError struct {
+	Target   string
+	Machines []identifier.Candidate
+}
+
+func (e *ImageInUseError) Error() string {
+	return fmt.Sprintf("%s: %q is referenced by %d machine(s)", ErrImageInUse, e.Target, len(e.Machines))
+}
+
+func (e *ImageInUseError) Unwrap() error { return ErrImageInUse }
 
 func (s *Store) AddImage(image domain.Image) error {
 	return s.write(func(conn *sql.Conn) error {
-		images, err := listImages(conn)
-		if err != nil {
-			return err
-		}
-		for _, existing := range images {
-			if existing.Tag == image.Tag {
-				if _, err := conn.ExecContext(context.Background(), `DELETE FROM images WHERE id = ?`, existing.ID); err != nil {
-					return fmt.Errorf("replace image %q: %w", image.Tag, err)
-				}
-				break
+		if image.Version == 0 {
+			if err := conn.QueryRowContext(context.Background(), `SELECT coalesce(max(version), 0) + 1
+FROM image_versions WHERE name = ?`, image.Tag).Scan(&image.Version); err != nil {
+				return fmt.Errorf("allocate image %q version: %w", image.Tag, err)
 			}
+		}
+		if image.Hash == "" {
+			image.Hash = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(image.ID)))
 		}
 		if err := insertImage(conn, image); err != nil {
 			return fmt.Errorf("add image %q: %w", image.Tag, err)
+		}
+		if _, err := conn.ExecContext(context.Background(), `INSERT INTO image_tags (name, version_id, updated_at)
+VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET version_id = excluded.version_id,
+updated_at = excluded.updated_at`, image.Tag, image.ID, formatTime(image.CreatedAt)); err != nil {
+			return fmt.Errorf("tag image %q: %w", image.Tag, err)
 		}
 		return nil
 	})
@@ -55,40 +72,107 @@ func (s *Store) ResolveImage(target string) (domain.Image, error) {
 	if err != nil {
 		return domain.Image{}, err
 	}
-	candidate, err := resolveImageCandidate(target, images)
+	for _, image := range images {
+		if image.Tag == target && image.Current {
+			return image, nil
+		}
+	}
+	candidate, err := resolveImageVersionCandidate(target, images)
 	if err != nil {
 		return domain.Image{}, err
 	}
 	for _, image := range images {
-		if image.ID == candidate.ID {
+		if strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:") == candidate.ID {
 			return image, nil
 		}
 	}
 	return domain.Image{}, identifier.ErrNotFound
 }
 
-func (s *Store) RemoveImage(target string) (domain.Image, error) {
-	var removed domain.Image
+// CheckImageBuild prevents a legacy, externally-owned artifact from being
+// overwritten by a builder while an existing machine still depends on it.
+func (s *Store) CheckImageBuild(name string) error {
+	images, err := s.ListImages()
+	if err != nil {
+		return err
+	}
+	machines, err := s.List()
+	if err != nil {
+		return err
+	}
+	legacy := make(map[string]domain.Image)
+	for _, image := range images {
+		if !image.Managed {
+			legacy[image.ID] = image
+		}
+	}
+	for _, machine := range machines {
+		if image, used := legacy[machine.BackingImageID]; used {
+			return fmt.Errorf("cannot build image %q: machine %q uses legacy image %q version %d at %s; destroy the machine before building", name, machine.Name, image.Tag, image.Version, image.DiskPath)
+		}
+	}
+	return nil
+}
+
+func (s *Store) RemoveImage(target string) ([]domain.Image, error) {
+	var removed []domain.Image
 	err := s.write(func(conn *sql.Conn) error {
 		images, err := listImages(conn)
 		if err != nil {
 			return err
 		}
-		candidate, err := resolveImageCandidate(target, images)
+		for _, image := range images {
+			if image.Tag == target {
+				removed = append(removed, image)
+			}
+		}
+		if len(removed) == 0 {
+			candidate, resolveErr := resolveImageVersionCandidate(target, images)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			for _, image := range images {
+				if strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:") == candidate.ID {
+					removed = append(removed, image)
+					break
+				}
+			}
+		}
+		machines, err := listMachines(conn)
 		if err != nil {
 			return err
 		}
-		for _, image := range images {
-			if image.ID != candidate.ID {
-				continue
-			}
-			if _, err := conn.ExecContext(context.Background(), `DELETE FROM images WHERE id = ?`, image.ID); err != nil {
-				return fmt.Errorf("remove image %q: %w", image.Tag, err)
-			}
-			removed = image
-			return nil
+		ids := make(map[string]struct{}, len(removed))
+		for _, image := range removed {
+			ids[image.ID] = struct{}{}
 		}
-		return identifier.ErrNotFound
+		var blockers []identifier.Candidate
+		for _, machine := range machines {
+			if _, used := ids[machine.BackingImageID]; used {
+				blockers = append(blockers, identifier.Candidate{ID: machine.ID, Name: machine.Name})
+			}
+		}
+		if len(blockers) != 0 {
+			sort.Slice(blockers, func(i, j int) bool { return blockers[i].Name < blockers[j].Name })
+			return &ImageInUseError{Target: target, Machines: blockers}
+		}
+		if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_tags
+WHERE version_id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
+			return fmt.Errorf("untag image %q: %w", target, err)
+		}
+		if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_versions
+WHERE id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
+			return fmt.Errorf("remove image %q: %w", target, err)
+		}
+		if len(removed) == 1 {
+			image := removed[0]
+			if _, err := conn.ExecContext(context.Background(), `INSERT INTO image_tags (name, version_id, updated_at)
+SELECT name, id, created_at FROM image_versions WHERE name = ? ORDER BY version DESC LIMIT 1
+ON CONFLICT(name) DO UPDATE SET version_id = excluded.version_id, updated_at = excluded.updated_at`, image.Tag); err != nil {
+				return fmt.Errorf("retag image %q: %w", image.Tag, err)
+			}
+		}
+		return nil
 	})
 	return removed, err
 }
@@ -104,17 +188,20 @@ func (s *Store) PruneImages() ([]domain.Image, error) {
 		if err != nil {
 			return err
 		}
-		usedTags := make(map[string]struct{}, len(machines))
+		usedVersions := make(map[string]struct{}, len(machines))
 		for _, machine := range machines {
-			if machine.Image != "" {
-				usedTags[machine.Image] = struct{}{}
+			if machine.BackingImageID != "" {
+				usedVersions[machine.BackingImageID] = struct{}{}
 			}
 		}
 		for _, image := range images {
-			if _, used := usedTags[image.Tag]; used {
+			if image.Current {
 				continue
 			}
-			if _, err := conn.ExecContext(context.Background(), `DELETE FROM images WHERE id = ?`, image.ID); err != nil {
+			if _, used := usedVersions[image.ID]; used {
+				continue
+			}
+			if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_versions WHERE id = ?`, image.ID); err != nil {
 				return fmt.Errorf("prune image %q: %w", image.Tag, err)
 			}
 			removed = append(removed, image)
@@ -124,12 +211,32 @@ func (s *Store) PruneImages() ([]domain.Image, error) {
 	return removed, err
 }
 
-func resolveImageCandidate(target string, images []domain.Image) (identifier.Candidate, error) {
+func resolveImageVersionCandidate(target string, images []domain.Image) (identifier.Candidate, error) {
+	target = strings.TrimPrefix(strings.ToLower(target), "sha256:")
 	items := make([]identifier.Candidate, 0, len(images))
 	for _, image := range images {
-		items = append(items, identifier.Candidate{ID: image.ID, Name: image.Tag})
+		items = append(items, identifier.Candidate{ID: strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:"), Name: fmt.Sprintf("%s:v%d", image.Tag, image.Version)})
 	}
 	return identifier.Resolve(target, items)
+}
+
+func imageIDs(images []domain.Image) []any {
+	ids := make([]any, len(images))
+	for index := range images {
+		ids[index] = images[index].ID
+	}
+	return ids
+}
+
+func placeholders(count int) string {
+	if count < 1 {
+		return "NULL"
+	}
+	result := "?"
+	for index := 1; index < count; index++ {
+		result += ", ?"
+	}
+	return result
 }
 
 func (s *Store) AddNetwork(network domain.Network) error {
@@ -314,6 +421,19 @@ func (s *Store) List() ([]domain.Machine, error) {
 
 func (s *Store) Add(machine domain.Machine) error {
 	return s.write(func(conn *sql.Conn) error {
+		if machine.Image != "" && machine.BackingImageID == "" {
+			images, err := listImages(conn)
+			if err != nil {
+				return err
+			}
+			for _, image := range images {
+				if image.Tag == machine.Image && image.Current {
+					machine.BackingImageID = image.ID
+					machine.BackingImageHash = image.Hash
+					break
+				}
+			}
+		}
 		machines, err := listMachines(conn)
 		if err != nil {
 			return err

@@ -27,6 +27,9 @@ func (s Service) Start(ctx context.Context, target string) (domain.Machine, erro
 	if machine.State != domain.MachineStopped {
 		return domain.Machine{}, invalid(&machine, domain.MachineStopped)
 	}
+	if err := s.Store.VerifyMachineImage(machine); err != nil {
+		return domain.Machine{}, err
+	}
 
 	var attachment domain.NetworkAttachment
 	if s.Network != nil {

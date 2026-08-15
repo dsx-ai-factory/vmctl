@@ -21,11 +21,19 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Explicit `just setup-dev` installation of a development-only AppArmor
   `userns` profile attached to the current checkout's exact `build/bin/vm`
   path, independently of the production `/usr/local/bin/vm` profile.
-- Machine, image, and flat-L2 network catalogs, including scriptable image
-  listing, bulk deletion, unused-image pruning, and safe reclamation of their
-  registered disk artifacts.
-- Exact name/UUID lookup and unique Docker-style UUID prefix matching, including
-  useful ambiguity output.
+- Machine, versioned-image, and flat-L2 network catalogs. Image names advance
+  through monotonic versions backed by immutable state-owned artifacts and
+  Docker-style SHA-256 version identities; listings expose hashes, names,
+  versions, timestamps, and the current name target.
+- Machine overlays pin the resolved image version while retaining the configured
+  name. Rebuilds affect future machines only, start detects missing or changed
+  managed backing bytes, and legacy external registrations fail closed before
+  builds while referenced.
+- Name-wide and hash-specific image deletion with dependent-machine diagnostics,
+  restrictive reference integrity, dangling-version pruning, and explicit
+  `--force` destruction of dependent runtimes, records, and overlays.
+- Exact name/UUID lookup, unique UUID prefix matching, and unique image-hash
+  prefix matching, including useful ambiguity output.
 - Machine create, list, independent-disk clone, bulk destroy with optional
   forced termination, run, and lifecycle commands.
 - Directory-shaped `vm build -t ... <directory>` targets with a conventional
@@ -124,6 +132,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Port-publication migration and persistence, host-port uniqueness, QMP/HMP
   command construction, restart argument replay, stack validation, forced
   destruction, and Ubuntu/nginx example-contract tests.
+- Version-5 image migration, immutable publication, monotonic rebuild versions,
+  stable machine pinning, name-versus-hash deletion, non-force reference
+  refusal, forced dependent cleanup, artifact drift detection, and tag rollback
+  unit tests, plus race-tested concurrent machine-registration/image-deletion
+  coverage.
 - Live `examples/port-publish` build, boot, persisted restart replay, dynamic
   unpublish/republish, exact host-side nginx response assertion, and cleanup
   of all validation state through the installed rootless/AppArmor path.

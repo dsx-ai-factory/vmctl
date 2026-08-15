@@ -17,7 +17,7 @@ type sqlRunner interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-const machineColumns = `id, name, image, disk_path, arch, profile, machine_type,
+const machineColumns = `id, name, image, backing_image_id, backing_image_hash, disk_path, arch, profile, machine_type,
 cpu_model, nic_model, firmware, cpus, memory_mib, network_name, mac, ip,
 allow_egress, boot_once_network, vsock_cid, ssh_user, state, created_at, stack,
 config_drive_path`
@@ -60,10 +60,12 @@ type scanner interface{ Scan(...any) error }
 func scanMachine(row scanner) (domain.Machine, error) {
 	var machine domain.Machine
 	var legacyNetwork, legacyMAC, legacyIP string
+	var backingImageID sql.NullString
 	var allowEgress, bootOnce int
 	var state, createdAt string
 	err := row.Scan(
-		&machine.ID, &machine.Name, &machine.Image, &machine.DiskPath, &machine.Arch,
+		&machine.ID, &machine.Name, &machine.Image, &backingImageID, &machine.BackingImageHash,
+		&machine.DiskPath, &machine.Arch,
 		&machine.Profile, &machine.MachineType, &machine.CPUModel, &machine.NICModel,
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB, &legacyNetwork,
 		&legacyMAC, &legacyIP, &allowEgress, &bootOnce, &machine.VsockCID,
@@ -72,6 +74,9 @@ func scanMachine(row scanner) (domain.Machine, error) {
 	)
 	if err != nil {
 		return machine, fmt.Errorf("decode machine row: %w", err)
+	}
+	if backingImageID.Valid {
+		machine.BackingImageID = backingImageID.String
 	}
 	machine.AllowEgress = allowEgress != 0
 	machine.BootOnceNetwork = bootOnce != 0
@@ -248,8 +253,9 @@ func insertMachine(r sqlRunner, machine domain.Machine) error {
 		legacyIP = machine.NICs[0].IP
 	}
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		machine.ID, machine.Name, machine.Image, machine.DiskPath, machine.Arch,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
+		machine.DiskPath, machine.Arch,
 		machine.Profile, machine.MachineType, machine.CPUModel, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB, legacyNetwork, legacyMAC,
 		legacyIP, boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
@@ -436,23 +442,31 @@ operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 }
 
 func listImages(r sqlRunner) ([]domain.Image, error) {
-	rows, err := r.QueryContext(context.Background(), `SELECT id, tag, disk_path, format, arch, cpus,
-memory_mib, boot_once_network, ssh_user, probes_json, created_at FROM images ORDER BY created_at, id`)
+	rows, err := r.QueryContext(context.Background(), `SELECT v.id, v.name, v.version, v.hash,
+v.disk_path, v.format, v.arch, v.cpus, v.memory_mib, v.boot_once_network, v.ssh_user,
+v.probes_json, v.size_bytes, v.content_digest, v.managed, v.created_at,
+CASE WHEN t.version_id = v.id THEN 1 ELSE 0 END
+FROM image_versions v LEFT JOIN image_tags t ON t.name = v.name
+ORDER BY v.name, v.version`)
 	if err != nil {
 		return nil, fmt.Errorf("query images: %w", err)
 	}
 	var images []domain.Image
 	for rows.Next() {
 		var image domain.Image
-		var bootOnce int
+		var bootOnce, managed, current int
 		var probes sql.NullString
 		var createdAt string
-		if err := rows.Scan(&image.ID, &image.Tag, &image.DiskPath, &image.Format, &image.Arch,
-			&image.CPUs, &image.MemoryMiB, &bootOnce, &image.SSHUser, &probes, &createdAt); err != nil {
+		if err := rows.Scan(&image.ID, &image.Tag, &image.Version, &image.Hash, &image.DiskPath,
+			&image.Format, &image.Arch, &image.CPUs, &image.MemoryMiB, &bootOnce,
+			&image.SSHUser, &probes, &image.SizeBytes, &image.ContentDigest, &managed,
+			&createdAt, &current); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("decode image row: %w", err)
 		}
 		image.BootOnceNetwork = bootOnce != 0
+		image.Managed = managed != 0
+		image.Current = current != 0
 		if err := decodeOptionalJSON(probes, &image.Probes); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("decode probes for image %q: %w", image.Tag, err)
@@ -478,12 +492,21 @@ func insertImage(r sqlRunner, image domain.Image) error {
 	if err != nil {
 		return err
 	}
-	_, err = r.ExecContext(context.Background(), `INSERT INTO images (
-id, tag, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user, probes_json, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag, image.DiskPath,
-		image.Format, image.Arch, image.CPUs, image.MemoryMiB, boolInt(image.BootOnceNetwork),
-		image.SSHUser, probes, formatTime(image.CreatedAt))
+	_, err = r.ExecContext(context.Background(), `INSERT INTO image_versions (
+id, name, version, hash, disk_path, format, arch, cpus, memory_mib, boot_once_network,
+ssh_user, probes_json, size_bytes, content_digest, managed, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag,
+		image.Version, image.Hash, image.DiskPath, image.Format, image.Arch, image.CPUs,
+		image.MemoryMiB, boolInt(image.BootOnceNetwork), image.SSHUser, probes,
+		image.SizeBytes, image.ContentDigest, boolInt(image.Managed), formatTime(image.CreatedAt))
 	return err
+}
+
+func nullString(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 func encodeOptionalJSON(value any) (any, error) {

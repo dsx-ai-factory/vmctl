@@ -170,7 +170,7 @@ func (c *CLI) Run(args []string) int {
 		return c.network(args[1:])
 	case "build":
 		return c.build(args[1:])
-	case "images":
+	case "image", "images":
 		return c.images(args[1:])
 	case "run":
 		return c.run(args[1:])
@@ -269,7 +269,7 @@ func commandUsesRuntimeState(args []string) bool {
 	switch command {
 	case "help", "-h", "--help", "version", "--version", "doctor", "build", "completion", "__complete", "_tap-open", "profiles":
 		return false
-	case "create", "list", "ls", "clone", "destroy", "rm", "publish", "unpublish", "start", "stop", "freeze", "unfreeze", "network", "images", "run", "shell", "_vsock-connect", "stack":
+	case "create", "list", "ls", "clone", "destroy", "rm", "publish", "unpublish", "start", "stop", "freeze", "unfreeze", "network", "image", "images", "run", "shell", "_vsock-connect", "stack":
 		return true
 	default:
 		return false
@@ -286,6 +286,9 @@ func (c *CLI) build(args []string) int {
 	if *tag == "" || flags.NArg() != 1 {
 		fmt.Fprintln(c.Stderr, "usage: vm build -t <tag> <directory>")
 		return 2
+	}
+	if err := c.Store.CheckImageBuild(*tag); err != nil {
+		return c.fail(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -305,10 +308,11 @@ func (c *CLI) build(args []string) int {
 		return c.fail(err)
 	}
 	image.ID, image.Tag, image.CreatedAt = id, *tag, time.Now().UTC()
-	if err := c.Store.AddImage(image); err != nil {
+	image, err = c.Store.PublishImage(image)
+	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, image.ID)
+	fmt.Fprintln(c.Stdout, image.Hash)
 	return 0
 }
 
@@ -351,14 +355,19 @@ func (c *CLI) imagesList(args []string) int {
 	}
 	if quiet {
 		for _, image := range images {
-			fmt.Fprintln(c.Stdout, image.ID)
+			fmt.Fprintln(c.Stdout, image.Hash)
 		}
 		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tTAG\tFORMAT\tARCH\tDISK")
+	fmt.Fprintln(w, "HASH\tNAME\tVERSION\tCREATED\tCURRENT")
 	for _, image := range images {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", shortID(image.ID), image.Tag, image.Format, image.Arch, image.DiskPath)
+		current := ""
+		if image.Current {
+			current = "yes"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", shortHash(image.Hash), image.Tag,
+			image.Version, image.CreatedAt.UTC().Format(time.RFC3339), current)
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
@@ -367,19 +376,38 @@ func (c *CLI) imagesList(args []string) int {
 }
 
 func (c *CLI) imagesDelete(args []string) int {
-	if len(args) == 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm images delete <image> [image...]")
+	flags := flag.NewFlagSet("images delete", flag.ContinueOnError)
+	flags.SetOutput(c.Stderr)
+	force := flags.Bool("f", false, "destroy dependent machines and their storage")
+	flags.BoolVar(force, "force", false, "destroy dependent machines and their storage")
+	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	for _, target := range args {
-		image, err := c.Store.RemoveImage(target)
+	if flags.NArg() == 0 {
+		fmt.Fprintln(c.Stderr, "usage: vm images delete [--force] <name|hash> [name|hash...]")
+		return 2
+	}
+	for _, target := range flags.Args() {
+		images, err := c.Store.RemoveImage(target)
+		if *force && errors.Is(err, state.ErrImageInUse) {
+			var inUse *state.ImageInUseError
+			if !errors.As(err, &inUse) {
+				return c.fail(err)
+			}
+			if err := c.destroyImageMachines(inUse.Machines); err != nil {
+				return c.fail(err)
+			}
+			images, err = c.Store.RemoveImage(target)
+		}
 		if err != nil {
 			return c.fail(err)
 		}
-		if err := c.removeImageArtifacts([]domain.Image{image}); err != nil {
+		if err := c.removeImageArtifacts(images); err != nil {
 			return c.fail(err)
 		}
-		fmt.Fprintln(c.Stdout, image.ID)
+		for _, image := range images {
+			fmt.Fprintln(c.Stdout, image.Hash)
+		}
 	}
 	return 0
 }
@@ -397,7 +425,7 @@ func (c *CLI) imagesPrune(args []string) int {
 		return c.fail(err)
 	}
 	for _, image := range images {
-		fmt.Fprintln(c.Stdout, image.ID)
+		fmt.Fprintln(c.Stdout, image.Hash)
 	}
 	return 0
 }
@@ -425,8 +453,16 @@ func (c *CLI) removeImageArtifacts(images []domain.Image) error {
 		if _, removed := removedPaths[path]; removed {
 			continue
 		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove image artifact %q: %w", path, err)
+		if image.Managed {
+			expected := filepath.Join(c.Store.Dir(), "images", strings.TrimPrefix(image.Hash, "sha256:"))
+			if filepath.Clean(filepath.Dir(path)) != filepath.Clean(expected) || !strings.HasPrefix(filepath.Base(path), "disk.") {
+				return fmt.Errorf("refuse to remove managed image artifact outside its hash directory: %q", path)
+			}
+			if err := os.RemoveAll(expected); err != nil {
+				return fmt.Errorf("remove managed image artifact %q: %w", path, err)
+			}
+		} else if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove legacy image artifact %q: %w", path, err)
 		}
 		removedPaths[path] = struct{}{}
 	}
@@ -502,7 +538,8 @@ func (c *CLI) run(args []string) int {
 		return c.fail(errors.New("--publish requires --allow-egress"))
 	}
 	machine := domain.Machine{
-		ID: id, Name: *name, Image: image.Tag, DiskPath: diskPath,
+		ID: id, Name: *name, Image: image.Tag, BackingImageID: image.ID,
+		BackingImageHash: image.Hash, DiskPath: diskPath,
 		Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
 		NICs:        nics,
 		AllowEgress: *allowEgress, Publications: parsedPublications, BootOnceNetwork: image.BootOnceNetwork,
@@ -821,6 +858,8 @@ func (c *CLI) create(args []string) int {
 		}
 		registeredImage = &registered
 		machine.Image = registered.Tag
+		machine.BackingImageID = registered.ID
+		machine.BackingImageHash = registered.Hash
 		machine.SSHUser = registered.SSHUser
 		machine.ImageProbes = registered.Probes
 		machine.BootOnceNetwork = registered.BootOnceNetwork
@@ -1275,12 +1314,55 @@ func (c *CLI) destroy(args []string) int {
 	return 0
 }
 
+func (c *CLI) destroyImageMachines(machines []identifier.Candidate) error {
+	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
+	for _, candidate := range machines {
+		machine, err := c.Store.Resolve(candidate.ID)
+		if err != nil {
+			return err
+		}
+		if err := c.clearPublications(machine); err != nil {
+			return err
+		}
+		if len(machine.Publications) != 0 {
+			if _, err := c.Store.Update(machine.ID, func(current *domain.Machine) error {
+				current.Publications = nil
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			_, err = service.Kill(ctx, machine.ID)
+			cancel()
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := c.Store.Remove(machine.ID); err != nil {
+			return err
+		}
+		machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
+		if err := os.RemoveAll(machineDir); err != nil {
+			return fmt.Errorf("remove machine storage %q: %w", machine.Name, err)
+		}
+	}
+	return nil
+}
+
 func (c *CLI) fail(err error) int {
 	fmt.Fprintf(c.Stderr, "vm: %v\n", err)
 	var ambiguous *identifier.AmbiguousError
 	if errors.As(err, &ambiguous) {
 		for _, match := range ambiguous.Matches {
 			fmt.Fprintf(c.Stderr, "  %s  %s\n", match.ID, match.Name)
+		}
+	}
+	var inUse *state.ImageInUseError
+	if errors.As(err, &inUse) {
+		for _, machine := range inUse.Machines {
+			fmt.Fprintf(c.Stderr, "  %s  %s\n", machine.ID, machine.Name)
 		}
 	}
 	return 1
@@ -1291,6 +1373,11 @@ func shortID(id string) string {
 		return id
 	}
 	return id[:12]
+}
+
+func shortHash(hash string) string {
+	hash = strings.TrimPrefix(hash, "sha256:")
+	return shortID(hash)
 }
 
 func valueOrDash(value string) string {
@@ -1350,7 +1437,7 @@ Machine commands:
 
 Image and network commands:
   build      Build and tag an image
-  images     List, delete, and prune image registrations
+  image      List, delete, and prune versioned images (images is an alias)
   network    Manage flat L2 networks
   profiles   List built-in hardware profiles
 
