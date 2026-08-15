@@ -91,16 +91,26 @@ func TestLoadGuestEnvironment(t *testing.T) {
     image: demo/dhcp
     env:
       DHCP_CIDR: 10.0.0.0/8
-      EMPTY: ""
+      EMPTY: {value: ""}
+      TOKEN:
+        valueFrom:
+          env: LAB_TOKEN
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := config.VMs["dhcp"].Env["DHCP_CIDR"]; got != "10.0.0.0/8" {
-		t.Fatalf("DHCP_CIDR = %q", got)
+	if got := config.VMs["dhcp"].Env["DHCP_CIDR"].Value; got == nil || *got != "10.0.0.0/8" {
+		t.Fatalf("DHCP_CIDR = %#v", got)
+	}
+	resolved, err := config.VMs["dhcp"].ResolveEnv(func(name string) (string, bool) {
+		return map[string]string{"LAB_TOKEN": "runtime-secret"}[name], name == "LAB_TOKEN"
+	})
+	if err != nil || resolved["TOKEN"] != "runtime-secret" || resolved["EMPTY"] != "" {
+		t.Fatalf("resolved environment = %#v, %v", resolved, err)
 	}
 	normalized, err := Marshal(config)
-	if err != nil || !strings.Contains(string(normalized), "DHCP_CIDR: 10.0.0.0/8") {
+	if err != nil || !strings.Contains(string(normalized), "value: 10.0.0.0/8") ||
+		!strings.Contains(string(normalized), "env: LAB_TOKEN") || strings.Contains(string(normalized), "runtime-secret") {
 		t.Fatalf("normalized environment = %q, %v", normalized, err)
 	}
 }
@@ -111,6 +121,10 @@ func TestLoadRejectsInvalidGuestEnvironment(t *testing.T) {
 		"numeric value":   "PORT: 53",
 		"boolean value":   "ENABLED: true",
 		"multiline value": "VALUE: |\n        one\n        two",
+		"both sources":    "VALUE: {value: literal, valueFrom: {env: SOURCE}}",
+		"neither source":  "VALUE: {}",
+		"empty source":    "VALUE: {valueFrom: {env: \"\"}}",
+		"numeric source":  "VALUE: {valueFrom: {env: 42}}",
 	} {
 		t.Run(name, func(t *testing.T) {
 			data := "vms:\n  node:\n    image: demo/node\n    env:\n      " + environment + "\n"

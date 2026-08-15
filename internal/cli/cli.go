@@ -228,10 +228,10 @@ func (c *CLI) useStateDir(dir string) {
 	}
 	switch runner := c.Probes.(type) {
 	case vmprobe.Runner:
-		setSSHProbeStateDir(runner, dir)
+		setSSHProbeStateDir(runner, store.Dir())
 		c.Probes = runner
 	case *vmprobe.Runner:
-		setSSHProbeStateDir(*runner, dir)
+		setSSHProbeStateDir(*runner, store.Dir())
 	}
 }
 

@@ -49,7 +49,7 @@ type VMConfig struct {
 	NICs         []NICConfig             `yaml:"nics,omitempty"`
 	AllowEgress  bool                    `yaml:"allow_egress,omitempty"`
 	Publish      []PortPublicationConfig `yaml:"publish,omitempty"`
-	Env          map[string]string       `yaml:"env,omitempty"`
+	Env          map[string]EnvValue     `yaml:"env,omitempty"`
 	WaitReady    bool                    `yaml:"wait_ready,omitempty"`
 	ReadyTimeout string                  `yaml:"ready_timeout,omitempty"`
 	Probes       *ProbeConfig            `yaml:"probes,omitempty"`
@@ -66,6 +66,76 @@ type NICConfig struct {
 	Network string `yaml:"network"`
 	IP      string `yaml:"ip,omitempty"`
 	MAC     string `yaml:"mac,omitempty"`
+}
+
+type EnvValue struct {
+	Value     *string         `yaml:"value,omitempty"`
+	ValueFrom *EnvValueSource `yaml:"valueFrom,omitempty"`
+}
+
+type EnvValueSource struct {
+	Env string `yaml:"env"`
+}
+
+func (v *EnvValue) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		if node.Tag != "!!str" {
+			return errors.New("environment value must be a string or value/valueFrom mapping")
+		}
+		value := node.Value
+		v.Value = &value
+		v.ValueFrom = nil
+		return nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return errors.New("environment value must be a string or value/valueFrom mapping")
+	}
+	type wire EnvValue
+	data, err := yaml.Marshal(node)
+	if err != nil {
+		return err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	var decoded wire
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*v = EnvValue(decoded)
+	if (v.Value == nil) == (v.ValueFrom == nil) {
+		return errors.New("environment value must set exactly one of value or valueFrom")
+	}
+	if v.ValueFrom != nil && strings.TrimSpace(v.ValueFrom.Env) == "" {
+		return errors.New("environment valueFrom.env must not be empty")
+	}
+	return nil
+}
+
+func (v EnvValue) MarshalYAML() (any, error) {
+	type wire EnvValue
+	return wire(v), nil
+}
+
+func (vm VMConfig) ResolveEnv(lookup func(string) (string, bool)) (map[string]string, error) {
+	resolved := make(map[string]string, len(vm.Env))
+	for name, configured := range vm.Env {
+		if configured.Value != nil {
+			resolved[name] = *configured.Value
+			continue
+		}
+		if configured.ValueFrom == nil {
+			return nil, fmt.Errorf("env %q must set exactly one of value or valueFrom", name)
+		}
+		value, ok := lookup(configured.ValueFrom.Env)
+		if !ok {
+			return nil, fmt.Errorf("env %q: environment variable %q is not set", name, configured.ValueFrom.Env)
+		}
+		resolved[name] = value
+	}
+	if err := guestenv.Validate(resolved); err != nil {
+		return nil, err
+	}
+	return resolved, nil
 }
 
 type ProbeConfig struct {
@@ -245,8 +315,24 @@ func rejectCoercedStrings(node *yaml.Node) error {
 					if envKey.Kind != yaml.ScalarNode || envKey.Tag != "!!str" {
 						return fmt.Errorf("line %d: env names must be strings", envKey.Line)
 					}
-					if envValue.Kind != yaml.ScalarNode || envValue.Tag != "!!str" {
-						return fmt.Errorf("line %d: env value for %q must be a string", envValue.Line, envKey.Value)
+					if envValue.Kind == yaml.ScalarNode && envValue.Tag != "!!str" {
+						return fmt.Errorf("line %d: env value for %q must be a string or mapping", envValue.Line, envKey.Value)
+					}
+					if envValue.Kind == yaml.MappingNode {
+						for fieldIndex := 0; fieldIndex+1 < len(envValue.Content); fieldIndex += 2 {
+							field, fieldValue := envValue.Content[fieldIndex], envValue.Content[fieldIndex+1]
+							if field.Value == "value" && (fieldValue.Kind != yaml.ScalarNode || fieldValue.Tag != "!!str") {
+								return fmt.Errorf("line %d: env value for %q must be a string", fieldValue.Line, envKey.Value)
+							}
+							if field.Value == "valueFrom" && fieldValue.Kind == yaml.MappingNode {
+								for sourceIndex := 0; sourceIndex+1 < len(fieldValue.Content); sourceIndex += 2 {
+									source, sourceValue := fieldValue.Content[sourceIndex], fieldValue.Content[sourceIndex+1]
+									if source.Value == "env" && (sourceValue.Kind != yaml.ScalarNode || sourceValue.Tag != "!!str") {
+										return fmt.Errorf("line %d: valueFrom.env for %q must be a string", sourceValue.Line, envKey.Value)
+									}
+								}
+							}
+						}
 					}
 				}
 			}
@@ -300,7 +386,7 @@ func (c Config) Validate() error {
 		if vm.Image == "" {
 			return fmt.Errorf("VM %q requires image", name)
 		}
-		if err := guestenv.Validate(vm.Env); err != nil {
+		if _, err := vm.ResolveEnv(func(string) (string, bool) { return "", true }); err != nil {
 			return fmt.Errorf("VM %q env: %w", name, err)
 		}
 		seenNetworks := make(map[string]bool, len(vm.NICs))

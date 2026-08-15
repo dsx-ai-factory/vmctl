@@ -131,6 +131,8 @@ tls-san:
 flannel-iface: enp0s3
 cluster-cidr: "$POD_CIDR"
 service-cidr: "$SERVICE_CIDR"
+kube-apiserver-arg:
+  - "token-auth-file=/etc/rancher/k3s/nico-tower-tokens.csv"
 disable:
   - traefik
   - servicelb
@@ -218,6 +220,20 @@ for node in site-controller-1 site-controller-2 site-controller-3; do
   vm_cmd shell "$node" -- sudo rm -f /tmp/registries.yaml
   index=$((index + 1))
 done
+
+# The tower receives the same disposable lab credential through its own
+# config drive. K3s static-token authentication keeps deployment traffic on
+# the private site-controller plane without copying an admin kubeconfig from
+# the host or invoking deployment commands through vm shell.
+vm_cmd shell site-controller-1 -- sudo sh -s <<'CONFIGURE_TOWER_TOKEN'
+set -eu
+. /etc/vm/environment
+: "${NICO_TOWER_TOKEN:?NICO_TOWER_TOKEN is required}"
+install -d -m 0755 /etc/rancher/k3s
+umask 077
+printf '%s,tower,nico-tower,"system:masters"\n' "$NICO_TOWER_TOKEN" \
+  > /etc/rancher/k3s/nico-tower-tokens.csv
+CONFIGURE_TOWER_TOKEN
 
 write_server_config |
   vm_cmd shell site-controller-1 -- sudo tee /tmp/k3s-config.yaml >/dev/null

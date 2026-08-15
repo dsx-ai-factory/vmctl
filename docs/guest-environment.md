@@ -12,6 +12,23 @@ vms:
       LEASE_TIME: 12h
 ```
 
+Entries may also use explicit sources:
+
+```yaml
+env:
+  DHCP_CIDR:
+    value: 10.0.0.0/8
+  DEPLOY_TOKEN:
+    valueFrom:
+      env: NICO_E2E_DEPLOY_TOKEN
+```
+
+Scalar strings remain a compatibility input and `stack config` normalizes them
+to `value`. Process-environment references are read only by `stack up`, after
+configuration validation and before any build or state mutation. `stack
+validate` and `stack config` preserve the reference without requiring or
+reading the named variable.
+
 `vm stack up` persists this map with the machine and creates a 2 MiB read-only
 VFAT NoCloud seed labeled `CIDATA`. On the machine's first cloud-init boot, the
 seed writes the values to `/etc/vm/environment`, owned by root with mode `0600`.
@@ -45,10 +62,13 @@ strings; booleans and numbers are rejected rather than coerced. NUL, carriage
 return, and newline characters are rejected. A machine may have at most 256
 variables and 64 KiB of encoded environment data.
 
-These values are ordinary plaintext configuration. They are visible in stack
-YAML, SQLite state, `vm inspect`, the machine-owned seed image, and the guest
-file. They must not contain passwords, tokens, private keys, or other secrets.
-Protected inputs and secret references are a separate planned capability.
+Resolved values are ordinary plaintext configuration. Literal values are
+visible in stack YAML; values obtained through `valueFrom.env` are not written
+to normalized stack output, but both forms are visible in SQLite state, `vm
+inspect`, the machine-owned seed image, and the guest file. This is sufficient
+for disposable test-cluster credentials but is not protected secret storage.
+First-class secret objects, protected persistence, and `valueFrom.secret` are a
+separate planned capability.
 
 The initial lifecycle is immutable and first-boot-oriented. The environment
 file and any configuration rendered from it remain on the guest disk across

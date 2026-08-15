@@ -56,11 +56,27 @@ attach the same network twice or repeat a MAC. Existing singular `network`,
 `ip`, and `mac` fields remain a one-NIC input compatibility form; mixing them
 with `nics` is rejected, and `stack config` emits the normalized `nics` form.
 
-`env` is a strict map of runtime configuration strings. It becomes a root-only
-`/etc/vm/environment` file through a generated NoCloud seed and is immutable
-for the lifetime of the stack machine. It is plaintext and must not carry
-secrets. See [guest-environment.md](guest-environment.md) for the image hook,
-validation, lifecycle, and security contract.
+`env` is a strict map of runtime configuration values. A value may be a literal
+or an explicit process-environment reference:
+
+```yaml
+env:
+  LAB_MODE:
+    value: test
+  DEPLOY_TOKEN:
+    valueFrom:
+      env: NICO_E2E_DEPLOY_TOKEN
+```
+
+Legacy `LAB_MODE: test` scalar input remains accepted and normalizes to the
+explicit `value` form. `stack validate` and `stack config` never resolve
+`valueFrom.env`. `stack up` resolves all references before builds or state
+mutation; a missing variable fails the operation. Resolved values become a
+root-only `/etc/vm/environment` file through a generated NoCloud seed and are
+immutable for the lifetime of the stack machine. Both literal and resolved
+values are plaintext machine configuration, not protected secrets. See
+[guest-environment.md](guest-environment.md) for the image hook, validation,
+lifecycle, and security contract.
 
 `probes` uses the structured override model documented in
 [health-probes.md](health-probes.md); an SSH readiness probe may set `reboots` to require a
@@ -80,6 +96,6 @@ is rejected so cleanup stays stack-scoped.
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
 [BMC/Redfish stack](../examples/bmc-redfish/vm.yaml), and
 [dual-plane stack](../examples/dual-plane/vm.yaml) are executable examples.
-Point-to-point networks, storage, BMC bindings, secret inputs, source-spanned
-diagnostics, and automatic update/recreate reconciliation are separate planned
-features in `TODO/`.
+Point-to-point networks, storage, BMC bindings, first-class protected secrets,
+source-spanned diagnostics, and automatic update/recreate reconciliation are
+separate planned features in `TODO/`.

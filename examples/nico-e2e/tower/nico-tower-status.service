@@ -1,0 +1,10 @@
+[Unit]
+Description=NICo tower deployment status
+After=network.target
+
+[Service]
+ExecStart=/usr/local/libexec/nico-tower-status
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

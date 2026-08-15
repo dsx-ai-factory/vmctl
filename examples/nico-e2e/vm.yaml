@@ -5,6 +5,8 @@ images:
     build: ../kubernetes-3-node/gateway
   nico-e2e/site-controller:
     build: site-controller
+  nico-e2e/tower:
+    build: tower
 
 networks:
   site-controller:
@@ -44,6 +46,10 @@ vms:
     wait_ready: true
     ready_timeout: 10m
     depends_on: [nico-gateway]
+    env:
+      NICO_TOWER_TOKEN:
+        valueFrom:
+          env: NICO_E2E_TOWER_TOKEN
 
   site-controller-2:
     image: nico-e2e/site-controller
@@ -74,3 +80,24 @@ vms:
     wait_ready: true
     ready_timeout: 10m
     depends_on: [nico-gateway]
+
+  nico-tower:
+    image: nico-e2e/tower
+    nics:
+      - network: site-controller
+        ip: 10.120.0.10/24
+        mac: 52:54:00:12:00:10
+    allow_egress: true
+    cpus: 2
+    memory_mib: 4096
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [site-controller-1, site-controller-2, site-controller-3]
+    env:
+      NICO_TOWER_TOKEN:
+        valueFrom:
+          env: NICO_E2E_TOWER_TOKEN
+      NICO_IMAGE_REGISTRY:
+        value: 10.120.0.1:5000/nico
+      NICO_CORE_IMAGE_TAG:
+        value: nico-e2e

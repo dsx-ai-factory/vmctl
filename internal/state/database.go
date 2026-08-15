@@ -33,7 +33,14 @@ type sudoOwner struct {
 	gid int
 }
 
-func New(dir string) *Store { return &Store{dir: dir} }
+func New(dir string) *Store {
+	if dir != "" {
+		if absolute, err := filepath.Abs(dir); err == nil {
+			dir = absolute
+		}
+	}
+	return &Store{dir: dir}
+}
 
 func (s *Store) Dir() string { return s.dir }
 

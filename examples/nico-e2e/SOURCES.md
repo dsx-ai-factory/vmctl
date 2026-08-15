@@ -1,8 +1,8 @@
 # NICo lab sources
 
-Versions were reviewed on 2026-08-14. Exact runtime pins are centralized in
-`versions.env`. Base-image checksums remain in the reused immutable Packer
-templates under `examples/kubernetes-3-node`.
+Versions were reviewed on 2026-08-14. Exact runtime pins are recorded in
+`versions.env` and the tower image template. Base-image checksums remain in the
+Packer templates under `examples/kubernetes-3-node` and `tower/`.
 
 ## NVIDIA Infra Controller
 
@@ -14,9 +14,9 @@ templates under `examples/kubernetes-3-node`.
 
 The pinned quick start requires three schedulable Kubernetes nodes, Kubernetes
 1.30 or newer, IPv4 forwarding and bridge netfilter, registry/DNS connectivity,
-and Helm/Helmfile deployment tooling. Those deployment tools belong to the
-NICo deployment runner added in the next tier; they are not installed into the
-generic K3s image.
+and Helm/Helmfile deployment tooling. Those tools and the exact source revision
+are baked into `nico-tower`; they are not installed into the generic K3s image
+or run from the host.
 
 ## K3s and Ubuntu
 
@@ -36,5 +36,6 @@ NICo runtime and prerequisite images.
   `sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373`
 
 The binaries are downloaded and checksum-verified by
-`install-deploy-tools.sh`; they are installed only on the deployment runner VM,
-not in the generic K3s image or on the host.
+`tower/Image.pkr.hcl`; they are installed only in the tower image, not in the
+generic K3s image or on the host. The tower also uses the pinned K3s binary as
+its `kubectl` client.

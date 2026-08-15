@@ -16,8 +16,8 @@ func TestNICoE2EControlPlaneTopology(t *testing.T) {
 		t.Fatalf("NICo stack does not validate: %v", err)
 	}
 
-	if len(config.VMs) != 4 {
-		t.Fatalf("control-plane tier has %d VMs, want one gateway and three controllers", len(config.VMs))
+	if len(config.VMs) != 5 {
+		t.Fatalf("control-plane tier has %d VMs, want one gateway, three controllers, and one tower", len(config.VMs))
 	}
 	if len(config.Networks) != 2 {
 		t.Fatalf("control-plane tier has %d networks, want site-controller and oob", len(config.Networks))
@@ -60,6 +60,15 @@ func TestNICoE2EControlPlaneTopology(t *testing.T) {
 			macs[nic.MAC] = name
 		}
 	}
+	tower := config.VMs["nico-tower"]
+	if !tower.AllowEgress || len(tower.NICs) != 1 || tower.NICs[0].Network != "site-controller" ||
+		tower.NICs[0].IP != "10.120.0.10/24" || len(tower.DependsOn) != 3 {
+		t.Fatalf("tower must follow all controllers on the site-controller plane: %+v", tower)
+	}
+	token := tower.Env["NICO_TOWER_TOKEN"]
+	if token.ValueFrom == nil || token.ValueFrom.Env != "NICO_E2E_TOWER_TOKEN" {
+		t.Fatalf("tower token is not sourced at stack-up time: %+v", token)
+	}
 }
 
 func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
@@ -81,6 +90,7 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		"vm-nico-api-proxy.service",
 		"TCP-LISTEN:8443,reuseaddr,fork TCP:10.120.0.176:443",
 		"INSTALL_K3S_SKIP_DOWNLOAD=true",
+		"token-auth-file=/etc/rancher/k3s/nico-tower-tokens.csv",
 	} {
 		if !strings.Contains(bootstrap, want) {
 			t.Fatalf("bootstrap script is missing %q", want)
@@ -103,13 +113,6 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		t.Fatal("NICo source revision is not pinned")
 	}
 
-	toolInstaller := read("install-deploy-tools.sh")
-	for _, want := range []string{"/tmp/nico-e2e-helm", "mv -f /tmp/nico-e2e-helm"} {
-		if !strings.Contains(toolInstaller, want) {
-			t.Fatalf("deployment tool installation is missing atomic replacement %q", want)
-		}
-	}
-
 	controllerImage := read("site-controller/Image.pkr.hcl")
 	if !strings.Contains(controllerImage, `disk_size        = "40G"`) {
 		t.Fatal("NICo site-controller image must reserve enough disk for Core and its prerequisites")
@@ -117,8 +120,23 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 
 	deploy := read("deploy-nico.sh")
 	for _, want := range []string{
+		"health --wait --timeout 45m nico-tower",
+		"verify-nico.sh",
+	} {
+		if !strings.Contains(deploy, want) {
+			t.Fatalf("NICo deployment waiter is missing %q", want)
+		}
+	}
+
+	towerDeploy := read("tower/deploy.sh")
+	for _, want := range []string{
+		"cat >>/opt/nico/src/helm-prereqs/.helmignore",
+		".cache/",
+		".kube/",
+		"operators/",
 		"NICO_IMAGE_REGISTRY",
 		"NICO_CORE_IMAGE_TAG",
+		"exactly three Ready Kubernetes nodes",
 		"--skip-dpf --skip-rest --skip-flow",
 		"--core-values /opt/nico/lab-values/nico-core.yaml",
 		"--metallb-config /opt/nico/lab-values/metallb.yaml",
@@ -126,8 +144,18 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		"/opt/nico/lab-values/vault.yaml",
 		"Install pg_trgm on nico_rest",
 	} {
-		if !strings.Contains(deploy, want) {
-			t.Fatalf("NICo deployment script is missing %q", want)
+		if !strings.Contains(towerDeploy, want) {
+			t.Fatalf("tower deployment script is missing %q", want)
+		}
+	}
+	towerImage := read("tower/Image.pkr.hcl")
+	for _, want := range []string{
+		"0838a985c3c4bcd2c38471ff85812f36882968ce",
+		"sudo git -C /opt/nico/src fetch --depth 1 origin $NICO_GIT_REVISION",
+		`transport = "vsock"`,
+	} {
+		if !strings.Contains(towerImage, want) {
+			t.Fatalf("tower image is missing %q", want)
 		}
 	}
 
@@ -173,16 +201,10 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 
 	verifyNICo := read("verify-nico.sh")
 	for _, want := range []string{
-		"deployment/nico-api",
-		"deployment/nico-bmc-proxy",
-		"Postgres cluster Running",
-		"three Ready Vault replicas",
-		"10.120.0.176",
-		"curl -kfsS --connect-timeout 5",
+		"health -q nico-tower",
 		"127\\.0\\.0\\.1:8443[[:space:]]+nico-gateway",
 		"https://127.0.0.1:8443/admin/",
 		"expected host-published NICo UI to require authentication",
-		"unbound PVCs",
 	} {
 		if !strings.Contains(verifyNICo, want) {
 			t.Fatalf("NICo verification is missing %q", want)

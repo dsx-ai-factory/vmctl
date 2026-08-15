@@ -263,6 +263,26 @@ func TestStateDirOverrideRequiresPath(t *testing.T) {
 	}
 }
 
+func TestRelativeStateDirIsCanonicalized(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run([]string{"--state-dir", ".state", "create", "--name", "node"}); code != 0 {
+		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
+	}
+	want := filepath.Join(root, ".state")
+	if c.Store.Dir() != want {
+		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), want)
+	}
+	runner := c.Probes.(vmprobe.Runner)
+	provider := runner.Providers["ssh"].(vmprobe.SSHProvider)
+	if provider.StateDir != want {
+		t.Fatalf("SSH probe state dir = %q, want %q", provider.StateDir, want)
+	}
+}
+
 func TestProjectConfigStateDir(t *testing.T) {
 	project := t.TempDir()
 	child := filepath.Join(project, "services", "api")
@@ -879,6 +899,7 @@ func TestHealthDistinguishesStoppedAndUnknown(t *testing.T) {
 
 func TestStackUpIsIdempotentAndDownRemovesOnlyOwnedResources(t *testing.T) {
 	var stdout, stderr bytes.Buffer
+	t.Setenv("VM_TEST_STACK_TOKEN", "secret-from-host")
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "vm.yaml")
 	config := `name: demo
@@ -892,6 +913,9 @@ vms:
     image: demo/base
     env:
       DHCP_CIDR: 10.0.0.0/8
+      DEPLOY_TOKEN:
+        valueFrom:
+          env: VM_TEST_STACK_TOKEN
     allow_egress: true
     publish:
       - {host_port: 8888, guest_port: 80, protocol: tcp}
@@ -948,7 +972,7 @@ vms:
 		if name == "first" && (len(machine.NICs) != 2 || machine.NICs[0].MAC != "02:00:00:00:00:11" || machine.NICs[1].NetworkName != "data") {
 			t.Fatalf("multi-NIC stack machine = %#v", machine.NICs)
 		}
-		if name == "first" && (machine.Env["DHCP_CIDR"] != "10.0.0.0/8" || machine.ConfigDrivePath == "") {
+		if name == "first" && (machine.Env["DHCP_CIDR"] != "10.0.0.0/8" || machine.Env["DEPLOY_TOKEN"] != "secret-from-host" || machine.ConfigDrivePath == "") {
 			t.Fatalf("guest environment = %#v, config drive = %q", machine.Env, machine.ConfigDrivePath)
 		}
 	}
@@ -980,6 +1004,48 @@ vms:
 	}
 	if len(vmBackend.unpublished) != 0 {
 		t.Fatalf("stack down tried live unpublish after stopping QEMU: %#v", vmBackend.unpublished)
+	}
+}
+
+func TestStackUpResolvesEnvironmentBeforeMutation(t *testing.T) {
+	const source = "VM_TEST_STACK_MISSING_INPUT"
+	if err := os.Unsetenv(source); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `name: missing-input
+networks:
+  lab: {}
+vms:
+  tower:
+    image: demo/tower
+    network: lab
+    env:
+      DEPLOY_TOKEN:
+        valueFrom:
+          env: VM_TEST_STACK_MISSING_INPUT
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Reconciler = nil
+	if code := c.Run([]string{"stack", "validate", "-f", configPath}); code != 0 {
+		t.Fatalf("validate code = %d, stderr = %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 ||
+		!strings.Contains(stderr.String(), `environment variable "VM_TEST_STACK_MISSING_INPUT" is not set`) {
+		t.Fatalf("stack up code/stderr = %d %q", code, stderr.String())
+	}
+	if networks, err := c.Store.ListNetworks(); err != nil || len(networks) != 0 {
+		t.Fatalf("networks after missing input = %#v, %v", networks, err)
+	}
+	if machines, err := c.Store.List(); err != nil || len(machines) != 0 {
+		t.Fatalf("machines after missing input = %#v, %v", machines, err)
 	}
 }
 

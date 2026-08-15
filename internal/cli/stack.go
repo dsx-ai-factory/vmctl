@@ -97,6 +97,14 @@ func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 }
 
 func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
+	resolvedEnvironments := make(map[string]map[string]string, len(config.VMs))
+	for _, name := range vmstack.SortedKeys(config.VMs) {
+		resolved, err := config.VMs[name].ResolveEnv(os.LookupEnv)
+		if err != nil {
+			return c.fail(fmt.Errorf("VM %q env: %w", name, err))
+		}
+		resolvedEnvironments[name] = resolved
+	}
 	if rebuild {
 		if code := c.stackBuild(config, nil); code != 0 {
 			return code
@@ -158,7 +166,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			if existing.Stack != config.Name {
 				return c.fail(fmt.Errorf("machine %q already exists and is not owned by stack %q", name, config.Name))
 			}
-			if err := matchesStackVM(existing, config, vm); err != nil {
+			if err := matchesStackVM(existing, config, vm, resolvedEnvironments[name]); err != nil {
 				return c.fail(err)
 			}
 			if existing.State == domain.MachineStopped {
@@ -216,7 +224,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		if vm.Probes != nil {
 			c.stackProbeOverride = vm.Probes.Override
 		}
-		c.stackEnv = vm.Env
+		c.stackEnv = resolvedEnvironments[name]
 		code := c.run(runArgs)
 		c.stackOwner = ""
 		c.stackProbeOverride = nil
@@ -289,7 +297,7 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 	return nil
 }
 
-func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig) error {
+func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig, resolvedEnv map[string]string) error {
 	if machine.Image != config.ImageFor(vm) || machine.AllowEgress != vm.AllowEgress || len(machine.NICs) != len(vm.NICs) || len(machine.Publications) != len(vm.Publish) {
 		return fmt.Errorf("machine %q configuration changed; run stack down before recreating it", machine.Name)
 	}
@@ -325,7 +333,7 @@ func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VM
 	if !reflect.DeepEqual(machine.ProbeOverride, override) {
 		return fmt.Errorf("machine %q probe override changed; run stack down before recreating it", machine.Name)
 	}
-	if !maps.Equal(machine.Env, vm.Env) {
+	if !maps.Equal(machine.Env, resolvedEnv) {
 		return fmt.Errorf("machine %q environment changed; run stack down before recreating it", machine.Name)
 	}
 	return nil

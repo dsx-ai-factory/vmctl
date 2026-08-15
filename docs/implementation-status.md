@@ -68,7 +68,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   status passthrough.
 - Strict stack guest-environment maps persisted in SQLite and delivered through
   machine-owned, root-only NoCloud VFAT seeds, with immutable drift detection,
-  clone-safe instance identity, and an optional first-boot image hook.
+  clone-safe instance identity, an optional first-boot image hook, explicit
+  literal `value` and process `valueFrom.env` sources, pre-mutation resolution,
+  and reference-preserving normalized output.
 - Versioned, pluggable SSH, QEMU Guest Agent, AF_VSOCK HTTP, and explicit
   cloud-init serial-marker probes. Image metadata and structured machine
   overrides resolve to a persisted effective registration; `--wait-ready`
@@ -145,6 +147,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   user/network namespace descriptors, later namespace re-entry, the exact
   CAP_NET_ADMIN retry guidance, clean intent rollback, and removal of the
   validation VM.
+- Live tower-driven NICo Core deployment from a pinned source image using a
+  `valueFrom.env` K3s credential, exactly three Ready controller nodes, tower
+  vsock health, the `10.120.0.176` service VIP, host port publication, expected
+  HTTP 401 authentication response, and forced stack cleanup.
 - Disposable user-namespace kernel validation of veth creation, stable host
   MAC and aliases, peer movement, bridge attachment, MTU, and link activation.
 - Rootless four-VM runtime under AppArmor with KVM and vhost-vsock ACLs.
