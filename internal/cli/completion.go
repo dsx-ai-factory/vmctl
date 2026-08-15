@@ -183,7 +183,15 @@ func (c *CLI) complete(args []string) int {
 		}
 	case "network":
 		if len(args) == 2 {
-			for _, command := range []string{"create", "destroy", "export", "hide", "inspect", "list", "reconcile"} {
+			for _, command := range []string{"create", "destroy", "export", "hide", "inspect", "list", "pair", "reconcile"} {
+				if strings.HasPrefix(command, prefix) {
+					fmt.Fprintln(c.Stdout, command)
+				}
+			}
+			return 0
+		}
+		if len(args) == 3 && args[1] == "pair" {
+			for _, command := range []string{"accept", "cancel", "complete", "decode", "endpoints", "inspect", "list", "offer", "reconcile", "remove"} {
 				if strings.HasPrefix(command, prefix) {
 					fmt.Fprintln(c.Stdout, command)
 				}

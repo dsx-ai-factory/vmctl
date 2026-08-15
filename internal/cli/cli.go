@@ -29,6 +29,7 @@ import (
 	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/pairing"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmprofile "github.com/awrenn/vm/internal/profile"
 	"github.com/awrenn/vm/internal/projectconfig"
@@ -57,6 +58,8 @@ type CLI struct {
 	Stdin              io.Reader
 	Profiles           vmprofile.Resolver
 	Reconciler         RuntimeReconciler
+	PairRuntime        pairing.Runtime
+	PairEndpoints      pairing.EndpointDiscoverer
 	HostSetup          HostSetupManager
 	stackOwner         string
 	stackProbeOverride *domain.ProbeOverride
@@ -99,8 +102,10 @@ func New(stdout, stderr io.Writer) *CLI {
 		Network: networkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
 		Dialer: dialer, ShellRunner: vmshell.ExecRunner{},
-		Profiles: vmprofile.NewResolver(),
+		Profiles:      vmprofile.NewResolver(),
+		PairEndpoints: pairing.HostEndpointDiscoverer{},
 	}
+	c.PairRuntime = networkManager
 	c.HostSetup = host.NewSetupManager(stdout, stderr)
 	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
 		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: store.Dir()},
@@ -269,6 +274,9 @@ func commandUsesRuntimeState(args []string) bool {
 		case "validate", "config", "build":
 			return false
 		}
+	}
+	if command == "network" && len(args) > 1 && args[1] == "pair" {
+		return false
 	}
 	switch command {
 	case "help", "-h", "--help", "version", "--version", "doctor", "host", "build", "completion", "__complete", "_tap-open", "profiles":
@@ -1033,10 +1041,12 @@ func applyProfile(machine *domain.Machine, definition profileapi.Definition) {
 
 func (c *CLI) network(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm network <create|list|inspect|export|hide|reconcile|destroy> [options]")
+		fmt.Fprintln(c.Stderr, "usage: vm network <create|list|inspect|export|hide|reconcile|destroy|pair> [options]")
 		return 2
 	}
 	switch args[0] {
+	case "pair":
+		return c.networkPair(args[1:])
 	case "export":
 		return c.networkExport(args[1:])
 	case "hide":

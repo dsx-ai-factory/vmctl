@@ -1,6 +1,7 @@
 # Pair stack deployments over WireGuard
 
-Status: proposed; prerequisite design for cross-node L2 networks
+Status: in progress; core two-host identity exchange and runtime accepted, with
+observation, reboot, interruption, and lifecycle hardening remaining
 
 ## Motivation
 
@@ -10,7 +11,7 @@ exchange cryptographic identities, agree which stack deployments are being
 connected, retain keys across reboot, diagnose asymmetric configuration, and
 remove the relationship without touching unrelated host VPN state.
 
-`vm stack pair` should establish one encrypted WireGuard underlay between
+`vm network pair` should establish one encrypted WireGuard underlay between
 exactly two stack deployments. Later features, beginning with cross-node VXLAN,
 can carry multiple independent services over that pair without building a new
 VPN for every network.
@@ -56,8 +57,10 @@ explicit persistent keepalive.
   responses, logs, diagnostics, or command arguments.
 - Create one WireGuard interface in the host namespace and move it into the
   existing shared `vm` network namespace.
-- Configure exact peer AllowedIPs, optional endpoint, listen port, and
-  persistent keepalive.
+- When no VM is running, create a user-owned namespace holder for the pair,
+  persist it as runtime state, and make later VM startup reuse that namespace.
+- Configure exact peer AllowedIPs, optional endpoint, fixed advertised listen
+  ports, automatic non-advertising responder ports, and persistent keepalive.
 - Observe handshake age, transfer counters, endpoint, interface identity,
   namespace placement, address, route, and MTU.
 - Support explicit reconcile and remove operations after reboot or partial
@@ -91,7 +94,7 @@ file is required.
 ### 1. Create an offer on the reachable host
 
 ```sh
-vm stack pair offer \
+vm network pair offer \
   -f site-a/vm.yaml \
   --listen-port 51820 \
   --advertise 203.0.113.10:51820
@@ -119,7 +122,7 @@ prompts do not contaminate machine-readable stdout.
 ### 2. Accept on the second host
 
 ```sh
-sudo vm stack pair accept \
+vm network pair accept \
   -f site-b/vm.yaml \
   --persistent-keepalive 25s \
   'vmp1o:PHVucGFkZGVkLWJhc2U2NHVybC1wYXlsb2FkPg'
@@ -127,12 +130,18 @@ sudo vm stack pair accept \
 vmp1r:PHVucGFkZGVkLXJlc3BvbnNlPg
 ```
 
-`accept` decodes and validates the offer against the local stack, shows the remote
-fingerprint and common shareable segments, generates the responder's private
-key, creates the local WireGuard runtime, and prints a response token containing
-the responder's public material. If the responder has a reachable endpoint it
-may also pass `--advertise`; otherwise it relies on initiating toward the
-offerer's endpoint and WireGuard endpoint roaming.
+`accept` decodes and validates the offer against the local stack, shows the
+remote fingerprint and common shareable segments, generates the responder's
+private key, and prints a response token containing the responder's public
+material. It attempts to reconcile the local WireGuard runtime. When the
+process lacks host-network privilege or reconciliation otherwise fails, the
+identity exchange still succeeds and prints an actionable
+`sudo vm network pair reconcile <pair>` warning. If the responder has a
+reachable endpoint it may also pass `--advertise`; otherwise it relies on
+initiating toward the offerer's endpoint and WireGuard endpoint roaming. A
+non-advertising responder leaves its listen port at zero so WireGuard chooses a
+free local port when the interface comes up. A responder that explicitly
+advertises an endpoint binds that endpoint's port.
 
 The response follows the same one-line and `--quiet` stdout contract.
 
@@ -142,20 +151,22 @@ or a future signed policy; it must not silently trust an arbitrary token.
 ### 3. Complete on the first host
 
 ```sh
-sudo vm stack pair complete \
+vm network pair complete \
   -f site-a/vm.yaml \
   'vmp1r:PHVucGFkZGVkLXJlc3BvbnNlPg'
 ```
 
 `complete` verifies that the response binds the original offer, shows the
-responder fingerprint, and creates the initiator's local WireGuard runtime.
+responder fingerprint, and attempts to create the initiator's local WireGuard
+runtime. Like `accept`, it preserves the completed identity and prints the
+explicit privileged reconcile command when runtime application cannot finish.
 When the responder is behind NAT, its keepalive or first encrypted packet lets
 the initiator learn the authenticated current endpoint.
 
 ### Decode before trusting
 
 ```sh
-vm stack pair decode 'vmp1o:...'
+vm network pair decode 'vmp1o:...'
 ```
 
 `decode` performs strict prefix, base64, version, size, and schema validation
@@ -166,7 +177,7 @@ paste-safe; it does not make public topology metadata secret.
 ### Select an advertised endpoint
 
 ```sh
-vm stack pair endpoints --port 51820
+vm network pair endpoints --port 51820
 ```
 
 `endpoints` inspects non-loopback host addresses and route metadata and prints
@@ -222,10 +233,10 @@ separate lifecycle and trust decisions.
 ### Inspect, repair, and remove
 
 ```sh
-vm stack pair list
-vm stack pair inspect <pair>
-sudo vm stack pair reconcile <pair>
-sudo vm stack pair remove <pair>
+vm network pair list
+vm network pair inspect <pair>
+sudo vm network pair reconcile <pair>
+sudo vm network pair remove <pair>
 ```
 
 `inspect` separates durable configuration from observed runtime and includes
@@ -341,9 +352,9 @@ can establish that condition.
   protected file descriptor or owner-only temporary file, never an argv value.
 - Public keys are safe to display and are the primary cryptographic peer
   identity.
-- The first version allocates one pair-private point-to-point address range
-  deterministically from the pair UUID, collision-checks it against local
-  routes and other pairs, and persists the selected addresses.
+- The first version allocates one pair-private IPv6 `/127` deterministically
+  from the pair UUID, collision-checks it against local routes and other pairs,
+  and persists the selected addresses.
 - AllowedIPs contain only the remote pair-private address. Pairing never grants
   a peer a route to host, guest, or management subnets.
 - The WireGuard MTU is explicit and equal on both sides. Dependent VXLAN MTUs
@@ -380,8 +391,12 @@ keepalive is opt-in and principally intended for a peer behind NAT.
   no VM is running; the exact ownership relationship with existing namespace
   holders must be settled before implementation.
 - Host reboot loses runtime but retains pair intent. Explicit privileged
-  reconcile recreates the interface; ordinary stack commands warn and never
-  elevate.
+  reconcile recreates the interface after an attached stack VM has established
+  the managed namespace; ordinary stack commands warn and never elevate.
+- A successful reconcile starts a pair-labelled namespace anchor. This retains
+  the managed namespace when its last VM stops. If a later stack start creates
+  a replacement namespace, explicit reconcile removes the owned stale link and
+  recreates it in the active namespace.
 - Endpoint or MTU changes are explicit pair updates with peer agreement, not
   silent local mutations.
 - A stale handshake is diagnostic, not by itself proof the peer is broken;
@@ -395,7 +410,8 @@ keepalive is opt-in and principally intended for a peer behind NAT.
 2. Add domain records, owner-only key artifacts, migrations, state round trips,
    and strict token parsing.
 3. Add WireGuard capability detection and configuration behind a fakeable
-   backend, including host-birth/network-namespace movement and observation.
+   backend, including host-birth/network-namespace movement, a pre-VM
+   user-owned namespace holder, later VM reuse, and observation.
 4. Implement offer, accept, complete, list, inspect, reconcile, cancel, and
    remove with operation journaling and rollback.
 5. Integrate deduplicated stack warnings and dependency checks without making
@@ -417,8 +433,8 @@ keepalive is opt-in and principally intended for a peer behind NAT.
 - Migration and round-trip tests for deployments, pending/paired state,
   operation journals, endpoints, addresses, MTU, and key-artifact cleanup.
 - Backend tests for WireGuard creation, host birthplace, namespace movement,
-  AllowedIPs, endpoints, keepalive, rollback, foreign conflicts, and reboot
-  drift.
+  pre-VM namespace retention and reuse, AllowedIPs, endpoints, keepalive,
+  rollback, foreign conflicts, and reboot drift.
 - CLI tests for explicit privilege guidance, non-interactive fingerprint
   confirmation, invoking-user state ownership, idempotent retries, and
   dependent-resource refusal during removal.
@@ -466,17 +482,15 @@ keepalive is opt-in and principally intended for a peer behind NAT.
 - Should the first selector remain a dependency-free numbered prompt, or is a
   reusable arrow-key terminal selector worth adding for other interactive CLI
   choices?
-- Should pair-private addressing use collision-checked IPv4 `/31`, IPv6 `/127`,
-  or both?
-- Should private keys live as owner-only files or encrypted database values?
+- Should a later release add pair-private IPv4 in addition to the v1 IPv6
+  `/127`?
 - Is out-of-band fingerprint confirmation sufficient, or should v1 support a
   secret preshared pairing code?
-- Does a pair keep the shared network namespace alive with no running VMs?
-- Are shareable segment manifests immutable for the pair lifetime, or can a
-  versioned re-pair/update add networks later?
-- Should the implementation use `wireguard-tools`, direct generic netlink, or
-  a Go WireGuard control library?
-- What WireGuard MTU default is safe enough to propose without hiding underlay
-  path-MTU problems?
+- Should a later version support a pair update protocol, or should shareable
+  segment manifests remain immutable for the pair lifetime?
+- Should the current `wireguard-tools` backend eventually move to direct
+  generic netlink?
+- Is the v1 explicit 1380 WireGuard MTU default conservative enough across the
+  underlays operators actually use?
 - How should copied state and simultaneous use of one deployment identity be
   detected reliably without a coordinator?

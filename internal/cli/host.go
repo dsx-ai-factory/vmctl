@@ -9,7 +9,7 @@ import (
 )
 
 type HostSetupManager interface {
-	Dependencies(context.Context, bool) error
+	Dependencies(context.Context, bool, bool) error
 	Setup(context.Context, host.SetupOptions) error
 }
 
@@ -36,14 +36,15 @@ func (c *CLI) hostDeps(args []string) int {
 	flags := flag.NewFlagSet("host deps", flag.ContinueOnError)
 	flags.SetOutput(c.Stderr)
 	install := flags.Bool("install", false, "install required runtime packages")
+	buildTools := flags.Bool("build-tools", false, "include optional image-build system packages")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintln(c.Stderr, "usage: vm host deps [--install]")
+		fmt.Fprintln(c.Stderr, "usage: vm host deps [--install] [--build-tools]")
 		return 2
 	}
-	if err := c.HostSetup.Dependencies(context.Background(), *install); err != nil {
+	if err := c.HostSetup.Dependencies(context.Background(), *install, *buildTools); err != nil {
 		return c.fail(err)
 	}
 	return 0

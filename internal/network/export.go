@@ -254,6 +254,26 @@ func (m *LinuxManager) exportNamespace() (ExportNamespace, bool) {
 			return namespace, true
 		}
 	}
+	pairs, err := m.Store.ListStackPairs()
+	if err != nil {
+		return ExportNamespace{}, false
+	}
+	for _, pair := range pairs {
+		if pair.NamespacePID < 1 || !processAlive(pair.NamespacePID) || !ownedPairAnchor(pair.NamespacePID, pair.ID) {
+			continue
+		}
+		networkPath := fmt.Sprintf("/proc/%d/ns/net", pair.NamespacePID)
+		networkTarget, networkErr := os.Readlink(networkPath)
+		if networkErr != nil || networkTarget == hostNamespace {
+			continue
+		}
+		userPath := fmt.Sprintf("/proc/%d/ns/user", pair.NamespacePID)
+		userTarget, userErr := os.Readlink(userPath)
+		if userErr != nil || userTarget == hostUserNamespace {
+			userPath = ""
+		}
+		return ExportNamespace{Network: networkPath, User: userPath}, true
+	}
 	return ExportNamespace{}, false
 }
 

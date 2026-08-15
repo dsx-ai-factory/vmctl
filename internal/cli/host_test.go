@@ -9,15 +9,17 @@ import (
 )
 
 type fakeHostSetup struct {
-	installed bool
-	setup     host.SetupOptions
-	depsCalls int
-	setups    int
+	installed  bool
+	buildTools bool
+	setup      host.SetupOptions
+	depsCalls  int
+	setups     int
 }
 
-func (f *fakeHostSetup) Dependencies(_ context.Context, boolValue bool) error {
+func (f *fakeHostSetup) Dependencies(_ context.Context, boolValue, buildTools bool) error {
 	f.depsCalls++
 	f.installed = boolValue
+	f.buildTools = buildTools
 	return nil
 }
 
@@ -33,11 +35,11 @@ func TestHostDepsAndSetupDispatch(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.HostSetup = backend
 	c.Reconciler = nil
-	if code := c.Run([]string{"host", "deps", "--install"}); code != 0 {
+	if code := c.Run([]string{"host", "deps", "--install", "--build-tools"}); code != 0 {
 		t.Fatalf("host deps code = %d, stderr = %q", code, stderr.String())
 	}
-	if backend.depsCalls != 1 || !backend.installed {
-		t.Fatalf("dependency calls = %d, installed = %t", backend.depsCalls, backend.installed)
+	if backend.depsCalls != 1 || !backend.installed || !backend.buildTools {
+		t.Fatalf("dependency calls = %d, installed = %t, build tools = %t", backend.depsCalls, backend.installed, backend.buildTools)
 	}
 	if code := c.Run([]string{"host", "setup", "--apply", "--development", "--skip-deps", "--user-id", "1234"}); code != 0 {
 		t.Fatalf("host setup code = %d, stderr = %q", code, stderr.String())

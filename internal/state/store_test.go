@@ -291,10 +291,10 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 6 {
-		t.Fatalf("migration version = %d, want 6", version)
+	if version != 7 {
+		t.Fatalf("migration version = %d, want 7", version)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_versions", "image_tags"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_versions", "image_tags", "stack_deployments", "stack_pairs", "stack_pair_segments"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -302,6 +302,44 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 		if exists != 1 {
 			t.Fatalf("migration did not create %s", table)
 		}
+	}
+}
+
+func TestStackPairRoundTrip(t *testing.T) {
+	store := New(t.TempDir())
+	now := time.Now().UTC().Truncate(time.Second)
+	deployment := domain.StackDeployment{ID: "bb000000-0000-4000-8000-000000000001", StackName: "site-a", SourceIdentity: "/site-a/vm.yaml", CreatedAt: now}
+	if err := store.AddStackDeployment(deployment); err != nil {
+		t.Fatal(err)
+	}
+	pair := domain.StackPair{
+		ID: "bb000000-0000-4000-8000-000000000002", LocalDeploymentID: deployment.ID,
+		Role: domain.PairOfferer, PrivateKeyPath: "/secret", PublicKey: "public",
+		LocalAddress: "fd00::/127", RemoteAddress: "fd00::1/127", ListenPort: 51820,
+		AdvertisedEndpoint: "203.0.113.10:51820", WireGuardMTU: 1380, InterfaceName: "vmpbb000000",
+		State: domain.PairPending, OperationState: domain.PairReady, OfferDigest: "digest",
+		Segments:  []domain.PairSegment{{NetworkName: "provisioning", SegmentID: "bb000000-0000-4000-8000-000000000003", VNI: 7700, Port: 4789, MTU: 1300}},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.AddStackPair(pair); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.StackPairForDeployment(deployment.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != pair.ID || len(got.Segments) != 1 || got.Segments[0].NetworkName != "provisioning" {
+		t.Fatalf("stack pair = %#v", got)
+	}
+	got.RemoteDeploymentID = "bb000000-0000-4000-8000-000000000004"
+	got.RemotePublicKey = "remote"
+	got.State = domain.PairPaired
+	if err := store.UpdateStackPair(got); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.StackPair(pair.ID[:8])
+	if err != nil || updated.RemotePublicKey != "remote" || updated.State != domain.PairPaired {
+		t.Fatalf("updated pair = %#v, %v", updated, err)
 	}
 }
 

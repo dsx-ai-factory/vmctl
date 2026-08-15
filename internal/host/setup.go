@@ -18,6 +18,8 @@ var RuntimePackages = []string{
 	"acl", "util-linux", "wireguard-tools", "apparmor",
 }
 
+var BuildPackages = []string{"xorriso"}
+
 type SetupRunner interface {
 	Run(context.Context, string, ...string) error
 }
@@ -68,12 +70,17 @@ func NewSetupManager(stdout, stderr io.Writer) *SetupManager {
 	}
 }
 
-func (m *SetupManager) Dependencies(ctx context.Context, install bool) error {
+func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools bool) error {
 	if err := m.validatePlatform(); err != nil {
 		return err
 	}
 	fmt.Fprintf(m.Stdout, "Package manager: apt-get\nRequired packages: %s\n", strings.Join(RuntimePackages, " "))
 	fmt.Fprintln(m.Stdout, "Optional dependency: packer (install separately when building images)")
+	packages := append([]string(nil), RuntimePackages...)
+	if buildTools {
+		packages = append(packages, BuildPackages...)
+		fmt.Fprintf(m.Stdout, "Image-build packages: %s\n", strings.Join(BuildPackages, " "))
+	}
 	if !install {
 		fmt.Fprintln(m.Stdout, "No changes made. Run `sudo vm host deps --install` to install required packages.")
 		return nil
@@ -84,7 +91,7 @@ func (m *SetupManager) Dependencies(ctx context.Context, install bool) error {
 	if err := m.runner().Run(ctx, "apt-get", "update"); err != nil {
 		return fmt.Errorf("update host package metadata: %w", err)
 	}
-	args := append([]string{"install", "-y"}, RuntimePackages...)
+	args := append([]string{"install", "-y"}, packages...)
 	if err := m.runner().Run(ctx, "apt-get", args...); err != nil {
 		return fmt.Errorf("install host dependencies: %w", err)
 	}
@@ -128,7 +135,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		return errors.New("host setup requires root; retry with sudo")
 	}
 	if !options.SkipDeps {
-		if err := m.Dependencies(ctx, true); err != nil {
+		if err := m.Dependencies(ctx, true, false); err != nil {
 			return err
 		}
 	}

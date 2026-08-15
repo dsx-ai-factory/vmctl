@@ -61,6 +61,17 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   explicit `network export`/`hide`, desired-versus-observed drift reporting,
   concise host `CAP_NET_ADMIN` guidance, and post-reboot stack-up repair
   warnings. Stock Multus host-device consumption requires no custom adapter.
+- Offline two-stack `vm network pair` offer/accept/complete exchange with
+  paste-safe versioned tokens, fingerprint confirmation, owner-only WireGuard
+  keys, deterministic pair-private IPv6 addressing, explicit privileged
+  reconciliation, and automatic listen-port selection for non-advertising
+  responders.
+- Pair-retained network namespaces reused by later VM startup, host-born
+  WireGuard interfaces moved beside managed VM bridges, and one owned VXLAN
+  interface per strictly matched cross-node segment.
+- Strict `cross_node` stack YAML for canonical segment UUID, VNI, UDP port, and
+  inner MTU, with manifest agreement, namespace drift warnings, ownership-safe
+  removal, and stack-down dependency protection.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,
@@ -173,6 +184,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   and stack-file classification tests, plus live repository-built CLI checks of
   the missing-default-stack message, pre-I/O unknown-command rejection, and
   `stack ls` against the running NICo stack.
+- Pair token, persistence, schema, namespace retention, WireGuard/VXLAN command,
+  ownership-conflict, automatic responder-port migration, privilege-warning,
+  teardown-guard, and structured-error tests.
+- Live two-host `examples/cross-node-dhcp` acceptance using only repository-built
+  `vm` lifecycle and guest-shell operations: the host-B VM acquired
+  `10.88.0.144/24` from the host-A VM at `10.88.0.1`, reached the server across
+  VXLAN-over-WireGuard, and appeared in the server's dnsmasq lease table without
+  host VLANs, guest-subnet routes, exported veths, or a separate host bridge.
 - Disposable user-namespace kernel validation of veth creation, stable host
   MAC and aliases, peer movement, bridge attachment, MTU, and link activation.
 - Rootless four-VM runtime under AppArmor with KVM and vhost-vsock ACLs.

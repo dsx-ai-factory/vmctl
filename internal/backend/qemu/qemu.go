@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/qmp"
 )
@@ -108,10 +109,44 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		files = append(files, attachment.UserNamespaceFile)
 	}
 	if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
-		return nil, fmt.Errorf("start machine: %w", err)
+		return nil, qemuStartError(machine, runtime.LogPath, err)
 	}
 	started = true
 	return runtime, nil
+}
+
+func qemuStartError(machine domain.Machine, logPath string, cause error) error {
+	reason := "QEMU exited before startup completed"
+	if data, err := os.ReadFile(logPath); err == nil {
+		if summary := summarizeQEMUDiagnostic(string(data)); summary != "" {
+			reason = summary
+		}
+	}
+	return &diagnostic.Error{
+		Code:    diagnostic.CodeUnavailable,
+		Summary: "could not start machine",
+		Fields: []diagnostic.Field{
+			{Label: "machine", Value: machine.Name},
+			{Label: "reason", Value: reason},
+		},
+		Hint:  "run `vm doctor` and retry the machine start",
+		Cause: cause,
+	}
+}
+
+func summarizeQEMUDiagnostic(value string) string {
+	lines := strings.Split(strings.TrimSpace(value), "\n")
+	for index := len(lines) - 1; index >= 0; index-- {
+		line := strings.Join(strings.Fields(lines[index]), " ")
+		if line == "" {
+			continue
+		}
+		if len(line) > 300 {
+			line = line[:297] + "..."
+		}
+		return line
+	}
+	return ""
 }
 
 func (b *Backend) Stop(ctx context.Context, machine domain.Machine) error {

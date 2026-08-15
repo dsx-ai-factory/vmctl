@@ -95,6 +95,13 @@ Export identity remains in SQLite when runtime links disappear, so a later
 name and MAC. Stock Multus `host-device` can attach it to one node-local pod;
 see [docs/network-exports.md](docs/network-exports.md).
 
+Selected stack networks can also span exactly two hosts through a `vm`-managed
+WireGuard pair and VXLAN segment. The offline offer/response workflow needs no
+control plane, and guests remain on one flat Ethernet segment without host
+VLANs or guest-subnet routes. See
+[docs/cross-node-networks.md](docs/cross-node-networks.md) and the
+[`examples/cross-node-dhcp`](examples/cross-node-dhcp) acceptance stack.
+
 See [docs/design.md](docs/design.md) and
 [docs/simple-pxe-acceptance.md](docs/simple-pxe-acceptance.md) for the agreed contract. Images
 can opt into SSH, QEMU Guest Agent, AF_VSOCK HTTP, or cloud-init serial

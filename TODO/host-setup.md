@@ -17,6 +17,9 @@ apply its supported host prerequisites idempotently.
 
 - Add `vm host deps` to report the supported package manager, required runtime
   packages, and optional build dependencies without changing the host.
+- Add `--build-tools` to include system packages such as `xorriso` that are
+  needed only when `vm build` runs on that host; Packer remains separately
+  supplied.
 - Add `sudo vm host deps --install` for explicit dependency installation on
   supported Debian/Ubuntu amd64 hosts.
 - Add `vm host setup` to print the exact binary, AppArmor, udev, module, device,
@@ -61,6 +64,7 @@ Explicit mutation:
 
 ```sh
 sudo vm host deps --install
+sudo vm host deps --install --build-tools
 sudo vm host setup --apply
 sudo build/bin/vm host setup --apply --development
 sudo vm host setup --apply --skip-deps --user-id 1000

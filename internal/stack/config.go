@@ -33,9 +33,16 @@ type ImageConfig struct {
 }
 
 type NetworkConfig struct {
-	Name     string `yaml:"name,omitempty"`
-	MTU      int    `yaml:"mtu,omitempty"`
-	External bool   `yaml:"external,omitempty"`
+	Name      string           `yaml:"name,omitempty"`
+	MTU       int              `yaml:"mtu,omitempty"`
+	External  bool             `yaml:"external,omitempty"`
+	CrossNode *CrossNodeConfig `yaml:"cross_node,omitempty"`
+}
+
+type CrossNodeConfig struct {
+	Segment string `yaml:"segment"`
+	VNI     int    `yaml:"vni"`
+	Port    int    `yaml:"port,omitempty"`
 }
 
 type VMConfig struct {
@@ -226,6 +233,9 @@ func decode(abs string, data []byte) (Config, error) {
 		if network.MTU == 0 && !network.External {
 			network.MTU = 1500
 		}
+		if network.CrossNode != nil && network.CrossNode.Port == 0 {
+			network.CrossNode.Port = 4789
+		}
 		config.Networks[name] = network
 	}
 	for name, vm := range config.VMs {
@@ -309,7 +319,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name":  true,
 		"build": true, "image": true, "profile": true, "network": true,
-		"ip": true, "mac": true, "ready_timeout": true,
+		"ip": true, "mac": true, "ready_timeout": true, "segment": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
@@ -388,12 +398,39 @@ func (c Config) Validate() error {
 			return fmt.Errorf("image %q build entrypoint %q is not a file", tag, entrypoint)
 		}
 	}
+	segments := make(map[string]string)
+	vnis := make(map[int]string)
 	for name, network := range c.Networks {
 		if network.MTU != 0 && (network.MTU < 576 || network.MTU > 65535) {
 			return fmt.Errorf("network %q MTU must be between 576 and 65535", name)
 		}
 		if network.External && network.Name == "" {
 			return fmt.Errorf("external network %q requires name", name)
+		}
+		if network.CrossNode == nil {
+			continue
+		}
+		if network.External {
+			return fmt.Errorf("network %q cannot be both external and cross-node", name)
+		}
+		segment, err := parseUUID(network.CrossNode.Segment)
+		if err != nil {
+			return fmt.Errorf("network %q cross_node segment: %w", name, err)
+		}
+		network.CrossNode.Segment = segment
+		if owner, exists := segments[segment]; exists {
+			return fmt.Errorf("networks %q and %q use the same cross-node segment", owner, name)
+		}
+		segments[segment] = name
+		if network.CrossNode.VNI < 1 || network.CrossNode.VNI > 0xffffff {
+			return fmt.Errorf("network %q cross_node VNI must be between 1 and 16777215", name)
+		}
+		if owner, exists := vnis[network.CrossNode.VNI]; exists {
+			return fmt.Errorf("networks %q and %q use the same cross-node VNI %d", owner, name, network.CrossNode.VNI)
+		}
+		vnis[network.CrossNode.VNI] = name
+		if network.CrossNode.Port < 1 || network.CrossNode.Port > 65535 {
+			return fmt.Errorf("network %q cross_node port must be between 1 and 65535", name)
 		}
 	}
 	published := make(map[string]string)
@@ -462,6 +499,22 @@ func (c Config) Validate() error {
 	}
 	_, err := c.VMOrder()
 	return err
+}
+
+func parseUUID(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if len(value) != 36 || value[8] != '-' || value[13] != '-' || value[18] != '-' || value[23] != '-' {
+		return "", fmt.Errorf("%q is not a canonical UUID", value)
+	}
+	for index, char := range value {
+		if index == 8 || index == 13 || index == 18 || index == 23 {
+			continue
+		}
+		if !strings.ContainsRune("0123456789abcdef", char) {
+			return "", fmt.Errorf("%q is not a canonical UUID", value)
+		}
+	}
+	return value, nil
 }
 
 func (c Config) VMOrder() ([]string, error) {

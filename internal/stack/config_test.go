@@ -229,3 +229,42 @@ func TestLoadRejectsInvalidNICForms(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadNormalizesCrossNodeNetwork(t *testing.T) {
+	config, err := Load(writeConfig(t, `networks:
+  provisioning:
+    mtu: 1300
+    cross_node:
+      segment: 9A8F5D98-7F87-4A75-9F67-DBE3113E2687
+      vni: 7700
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	crossNode := config.Networks["provisioning"].CrossNode
+	if crossNode == nil || crossNode.Segment != "9a8f5d98-7f87-4a75-9f67-dbe3113e2687" ||
+		crossNode.VNI != 7700 || crossNode.Port != 4789 {
+		t.Fatalf("normalized cross-node config = %#v", crossNode)
+	}
+}
+
+func TestLoadRejectsInvalidCrossNodeNetworks(t *testing.T) {
+	for name, networks := range map[string]string{
+		"invalid UUID": `one: {cross_node: {segment: nope, vni: 1}}`,
+		"invalid VNI":  `one: {cross_node: {segment: 9a8f5d98-7f87-4a75-9f67-dbe3113e2687, vni: 16777216}}`,
+		"invalid port": `one: {cross_node: {segment: 9a8f5d98-7f87-4a75-9f67-dbe3113e2687, vni: 1, port: 65536}}`,
+		"external":     `one: {name: host, external: true, cross_node: {segment: 9a8f5d98-7f87-4a75-9f67-dbe3113e2687, vni: 1}}`,
+		"duplicate segment": `
+  one: {cross_node: {segment: 9a8f5d98-7f87-4a75-9f67-dbe3113e2687, vni: 1}}
+  two: {cross_node: {segment: 9a8f5d98-7f87-4a75-9f67-dbe3113e2687, vni: 2}}`,
+		"duplicate VNI": `
+  one: {cross_node: {segment: 9a8f5d98-7f87-4a75-9f67-dbe3113e2687, vni: 1}}
+  two: {cross_node: {segment: 3c22cc4d-d96c-4707-b254-4aecbfd9cc3d, vni: 1}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(writeConfig(t, "networks:\n  "+networks+"\n")); err == nil {
+				t.Fatal("Load succeeded, want cross-node validation error")
+			}
+		})
+	}
+}

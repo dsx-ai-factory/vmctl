@@ -1,6 +1,7 @@
 # Cross-node L2 networks over paired stacks
 
-Status: proposed; depends on `TODO/stack-pairing.md`
+Status: in progress; core two-host DHCP dataplane accepted, with observation,
+reboot, failure, MTU, and teardown hardening remaining
 
 ## Motivation
 
@@ -11,13 +12,13 @@ guest-operated overlays work across hosts without guest changes.
 
 The first delivery targets exactly two Linux hosts. It uses VXLAN to carry
 Ethernet frames over the encrypted point-to-point WireGuard underlay created by
-`vm stack pair`.
+`vm network pair`.
 
 ## Recommended architecture
 
 WireGuard and VXLAN have separate jobs:
 
-- `vm stack pair` supplies authenticated, encrypted L3 reachability between
+- `vm network pair` supplies authenticated, encrypted L3 reachability between
   pair-private IP addresses.
 - One VXLAN VNI per shared segment carries Ethernet frames between the two
   managed bridges.
@@ -117,8 +118,8 @@ Cross-node realization is part of the pair lifecycle rather than an unrelated
 endpoint-oriented `network join` command:
 
 ```sh
-vm stack pair inspect <pair>
-sudo vm stack pair reconcile <pair>
+vm network pair inspect <pair>
+sudo vm network pair reconcile <pair>
 ```
 
 Pair acceptance/completion creates the WireGuard underlay and realizes every
@@ -260,15 +261,38 @@ The implementation must document which reconcile steps require host
   foreign conflicts, partial state, and reboot loss.
 - CLI tests for pair reconcile ordering, unprivileged warnings, idempotency,
   stack teardown refusal, pair removal dependencies, and redacted inspection.
+- Ship one small acceptance image whose boot logic is configured entirely by
+  stack environment variables. On host A it runs dnsmasq with a static address
+  and a bounded DHCP pool; on host B the same image runs only a DHCP client.
+  The image is built or transferred through `vm`, never through a lower-level
+  image or hypervisor command.
 - Exactly two physical-host acceptance nodes proving:
   - an authenticated WireGuard handshake;
   - VXLAN packets use only pair-private addresses;
-  - one DHCP server serves guests on both hosts;
+  - one VM on host A is the only DHCP server and leases an address to one VM on
+    host B;
+  - the host-B VM can reach the host-A VM at the leased subnet address;
   - ARP or IPv6 neighbor discovery crosses the tunnel;
   - broadcast and unicast work bidirectionally;
   - full-size frames obey the declared MTU;
+  - neither stack creates a host network export, VLAN interface, guest-subnet
+    route, or host-side bridge outside the retained `vm` namespace;
   - peer loss leaves local L2 functional; and
   - reboot/reconcile and bilateral cleanup are deterministic.
+
+The canonical live topology is deliberately only two VMs:
+
+```text
+host A vm namespace                              host B vm namespace
+
+DHCP-server VM -- bridge -- VXLAN == WG == VXLAN -- bridge -- DHCP-client VM
+```
+
+The server receives its address, pool, and role through stack `env`; the client
+starts with no configured IPv4 address. Acceptance uses `vm shell --` to prove
+the client acquired a lease from the remote VM and can exchange traffic with
+it. Host-side proof comes from `vm network pair inspect` and `vm network
+inspect`, not ad hoc `ip`, `bridge`, `wg`, QEMU, or namespace commands.
 
 ## Acceptance criteria
 
@@ -276,6 +300,11 @@ The implementation must document which reconcile steps require host
   encrypted Ethernet segment without guest changes.
 - The only cross-host L2 path is VXLAN over the `vm`-managed WireGuard pair.
 - DHCP, neighbor discovery, broadcast, and unicast cross in both directions.
+- A two-VM test proves that the only DHCP server is a guest on the opposite
+  host and that the client requires no preconfigured address.
+- The shared segment requires no host VLAN, guest-subnet route, exported veth,
+  or separately configured host bridge; all L2 realization is owned by `vm`
+  inside its retained namespace.
 - Segment identity, VNI, port, and MTU disagreement fails before incompatible
   bridges are joined.
 - Local-only networks and local traffic are unaffected by pair failure.

@@ -137,6 +137,9 @@ type LinuxManager struct {
 	LookupHostLink        func(string) (HostLink, bool, error)
 	LookupExportNamespace func() (ExportNamespace, bool)
 	EnterExportNamespace  func(context.Context, ExportNamespace) (int, func(), error)
+	EnterPairNamespace    func(context.Context, ExportNamespace, string) (int, error)
+	StartPairNamespace    func(context.Context, string) (int, error)
+	EffectiveUID          func() int
 }
 
 func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
@@ -369,6 +372,15 @@ func (m *LinuxManager) existingNamespace() int {
 		}
 		if machine.Runtime.NamespacePID > 0 && m.Processes.Alive(machine.Runtime.NamespacePID) {
 			return machine.Runtime.NamespacePID
+		}
+	}
+	pairs, err := m.Store.ListStackPairs()
+	if err != nil {
+		return 0
+	}
+	for _, pair := range pairs {
+		if pair.NamespacePID > 0 && m.Processes.Alive(pair.NamespacePID) && ownedPairAnchor(pair.NamespacePID, pair.ID) {
+			return pair.NamespacePID
 		}
 	}
 	return 0

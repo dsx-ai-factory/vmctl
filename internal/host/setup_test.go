@@ -46,7 +46,7 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	var stdout bytes.Buffer
 	runner := &setupRecordingRunner{}
 	manager := testSetupManager(t, t.TempDir(), runner, &stdout)
-	if err := manager.Dependencies(context.Background(), false); err != nil {
+	if err := manager.Dependencies(context.Background(), false, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.commands) != 0 || !strings.Contains(stdout.String(), "wireguard-tools") || !strings.Contains(stdout.String(), "No changes made") {
@@ -58,11 +58,11 @@ func TestDependenciesInstallUsesAptExplicitly(t *testing.T) {
 	var stdout bytes.Buffer
 	runner := &setupRecordingRunner{}
 	manager := testSetupManager(t, t.TempDir(), runner, &stdout)
-	if err := manager.Dependencies(context.Background(), true); err != nil {
+	if err := manager.Dependencies(context.Background(), true, true); err != nil {
 		t.Fatal(err)
 	}
 	commands := strings.Join(runner.commands, "\n")
-	if !strings.Contains(commands, "apt-get update") || !strings.Contains(commands, "apt-get install -y") || !strings.Contains(commands, "wireguard-tools") {
+	if !strings.Contains(commands, "apt-get update") || !strings.Contains(commands, "apt-get install -y") || !strings.Contains(commands, "wireguard-tools") || !strings.Contains(commands, "xorriso") {
 		t.Fatalf("dependency commands:\n%s", commands)
 	}
 }
@@ -73,7 +73,7 @@ func TestDependenciesInstallRequiresRoot(t *testing.T) {
 	manager := testSetupManager(t, t.TempDir(), runner, &stdout)
 	manager.EffectiveUID = func() int { return 1000 }
 	manager.RealUID = func() int { return 1000 }
-	err := manager.Dependencies(context.Background(), true)
+	err := manager.Dependencies(context.Background(), true, false)
 	if err == nil || !strings.Contains(err.Error(), "sudo") || len(runner.commands) != 0 {
 		t.Fatalf("Dependencies error = %v, commands = %#v", err, runner.commands)
 	}
