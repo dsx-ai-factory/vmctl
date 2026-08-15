@@ -155,9 +155,10 @@
   their namespace may vanish concurrently with VM termination.
 - QEMU runs in the host network namespace and holds the per-user user and
   network namespaces open as inherited file descriptors. Retaining both lets
-  later unprivileged commands inspect exported links safely. One private L2 TAP
-  descriptor per managed NIC is opened in that namespace and passed directly
-  to QEMU.
+  later unprivileged commands recover a namespace anchor after the original
+  holder process exits, so independently restarted VMs rejoin the existing L2
+  bridges. One private L2 TAP descriptor per managed NIC is opened in that
+  namespace and passed directly to QEMU.
 - Durable SQLite state describes networks and machines that should exist.
   SQLite WAL transactions allow concurrent readers while serializing focused
   mutations; no `vm` daemon or system SQLite installation is required. Kernel

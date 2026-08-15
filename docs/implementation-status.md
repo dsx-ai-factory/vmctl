@@ -53,8 +53,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   Wi-Fi, VPN, DNS, and route failover follow the host routing policy. QEMU runs
   in the host namespace while private L2 uses inherited TAP and network-
   namespace file descriptors.
-- Detached QEMUs retain the shared namespace; canonical SQLite network state is
-  replayed whenever a new namespace is required.
+- Detached QEMUs retain the shared user and network namespace descriptors.
+  Later CLI invocations recover an anchor from a running QEMU before preparing
+  a restarted VM, preserving shared L2 connectivity; canonical SQLite network
+  state is replayed only when a genuinely new namespace is required.
 - Durable single-uplink network exports with stable veth names and MACs,
   explicit `network export`/`hide`, desired-versus-observed drift reporting,
   concise host `CAP_NET_ADMIN` guidance, and post-reboot stack-up repair
@@ -147,6 +149,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   user/network namespace descriptors, later namespace re-entry, the exact
   CAP_NET_ADMIN retry guidance, clean intent rollback, and removal of the
   validation VM.
+- Live NICo gateway and site-controller restart recovery across separate CLI
+  invocations, proving namespace re-entry preserves both private network planes,
+  all three K3s nodes return Ready, and the reduced NICo Core verification
+  passes after the documented Vault re-unseal workflow.
 - Live tower-driven NICo Core deployment from a pinned source image using a
   `valueFrom.env` K3s credential, exactly three Ready controller nodes, tower
   vsock health, the `10.120.0.176` service VIP, host port publication, expected

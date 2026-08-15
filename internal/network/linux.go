@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,6 +34,7 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
 
 type NamespaceProcesses interface {
 	Start(context.Context) (int, error)
+	Restore(context.Context, int) (int, error)
 	Stop(int) error
 	Alive(int) bool
 }
@@ -45,6 +47,48 @@ func (ExecNamespaceProcesses) Start(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("inspect host network namespace: %w", err)
 	}
 	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", "sleep", "infinity")
+	return startNamespaceProcess(ctx, command, func(targetNamespace string) bool {
+		return targetNamespace != hostNamespace
+	})
+}
+
+func (ExecNamespaceProcesses) Restore(ctx context.Context, qemuPID int) (int, error) {
+	netNamespace, err := retainedNamespace(qemuPID, "net:[")
+	if err != nil {
+		return 0, fmt.Errorf("find retained network namespace: %w", err)
+	}
+	userNamespace, err := retainedNamespace(qemuPID, "user:[")
+	if err != nil {
+		return 0, fmt.Errorf("find retained user namespace: %w", err)
+	}
+	wantedNamespace, err := os.Readlink(netNamespace)
+	if err != nil {
+		return 0, fmt.Errorf("inspect retained network namespace: %w", err)
+	}
+	command := exec.Command("nsenter", "--user="+userNamespace, "--preserve-credentials",
+		"--net="+netNamespace, "--", "sleep", "infinity")
+	return startNamespaceProcess(ctx, command, func(targetNamespace string) bool {
+		return targetNamespace == wantedNamespace
+	})
+}
+
+func retainedNamespace(pid int, prefix string) (string, error) {
+	directory := fmt.Sprintf("/proc/%d/fd", pid)
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(directory, entry.Name())
+		target, readErr := os.Readlink(path)
+		if readErr == nil && strings.HasPrefix(target, prefix) {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("QEMU process %d has no %s namespace file descriptor", pid, strings.TrimSuffix(prefix, ":["))
+}
+
+func startNamespaceProcess(ctx context.Context, command *exec.Cmd, ready func(string) bool) (int, error) {
 	if err := command.Start(); err != nil {
 		return 0, fmt.Errorf("start rootless network namespace: %w", err)
 	}
@@ -58,7 +102,7 @@ func (ExecNamespaceProcesses) Start(ctx context.Context) (int, error) {
 			return 0, fmt.Errorf("rootless network namespace process exited; install the vm AppArmor profile on Ubuntu")
 		}
 		targetNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
-		if readErr == nil && targetNamespace != hostNamespace {
+		if readErr == nil && ready(targetNamespace) {
 			return pid, nil
 		}
 		select {
@@ -274,11 +318,44 @@ func (m *LinuxManager) namespace(ctx context.Context) (anchor, holder int, err e
 	if anchor = m.existingNamespace(); anchor != 0 {
 		return anchor, 0, nil
 	}
+	anchor, err = m.restoreNamespace(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if anchor != 0 {
+		return anchor, anchor, nil
+	}
 	holder, err = m.Processes.Start(ctx)
 	if err != nil {
 		return 0, 0, err
 	}
 	return holder, holder, nil
+}
+
+func (m *LinuxManager) restoreNamespace(ctx context.Context) (int, error) {
+	machines, err := m.Store.List()
+	if err != nil {
+		return 0, err
+	}
+	var restoreErr error
+	for _, machine := range machines {
+		if machine.State == domain.MachineStopped || machine.Runtime == nil || machine.Runtime.PIDFile == "" {
+			continue
+		}
+		qemuPID, readErr := readPID(machine.Runtime.PIDFile)
+		if readErr != nil || !processAlive(qemuPID) {
+			continue
+		}
+		anchor, currentErr := m.Processes.Restore(ctx, qemuPID)
+		if currentErr == nil {
+			return anchor, nil
+		}
+		restoreErr = currentErr
+	}
+	if restoreErr != nil {
+		return 0, fmt.Errorf("restore shared network namespace: %w", restoreErr)
+	}
+	return 0, nil
 }
 
 func (m *LinuxManager) existingNamespace() int {

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -22,8 +23,10 @@ type recordingRunner struct {
 }
 
 type fakeProcesses struct {
-	next    int
-	stopped []int
+	next       int
+	restored   int
+	restorePID int
+	stopped    []int
 }
 
 func fakeNetworkFiles(t *testing.T, manager *LinuxManager) {
@@ -34,11 +37,15 @@ func fakeNetworkFiles(t *testing.T, manager *LinuxManager) {
 }
 
 func (p *fakeProcesses) Start(context.Context) (int, error) { return p.next, nil }
+func (p *fakeProcesses) Restore(_ context.Context, pid int) (int, error) {
+	p.restorePID = pid
+	return p.restored, nil
+}
 func (p *fakeProcesses) Stop(pid int) error {
 	p.stopped = append(p.stopped, pid)
 	return nil
 }
-func (p *fakeProcesses) Alive(pid int) bool { return pid == p.next }
+func (p *fakeProcesses) Alive(pid int) bool { return pid == p.next || pid == p.restored }
 
 func (r *recordingRunner) Run(_ context.Context, name string, args ...string) error {
 	command := name + " " + strings.Join(args, " ")
@@ -133,6 +140,36 @@ func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("commands missing %q:\n%s", want, joined)
 		}
+	}
+}
+
+func TestPrepareRestoresNamespaceRetainedByRunningQEMU(t *testing.T) {
+	store := state.New(t.TempDir())
+	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(domain.Machine{
+		ID: "running-machine", Name: "running", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{PIDFile: pidFile, NamespacePID: 111},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	processes := &fakeProcesses{next: 4242, restored: 5252}
+	runner := &recordingRunner{}
+	manager := &LinuxManager{Store: store, Runner: runner, Processes: processes}
+	fakeNetworkFiles(t, manager)
+	attachment, err := manager.Prepare(context.Background(), domain.Machine{
+		ID: "new-machine", NICs: []domain.MachineNIC{{NetworkName: "default"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processes.restorePID != os.Getpid() || attachment.NamespacePID != 5252 || attachment.NamespaceHolderPID != 5252 {
+		t.Fatalf("namespace was not restored: pid=%d attachment=%#v", processes.restorePID, attachment)
+	}
+	if joined := strings.Join(runner.commands, "\n"); !strings.Contains(joined, "nsenter --target 5252") {
+		t.Fatalf("network was not prepared in restored namespace:\n%s", joined)
 	}
 }
 
