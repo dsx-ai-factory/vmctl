@@ -7,6 +7,17 @@
 - Build local binaries with `just build`. The recipe writes executables to
   `build/bin/`; use those binaries instead of installed copies when possible.
 
+## VM operations
+
+- Perform all image builds, VM lifecycle operations, stack operations, and
+  acceptance runs through the repository-built `vm` CLI in `build/bin/`.
+- Never invoke Packer, QEMU, `qemu-img`, or another underlying image-builder or
+  hypervisor tool directly. Do not create manual disks, overlays, config drives,
+  or one-off VM launches to bypass the `vm` CLI, including for debugging or
+  verification.
+- If the `vm` CLI cannot perform a required workflow, stop and report the CLI
+  limitation instead of working around it with lower-level tools.
+
 ## Version control
 
 - Do not push commits or branches automatically. Run `git push` only when the
