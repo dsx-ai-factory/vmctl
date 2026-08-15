@@ -15,6 +15,7 @@ import (
 
 	vmbuild "github.com/awrenn/vm/internal/build"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/guestenv"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	"gopkg.in/yaml.v3"
 )
@@ -50,6 +51,7 @@ type VMConfig struct {
 	NICs         []NICConfig             `yaml:"nics,omitempty"`
 	AllowEgress  bool                    `yaml:"allow_egress,omitempty"`
 	Publish      []PortPublicationConfig `yaml:"publish,omitempty"`
+	Env          map[string]string       `yaml:"env,omitempty"`
 	WaitReady    bool                    `yaml:"wait_ready,omitempty"`
 	ReadyTimeout string                  `yaml:"ready_timeout,omitempty"`
 	Probes       *ProbeConfig            `yaml:"probes,omitempty"`
@@ -239,6 +241,17 @@ func rejectCoercedStrings(node *yaml.Node) error {
 					}
 				}
 			}
+			if key.Value == "env" && value.Kind == yaml.MappingNode {
+				for envIndex := 0; envIndex+1 < len(value.Content); envIndex += 2 {
+					envKey, envValue := value.Content[envIndex], value.Content[envIndex+1]
+					if envKey.Kind != yaml.ScalarNode || envKey.Tag != "!!str" {
+						return fmt.Errorf("line %d: env names must be strings", envKey.Line)
+					}
+					if envValue.Kind != yaml.ScalarNode || envValue.Tag != "!!str" {
+						return fmt.Errorf("line %d: env value for %q must be a string", envValue.Line, envKey.Value)
+					}
+				}
+			}
 		}
 	}
 	for _, child := range node.Content {
@@ -293,6 +306,9 @@ func (c Config) Validate() error {
 			if _, ok := c.Builds[vm.Build]; !ok {
 				return fmt.Errorf("VM %q references unknown build %q", name, vm.Build)
 			}
+		}
+		if err := guestenv.Validate(vm.Env); err != nil {
+			return fmt.Errorf("VM %q env: %w", name, err)
 		}
 		seenNetworks := make(map[string]bool, len(vm.NICs))
 		seenMACs := make(map[string]bool, len(vm.NICs))

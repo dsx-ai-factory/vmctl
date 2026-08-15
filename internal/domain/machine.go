@@ -15,6 +15,7 @@ type Machine struct {
 	Name                 string             `json:"name"`
 	Image                string             `json:"image"`
 	DiskPath             string             `json:"disk_path,omitempty"`
+	ConfigDrivePath      string             `json:"config_drive_path,omitempty"`
 	Arch                 string             `json:"arch"`
 	Profile              string             `json:"profile,omitempty"`
 	MachineType          string             `json:"machine_type,omitempty"`
@@ -26,6 +27,7 @@ type Machine struct {
 	NICs                 []MachineNIC       `json:"nics"`
 	AllowEgress          bool               `json:"allow_egress,omitempty"`
 	Publications         []PortPublication  `json:"publications,omitempty"`
+	Env                  map[string]string  `json:"env,omitempty"`
 	BootOnceNetwork      bool               `json:"boot_once_network,omitempty"`
 	VsockCID             uint32             `json:"vsock_cid"`
 	SSHUser              string             `json:"ssh_user"`

@@ -209,6 +209,9 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 	if diskPath != "" {
 		args = append(args, "-drive", "file="+diskPath+",if=virtio,format=qcow2")
 	}
+	if machine.ConfigDrivePath != "" {
+		args = append(args, "-drive", "file="+machine.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
+	}
 	if machine.BootOnceNetwork {
 		// Fall back to PXE while the disk is still unbootable. This permits a
 		// provisioning environment to reboot into a second PXE stage before the

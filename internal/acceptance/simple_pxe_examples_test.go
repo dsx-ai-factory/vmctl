@@ -24,7 +24,7 @@ func TestSimplePXEExampleUsesStackConfig(t *testing.T) {
 	if _, err := vmstack.Load(filepath.Join("..", "..", "examples", "simple-pxe", "vm.yaml")); err != nil {
 		t.Fatalf("simple-pxe stack does not validate: %v", err)
 	}
-	for _, want := range []string{"nat-gateway:", "pxe-server:", "dhcp-server:", "workload:", "allow_egress: true", "wait_ready: true"} {
+	for _, want := range []string{"nat-gateway:", "pxe-server:", "dhcp-server:", "workload:", "allow_egress: true", "wait_ready: true", "DHCP_CIDR: 10.77.0.0/24", "provider: cloud-init"} {
 		if !strings.Contains(string(config), want) {
 			t.Fatalf("simple-pxe config missing %q", want)
 		}
@@ -40,7 +40,7 @@ func TestSimplePXERoleAndPXEContractsAreExplicit(t *testing.T) {
 	dhcp := readSimplePXE(t, "dhcp-server", "Image.pkr.hcl")
 	pxe := readSimplePXE(t, "pxe-server", "Image.pkr.hcl")
 	workload := readSimplePXE(t, "workload", "Image.pkr.hcl")
-	for _, want := range []string{"10.77.0.97,10.77.0.110", "dhcp-boot=boot.ipxe", "10.77.0.2"} {
+	for _, want := range []string{"/etc/vm/environment", "DHCP_CIDR", `ip -o link show`, "ipaddress.ip_network", "dhcp-range=", "dhcp-boot=boot.ipxe", "VM-GUEST-ENV/1 READY"} {
 		if !strings.Contains(dhcp, want) {
 			t.Fatalf("DHCP build missing %q", want)
 		}

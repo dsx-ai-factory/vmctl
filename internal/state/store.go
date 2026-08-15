@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
@@ -350,6 +351,7 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 			}
 			result = source
 			result.NICs = append([]domain.MachineNIC(nil), source.NICs...)
+			result.Env = maps.Clone(source.Env)
 			result.ID = clone.ID
 			result.Name = clone.Name
 			for index := range result.NICs {
@@ -362,6 +364,9 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 			result.VsockCID = clone.VsockCID
 			if clone.DiskPath != "" {
 				result.DiskPath = clone.DiskPath
+			}
+			if clone.ConfigDrivePath != "" {
+				result.ConfigDrivePath = clone.ConfigDrivePath
 			}
 			result.State = domain.MachineStopped
 			result.Runtime = nil

@@ -19,7 +19,8 @@ type sqlRunner interface {
 
 const machineColumns = `id, name, image, disk_path, arch, profile, machine_type,
 cpu_model, nic_model, firmware, cpus, memory_mib, network_name, mac, ip,
-allow_egress, boot_once_network, vsock_cid, ssh_user, state, created_at, stack`
+allow_egress, boot_once_network, vsock_cid, ssh_user, state, created_at, stack,
+config_drive_path`
 
 func listMachines(r sqlRunner) ([]domain.Machine, error) {
 	return queryMachines(r, `SELECT `+machineColumns+` FROM machines ORDER BY created_at, id`)
@@ -67,6 +68,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB, &legacyNetwork,
 		&legacyMAC, &legacyIP, &allowEgress, &bootOnce, &machine.VsockCID,
 		&machine.SSHUser, &state, &createdAt, &machine.Stack,
+		&machine.ConfigDrivePath,
 	)
 	if err != nil {
 		return machine, fmt.Errorf("decode machine row: %w", err)
@@ -83,6 +85,28 @@ func scanMachine(row scanner) (domain.Machine, error) {
 
 func hydrateMachine(r sqlRunner, machine *domain.Machine) error {
 	ctx := context.Background()
+	environmentRows, err := r.QueryContext(ctx, `SELECT name, value
+FROM machine_environment WHERE machine_id = ? ORDER BY name`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load environment for machine %q: %w", machine.Name, err)
+	}
+	for environmentRows.Next() {
+		var name, value string
+		if err := environmentRows.Scan(&name, &value); err != nil {
+			environmentRows.Close()
+			return fmt.Errorf("decode environment for machine %q: %w", machine.Name, err)
+		}
+		if machine.Env == nil {
+			machine.Env = make(map[string]string)
+		}
+		machine.Env[name] = value
+	}
+	if err := environmentRows.Close(); err != nil {
+		return fmt.Errorf("close environment for machine %q: %w", machine.Name, err)
+	}
+	if err := environmentRows.Err(); err != nil {
+		return fmt.Errorf("read environment for machine %q: %w", machine.Name, err)
+	}
 	publicationRows, err := r.QueryContext(ctx, `SELECT listen_address, host_port, guest_port, protocol
 FROM machine_port_publications WHERE machine_id = ? ORDER BY protocol, host_port`, machine.ID)
 	if err != nil {
@@ -224,15 +248,22 @@ func insertMachine(r sqlRunner, machine domain.Machine) error {
 		legacyIP = machine.NICs[0].IP
 	}
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, machine.DiskPath, machine.Arch,
 		machine.Profile, machine.MachineType, machine.CPUModel, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB, legacyNetwork, legacyMAC,
 		legacyIP, boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
+		machine.ConfigDrivePath,
 	)
 	if err != nil {
 		return err
+	}
+	for name, value := range machine.Env {
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_environment (
+machine_id, name, value) VALUES (?, ?, ?)`, machine.ID, name, value); err != nil {
+			return err
+		}
 	}
 	for ordinal, nic := range machine.NICs {
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_nics (

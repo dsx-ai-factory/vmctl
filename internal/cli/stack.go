@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -216,9 +217,11 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		if vm.Probes != nil {
 			c.stackProbeOverride = vm.Probes.Override
 		}
+		c.stackEnv = vm.Env
 		code := c.run(runArgs)
 		c.stackOwner = ""
 		c.stackProbeOverride = nil
+		c.stackEnv = nil
 		if code != 0 {
 			return code
 		}
@@ -322,6 +325,9 @@ func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VM
 	}
 	if !reflect.DeepEqual(machine.ProbeOverride, override) {
 		return fmt.Errorf("machine %q probe override changed; run stack down before recreating it", machine.Name)
+	}
+	if !maps.Equal(machine.Env, vm.Env) {
+		return fmt.Errorf("machine %q environment changed; run stack down before recreating it", machine.Name)
 	}
 	return nil
 }

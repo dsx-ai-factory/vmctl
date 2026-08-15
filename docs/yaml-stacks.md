@@ -24,7 +24,7 @@ peers.
 
 Builds require `directory` and `tag`. A VM requires exactly one of
 `build` or `image`; it may also set `profile`, `cpus`, `memory_mib`, `nics`,
-`allow_egress`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
+`allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
 `nics` is an ordered sequence whose entries require `network` and may set
 optional `ip` and `mac` values:
 
@@ -46,6 +46,12 @@ normalized and become part of the immutable stack definition. A VM cannot
 attach the same network twice or repeat a MAC. Existing singular `network`,
 `ip`, and `mac` fields remain a one-NIC input compatibility form; mixing them
 with `nics` is rejected, and `stack config` emits the normalized `nics` form.
+
+`env` is a strict map of runtime configuration strings. It becomes a root-only
+`/etc/vm/environment` file through a generated NoCloud seed and is immutable
+for the lifetime of the stack machine. It is plaintext and must not carry
+secrets. See [guest-environment.md](guest-environment.md) for the image hook,
+validation, lifecycle, and security contract.
 
 `probes` uses the structured override model documented in
 [health-probes.md](health-probes.md); an SSH readiness probe may set `reboots` to require a

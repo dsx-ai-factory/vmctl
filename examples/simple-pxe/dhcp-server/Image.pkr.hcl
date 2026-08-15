@@ -72,18 +72,45 @@ build {
   }
 
   provisioner "file" {
-    destination = "/tmp/vm-dhcp.conf"
-    content     = <<-DNSMASQ
-      interface=enp0s3
-      bind-interfaces
-      dhcp-authoritative
-      dhcp-range=10.77.0.97,10.77.0.110,255.255.255.0,12h
-      dhcp-option=option:router,10.77.0.1
-      dhcp-option=option:dns-server,10.77.0.3
-      server=1.1.1.1
-      server=8.8.8.8
-      dhcp-boot=boot.ipxe,pxe-server,10.77.0.2
-    DNSMASQ
+    destination = "/tmp/vm-first-boot"
+    content     = <<-SCRIPT
+      #!/bin/sh
+      set -eu
+      trap 'printf "%s\\n" "VM-GUEST-ENV/1 ERROR" >/dev/ttyS0' EXIT
+      . /etc/vm/environment
+      if [ -z "$DHCP_CIDR" ]; then
+        echo "DHCP_CIDR is required" >&2
+        exit 1
+      fi
+      interface=$(ip -o link show | awk -F': ' '$2 != "lo" {sub(/@.*/, "", $2); print $2; exit}')
+      if [ -z "$interface" ]; then
+        echo "no DHCP interface found" >&2
+        exit 1
+      fi
+      python3 - "$DHCP_CIDR" "$interface" > /etc/dnsmasq.d/vm.conf <<'PYTHON'
+      import ipaddress
+      import sys
+
+      network = ipaddress.ip_network(sys.argv[1], strict=True)
+      interface = sys.argv[2]
+      if network.version != 4 or network.num_addresses < 16:
+          raise SystemExit("DHCP_CIDR must be an IPv4 network with at least 16 addresses")
+      address = lambda offset: str(network.network_address + offset)
+      print(f"interface={interface}")
+      print("bind-interfaces")
+      print("dhcp-authoritative")
+      print(f"dhcp-range={address(10)},{network.broadcast_address - 2},{network.netmask},12h")
+      print(f"dhcp-option=option:router,{address(1)}")
+      print(f"dhcp-option=option:dns-server,{address(3)}")
+      print("server=1.1.1.1")
+      print("server=8.8.8.8")
+      print(f"dhcp-boot=boot.ipxe,pxe-server,{address(2)}")
+      PYTHON
+      dnsmasq --test
+      systemctl restart dnsmasq
+      printf "%s\\n" "VM-GUEST-ENV/1 READY" >/dev/ttyS0
+      trap - EXIT
+    SCRIPT
   }
 
   provisioner "file" {
@@ -105,10 +132,11 @@ build {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dnsmasq socat",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dnsmasq python3 socat",
       "sudo install -m 0644 /tmp/90-vm.yaml /etc/netplan/90-vm.yaml",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
-      "sudo install -m 0644 /tmp/vm-dhcp.conf /etc/dnsmasq.d/vm.conf",
+      "sudo install -d -m 0755 /usr/local/libexec",
+      "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
       "sudo systemctl enable dnsmasq vm-vsock-ssh.service",
       "sudo cloud-init clean --logs"

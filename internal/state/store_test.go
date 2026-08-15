@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -33,6 +34,27 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 	}
 	if machines, err := store.List(); err != nil || len(machines) != 0 {
 		t.Fatalf("List() = %#v, %v", machines, err)
+	}
+}
+
+func TestGuestEnvironmentPersists(t *testing.T) {
+	dir := t.TempDir()
+	store := New(dir)
+	machine := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "dhcp",
+		ConfigDrivePath: "/state/machines/aa/config-drive.img",
+		Env:             map[string]string{"DHCP_CIDR": "10.0.0.0/8", "EMPTY": ""},
+		State:           domain.MachineStopped, CreatedAt: time.Now(),
+	}
+	if err := store.Add(machine); err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(dir).Resolve("dhcp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ConfigDrivePath != machine.ConfigDrivePath || !reflect.DeepEqual(got.Env, machine.Env) {
+		t.Fatalf("persisted guest environment = %#v, drive %q", got.Env, got.ConfigDrivePath)
 	}
 }
 
@@ -262,10 +284,10 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 {
-		t.Fatalf("migration version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("migration version = %d, want 5", version)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -309,6 +331,40 @@ func TestGooseUpgradesVersionTwoStateWithEmptyExports(t *testing.T) {
 	}
 	if network, err := store.ResolveNetwork("lab"); err != nil || network.ID != "network-id" {
 		t.Fatalf("network after version 2 upgrade = %#v, %v", network, err)
+	}
+}
+
+func TestGooseUpgradesVersionFourStateWithEmptyEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationFS, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(context.Background(), 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO machines VALUES (
+'machine-id', 'node', '', '', 'x86_64', '', '', '', '', '', 1, 512,
+'default', '', '', 0, 0, 3, 'vm', 'stopped', '2026-08-14T00:00:00Z', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	machine, err := New(dir).Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.ConfigDrivePath != "" || len(machine.Env) != 0 {
+		t.Fatalf("version 4 environment = %#v, drive = %q", machine.Env, machine.ConfigDrivePath)
 	}
 }
 
@@ -587,6 +643,7 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	store := New(t.TempDir())
 	source := domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped,
+		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"},
 		NICs: []domain.MachineNIC{
 			{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:11", IP: "10.0.0.2/24"},
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:12", IP: "10.1.0.2/24"},
@@ -595,7 +652,10 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	if err := store.Add(source); err != nil {
 		t.Fatal(err)
 	}
-	clone, err := store.Clone("aa", domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "copy", CreatedAt: time.Now()})
+	clone, err := store.Clone("aa", domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "copy",
+		ConfigDrivePath: "/machines/copy/config-drive.img", CreatedAt: time.Now(),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,6 +664,9 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	}
 	if len(clone.NICs) != 2 || clone.NICs[0].IP != source.NICs[0].IP || clone.NICs[0].MAC == source.NICs[0].MAC || clone.NICs[1].MAC == source.NICs[1].MAC {
 		t.Fatalf("clone NIC identities = %#v", clone.NICs)
+	}
+	if clone.ConfigDrivePath != "/machines/copy/config-drive.img" || clone.Env["ROLE"] != "worker" {
+		t.Fatalf("clone guest environment = %#v, drive = %q", clone.Env, clone.ConfigDrivePath)
 	}
 }
 

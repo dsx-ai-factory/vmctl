@@ -55,6 +55,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Managed Ed25519 identity, virtio-vsock SSH, known hosts, interactive
   `vm shell`, and quoted inline command execution with standard-stream and exit-
   status passthrough.
+- Strict stack guest-environment maps persisted in SQLite and delivered through
+  machine-owned, root-only NoCloud VFAT seeds, with immutable drift detection,
+  clone-safe instance identity, and an optional first-boot image hook.
 - Versioned, pluggable SSH, QEMU Guest Agent, AF_VSOCK HTTP, and explicit
   cloud-init serial-marker probes. Image metadata and structured machine
   overrides resolve to a persisted effective registration; `--wait-ready`
@@ -101,6 +104,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Interactive and inline `vm shell` SSH construction, including literal
   argument quoting, required `--`, TTY selection, standard streams, and remote
   exit-status propagation.
+- Guest-environment schema and coercion rejection, key/value and size limits,
+  deterministic shell quoting, CIDATA contents and permissions, SQLite
+  round-trips, QEMU attachment, stack drift, and configurable DHCP example
+  contract tests.
+- Live guest-environment boot through `vm stack up`, including the cloud-init
+  success marker, exact `DHCP_CIDR='10.77.0.0/24'` guest file, and dnsmasq
+  configuration derived from that CIDR, followed by cleanup through
+  `vm stack down`.
 - Network-export migration, stable identity, privilege rollback, live-safe
   command construction, hide/repair, drift classification, and stack warning
   unit tests.

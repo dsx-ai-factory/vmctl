@@ -807,6 +807,8 @@ networks:
 vms:
   first:
     build: base
+    env:
+      DHCP_CIDR: 10.0.0.0/8
     allow_egress: true
     publish:
       - {host_port: 8888, guest_port: 80, protocol: tcp}
@@ -863,6 +865,20 @@ vms:
 		if name == "first" && (len(machine.NICs) != 2 || machine.NICs[0].MAC != "02:00:00:00:00:11" || machine.NICs[1].NetworkName != "data") {
 			t.Fatalf("multi-NIC stack machine = %#v", machine.NICs)
 		}
+		if name == "first" && (machine.Env["DHCP_CIDR"] != "10.0.0.0/8" || machine.ConfigDrivePath == "") {
+			t.Fatalf("guest environment = %#v, config drive = %q", machine.Env, machine.ConfigDrivePath)
+		}
+	}
+	changedConfig := strings.Replace(config, "DHCP_CIDR: 10.0.0.0/8", "DHCP_CIDR: 10.1.0.0/16", 1)
+	if err := os.WriteFile(configPath, []byte(changedConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 || !strings.Contains(stderr.String(), "environment changed") {
+		t.Fatalf("changed environment code/stderr = %d %q", code, stderr.String())
+	}
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if code := c.Run([]string{"destroy", "first"}); code != 1 {
 		t.Fatalf("imperative destroy of stack VM code = %d, want 1", code)

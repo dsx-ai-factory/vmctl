@@ -80,6 +80,42 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 	}
 }
 
+func TestLoadGuestEnvironment(t *testing.T) {
+	config, err := Load(writeConfig(t, `vms:
+  dhcp:
+    image: demo/dhcp
+    env:
+      DHCP_CIDR: 10.0.0.0/8
+      EMPTY: ""
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.VMs["dhcp"].Env["DHCP_CIDR"]; got != "10.0.0.0/8" {
+		t.Fatalf("DHCP_CIDR = %q", got)
+	}
+	normalized, err := Marshal(config)
+	if err != nil || !strings.Contains(string(normalized), "DHCP_CIDR: 10.0.0.0/8") {
+		t.Fatalf("normalized environment = %q, %v", normalized, err)
+	}
+}
+
+func TestLoadRejectsInvalidGuestEnvironment(t *testing.T) {
+	for name, environment := range map[string]string{
+		"invalid name":    "1CIDR: value",
+		"numeric value":   "PORT: 53",
+		"boolean value":   "ENABLED: true",
+		"multiline value": "VALUE: |\n        one\n        two",
+	} {
+		t.Run(name, func(t *testing.T) {
+			data := "vms:\n  node:\n    image: demo/node\n    env:\n      " + environment + "\n"
+			if _, err := Load(writeConfig(t, data)); err == nil {
+				t.Fatal("Load succeeded, want environment validation error")
+			}
+		})
+	}
+}
+
 func TestLoadNormalizesOrderedNICsAndLegacyForm(t *testing.T) {
 	config, err := Load(writeConfig(t, `networks:
   admin: {}

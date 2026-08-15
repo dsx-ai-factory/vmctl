@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -22,6 +23,7 @@ import (
 	vmbuild "github.com/awrenn/vm/internal/build"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/identity"
@@ -57,6 +59,7 @@ type CLI struct {
 	Reconciler         RuntimeReconciler
 	stackOwner         string
 	stackProbeOverride *domain.ProbeOverride
+	stackEnv           map[string]string
 }
 
 type ImageBuilder interface {
@@ -505,6 +508,7 @@ func (c *CLI) run(args []string) int {
 		AllowEgress: *allowEgress, Publications: parsedPublications, BootOnceNetwork: image.BootOnceNetwork,
 		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
 		ImageProbes: image.Probes, ProbeOverride: probeOverride, Probes: effectiveProbes,
+		Env:   maps.Clone(c.stackEnv),
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 		Stack: c.stackOwner,
 	}
@@ -525,6 +529,11 @@ func (c *CLI) run(args []string) int {
 	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(errors.New("CPU and memory values must be positive"))
+	}
+	machine.ConfigDrivePath, err = guestenv.CreateConfigDrive(machineDir, machine.ID, machine.Env)
+	if err != nil {
+		_ = os.RemoveAll(machineDir)
+		return c.fail(err)
 	}
 	if err := c.Store.Add(machine); err != nil {
 		_ = os.RemoveAll(machineDir)
@@ -1198,12 +1207,17 @@ func (c *CLI) clone(args []string) int {
 			return c.fail(err)
 		}
 	}
+	configDrivePath, err := guestenv.CreateConfigDrive(machineDir, id, source.Env)
+	if err != nil {
+		_ = os.RemoveAll(machineDir)
+		return c.fail(err)
+	}
 	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{
 		ID: id, Name: *name, VsockCID: vsock.CIDForID(id),
-		DiskPath: diskPath, CreatedAt: time.Now().UTC(),
+		DiskPath: diskPath, ConfigDrivePath: configDrivePath, CreatedAt: time.Now().UTC(),
 	})
 	if err != nil {
-		if diskPath != "" {
+		if diskPath != "" || configDrivePath != "" {
 			_ = os.RemoveAll(machineDir)
 		}
 		return c.fail(err)

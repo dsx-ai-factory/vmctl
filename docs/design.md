@@ -45,6 +45,12 @@
   build-only `PKR_VAR_vm_ssh_private_key_file`. A shell-capable image must
   declare those variables, install the public key for the manifest's explicit
   `vm.ssh_user`, and bridge guest vsock port 22 to its loopback SSH service.
+- Stack VM `env` maps are literal, plaintext runtime image configuration. `vm`
+  persists them with the machine and attaches a machine-owned NoCloud seed that
+  writes a root-only `/etc/vm/environment` before optionally invoking the
+  image's `/usr/local/libexec/vm-first-boot` hook. Environment drift requires
+  recreation; it never silently edits a running guest. See
+  [guest-environment.md](guest-environment.md).
 - `--wait-ready` uses the image or machine's explicit readiness probe. It fails
   before launch when no readiness probe is registered. SSH is one provider,
   not a universal guest requirement. An SSH probe on a network-boot image must
