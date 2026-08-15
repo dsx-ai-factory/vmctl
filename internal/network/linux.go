@@ -18,6 +18,7 @@ import (
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/macaddr"
 	"github.com/awrenn/vm/internal/state"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type CommandRunner interface {
@@ -27,11 +28,7 @@ type CommandRunner interface {
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
-	command := exec.CommandContext(ctx, name, args...)
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, output)
-	}
-	return nil
+	return subprocess.Run(ctx, subprocess.Spec{Operation: "network command", Executable: name, Arguments: args})
 }
 
 type NamespaceProcesses interface {
@@ -262,10 +259,9 @@ func openTapFile(ctx context.Context, namespacePID int, tap string) (*os.File, e
 	if err != nil {
 		return nil, err
 	}
-	command := exec.CommandContext(ctx, "nsenter", "--target", strconv.Itoa(namespacePID), "--user", "--preserve-credentials", "--net", "--", executable, "_tap-open", tap, "3")
-	command.ExtraFiles = []*os.File{child}
-	if output, err := command.Output(); err != nil {
-		return nil, fmt.Errorf("open TAP helper: %w: %s", err, output)
+	arguments := []string{"--target", strconv.Itoa(namespacePID), "--user", "--preserve-credentials", "--net", "--", executable, "_tap-open", tap, "3"}
+	if _, err := subprocess.Output(ctx, subprocess.Spec{Operation: "tap helper", Executable: "nsenter", Arguments: arguments, ExtraFiles: []*os.File{child}}); err != nil {
+		return nil, fmt.Errorf("open TAP helper: %w", err)
 	}
 	message := make([]byte, 1)
 	control := make([]byte, syscall.CmsgSpace(4))

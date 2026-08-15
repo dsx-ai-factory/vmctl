@@ -111,6 +111,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   CLI rendering. Command parsing, configuration, resource lookup, lifecycle,
   image/disk operations, QEMU, networking, shell/probes, and SQLite boundaries
   provide semantic messages while default output hides raw wrapped causes.
+- Opt-in owner-only failed-subcommand artifacts through
+  `VM_SUBCOMMAND_DEBUG_DIR`, covering Packer, `qemu-img`, QEMU launch, managed
+  networking, host setup, and external hardware-profile commands while
+  excluding interactive shell and guest-payload commands.
 - Declarative simple-PXE four-VM, BMC/Redfish five-VM, Kubernetes four-VM, and
   dual-plane two-VM stack configurations.
 
@@ -183,10 +187,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   aggregate status was nonzero, and the tower observation was persisted.
 - Exact structured-diagnostic rendering, empty-hint omission, primary and
   related-cause preservation, command/option validation, and fail-closed raw
-  cause suppression,
-  and stack-file classification tests, plus live repository-built CLI checks of
-  the missing-default-stack message, pre-I/O unknown-command rejection, and
-  `stack ls` against the running NICo stack.
+  cause suppression, and stack-file classification tests, plus live
+  repository-built CLI checks of the missing-default-stack message, pre-I/O
+  unknown-command rejection, and `stack ls` against the running NICo stack.
+- Debug-artifact directory ownership/type/symlink/permission checks, `0700`
+  directory and `0600` file modes across restrictive umasks, unique concurrent
+  allocation, exit/signal/start failure envelopes, invalid-UTF-8 base64
+  preservation, bounded first/last output capture, stream teeing, environment
+  redaction canaries, and interactive shell exclusion.
 - Pair token, persistence, schema, namespace retention, WireGuard/VXLAN command,
   ownership-conflict, automatic responder-port migration, privilege-warning,
   teardown-guard, and structured-error tests.

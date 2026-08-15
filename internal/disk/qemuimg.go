@@ -3,13 +3,13 @@ package disk
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type Cloner interface {
@@ -34,10 +34,11 @@ type QEMUImg struct {
 
 func NewQEMUImg() QEMUImg {
 	return QEMUImg{Run: func(ctx context.Context, name string, args ...string) error {
-		if output, err := exec.CommandContext(ctx, name, args...).CombinedOutput(); err != nil {
-			return fmt.Errorf("%s: %w: %s", name, err, output)
+		operation := "qemu-img command"
+		if len(args) != 0 && (args[0] == "create" || args[0] == "convert") {
+			operation = "qemu-img " + args[0]
 		}
-		return nil
+		return subprocess.Run(ctx, subprocess.Spec{Operation: operation, Executable: name, Arguments: args})
 	}}
 }
 

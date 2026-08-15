@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,24 +15,34 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/probe"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type Runner interface {
 	Run(context.Context, string, []string, string, ...string) error
 }
 
-type ExecRunner struct{}
+type ExecRunner struct {
+	Stdout io.Writer
+	Stderr io.Writer
+}
 
-func (ExecRunner) Run(ctx context.Context, dir string, environment []string, executable string, args ...string) error {
-	command := exec.CommandContext(ctx, executable, args...)
-	command.Dir = dir
-	command.Env = append(os.Environ(), environment...)
-	command.Stdout = os.Stdout
-	command.Stderr = os.Stderr
-	if err := command.Run(); err != nil {
-		return fmt.Errorf("%s %s: %w", executable, strings.Join(args, " "), err)
+func (r ExecRunner) Run(ctx context.Context, dir string, environment []string, executable string, args ...string) error {
+	operation := "packer command"
+	if len(args) != 0 && (args[0] == "init" || args[0] == "build") {
+		operation = "packer " + args[0]
 	}
-	return nil
+	stdout, stderr := r.Stdout, r.Stderr
+	if stdout == nil {
+		stdout = os.Stdout
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	return subprocess.Run(ctx, subprocess.Spec{
+		Operation: operation, Executable: executable, Arguments: args, Directory: dir,
+		Environment: environment, Stdout: stdout, Stderr: stderr,
+	})
 }
 
 type Packer struct{ Runner Runner }

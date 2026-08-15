@@ -3,7 +3,12 @@ package profile
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 func TestResolveBuiltin(t *testing.T) {
@@ -38,5 +43,21 @@ func TestMissingProfile(t *testing.T) {
 	resolver := ExecutableResolver{LookPath: func(string) (string, error) { return "", errors.New("missing") }}
 	if _, err := resolver.Resolve(context.Background(), "missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestExecutableProfileFailureWritesConfiguredDebugLog(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "debug")
+	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
+	resolver := NewResolver()
+	resolver.LookPath = func(string) (string, error) { return "sh", nil }
+	_, err := resolver.Resolve(context.Background(), "external")
+	var failure *subprocess.Failure
+	if !errors.As(err, &failure) || failure.LogPath == "" {
+		t.Fatalf("profile error = %v, failure = %#v", err, failure)
+	}
+	data, readErr := os.ReadFile(failure.LogPath)
+	if readErr != nil || !strings.Contains(string(data), "operation: hardware profile") {
+		t.Fatalf("debug log = %q, %v", data, readErr)
 	}
 }

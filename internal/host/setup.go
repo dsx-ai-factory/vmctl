@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 var RuntimePackages = []string{
@@ -30,13 +32,7 @@ type StreamingRunner struct {
 }
 
 func (r StreamingRunner) Run(ctx context.Context, name string, args ...string) error {
-	command := exec.CommandContext(ctx, name, args...)
-	command.Stdout = r.Stdout
-	command.Stderr = r.Stderr
-	if err := command.Run(); err != nil {
-		return fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err)
-	}
-	return nil
+	return subprocess.Run(ctx, subprocess.Spec{Operation: "host setup command", Executable: name, Arguments: args, Stdout: r.Stdout, Stderr: r.Stderr})
 }
 
 type SetupOptions struct {

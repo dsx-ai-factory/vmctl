@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 func TestQEMUStartErrorHidesRawLog(t *testing.T) {
@@ -24,6 +25,22 @@ func TestQEMUStartErrorHidesRawLog(t *testing.T) {
 		"  QEMU log: " + logPath
 	if err.Error() != want || !errors.Is(err, cause) || strings.Contains(err.Error(), "failed to open") {
 		t.Fatalf("start error = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestQEMUStartFailureWritesConfiguredDebugLog(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "debug")
+	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
+	t.Setenv("PATH", t.TempDir())
+	backend := New(t.TempDir())
+	_, err := backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{})
+	var failure *subprocess.Failure
+	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
+		t.Fatalf("start error = %v, failure = %#v", err, failure)
+	}
+	data, readErr := os.ReadFile(failure.LogPath)
+	if readErr != nil || !strings.Contains(string(data), "operation: qemu start") || !strings.Contains(string(data), "executable: qemu-system-x86_64") {
+		t.Fatalf("debug log = %q, %v", data, readErr)
 	}
 }
 

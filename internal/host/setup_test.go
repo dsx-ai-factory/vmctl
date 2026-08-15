@@ -3,11 +3,14 @@ package host
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type setupRecordingRunner struct {
@@ -51,6 +54,20 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	}
 	if len(runner.commands) != 0 || !strings.Contains(stdout.String(), "wireguard-tools") || !strings.Contains(stdout.String(), "No changes made") {
 		t.Fatalf("commands = %#v, output = %q", runner.commands, stdout.String())
+	}
+}
+
+func TestHostSetupCommandFailureWritesConfiguredDebugLog(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "debug")
+	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
+	err := (StreamingRunner{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}).Run(context.Background(), filepath.Join(t.TempDir(), "missing-host-tool"))
+	var failure *subprocess.Failure
+	if !errors.As(err, &failure) || failure.LogPath == "" {
+		t.Fatalf("host command error = %v, failure = %#v", err, failure)
+	}
+	data, readErr := os.ReadFile(failure.LogPath)
+	if readErr != nil || !strings.Contains(string(data), "operation: host setup command") {
+		t.Fatalf("debug log = %q, %v", data, readErr)
 	}
 }
 

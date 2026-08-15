@@ -14,6 +14,7 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type recordingRunner struct {
@@ -66,6 +67,20 @@ func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
 	parsed, err := net.ParseMAC(a)
 	if err != nil || parsed[0]&0x03 != 0x02 {
 		t.Fatalf("MAC is not locally administered unicast: %q", a)
+	}
+}
+
+func TestManagedNetworkCommandFailureWritesConfiguredDebugLog(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "debug")
+	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
+	err := (ExecRunner{}).Run(context.Background(), filepath.Join(t.TempDir(), "missing-network-tool"), "arg")
+	var failure *subprocess.Failure
+	if !errors.As(err, &failure) || failure.LogPath == "" {
+		t.Fatalf("network command error = %v, failure = %#v", err, failure)
+	}
+	data, readErr := os.ReadFile(failure.LogPath)
+	if readErr != nil || !strings.Contains(string(data), "operation: network command") {
+		t.Fatalf("debug log = %q, %v", data, readErr)
 	}
 }
 

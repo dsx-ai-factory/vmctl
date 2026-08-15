@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 
+	"github.com/awrenn/vm/internal/subprocess"
 	profileapi "github.com/awrenn/vm/pkg/profile"
 )
 
@@ -30,7 +31,7 @@ func NewResolver() ExecutableResolver {
 	return ExecutableResolver{
 		LookPath: exec.LookPath,
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).Output()
+			return subprocess.Output(ctx, subprocess.Spec{Operation: "hardware profile", Executable: name, Arguments: args})
 		},
 	}
 }

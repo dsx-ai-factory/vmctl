@@ -1,17 +1,59 @@
 package build
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type recordedPackerRun struct {
 	dir  string
 	args []string
+}
+
+func TestPackerFailureStreamsAndWritesConfiguredDebugLog(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, Entrypoint), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	debugDirectory := filepath.Join(t.TempDir(), "debug")
+	t.Setenv(subprocess.DebugDirectoryEnvironment, debugDirectory)
+	t.Setenv("PATH", t.TempDir())
+	_, err := (Packer{Runner: ExecRunner{}}).Build(context.Background(), dir, nil)
+	var failure *subprocess.Failure
+	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
+		t.Fatalf("build error = %v, failure = %#v", err, failure)
+	}
+	data, readErr := os.ReadFile(failure.LogPath)
+	if readErr != nil || !strings.Contains(string(data), "operation: packer init") || strings.Contains(string(data), "PKR_VAR_") {
+		t.Fatalf("debug log = %q, %v", data, readErr)
+	}
+}
+
+func TestPackerRunnerStreamsFailureWhileCapturingDebugLog(t *testing.T) {
+	debugDirectory := filepath.Join(t.TempDir(), "debug")
+	t.Setenv(subprocess.DebugDirectoryEnvironment, debugDirectory)
+	var stdout, stderr bytes.Buffer
+	runner := ExecRunner{Stdout: &stdout, Stderr: &stderr}
+	err := runner.Run(context.Background(), t.TempDir(), nil, "sh", "-c", "printf packer-out; printf packer-err >&2; exit 3")
+	if err == nil || stdout.String() != "packer-out" || stderr.String() != "packer-err" {
+		t.Fatalf("streamed output/error = %q, %q, %v", stdout.String(), stderr.String(), err)
+	}
+	var failure *subprocess.Failure
+	if !errors.As(err, &failure) || failure.LogPath == "" {
+		t.Fatal(err)
+	}
+	data, readErr := os.ReadFile(failure.LogPath)
+	if text := string(data); readErr != nil || !strings.Contains(text, "packer-out") || !strings.Contains(text, "packer-err") {
+		t.Fatalf("debug log = %q, %v", data, readErr)
+	}
 }
 
 type recordingPackerRunner struct {

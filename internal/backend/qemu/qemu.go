@@ -15,6 +15,7 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/qmp"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type Runner interface {
@@ -24,12 +25,7 @@ type Runner interface {
 type ExecRunner struct{}
 
 func (ExecRunner) Run(ctx context.Context, name string, files []*os.File, args ...string) error {
-	command := exec.CommandContext(ctx, name, args...)
-	command.ExtraFiles = files
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s: %w: %s", name, err, output)
-	}
-	return nil
+	return subprocess.Run(ctx, subprocess.Spec{Operation: "qemu start", Executable: name, Arguments: args, ExtraFiles: files})
 }
 
 type Commander interface {

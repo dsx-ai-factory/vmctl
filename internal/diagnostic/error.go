@@ -40,6 +40,11 @@ type Error struct {
 	Related []error
 }
 
+type debugArtifact interface {
+	DebugLogPath() string
+	DebugLogProblem() string
+}
+
 func (e *Error) Error() string {
 	if e == nil {
 		return ""
@@ -47,22 +52,13 @@ func (e *Error) Error() string {
 	var message strings.Builder
 	message.WriteString(e.Summary)
 	for _, field := range e.Fields {
-		if field.Label == "" || (field.Value == "" && len(field.Lines) == 0) {
-			continue
-		}
-		message.WriteString("\n  ")
-		message.WriteString(field.Label)
-		message.WriteString(":")
-		if field.Value != "" {
-			message.WriteString(" ")
-			message.WriteString(field.Value)
-		}
-		for _, line := range field.Lines {
-			if line == "" {
-				continue
-			}
-			message.WriteString("\n    ")
-			message.WriteString(line)
+		writeField(&message, field)
+	}
+	if artifact := findDebugArtifact(e.Cause, e.Related); artifact != nil {
+		if path := artifact.DebugLogPath(); path != "" {
+			writeField(&message, Field{Label: "debug log", Value: path})
+		} else if problem := artifact.DebugLogProblem(); problem != "" {
+			writeField(&message, Field{Label: "debug log failure", Value: problem})
 		}
 	}
 	if e.Hint != "" {
@@ -70,6 +66,39 @@ func (e *Error) Error() string {
 		message.WriteString(e.Hint)
 	}
 	return message.String()
+}
+
+func writeField(message *strings.Builder, field Field) {
+	if field.Label == "" || (field.Value == "" && len(field.Lines) == 0) {
+		return
+	}
+	message.WriteString("\n  ")
+	message.WriteString(field.Label)
+	message.WriteString(":")
+	if field.Value != "" {
+		message.WriteString(" ")
+		message.WriteString(field.Value)
+	}
+	for _, line := range field.Lines {
+		if line == "" {
+			continue
+		}
+		message.WriteString("\n    ")
+		message.WriteString(line)
+	}
+}
+
+func findDebugArtifact(cause error, related []error) debugArtifact {
+	var artifact debugArtifact
+	if errors.As(cause, &artifact) {
+		return artifact
+	}
+	for _, err := range related {
+		if errors.As(err, &artifact) {
+			return artifact
+		}
+	}
+	return nil
 }
 
 func (e *Error) Unwrap() error {

@@ -40,6 +40,31 @@ func TestErrorOmitsEmptyHintAndFields(t *testing.T) {
 	}
 }
 
+type debugCause struct {
+	path    string
+	problem string
+}
+
+func (e debugCause) Error() string           { return "raw subprocess failure" }
+func (e debugCause) DebugLogPath() string    { return e.path }
+func (e debugCause) DebugLogProblem() string { return e.problem }
+
+func TestErrorRendersDebugArtifactFromCause(t *testing.T) {
+	err := &Error{Summary: "image build failed", Cause: debugCause{path: ".state/debug/failure.log"}}
+	want := "image build failed\n  debug log: .state/debug/failure.log"
+	if got := err.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+}
+
+func TestErrorRendersSecondaryDebugFailure(t *testing.T) {
+	err := &Error{Summary: "image build failed", Cause: debugCause{problem: "debug directory permissions are not 0700"}}
+	want := "image build failed\n  debug log failure: debug directory permissions are not 0700"
+	if got := err.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+}
+
 func TestErrorRetainsPrimaryAndRelatedCauses(t *testing.T) {
 	primary := fs.ErrPermission
 	related := errors.New("rollback failed")

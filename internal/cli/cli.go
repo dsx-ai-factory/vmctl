@@ -1497,7 +1497,8 @@ func (c *CLI) printError(err error) {
 		fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
 		return
 	}
-	fmt.Fprintln(c.Stderr, "vm: operation failed")
+	structured = &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "operation failed", Cause: err}
+	fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
 }
 
 func shortID(id string) string {

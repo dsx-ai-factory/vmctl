@@ -42,6 +42,13 @@
 - Keep messages deterministic, preserve approved wording, and add exact-output
   tests for new or changed diagnostics. Never include secrets or resolved
   credential values in errors, hints, or debug context.
+- Route short-lived managed batch commands through `internal/subprocess` so an
+  opted-in failed invocation can produce an owner-only debug artifact. Do not
+  use that capture path for interactive sessions, guest payload commands,
+  stdin, or long-lived background processes.
+- Treat `VM_SUBCOMMAND_DEBUG_DIR` artifacts as potentially sensitive literal
+  subprocess records. Never add the child environment to them, and attach a
+  log path to a diagnostic only after the file was durably written.
 
 ## Planned work
 

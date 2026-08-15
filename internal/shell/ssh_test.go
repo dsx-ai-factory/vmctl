@@ -2,12 +2,16 @@ package shell
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identity"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type recordingRunner struct {
@@ -15,6 +19,18 @@ type recordingRunner struct {
 	args           []string
 	stdin          io.Reader
 	stdout, stderr io.Writer
+}
+
+func TestInteractiveRunnerNeverCreatesSubcommandDebugLog(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "debug")
+	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
+	err := (ExecRunner{}).Run(filepath.Join(t.TempDir(), "missing-ssh"), nil, nil, io.Discard, io.Discard)
+	if err == nil {
+		t.Fatal("missing interactive command succeeded")
+	}
+	if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("interactive command created debug directory: %v", err)
+	}
 }
 
 func (r *recordingRunner) Run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {

@@ -36,7 +36,8 @@ An unexpected error that has not reached a semantic adapter renders only
 `vm: operation failed`; this fail-closed fallback prevents accidental exposure
 of SQL, subprocess output, host paths, or credentials.
 
-Raw managed-subcommand capture remains opt-in planned work documented in
-[`TODO/subcommand-debug-logs.md`](../TODO/subcommand-debug-logs.md). Setting
-`VM_SUBCOMMAND_DEBUG_DIR` does not have an effect until that feature is
-implemented; normal diagnostics do not direct users to a nonexistent log.
+Raw managed-subcommand capture is available through the opt-in directory-valued
+`VM_SUBCOMMAND_DEBUG_DIR` contract documented in
+[`docs/subcommand-debug-logs.md`](subcommand-debug-logs.md). A durable artifact
+path appears only after a failed eligible command was captured successfully;
+capture failures remain secondary context.
