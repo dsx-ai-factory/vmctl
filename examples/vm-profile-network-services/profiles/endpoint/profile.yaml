@@ -1,0 +1,10 @@
+name: endpoint
+description: Single-NIC endpoint for behavioral network-service labs
+image:
+  name: profile/network-services/endpoint
+  build: image
+defaults:
+  cpus: 1
+  memory_mib: 1024
+  nics:
+    - role: dataplane

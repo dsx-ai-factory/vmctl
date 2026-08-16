@@ -1,8 +1,9 @@
 # Evaluate VM profile suites with more consumers
 
-Status: planned; the initial DHCP, PXE, and DPU suite is implemented and
-accepted, but the abstraction should be tested against additional real roles
-before its configuration surface or protocol expands.
+Status: in progress; the initial DHCP, PXE, and DPU suite is implemented and
+accepted, and a configurable endpoint plus OVS behavioral-DPU stack now
+exercise runtime MAC/role mapping. Additional materially different consumers
+remain required before the configuration surface or protocol expands.
 
 ## Motivation
 

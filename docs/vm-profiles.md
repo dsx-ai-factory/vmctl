@@ -111,3 +111,9 @@ build input. The read-only protocol prevents a suite from receiving access to
 `vm` state, but it does not sandbox an untrusted executable or recipe. Profile
 YAML therefore carries reusable, non-secret defaults only; deployment secrets
 and host-derived values stay in explicit CLI or stack configuration.
+
+The [`examples/behavioral-dpu`](../examples/behavioral-dpu) stack demonstrates
+how profiles and deployment configuration divide responsibility for a
+multi-NIC appliance. The DPU profile owns OVS and expects ordered host-facing
+and fabric roles. The stack owns both network names, stable MAC addresses, and
+the runtime values used by the guest to map those MACs to OVS ports.

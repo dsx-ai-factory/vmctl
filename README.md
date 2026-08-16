@@ -130,4 +130,6 @@ vm run --name dhcp --profile network-services/dhcp-server
 
 See [docs/vm-profiles.md](docs/vm-profiles.md) and
 [examples/vm-profile-network-services](examples/vm-profile-network-services)
-for the complete suite layout.
+for the complete suite layout. The
+[behavioral DPU example](examples/behavioral-dpu) composes its endpoint and OVS
+DPU profiles across separate host-facing and fabric networks.

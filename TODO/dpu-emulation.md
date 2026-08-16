@@ -1,6 +1,8 @@
 # DPU-emulated systems
 
-Status: planned; required by the NICo end-to-end lab
+Status: in progress; the local Level-1 host-to-OVS-DPU-to-fabric forwarding
+milestone is live-accepted. Multi-link NICo presentation, cross-host VPC
+programming, BMC bindings, and composed-system lifecycle remain.
 
 ## Motivation
 
@@ -11,7 +13,7 @@ virtual node is therefore a composed system, not one VM:
 ```text
 host BMC ──manages──> host VM
                          │
-                  point-to-point link
+                    private L2 link
                          │
 DPU BMC ───manages──> DPU VM ──> external dataplane/fabric
 ```
@@ -30,7 +32,8 @@ Redfish automation without requiring physical SmartNIC hardware.
   DPU BMC.
 - Give the host and DPU independent lifecycle and failure state.
 - Give each compute component its own Redfish-capable BMC relationship.
-- Add private point-to-point L2 links between a host and its DPU.
+- Add private L2 links between a host and its DPU using ordinary managed
+  networks with explicit stack membership.
 - Allow later behavioral systems to give one DPU several independent
   host-facing links so NICo-managed workload or VPC attachments can be
   represented without joining tenant networks in the physical host.
@@ -99,36 +102,21 @@ research project.
 
 Level 3 is not an acceptance requirement for the initial DPU feature.
 
-## Point-to-point network model
+## Private host-link network model
 
-A host-facing DPU link is an L2 segment with exactly two permitted
-attachments. The initial implementation can reuse the rootless Linux bridge
-and TAP machinery while adding an attachment limit:
+A host-facing DPU link is an ordinary managed L2 network. The initial stack
+declares exactly two attachments—the host endpoint and one DPU port—and the
+acceptance test checks that topology. The existing rootless Linux bridge and
+TAP machinery already provides the required unicast, broadcast, multicast,
+MTU, and reconnect behavior; a special point-to-point network type would not
+change the dataplane.
 
-```sh
-vm network create --type point-to-point host1-dpu0
-```
-
-Proposed rules:
-
-- Exactly two machine NICs may reference a point-to-point network.
-- The two endpoints are recorded by machine and NIC UUID.
-- A third attachment is rejected before runtime mutation.
-- Destroy and detach operations preserve referential integrity.
-- The segment supplies no DHCP, addressing, routing, NAT, or DNS implicitly.
-- Broadcast and multicast frames remain valid between the two endpoints.
-- MTU is explicit and shared by both ends.
-- Reconciliation restores the link from canonical state.
-
-The bridge implementation is intentionally unsurprising. A later direct
-socket or queue transport is an optimization only if it preserves Ethernet
-semantics needed by PXE, IPv6 neighbor discovery, LLDP, and similar protocols.
-
-The first behavioral milestone uses one ordinary managed L2 network with only
-the host and DPU attached; a special point-to-point network type is not needed
-for equivalent Ethernet behavior. The checked-in stack and acceptance test
-enforce the two-endpoint topology. A generic attachment limit should be added
-only if later dynamic composition needs a state-level invariant.
+The segment supplies no DHCP, addressing, routing, NAT, or DNS implicitly. A
+generic attachment limit remains a possible later feature if dynamic
+composition needs a state-level invariant, but it is not a DPU prerequisite.
+A later direct socket or queue transport is only an optimization if it
+preserves Ethernet semantics needed by PXE, IPv6 neighbor discovery, LLDP,
+and similar protocols.
 
 ## Multiple host-facing links and VPC presentation
 
@@ -153,7 +141,7 @@ This sketch assumes multi-NIC and BMC binding support already exist:
 ```sh
 vm network create admin
 vm network create fabric
-vm network create --type point-to-point node1-dpu
+vm network create node1-dpu
 
 vm run --name node1-host-bmc \
   --profile bmc --network admin lab/bmc
@@ -186,19 +174,9 @@ vm system topology node1
 ```
 
 The CLI must not infer that every two-NIC machine is a DPU or that every
-point-to-point link is host-facing.
+two-attachment network is host-facing.
 
 ## Data model
-
-Extend networks with topology policy:
-
-```go
-type Network struct {
-    // ...
-    Type            string `json:"type"` // "l2" or "point-to-point"
-    AttachmentLimit int    `json:"attachment_limit,omitempty"`
-}
-```
 
 Represent composed topology independently from ordinary machine records:
 
@@ -220,8 +198,8 @@ object groups components for validation and lifecycle policy; it does not
 duplicate machine, network, or binding state.
 
 Avoid embedding the words `host` and `dpu` into the generic network model.
-Those are component roles, while a point-to-point network is reusable
-infrastructure.
+Those are component roles; the private link remains an ordinary reusable
+network.
 
 ## BMC and Redfish model
 
@@ -316,27 +294,29 @@ is a consumer of those generic capabilities.
 
 ## Implementation phases
 
-1. Add generic point-to-point network policy and attachment-limit validation.
-2. Prove a host VM and DPU VM can exchange Ethernet frames over a private link
-   while the DPU independently joins a fabric network.
-3. Build a minimal behavioral DPU image and forwarding example.
-4. Add a NICo DPU image that runs real OVS and exposes deterministic bridge,
+1. Prove a host endpoint reaches a separate fabric endpoint only through a DPU
+   VM attached to both ordinary managed networks. Completed by
+   `examples/behavioral-dpu` with failure and recovery acceptance.
+2. Expand the behavioral DPU to multiple host-facing links using stable MACs,
+   guest-side port roles, and explicit stack membership.
+3. Add a NICo DPU image that runs real OVS and exposes deterministic bridge,
    port, tunnel, flow, and health inspection through `vm shell --`.
-5. On two physical hosts, use only the `vm`-managed cross-node underlay while
+4. On two physical hosts, use only the `vm`-managed cross-node underlay while
    NICo creates a VPC spanning workloads behind the two DPU VMs.
-6. Launch independent host and DPU BMCs using the BMC plan.
-7. Add a composed-system model and topology validation.
-8. Exercise independent power and failure scenarios through both Redfish
+5. Launch independent host and DPU BMCs using the BMC plan.
+6. Add a composed-system model and topology validation.
+7. Exercise independent power and failure scenarios through both Redfish
    endpoints.
-9. Build a two-node Kubernetes-oriented example whose node traffic traverses
+8. Build a two-node Kubernetes-oriented example whose node traffic traverses
    each node's DPU.
-10. Investigate Level 2 device-backend fidelity as a separate proof of concept.
-11. Promote accepted contracts into `docs/` and remove this TODO file when the
+9. Investigate Level 2 device-backend fidelity as a separate proof of concept.
+10. Promote accepted contracts into `docs/` and remove this TODO file when the
    feature is complete.
 
 ## Verification strategy
 
-- Unit tests for point-to-point attachment limits and atomic rollback.
+- Stack-contract tests proving each private host link has exactly the declared
+  host and DPU endpoints and no egress bypass.
 - State tests for composed component roles, UUID references, cloning, and
   deletion constraints.
 - Network tests using anonymous descriptors rather than real host interface
@@ -360,8 +340,8 @@ is a consumer of those generic capabilities.
 ## Acceptance criteria
 
 - A composed system contains one host, one DPU, one host BMC, and one DPU BMC.
-- Host and DPU share a private point-to-point L2 link with an enforced
-  two-attachment limit.
+- Host and DPU share a private ordinary L2 link with exactly two declared stack
+  attachments.
 - The DPU independently attaches to a fabric/dataplane network.
 - Host-to-fabric traffic demonstrably traverses the DPU guest.
 - The NICo acceptance DPU image runs real OVS, and its OVS state changes in
@@ -391,8 +371,8 @@ is a consumer of those generic capabilities.
   components.
 - A DPU failure can intentionally isolate host networking, including its admin
   path, unless management topology is designed carefully.
-- Point-to-point membership races could briefly permit an invalid third
-  endpoint without atomic validation and locking.
+- A trusted caller can attach another VM to a private link because the initial
+  two-endpoint rule is a checked stack contract rather than a state invariant.
 - Level 2 backend work may require shared memory or long-lived helpers that
   challenge the current daemonless boundary.
 - Redfish identity and credential management doubles per composed node.
@@ -409,8 +389,8 @@ is a consumer of those generic capabilities.
 - Whether a declarative system/bundle file is needed before the first example.
 - Which NICo-supported VPC virtualization path and DPU/DPF agent combination
   can legitimately program OVS in a generic VM without BlueField hardware.
-- Whether point-to-point networks are user-created durable objects or implicit
-  links owned by a composed system.
+- Whether later dynamic composition needs a generic network attachment limit
+  beyond the accepted explicit stack topology.
 - How Redfish chassis/resource relationships represent host, DPU, and their
   two BMCs without inventing vendor-specific semantics.
 - What concrete behavior qualifies Level 2 device-backend emulation.

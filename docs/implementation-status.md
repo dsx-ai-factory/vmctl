@@ -108,8 +108,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   multiple qualified roles per executable, embedded Packer build contexts,
   explicit profile builds, versioned-image provenance, stale-build preflight,
   persisted resolved defaults, and owner-only bounded extraction.
+- A local Level-1 behavioral DPU stack using ordinary private host-link and
+  fabric networks, MAC-driven guest interface roles, real OVS forwarding, and
+  vsock SSH readiness without claiming PF/VF, representor, or PCIe fidelity.
 - Directory-scoped Packer targets across the simple-PXE, BMC/Redfish,
-  Kubernetes, dual-plane, port-publish, and embedded profile-suite examples.
+  Kubernetes, dual-plane, port-publish, behavioral-DPU, and embedded
+  profile-suite examples.
 - Strict YAML stack parsing and normalized configuration for image-owned build
   directives, flat L2 networks, and ordered multi-NIC VMs with optional explicit
   MACs, including
@@ -125,7 +129,7 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   networking, host setup, and external VM-profile commands while
   excluding interactive shell and guest-payload commands.
 - Declarative simple-PXE four-VM, BMC/Redfish five-VM, Kubernetes four-VM, and
-  dual-plane two-VM stack configurations.
+  dual-plane two-VM and behavioral-DPU three-VM stack configurations.
 
 ## Verification completed
 
@@ -143,6 +147,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   each embedded context built through `vm profile build`, each VM launched
   without an explicit image, profile hardware and NIC defaults persisted, and
   SSH readiness reached healthy before complete CLI-managed teardown.
+- Live `examples/behavioral-dpu` acceptance with one endpoint on each of two
+  isolated managed networks and the only path through guest OVS: ICMP passed
+  initially, failed after removing the DPU's `fabric0` OVS port, and recovered
+  after idempotent guest reconciliation, followed by complete CLI-managed
+  teardown of all VMs, networks, and profile images.
 - OpenSSH parsing of the generated managed private key.
 - `sh -n` for the checked-in example run/verification scripts and validation
   of their YAML stack contracts.

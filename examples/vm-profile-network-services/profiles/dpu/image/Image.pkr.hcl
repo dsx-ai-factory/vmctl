@@ -56,6 +56,67 @@ build {
   sources = ["source.qemu.dpu"]
 
   provisioner "file" {
+    destination = "/tmp/vm-first-boot"
+    content     = <<-SCRIPT
+      #!/bin/sh
+      set -eu
+      trap 'printf "%s\\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/ttyS0' EXIT
+      . /etc/vm/environment
+
+      : "$${DPU_HOST_MAC:?DPU_HOST_MAC is required}"
+      : "$${DPU_FABRIC_MAC:?DPU_FABRIC_MAC is required}"
+      DPU_BRIDGE=$${DPU_BRIDGE:-br-fabric}
+      DPU_MTU=$${DPU_MTU:-1500}
+
+      case "$DPU_BRIDGE" in
+        *[!A-Za-z0-9_.-]*|'') echo "invalid DPU_BRIDGE" >&2; exit 1 ;;
+      esac
+      case "$DPU_MTU" in
+        *[!0-9]*|'') echo "invalid DPU_MTU" >&2; exit 1 ;;
+      esac
+
+      interface_for_mac() {
+        wanted=$(printf '%s' "$1" | tr 'A-F' 'a-f')
+        for address_file in /sys/class/net/*/address; do
+          [ "$(cat "$address_file")" = "$wanted" ] || continue
+          basename "$(dirname "$address_file")"
+          return 0
+        done
+        return 1
+      }
+
+      rename_interface() {
+        current=$(interface_for_mac "$1") || {
+          echo "interface with MAC $1 was not found" >&2
+          exit 1
+        }
+        target=$2
+        [ "$current" = "$target" ] && return 0
+        ip link set dev "$current" down
+        ip link set dev "$current" name "$target"
+      }
+
+      rename_interface "$DPU_HOST_MAC" host0
+      rename_interface "$DPU_FABRIC_MAC" fabric0
+
+      systemctl start openvswitch-switch
+      ovs-vsctl --may-exist add-br "$DPU_BRIDGE"
+      ovs-vsctl set bridge "$DPU_BRIDGE" fail_mode=standalone stp_enable=false
+      ovs-vsctl --may-exist add-port "$DPU_BRIDGE" host0
+      ovs-vsctl --may-exist add-port "$DPU_BRIDGE" fabric0
+      ovs-vsctl set interface host0 mtu_request="$DPU_MTU"
+      ovs-vsctl set interface fabric0 mtu_request="$DPU_MTU"
+      ip link set dev host0 up
+      ip link set dev fabric0 up
+      ip link set dev "$DPU_BRIDGE" up
+
+      : > /run/vm-behavioral-dpu-ready
+      printf "%s\\n" "VM-BEHAVIORAL-DPU/1 READY" >/dev/ttyS0
+      trap - EXIT
+    SCRIPT
+  }
+
+  provisioner "file" {
     destination = "/tmp/vm-vsock-ssh.service"
     content     = <<-UNIT
       [Unit]
@@ -76,7 +137,12 @@ build {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y socat",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openvswitch-switch socat",
+      "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
+      "sudo rm -f /etc/netplan/50-cloud-init.yaml",
+      "sudo systemctl mask systemd-networkd-wait-online.service",
+      "sudo install -d -m 0755 /usr/local/libexec",
+      "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
       "sudo systemctl enable vm-vsock-ssh.service",
       "sudo cloud-init clean --logs",
@@ -94,7 +160,7 @@ build {
       "vm.cpus"       = "4"
       "vm.memory_mib" = "4096"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", attempts = 60, interval = "2s", timeout = "3s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-behavioral-dpu-ready"], attempts = 100, interval = "2s", timeout = "3s" } })
     }
   }
 }

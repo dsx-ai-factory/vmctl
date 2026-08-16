@@ -72,6 +72,11 @@
 
 - A `vm` network is a flat Ethernet segment only. It does not implicitly run
   DHCP, DNS, PXE, routing, or NAT.
+- A private host/DPU link uses the same ordinary network model. A stack can
+  declare only the intended host and DPU attachments without requiring a
+  special point-to-point type. Separate host-link and fabric networks remain
+  isolated in the host; a behavioral DPU joins them only through its guest
+  dataplane, such as OVS.
 - `--network <name>` is repeatable and its order is the stable guest NIC order.
   Omitting it creates one attachment to the network named `default`.
 - `--ip <network>:<CIDR>` and `--mac <network>:<MAC>` assign intent to one

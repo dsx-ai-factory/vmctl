@@ -1,5 +1,5 @@
 name: dpu
-description: DPU-shaped dual-plane service appliance
+description: OVS behavioral DPU with host-facing and fabric ports
 image:
   name: profile/network-services/dpu
   build: image
@@ -7,5 +7,5 @@ defaults:
   cpus: 4
   memory_mib: 4096
   nics:
-    - role: management
-    - role: dataplane
+    - role: host-facing
+    - role: fabric
