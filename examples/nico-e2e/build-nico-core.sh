@@ -35,6 +35,7 @@ short_revision=$(printf '%.12s' "$actual_revision")
 build_image="$registry/build-container:$tag-amd64"
 runtime_image="$registry/runtime-container:$tag-amd64"
 core_image="$registry/nvmetal-carbide:$tag"
+rest_images="nico-rest-api nico-rest-workflow nico-rest-site-manager nico-rest-site-agent nico-rest-db nico-rest-cert-manager"
 
 if ! curl -fsS http://localhost:5000/v2/ >/dev/null 2>&1; then
   if docker container inspect nico-e2e-registry >/dev/null 2>&1; then
@@ -68,5 +69,15 @@ docker buildx build --platform linux/amd64 --push \
   --build-arg "CI_COMMIT_SHORT_SHA=$short_revision" \
   --file "$source_dir/dev/docker/Dockerfile.release-container-sa-x86_64" \
   --tag "$core_image" "$source_dir"
+
+for image in $rest_images; do
+  docker buildx build --platform linux/amd64 --push \
+    --build-arg TARGETOS=linux \
+    --build-arg TARGETARCH=amd64 \
+    --build-arg "VERSION=$actual_revision" \
+    --file "$source_dir/rest-api/docker/production/Dockerfile.$image" \
+    --tag "$registry/$image:$tag" \
+    "$source_dir/rest-api"
+done
 
 echo "$core_image"

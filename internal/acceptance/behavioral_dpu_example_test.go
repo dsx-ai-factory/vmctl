@@ -70,6 +70,22 @@ func TestBehavioralDPUExampleOwnsForwardingInsideGuest(t *testing.T) {
 	}
 }
 
+func TestBehavioralDPUAdapterIsFailClosedAndNICoIdentified(t *testing.T) {
+	root := filepath.Join("..", "..")
+	image := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "Image.pkr.hcl")
+	adapter := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "nico-fnn-adapter.py")
+	for _, want := range []string{"nico-fnn-adapter", "ovs-vsctl --if-exists del-br br-vpc", "DPU_ADAPTER_TOKEN", "DPU_FABRIC_ADDRESS"} {
+		if !strings.Contains(image, want) {
+			t.Fatalf("DPU adapter image contract is missing %q", want)
+		}
+	}
+	for _, want := range []string{"version", "vpc_id", "prefix_id", "options:key=", "nico-vpc-id", "ThreadingHTTPServer", "hmac.compare_digest"} {
+		if !strings.Contains(adapter, want) {
+			t.Fatalf("behavioral FNN adapter is missing %q", want)
+		}
+	}
+}
+
 func readBehavioralDPUFile(t *testing.T, root string, path ...string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(append([]string{root}, path...)...))

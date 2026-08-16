@@ -43,7 +43,8 @@ nico-api:
       dhcp_servers = []
       route_servers = []
       enable_route_servers = false
-      site_fabric_prefixes = ["10.122.0.0/24"]
+      datacenter_asn = 64512
+      site_fabric_prefixes = ["10.122.0.0/24", "10.123.0.0/24"]
       deny_prefixes = ["10.120.0.0/24", "10.121.0.0/24"]
 
       [pools.lo-ip]
@@ -60,11 +61,49 @@ nico-api:
 
       [pools.vpc-vni]
       type = "integer"
-      ranges = [{ start = "2024500", end = "2024550" }]
+      ranges = [{ start = "24500", end = "24550" }]
+
+      [pools.external-vpc-vni]
+      type = "integer"
+      ranges = [{ start = "24600", end = "24650" }]
+
+      [pools.vpc-dpu-lo]
+      type = "ipv4"
+      ranges = [{ start = "10.122.0.100", end = "10.122.0.159" }]
 
       [pools.fnn-asn]
       type = "integer"
       ranges = [{ start = "64520", end = "64550" }]
+
+      [fnn.admin_vpc]
+      enabled = true
+      vpc_vni = 24499
+
+      [fnn.admin_vpc.routing_profile]
+      internal = true
+      route_target_imports = []
+      route_targets_on_exports = []
+
+      [fnn.routing_profiles.INTERNAL]
+      internal = true
+      access_tier = 1
+      tenant_leak_communities_accepted = false
+      route_target_imports = []
+      route_targets_on_exports = []
+
+      [fnn.routing_profiles.EXTERNAL]
+      internal = false
+      access_tier = 2
+      tenant_leak_communities_accepted = false
+      route_target_imports = []
+      route_targets_on_exports = []
+
+      [fnn.routing_profiles.PRIVILEGED_INTERNAL]
+      internal = true
+      access_tier = 0
+      tenant_leak_communities_accepted = false
+      route_target_imports = []
+      route_targets_on_exports = []
 
       [networks.admin]
       type = "admin"
@@ -95,6 +134,9 @@ nico-api:
       [machine_state_controller]
       dpu_wait_time = "1s"
       skip_polling_checks = true
+
+      [vpc_prefix_state_controller]
+      vpc_prefix_drain_time = "1s"
 
       [machine_state_controller.controller]
       iteration_time = "30s"

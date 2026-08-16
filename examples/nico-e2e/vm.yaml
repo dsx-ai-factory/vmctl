@@ -13,6 +13,10 @@ networks:
     mtu: 1500
   oob:
     mtu: 1500
+  workload-1:
+    mtu: 1500
+  workload-2:
+    mtu: 1500
 
 vms:
   nico-gateway:
@@ -81,6 +85,80 @@ vms:
     ready_timeout: 10m
     depends_on: [nico-gateway]
 
+  nico-workload-1:
+    profile: network-services/endpoint
+    nics:
+      - network: workload-1
+        ip: 10.123.0.2/24
+        mac: 52:54:00:12:21:02
+    wait_ready: true
+    env:
+      ENDPOINT_MAC:
+        value: 52:54:00:12:21:02
+      ENDPOINT_ADDRESS:
+        value: 10.123.0.2/24
+      ENDPOINT_INTERFACE:
+        value: tenant0
+
+  nico-dpu-1:
+    profile: network-services/dpu
+    nics:
+      - network: workload-1
+        mac: 52:54:00:12:21:01
+      - network: site-controller
+        mac: 52:54:00:12:20:21
+    wait_ready: true
+    depends_on: [nico-gateway]
+    env:
+      DPU_HOST_MAC:
+        value: 52:54:00:12:21:01
+      DPU_FABRIC_MAC:
+        value: 52:54:00:12:20:21
+      DPU_FABRIC_ADDRESS:
+        value: 10.120.0.21/24
+      DPU_CONTROL_MODE:
+        value: nico-fnn-adapter
+      DPU_ADAPTER_TOKEN:
+        valueFrom:
+          env: NICO_E2E_DPU_TOKEN
+
+  nico-workload-2:
+    profile: network-services/endpoint
+    nics:
+      - network: workload-2
+        ip: 10.123.0.3/24
+        mac: 52:54:00:12:22:02
+    wait_ready: true
+    env:
+      ENDPOINT_MAC:
+        value: 52:54:00:12:22:02
+      ENDPOINT_ADDRESS:
+        value: 10.123.0.3/24
+      ENDPOINT_INTERFACE:
+        value: tenant0
+
+  nico-dpu-2:
+    profile: network-services/dpu
+    nics:
+      - network: workload-2
+        mac: 52:54:00:12:22:01
+      - network: site-controller
+        mac: 52:54:00:12:20:22
+    wait_ready: true
+    depends_on: [nico-gateway]
+    env:
+      DPU_HOST_MAC:
+        value: 52:54:00:12:22:01
+      DPU_FABRIC_MAC:
+        value: 52:54:00:12:20:22
+      DPU_FABRIC_ADDRESS:
+        value: 10.120.0.22/24
+      DPU_CONTROL_MODE:
+        value: nico-fnn-adapter
+      DPU_ADAPTER_TOKEN:
+        valueFrom:
+          env: NICO_E2E_DPU_TOKEN
+
   nico-tower:
     image: nico-e2e/tower
     nics:
@@ -92,7 +170,7 @@ vms:
     memory_mib: 4096
     wait_ready: true
     ready_timeout: 10m
-    depends_on: [site-controller-1, site-controller-2, site-controller-3]
+    depends_on: [site-controller-1, site-controller-2, site-controller-3, nico-dpu-1, nico-dpu-2]
     env:
       NICO_TOWER_TOKEN:
         valueFrom:
@@ -101,3 +179,8 @@ vms:
         value: 10.120.0.1:5000/nico
       NICO_CORE_IMAGE_TAG:
         value: nico-e2e
+      NICO_REST_IMAGE_TAG:
+        value: nico-e2e
+      NICO_DPU_ADAPTER_TOKEN:
+        valueFrom:
+          env: NICO_E2E_DPU_TOKEN

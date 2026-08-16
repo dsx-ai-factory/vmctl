@@ -9,14 +9,24 @@ Packer templates under `examples/kubernetes-3-node` and `tower/`.
 - Repository: `https://github.com/NVIDIA/infra-controller`
 - Revision: `0838a985c3c4bcd2c38471ff85812f36882968ce`
 - Quick start: `docs/quick-start-guide.md` at the pinned revision
-- Initial deployment mode: NICo Core with DPF skipped until the DPU simulation
-  tier is implemented and accepted
+- Deployment mode: NICo Core and REST with DPF and Flow skipped; the VPC tier
+  uses the pinned development Keycloak and a clearly labeled behavioral FNN
+  adapter in the DPU VMs
+
+At this revision, the production VPC path is FNN/HBN. The checked-in
+`dev/k8s/dpf-sim-controller` simulates DPF provisioning status transitions for
+machine-a-tron; its own README explicitly says that it does not flash a BFB,
+boot an ARM OS, or join a DPU cluster. It does not supply a dataplane. The lab
+therefore does not claim DPF, NVUE, HBN, or upstream DPU-agent fidelity until a
+supported runtime for generic VMs exists.
 
 The pinned quick start requires three schedulable Kubernetes nodes, Kubernetes
 1.30 or newer, IPv4 forwarding and bridge netfilter, registry/DNS connectivity,
 and Helm/Helmfile deployment tooling. Those tools and the exact source revision
 are baked into `nico-tower`; they are not installed into the generic K3s image
-or run from the host.
+or used for host-side deployment. The host-local image helper builds the pinned
+Core and REST container images only; Helm and NICo API orchestration remain in
+the tower VM.
 
 ## K3s and Ubuntu
 

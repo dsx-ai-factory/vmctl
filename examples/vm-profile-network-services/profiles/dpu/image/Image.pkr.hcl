@@ -67,6 +67,7 @@ build {
       : "$${DPU_FABRIC_MAC:?DPU_FABRIC_MAC is required}"
       DPU_BRIDGE=$${DPU_BRIDGE:-br-fabric}
       DPU_MTU=$${DPU_MTU:-1500}
+      DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-standalone}
 
       case "$DPU_BRIDGE" in
         *[!A-Za-z0-9_.-]*|'') echo "invalid DPU_BRIDGE" >&2; exit 1 ;;
@@ -100,15 +101,39 @@ build {
       rename_interface "$DPU_FABRIC_MAC" fabric0
 
       systemctl start openvswitch-switch
-      ovs-vsctl --may-exist add-br "$DPU_BRIDGE"
-      ovs-vsctl set bridge "$DPU_BRIDGE" fail_mode=standalone stp_enable=false
-      ovs-vsctl --may-exist add-port "$DPU_BRIDGE" host0
-      ovs-vsctl --may-exist add-port "$DPU_BRIDGE" fabric0
-      ovs-vsctl set interface host0 mtu_request="$DPU_MTU"
-      ovs-vsctl set interface fabric0 mtu_request="$DPU_MTU"
       ip link set dev host0 up
       ip link set dev fabric0 up
-      ip link set dev "$DPU_BRIDGE" up
+
+      case "$DPU_CONTROL_MODE" in
+        standalone)
+          ovs-vsctl --may-exist add-br "$DPU_BRIDGE"
+          ovs-vsctl set bridge "$DPU_BRIDGE" fail_mode=standalone stp_enable=false
+          ovs-vsctl --may-exist add-port "$DPU_BRIDGE" host0
+          ovs-vsctl --may-exist add-port "$DPU_BRIDGE" fabric0
+          ovs-vsctl set interface host0 mtu_request="$DPU_MTU"
+          ovs-vsctl set interface fabric0 mtu_request="$DPU_MTU"
+          ip link set dev "$DPU_BRIDGE" up
+          ;;
+        nico-fnn-adapter)
+          : "$${DPU_FABRIC_ADDRESS:?DPU_FABRIC_ADDRESS is required in adapter mode}"
+          : "$${DPU_ADAPTER_TOKEN:?DPU_ADAPTER_TOKEN is required in adapter mode}"
+          fabric_address=$(python3 - "$DPU_FABRIC_ADDRESS" <<'PY'
+      import ipaddress
+      import sys
+      print(ipaddress.ip_interface(sys.argv[1]))
+      PY
+          )
+          ip address flush dev fabric0
+          ip address add "$fabric_address" dev fabric0
+          ovs-vsctl --if-exists del-br "$DPU_BRIDGE"
+          ovs-vsctl --if-exists del-br br-vpc
+          systemctl enable --now vm-nico-fnn-adapter.service
+          ;;
+        *)
+          echo "unsupported DPU_CONTROL_MODE: $DPU_CONTROL_MODE" >&2
+          exit 1
+          ;;
+      esac
 
       : > /run/vm-behavioral-dpu-ready
       printf "%s\\n" "VM-BEHAVIORAL-DPU/1 READY" >/dev/ttyS0
@@ -133,17 +158,29 @@ build {
     UNIT
   }
 
+  provisioner "file" {
+    source      = "nico-fnn-adapter.py"
+    destination = "/tmp/vm-nico-fnn-adapter"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-fnn-adapter.service"
+    destination = "/tmp/vm-nico-fnn-adapter.service"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openvswitch-switch socat",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openvswitch-switch python3 socat",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
       "sudo install -d -m 0755 /usr/local/libexec",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
+      "sudo install -m 0755 /tmp/vm-nico-fnn-adapter /usr/local/libexec/vm-nico-fnn-adapter",
       "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
+      "sudo install -m 0644 /tmp/vm-nico-fnn-adapter.service /etc/systemd/system/vm-nico-fnn-adapter.service",
       "sudo systemctl enable vm-vsock-ssh.service",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",

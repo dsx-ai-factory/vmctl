@@ -65,9 +65,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   a restarted VM, preserving shared L2 connectivity; canonical SQLite network
   state is replayed only when a genuinely new namespace is required.
 - Durable single-uplink network exports with stable veth names and MACs,
-  explicit `network export`/`hide`, desired-versus-observed drift reporting,
-  concise host `CAP_NET_ADMIN` guidance, and post-reboot stack-up repair
-  warnings. Stock Multus host-device consumption requires no custom adapter.
+  explicit `network export`/`unexport` (`hide` compatibility alias),
+  desired-versus-observed drift reporting, concise host `CAP_NET_ADMIN`
+  guidance, and post-reboot stack-up repair warnings. Stock Multus host-device
+  consumption requires no custom adapter.
 - Offline two-stack `vm network pair` offer/accept/complete exchange with
   paste-safe versioned tokens, fingerprint confirmation, owner-only WireGuard
   keys, deterministic pair-private IPv6 addressing, explicit privileged
@@ -222,6 +223,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   `valueFrom.env` K3s credential, exactly three Ready controller nodes, tower
   vsock health, the `10.120.0.176` service VIP, host port publication, expected
   HTTP 401 authentication response, and forced stack cleanup.
+- Live tower-driven NICo Core and REST deployment with a service-account FNN
+  VPC and prefix, NICo-allocated VNI identity applied to two authenticated
+  behavioral DPU adapters, real OVS VXLAN forwarding, bidirectional workload
+  traffic, complete VPC/prefix/bridge deletion with fail-closed traffic, and
+  successful VPC recreation with restored connectivity.
 - Live stack-wide health inspection of the running NICo stack: the tower's
   vsock probe reported `healthy` with `HTTP 200: ready`, machines without health
   probes reported `unknown`, quiet output remained complete and ordered, the

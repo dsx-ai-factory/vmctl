@@ -1,9 +1,9 @@
 # NICo end-to-end lab
 
 This example is being built in acceptance tiers. The first runnable tier boots
-three dedicated K3s site-controller VMs and a separate `nico-tower` deployment
-VM for NVIDIA Infra Controller (NICo). The controllers do not overlap with the
-managed host, DPU, or BMC VMs that later tiers add.
+three dedicated K3s site-controller VMs, a separate `nico-tower` deployment
+VM, and two workload/behavioral-DPU pairs for NVIDIA Infra Controller (NICo).
+The controllers do not overlap with the managed dataplane VMs.
 
 The stack has two isolated L2 planes:
 
@@ -11,6 +11,9 @@ The stack has two isolated L2 planes:
   and externally addressed NICo services;
 - `oob` (`10.121.0.0/24`) will carry NICo DHCP, DNS, PXE, NTP, BMC, and machine
   discovery traffic.
+- `workload-1` and `workload-2` are private two-endpoint links. Their only
+  path to one another is through OVS inside the two DPU guests and a VXLAN on
+  the site-controller underlay.
 
 `nico-gateway` provides controller DNS, NAT, and an
 optional TCP proxy from `10.120.0.1:5000` to a registry listening on the host
@@ -21,14 +24,15 @@ service VIPs can later advertise over either plane.
 
 ## Control-plane bring-up
 
-Requirements are Linux/KVM, QEMU, Packer 1.14 or newer, at least 32 GiB of
+Requirements are Linux/KVM, QEMU, Packer 1.14 or newer, at least 40 GiB of
 available RAM, and enough host storage for three sparse 40 GiB controller
 disks. Build the repository-local CLI and run:
 
 ```sh
 just build
-NICO_E2E_TOWER_TOKEN="$(openssl rand -hex 32)" \
-  ./examples/nico-e2e/run-control-plane.sh
+export NICO_E2E_TOWER_TOKEN="$(openssl rand -hex 32)"
+export NICO_E2E_DPU_TOKEN="$(openssl rand -hex 32)"
+./examples/nico-e2e/run-control-plane.sh
 ```
 
 On Ubuntu hosts enforcing AppArmor user-namespace mediation, install the
@@ -57,11 +61,12 @@ Rerun verification independently with:
 ./examples/nico-e2e/verify-control-plane.sh
 ```
 
-## NICo Core deployment
+## NICo Core, REST, and behavioral VPC deployment
 
-The reduced Core milestone deploys NICo API and BMC proxy plus the upstream
-Postgres, Vault, cert-manager, external-secrets, and MetalLB prerequisites. It
-intentionally skips DPF, REST, Flow, DHCP/PXE, and machine simulation.
+The deployment installs NICo API and BMC proxy, NICo REST and its development
+Keycloak, plus the upstream Postgres, Temporal, Vault, cert-manager,
+external-secrets, and MetalLB prerequisites. It intentionally skips the real
+DPF operator, Flow, DHCP/PXE, and machine simulation.
 
 The `nico-tower` image clones the exact `infra-controller` revision recorded in
 `versions.env` while the image is built. It also contains the checksum-pinned
@@ -74,8 +79,8 @@ and the tower uses it only over the isolated site-controller network. The
 resolved token is plaintext test configuration in SQLite and both VMs' config
 drives; it is not suitable for production credentials.
 
-Make the matching `nvmetal-carbide` image available to every controller, bring
-up the control plane with the token still exported, and wait for the tower:
+Make the matching Core and REST images available to every controller, bring up
+the control plane with both tokens still exported, and wait for the tower:
 
 ```sh
 ./examples/nico-e2e/deploy-nico.sh
@@ -83,23 +88,22 @@ up the control plane with the token still exported, and wait for the tower:
 
 The tower waits until exactly three Kubernetes nodes are Ready, applies the
 lab-only Vault resource and Postgres volume overrides, invokes the pinned
-upstream `helm-prereqs/setup.sh`, and reports health over a machine-private
-vsock endpoint. `deploy-nico.sh` only waits on that health probe and checks the
-host publication. Before Helm packages the upstream chart, the tower excludes
-the setup-created cache directories and adjacent non-chart assets from the
-release record. Vault and Postgres retain three replicas, while Vault
-requests 512 MiB per replica and their PVCs are reduced to 1 GiB and 2 GiB
-respectively. The first milestone requires a public, preloaded, or
-unauthenticated lab registry.
+upstream `helm-prereqs/setup.sh`, creates a real FNN VPC and prefix through
+NICo REST, and reports health over a machine-private vsock endpoint. It then
+submits the allocated VNI and resource IDs to authenticated adapters inside
+both DPU VMs. Before that submission, both adapters are required to be
+fail-closed. REST components use one replica in this workstation lab; Core
+Postgres and Vault retain three replicas.
 
 For a host-local unauthenticated registry, publish it on port 5000, tag the
-Core image as `localhost:5000/nico/nvmetal-carbide:<tag>`, and use
+Core and REST images below `localhost:5000/nico`, and use
 `NICO_IMAGE_REGISTRY=10.120.0.1:5000/nico`. The gateway proxies that address to
 the host-side registry, and K3s is configured to use its HTTP endpoint.
 
 The example includes an amd64-only local build path for this x86 VM lab. It
 starts a loopback-only Docker Registry container named `nico-e2e-registry` when
-needed and checksum/revision-gates the source before building:
+needed and checksum/revision-gates the source before building Core and the six
+REST images required by the lab:
 
 ```sh
 NICO_CORE_IMAGE_TAG=nico-e2e \
@@ -113,10 +117,25 @@ After deployment, rerun the durable NICo acceptance checks with:
 ./examples/nico-e2e/verify-nico.sh
 ```
 
-Tower health requires both NICo deployments available, the three-replica
+Run the destructive create/delete/recreate proof independently with:
+
+```sh
+./examples/nico-e2e/verify-vpc-lifecycle.sh
+```
+
+The VPC proof uses NICo's real REST/Core resource lifecycle and allocated VNI,
+but its DPU endpoint is explicitly a behavioral FNN adapter. It is not the
+upstream DPU agent, NVUE, HBN, the DPF operator, or BlueField emulation. The
+adapter reconciles real OVS VXLAN state and persists its last version so a
+service restart restores the same dataplane.
+
+Tower health requires Core and REST deployments available, the three-replica
 Postgres and Vault clusters healthy, every PVC bound, and the NICo API assigned
-the expected `10.120.0.176` MetalLB VIP. The stack also publishes the NICo API
-and debug UI through `nico-gateway` on host loopback. Open:
+the expected `10.120.0.176` MetalLB VIP. It also requires the VPC/prefix and
+both DPU adapters to reconcile successfully. The lab shortens REST's inventory
+reconciliation schedule to ten seconds so lifecycle acceptance does not wait
+on the production-oriented three-minute default. The stack publishes the NICo
+API and debug UI through `nico-gateway` on host loopback. Open:
 
 ```text
 https://127.0.0.1:8443/admin/

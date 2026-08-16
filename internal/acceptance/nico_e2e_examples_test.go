@@ -16,13 +16,13 @@ func TestNICoE2EControlPlaneTopology(t *testing.T) {
 		t.Fatalf("NICo stack does not validate: %v", err)
 	}
 
-	if len(config.VMs) != 5 {
-		t.Fatalf("control-plane tier has %d VMs, want one gateway, three controllers, and one tower", len(config.VMs))
+	if len(config.VMs) != 9 {
+		t.Fatalf("NICo tier has %d VMs, want gateway, three controllers, tower, two workloads, and two DPUs", len(config.VMs))
 	}
-	if len(config.Networks) != 2 {
-		t.Fatalf("control-plane tier has %d networks, want site-controller and oob", len(config.Networks))
+	if len(config.Networks) != 4 {
+		t.Fatalf("NICo tier has %d networks, want site-controller, oob, and two private workload links", len(config.Networks))
 	}
-	for _, name := range []string{"site-controller", "oob"} {
+	for _, name := range []string{"site-controller", "oob", "workload-1", "workload-2"} {
 		if _, ok := config.Networks[name]; !ok {
 			t.Fatalf("topology is missing %q network", name)
 		}
@@ -62,12 +62,43 @@ func TestNICoE2EControlPlaneTopology(t *testing.T) {
 	}
 	tower := config.VMs["nico-tower"]
 	if !tower.AllowEgress || len(tower.NICs) != 1 || tower.NICs[0].Network != "site-controller" ||
-		tower.NICs[0].IP != "10.120.0.10/24" || len(tower.DependsOn) != 3 {
-		t.Fatalf("tower must follow all controllers on the site-controller plane: %+v", tower)
+		tower.NICs[0].IP != "10.120.0.10/24" || len(tower.DependsOn) != 5 {
+		t.Fatalf("tower must follow all controllers and DPUs on the site-controller plane: %+v", tower)
 	}
 	token := tower.Env["NICO_TOWER_TOKEN"]
 	if token.ValueFrom == nil || token.ValueFrom.Env != "NICO_E2E_TOWER_TOKEN" {
 		t.Fatalf("tower token is not sourced at stack-up time: %+v", token)
+	}
+	adapterToken := tower.Env["NICO_DPU_ADAPTER_TOKEN"]
+	if adapterToken.ValueFrom == nil || adapterToken.ValueFrom.Env != "NICO_E2E_DPU_TOKEN" {
+		t.Fatalf("tower adapter token is not sourced at stack-up time: %+v", adapterToken)
+	}
+	for index := 1; index <= 2; index++ {
+		workloadName := "nico-workload-" + string(rune('0'+index))
+		dpuName := "nico-dpu-" + string(rune('0'+index))
+		linkName := "workload-" + string(rune('0'+index))
+		workload := config.VMs[workloadName]
+		dpu := config.VMs[dpuName]
+		if workload.Profile != "network-services/endpoint" || dpu.Profile != "network-services/dpu" ||
+			len(workload.NICs) != 1 || len(dpu.NICs) != 2 || workload.NICs[0].Network != linkName ||
+			dpu.NICs[0].Network != linkName || dpu.NICs[1].Network != "site-controller" {
+			t.Fatalf("invalid workload/DPU pair %d: workload=%+v dpu=%+v", index, workload, dpu)
+		}
+		mode := dpu.Env["DPU_CONTROL_MODE"].Value
+		if mode == nil || *mode != "nico-fnn-adapter" {
+			t.Fatalf("%s does not select the behavioral NICo adapter", dpuName)
+		}
+		attachments := 0
+		for _, machine := range config.VMs {
+			for _, nic := range machine.NICs {
+				if nic.Network == linkName {
+					attachments++
+				}
+			}
+		}
+		if attachments != 2 {
+			t.Fatalf("private link %s has %d attachments, want workload and its DPU", linkName, attachments)
+		}
 	}
 }
 
@@ -137,16 +168,23 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		"NICO_IMAGE_REGISTRY",
 		"NICO_CORE_IMAGE_TAG",
 		"exactly three Ready Kubernetes nodes",
-		"--skip-dpf --skip-rest --skip-flow",
+		"--skip-dpf --skip-flow",
+		"NICO_REST_IMAGE_TAG",
+		"/opt/nico/bin/nico-vpc apply",
 		"--core-values /opt/nico/lab-values/nico-core.yaml",
 		"--metallb-config /opt/nico/lab-values/metallb.yaml",
 		"volumeSize: \"2Gi\"",
 		"/opt/nico/lab-values/vault.yaml",
 		"Install pg_trgm on nico_rest",
+		"CoreGrpcClient: Successfully connected to server",
+		"TEMPORAL_INVENTORY_SCHEDULE: \"@every 10s\"",
 	} {
 		if !strings.Contains(towerDeploy, want) {
 			t.Fatalf("tower deployment script is missing %q", want)
 		}
+	}
+	if strings.Contains(towerDeploy, `/^# Install pg_trgm on nico_rest/`) {
+		t.Fatal("tower deployment must not remove upstream pg_trgm provisioning")
 	}
 	towerImage := read("tower/Image.pkr.hcl")
 	for _, want := range []string{
@@ -158,6 +196,24 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 			t.Fatalf("tower image is missing %q", want)
 		}
 	}
+	vpcController := read("tower/nico-vpc.sh")
+	for _, want := range []string{
+		"/service-account/current",
+		"Host: keycloak.nico-rest:8082",
+		"networkVirtualizationType:\"FNN\"",
+		"routingProfile:\"external\"",
+		"flock 9",
+		"delete_and_wait",
+		"/vpc-prefix",
+		"adapter 10.120.0.21 PUT",
+		"adapter 10.120.0.22 PUT",
+		"adapter 10.120.0.21 DELETE",
+		"adapter 10.120.0.22 DELETE",
+	} {
+		if !strings.Contains(vpcController, want) {
+			t.Fatalf("tower VPC controller is missing %q", want)
+		}
+	}
 
 	buildCore := read("build-nico-core.sh")
 	for _, want := range []string{
@@ -165,6 +221,8 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		"Dockerfile.runtime-container-x86_64",
 		"Dockerfile.release-container-sa-x86_64",
 		"nvmetal-carbide:$tag",
+		"Dockerfile.$image",
+		"nico-rest-api",
 		"--platform linux/amd64 --push",
 		"pxe/scout-firmware-scripts",
 		"disable sparse checkout or use a complete clone",
@@ -181,6 +239,10 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		"secretName: nico-system.nico.nico-pg-cluster.credentials",
 		"site_explorer]",
 		"nico-dhcp:\n  enabled: false",
+		"[fnn.routing_profiles.INTERNAL]",
+		"[pools.external-vpc-vni]",
+		"[pools.vpc-dpu-lo]",
+		"vpc_prefix_drain_time = \"1s\"",
 	} {
 		if !strings.Contains(coreValues, want) {
 			t.Fatalf("NICo Core values are missing %q", want)
@@ -205,6 +267,7 @@ func TestNICoE2EControlPlaneWorkflow(t *testing.T) {
 		"127\\.0\\.0\\.1:8443[[:space:]]+nico-gateway",
 		"https://127.0.0.1:8443/admin/",
 		"expected host-published NICo UI to require authentication",
+		"verify-vpc-state.sh",
 	} {
 		if !strings.Contains(verifyNICo, want) {
 			t.Fatalf("NICo verification is missing %q", want)

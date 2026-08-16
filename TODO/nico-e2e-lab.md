@@ -1,7 +1,7 @@
 # NICo end-to-end virtual lab
 
-Status: in progress; tower-driven site-controller control-plane and reduced
-NICo Core tier live-accepted; behavioral FNN/VPC integration selected
+Status: in progress; tower-driven NICo Core and REST plus the local two-DPU
+behavioral FNN/VPC create/delete/recreate tier live-accepted
 
 ## Motivation
 
@@ -78,9 +78,10 @@ The stable user workflow should remain ordinary stack and shell operations:
 
 ```sh
 just build
+export NICO_E2E_TOWER_TOKEN="$(openssl rand -hex 32)"
+export NICO_E2E_DPU_TOKEN="$(openssl rand -hex 32)"
 build/bin/vm --state-dir .state stack validate -f examples/nico-e2e/vm.yaml
-NICO_E2E_TOWER_TOKEN="$(openssl rand -hex 32)" \
-  ./examples/nico-e2e/run-control-plane.sh
+./examples/nico-e2e/run-control-plane.sh
 ./examples/nico-e2e/deploy-nico.sh
 ./examples/nico-e2e/verify-nico.sh
 build/bin/vm --state-dir .state stack down --force -f examples/nico-e2e/vm.yaml
@@ -250,7 +251,8 @@ a supported upstream DPU-agent/HBN runtime remain separate acceptance tiers.
    host/DPU BMC discovery and pairing using NICo-supported payloads.
 8. Enable NICo REST, create a VPC and prefix through its supported API, and
    drive two local OVS DPU adapters with the resulting VNI. Prove fail-closed,
-   positive connectivity, deletion, and reconciliation.
+   positive connectivity, deletion, and reconciliation. Completed for the
+   explicitly behavioral, single-physical-host tier.
 9. Build the 12-VM discovery/lifecycle topology and pair its host, DPU, and BMC
    identities through NICo-supported contracts.
 10. Place two host/DPU pairs on separate physical hosts, join only their DPU
@@ -357,9 +359,6 @@ a supported upstream DPU-agent/HBN runtime remain separate acceptance tiers.
   Redfish fixtures, or use a smaller compatible mock implementation.
 - Whether DPU VMs are x86_64 behavioral appliances or aarch64 guests, and what
   NICo/DPF agent can legitimately run inside them.
-- Whether the first VPC dataplane uses NICo's DPF OVN VPC service, another
-  currently supported NICo virtualization path, or a clearly labeled shim that
-  preserves NICo VPC lifecycle while stopping short of hardware fidelity.
 - How NICo DHCP/PXE services reach pre-boot host and DPU interfaces while the
   services themselves run behind Kubernetes networking.
 - Whether the lab builds NICo images from source, consumes published images,

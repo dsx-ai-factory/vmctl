@@ -1,0 +1,14 @@
+[Unit]
+Description=Behavioral NICo FNN to OVS adapter
+After=openvswitch-switch.service
+Requires=openvswitch-switch.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/vm/environment
+ExecStart=/usr/local/libexec/vm-nico-fnn-adapter
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

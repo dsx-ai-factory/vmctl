@@ -60,23 +60,29 @@ EOF
 sed -i \
   -e 's/^siteName:.*/siteName: "nico-e2e"/' \
   -e 's/^  volumeSize: "10Gi"/  volumeSize: "2Gi"/' \
-  -e '/^rest:/,/^[^ ]/ s/^  enabled: true/  enabled: false/' \
   -e '/^flow:/,/^[^ ]/ s/^  enabled: true/  enabled: false/' \
   /opt/nico/src/helm-prereqs/values.yaml
+sed -i 's/replicaCount: 3/replicaCount: 1/g' \
+  /opt/nico/src/helm-prereqs/values/nico-rest.yaml
+sed -i 's/TEMPORAL_INVENTORY_SCHEDULE: "@every 3m"/TEMPORAL_INVENTORY_SCHEDULE: "@every 10s"/' \
+  /opt/nico/src/helm/rest/nico-rest-site-agent/values.yaml
 sed -i \
   '/operators\/values\/vault.yaml/a\      - /opt/nico/lab-values/vault.yaml' \
   /opt/nico/src/helm-prereqs/helmfile.yaml
+# Preserve upstream's "Install pg_trgm on nico_rest" block. NICo REST uses
+# the operator-managed nico_rest database and its GIN migrations require it.
 sed -i \
-  '/^# Install pg_trgm on nico_rest/,/^echo "Waiting for DB credentials/ { /^echo "Waiting for DB credentials/!d; }' \
+  's/NicoClient: successfully connected to server/CoreGrpcClient: Successfully connected to server/' \
   /opt/nico/src/helm-prereqs/setup.sh
 
 cd /opt/nico/src/helm-prereqs
 env \
   NICO_IMAGE_REGISTRY="$NICO_IMAGE_REGISTRY" \
   NICO_CORE_IMAGE_TAG="$NICO_CORE_IMAGE_TAG" \
+  NICO_REST_IMAGE_TAG="$NICO_REST_IMAGE_TAG" \
   NICO_MANAGE_DEFAULT_STORAGE_CLASS=false \
   bash ./setup.sh \
-  -y --skip-dpf --skip-rest --skip-flow \
+  -y --skip-dpf --skip-flow \
   --core-values /opt/nico/lab-values/nico-core.yaml \
   --metallb-config /opt/nico/lab-values/metallb.yaml
 
@@ -84,8 +90,14 @@ kubectl wait --for=condition=Available deployment/nico-api \
   -n nico-system --timeout=15m
 kubectl wait --for=condition=Available deployment/nico-bmc-proxy \
   -n nico-system --timeout=15m
+kubectl wait --for=condition=Available deployment/nico-rest-api \
+  -n nico-rest --timeout=15m
+kubectl wait --for=condition=Available deployment/nico-rest-site-manager \
+  -n nico-rest --timeout=15m
 [ "$(kubectl get postgresql nico-pg-cluster -n postgres -o jsonpath='{.status.PostgresClusterStatus}')" = Running ]
 [ "$(kubectl get statefulset vault -n vault -o jsonpath='{.status.readyReplicas}')" = 3 ]
 [ "$(kubectl get service nico-api-external -n nico-system -o jsonpath='{.status.loadBalancer.ingress[0].ip}')" = 10.120.0.176 ]
 test -z "$(kubectl get pvc -A --no-headers | awk '$3 != "Bound" {print}')"
 curl -kfsS --connect-timeout 5 https://10.120.0.176/ >/dev/null
+
+/opt/nico/bin/nico-vpc apply

@@ -92,6 +92,10 @@ build {
     destination = "/tmp/nico-tower-deploy"
   }
   provisioner "file" {
+    source      = "nico-vpc.sh"
+    destination = "/tmp/nico-vpc"
+  }
+  provisioner "file" {
     source      = "status.py"
     destination = "/tmp/nico-tower-status"
   }
@@ -155,6 +159,7 @@ build {
       "sudo rm -rf /opt/nico/src/.git",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0755 /tmp/nico-tower-deploy /opt/nico/bin/deploy",
+      "sudo install -m 0755 /tmp/nico-vpc /opt/nico/bin/nico-vpc",
       "sudo install -m 0755 /tmp/nico-tower-status /usr/local/libexec/nico-tower-status",
       "sudo install -m 0644 /tmp/nico-tower-status.service /etc/systemd/system/nico-tower-status.service",
       "sudo install -m 0644 /tmp/nico-tower-vsock.service /etc/systemd/system/nico-tower-vsock.service",
