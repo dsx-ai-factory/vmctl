@@ -31,6 +31,9 @@ Redfish automation without requiring physical SmartNIC hardware.
 - Give the host and DPU independent lifecycle and failure state.
 - Give each compute component its own Redfish-capable BMC relationship.
 - Add private point-to-point L2 links between a host and its DPU.
+- Allow later behavioral systems to give one DPU several independent
+  host-facing links so NICo-managed workload or VPC attachments can be
+  represented without joining tenant networks in the physical host.
 - Attach the DPU to additional managed fabric/dataplane networks.
 - Run a real Open vSwitch instance inside the behavioral DPU guest used by the
   NICo lab; host-side bridges provide attachment only and do not substitute
@@ -120,6 +123,28 @@ Proposed rules:
 The bridge implementation is intentionally unsurprising. A later direct
 socket or queue transport is an optimization only if it preserves Ethernet
 semantics needed by PXE, IPv6 neighbor discovery, LLDP, and similar protocols.
+
+The first behavioral milestone uses one ordinary managed L2 network with only
+the host and DPU attached; a special point-to-point network type is not needed
+for equivalent Ethernet behavior. The checked-in stack and acceptance test
+enforce the two-endpoint topology. A generic attachment limit should be added
+only if later dynamic composition needs a state-level invariant.
+
+## Multiple host-facing links and VPC presentation
+
+The one-link milestone must not imply that a DPU permanently has only one host
+attachment. A later NICo consumer may require several host-facing interfaces,
+with the DPU terminating VXLAN or another selected overlay on its fabric side
+and mapping NICo-managed instance or VPC attachments onto distinct host-facing
+ports, VLANs, or representor-like objects.
+
+Level 1 models those paths as multiple ordered virtio NICs and separate
+ordinary `vm` L2 networks. This is behavioral topology, not PCIe PF/VF or
+representor fidelity. The exact mapping must follow the NICo-supported DPU/VPC
+agent selected for acceptance; `vm` must not assume one NIC per VPC or create
+the tenant overlay itself. Stable MAC identity, NIC role metadata, guest-side
+port naming, and observable OVS ownership are required before expanding beyond
+the initial host-facing link.
 
 ## Proposed CLI
 
@@ -376,6 +401,9 @@ is a consumer of those generic capabilities.
 
 - Whether the host has a separate admin NIC that bypasses the DPU or all host
   network access traverses it.
+- Whether the selected NICo VPC path presents each workload through a distinct
+  host-facing NIC, VLAN/subinterface, representor-like port, or another
+  supported attachment, and how that maps onto Level-1 virtio links.
 - Whether host and DPU BMCs share one admin L2 network or use isolated
   management segments.
 - Whether a declarative system/bundle file is needed before the first example.
