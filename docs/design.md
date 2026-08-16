@@ -103,9 +103,10 @@
   Calico VXLAN. `vm` owns underlay MTU validation and propagation.
 - `vm network export <network>` publishes one stable host veth for a managed
   bridge. One durable export identity is retained per network in SQLite while
-  link presence remains observed runtime. `vm network hide <network>` removes
-  host access but preserves that identity. Export and hide require explicit
-  host `CAP_NET_ADMIN`; the CLI never elevates itself. See
+  link presence remains observed runtime. `vm network unexport <network>`
+  removes host access but preserves that identity; `network hide` remains a
+  compatibility alias. Export and unexport require explicit host
+  `CAP_NET_ADMIN`; the CLI never elevates itself. See
   [network-exports.md](network-exports.md).
 
 ## Images and extensibility

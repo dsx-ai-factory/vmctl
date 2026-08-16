@@ -292,14 +292,14 @@ func (c *CLI) reconcileRuntimeState() error {
 
 func (c *CLI) network(args []string) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("network command", "vm network", "vm network <create|list|inspect|export|hide|reconcile|destroy|pair> [options]"))
+		return c.usageFail(requiredInput("network command", "vm network", "vm network <create|list|inspect|export|unexport|hide|reconcile|destroy|pair> [options]"))
 	}
 	switch args[0] {
 	case "pair":
 		return c.networkPair(args[1:])
 	case "export":
 		return c.networkExport(args[1:])
-	case "hide":
+	case "unexport", "hide":
 		return c.networkHide(args[1:])
 	case "inspect":
 		return c.networkInspect(args[1:])
@@ -403,7 +403,7 @@ func (c *CLI) network(args []string) int {
 		fmt.Fprintln(c.Stdout, network.ID)
 		return 0
 	default:
-		return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, hide, reconcile, destroy, or pair"))
+		return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, unexport, hide, reconcile, destroy, or pair"))
 	}
 }
 

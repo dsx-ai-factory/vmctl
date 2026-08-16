@@ -28,13 +28,18 @@ vm network export default
 vm network inspect default
 vm network list
 vm network reconcile
-vm network hide default
+vm network unexport default
 ```
 
-Export and hide are idempotent. `hide` removes the veth without disrupting
-VM-to-VM traffic and retains its identity; exporting again restores the same
-name, MAC, and MTU. It refuses to withdraw a peer that appears to have been
-moved into a live consumer namespace.
+Export and unexport are idempotent. `network hide` remains available as a
+compatibility alias. Unexporting removes the veth without disrupting VM-to-VM
+traffic and retains its identity; exporting again restores the same name, MAC,
+and MTU. It refuses to withdraw a peer that appears to have been moved into a
+live consumer namespace.
+
+Destroying an exported network is refused until it is unexported. The error
+includes the exact privileged `sudo vm --state-dir ... network unexport ...`
+command to run before retrying network or stack destruction.
 
 If a stack uses an export whose desired state is `visible` but whose runtime
 is absent, `vm stack up` still succeeds and prints one warning per affected

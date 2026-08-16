@@ -340,6 +340,9 @@ func (m *LinuxManager) Destroy(ctx context.Context, network domain.Network) erro
 		return nil
 	}
 	if err := m.inNamespace(ctx, anchor, "ip", "link", "delete", network.Bridge); err != nil {
+		if isPermissionError(err) {
+			return &HostPrivilegeError{Network: network.Name, Operation: "delete managed bridge", Capability: "CAP_SYS_ADMIN", Err: syscall.EPERM}
+		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network runtime cleanup failed", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stage", Value: "delete bridge"}}, Hint: "inspect the network namespace before retrying", Cause: err}
 	}
 	return nil

@@ -565,7 +565,10 @@ func TestVisibleNetworkExportBlocksNetworkDestroy(t *testing.T) {
 	if err := store.AddNetworkExport(export); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RemoveNetwork(network.Name); !errors.Is(err, ErrNetworkInUse) || !strings.Contains(err.Error(), "vm network hide provisioning") {
+	if _, err := store.RemoveNetwork(network.Name); !errors.Is(err, ErrNetworkInUse) ||
+		!strings.Contains(err.Error(), "sudo vm --state-dir") ||
+		!strings.Contains(err.Error(), "network unexport provisioning") ||
+		!strings.Contains(err.Error(), "then retry destruction") {
 		t.Fatalf("RemoveNetwork error = %v, want visible export guidance", err)
 	}
 }

@@ -137,13 +137,13 @@ func TestNetworkHidePermissionFailureKeepsVisibleIntent(t *testing.T) {
 	}}
 	c := New(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, manager, nil
-	if code := c.Run([]string{"network", "hide", network.Name}); code != 1 {
-		t.Fatalf("hide code = %d, want 1", code)
+	if code := c.Run([]string{"network", "unexport", network.Name}); code != 1 {
+		t.Fatalf("unexport code = %d, want 1", code)
 	}
-	wantPrefix := "vm: host privileges are required to hide the network export\n" +
+	wantPrefix := "vm: host privileges are required to unexport the network\n" +
 		"  network: provisioning\n" +
 		"  required capability: CAP_NET_ADMIN\n"
-	if !strings.HasPrefix(stderr.String(), wantPrefix) || !strings.Contains(stderr.String(), "--state-dir "+store.Dir()+" network hide provisioning") {
+	if !strings.HasPrefix(stderr.String(), wantPrefix) || !strings.Contains(stderr.String(), "--state-dir "+store.Dir()+" network unexport provisioning") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 	got, err := store.NetworkExport(network.ID)

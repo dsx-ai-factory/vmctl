@@ -95,7 +95,7 @@ func (c *CLI) networkExport(args []string) int {
 
 func (c *CLI) networkHide(args []string) int {
 	if len(args) != 1 {
-		return c.usageFail(requiredInput("network", "vm network hide", "vm network hide <network>"))
+		return c.usageFail(requiredInput("network", "vm network unexport", "vm network unexport <network>"))
 	}
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
@@ -127,7 +127,7 @@ func (c *CLI) networkHide(args []string) int {
 		previous.OperationState = domain.ExportReady
 		previous.UpdatedAt = time.Now().UTC()
 		_ = c.Store.UpdateNetworkExport(previous)
-		return c.exportFailure(err, network.Name, "hide")
+		return c.exportFailure(err, network.Name, "unexport")
 	}
 	export.DesiredState = domain.ExportHidden
 	export.OperationState = domain.ExportReady
@@ -254,7 +254,7 @@ func (c *CLI) exportFailure(err error, network, command string) int {
 			executable = "vm"
 		}
 		retry := fmt.Sprintf("sudo %s --state-dir %s network %s %s", shellArgument(executable), shellArgument(c.Store.Dir()), command, shellArgument(network))
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to " + map[string]string{"export": "export the network", "hide": "hide the network export"}[command], Fields: []diagnostic.Field{{Label: "network", Value: network}, {Label: "required capability", Value: privilege.RequiredCapability()}}, Hint: "retry with '" + retry + "'", Cause: err, Related: []error{executableErr}})
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to " + map[string]string{"export": "export the network", "unexport": "unexport the network"}[command], Fields: []diagnostic.Field{{Label: "network", Value: network}, {Label: "required capability", Value: privilege.RequiredCapability()}}, Hint: "retry with '" + retry + "'", Cause: err, Related: []error{executableErr}})
 	}
 	return c.fail(err)
 }

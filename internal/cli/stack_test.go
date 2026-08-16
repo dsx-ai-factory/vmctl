@@ -8,11 +8,25 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
+	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/state"
 )
+
+type privilegeFailingNetwork struct{}
+
+func (privilegeFailingNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
+	return domain.NetworkAttachment{}, nil
+}
+func (privilegeFailingNetwork) Release(context.Context, domain.NetworkAttachment) error {
+	return nil
+}
+func (privilegeFailingNetwork) Destroy(_ context.Context, network domain.Network) error {
+	return &vmnetwork.HostPrivilegeError{Network: network.Name, Operation: "delete managed bridge", Capability: "CAP_SYS_ADMIN", Err: errors.New("permission denied")}
+}
 
 func TestStackUpIsIdempotentAndDownRemovesOnlyOwnedResources(t *testing.T) {
 	var stdout, stderr bytes.Buffer
@@ -121,6 +135,82 @@ vms:
 	}
 	if len(vmBackend.unpublished) != 0 {
 		t.Fatalf("stack down tried live unpublish after stopping QEMU: %#v", vmBackend.unpublished)
+	}
+}
+
+func TestStackDownReportsExactPrivilegedRetryForRetainedNamespace(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	if err := os.WriteFile(configPath, []byte("name: demo\nnetworks:\n  provisioning: {}\nvms: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.New(filepath.Join(dir, "state"))
+	if err := store.AddNetwork(domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, Stack: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	c := New(&stdout, &stderr)
+	c.Store, c.Network, c.Reconciler = store, privilegeFailingNetwork{}, nil
+	if code := c.Run([]string{"stack", "down", "--force", "-f", configPath}); code != 1 {
+		t.Fatalf("stack down code = %d, want 1", code)
+	}
+	for _, want := range []string{
+		"host privileges are required to delete the stack network",
+		"required capability: CAP_SYS_ADMIN",
+		"recovery: the network record was restored",
+		"sudo ",
+		"--state-dir " + store.Dir(),
+		"stack down --force -f " + configPath,
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr missing %q: %q", want, stderr.String())
+		}
+	}
+	if _, err := store.ResolveNetwork("provisioning"); err != nil {
+		t.Fatalf("network record was not restored: %v", err)
+	}
+}
+
+func TestStackDownReportsExactPrivilegedPairRemoval(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	if err := os.WriteFile(configPath, []byte("name: demo\nnetworks:\n  fabric: {}\nvms: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.New(filepath.Join(dir, "state"))
+	now := time.Now().UTC()
+	deployment := domain.StackDeployment{ID: "deployment-id", StackName: "demo", SourceIdentity: configPath, CreatedAt: now}
+	if err := store.AddStackDeployment(deployment); err != nil {
+		t.Fatal(err)
+	}
+	pair := domain.StackPair{
+		ID: "pair-id", LocalDeploymentID: deployment.ID, Role: domain.PairOfferer,
+		PrivateKeyPath: "/secret", PublicKey: "public", RemotePublicKey: "remote",
+		LocalAddress: "fd00::/127", RemoteAddress: "fd00::1/127", ListenPort: 51820,
+		RemoteEndpoint: "192.0.2.2:51820", WireGuardMTU: 1380, InterfaceName: "vmppair",
+		State: domain.PairPaired, OperationState: domain.PairReady, OfferDigest: "digest",
+		Segments:  []domain.PairSegment{{NetworkName: "fabric", SegmentID: "segment-id", VNI: 7700, Port: 4789, MTU: 1300}},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.AddStackPair(pair); err != nil {
+		t.Fatal(err)
+	}
+	c := New(&stdout, &stderr)
+	c.Store, c.Reconciler = store, nil
+	if code := c.Run([]string{"stack", "down", "-f", configPath}); code != 1 {
+		t.Fatalf("stack down code = %d, want 1", code)
+	}
+	for _, want := range []string{
+		"stack cannot be removed while cross-node networks use a pair",
+		"sudo ",
+		"--state-dir " + store.Dir(),
+		"network pair remove pair-id",
+		"first, then retry stack destruction",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr missing %q: %q", want, stderr.String())
+		}
 	}
 }
 

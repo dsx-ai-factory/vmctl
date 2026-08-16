@@ -27,7 +27,7 @@ type HostPrivilegeError struct {
 }
 
 func (e *HostPrivilegeError) Error() string {
-	return fmt.Sprintf("export network %q failed to %s: %v", e.Network, e.Operation, e.Err)
+	return fmt.Sprintf("network %q failed to %s: %v", e.Network, e.Operation, e.Err)
 }
 
 func (e *HostPrivilegeError) Unwrap() error { return e.Err }

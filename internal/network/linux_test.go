@@ -127,6 +127,24 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	}
 }
 
+func TestDestroyReportsNamespacePrivilegeRequirement(t *testing.T) {
+	runner := &recordingRunner{err: errors.New("nsenter: permission denied")}
+	store := state.New(t.TempDir())
+	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+		t.Fatal(err)
+	}
+	manager := &LinuxManager{
+		Store:     store,
+		Runner:    runner,
+		Processes: &fakeProcesses{next: 4242},
+	}
+	err := manager.Destroy(context.Background(), domain.Network{Name: "provisioning", Bridge: "vmbnetwork"})
+	var privilege *HostPrivilegeError
+	if !errors.As(err, &privilege) || privilege.RequiredCapability() != "CAP_SYS_ADMIN" {
+		t.Fatalf("Destroy error = %v, want CAP_SYS_ADMIN HostPrivilegeError", err)
+	}
+}
+
 func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
 	store := state.New(t.TempDir())
 	for _, network := range []domain.Network{

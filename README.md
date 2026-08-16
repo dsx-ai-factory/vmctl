@@ -87,7 +87,7 @@ live. This is an explicit host-network operation:
 ```sh
 sudo vm network export default
 vm network inspect default
-sudo vm network hide default
+sudo vm network unexport default
 ```
 
 Export identity remains in SQLite when runtime links disappear, so a later

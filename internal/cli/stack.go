@@ -686,7 +686,8 @@ func (c *CLI) stackDown(config vmstack.Config, force bool) int {
 	if deploymentErr == nil {
 		pair, pairErr := c.Store.StackPairForDeployment(deployment.ID)
 		if pairErr == nil && pair.State == domain.PairPaired && len(pair.Segments) != 0 {
-			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot be removed while cross-node networks use a pair", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "network pair", Value: pair.ID}}, Hint: fmt.Sprintf("run 'vm network pair remove %s' before bringing the stack down", pair.ID)})
+			retry, executableErr := c.privilegedVMCommand("network", "pair", "remove", pair.ID)
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot be removed while cross-node networks use a pair", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "network pair", Value: pair.ID}}, Hint: fmt.Sprintf("run '%s' first, then retry stack destruction", retry), Related: []error{executableErr}})
 		}
 		if pairErr != nil && !errors.Is(pairErr, identifier.ErrNotFound) {
 			return c.fail(pairErr)
@@ -754,10 +755,32 @@ func (c *CLI) stackDown(config vmstack.Config, force bool) int {
 				if rollbackErr := c.Store.AddNetwork(removed); rollbackErr != nil {
 					return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network runtime and saved state may disagree", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "operation", Value: "delete"}, {Label: "saved state", Value: "network may be absent"}, {Label: "possible runtime state", Value: "network may still exist"}}, Hint: "inspect the network runtime and state database before retrying", Cause: err, Related: []error{rollbackErr}})
 				}
+				var privilege *vmnetwork.HostPrivilegeError
+				if errors.As(err, &privilege) {
+					arguments := []string{"stack", "down"}
+					if force {
+						arguments = append(arguments, "--force")
+					}
+					arguments = append(arguments, "-f", config.Source)
+					retry, executableErr := c.privilegedVMCommand(arguments...)
+					return c.fail(&diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to delete the stack network", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "required capability", Value: privilege.RequiredCapability()}, {Label: "recovery", Value: "the network record was restored"}}, Hint: fmt.Sprintf("retry stack destruction with '%s'", retry), Cause: err, Related: []error{executableErr}})
+				}
 				return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network could not be deleted", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "stage", Value: "remove network runtime"}, {Label: "recovery", Value: "the network record was restored"}}, Hint: "inspect the network runtime before retrying", Cause: err})
 			}
 		}
 		fmt.Fprintln(c.Stdout, removed.ID)
 	}
 	return 0
+}
+
+func (c *CLI) privilegedVMCommand(arguments ...string) (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		executable = "vm"
+	}
+	command := []string{"sudo", shellArgument(executable), "--state-dir", shellArgument(c.Store.Dir())}
+	for _, argument := range arguments {
+		command = append(command, shellArgument(argument))
+	}
+	return strings.Join(command, " "), err
 }
