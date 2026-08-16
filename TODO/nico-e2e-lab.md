@@ -41,6 +41,16 @@ boot, power, and failure boundaries that an in-cluster mock cannot prove.
 - Run source acquisition, Helm tooling, cluster-readiness polling, deployment,
   and deployment verification from a dedicated tower VM rather than host-side
   `vm shell` orchestration.
+- Run every NICo setup, lifecycle demonstration, and application-level
+  verification from the tower. Host automation is limited to image and stack
+  lifecycle through `vm` plus observation of published results.
+- Require tower demonstrations to use production-feasible NICo, Kubernetes,
+  Redfish, DPU-agent, and service interfaces. Do not write controller databases,
+  force internal state transitions, or program a dataplane from state extracted
+  above the production component that owns it.
+- Place any hardware simulator behind the same documented interface and
+  lifecycle boundary as the unavailable production component, and label that
+  boundary in setup output and acceptance results.
 - Model one host, one host BMC, one DPU, and one DPU BMC per composed system.
 - Give host and DPU BMCs distinct Redfish identities, credentials, inventory,
   firmware state, health state, and lifecycle authority.
@@ -208,6 +218,9 @@ fidelity.
 The first proof runs two DPU/workload pairs on one physical host. Cross-host
 placement, real NICo instance allocation, and replacement of the adapter with
 a supported upstream DPU-agent/HBN runtime remain separate acceptance tiers.
+The tower-to-adapter submission is therefore a transitional behavioral proof,
+not an acceptable final demonstration contract: it bypasses Core's
+`ManagedHostNetworkConfig` ownership and the agent's status acknowledgment.
 
 - Pin a tested NICo commit and record its Kubernetes, container runtime, CNI,
   Helm, Helmfile, DPF, DOCA, and container-image expectations in `SOURCES.md`.
@@ -253,16 +266,22 @@ a supported upstream DPU-agent/HBN runtime remain separate acceptance tiers.
    drive two local OVS DPU adapters with the resulting VNI. Prove fail-closed,
    positive connectivity, deletion, and reconciliation. Completed for the
    explicitly behavioral, single-physical-host tier.
-9. Build the 12-VM discovery/lifecycle topology and pair its host, DPU, and BMC
+9. Replace direct tower-to-adapter programming with real managed-host and
+   instance allocation, the pinned upstream DPU agent, Core-owned
+   `ManagedHostNetworkConfig`, and agent status acknowledgment. Keep only the
+   HBN/BlueField boundary explicitly simulated in QEMU.
+10. Move remaining control-plane bootstrap and application-level verification
+    out of host-side `vm shell` scripts and into idempotent tower services.
+11. Build the 12-VM discovery/lifecycle topology and pair its host, DPU, and BMC
    identities through NICo-supported contracts.
-10. Place two host/DPU pairs on separate physical hosts, join only their DPU
+12. Place two host/DPU pairs on separate physical hosts, join only their DPU
    underlay with `vm`, create one NICo VPC and prefix, attach both workloads,
    and prove the resulting OVS dataplane and isolation.
-11. Add PXE/HTTP boot, power-cycle, reprovision, and recovery scenarios.
-12. Add the highest feasible DPU tier: DPF with an accepted simulator, or a
+13. Add PXE/HTTP boot, power-cycle, reprovision, and recovery scenarios.
+14. Add the highest feasible DPU tier: DPF with an accepted simulator, or a
    clearly labeled behavioral DPU-agent/HBN substitute when hardware semantics
    cannot be reproduced by QEMU.
-13. Make setup and teardown idempotent, capture diagnostics, record resource
+15. Make setup and teardown idempotent, capture diagnostics, record resource
    sizing, and promote accepted contracts to `docs/`.
 
 ## Verification strategy
@@ -323,6 +342,13 @@ a supported upstream DPU-agent/HBN runtime remain separate acceptance tiers.
 - `verify.sh` exits nonzero with actionable diagnostics for every unmet tier.
 - The README explicitly distinguishes control-plane deployment, simulated
   discovery, behavioral DPU testing, and any hardware-incomplete workflows.
+- Every application-level demonstration runs from tower and uses interfaces
+  feasible in production. The host performs only `vm` image/stack lifecycle and
+  observes published results; it does not configure guests through `vm shell`.
+- No accepted final demonstration has tower extract NICo-owned intent and
+  program the DPU directly. Core generates managed-host configuration, the real
+  DPU agent consumes it, and NICo observes the agent's acknowledgment before
+  declaring the instance ready.
 
 ## Risks
 

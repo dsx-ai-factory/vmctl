@@ -22,6 +22,30 @@ chart and package access. Each site controller has a stable address and MAC on
 both lab networks. K3s uses only `enp0s3` on the site-controller plane; NICo
 service VIPs can later advertise over either plane.
 
+## Execution and fidelity contract
+
+The finished example must execute every NICo setup, lifecycle demonstration,
+and application-level verification from `nico-tower`. The host may build images,
+start or stop the declarative stack through `vm`, and observe published results;
+it must not use `vm shell` to manufacture guest state or drive a demonstration.
+
+Tower automation must also remain feasible against a production NICo
+deployment. It may call supported NICo, Kubernetes, Redfish, DPU-agent, or other
+documented service interfaces, but it must not edit NICo's database, force
+controller state transitions, extract internal state and program the dataplane
+directly, or replace an unavailable production component above its documented
+boundary. A simulated hardware component is acceptable only behind the same
+interface and lifecycle contract used in production, and the example must name
+that simulated boundary.
+
+The current behavioral VPC tier does not yet satisfy this final contract: tower
+extracts NICo's allocated VNI and submits desired state directly to the custom
+DPU adapters, while control-plane bootstrap and several verification steps use
+host-side `vm shell`. These are accepted incremental proofs, not the intended
+end state. The planned real-agent tier must make NICo Core generate managed-host
+network intent, have the upstream DPU agent consume and acknowledge it, and
+leave only the HBN/BlueField boundary explicitly simulated.
+
 ## Control-plane bring-up
 
 Requirements are Linux/KVM, QEMU, Packer 1.14 or newer, at least 40 GiB of
