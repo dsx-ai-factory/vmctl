@@ -112,17 +112,22 @@ readiness and health checks as described in
 configuration through `/etc/vm/environment`. See
 [docs/project-config.md](docs/project-config.md) for per-project global defaults.
 
-## Go hardware profiles
+## Go VM profile suites
 
-Profiles may be compiled as ordinary Go executables, avoiding Go's fragile
-same-toolchain `.so` plugin constraint. Install an executable named
-`vm-profile-<name>` on `PATH`; `vm create --profile <name>` or
-`vm run --profile <name>` invokes its read-only `describe` operation.
+Profile suites are ordinary Go executables that embed YAML VM defaults and
+complete Packer build directories. One `vm-profile-<suite>` executable can
+provide several qualified profiles without Go's fragile same-toolchain `.so`
+plugin constraint. Image builds remain explicit and publish normal versioned
+images.
 
 ```sh
-go install ./examples/vm-profile-smartnic
-vm create --name arm-node --profile smartnic
+go install ./examples/vm-profile-network-services
+vm profile list
+vm profile inspect network-services/dhcp-server
+vm profile build network-services/dhcp-server
+vm run --name dhcp --profile network-services/dhcp-server
 ```
 
-See [examples/vm-profile-smartnic/main.go](examples/vm-profile-smartnic/main.go) for
-the complete profile program.
+See [docs/vm-profiles.md](docs/vm-profiles.md) and
+[examples/vm-profile-network-services](examples/vm-profile-network-services)
+for the complete suite layout.

@@ -442,8 +442,8 @@ func (c Config) Validate() error {
 	}
 	published := make(map[string]string)
 	for name, vm := range c.VMs {
-		if vm.Image == "" {
-			return fmt.Errorf("VM %q requires image", name)
+		if vm.Image == "" && vm.Profile == "" {
+			return fmt.Errorf("VM %q requires image or profile", name)
 		}
 		if _, err := vm.ResolveEnv(func(string) (string, bool) { return "", true }); err != nil {
 			return fmt.Errorf("VM %q env: %w", name, err)

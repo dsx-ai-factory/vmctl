@@ -1,0 +1,10 @@
+name: pxe-server
+description: HTTP, TFTP, iPXE, and unattended-install service
+image:
+  name: profile/network-services/pxe-server
+  build: image
+defaults:
+  cpus: 2
+  memory_mib: 2048
+  nics:
+    - role: service

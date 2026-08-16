@@ -140,7 +140,8 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	override := &domain.ProbeOverride{Version: 1, HealthDisabled: true}
 	wantMachine := domain.Machine{
 		ID: "machine-id", Name: "node", Image: "demo/base", DiskPath: "/disk", Arch: "x86_64",
-		Profile: "smart", MachineType: "q35", CPUModel: "host", NICModel: "virtio-net-pci",
+		Profile: "smart/node", ProfileProtocol: 1, ProfileDefinitionDigest: "sha256:definition",
+		MachineType: "q35", CPUModel: "host", NICModel: "virtio-net-pci",
 		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048,
 		NICs: []domain.MachineNIC{
 			{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"},
@@ -157,7 +158,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		CreatedAt: now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, CreatedAt: now, Stack: "demo"}
-	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
+	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, ProfileSuite: "smart", ProfileName: "node", ProfileProtocol: 1, ProfileDefinitionDigest: "sha256:definition", ProfileBuildDigest: "sha256:build", CreatedAt: now}
 	store := New(dir)
 	if err := store.AddNetwork(wantNetwork); err != nil {
 		t.Fatal(err)
@@ -233,8 +234,8 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 8 {
-		t.Fatalf("migration version = %d, want 8", version)
+	if version != 9 {
+		t.Fatalf("migration version = %d, want 9", version)
 	}
 	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "stack_deployments", "stack_pairs", "stack_pair_segments"} {
 		var exists int
@@ -244,6 +245,52 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 		if exists != 1 {
 			t.Fatalf("migration did not create %s", table)
 		}
+	}
+}
+
+func TestGooseUpgradesVersionEightImagesWithEmptyProfileProvenance(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationFS, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(context.Background(), 8); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO image_artifacts (
+hash, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user,
+probes_json, size_bytes, content_digest, managed, identity_version
+) VALUES ('sha256:artifact', '/disk', 'qcow2', 'x86_64', 2, 1024, 0, 'vm', NULL, 0, '', 0, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO image_versions (
+id, name, version, hash, disk_path, format, arch, cpus, memory_mib,
+boot_once_network, ssh_user, probes_json, size_bytes, content_digest, managed,
+created_at, artifact_hash
+) VALUES ('image-id', 'base', 1, 'image-id', '/disk', 'qcow2', 'x86_64', 2,
+1024, 0, 'vm', NULL, 0, '', 0, '2026-08-15T00:00:00Z', 'sha256:artifact')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO image_tags VALUES ('base', 'image-id', '2026-08-15T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	image, err := New(dir).ResolveImage("base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.ProfileSuite != "" || image.ProfileName != "" || image.ProfileProtocol != 0 || image.ProfileDefinitionDigest != "" || image.ProfileBuildDigest != "" {
+		t.Fatalf("legacy profile provenance = %#v", image)
 	}
 }
 

@@ -833,7 +833,7 @@ func TestProfilesListsBuiltinAarch64Profile(t *testing.T) {
 	if code := New(&stdout, &stderr).Run([]string{"profiles"}); code != 0 {
 		t.Fatalf("profiles code = %d, stderr = %q", code, stderr.String())
 	}
-	if output := stdout.String(); !strings.Contains(output, "aarch64-nic") || !strings.Contains(output, "virtio-net-pci") {
+	if output := stdout.String(); !strings.Contains(output, "aarch64-nic") || !strings.Contains(output, "legacy") {
 		t.Fatalf("profiles output = %q", output)
 	}
 }

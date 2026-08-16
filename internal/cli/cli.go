@@ -191,6 +191,8 @@ func (c *CLI) Run(args []string) (exitCode int) {
 		return c.tapOpen(args[1:])
 	case "profiles":
 		return c.profiles(args[1:])
+	case "profile":
+		return c.profile(args[1:])
 	case "stack":
 		return c.stack(args[1:])
 	default:
@@ -776,7 +778,8 @@ Image and network commands:
   build      Build and tag an image
   image      List, transfer, delete, and prune versioned images (images is an alias)
   network    Manage flat L2 networks
-  profiles   List built-in hardware profiles
+  profile    List, inspect, and build Go-authored VM profiles
+  profiles   Alias for 'profile list'
 
 Stack commands:
   stack      Validate and manage a declarative YAML stack

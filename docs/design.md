@@ -145,11 +145,12 @@
 - Running an image creates a writable qcow2 overlay; the pinned version
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.
-- Go profiles describe machine hardware, architecture,
-  firmware, NICs, and role-specific behavior. V0 hardware profiles use small
-  `vm-profile-<name>` executables speaking a versionable JSON description
-  protocol; authors use the public Go `pkg/profile` helper. This avoids the
-  exact toolchain and dependency identity requirements of Go `.so` plugins.
+- Go profile suites package multiple VM roles as YAML defaults and embedded
+  Packer build directories. A `vm-profile-<suite>` executable serves a
+  versioned, read-only catalog and build-context protocol through the public
+  `pkg/profile` helper. Explicit profile builds publish ordinary immutable,
+  versioned images; machines persist all resolved values and never execute a
+  profile plugin when starting.
 - Backend commands live behind Go interfaces. QEMU and Packer may be
   replaced later without changing persisted domain objects or CLI semantics.
 

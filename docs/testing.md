@@ -65,10 +65,9 @@ deterministic logic.
 The Linux AF_VSOCK dial syscall, privileged namespace realization, and actual
 hypervisor behavior are intentionally not treated as ordinary unit-test
 targets. Their deterministic inputs and failure classification are unit-tested;
-their system behavior is accepted live. Executable hardware-profile protocol
-direction remains under `TODO/hardware-profile-direction.md`, so its tiny
-`os.Exit` wrapper is compile-checked rather than expanded into a new test seam
-before that product decision.
+their system behavior is accepted live. VM profile suites are tested at both
+the public helper and subprocess protocol boundaries, while their Packer and
+QEMU behavior is accepted through repository-built CLI flows.
 
 ## Error tests
 
@@ -120,4 +119,3 @@ Run the smallest relevant live acceptance whenever a change affects external
 command construction, privilege boundaries, lifecycle ordering, artifact
 compatibility, or guest-visible behavior. Record newly accepted live contracts
 in `docs/implementation-status.md`.
-

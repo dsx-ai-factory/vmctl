@@ -20,7 +20,7 @@ type sqlRunner interface {
 const machineColumns = `id, name, image, backing_image_id, backing_image_hash, disk_path, arch, profile, machine_type,
 cpu_model, nic_model, firmware, cpus, memory_mib, network_name, mac, ip,
 allow_egress, boot_once_network, vsock_cid, ssh_user, state, created_at, stack,
-config_drive_path`
+config_drive_path, profile_protocol, profile_definition_digest`
 
 func listMachines(r sqlRunner) ([]domain.Machine, error) {
 	return queryMachines(r, `SELECT `+machineColumns+` FROM machines ORDER BY created_at, id`)
@@ -70,7 +70,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB, &legacyNetwork,
 		&legacyMAC, &legacyIP, &allowEgress, &bootOnce, &machine.VsockCID,
 		&machine.SSHUser, &state, &createdAt, &machine.Stack,
-		&machine.ConfigDrivePath,
+		&machine.ConfigDrivePath, &machine.ProfileProtocol, &machine.ProfileDefinitionDigest,
 	)
 	if err != nil {
 		return machine, fmt.Errorf("decode machine row: %w", err)
@@ -253,14 +253,14 @@ func insertMachine(r sqlRunner, machine domain.Machine) error {
 		legacyIP = machine.NICs[0].IP
 	}
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch,
 		machine.Profile, machine.MachineType, machine.CPUModel, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB, legacyNetwork, legacyMAC,
 		legacyIP, boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath,
+		machine.ConfigDrivePath, machine.ProfileProtocol, machine.ProfileDefinitionDigest,
 	)
 	if err != nil {
 		return err
@@ -445,6 +445,8 @@ func listImages(r sqlRunner) ([]domain.Image, error) {
 	rows, err := r.QueryContext(context.Background(), `SELECT v.id, v.name, v.version, a.hash,
 a.disk_path, a.format, a.arch, a.cpus, a.memory_mib, a.boot_once_network, a.ssh_user,
 a.probes_json, a.size_bytes, a.content_digest, a.managed, a.identity_version, v.created_at,
+v.profile_suite, v.profile_name, v.profile_protocol, v.profile_definition_digest,
+v.profile_build_digest,
 CASE WHEN t.version_id = v.id THEN 1 ELSE 0 END
 FROM image_versions v JOIN image_artifacts a ON a.hash = v.artifact_hash
 LEFT JOIN image_tags t ON t.name = v.name
@@ -462,7 +464,8 @@ ORDER BY v.name, v.version`)
 			&image.Format, &image.Arch, &image.CPUs, &image.MemoryMiB, &bootOnce,
 			&image.SSHUser, &probes, &image.SizeBytes, &image.ContentDigest, &managed,
 			&image.IdentityVersion,
-			&createdAt, &current); err != nil {
+			&createdAt, &image.ProfileSuite, &image.ProfileName, &image.ProfileProtocol,
+			&image.ProfileDefinitionDigest, &image.ProfileBuildDigest, &current); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("decode image row: %w", err)
 		}
@@ -506,11 +509,14 @@ probes_json, size_bytes, content_digest, managed, identity_version
 	versionKey := image.ID
 	_, err = r.ExecContext(context.Background(), `INSERT INTO image_versions (
 id, name, version, hash, disk_path, format, arch, cpus, memory_mib, boot_once_network,
-ssh_user, probes_json, size_bytes, content_digest, managed, created_at, artifact_hash
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag,
+ssh_user, probes_json, size_bytes, content_digest, managed, created_at, artifact_hash,
+profile_suite, profile_name, profile_protocol, profile_definition_digest, profile_build_digest
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag,
 		image.Version, versionKey, image.DiskPath, image.Format, image.Arch, image.CPUs,
 		image.MemoryMiB, boolInt(image.BootOnceNetwork), image.SSHUser, probes,
-		image.SizeBytes, image.ContentDigest, boolInt(image.Managed), formatTime(image.CreatedAt), image.Hash)
+		image.SizeBytes, image.ContentDigest, boolInt(image.Managed), formatTime(image.CreatedAt), image.Hash,
+		image.ProfileSuite, image.ProfileName, image.ProfileProtocol,
+		image.ProfileDefinitionDigest, image.ProfileBuildDigest)
 	return err
 }
 

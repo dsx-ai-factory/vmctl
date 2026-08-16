@@ -103,11 +103,13 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   and informational-only boot-scoped observations. Plain `stack ps` performs no
   probe I/O.
 - Bash, zsh, and fish completion, including machine UUIDs, image tags, network
-  names, and built-in profiles.
-- Go-authored executable hardware profiles with architecture, QEMU machine,
-  CPU, NIC, firmware, CPU-count, and memory defaults.
-- Ten directory-scoped Packer targets across the simple-PXE, BMC/Redfish,
-  Kubernetes, dual-plane, and port-publish examples.
+  names, and built-in or installed VM profiles.
+- Go-authored VM profile suites with strict embedded YAML,
+  multiple qualified roles per executable, embedded Packer build contexts,
+  explicit profile builds, versioned-image provenance, stale-build preflight,
+  persisted resolved defaults, and owner-only bounded extraction.
+- Directory-scoped Packer targets across the simple-PXE, BMC/Redfish,
+  Kubernetes, dual-plane, port-publish, and embedded profile-suite examples.
 - Strict YAML stack parsing and normalized configuration for image-owned build
   directives, flat L2 networks, and ordered multi-NIC VMs with optional explicit
   MACs, including
@@ -120,7 +122,7 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   provide semantic messages while default output hides raw wrapped causes.
 - Opt-in owner-only failed-subcommand artifacts through
   `VM_SUBCOMMAND_DEBUG_DIR`, covering Packer, `qemu-img`, QEMU launch, managed
-  networking, host setup, and external hardware-profile commands while
+  networking, host setup, and external VM-profile commands while
   excluding interactive shell and guest-payload commands.
 - Declarative simple-PXE four-VM, BMC/Redfish five-VM, Kubernetes four-VM, and
   dual-plane two-VM stack configurations.
@@ -134,8 +136,13 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Development AppArmor template compilation without kernel loading, plus a
   `setup-dev` dry run from a repository subdirectory proving checkout-relative
   path resolution through `justfile_directory()`.
-- Build of the example `vm-profile-smartnic` plugin.
-- A process-boundary profile discovery and persistence smoke test.
+- Build of the example `vm-profile-network-services` suite.
+- Process-boundary profile-suite discovery, catalog, build-context, image
+  provenance, and persistence tests.
+- Live repository-built profile-suite acceptance for DHCP, PXE, and DPU roles:
+  each embedded context built through `vm profile build`, each VM launched
+  without an explicit image, profile hardware and NIC defaults persisted, and
+  SSH readiness reached healthy before complete CLI-managed teardown.
 - OpenSSH parsing of the generated managed private key.
 - `sh -n` for the checked-in example run/verification scripts and validation
   of their YAML stack contracts.

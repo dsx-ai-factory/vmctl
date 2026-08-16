@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -46,26 +45,33 @@ func (c *CLI) run(args []string) int {
 	waitReady := flags.Bool("wait-ready", false, "wait for guest readiness")
 	readyTimeout := flags.Duration("ready-timeout", 30*time.Minute, "maximum guest readiness wait")
 	attach := flags.Bool("attach", false, "attach to the machine console")
-	profileName := flags.String("profile", "", "Go-authored hardware profile")
+	profileName := flags.String("profile", "", "Go-authored VM profile")
 	cpus := flags.Int("cpus", 0, "virtual CPU override")
 	memory := flags.Int("memory", 0, "memory override in MiB")
 	if err := flags.Parse(args); err != nil {
 		return c.usageFail(flagParseError("vm run", err))
 	}
-	if *name == "" || flags.NArg() != 1 {
+	if *name == "" || flags.NArg() > 1 || (flags.NArg() == 0 && *profileName == "") {
 		if *name == "" {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "expected option", Value: "--name <name>"}}})
 		}
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "usage", Value: "vm run --name <name> [options] <image>"}}})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "usage", Value: "vm run --name <name> [options] [image]"}, {Label: "expected", Value: "an image argument or --profile with a built image"}}})
 	}
 	if *attach {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "attached mode is not supported", Fields: []diagnostic.Field{{Label: "option", Value: "--attach"}}, Hint: "omit '--attach' to start the machine in detached mode"})
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	explicitImage := ""
+	if flags.NArg() == 1 {
+		explicitImage = flags.Arg(0)
+	}
+	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	definition, selectedImage, err := c.resolveProfileImage(preflightCtx, *profileName, explicitImage, true)
+	preflightCancel()
+	if err != nil {
 		return c.fail(err)
 	}
-	image, err := c.Store.ResolveImage(flags.Arg(0))
-	if err != nil {
+	image := *selectedImage
+	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
 	probeOverride := c.stackProbeOverride
@@ -95,12 +101,17 @@ func (c *CLI) run(args []string) int {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
+	if definition != nil && len(definition.NICs) != 0 && len(nics) != len(definition.NICs) {
+		_ = os.RemoveAll(machineDir)
+		return c.fail(profileNICCountError(*definition, len(nics)))
+	}
 	parsedPublications, err := parseRunPublications(publications)
 	if err != nil {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
-	if len(parsedPublications) != 0 && !*allowEgress {
+	effectiveAllowEgress := *allowEgress || (definition != nil && definition.AllowEgress)
+	if len(parsedPublications) != 0 && !effectiveAllowEgress {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publishing requires an egress NIC", Fields: []diagnostic.Field{{Label: "machine", Value: *name}}, Hint: "add '--allow-egress' when creating or running the machine"})
 	}
@@ -109,20 +120,15 @@ func (c *CLI) run(args []string) int {
 		BackingImageHash: image.Hash, DiskPath: diskPath,
 		Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
 		NICs:        nics,
-		AllowEgress: *allowEgress, Publications: parsedPublications, BootOnceNetwork: image.BootOnceNetwork,
+		AllowEgress: effectiveAllowEgress, Publications: parsedPublications, BootOnceNetwork: image.BootOnceNetwork,
 		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
 		ImageProbes: image.Probes, ProbeOverride: probeOverride, Probes: effectiveProbes,
 		Env:   maps.Clone(c.stackEnv),
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 		Stack: c.stackOwner,
 	}
-	if *profileName != "" {
-		definition, err := c.Profiles.Resolve(ctx, *profileName)
-		if err != nil {
-			_ = os.RemoveAll(machineDir)
-			return c.fail(err)
-		}
-		applyProfile(&machine, definition)
+	if definition != nil {
+		applyProfile(&machine, *definition)
 	}
 	if *cpus != 0 {
 		machine.CPUs = *cpus
@@ -394,7 +400,7 @@ func (c *CLI) create(args []string) int {
 	flags.Var(&ips, "ip", "repeatable [network:]guest address in CIDR notation")
 	flags.Var(&macs, "mac", "repeatable [network:]guest MAC address override")
 	image := flags.String("image", "", "image tag or ID")
-	profileName := flags.String("profile", "default", "Go-authored hardware profile")
+	profileName := flags.String("profile", "default", "Go-authored VM profile")
 	arch := flags.String("arch", "", "machine architecture override")
 	cpus := flags.Int("cpus", 0, "virtual CPU override")
 	memory := flags.Int("memory", 0, "memory override in MiB")
@@ -409,6 +415,12 @@ func (c *CLI) create(args []string) int {
 		}
 		return c.usageFail(unexpectedArguments("vm create", flags.Args(), "vm create --name <name> [--image <image>]"))
 	}
+	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	definition, registeredImage, err := c.resolveProfileImage(preflightCtx, *profileName, *image, false)
+	preflightCancel()
+	if err != nil {
+		return c.fail(err)
+	}
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
@@ -418,33 +430,26 @@ func (c *CLI) create(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	definition, err := c.Profiles.Resolve(ctx, *profileName)
-	if err != nil {
-		return c.fail(err)
-	}
 	nics, err := buildMachineNICs(c.Store, id, *name, networkNames, ips, macs)
 	if err != nil {
 		return c.fail(err)
 	}
+	if definition != nil && len(definition.NICs) != 0 && len(nics) != len(definition.NICs) {
+		return c.fail(profileNICCountError(*definition, len(nics)))
+	}
 	machine := domain.Machine{
 		ID: id, Name: *name, Image: *image,
-		NICs: nics, AllowEgress: *allowEgress,
+		NICs: nics, AllowEgress: *allowEgress || (definition != nil && definition.AllowEgress),
 		VsockCID: vsock.CIDForID(id), SSHUser: "vm",
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
-	var registeredImage *domain.Image
-	if *image != "" {
-		registered, resolveErr := c.Store.ResolveImage(*image)
-		if resolveErr != nil {
-			return c.fail(resolveErr)
-		}
-		registeredImage = &registered
-		machine.Image = registered.Tag
-		machine.BackingImageID = registered.ID
-		machine.BackingImageHash = registered.Hash
-		machine.SSHUser = registered.SSHUser
-		machine.ImageProbes = registered.Probes
-		machine.BootOnceNetwork = registered.BootOnceNetwork
+	if registeredImage != nil {
+		machine.Image = registeredImage.Tag
+		machine.BackingImageID = registeredImage.ID
+		machine.BackingImageHash = registeredImage.Hash
+		machine.SSHUser = registeredImage.SSHUser
+		machine.ImageProbes = registeredImage.Probes
+		machine.BootOnceNetwork = registeredImage.BootOnceNetwork
 	}
 	if *probesFile != "" {
 		override, readErr := vmprobe.ReadOverride(*probesFile)
@@ -454,7 +459,9 @@ func (c *CLI) create(args []string) int {
 		machine.ProbeOverride = override
 	}
 	machine.Probes = vmprobe.Resolve(machine.ImageProbes, machine.ProbeOverride)
-	applyProfile(&machine, definition)
+	if definition != nil {
+		applyProfile(&machine, *definition)
+	}
 	if *arch != "" {
 		machine.Arch = *arch
 	}
@@ -476,6 +483,13 @@ func (c *CLI) create(args []string) int {
 			return c.fail(cloneErr)
 		}
 		machine.DiskPath = diskPath
+	}
+	if machineDir != "" {
+		machine.ConfigDrivePath, err = guestenv.CreateConfigDrive(machineDir, machine.ID, machine.Env)
+		if err != nil {
+			_ = os.RemoveAll(machineDir)
+			return c.fail(err)
+		}
 	}
 	if err := c.Store.Add(machine); err != nil {
 		if machineDir != "" {
@@ -579,24 +593,10 @@ func attachmentValue(raw string, networkNames []string, byName map[string]int, k
 	return 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: kind + " does not identify a network", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: fmt.Sprintf("use '--%s <network>:%s'", strings.ToLower(kind), strings.ToLower(kind))}
 }
 
-func (c *CLI) profiles(args []string) int {
-	if len(args) != 0 {
-		return c.usageFail(unexpectedArguments("vm profiles", args, "vm profiles"))
-	}
-	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tARCH\tCPUS\tMEMORY\tNIC\tDESCRIPTION")
-	for _, definition := range c.Profiles.Builtins() {
-		fmt.Fprintf(w, "%s\t%s\t%d\t%dMiB\t%s\t%s\n", definition.Name, definition.Arch,
-			definition.CPUs, definition.MemoryMiB, definition.NICModel, definition.Description)
-	}
-	if err := w.Flush(); err != nil {
-		return c.fail(err)
-	}
-	return 0
-}
-
 func applyProfile(machine *domain.Machine, definition profileapi.Definition) {
 	machine.Profile = definition.Name
+	machine.ProfileProtocol = definition.ProtocolVersion
+	machine.ProfileDefinitionDigest = definition.DefinitionDigest
 	machine.Arch = definition.Arch
 	machine.MachineType = definition.MachineType
 	machine.CPUModel = definition.CPUModel
@@ -607,5 +607,13 @@ func applyProfile(machine *domain.Machine, definition profileapi.Definition) {
 	}
 	if definition.MemoryMiB > 0 {
 		machine.MemoryMiB = definition.MemoryMiB
+	}
+	if definition.AllowEgress {
+		machine.AllowEgress = true
+	}
+	if len(definition.Environment) != 0 {
+		environment := maps.Clone(definition.Environment)
+		maps.Copy(environment, machine.Env)
+		machine.Env = environment
 	}
 }

@@ -18,10 +18,12 @@ import (
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmstack "github.com/awrenn/vm/internal/stack"
+	profileapi "github.com/awrenn/vm/pkg/profile"
 )
 
 func (c *CLI) stack(args []string) int {
@@ -115,18 +117,45 @@ func (c *CLI) stack(args []string) int {
 }
 
 func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
-	names := selected
-	if len(names) == 0 {
-		names = vmstack.SortedKeys(config.Images)
+	if len(selected) == 0 {
+		for _, tag := range vmstack.SortedKeys(config.Images) {
+			if code := c.build([]string{"-t", tag, config.Images[tag].Build}); code != 0 {
+				return code
+			}
+		}
+		profiles := make(map[string]struct{})
+		for _, vm := range config.VMs {
+			if vm.Profile != "" && strings.Contains(vm.Profile, "/") {
+				profiles[vm.Profile] = struct{}{}
+			}
+		}
+		for _, name := range vmstack.SortedKeys(profiles) {
+			if code := c.profileBuild([]string{name}); code != 0 {
+				return code
+			}
+		}
+		return 0
 	}
-	for _, tag := range names {
-		image, ok := config.Images[tag]
-		if !ok {
-			return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack image not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested image", Value: tag}}, Hint: "declare the image under 'images' or build it before running the stack"})
+	for _, target := range selected {
+		if image, ok := config.Images[target]; ok {
+			if code := c.build([]string{"-t", target, image.Build}); code != 0 {
+				return code
+			}
+			continue
 		}
-		if code := c.build([]string{"-t", tag, image.Build}); code != 0 {
-			return code
+		if vm, ok := config.VMs[target]; ok && vm.Profile != "" {
+			if code := c.profileBuild([]string{vm.Profile}); code != 0 {
+				return code
+			}
+			continue
 		}
+		if strings.Contains(target, "/") {
+			if code := c.profileBuild([]string{target}); code != 0 {
+				return code
+			}
+			continue
+		}
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}}, Hint: "select a declared image, a profiled VM, or a qualified profile"})
 	}
 	return 0
 }
@@ -158,6 +187,28 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 					return code
 				}
 			}
+		}
+	}
+	profileDefinitions := make(map[string]*profileapi.Definition, len(config.VMs))
+	profileCtx, profileCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer profileCancel()
+	for _, name := range vmstack.SortedKeys(config.VMs) {
+		vm := config.VMs[name]
+		definition, _, err := c.resolveProfileImage(profileCtx, vm.Profile, vm.Image, true)
+		if err != nil {
+			return c.fail(err)
+		}
+		profileDefinitions[name] = definition
+		if definition != nil && len(definition.NICs) != 0 && len(vm.NICs) != len(definition.NICs) {
+			return c.fail(profileNICCountError(*definition, len(vm.NICs)))
+		}
+		if definition != nil && len(definition.Environment) != 0 {
+			combined := maps.Clone(definition.Environment)
+			maps.Copy(combined, resolvedEnvironments[name])
+			if err := guestenv.Validate(combined); err != nil {
+				return c.fail(err)
+			}
+			resolvedEnvironments[name] = combined
 		}
 	}
 	for _, localName := range vmstack.SortedKeys(config.Networks) {
@@ -205,7 +256,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			if existing.Stack != config.Name {
 				return c.fail(stackAdoptionError("machine", name, existing.Stack, config.Name))
 			}
-			if err := matchesStackVM(existing, config, vm, resolvedEnvironments[name]); err != nil {
+			if err := matchesStackVM(existing, config, vm, profileDefinitions[name], resolvedEnvironments[name]); err != nil {
 				return c.fail(err)
 			}
 			if existing.State == domain.MachineStopped {
@@ -258,7 +309,9 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		if vm.ReadyTimeout != "" {
 			runArgs = append(runArgs, "--ready-timeout", vm.ReadyTimeout)
 		}
-		runArgs = append(runArgs, config.ImageFor(vm))
+		if image := config.ImageFor(vm); image != "" {
+			runArgs = append(runArgs, image)
+		}
 		c.stackOwner = config.Name
 		if vm.Probes != nil {
 			c.stackProbeOverride = vm.Probes.Override
@@ -383,9 +436,13 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 	return nil
 }
 
-func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig, resolvedEnv map[string]string) error {
-	if machine.Image != config.ImageFor(vm) || machine.AllowEgress != vm.AllowEgress || len(machine.NICs) != len(vm.NICs) || len(machine.Publications) != len(vm.Publish) {
+func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig, definition *profileapi.Definition, resolvedEnv map[string]string) error {
+	if (vm.Image != "" && machine.Image != config.ImageFor(vm)) || len(machine.NICs) != len(vm.NICs) || len(machine.Publications) != len(vm.Publish) {
 		return stackMachineChanged(machine.Name, "machine configuration")
+	}
+	expectedEgress := vm.AllowEgress || (definition != nil && definition.AllowEgress)
+	if machine.AllowEgress != expectedEgress {
+		return stackMachineChanged(machine.Name, "egress configuration")
 	}
 	for index, desired := range vm.Publish {
 		actual := machine.Publications[index]
@@ -405,6 +462,9 @@ func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VM
 	}
 	if vm.Profile != "" && machine.Profile != vm.Profile {
 		return stackMachineChanged(machine.Name, "profile")
+	}
+	if definition != nil && machine.ProfileDefinitionDigest != definition.DefinitionDigest {
+		return stackMachineChanged(machine.Name, "profile definition")
 	}
 	if vm.CPUs != 0 && machine.CPUs != vm.CPUs {
 		return stackMachineChanged(machine.Name, "CPU count")

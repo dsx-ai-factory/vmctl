@@ -68,7 +68,7 @@ The capture boundary covers short-lived managed batch commands:
 - the QEMU launcher process;
 - managed networking and TAP-helper commands;
 - host-setup helper commands; and
-- external hardware-profile description commands.
+- external VM-profile protocol commands.
 
 It deliberately excludes:
 

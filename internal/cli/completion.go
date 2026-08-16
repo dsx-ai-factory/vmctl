@@ -1,15 +1,17 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 )
 
 var commands = []string{
 	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"health", "host", "image", "images", "inspect", "list", "network", "profiles", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
+	"health", "host", "image", "images", "inspect", "list", "network", "profile", "profiles", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
 }
 
 func (c *CLI) completion(args []string) int {
@@ -96,7 +98,13 @@ func (c *CLI) complete(args []string) int {
 		return 0
 	}
 	if args[len(args)-2] == "--profile" {
-		for _, definition := range c.Profiles.Builtins() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		definitions, err := c.Profiles.List(ctx)
+		if err != nil {
+			return 0
+		}
+		for _, definition := range definitions {
 			if strings.HasPrefix(definition.Name, prefix) {
 				fmt.Fprintln(c.Stdout, definition.Name)
 			}
@@ -105,6 +113,28 @@ func (c *CLI) complete(args []string) int {
 	}
 
 	switch args[0] {
+	case "profile":
+		if len(args) == 2 {
+			for _, command := range []string{"build", "inspect", "list", "ls"} {
+				if strings.HasPrefix(command, prefix) {
+					fmt.Fprintln(c.Stdout, command)
+				}
+			}
+			return 0
+		}
+		if len(args) == 3 && (args[1] == "build" || args[1] == "inspect") {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			definitions, err := c.Profiles.List(ctx)
+			if err != nil {
+				return 0
+			}
+			for _, definition := range definitions {
+				if definition.Suite != "" && strings.HasPrefix(definition.Name, prefix) {
+					fmt.Fprintln(c.Stdout, definition.Name)
+				}
+			}
+		}
 	case "start", "stop", "freeze", "unfreeze", "destroy", "clone", "shell", "health", "inspect":
 		machines, err := c.Store.List()
 		if err != nil {

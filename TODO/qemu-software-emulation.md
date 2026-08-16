@@ -106,7 +106,7 @@ may provide a default, but an explicit VM or stack value wins.
 
 - Should the CLI call the value `tcg`, `software`, or expose both with one
   canonical persisted value?
-- Should accelerator defaults live in hardware profiles, a stack-level default,
+- Should accelerator defaults live in VM profiles, a stack-level default,
   or only per VM?
 - Which CPU model should x86_64 TCG use by default?
 - Should explicit TCG automatically extend readiness timeouts, or only print

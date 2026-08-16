@@ -56,6 +56,8 @@ func TestWriteReadRoundTrip(t *testing.T) {
 		Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, SSHUser: "ubuntu",
 		SizeBytes: int64(len(payload)), ContentDigest: digest(payload), Managed: true,
 		IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC().Truncate(time.Second),
+		ProfileSuite: "network", ProfileName: "dhcp", ProfileProtocol: 1,
+		ProfileDefinitionDigest: "sha256:" + strings.Repeat("b", 64), ProfileBuildDigest: "sha256:" + strings.Repeat("c", 64),
 	}
 	image.Hash, _ = Hash(image)
 	var archive bytes.Buffer
@@ -67,7 +69,7 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Hash != image.Hash || got.ContentDigest != image.ContentDigest || got.Format != image.Format {
+	if got.Hash != image.Hash || got.ContentDigest != image.ContentDigest || got.Format != image.Format || got.ProfileSuite != image.ProfileSuite || got.ProfileName != image.ProfileName || got.ProfileDefinitionDigest != image.ProfileDefinitionDigest || got.ProfileBuildDigest != image.ProfileBuildDigest {
 		t.Fatalf("imported image = %#v", got)
 	}
 	if source.Name != image.Tag || source.Version != image.Version || !source.CreatedAt.Equal(image.CreatedAt) {

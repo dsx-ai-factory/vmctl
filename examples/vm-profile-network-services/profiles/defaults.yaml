@@ -1,0 +1,7 @@
+name: network-services
+description: PXE and DHCP service appliances
+defaults:
+  arch: x86_64
+  machine_type: q35
+  cpu_model: host
+  nic_model: virtio-net-pci
