@@ -1,8 +1,9 @@
 # DPU-emulated systems
 
 Status: in progress; the local Level-1 host-to-OVS-DPU-to-fabric forwarding
-milestone is live-accepted. Multi-link NICo presentation, cross-host VPC
-programming, BMC bindings, and composed-system lifecycle remain.
+milestone is live-accepted. The pinned NICo integration will use its FNN/HBN
+VPC model through an explicitly behavioral adapter; cross-host VPC acceptance,
+BMC bindings, and composed-system lifecycle remain.
 
 ## Motivation
 
@@ -249,6 +250,26 @@ that the test claims NICo created.
 
 ## NICo VPC dataplane proof
 
+The pinned NICo revision's production dataplane is FNN on HBN. Its checked-in
+DPF simulator advances provisioning CR status only: it does not boot a DPU,
+run HBN, consume `GetManagedHostNetworkConfig`, or program OVS. The first VM
+acceptance must therefore be labeled a **behavioral FNN adapter**, not a DPF,
+HBN, or BlueField simulation.
+
+The adapter runs inside each DPU guest and accepts an authenticated, versioned
+desired-state document derived by the tower from a real NICo VPC and prefix.
+It owns the guest-side OVS bridge, host attachment, VXLAN port keyed by NICo's
+allocated VNI, and reconciliation after restart. The tower is orchestration,
+not the dataplane: it creates and deletes resources through NICo REST, reads
+their realized identity, and submits that identity to the adapters. First boot
+must leave tenant ports disconnected until the NICo resources exist.
+
+The initial proof uses two DPU/workload pairs on one `vm` host and one ordinary
+underlay. It proves the ownership and lifecycle contract without claiming the
+later cross-physical-host milestone. Replacing the adapter with the upstream
+DPU agent plus a supported HBN/NVUE runtime remains the production-fidelity
+upgrade path.
+
 The first concrete OVS acceptance uses two composed systems on two physical
 hosts when available:
 
@@ -297,20 +318,23 @@ is a consumer of those generic capabilities.
 1. Prove a host endpoint reaches a separate fabric endpoint only through a DPU
    VM attached to both ordinary managed networks. Completed by
    `examples/behavioral-dpu` with failure and recovery acceptance.
-2. Expand the behavioral DPU to multiple host-facing links using stable MACs,
+2. Add an authenticated behavioral FNN adapter mode to the DPU profile. It
+   leaves tenant ports fail-closed until it receives a versioned desired state
+   and exposes deterministic bridge, tunnel, flow, and health inspection.
+3. In the NICo lab, create a real VPC and prefix through REST, extract NICo's
+   allocated VNI, and drive two local DPU/workload pairs from the tower.
+4. Expand the behavioral DPU to multiple host-facing links using stable MACs,
    guest-side port roles, and explicit stack membership.
-3. Add a NICo DPU image that runs real OVS and exposes deterministic bridge,
-   port, tunnel, flow, and health inspection through `vm shell --`.
-4. On two physical hosts, use only the `vm`-managed cross-node underlay while
+5. On two physical hosts, use only the `vm`-managed cross-node underlay while
    NICo creates a VPC spanning workloads behind the two DPU VMs.
-5. Launch independent host and DPU BMCs using the BMC plan.
-6. Add a composed-system model and topology validation.
-7. Exercise independent power and failure scenarios through both Redfish
+6. Launch independent host and DPU BMCs using the BMC plan.
+7. Add a composed-system model and topology validation.
+8. Exercise independent power and failure scenarios through both Redfish
    endpoints.
-8. Build a two-node Kubernetes-oriented example whose node traffic traverses
+9. Build a two-node Kubernetes-oriented example whose node traffic traverses
    each node's DPU.
-9. Investigate Level 2 device-backend fidelity as a separate proof of concept.
-10. Promote accepted contracts into `docs/` and remove this TODO file when the
+10. Investigate Level 2 device-backend fidelity as a separate proof of concept.
+11. Promote accepted contracts into `docs/` and remove this TODO file when the
    feature is complete.
 
 ## Verification strategy
