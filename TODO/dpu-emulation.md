@@ -1,9 +1,12 @@
 # DPU-emulated systems
 
 Status: in progress; the local Level-1 host-to-OVS-DPU-to-fabric forwarding
-milestone is live-accepted. The pinned NICo integration will use its FNN/HBN
-VPC model through an explicitly behavioral adapter; cross-host VPC acceptance,
-BMC bindings, and composed-system lifecycle remain.
+milestone is live-accepted. The pinned NICo integration currently uses its
+FNN/HBN VPC model through an explicitly behavioral adapter. Replacing the
+tower-driven adapter with the real upstream DPU agent and a behavioral NVUE/OVS
+backend is planned; real HBN remains a BlueField-backed hardware tier.
+Cross-host VPC acceptance, BMC bindings, and composed-system lifecycle also
+remain.
 
 ## Motivation
 
@@ -44,6 +47,8 @@ Redfish automation without requiring physical SmartNIC hardware.
   for the DPU dataplane.
 - Prove a NICo-created VPC programs the selected supported VPC/OVN path and
   produces working tenant connectivity through the DPU guests.
+- Run the pinned upstream `forge-dpu-agent` in the QEMU DPU guests so NICo Core,
+  rather than the tower, supplies and acknowledges managed-host network intent.
 - Attach BMC client APIs to an explicit admin/management network.
 - Define fidelity levels so a networking-functional DPU is not confused with
   vendor-accurate PCIe hardware emulation.
@@ -270,6 +275,46 @@ later cross-physical-host milestone. Replacing the adapter with the upstream
 DPU agent plus a supported HBN/NVUE runtime remains the production-fidelity
 upgrade path.
 
+### Real DPU-agent fidelity tier
+
+The next QEMU fidelity tier replaces the tower-to-adapter desired-state API
+with the pinned upstream `forge-dpu-agent`. This is possible without claiming
+BlueField emulation because the upstream development path supports an amd64
+agent, `--override-machine-id`, `machine.is-fake-dpu`, disabled DPU-container
+management, and fake implementations of hardware-facing inspection commands.
+Those development controls are test-only inputs and must remain visibly
+separate from production deployment guidance.
+
+This tier requires more than installing the agent binary. NICo must discover
+and pair a host and DPU, create a managed-host snapshot, and allocate an
+instance whose interface belongs to the VPC. Only then does Core produce the
+`ManagedHostNetworkConfig` polled by the agent. The lab should reuse upstream
+machine-a-tron discovery contracts or their fixtures rather than synthesizing
+database state or having the tower continue to extract and submit the VNI.
+
+The agent should run in each DPU VM with stable NICo machine identity, Core
+address, and lab-scoped TLS material. It must poll Core, consume the complete
+FNN configuration, report its applied host and instance configuration versions,
+publish health, and return to the admin network after instance deletion. The
+tower may create REST resources and observe lifecycle state, but it must not
+send DPU dataplane state directly.
+
+Real HBN is not part of this QEMU tier. HBN's supported deployment requires a
+BlueField in DPU or zero-trust mode, Service Function Chaining preparation, and
+hardware representors such as `p0` and `pf0hpf`. A generic virtio QEMU guest
+cannot provide those contracts faithfully. Instead, a narrowly scoped
+NVUE-compatible behavioral service should accept the real agent's rendered
+configuration and materialize the applicable VRF, VNI, attachment, ACL, and
+tunnel behavior in guest OVS. The service is an HBN boundary simulator, not an
+HBN implementation. Running the real agent with real HBN remains a separate
+physical-BlueField acceptance tier.
+
+The intermediate tier is successful only when NICo's managed-host and instance
+state drives the agent without tower-side VNI submission, and NICo observes the
+agent's configuration acknowledgment before declaring the instance ready. It
+does not become production-fidelity merely because the upstream agent binary is
+present.
+
 The first concrete OVS acceptance uses two composed systems on two physical
 hosts when available:
 
@@ -323,18 +368,26 @@ is a consumer of those generic capabilities.
    and exposes deterministic bridge, tunnel, flow, and health inspection.
 3. In the NICo lab, create a real VPC and prefix through REST, extract NICo's
    allocated VNI, and drive two local DPU/workload pairs from the tower.
-4. Expand the behavioral DPU to multiple host-facing links using stable MACs,
+4. Add real managed-host discovery and pairing, allocate an instance attached
+   to the VPC, and run the pinned `forge-dpu-agent` in each DPU VM using its
+   documented development identity controls.
+5. Replace the agent's unavailable BlueField HBN dependency with an explicitly
+   behavioral NVUE/OVS backend. Remove tower-side DPU desired-state submission
+   and require Core polling plus agent configuration acknowledgment.
+6. Expand the behavioral DPU to multiple host-facing links using stable MACs,
    guest-side port roles, and explicit stack membership.
-5. On two physical hosts, use only the `vm`-managed cross-node underlay while
+7. On two physical hosts, use only the `vm`-managed cross-node underlay while
    NICo creates a VPC spanning workloads behind the two DPU VMs.
-6. Launch independent host and DPU BMCs using the BMC plan.
-7. Add a composed-system model and topology validation.
-8. Exercise independent power and failure scenarios through both Redfish
+8. Launch independent host and DPU BMCs using the BMC plan.
+9. Add a composed-system model and topology validation.
+10. Exercise independent power and failure scenarios through both Redfish
    endpoints.
-9. Build a two-node Kubernetes-oriented example whose node traffic traverses
+11. Build a two-node Kubernetes-oriented example whose node traffic traverses
    each node's DPU.
-10. Investigate Level 2 device-backend fidelity as a separate proof of concept.
-11. Promote accepted contracts into `docs/` and remove this TODO file when the
+12. Run the same agent against supported HBN on physical BlueField hardware as
+    a separate production-fidelity acceptance tier.
+13. Investigate Level 2 device-backend fidelity as a separate proof of concept.
+14. Promote accepted contracts into `docs/` and remove this TODO file when the
    feature is complete.
 
 ## Verification strategy
@@ -349,6 +402,12 @@ is a consumer of those generic capabilities.
 - Dataplane tests proving host traffic reaches the fabric only through its DPU.
 - Guest-side OVS inspection proving both DPU VMs run the expected integration
   bridge, NICo-selected VPC tunnel, attachment ports, and programmed flows.
+- Agent tests proving `forge-dpu-agent` polls Core for the expected managed-host
+  configuration, reports the applied host and instance versions, publishes
+  health, and reconciles after restart without tower-side desired-state input.
+- Lifecycle tests proving NICo does not mark the allocated instance ready until
+  the real agent acknowledges its configuration, and returns it to the admin
+  network after release.
 - A two-physical-host VPC test proving same-VPC DHCP or addressed unicast,
   broadcast/ARP, and bidirectional traffic traverse the DPU-created overlay.
 - Negative tests proving no tenant connectivity exists before NICo creates the
@@ -370,6 +429,12 @@ is a consumer of those generic capabilities.
 - Host-to-fabric traffic demonstrably traverses the DPU guest.
 - The NICo acceptance DPU image runs real OVS, and its OVS state changes in
   response to NICo VPC lifecycle rather than host-side tenant-network setup.
+- The real-agent tier runs the pinned upstream `forge-dpu-agent`; Core supplies
+  its managed-host network configuration and consumes its status reports, while
+  the tower never submits VNI or tunnel configuration directly to a DPU.
+- The behavioral NVUE/OVS backend and physical-BlueField HBN tier are named and
+  accepted separately, with no claim that generic QEMU provides HBN or
+  representor fidelity.
 - Two workloads on different physical hosts communicate after attachment to
   the same NICo-created VPC, while different VPCs remain isolated.
 - Host and DPU have distinct Redfish endpoints, credentials, inventory, power
@@ -400,6 +465,12 @@ is a consumer of those generic capabilities.
 - Level 2 backend work may require shared memory or long-lived helpers that
   challenge the current daemonless boundary.
 - Redfish identity and credential management doubles per composed node.
+- The upstream agent can run on amd64 in development mode while still depending
+  on HBN/NVUE semantics, hardware command output, certificates, and managed-host
+  lifecycle state that a superficial process-start test would fail to exercise.
+- A behavioral NVUE endpoint may accidentally validate only the configuration
+  subset used by one fixture; acceptance must reject unknown required fields
+  and correlate acknowledged versions with observable OVS state.
 
 ## Unresolved decisions
 
@@ -411,8 +482,14 @@ is a consumer of those generic capabilities.
 - Whether host and DPU BMCs share one admin L2 network or use isolated
   management segments.
 - Whether a declarative system/bundle file is needed before the first example.
-- Which NICo-supported VPC virtualization path and DPU/DPF agent combination
-  can legitimately program OVS in a generic VM without BlueField hardware.
+- Whether the behavioral HBN boundary should implement the NVUE REST surface
+  used by the containerized agent or consume startup configuration emitted by
+  the agent's development `container-exec` mode.
+- Whether machine-a-tron itself supplies the first managed-host identities or
+  the separate host, DPU, and BMC VMs reuse only its supported discovery
+  fixtures and contracts.
+- How lab-scoped agent TLS identity is issued and delivered without copying
+  cluster administrator credentials or weakening the production Core endpoint.
 - Whether later dynamic composition needs a generic network attachment limit
   beyond the accepted explicit stack topology.
 - How Redfish chassis/resource relationships represent host, DPU, and their
