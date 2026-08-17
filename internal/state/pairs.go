@@ -14,7 +14,9 @@ func (s *Store) ListNetworkPairs() ([]domain.NetworkPair, error) {
 	if err != nil {
 		return nil, err
 	}
-	return queryNetworkPairs(db, `SELECT `+networkPairColumns+` FROM network_pairs ORDER BY created_at, id`)
+	return withRead(db, func(r sqlRunner) ([]domain.NetworkPair, error) {
+		return queryNetworkPairs(r, `SELECT `+networkPairColumns+` FROM network_pairs ORDER BY created_at, id`)
+	})
 }
 
 func (s *Store) NetworkPair(target string) (domain.NetworkPair, error) {

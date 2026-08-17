@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
 )
 
@@ -338,7 +337,7 @@ func initializeSchemaAt(db *sql.DB, path string) error {
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "this vm executable is incomplete", Fields: []diagnostic.Field{{Label: "missing component", Value: "embedded state migrations"}}, Hint: "reinstall or rebuild vm", Cause: err}
 	}
-	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	provider, err := stateMigrationProvider(db, migrationFS)
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "this vm executable is incomplete", Fields: []diagnostic.Field{{Label: "missing component", Value: "embedded state migrations"}}, Hint: "reinstall or rebuild vm", Cause: err}
 	}

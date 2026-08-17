@@ -119,6 +119,16 @@ func TestNetworkPairOfflineExchange(t *testing.T) {
 	if strings.Contains(listOut.String(), "paired") {
 		t.Fatalf("list output conflates configuration with connectivity: %q", listOut.String())
 	}
+	var aliasOut, aliasErr bytes.Buffer
+	aliasCLI := New(&aliasOut, &aliasErr)
+	aliasCLI.Reconciler = nil
+	aliasCLI.PairRuntime = listCLI.PairRuntime
+	if code := aliasCLI.Run([]string{"--state-dir", offerState, "network", "pair", "ls"}); code != 0 {
+		t.Fatalf("ls code = %d, stderr = %q", code, aliasErr.String())
+	}
+	if aliasOut.String() != listOut.String() {
+		t.Fatalf("ls output = %q, want %q", aliasOut.String(), listOut.String())
+	}
 }
 
 func TestNetworkPairOfferRequiresExplicitEndpointWhenNonInteractive(t *testing.T) {

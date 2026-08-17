@@ -221,7 +221,7 @@ func (c *CLI) complete(args []string) int {
 			return 0
 		}
 		if len(args) == 3 && args[1] == "pair" {
-			for _, command := range []string{"accept", "cancel", "complete", "decode", "endpoints", "inspect", "list", "offer", "reconcile", "remove"} {
+			for _, command := range []string{"accept", "cancel", "complete", "decode", "endpoints", "inspect", "list", "ls", "offer", "reconcile", "remove", "rm"} {
 				if strings.HasPrefix(command, prefix) {
 					fmt.Fprintln(c.Stdout, command)
 				}

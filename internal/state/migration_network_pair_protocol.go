@@ -1,0 +1,55 @@
+package state
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"io/fs"
+
+	"github.com/pressly/goose/v3"
+)
+
+const networkPairProtocolMigrationVersion = 11
+
+func stateMigrationProvider(db *sql.DB, migrationFS fs.FS) (*goose.Provider, error) {
+	migration := goose.NewGoMigration(networkPairProtocolMigrationVersion, &goose.GoFunc{RunTx: addNetworkPairProtocolVersion}, nil)
+	migration.Source = "00011_network_pair_protocol_version.go"
+	return goose.NewProvider(goose.DialectSQLite3, db, migrationFS, goose.WithGoMigrations(migration))
+}
+
+// addNetworkPairProtocolVersion repairs state created while migration 10 was
+// still under development. That draft created the network-oriented pair tables
+// without recording whether a row came from the v1 stack protocol or the v2
+// network protocol. Canonical migration-10 state already has the column, so the
+// forward migration is intentionally a no-op there.
+func addNetworkPairProtocolVersion(ctx context.Context, tx *sql.Tx) error {
+	present, err := tableColumnExists(ctx, tx, "network_pairs", "protocol_version")
+	if err != nil {
+		return fmt.Errorf("inspect network pair protocol column: %w", err)
+	}
+	if present {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `ALTER TABLE network_pairs
+ADD COLUMN protocol_version INTEGER NOT NULL DEFAULT 1 CHECK (protocol_version IN (1, 2))`); err != nil {
+		return fmt.Errorf("add network pair protocol column: %w", err)
+	}
+	// A completed v2 exchange records both remote network identity fields. Be
+	// conservative for ambiguous pending rows and migrated v1 stack pairs: they
+	// remain v1 and must be recreated before privileged reconciliation.
+	if _, err := tx.ExecContext(ctx, `UPDATE network_pairs
+SET protocol_version = 2
+WHERE local_network_id IS NOT NULL
+  AND remote_network_id IS NOT NULL
+  AND remote_network_name <> ''
+  AND (SELECT count(*) FROM network_pair_segments segment WHERE segment.pair_id = network_pairs.id) = 1`); err != nil {
+		return fmt.Errorf("classify network pair protocol: %w", err)
+	}
+	return nil
+}
+
+func tableColumnExists(ctx context.Context, tx *sql.Tx, table, column string) (bool, error) {
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&count)
+	return count != 0, err
+}

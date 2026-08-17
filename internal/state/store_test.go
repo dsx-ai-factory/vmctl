@@ -234,8 +234,8 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 10 {
-		t.Fatalf("migration version = %d, want 10", version)
+	if version != networkPairProtocolMigrationVersion {
+		t.Fatalf("migration version = %d, want %d", version, networkPairProtocolMigrationVersion)
 	}
 	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments"} {
 		var exists int
@@ -340,6 +340,36 @@ func TestNetworkPairRoundTrip(t *testing.T) {
 	}
 }
 
+func TestNetworkPairListDiagnosesInvalidSavedRow(t *testing.T) {
+	store := New(t.TempDir())
+	now := time.Now().UTC().Truncate(time.Second)
+	pair := domain.NetworkPair{
+		ID: "bb000000-0000-4000-8000-000000000021", ProtocolVersion: 2,
+		Role: domain.PairOfferer, PrivateKeyPath: "/secret", PublicKey: "public",
+		LocalAddress: "fd00::/127", RemoteAddress: "fd00::1/127", ListenPort: 51820,
+		WireGuardMTU: 1380, InterfaceName: "vmpbb0000021",
+		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied,
+		OfferDigest: "digest", CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.AddNetworkPair(pair); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.database()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE network_pairs SET created_at = 'not-a-time' WHERE id = ?`, pair.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.ListNetworkPairs()
+	want := "saved state is invalid\n" +
+		"  invalid field: database row\n" +
+		"  hint: restore the state database from a valid backup"
+	if err == nil || err.Error() != want {
+		t.Fatalf("ListNetworkPairs() error = %q, want %q", err, want)
+	}
+}
+
 func TestGooseMigratesSingleSegmentStackPairToNetworkPair(t *testing.T) {
 	dir := t.TempDir()
 	db, err := openDatabase(filepath.Join(dir, databaseName))
@@ -393,6 +423,82 @@ VALUES ('bb000000-0000-4000-8000-000000000033', 'fabric',
 		pairs[0].ExchangeState != domain.PairConfigured || pairs[0].ApplyState != domain.PairApplied ||
 		len(pairs[0].Segments) != 1 || pairs[0].Segments[0].NetworkID != "bb000000-0000-4000-8000-000000000031" {
 		t.Fatalf("migrated pair = %#v", pairs)
+	}
+}
+
+func TestGooseRepairsDraftVersionTenNetworkPairState(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationFS, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(context.Background(), 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ALTER TABLE network_pairs DROP COLUMN protocol_version`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO networks (id, name, bridge, mtu, created_at, stack)
+VALUES ('bb000000-0000-4000-8000-000000000041', 'lab', 'vmbbb000004', 1300, '2026-08-17T00:00:00Z', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO network_pairs (
+id, local_network_id, remote_network_id, remote_network_name, role,
+private_key_path, public_key, remote_public_key, local_address, remote_address,
+listen_port, advertised_endpoint, remote_endpoint, persistent_keepalive,
+wireguard_mtu, interface_name, namespace_pid, exchange_state, apply_state,
+offer_digest, created_at, updated_at)
+VALUES
+('bb000000-0000-4000-8000-000000000042', NULL, NULL, '', 'offerer',
+ '/legacy', 'legacy-public', NULL, 'fd00::/127', 'fd00::1/127', 51820, NULL,
+ NULL, 0, 1380, 'vmpbb0000042', 0, 'configured', 'applied', 'legacy-digest',
+ '2026-08-17T00:00:00Z', '2026-08-17T00:00:00Z'),
+('bb000000-0000-4000-8000-000000000043',
+ 'bb000000-0000-4000-8000-000000000041',
+ 'bb000000-0000-4000-8000-000000000044', 'remote-lab', 'responder',
+ '/network', 'network-public', 'remote-public', 'fd01::/127', 'fd01::1/127',
+ 0, NULL, '203.0.113.10:51820', 25, 1380, 'vmpbb0000043', 0, 'configured',
+ 'not-applied', 'network-digest', '2026-08-17T00:01:00Z',
+ '2026-08-17T00:01:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO network_pair_segments
+(pair_id, network_id, network_name, segment_id, vni, udp_port, mtu)
+VALUES ('bb000000-0000-4000-8000-000000000043',
+'bb000000-0000-4000-8000-000000000041', 'lab',
+'bb000000-0000-4000-8000-000000000045', 7700, 4789, 1300)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	pairs, err := New(dir).ListNetworkPairs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pairs) != 2 || pairs[0].ProtocolVersion != 1 || pairs[1].ProtocolVersion != 2 {
+		t.Fatalf("repaired network pair protocols = %#v", pairs)
+	}
+	db, err = openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != networkPairProtocolMigrationVersion {
+		t.Fatalf("migration version = %d, want %d", version, networkPairProtocolMigrationVersion)
 	}
 }
 
