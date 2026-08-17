@@ -15,6 +15,10 @@ install: install-tools
 test: _require-go
     go test ./...
 
+# Prove that a real Docker registry accepts a .vmi artifact as a container layer.
+test-oci-registry: _require-go _require-docker
+    VM_OCI_REGISTRY_INTEGRATION=1 go test ./internal/imageartifact -run TestOCIRegistryAcceptsVMIAsContainerLayer -v
+
 # Run Go's static analysis.
 vet: _require-go
     go vet ./...
@@ -128,3 +132,7 @@ _require-apt:
 _require-go:
     @command -v go >/dev/null || { echo "Go 1.25 or newer is required to build vm." >&2; exit 1; }
     @required=1.25; installed="$(go env GOVERSION | sed 's/^go//')"; test "$(printf '%s\n%s\n' "$required" "$installed" | sort -V | head -n1)" = "$required" || { echo "Go $required or newer is required; found $installed." >&2; exit 1; }
+
+_require-docker:
+    @command -v docker >/dev/null || { echo "Docker is required for the OCI registry compatibility test." >&2; exit 1; }
+    @docker info >/dev/null || { echo "A running Docker daemon is required for the OCI registry compatibility test." >&2; exit 1; }

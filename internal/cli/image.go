@@ -80,10 +80,18 @@ func (c *CLI) images(args []string) int {
 		return c.imageExport(args[1:])
 	case "import":
 		return c.imageImport(args[1:])
+	case "login":
+		return c.imageLogin(args[1:])
+	case "logout":
+		return c.imageLogout(args[1:])
+	case "push":
+		return c.imagePush(args[1:])
+	case "pull":
+		return c.imagePull(args[1:])
 	case "prune":
 		return c.imagesPrune(args[1:])
 	default:
-		return c.usageFail(unknownSubcommand("image", args[0], "delete, export, import, list, ls, prune, or rm"))
+		return c.usageFail(unknownSubcommand("image", args[0], "delete, export, import, list, login, logout, ls, pull, push, prune, or rm"))
 	}
 }
 

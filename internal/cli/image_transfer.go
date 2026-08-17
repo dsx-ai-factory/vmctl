@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/imageartifact"
 )
@@ -69,40 +70,54 @@ func (c *CLI) imageImport(args []string) int {
 		}
 		source = sourceFile
 	}
-	if _, err := c.Store.ListImages(); err != nil {
+	published, err := c.publishImageArtifact(source, sourcePath, tag, replace, "", "")
+	if err != nil {
 		return c.fail(err)
+	}
+	fmt.Fprintln(c.Stdout, published.Hash)
+	return 0
+}
+
+func (c *CLI) publishImageArtifact(source io.Reader, sourceLabel, tag string, replace bool, expectedHash, expectedArch string) (domain.Image, error) {
+	if _, err := c.Store.ListImages(); err != nil {
+		return domain.Image{}, err
 	}
 	imageDirectory := filepath.Join(c.Store.Dir(), "images")
 	if err := os.MkdirAll(imageDirectory, 0o700); err != nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image import storage cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err})
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image import storage cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err}
 	}
 	temporary, err := os.MkdirTemp(imageDirectory, ".import-")
 	if err != nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary image import storage cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err})
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary image import storage cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err}
 	}
 	defer os.RemoveAll(temporary)
 	image, provenance, err := imageartifact.Read(source, filepath.Join(temporary, "disk.import"))
 	if err != nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image artifact is invalid", Fields: []diagnostic.Field{{Label: "source", Value: sourcePath}, {Label: "problem", Value: err.Error()}}, Hint: "obtain a complete artifact exported by a compatible vm version", Cause: err})
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image artifact is invalid", Fields: []diagnostic.Field{{Label: "source", Value: sourceLabel}, {Label: "problem", Value: err.Error()}}, Hint: "obtain a complete artifact exported by a compatible vm version", Cause: err}
+	}
+	if expectedHash != "" && image.Hash != expectedHash {
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "remote image metadata does not match its artifact", Fields: []diagnostic.Field{{Label: "source", Value: sourceLabel}, {Label: "config hash", Value: expectedHash}, {Label: "artifact hash", Value: image.Hash}}}
+	}
+	if expectedArch != "" && image.Arch != expectedArch {
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "remote image architecture does not match its artifact", Fields: []diagnostic.Field{{Label: "source", Value: sourceLabel}, {Label: "config architecture", Value: expectedArch}, {Label: "artifact architecture", Value: image.Arch}}}
 	}
 	if tag == "" {
 		tag = provenance.Name
 	}
 	id, err := identifier.New()
 	if err != nil {
-		return c.fail(err)
+		return domain.Image{}, err
 	}
 	image.ID, image.Tag, image.CreatedAt = id, tag, time.Now().UTC()
 	published, err := c.Store.PublishImportedImage(image, replace)
 	if err != nil {
 		var structured *diagnostic.Error
 		if errors.As(err, &structured) {
-			return c.fail(err)
+			return domain.Image{}, err
 		}
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image artifact could not be published", Fields: []diagnostic.Field{{Label: "source", Value: sourcePath}, {Label: "image", Value: tag}}, Cause: err})
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image artifact could not be published", Fields: []diagnostic.Field{{Label: "source", Value: sourceLabel}, {Label: "image", Value: tag}}, Cause: err}
 	}
-	fmt.Fprintln(c.Stdout, published.Hash)
-	return 0
+	return published, nil
 }
 
 func parseImageExportArgs(args []string) (string, string, error) {

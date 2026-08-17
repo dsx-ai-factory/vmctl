@@ -776,7 +776,7 @@ Machine commands:
 
 Image and network commands:
   build      Build and tag an image
-  image      List, transfer, delete, and prune versioned images (images is an alias)
+  image      List, transfer, publish, delete, and prune versioned images (images is an alias)
   network    Manage flat L2 networks
   profile    List, inspect, and build Go-authored VM profiles
   profiles   Alias for 'profile list'

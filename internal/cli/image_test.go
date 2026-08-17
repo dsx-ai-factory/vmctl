@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/state"
+	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 func TestBuildImagesAndRun(t *testing.T) {
@@ -49,6 +51,129 @@ func TestBuildImagesAndRun(t *testing.T) {
 	}
 	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || len(machine.NICs) != 1 || machine.NICs[0].NetworkName != "default" {
 		t.Fatalf("unexpected machine: %#v", machine)
+	}
+}
+
+func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
+	configDirectory := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configDirectory)
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	c.Stdin = strings.NewReader("sensitive-token\n")
+	if code := c.Run([]string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 0 {
+		t.Fatalf("login code = %d, stderr = %q", code, stderr.String())
+	}
+	if strings.Contains(stdout.String()+stderr.String(), "sensitive-token") {
+		t.Fatal("registry secret appeared in command output")
+	}
+	credentialPath := filepath.Join(configDirectory, "vm", "registry-auth.json")
+	info, err := os.Stat(credentialPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("credential file mode = %o", info.Mode().Perm())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"image", "logout", "registry.example.com"}); code != 0 {
+		t.Fatalf("logout code = %d, stderr = %q", code, stderr.String())
+	}
+	data, err := os.ReadFile(credentialPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("sensitive-token")) {
+		t.Fatal("logout left the registry secret in the credential file")
+	}
+}
+
+func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
+	t.Run("invalid reference", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		c := New(&stdout, &stderr)
+		c.Reconciler = nil
+		if code := c.Run([]string{"image", "push", "base", "team/image:v1"}); code != 2 {
+			t.Fatalf("code = %d", code)
+		}
+		want := "vm: registry reference is invalid\n" +
+			"  command: vm image push\n" +
+			"  received reference: team/image:v1\n" +
+			"  problem: registry reference must include an explicit registry host\n"
+		if stderr.String() != want {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
+	})
+
+	t.Run("multiline secret", func(t *testing.T) {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		var stdout, stderr bytes.Buffer
+		c := New(&stdout, &stderr)
+		c.Reconciler = nil
+		c.Stdin = strings.NewReader("first\nsecond\n")
+		if code := c.Run([]string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 1 {
+			t.Fatalf("code = %d", code)
+		}
+		want := "vm: registry secret could not be read\n" +
+			"  registry: registry.example.com\n" +
+			"  hint: provide one non-empty token or password through standard input\n"
+		if stderr.String() != want {
+			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+		}
+	})
+}
+
+func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	server := httptest.NewServer(registry.New())
+	defer server.Close()
+	reference := strings.TrimPrefix(server.URL, "http://") + "/team/ubuntu-vm:v1"
+
+	sourceDirectory, destinationDirectory := t.TempDir(), t.TempDir()
+	disk := filepath.Join(t.TempDir(), "worker.qcow2")
+	if err := os.WriteFile(disk, bytes.Repeat([]byte("ubuntu worker disk\x00"), 128), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sourceStore := state.New(sourceDirectory)
+	want, err := sourceStore.PublishImage(domain.Image{
+		ID: "registry-source", Tag: "profile/ubuntu/worker", DiskPath: disk,
+		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048,
+		SSHUser: "vm", CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sourceStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushOut, pushErr bytes.Buffer
+	pusher := New(&pushOut, &pushErr)
+	pusher.Reconciler = nil
+	if code := pusher.Run([]string{"--state-dir", sourceDirectory, "image", "push", want.Tag, reference}); code != 0 {
+		t.Fatalf("push code = %d, stderr = %q", code, pushErr.String())
+	}
+	if !strings.HasPrefix(strings.TrimSpace(pushOut.String()), "sha256:") {
+		t.Fatalf("push output = %q", pushOut.String())
+	}
+
+	var pullOut, pullErr bytes.Buffer
+	puller := New(&pullOut, &pullErr)
+	puller.Reconciler = nil
+	if code := puller.Run([]string{"--state-dir", destinationDirectory, "image", "pull", reference, "--tag", "copied/worker"}); code != 0 {
+		t.Fatalf("pull code = %d, stderr = %q", code, pullErr.String())
+	}
+	if strings.TrimSpace(pullOut.String()) != want.Hash {
+		t.Fatalf("pull output = %q, want %q", pullOut.String(), want.Hash)
+	}
+	destinationStore := state.New(destinationDirectory)
+	got, err := destinationStore.ResolveImage("copied/worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Hash != want.Hash || got.Arch != want.Arch || got.CPUs != want.CPUs || got.MemoryMiB != want.MemoryMiB {
+		t.Fatalf("pulled image = %#v, want identity %#v", got, want)
 	}
 }
 

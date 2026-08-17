@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-08-15.
+Updated 2026-08-17.
 
 ## Outcome
 
@@ -39,6 +39,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   streams, including stdin/stdout operation, source provenance, local import
   timestamps, idempotency, explicit `--replace`, and complete digest and
   metadata verification before publication.
+- Native `vm image login`/`logout` and OCI Distribution `push`/`pull`, using an
+  exact `.vmi` stream as one standard OCI gzip-tar layer, explicit mutable-tag
+  replacement, digest-pinned pulls, owner-only user-scoped credentials with
+  Docker/Podman helper fallback, and layered OCI plus `.vmi` verification before
+  atomic local publication.
 - Exact name/UUID lookup, unique UUID prefix matching, and unique image-hash
   prefix matching, including useful ambiguity output.
 - Machine create, list, independent-disk clone, bulk destroy with optional
@@ -208,6 +213,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   the `.vmi` file was owner-only, the destination retained the exact source
   hash under local version 1, and a VM launched from the imported image before
   complete CLI-managed teardown.
+- OCI registry unit and CLI round trips through an in-process Distribution
+  registry; a disposable Docker `registry:2` accepted and returned an exact
+  `.vmi` as a standard gzip-tar layer; and the repository-built CLI pushed,
+  pulled, verified, and launched the Ubuntu worker image through authenticated
+  NVCR storage while retaining its original `vm` hash.
 - Live `examples/port-publish` build, boot, persisted restart replay, dynamic
   unpublish/republish, exact host-side nginx response assertion, and cleanup
   of all validation state through the installed rootless/AppArmor path.
