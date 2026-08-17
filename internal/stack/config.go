@@ -425,11 +425,6 @@ func (c Config) Validate() error {
 				return fmt.Errorf("VM %q uses MAC %q more than once", name, nic.MAC)
 			}
 			seenMACs[nic.MAC] = nic.MAC != ""
-			if nic.Network != "default" {
-				if _, ok := c.Networks[nic.Network]; !ok {
-					return fmt.Errorf("VM %q references unknown network %q", name, nic.Network)
-				}
-			}
 		}
 		if vm.CPUs < 0 || vm.MemoryMiB < 0 {
 			return fmt.Errorf("VM %q CPU and memory overrides must be positive", name)

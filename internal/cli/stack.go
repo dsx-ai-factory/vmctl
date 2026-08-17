@@ -174,6 +174,9 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		}
 		resolvedEnvironments[name] = resolved
 	}
+	if err := c.preflightStackNetworks(config); err != nil {
+		return c.fail(err)
+	}
 	if rebuild {
 		if code := c.stackBuild(config, nil); code != 0 {
 			return code
@@ -277,10 +280,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		}
 		runArgs := []string{"--name", name}
 		for _, nic := range vm.NICs {
-			network := nic.Network
-			if network != "default" {
-				network = stackNetworkName(network, config.Networks[network])
-			}
+			network := stackNICNetworkName(nic.Network, config.Networks)
 			runArgs = append(runArgs, "--network", network)
 			if nic.IP != "" {
 				runArgs = append(runArgs, "--ip", network+":"+nic.IP)
@@ -347,10 +347,7 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 	}
 	for _, vm := range config.VMs {
 		for _, nic := range vm.NICs {
-			name := nic.Network
-			if name != "default" {
-				name = stackNetworkName(name, config.Networks[name])
-			}
+			name := stackNICNetworkName(nic.Network, config.Networks)
 			wanted[name] = struct{}{}
 		}
 	}
@@ -405,10 +402,7 @@ func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VM
 		}
 	}
 	for index, desired := range vm.NICs {
-		network := desired.Network
-		if network != "default" {
-			network = stackNetworkName(network, config.Networks[network])
-		}
+		network := stackNICNetworkName(desired.Network, config.Networks)
 		actual := machine.NICs[index]
 		if actual.NetworkName != network || actual.IP != desired.IP || (desired.MAC != "" && actual.MAC != desired.MAC) {
 			return stackMachineChanged(machine.Name, "network configuration")
@@ -455,6 +449,50 @@ func stackNetworkName(local string, network vmstack.NetworkConfig) string {
 		return network.Name
 	}
 	return local
+}
+
+func stackNICNetworkName(local string, networks map[string]vmstack.NetworkConfig) string {
+	if local == "default" {
+		return local
+	}
+	network, declared := networks[local]
+	if !declared {
+		return local
+	}
+	return stackNetworkName(local, network)
+}
+
+func (c *CLI) preflightStackNetworks(config vmstack.Config) error {
+	for _, localName := range vmstack.SortedKeys(config.Networks) {
+		network := config.Networks[localName]
+		if !network.External {
+			continue
+		}
+		actualName := stackNetworkName(localName, network)
+		if _, err := c.Store.ResolveNetwork(actualName); err != nil {
+			if errors.Is(err, identifier.ErrNotFound) {
+				return &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "external network not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested network", Value: actualName}}, Hint: "create the network before running the stack"}
+			}
+			return err
+		}
+	}
+	for _, machineName := range vmstack.SortedKeys(config.VMs) {
+		for _, nic := range config.VMs[machineName].NICs {
+			if nic.Network == "default" {
+				continue
+			}
+			if _, declared := config.Networks[nic.Network]; declared {
+				continue
+			}
+			if _, err := c.Store.ResolveNetwork(nic.Network); err != nil {
+				if errors.Is(err, identifier.ErrNotFound) {
+					return &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "referenced network not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "machine", Value: machineName}, {Label: "requested network", Value: nic.Network}}, Hint: "create the network or declare it under 'networks' before running the stack"}
+				}
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (c *CLI) waitStackReady(target, rawTimeout string) error {

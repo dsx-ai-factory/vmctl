@@ -215,6 +215,25 @@ vms:
 	}
 }
 
+func TestLoadAllowsNICToReferenceNetworkOutsideStack(t *testing.T) {
+	config, err := Load(writeConfig(t, `name: consumer
+vms:
+  node:
+    image: demo/node
+    nics:
+      - network: lab
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.VMs["node"].NICs[0].Network; got != "lab" {
+		t.Fatalf("NIC network = %q, want lab", got)
+	}
+	if len(config.Networks) != 0 {
+		t.Fatalf("implicit network was added to stack configuration: %#v", config.Networks)
+	}
+}
+
 func TestLoadRejectsInvalidNICForms(t *testing.T) {
 	for name, vm := range map[string]string{
 		"mixed":     "network: lab\n    nics: [{network: lab}]",

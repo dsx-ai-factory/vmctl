@@ -6,8 +6,9 @@ external consumer references are not stored durably
 ## Motivation
 
 A stack-created network stores one owning stack name. Another stack may attach
-machines by declaring that network `external: true`, but `vm` does not record
-the declarative consumer relationship. Attached machine records currently
+machines by naming that network directly on a NIC, or by declaring an
+`external: true` alias, but `vm` does not record the declarative consumer
+relationship. Attached machine records currently
 prevent deletion while those machines exist, yet there is no reference count,
 consumer listing, ownership transfer, or protection for a consumer stack that
 has declared the network but has not created a machine. Add-on NICo stacks make
@@ -66,7 +67,8 @@ delete the network.
 
 Candidate behavior:
 
-- `vm stack up` records all owned and external references transactionally
+- `vm stack up` records all owned and external references, whether direct or
+  explicitly aliased, transactionally
   before creating machines, and removes newly added references if convergence
   fails without leaving resources.
 - `vm stack down` deletes its machines, then releases its consumer references.

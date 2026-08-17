@@ -125,8 +125,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   Kubernetes, dual-plane, port-publish, behavioral-DPU, and embedded
   profile-suite examples.
 - Strict YAML stack parsing and normalized configuration for image-owned build
-  directives, flat L2 networks, and ordered multi-NIC VMs with optional explicit
-  MACs, including
+  directives, owned flat L2 networks, direct existing-network references,
+  explicitly aliased external networks, and ordered multi-NIC VMs with optional
+  explicit MACs, including
   relative paths, dependency ordering, idempotent `up`, stack-scoped
   `ps`/`stop`/`down`, and ownership safety.
 - Structured diagnostic errors with stable classifications, ordered and
@@ -167,7 +168,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   of their YAML stack contracts.
 - Parser fixtures for strict fields, aliases, relative paths, references, and
   dependency cycles; fake-runtime lifecycle coverage for idempotent stack up
-  and ownership-scoped down.
+  and ownership-scoped down, including direct existing-network attachments,
+  missing-reference preflight, and preservation of provider-owned networks.
 - Clean live execution of `examples/simple-pxe/vm.yaml` through installed-workload SSH
   and of `examples/bmc-redfish/vm.yaml` through two inventory reports, two Redfish
   resets, and authenticated SSH to both installed nodes.

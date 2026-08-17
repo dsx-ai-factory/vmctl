@@ -85,8 +85,34 @@ lifecycle, and security contract.
 `probes` uses the structured override model documented in
 [health-probes.md](health-probes.md); an SSH readiness probe may set `reboots` to require a
 specific number of availability transitions before dependent VMs start.
-Networks accept `mtu`, or `external: true` with the canonical `name` of an
-existing network.
+Networks declared under `networks` are owned by the stack by default and accept
+an optional `mtu`. A NIC may instead name an existing managed network directly,
+without declaring it in the stack:
+
+```yaml
+vms:
+  node:
+    image: demo/node
+    nics:
+      - network: lab
+```
+
+`stack validate` accepts this state-independent reference, and `stack up`
+verifies that `lab` exists before building images or changing stack resources.
+The stack may attach its machines to the network but does not create, configure,
+or delete it. The explicit external form remains available when the stack needs
+a local alias for a differently named existing network:
+
+```yaml
+networks:
+  fabric:
+    external: true
+    name: lab
+vms:
+  node:
+    image: demo/node
+    network: fabric
+```
 
 `stack up` builds missing images, creates missing owned networks, and creates
 or starts machines. Repeating an unchanged `up` does not rebuild or replace

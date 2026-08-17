@@ -138,6 +138,122 @@ vms:
 	}
 }
 
+func TestStackUpUsesUndeclaredNetworkWithoutOwningIt(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `name: consumer
+images:
+  demo/base: {build: ./base}
+networks:
+  private: {}
+vms:
+  node:
+    image: demo/base
+    nics:
+      - {network: shared}
+      - {network: private}
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "base"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base", "Image.pkr.hcl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.New(filepath.Join(dir, "state"))
+	if err := store.AddNetwork(domain.Network{ID: "shared-network-id", Name: "shared", Bridge: "vmbshared", MTU: 1500, Stack: "provider"}); err != nil {
+		t.Fatal(err)
+	}
+	c := New(&stdout, &stderr)
+	c.Store = store
+	builder := &countingImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
+	c.Builder = builder
+	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
+	c.Backend = &fakeVMBackend{}
+	c.Network = nil
+	c.Reconciler = nil
+
+	for attempt := 0; attempt < 2; attempt++ {
+		if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+			t.Fatalf("stack up attempt %d code = %d, stderr = %q", attempt+1, code, stderr.String())
+		}
+	}
+	if builder.count != 1 {
+		t.Fatalf("build count = %d, want 1", builder.count)
+	}
+	machine, err := store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(machine.NICs) != 2 || machine.NICs[0].NetworkName != "shared" || machine.NICs[1].NetworkName != "private" {
+		t.Fatalf("machine NICs = %#v", machine.NICs)
+	}
+	shared, err := store.ResolveNetwork("shared")
+	if err != nil || shared.Stack != "provider" {
+		t.Fatalf("shared network = %#v, %v", shared, err)
+	}
+	private, err := store.ResolveNetwork("private")
+	if err != nil || private.Stack != "consumer" {
+		t.Fatalf("private network = %#v, %v", private, err)
+	}
+
+	if code := c.Run([]string{"stack", "down", "-f", configPath}); code != 0 {
+		t.Fatalf("stack down code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := store.ResolveNetwork("shared"); err != nil {
+		t.Fatalf("stack down removed referenced network: %v", err)
+	}
+	if _, err := store.ResolveNetwork("private"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("owned network remains after stack down: %v", err)
+	}
+}
+
+func TestStackUpRejectsMissingUndeclaredNetworkBeforeMutation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `name: consumer
+networks:
+  private: {}
+vms:
+  node:
+    image: demo/base
+    network: missing
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Reconciler = nil
+
+	if code := c.Run([]string{"stack", "validate", "-f", configPath}); code != 0 {
+		t.Fatalf("stack validate code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 {
+		t.Fatalf("stack up code = %d, want 1", code)
+	}
+	want := "vm: referenced network not found\n" +
+		"  stack: consumer\n" +
+		"  machine: node\n" +
+		"  requested network: missing\n" +
+		"  hint: create the network or declare it under 'networks' before running the stack\n"
+	if stderr.String() != want {
+		t.Fatalf("stack up error = %q, want %q", stderr.String(), want)
+	}
+	if networks, err := c.Store.ListNetworks(); err != nil || len(networks) != 0 {
+		t.Fatalf("networks after failed preflight = %#v, %v", networks, err)
+	}
+	if machines, err := c.Store.List(); err != nil || len(machines) != 0 {
+		t.Fatalf("machines after failed preflight = %#v, %v", machines, err)
+	}
+}
+
 func TestStackDownReportsExactPrivilegedRetryForRetainedNamespace(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	dir := t.TempDir()
