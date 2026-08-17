@@ -75,6 +75,18 @@ the offerer. An advertising responder binds the port in its endpoint. Use
 routed LAN reachability or an operator-managed UDP port forward; `vm` does not
 provide STUN, relays, or DNS endpoint refresh.
 
+If the offerer's listen port is already used by another WireGuard interface,
+remove the failed pair on both hosts and create a new offer with an unused
+port. For a directly reachable endpoint, the advertised port is the listen
+port:
+
+```sh
+vm network pair offer \
+  --listen-port 51821 \
+  --advertise HOST_A_IP:51821 \
+  fabric
+```
+
 ## Apply the runtime
 
 Offer, accept, complete, decode, list, and inspect mutate or read only local

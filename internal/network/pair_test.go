@@ -11,6 +11,7 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
@@ -181,12 +182,33 @@ func TestPairReconcilePortCollisionHidesRawCommandAndProvidesAction(t *testing.T
 	pair := domain.NetworkPair{
 		ID: "df09da05-1673-4605-b416-a33c2d78f2c5", InterfaceName: "vmpdf09da05", ListenPort: 51820,
 	}
-	err := manager.pairReconcileError(pair, errors.New("sh -eu -c leaked script: Unable to modify interface: Address already in use"))
+	cause := &subprocess.Failure{Err: errors.New("exit status 1"), Output: "Unable to modify interface: Address already in use\n"}
+	err := manager.pairReconcileError(pair, cause)
 	want := "could not reconcile WireGuard pair\n" +
 		"  pair: df09da05-1673-4605-b416-a33c2d78f2c5\n" +
 		"  interface: vmpdf09da05\n" +
 		"  listen port: 51820\n" +
-		"  hint: recreate the pair with an unused port in the advertised endpoint"
+		"  reason: UDP listen port is already in use\n" +
+		"  hint: remove the pair on both hosts, then create a new offer with an unused '--listen-port' and an '--advertise' endpoint routed to it"
+	if err.Error() != want {
+		t.Fatalf("reconcile error = %q, want %q", err.Error(), want)
+	}
+	if !errors.Is(err, cause) || strings.Contains(err.Error(), "Unable to modify interface") {
+		t.Fatalf("reconcile error did not preserve and hide cause: %q", err)
+	}
+}
+
+func TestPairReconcileRetryRetainsRequiredPrivilege(t *testing.T) {
+	manager := &LinuxManager{Store: state.New("/var/lib/vm-test")}
+	pair := domain.NetworkPair{
+		ID: "df09da05-1673-4605-b416-a33c2d78f2c5", InterfaceName: "vmpdf09da05", ListenPort: 51821,
+	}
+	err := manager.pairReconcileError(pair, &subprocess.Failure{Err: errors.New("exit status 1"), Output: "another failure\n"})
+	want := "could not reconcile WireGuard pair\n" +
+		"  pair: df09da05-1673-4605-b416-a33c2d78f2c5\n" +
+		"  interface: vmpdf09da05\n" +
+		"  listen port: 51821\n" +
+		"  hint: retry with `sudo vm --state-dir \"/var/lib/vm-test\" network pair reconcile df09da05-1673-4605-b416-a33c2d78f2c5`"
 	if err.Error() != want {
 		t.Fatalf("reconcile error = %q, want %q", err.Error(), want)
 	}

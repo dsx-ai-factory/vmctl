@@ -253,24 +253,31 @@ fi
 }
 
 func (m *LinuxManager) pairReconcileError(pair domain.NetworkPair, cause error) error {
-	hint := fmt.Sprintf("retry with `vm --state-dir %q network pair reconcile %s`", m.Store.Dir(), pair.ID)
-	if strings.Contains(cause.Error(), "Address already in use") {
-		hint = "recreate the pair with an unused port in the advertised endpoint"
+	hint := fmt.Sprintf("retry with `sudo vm --state-dir %q network pair reconcile %s`", m.Store.Dir(), pair.ID)
+	output := cause.Error()
+	var captured interface{ DebugOutput() string }
+	if errors.As(cause, &captured) {
+		output += "\n" + captured.DebugOutput()
 	}
 	listenPort := strconv.Itoa(pair.ListenPort)
 	if pair.ListenPort == 0 {
 		listenPort = "automatic"
 	}
+	fields := []diagnostic.Field{
+		{Label: "pair", Value: pair.ID},
+		{Label: "interface", Value: pair.InterfaceName},
+		{Label: "listen port", Value: listenPort},
+	}
+	if strings.Contains(strings.ToLower(output), "address already in use") {
+		fields = append(fields, diagnostic.Field{Label: "reason", Value: "UDP listen port is already in use"})
+		hint = "remove the pair on both hosts, then create a new offer with an unused '--listen-port' and an '--advertise' endpoint routed to it"
+	}
 	return &diagnostic.Error{
 		Code:    diagnostic.CodeUnavailable,
 		Summary: "could not reconcile WireGuard pair",
-		Fields: []diagnostic.Field{
-			{Label: "pair", Value: pair.ID},
-			{Label: "interface", Value: pair.InterfaceName},
-			{Label: "listen port", Value: listenPort},
-		},
-		Hint:  hint,
-		Cause: cause,
+		Fields:  fields,
+		Hint:    hint,
+		Cause:   cause,
 	}
 }
 
