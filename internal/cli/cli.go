@@ -165,7 +165,7 @@ func (c *CLI) Run(args []string) (exitCode int) {
 		return c.publish(args[1:])
 	case "unpublish":
 		return c.unpublish(args[1:])
-	case "start", "stop", "freeze", "unfreeze":
+	case "start", "stop", "kill", "freeze", "unfreeze":
 		return c.lifecycle(args[0], args[1:])
 	case "network":
 		return c.network(args[1:])
@@ -768,6 +768,7 @@ Machine commands:
   run        Create and start a machine from an image
   start      Start a stopped machine
   stop       Stop a running machine
+  kill       Force-stop a running or frozen machine
   freeze     Freeze a running machine
   unfreeze   Resume a frozen machine
   shell      Open a shell or run a command in a machine

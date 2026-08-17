@@ -496,6 +496,52 @@ func TestForceDestroyKillsRunningAndFrozenMachines(t *testing.T) {
 	}
 }
 
+func TestKillForceStopsMachineWithoutDestroyingIt(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	backend := &fakeVMBackend{}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Backend = backend
+	c.Network = nil
+	c.Reconciler = nil
+	machine := domain.Machine{
+		ID:                "aa000000-0000-4000-8000-000000000000",
+		Name:              "node",
+		Image:             "base",
+		DiskPath:          "/disks/node.qcow2",
+		State:             domain.MachineRunning,
+		Runtime:           &domain.Runtime{QMPPath: "/qmp"},
+		HealthObservation: &domain.ProbeObservation{Status: domain.ProbeHealthy},
+	}
+	if err := c.Store.Add(machine); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run([]string{"kill", "node"}); code != 0 {
+		t.Fatalf("kill code = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stdout.String(), machine.ID+"\n"; got != want {
+		t.Fatalf("stdout = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(backend.killed, ","), machine.ID; got != want {
+		t.Fatalf("killed IDs = %q, want %q", got, want)
+	}
+
+	updated, err := c.Store.Resolve("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.State != domain.MachineStopped || updated.Runtime != nil {
+		t.Fatalf("machine after kill = %#v", updated)
+	}
+	if updated.Image != machine.Image || updated.DiskPath != machine.DiskPath {
+		t.Fatalf("kill changed persistent machine data: %#v", updated)
+	}
+	if updated.HealthObservation != nil {
+		t.Fatalf("health observation survived kill: %#v", updated.HealthObservation)
+	}
+}
+
 func TestDestroyWithoutForceRefusesRunningMachine(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	backend := &fakeVMBackend{}
@@ -782,7 +828,7 @@ func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run([]string{"__complete", "start", "a"}); code != 0 {
+	if code := c.Run([]string{"__complete", "kill", "a"}); code != 0 {
 		t.Fatalf("completion code = %d", code)
 	}
 	output := stdout.String()

@@ -12,7 +12,7 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 
 ## Implemented
 
-- Direct QEMU process launch and QMP start/stop/freeze/unfreeze lifecycle.
+- Direct QEMU process launch and QMP start/stop/kill/freeze/unfreeze lifecycle.
 - Owner-only SQLite state with WAL, full synchronous durability, embedded
   transactional Goose migrations, concurrent read snapshots, and serialized
   mutations. Existing version-1 state is adopted and upgraded in place.

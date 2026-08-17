@@ -11,7 +11,7 @@ import (
 
 var commands = []string{
 	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"health", "host", "image", "images", "inspect", "list", "network", "profile", "profiles", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
+	"health", "host", "image", "images", "inspect", "kill", "list", "network", "profile", "profiles", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
 }
 
 func (c *CLI) completion(args []string) int {
@@ -135,7 +135,7 @@ func (c *CLI) complete(args []string) int {
 				}
 			}
 		}
-	case "start", "stop", "freeze", "unfreeze", "destroy", "clone", "shell", "health", "inspect":
+	case "start", "stop", "kill", "freeze", "unfreeze", "destroy", "clone", "shell", "health", "inspect":
 		machines, err := c.Store.List()
 		if err != nil {
 			return 0

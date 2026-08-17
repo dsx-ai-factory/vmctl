@@ -379,6 +379,8 @@ func (c *CLI) lifecycle(command string, args []string) int {
 		machine, err = service.Start(ctx, args[0])
 	case "stop":
 		machine, err = service.Stop(ctx, args[0])
+	case "kill":
+		machine, err = service.Kill(ctx, args[0])
 	case "freeze":
 		machine, err = service.Freeze(ctx, args[0])
 	case "unfreeze":
