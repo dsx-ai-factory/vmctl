@@ -50,7 +50,9 @@ func (c *CLI) networkPair(args []string) int {
 	}
 }
 
-func (c *CLI) pairService() pairing.Service { return pairing.Service{Store: c.Store} }
+func (c *CLI) pairService() pairing.Service {
+	return pairing.Service{Store: c.Store, EndpointCheck: c.PairEndpointCheck}
+}
 
 func (c *CLI) networkPairOffer(args []string) int {
 	flags := flag.NewFlagSet("network pair offer", flag.ContinueOnError)

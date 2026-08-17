@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/netip"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,6 +44,16 @@ type staticEndpoints []pairing.EndpointCandidate
 
 func (candidates staticEndpoints) Discover(int) ([]pairing.EndpointCandidate, error) {
 	return candidates, nil
+}
+
+type staticEndpointCheck struct {
+	endpoint netip.AddrPort
+	err      error
+}
+
+func (check *staticEndpointCheck) Check(endpoint netip.AddrPort) error {
+	check.endpoint = endpoint
+	return check.err
 }
 
 func addCLIPairNetwork(t *testing.T, directory, id, name string) {
@@ -145,6 +157,35 @@ func TestNetworkPairOfferRequiresExplicitEndpointWhenNonInteractive(t *testing.T
 		"  hint: retry with '--advertise <IP>:51820'\n"
 	if code != 2 || stdout.Len() != 0 || stderr.String() != want {
 		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestNetworkPairOfferRejectsOccupiedExactEndpoint(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	addCLIPairNetwork(t, stateDir, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab")
+	var stdout, stderr bytes.Buffer
+	check := &staticEndpointCheck{err: syscall.EADDRINUSE}
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	c.PairEndpointCheck = check
+	code := c.Run([]string{"--state-dir", stateDir, "network", "pair", "offer", "-q", "--listen-port", "51999", "--advertise", "192.0.2.10:51821", "lab"})
+	want := "vm: advertised endpoint is already in use\n" +
+		"  advertised endpoint: 192.0.2.10:51821\n" +
+		"  check: exact local UDP bind\n" +
+		"  hint: choose an unused local address and port for '--advertise'\n"
+	if code != 1 || stdout.Len() != 0 || stderr.String() != want {
+		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	if check.endpoint.String() != "192.0.2.10:51821" {
+		t.Fatalf("checked endpoint = %s, want exact advertised endpoint", check.endpoint)
+	}
+	store := state.New(stateDir)
+	pairs, err := store.ListNetworkPairs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pairs) != 0 {
+		t.Fatalf("offer saved %d pairs after endpoint conflict", len(pairs))
 	}
 }
 

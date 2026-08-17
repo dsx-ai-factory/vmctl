@@ -53,6 +53,7 @@ type CLI struct {
 	Reconciler         RuntimeReconciler
 	PairRuntime        pairing.Runtime
 	PairEndpoints      pairing.EndpointDiscoverer
+	PairEndpointCheck  pairing.EndpointAvailabilityChecker
 	HostSetup          HostSetupManager
 	stackOwner         string
 	stackProbeOverride *domain.ProbeOverride
@@ -95,8 +96,9 @@ func New(stdout, stderr io.Writer) *CLI {
 		Network: networkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
 		Dialer: dialer, ShellRunner: vmshell.ExecRunner{},
-		Profiles:      vmprofile.NewResolver(),
-		PairEndpoints: pairing.HostEndpointDiscoverer{},
+		Profiles:          vmprofile.NewResolver(),
+		PairEndpoints:     pairing.HostEndpointDiscoverer{},
+		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 	}
 	c.PairRuntime = networkManager
 	c.HostSetup = host.NewSetupManager(stdout, stderr)

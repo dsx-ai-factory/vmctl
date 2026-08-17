@@ -29,9 +29,10 @@ type Store interface {
 }
 
 type Service struct {
-	Store Store
-	Keys  KeyGenerator
-	Now   func() time.Time
+	Store         Store
+	Keys          KeyGenerator
+	EndpointCheck EndpointAvailabilityChecker
+	Now           func() time.Time
 }
 
 type OfferOptions struct {
@@ -81,6 +82,19 @@ func (s Service) Offer(network domain.Network, options OfferOptions) (domain.Net
 		return existing, offer, nil
 	} else if !errors.Is(pairErr, identifier.ErrNotFound) {
 		return domain.NetworkPair{}, Offer{}, pairErr
+	}
+	if s.EndpointCheck != nil {
+		endpoint, err := netip.ParseAddrPort(options.Endpoint)
+		if err != nil {
+			return domain.NetworkPair{}, Offer{}, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "advertised endpoint is invalid",
+				Fields: []diagnostic.Field{{Label: "received endpoint", Value: options.Endpoint}, {Label: "expected format", Value: "<numeric-IP>:<port>"}},
+				Cause:  err,
+			}
+		}
+		if err := s.EndpointCheck.Check(endpoint); err != nil {
+			return domain.NetworkPair{}, Offer{}, endpointAvailabilityError(endpoint, err)
+		}
 	}
 	pairID, err := identifier.New()
 	if err != nil {
