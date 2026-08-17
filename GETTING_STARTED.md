@@ -153,7 +153,50 @@ The Ubuntu VM should have an address between `10.78.0.100` and
 `10.78.0.199`, a default route through `10.78.0.1`, and DNS through the
 gateway.
 
-## 4. Start and stop a machine
+## 4. Open a VM-hosted web page from the host
+
+Port publishing maps a TCP port on host loopback to a port in a running VM.
+The `network` VM already has the required `allow_egress: true` setting, so it
+can host a small page for this example. Create the page and start a temporary
+Python web server inside that VM:
+
+```sh
+vm shell network -- sh -c \
+  'mkdir -p /tmp/getting-started-web && printf "%s\n" "Hello from the VM" > /tmp/getting-started-web/index.html'
+vm shell network -- sudo systemd-run \
+  --unit=getting-started-web \
+  --property=WorkingDirectory=/tmp/getting-started-web \
+  -- python3 -m http.server 8080
+```
+
+Publish guest port `8080` as port `8080` on the host, then verify the page:
+
+```sh
+vm publish 8080:network:8080
+vm publish list network
+curl http://127.0.0.1:8080/
+```
+
+You can also open <http://127.0.0.1:8080/> in a browser on the host. The
+listener is bound to host loopback, so it is not exposed to other computers.
+The service in the guest must listen on a wildcard address or the VM's egress
+interface; Python's server does so by default.
+
+Publishing uses the target VM's QEMU egress NIC, independently of the private
+`lab` network. A target VM must therefore have `allow_egress: true`, and only
+TCP ports are supported. The publication is retained when the VM stops and is
+restored when it starts again. Remove it explicitly when it is no longer
+needed:
+
+```sh
+vm unpublish 8080/tcp
+```
+
+For a declarative stack configuration and an nginx example, see
+[`docs/port-publishing.md`](docs/port-publishing.md) and
+[`examples/port-publish`](examples/port-publish).
+
+## 5. Start and stop a machine
 
 Stack machines also support the ordinary per-machine lifecycle commands. Stop
 only the Ubuntu VM, inspect its state, and start it again:
@@ -175,7 +218,7 @@ vm stack stop -f examples/getting-started/stack.yaml
 vm stack up -f examples/getting-started/stack.yaml
 ```
 
-## 5. Create a network
+## 6. Create a network
 
 The `networks` entry in `stack.yaml` is the declarative way to create `lab`.
 `stack up` owns that network and `stack down` removes it. Do not create `lab`
@@ -197,7 +240,7 @@ imperative network can be removed with:
 vm network destroy sandbox
 ```
 
-## 6. Join another VM to the same network
+## 7. Join another VM to the same network
 
 Every VM whose `nics` list names `lab` joins the same Ethernet segment. To add
 a second Ubuntu node, add this sibling under `vms` in the getting-started
@@ -224,7 +267,7 @@ Run `stack validate`, then repeat `stack up`. The new VM joins the existing
 `lab` network and receives another lease from the same gateway. No host bridge,
 guest-subnet route, or second NAT configuration is needed.
 
-## 7. Join a network across two hosts
+## 8. Join a network across two hosts
 
 `vm` can extend one stack network across exactly two Linux hosts using a
 WireGuard pair and VXLAN. Both stack files must declare the same cross-node
@@ -284,7 +327,7 @@ two-host DHCP proof, continue with
 [`docs/cross-node-networks.md`](docs/cross-node-networks.md) for endpoint,
 privilege, MTU, and cleanup details.
 
-## 8. Remove the first stack
+## 9. Remove the first stack
 
 Remove the getting-started machines and its owned `lab` network while keeping
 the built image versions for later use:
