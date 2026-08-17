@@ -160,6 +160,63 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{name: "run", args: []string{"run", "--help"}, want: []string{"vm run", "--ready-timeout", "--network"}},
+		{name: "network create", args: []string{"network", "create", "--help"}, want: []string{"vm network create", "--mtu"}},
+		{name: "shell", args: []string{"shell", "--help"}, want: []string{"vm shell <machine> [-- <command> [args...]]"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := New(&stdout, &stderr).Run(test.args); code != 0 {
+				t.Fatalf("code = %d, stderr = %q", code, stderr.String())
+			}
+			for _, want := range test.want {
+				if !strings.Contains(stdout.String(), want) {
+					t.Fatalf("help output missing %q: %q", want, stdout.String())
+				}
+			}
+			if stderr.Len() != 0 {
+				t.Fatalf("unexpected stderr: %q", stderr.String())
+			}
+		})
+	}
+}
+
+func TestHarnessAcceptsGlobalOptionAfterCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := filepath.Join(t.TempDir(), ".state")
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+
+	if code := c.Run([]string{"create", "--name", "node", "--state-dir", dir}); code != 0 {
+		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
+	}
+	if c.Store.Dir() != dir {
+		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), dir)
+	}
+	if _, err := state.New(dir).Resolve("node"); err != nil {
+		t.Fatalf("resolve node from overridden state: %v", err)
+	}
+}
+
+func TestEmptyStateDirOptionIsStructured(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := New(&stdout, &stderr).Run([]string{"--state-dir=", "--help"}); code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+	want := "vm: state directory path is required\n" +
+		"  option: --state-dir\n" +
+		"  expected: a non-empty path after '--state-dir='\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
 func TestShellRunsInlineCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	runner := &recordingShellRunner{}
@@ -877,7 +934,9 @@ func TestCompletionScripts(t *testing.T) {
 
 func TestProfilesListsBuiltinAarch64Profile(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run([]string{"profiles"}); code != 0 {
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	if code := c.Run([]string{"profiles"}); code != 0 {
 		t.Fatalf("profiles code = %d, stderr = %q", code, stderr.String())
 	}
 	if output := stdout.String(); !strings.Contains(output, "aarch64-nic") || !strings.Contains(output, "legacy") {

@@ -18,6 +18,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   mutations. Existing version-1 state is adopted and upgraded in place.
 - Per-invocation persistent state override through `--state-dir`, plus strict
   nearest-ancestor `.vm.cfg` project defaults and the `VM_STATE_DIR` fallback.
+- Declarative urfave/cli v3 command routing with typed and repeatable options,
+  generated root and nested help, explicit aliases, global options accepted
+  before or after subcommands, and centralized conversion of parser failures
+  into vm's structured diagnostic and exit-status contract.
 - Explicit `just setup-dev` installation of a development-only AppArmor
   `userns` profile attached to the current checkout's exact `build/bin/vm`
   path, independently of the production `/usr/local/bin/vm` profile.
@@ -173,6 +177,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Probe schema, metadata, provider protocol, retry/deadline, multi-NIC QEMU
   argument and file-descriptor mapping, SQLite migration/round-trip,
   concurrency, observation invalidation, and CLI status unit tests.
+- CLI harness tests covering generated nested help, aliases, repeatable typed
+  options, global-option placement, empty option values, exact parser
+  diagnostics, and preservation of shell's `--` payload boundary.
 - Interactive and inline `vm shell` SSH construction, including literal
   argument quoting, required `--`, TTY selection, standard streams, and remote
   exit-status propagation.

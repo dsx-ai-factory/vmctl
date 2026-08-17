@@ -6,6 +6,7 @@ require (
 	github.com/diskfs/go-diskfs v1.9.2
 	github.com/google/go-containerregistry v0.21.7
 	github.com/pressly/goose/v3 v3.26.0
+	github.com/urfave/cli/v3 v3.11.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.56.0
 )

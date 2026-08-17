@@ -27,7 +27,6 @@ import (
 	"github.com/awrenn/vm/internal/pairing"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmprofile "github.com/awrenn/vm/internal/profile"
-	"github.com/awrenn/vm/internal/projectconfig"
 	"github.com/awrenn/vm/internal/readiness"
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	vmshell "github.com/awrenn/vm/internal/shell"
@@ -115,128 +114,20 @@ func New(stdout, stderr io.Writer) *CLI {
 }
 
 func (c *CLI) Run(args []string) (exitCode int) {
-	args, stateDir, err := parseGlobalOptions(args)
-	if err != nil {
-		return c.usageFail(err)
-	}
-	if stateDir == "" {
-		config, err := projectconfig.Discover("")
-		if err != nil {
-			return c.usageFail(err)
-		}
-		stateDir = config.StateDir
-	}
-	if stateDir != "" {
-		c.useStateDir(stateDir)
-	}
 	defer func() {
 		if err := c.Store.Close(); err != nil && exitCode == 0 {
 			exitCode = c.fail(err)
 		}
 	}()
-	if len(args) == 0 {
-		return c.usageFail(&diagnostic.Error{
-			Code:    diagnostic.CodeInvalidInput,
-			Summary: "command required",
-			Fields:  []diagnostic.Field{{Label: "usage", Value: "vm [--state-dir <path>] <command> [options]"}},
-			Hint:    "run 'vm help' to see available commands",
-		})
+	err := c.harness().Run(context.Background(), append([]string{"vm"}, args...))
+	exitCode = commandExitCode(err)
+	var commandErr *commandExit
+	if errors.As(err, &commandErr) && commandErr.cause != nil {
+		c.printError(commandErr.cause)
+	} else if err != nil && !errors.As(err, &commandErr) {
+		c.printError(err)
 	}
-	switch args[0] {
-	case "help", "-h", "--help":
-		c.printHelp(c.Stdout)
-		return 0
-	case "version", "--version":
-		fmt.Fprintf(c.Stdout, "vm %s\n", version)
-		return 0
-	case "doctor":
-		return c.doctor()
-	case "host":
-		return c.host(args[1:])
-	case "create":
-		return c.create(args[1:])
-	case "list", "ls":
-		return c.list(args[1:])
-	case "clone":
-		return c.clone(args[1:])
-	case "destroy", "rm":
-		return c.destroy(args[1:])
-	case "publish":
-		return c.publish(args[1:])
-	case "unpublish":
-		return c.unpublish(args[1:])
-	case "start", "stop", "kill", "freeze", "unfreeze":
-		return c.lifecycle(args[0], args[1:])
-	case "network":
-		return c.network(args[1:])
-	case "build":
-		return c.build(args[1:])
-	case "image", "images":
-		return c.images(args[1:])
-	case "run":
-		return c.run(args[1:])
-	case "completion":
-		return c.completion(args[1:])
-	case "__complete":
-		return c.complete(args[1:])
-	case "shell":
-		return c.shell(args[1:])
-	case "health":
-		return c.health(args[1:])
-	case "inspect":
-		return c.inspect(args[1:])
-	case "_vsock-connect":
-		return c.vsockConnect(args[1:])
-	case "_tap-open":
-		return c.tapOpen(args[1:])
-	case "profiles":
-		return c.profiles(args[1:])
-	case "profile":
-		return c.profile(args[1:])
-	case "stack":
-		return c.stack(args[1:])
-	default:
-		return c.usageFail(&diagnostic.Error{
-			Code:    diagnostic.CodeInvalidInput,
-			Summary: fmt.Sprintf("unknown command %q", args[0]),
-			Fields:  []diagnostic.Field{{Label: "requested command", Value: args[0]}},
-			Hint:    "run 'vm help' to see available commands",
-		})
-	}
-}
-
-func parseGlobalOptions(args []string) ([]string, string, error) {
-	if len(args) == 0 {
-		return args, "", nil
-	}
-	if args[0] == "--state-dir" {
-		if len(args) < 2 || args[1] == "" {
-			return nil, "", &diagnostic.Error{
-				Code:    diagnostic.CodeInvalidInput,
-				Summary: "state directory path is required",
-				Fields: []diagnostic.Field{
-					{Label: "option", Value: "--state-dir"},
-					{Label: "expected", Value: "a path after '--state-dir'"},
-				},
-			}
-		}
-		return args[2:], args[1], nil
-	}
-	if strings.HasPrefix(args[0], "--state-dir=") {
-		dir := strings.TrimPrefix(args[0], "--state-dir=")
-		if dir == "" {
-			return nil, "", &diagnostic.Error{
-				Code:    diagnostic.CodeInvalidInput,
-				Summary: "state directory path is required",
-				Fields: []diagnostic.Field{
-					{Label: "option", Value: "--state-dir"},
-					{Label: "expected", Value: "a non-empty path after '--state-dir='"},
-				},
-			}
-		}
-		return args[1:], dir, nil
-	}
-	return args, "", nil
+	return exitCode
 }
 
 func (c *CLI) useStateDir(dir string) {
@@ -744,54 +635,6 @@ func (c *CLI) doctor() int {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host is not ready", Fields: []diagnostic.Field{{Label: "required components", Value: "one or more checks shown above are missing"}}, Hint: "install the required components and run 'vm doctor' again"})
 	}
 	return 0
-}
-
-func (c *CLI) printHelp(w io.Writer) {
-	fmt.Fprint(w, `vm manages local virtual machines
-
-Usage:
-  vm [--state-dir <path>] <command> [options]
-
-Global options:
-  --state-dir <path>  Override the persistent state directory
-
-Project config:
-  The nearest ancestor .vm.cfg supplies project-wide global defaults.
-
-Machine commands:
-  create     Create a machine definition
-  list       List machines
-  clone      Clone a machine definition
-  destroy    Destroy a machine
-  publish    Publish a running machine's TCP port on host loopback
-  unpublish  Remove a host-loopback TCP publication
-  run        Create and start a machine from an image
-  start      Start a stopped machine
-  stop       Stop a running machine
-  kill       Force-stop a running or frozen machine
-  freeze     Freeze a running machine
-  unfreeze   Resume a frozen machine
-  shell      Open a shell or run a command in a machine
-  health     Actively check machine health
-  inspect    Show probe configuration and machine diagnostics
-
-Image and network commands:
-  build      Build and tag an image
-  image      List, transfer, publish, delete, and prune versioned images (images is an alias)
-  network    Manage flat L2 networks
-  profile    List, inspect, and build Go-authored VM profiles
-  profiles   Alias for 'profile list'
-
-Stack commands:
-  stack      Validate and manage a declarative YAML stack
-
-Other commands:
-  completion Generate shell completion
-  doctor     Check host readiness
-  host       Inspect, install, and configure host dependencies
-  version    Print the version
-  help       Show this help
-`)
 }
 
 func Main() {

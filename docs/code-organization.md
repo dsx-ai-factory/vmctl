@@ -7,12 +7,26 @@ ownership and change boundaries matter more than reaching a particular count.
 
 ## Accepted boundaries
 
+The 2026-08-17 CLI harness migration established a separate command boundary:
+
+- `internal/cli/harness.go` owns the declarative urfave/cli command tree,
+  aliases, typed public options, generated help, project/global option setup,
+  and conversion of parser failures into structured diagnostics.
+- `internal/cli/cli.go` owns dependency assembly, shared operation helpers,
+  diagnostic rendering, and machine/network operations that have not yet
+  earned a family file. Raw user options do not reach these operations; the
+  harness passes a normalized representation after parsing and validation.
+- Command-family files continue to own business workflows. They may invoke
+  operations directly for compound workflows such as stack builds, without
+  recursively entering the public command parser.
+
 The 2026-08-15 review made these structural changes without changing package
 APIs or user-visible behavior:
 
-- `internal/cli/cli.go` fell from about 1,810 to 797 lines. It retains command
-  dispatch, dependency assembly, common parsing, and rendering. Machine, image,
-  and image-transfer implementations now live in `machine.go`, `image.go`, and
+- `internal/cli/cli.go` fell from about 1,810 to 797 lines and later to about
+  640 lines after command dispatch moved to `harness.go`. It retains dependency
+  assembly, shared operation helpers, and rendering. Machine, image, and
+  image-transfer implementations live in `machine.go`, `image.go`, and
   `image_transfer.go` in the same package.
 - `internal/state/store.go` fell from about 887 to 535 lines. It retains the
   shared store and machine/network transactions; image catalog transactions
@@ -34,7 +48,7 @@ Every file above 500 lines after the review has an explicit decision:
 | File | Decision |
 | --- | --- |
 | `internal/cli/cli_test.go` | Keep the general CLI, machine, health, completion, and diagnostic harness together; command families with substantial scenarios have dedicated test files. |
-| `internal/cli/cli.go` | Keep centralized dispatch, dependency defaults, shared option parsing, and output rendering together. Command implementations belong in family files. |
+| `internal/cli/cli.go` | Keep dependency defaults, shared operation helpers, and output rendering together. Public parsing and dispatch belong in `harness.go`; command implementations belong in family files. |
 | `internal/state/store_test.go` | Keep generic store lifecycle, schema, migration, machine, network, and transaction tests together; resource-specific image tests are separate. |
 | `internal/cli/stack.go` | Keep stack orchestration together because validation, dependency ordering, reconciliation, rollback, and down are one ownership transaction. |
 | `internal/cli/machine.go` | Keep imperative machine creation, inspection, health, shell, and lifecycle commands together around one machine workflow. |
