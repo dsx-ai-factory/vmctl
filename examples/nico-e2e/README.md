@@ -173,6 +173,98 @@ After deployment, rerun the durable NICo acceptance checks with:
 ./examples/nico-e2e/verify-nico.sh
 ```
 
+## Adding more DPU systems
+
+The live-accepted stack currently contains two composed systems and tower's
+enrollment inventory is explicitly defined for systems 1 and 2. Adding VM
+blocks alone is therefore not sufficient today: an added DPU may boot, but
+tower will not declare its Expected Machine or include its host/DPU association
+in the acceptance result.
+
+The intended scaling unit is an add-on stack containing one or more complete
+systems. Each system contributes a host-side workload guest, a DPU guest, a
+host BMC, and a DPU BMC. An add-on stack should reuse the base control networks
+as external networks and own a private host-facing network for each local
+host/DPU pair:
+
+```yaml
+name: nico-e2e-pair-3-4
+
+networks:
+  site-controller:
+    name: site-controller
+    external: true
+  oob:
+    name: oob
+    external: true
+  admin:
+    name: admin
+    external: true
+  workload-3:
+    mtu: 1500
+  workload-4:
+    mtu: 1500
+```
+
+`external: true` tells `vm stack up` to attach to a network that already exists
+without adopting or deleting it. The base NICo stack must therefore be up
+first, and it remains the owner of the three shared networks. Taking down the
+add-on stack deletes only its VMs and its `workload-*` networks. Add-on stacks
+must be taken down before the base stack because their VMs still hold
+attachments to base-owned networks.
+
+No special point-to-point backend is needed for a local pair. A normal managed
+L2 network with exactly two attachments already supplies the required private
+Ethernet segment: one endpoint belongs to the workload/host-side guest and the
+other belongs to its DPU. A future `paired` or `max_attachments: 2` network
+constraint could validate that topology and reduce repeated YAML, but it would
+not change the runtime datapath. This local topology is also unrelated to the
+cross-host `vm network pair` feature, which joins matching stack networks
+through WireGuard and VXLAN.
+
+Every added system needs values that are unique across all NICo stacks:
+
+| Identity | System 3 example | Purpose |
+| --- | --- | --- |
+| workload-facing DPU MAC | `52:54:00:12:23:01` | DPU port on `workload-3` |
+| workload guest MAC | `52:54:00:12:23:02` | peer port on `workload-3` |
+| DPU fabric MAC/IP | `52:54:00:12:20:23`, `10.120.0.23/24` | agent and VXLAN underlay |
+| DPU BMC MAC | `02:00:00:03:00:01` | BlueField BMC DHCP/Redfish identity |
+| DPU factory MAC | `02:00:00:03:00:02` | Redfish-reported host-facing PF identity |
+| DPU admin MAC | `02:00:00:03:00:03` | NICo DHCP/PXE bootstrap identity |
+| host BMC MAC | `02:00:00:03:00:04` | managed-host DHCP/Redfish identity |
+| DPU serial | `MT020000030003` | agent discovery and Expected Machine fallback |
+| host chassis serial | `020000030004` | Expected Machine identity |
+
+When adding two dataplane systems, assign their `DPU_FABRIC_PEER_IP` values to
+one another. The current behavioral HBN model creates a direct VXLAN peer and
+does not yet implement a multi-peer or EVPN fabric.
+
+The target enrollment flow for an add-on stack is:
+
+1. Bring up and verify the base NICo stack.
+2. Start the add-on systems on the shared external networks and their private
+   workload networks.
+3. Start a small enrollment VM in the add-on stack after its local DPU and BMC
+   guests are ready. Cross-stack `depends_on` is intentionally unavailable, so
+   this VM polls the Kubernetes API and NICo health endpoints instead of naming
+   base-stack VMs as dependencies.
+4. Have that VM declare the add-on Expected Machines through NICo REST, then
+   observe DHCP/PXE agent enrollment and verify Core's bidirectional host/DPU
+   associations through the authenticated operator inventory.
+5. Publish a pair-local health result for host-side acceptance. It must not
+   create machine rows, inject interface IDs or certificates, or program the
+   DPU dataplane directly.
+
+The pair-local enrollment VM and data-driven inventory are not implemented
+yet. Until they are, scaling is a same-stack source change: add the new
+`workload-*`, DPU, workload, and BMC entries to [`vm.yaml`](vm.yaml); extend the
+inventory in [`tower/nico-agent-enroll.sh`](tower/nico-agent-enroll.sh); update
+[`verify-nico.sh`](verify-nico.sh) and the NICo acceptance tests; then rebuild
+the tower and DPU profile images and rerun the complete live acceptance. The
+roadmap in [`TODO/nico-e2e-lab.md`](../../TODO/nico-e2e-lab.md) tracks replacing
+that fixed inventory with the add-on-stack flow above.
+
 Run the destructive create/delete/recreate proof independently with:
 
 ```sh

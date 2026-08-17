@@ -294,7 +294,15 @@ cross-host placement is a later tier.
 14. Add the highest feasible DPU tier: DPF with an accepted simulator, or a
    clearly labeled behavioral DPU-agent/HBN substitute when hardware semantics
    cannot be reproduced by QEMU.
-15. Make setup and teardown idempotent, capture diagnostics, record resource
+15. Make composed systems an additive stack unit. Add-on stacks reference the
+    base `site-controller`, `oob`, and `admin` networks as external networks,
+    own one ordinary two-attachment workload network per local host/DPU pair,
+    and run a pair-local enrollment VM. Replace tower's fixed system-1/system-2
+    arrays with a validated data-driven identity inventory. Because stack
+    dependencies do not cross ownership boundaries, the enrollment VM polls
+    Kubernetes and NICo readiness before declaring Expected Machines and
+    verifying the resulting bidirectional associations.
+16. Make setup and teardown idempotent, capture diagnostics, record resource
    sizing, and promote accepted contracts to `docs/`.
 
 ## Verification strategy
@@ -304,6 +312,10 @@ cross-host placement is a later tier.
   MACs, unique identities, and the required networks.
 - Stack normalization and dependency tests for all NICs and both BMC bindings
   per system.
+- Additive-stack acceptance must bring up a two-system add-on after the base
+  stack, prove that every new identity enrolls, tear down and recreate only the
+  add-on, and show that the base cluster and its owned external networks remain
+  healthy throughout.
 - Live L2 tests proving OOB isolation, private host/DPU links, DPU-to-fabric
   reachability, service VIP reachability, MTU consistency, and link failure.
 - `kubectl get nodes` must show all three site-controller VMs `Ready` and
@@ -352,6 +364,9 @@ cross-host placement is a later tier.
   pre-create their tenant L2 segment.
 - Clean teardown removes VMs, transient networks, bindings, secrets, and
   generated artifacts according to their documented ownership rules.
+- An add-on stack can attach complete systems to the base control networks,
+  enroll them without editing the base stack or its tower VM, and be recreated
+  independently without adopting or deleting base-owned resources.
 - `verify.sh` exits nonzero with actionable diagnostics for every unmet tier.
 - The README explicitly distinguishes control-plane deployment, simulated
   discovery, behavioral DPU testing, and any hardware-incomplete workflows.
@@ -400,6 +415,10 @@ cross-host placement is a later tier.
   NICo/DPF agent can legitimately run inside them.
 - Whether the OOB gateway's production-shaped DHCP relay is also sufficient
   for PXE/HTTP boot, or that later tier needs additional relay/routing policy.
+- Whether local workload networks need an optional `paired` or
+  `max_attachments: 2` validation constraint. An ordinary owned L2 network is
+  already sufficient for the datapath, so this is topology validation and YAML
+  ergonomics rather than a new network backend.
 - Whether the lab builds NICo images from source, consumes published images,
   or supports both through explicit modes.
 - What minimum NICo upstream E2E test subset defines success before adding
