@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	vmbackend "github.com/awrenn/vm/internal/backend"
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
 	"github.com/awrenn/vm/internal/domain"
 	vmnetwork "github.com/awrenn/vm/internal/network"
@@ -43,7 +44,7 @@ func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		runtime, err := backend.Start(ctx, machine, attachment)
+		runtime, err := backend.Start(ctx, machine, attachment, vmbackend.StartOptions{})
 		if err != nil {
 			_ = network.Release(ctx, attachment)
 			t.Fatal(err)

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	vmbackend "github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/guestenv"
@@ -150,7 +151,8 @@ func (c *CLI) run(args []string) int {
 		return c.fail(err)
 	}
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
-	running, err := service.Start(ctx, machine.ID)
+	startOptions := vmbackend.StartOptions{WaitForCloudInit: *waitReady}
+	running, err := service.Start(ctx, machine.ID, startOptions)
 	if err != nil {
 		_, _ = c.Store.Update(machine.ID, func(current *domain.Machine) error {
 			current.Publications = nil
@@ -362,7 +364,7 @@ func (c *CLI) vsockConnect(args []string) int {
 	return 0
 }
 
-func (c *CLI) lifecycle(command string, args []string) int {
+func (c *CLI) lifecycle(command string, args []string, options ...vmbackend.StartOptions) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm "+command, "vm "+command+" <machine>"))
 	}
@@ -376,7 +378,7 @@ func (c *CLI) lifecycle(command string, args []string) int {
 	var err error
 	switch command {
 	case "start":
-		machine, err = service.Start(ctx, args[0])
+		machine, err = service.Start(ctx, args[0], options...)
 	case "stop":
 		machine, err = service.Stop(ctx, args[0])
 	case "kill":

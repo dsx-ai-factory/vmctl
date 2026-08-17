@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
 )
@@ -34,7 +35,7 @@ func (fakeNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttac
 func (fakeNetwork) Release(context.Context, domain.NetworkAttachment) error { return nil }
 func (fakeNetwork) Destroy(context.Context, domain.Network) error           { return nil }
 
-func (b *fakeBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
+func (b *fakeBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
 	b.commands = append(b.commands, "start")
 	return &domain.Runtime{QMPPath: "/qmp"}, nil
 }

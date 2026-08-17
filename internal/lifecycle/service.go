@@ -20,7 +20,7 @@ type Service struct {
 	Network network.Manager
 }
 
-func (s Service) Start(ctx context.Context, target string) (domain.Machine, error) {
+func (s Service) Start(ctx context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
 	machine, err := s.Store.Resolve(target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -39,7 +39,11 @@ func (s Service) Start(ctx context.Context, target string) (domain.Machine, erro
 			return domain.Machine{}, err
 		}
 	}
-	runtime, err := s.Backend.Start(ctx, machine, attachment)
+	var startOptions backend.StartOptions
+	if len(options) > 0 {
+		startOptions = options[0]
+	}
+	runtime, err := s.Backend.Start(ctx, machine, attachment, startOptions)
 	if err != nil {
 		if s.Network != nil {
 			_ = s.Network.Release(ctx, attachment)

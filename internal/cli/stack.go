@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	vmbackend "github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/guestenv"
@@ -260,7 +261,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 				return c.fail(err)
 			}
 			if existing.State == domain.MachineStopped {
-				if code := c.lifecycle("start", []string{existing.ID}); code != 0 {
+				if code := c.lifecycle("start", []string{existing.ID}, vmbackend.StartOptions{WaitForCloudInit: vm.WaitReady}); code != 0 {
 					return code
 				}
 			}

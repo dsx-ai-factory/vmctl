@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/qmp"
@@ -45,7 +46,7 @@ func New(runtimeDir string) *Backend {
 	return &Backend{RuntimeDir: runtimeDir, Runner: ExecRunner{}, QMP: qmp.NewClient()}
 }
 
-func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment) (*domain.Runtime, error) {
+func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
 	for _, nic := range attachment.NICs {
 		if nic.TapFile != nil {
 			defer nic.TapFile.Close()
@@ -91,7 +92,7 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 			return nil, pathDiagnostic("stale machine runtime socket cannot be removed", machine.Name, "cloud-init serial", runtime.SerialPath, err)
 		}
 	}
-	executable, args, err := b.command(machine, *runtime, attachment)
+	executable, args, err := b.command(machine, *runtime, attachment, options)
 	if err != nil {
 		return nil, err
 	}
@@ -107,14 +108,81 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	if attachment.UserNamespaceFile != nil {
 		files = append(files, attachment.UserNamespaceFile)
 	}
-	if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
-		return nil, qemuStartError(machine, runtime.LogPath, err)
+	if !options.WaitForCloudInit || runtime.SerialPath == "" {
+		if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
+			// QEMU daemonizes before the launcher observes its exit status. If the
+			// daemon wrote a live PID file, it successfully started despite the
+			// launcher's non-zero result; keep it managed instead of orphaning it.
+			if waitForQEMUProcess(ctx, runtime.PIDFile, runtime.QMPPath) {
+				started = true
+				return runtime, nil
+			}
+			return nil, qemuStartError(machine, runtime.LogPath, err)
+		}
+		started = true
+		return runtime, nil
 	}
-	started = true
-	return runtime, nil
+
+	// QEMU waits for the cloud-init probe connection before running the guest.
+	// Run it asynchronously so lifecycle startup can persist the runtime and the
+	// readiness runner can connect to the socket and release QEMU.
+	runErr := make(chan error, 1)
+	go func() { runErr <- b.Runner.Run(ctx, executable, files, args...) }()
+	for {
+		if _, err := os.Stat(runtime.SerialPath); err == nil {
+			started = true
+			return runtime, nil
+		}
+		select {
+		case err := <-runErr:
+			return nil, qemuStartError(machine, runtime.LogPath, err)
+		case <-ctx.Done():
+			return nil, qemuStartError(machine, runtime.LogPath, ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func qemuProcessAlive(pidFile string) bool {
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, 0) == nil
+}
+
+func waitForQEMUProcess(ctx context.Context, pidFile, qmpPath string) bool {
+	deadline := time.NewTimer(60 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if qemuProcessAlive(pidFile) || qemuSocketExists(qmpPath) {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-deadline.C:
+			return false
+		case <-ticker.C:
+		}
+	}
+}
+
+func qemuSocketExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode()&os.ModeSocket != 0
 }
 
 func qemuStartError(machine domain.Machine, logPath string, cause error) error {
+	if cause == nil {
+		cause = errors.New("QEMU startup ended without a result")
+	}
 	executable := "qemu-system-x86_64"
 	if machine.Arch == "aarch64" || machine.Arch == "arm64" {
 		executable = "qemu-system-aarch64"
@@ -128,6 +196,16 @@ func qemuStartError(machine domain.Machine, logPath string, cause error) error {
 	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "executable", Value: executable}}
 	if logPath != "" {
 		fields = append(fields, diagnostic.Field{Label: "QEMU log", Value: logPath})
+	}
+	if os.Getenv("VM_SHOW_ORIGINAL_ERROR") != "" {
+		if original := strings.TrimSpace(cause.Error()); original != "" {
+			fields = append(fields, diagnostic.Field{Label: "original error", Value: original})
+		}
+		if detailed, ok := cause.(interface{ DebugOutput() string }); ok {
+			if output := strings.TrimSpace(detailed.DebugOutput()); output != "" {
+				fields = append(fields, diagnostic.Field{Label: "QEMU stderr", Value: output})
+			}
+		}
 	}
 	return &diagnostic.Error{
 		Code:    diagnostic.CodeUnavailable,
@@ -249,7 +327,7 @@ func processWaitError(machine domain.Machine, mode string, cause error, ctx cont
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine process cannot be inspected", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: cause}
 }
 
-func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attachment domain.NetworkAttachment) (string, []string, error) {
+func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attachment domain.NetworkAttachment, options backend.StartOptions) (string, []string, error) {
 	var executable, machineType string
 	switch machine.Arch {
 	case "", "x86_64", "amd64":
@@ -307,8 +385,12 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 			"-device", "virtserialport,bus=probe-serial-bus.0,chardev=probe-qga,name=org.qemu.guest_agent.0")
 	}
 	if runtime.SerialPath != "" {
+		wait := "off"
+		if options.WaitForCloudInit {
+			wait = "on"
+		}
 		args = append(args,
-			"-chardev", "socket,id=probe-cloudinit,path="+runtime.SerialPath+",server=on,wait=off",
+			"-chardev", "socket,id=probe-cloudinit,path="+runtime.SerialPath+",server=on,wait="+wait,
 			"-serial", "chardev:probe-cloudinit")
 	}
 	nicModel := machine.NICModel

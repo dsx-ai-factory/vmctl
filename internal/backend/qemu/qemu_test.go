@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	vmbackend "github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/subprocess"
 )
@@ -28,12 +29,20 @@ func TestQEMUStartErrorHidesRawLog(t *testing.T) {
 	}
 }
 
+func TestQEMUStartErrorShowsOriginalErrorWhenRequested(t *testing.T) {
+	t.Setenv("VM_SHOW_ORIGINAL_ERROR", "1")
+	err := qemuStartError(domain.Machine{Name: "client"}, "", errors.New("exit status 1"))
+	if !strings.Contains(err.Error(), "original error: exit status 1") {
+		t.Fatalf("verbose start error = %q", err)
+	}
+}
+
 func TestQEMUStartFailureWritesConfiguredDebugLog(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
 	t.Setenv("PATH", t.TempDir())
 	backend := New(t.TempDir())
-	_, err := backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{})
+	_, err := backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	var failure *subprocess.Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
 		t.Fatalf("start error = %v, failure = %#v", err, failure)
@@ -87,7 +96,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", ConfigDrivePath: "/machines/id/config-drive.img", BootOnceNetwork: true, VsockCID: 42}
 	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmtabcdef"}}, AllowEgress: true}
-	runtime, err := backend.Start(context.Background(), machine, attachment)
+	runtime, err := backend.Start(context.Background(), machine, attachment, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +118,7 @@ func TestStartReappliesPortPublicationsToEgress(t *testing.T) {
 		ID: "id", Name: "web", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true,
 		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}},
 	}
-	if _, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{AllowEgress: true}); err != nil {
+	if _, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if joined := strings.Join(runner.args, " "); !strings.Contains(joined, "user,id=egress,hostfwd=tcp:127.0.0.1:8888-:80") {
@@ -154,7 +163,7 @@ func TestStartPassesRootlessNetworkFileDescriptors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = backend.Start(context.Background(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest", TapFile: tap}}, NamespaceFile: netns, UserNamespaceFile: userns})
+	_, err = backend.Start(context.Background(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest", TapFile: tap}}, NamespaceFile: netns, UserNamespaceFile: userns}, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +214,7 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 		},
 		NamespaceFile: netns, UserNamespaceFile: userns, AllowEgress: true,
 	}
-	runtime, err := backend.Start(context.Background(), machine, attachment)
+	runtime, err := backend.Start(context.Background(), machine, attachment, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +311,7 @@ func TestCommandAppliesHardwareProfile(t *testing.T) {
 		Name: "arm", Arch: "aarch64", MachineType: "virt", CPUModel: "max",
 		NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
 	}
-	_, args, err := backend.command(machine, domain.Runtime{}, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest"}}})
+	_, args, err := backend.command(machine, domain.Runtime{}, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest"}}}, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +339,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{
 		Readiness: &domain.ProbeSpec{Provider: "cloud-init"}, Health: &domain.ProbeSpec{Provider: "guest-agent"},
 	}}
-	runtime, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{})
+	runtime, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,6 +351,10 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
+	}
+	_, gatedArgs, err := backend.command(machine, *runtime, domain.NetworkAttachment{}, vmbackend.StartOptions{WaitForCloudInit: true})
+	if err != nil || !strings.Contains(strings.Join(gatedArgs, " "), "server=on,wait=on") {
+		t.Fatalf("cloud-init chardev is not gated on probe connection: %v %v", err, gatedArgs)
 	}
 	for _, path := range []string{runtime.GuestAgentPath, runtime.SerialPath} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {

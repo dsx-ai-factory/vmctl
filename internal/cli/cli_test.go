@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
@@ -91,7 +92,7 @@ type fakeVMBackend struct {
 	unpublished []domain.PortPublication
 }
 
-func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error) {
+func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
 	b.started = true
 	return &domain.Runtime{QMPPath: "/qmp"}, nil
 }

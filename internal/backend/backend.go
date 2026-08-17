@@ -7,11 +7,15 @@ import (
 )
 
 type VM interface {
-	Start(context.Context, domain.Machine, domain.NetworkAttachment) (*domain.Runtime, error)
+	Start(context.Context, domain.Machine, domain.NetworkAttachment, StartOptions) (*domain.Runtime, error)
 	Stop(context.Context, domain.Machine) error
 	Kill(context.Context, domain.Machine) error
 	Freeze(context.Context, domain.Machine) error
 	Unfreeze(context.Context, domain.Machine) error
+}
+
+type StartOptions struct {
+	WaitForCloudInit bool
 }
 
 type PortPublisher interface {

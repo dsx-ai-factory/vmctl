@@ -46,6 +46,7 @@ type Spec struct {
 // failure. Its Error method deliberately returns only the subprocess error.
 type Failure struct {
 	Err        error
+	Output     string
 	LogPath    string
 	LogProblem string
 	LogErr     error
@@ -81,6 +82,13 @@ func (f *Failure) DebugLogProblem() string {
 		return ""
 	}
 	return f.LogProblem
+}
+
+func (f *Failure) DebugOutput() string {
+	if f == nil {
+		return ""
+	}
+	return f.Output
 }
 
 // Run executes a managed subprocess. Successful commands never create debug
@@ -129,9 +137,7 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 	if spec.Stderr != nil {
 		stderrWriters = append(stderrWriters, spec.Stderr)
 	}
-	if captureDebug {
-		stderrWriters = append(stderrWriters, combined)
-	}
+	stderrWriters = append(stderrWriters, combined)
 	command.Stderr = joinedWriter(stderrWriters)
 
 	started := time.Now().UTC()
@@ -140,7 +146,7 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 	if err == nil {
 		return stdout.Bytes(), nil
 	}
-	failure := &Failure{Err: err}
+	failure := &Failure{Err: err, Output: string(combined.Snapshot().Data)}
 	if captureDebug {
 		path, problem, logErr := writeDebugLog(debugDirectory, spec, started, finished, command.ProcessState, combined.Snapshot(), err)
 		failure.LogPath, failure.LogProblem, failure.LogErr = path, problem, logErr
