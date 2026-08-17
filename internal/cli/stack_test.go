@@ -171,7 +171,7 @@ func TestStackDownReportsExactPrivilegedRetryForRetainedNamespace(t *testing.T) 
 	}
 }
 
-func TestStackDownReportsExactPrivilegedPairRemoval(t *testing.T) {
+func TestStackDownReportsNetworkPairDependency(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "vm.yaml")
@@ -180,20 +180,20 @@ func TestStackDownReportsExactPrivilegedPairRemoval(t *testing.T) {
 	}
 	store := state.New(filepath.Join(dir, "state"))
 	now := time.Now().UTC()
-	deployment := domain.StackDeployment{ID: "deployment-id", StackName: "demo", SourceIdentity: configPath, CreatedAt: now}
-	if err := store.AddStackDeployment(deployment); err != nil {
+	network := domain.Network{ID: "bb000000-0000-4000-8000-000000000001", Name: "fabric", Bridge: "vmbbb000000", MTU: 1300, Stack: "demo", CreatedAt: now}
+	if err := store.AddNetwork(network); err != nil {
 		t.Fatal(err)
 	}
-	pair := domain.StackPair{
-		ID: "pair-id", LocalDeploymentID: deployment.ID, Role: domain.PairOfferer,
+	pair := domain.NetworkPair{
+		ID: "bb000000-0000-4000-8000-000000000002", ProtocolVersion: 2, LocalNetworkID: network.ID, Role: domain.PairOfferer,
 		PrivateKeyPath: "/secret", PublicKey: "public", RemotePublicKey: "remote",
 		LocalAddress: "fd00::/127", RemoteAddress: "fd00::1/127", ListenPort: 51820,
 		RemoteEndpoint: "192.0.2.2:51820", WireGuardMTU: 1380, InterfaceName: "vmppair",
-		State: domain.PairPaired, OperationState: domain.PairReady, OfferDigest: "digest",
-		Segments:  []domain.PairSegment{{NetworkName: "fabric", SegmentID: "segment-id", VNI: 7700, Port: 4789, MTU: 1300}},
+		ExchangeState: domain.PairConfigured, ApplyState: domain.PairApplied, OfferDigest: "digest",
+		Segments:  []domain.PairSegment{{NetworkID: network.ID, NetworkName: "fabric", SegmentID: "bb000000-0000-4000-8000-000000000002", VNI: 7700, Port: 4789, MTU: 1300}},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := store.AddStackPair(pair); err != nil {
+	if err := store.AddNetworkPair(pair); err != nil {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
@@ -202,11 +202,11 @@ func TestStackDownReportsExactPrivilegedPairRemoval(t *testing.T) {
 		t.Fatalf("stack down code = %d, want 1", code)
 	}
 	for _, want := range []string{
-		"stack cannot be removed while cross-node networks use a pair",
-		"sudo ",
-		"--state-dir " + store.Dir(),
-		"network pair remove pair-id",
-		"first, then retry stack destruction",
+		"network cannot be deleted while it belongs to a pair",
+		"network: fabric",
+		"--state-dir \"" + store.Dir() + "\"",
+		"network pair remove " + pair.ID,
+		"first, then retry deletion",
 	} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Fatalf("stderr missing %q: %q", want, stderr.String())

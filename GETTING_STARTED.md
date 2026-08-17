@@ -267,73 +267,84 @@ Run `stack validate`, then repeat `stack up`. The new VM joins the existing
 `lab` network and receives another lease from the same gateway. No host bridge,
 guest-subnet route, or second NAT configuration is needed.
 
-## 8. Join a network across two hosts
+## 9. Join a network across two hosts
 
-`vm` can extend one stack network across exactly two Linux hosts using a
-WireGuard pair and VXLAN. Both stack files must declare the same cross-node
-segment UUID, VNI, UDP port, and MTU. At least one host must advertise a
-numeric UDP endpoint reachable from the other.
+`vm` can extend one ordinary managed network across exactly two Linux hosts
+using WireGuard and VXLAN. Pairing is a network operation, not a stack
+relationship: each host selects its local network by name. The networks may be
+stack-owned or created with `vm network create`, and their MTUs must match. At
+least one host must advertise a numeric UDP endpoint reachable from the other.
 
-The smallest checked-in manifest for this workflow is
-[`examples/stack-pairing/vm.yaml`](examples/stack-pairing/vm.yaml). First run
-the network-only stack on both hosts so each has its local `fabric` network:
+The `lab` network on host A is eligible as soon as `stack up` has created it.
+On host B, create the matching empty network with `vm network create lab`.
+Do not start a second copy of the getting-started gateway on the paired network;
+two DHCP servers claiming the same address would conflict. For an isolated
+exercise, the smallest checked-in manifest is
+[`examples/stack-pairing/vm.yaml`](examples/stack-pairing/vm.yaml); run it on
+both hosts to create a local network named `fabric`.
+
+The commands below use `lab`. Run `vm network list` on both hosts first and
+substitute another local network name if needed. On host A, create an offer and
+replace `HOST_A_IP` with a reachable address:
 
 ```sh
-vm stack up -f examples/stack-pairing/vm.yaml
+vm network pair offer --advertise HOST_A_IP:51820 lab
 ```
 
-On host A, create an offer. Replace the documentation address with host A's
-reachable address:
-
-```sh
-vm network pair offer \
-  -f examples/stack-pairing/vm.yaml \
-  --advertise 192.0.2.10:51820
-```
-
-Copy the printed `vmp1o:` token to host B. Verify the displayed fingerprint
-out of band, then accept it:
+The segment identity and VXLAN VNI are derived automatically; neither belongs
+in stack YAML. Copy the printed `vmp2o:` token to host B. Verify the displayed
+fingerprint out of band, then accept it:
 
 ```sh
 vm network pair accept \
-  -f examples/stack-pairing/vm.yaml \
   --persistent-keepalive 25s \
-  'vmp1o:...'
+  lab \
+  'vmp2o:...'
 ```
 
-Copy host B's `vmp1r:` response to host A and complete the exchange:
+Copy host B's `vmp2r:` response to host A and complete the exchange:
 
 ```sh
-vm network pair complete \
-  -f examples/stack-pairing/vm.yaml \
-  'vmp1r:...'
+vm network pair complete lab 'vmp2r:...'
 ```
 
 Accept and complete save the pair even when the current process cannot apply
 the privileged host-network changes. Follow the emitted hint on each host to
-reconcile the pair. Use absolute paths with `sudo` so it opens the same binary
-and state directory, for example:
+reconcile the pair. The CLI continues to use the invoking user's default state
+directory when run through `sudo`:
 
 ```sh
-sudo /absolute/path/to/vm/build/bin/vm \
-  --state-dir /absolute/path/to/vm/.state \
-  network pair reconcile PAIR_ID
+sudo vm network pair reconcile PAIR_ID
 ```
 
-The two `fabric` networks are now one flat L2 segment. Inspect the durable pair
-with `vm network pair list` and `vm network pair inspect PAIR_ID`. For a full
-two-host DHCP proof, continue with
-[`examples/cross-node-dhcp`](examples/cross-node-dhcp) and read
-[`docs/cross-node-networks.md`](docs/cross-node-networks.md) for endpoint,
-privilege, MTU, and cleanup details.
+`vm network pair list` reports exchange state, observed runtime, and the last
+WireGuard handshake separately. `configured` means only that the authenticated
+offer/response exchange is complete. `runtime=ready` means the owned WireGuard,
+VXLAN, and bridge attachments were observed; neither label claims that guest
+traffic works. Inspect the details with `vm network pair inspect PAIR_ID`.
 
-## 9. Remove the first stack
+For an end-to-end connectivity check, bring up and pair the site A and site B
+stacks in [`examples/cross-node-dhcp`](examples/cross-node-dhcp). Then run this
+command on host B:
 
-Remove the getting-started machines and its owned `lab` network while keeping
-the built image versions for later use:
+```sh
+vm shell l2-dhcp-client -- ping -c 3 10.88.0.1
+```
+
+Successful replies prove that the client VM on host B can reach the DHCP server
+VM on host A through VXLAN over the WireGuard pair. Read
+[`docs/cross-node-networks.md`](docs/cross-node-networks.md) for the complete
+endpoint, pairing, privilege, MTU, verification, and cleanup workflow.
+
+## 10. Clean up
+
+Remove the getting-started stack's machines and owned `lab` network while
+keeping the built image versions for later use. Then remove the stopped
+standalone VM:
 
 ```sh
 vm stack down -f examples/getting-started/stack.yaml
+vm destroy hello
 ```
 
 If a disposable VM will not stop gracefully, add `--force` to `stack down`.

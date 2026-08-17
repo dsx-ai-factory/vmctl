@@ -201,6 +201,23 @@ func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
 				sort.Strings(attached)
 				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while machines use it", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "attached machines", Lines: attached}}, Hint: "destroy the attached machines before deleting the network", Cause: ErrNetworkInUse}
 			}
+			var pairID string
+			pairErr := conn.QueryRowContext(context.Background(), `SELECT p.id
+FROM network_pairs p
+LEFT JOIN network_pair_segments segment ON segment.pair_id = p.id
+WHERE p.local_network_id = ? OR segment.network_id = ?
+ORDER BY p.created_at, p.id LIMIT 1`, network.ID, network.ID).Scan(&pairID)
+			if pairErr == nil {
+				return &diagnostic.Error{
+					Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while it belongs to a pair",
+					Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "network pair", Value: pairID}},
+					Hint:   fmt.Sprintf("run 'sudo vm --state-dir %q network pair remove %s' first, then retry deletion", s.dir, pairID),
+					Cause:  ErrNetworkInUse,
+				}
+			}
+			if !errors.Is(pairErr, sql.ErrNoRows) {
+				return fmt.Errorf("inspect network pair dependency: %w", pairErr)
+			}
 			exports, err := listNetworkExports(conn)
 			if err != nil {
 				return err

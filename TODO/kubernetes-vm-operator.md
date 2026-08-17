@@ -123,7 +123,7 @@ QEMU or mutate node-local SQLite directly.
   Linux capabilities, or bridge names supplied through a VM resource.
 - Kubernetes `exec` masquerading as the existing `vm shell` transport contract.
 - Cross-node L2 in the first single-node acceptance test. Later multi-node VM
-  networks should consume the managed stack-pair/WireGuard/VXLAN design rather
+  networks should consume the managed network-pair/WireGuard/VXLAN design rather
   than invent an operator-only overlay.
 - Requiring Kueue for users who only need ordinary Kubernetes scheduling. It is
   an optional admission and topology integration, not the VM runtime API.

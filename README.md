@@ -99,10 +99,11 @@ Export identity remains in SQLite when runtime links disappear, so a later
 name and MAC. Stock Multus `host-device` can attach it to one node-local pod;
 see [docs/network-exports.md](docs/network-exports.md).
 
-Selected stack networks can also span exactly two hosts through a `vm`-managed
-WireGuard pair and VXLAN segment. The offline offer/response workflow needs no
-control plane, and guests remain on one flat Ethernet segment without host
-VLANs or guest-subnet routes. See
+Any ordinary managed network—including a stack-owned network—can span exactly
+two hosts through a `vm`-managed WireGuard pair and VXLAN segment. Each host
+selects its local network by name; pairing metadata does not live in stack
+YAML. The offline offer/response workflow needs no control plane, and guests
+remain on one flat Ethernet segment without host VLANs or guest-subnet routes. See
 [docs/cross-node-networks.md](docs/cross-node-networks.md) and the
 [`examples/cross-node-dhcp`](examples/cross-node-dhcp) acceptance stack.
 

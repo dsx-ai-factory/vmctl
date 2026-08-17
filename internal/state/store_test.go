@@ -234,10 +234,10 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 9 {
-		t.Fatalf("migration version = %d, want 9", version)
+	if version != 10 {
+		t.Fatalf("migration version = %d, want 10", version)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "stack_deployments", "stack_pairs", "stack_pair_segments"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -245,6 +245,13 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 		if exists != 1 {
 			t.Fatalf("migration did not create %s", table)
 		}
+	}
+	var legacyDeployments int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'stack_deployments'`).Scan(&legacyDeployments); err != nil {
+		t.Fatal(err)
+	}
+	if legacyDeployments != 0 {
+		t.Fatal("fresh state retained stack deployment identity for network pairing")
 	}
 }
 
@@ -294,41 +301,98 @@ created_at, artifact_hash
 	}
 }
 
-func TestStackPairRoundTrip(t *testing.T) {
+func TestNetworkPairRoundTrip(t *testing.T) {
 	store := New(t.TempDir())
 	now := time.Now().UTC().Truncate(time.Second)
-	deployment := domain.StackDeployment{ID: "bb000000-0000-4000-8000-000000000001", StackName: "site-a", SourceIdentity: "/site-a/vm.yaml", CreatedAt: now}
-	if err := store.AddStackDeployment(deployment); err != nil {
+	network := domain.Network{ID: "bb000000-0000-4000-8000-000000000001", Name: "lab", Bridge: "vmbbb000000", MTU: 1300, CreatedAt: now}
+	if err := store.AddNetwork(network); err != nil {
 		t.Fatal(err)
 	}
-	pair := domain.StackPair{
-		ID: "bb000000-0000-4000-8000-000000000002", LocalDeploymentID: deployment.ID,
+	pair := domain.NetworkPair{
+		ID: "bb000000-0000-4000-8000-000000000002", ProtocolVersion: 2, LocalNetworkID: network.ID,
 		Role: domain.PairOfferer, PrivateKeyPath: "/secret", PublicKey: "public",
 		LocalAddress: "fd00::/127", RemoteAddress: "fd00::1/127", ListenPort: 51820,
 		AdvertisedEndpoint: "203.0.113.10:51820", WireGuardMTU: 1380, InterfaceName: "vmpbb000000",
-		State: domain.PairPending, OperationState: domain.PairReady, OfferDigest: "digest",
-		Segments:  []domain.PairSegment{{NetworkName: "provisioning", SegmentID: "bb000000-0000-4000-8000-000000000003", VNI: 7700, Port: 4789, MTU: 1300}},
+		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied, OfferDigest: "digest",
+		Segments:  []domain.PairSegment{{NetworkID: network.ID, NetworkName: "lab", SegmentID: "bb000000-0000-4000-8000-000000000003", VNI: 7700, Port: 4789, MTU: 1300}},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := store.AddStackPair(pair); err != nil {
+	if err := store.AddNetworkPair(pair); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.StackPairForDeployment(deployment.ID)
+	got, err := store.NetworkPairForNetwork(network.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != pair.ID || len(got.Segments) != 1 || got.Segments[0].NetworkName != "provisioning" {
-		t.Fatalf("stack pair = %#v", got)
+	if got.ID != pair.ID || len(got.Segments) != 1 || got.Segments[0].NetworkName != "lab" {
+		t.Fatalf("network pair = %#v", got)
 	}
-	got.RemoteDeploymentID = "bb000000-0000-4000-8000-000000000004"
+	got.RemoteNetworkID = "bb000000-0000-4000-8000-000000000004"
+	got.RemoteNetworkName = "remote-lab"
 	got.RemotePublicKey = "remote"
-	got.State = domain.PairPaired
-	if err := store.UpdateStackPair(got); err != nil {
+	got.ExchangeState = domain.PairConfigured
+	if err := store.UpdateNetworkPair(got); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := store.StackPair(pair.ID[:8])
-	if err != nil || updated.RemotePublicKey != "remote" || updated.State != domain.PairPaired {
+	updated, err := store.NetworkPair(pair.ID[:8])
+	if err != nil || updated.RemotePublicKey != "remote" || updated.ExchangeState != domain.PairConfigured {
 		t.Fatalf("updated pair = %#v, %v", updated, err)
+	}
+}
+
+func TestGooseMigratesSingleSegmentStackPairToNetworkPair(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationFS, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(context.Background(), 9); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO networks (id, name, bridge, mtu, created_at, stack)
+VALUES ('bb000000-0000-4000-8000-000000000031', 'fabric', 'vmbbb000003', 1300, '2026-08-15T00:00:00Z', 'site-a')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO stack_deployments (id, stack_name, source_identity, created_at)
+VALUES ('bb000000-0000-4000-8000-000000000032', 'site-a', '/site-a/vm.yaml', '2026-08-15T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO stack_pairs (
+id, local_deployment_id, role, private_key_path, public_key, local_address,
+remote_address, listen_port, wireguard_mtu, interface_name, namespace_pid, state,
+operation_state, offer_digest, created_at, updated_at)
+VALUES ('bb000000-0000-4000-8000-000000000033',
+'bb000000-0000-4000-8000-000000000032', 'offerer', '/secret', 'public',
+'fd00::/127', 'fd00::1/127', 51820, 1380, 'vmpbb000003', 0, 'paired',
+'ready', 'digest', '2026-08-15T00:00:00Z', '2026-08-15T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO stack_pair_segments
+(pair_id, network_name, segment_id, vni, udp_port, mtu)
+VALUES ('bb000000-0000-4000-8000-000000000033', 'fabric',
+'bb000000-0000-4000-8000-000000000034', 7700, 4789, 1300)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	pairs, err := New(dir).ListNetworkPairs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pairs) != 1 || pairs[0].ProtocolVersion != 1 || pairs[0].LocalNetworkID != "bb000000-0000-4000-8000-000000000031" ||
+		pairs[0].ExchangeState != domain.PairConfigured || pairs[0].ApplyState != domain.PairApplied ||
+		len(pairs[0].Segments) != 1 || pairs[0].Segments[0].NetworkID != "bb000000-0000-4000-8000-000000000031" {
+		t.Fatalf("migrated pair = %#v", pairs)
 	}
 }
 

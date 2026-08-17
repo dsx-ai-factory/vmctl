@@ -152,6 +152,9 @@ type LinuxManager struct {
 	EnterExportNamespace  func(context.Context, ExportNamespace) (int, func(), error)
 	EnterPairNamespace    func(context.Context, ExportNamespace, string) (int, error)
 	StartPairNamespace    func(context.Context, string) (int, error)
+	PairOutput            func(context.Context, string, ...string) ([]byte, error)
+	PairProcessAlive      func(int) bool
+	PairAnchorOwned       func(int, string) bool
 	EffectiveUID          func() int
 }
 
@@ -405,7 +408,7 @@ func (m *LinuxManager) existingNamespace() int {
 			return machine.Runtime.NamespacePID
 		}
 	}
-	pairs, err := m.Store.ListStackPairs()
+	pairs, err := m.Store.ListNetworkPairs()
 	if err != nil {
 		return 0
 	}

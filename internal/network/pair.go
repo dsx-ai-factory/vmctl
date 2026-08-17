@@ -14,14 +14,18 @@ import (
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
-func (m *LinuxManager) Reconcile(ctx context.Context, pair domain.StackPair) error {
-	if pair.State != domain.PairPaired || pair.RemotePublicKey == "" {
+func (m *LinuxManager) Reconcile(ctx context.Context, pair domain.NetworkPair) error {
+	if pair.ExchangeState != domain.PairConfigured || pair.RemotePublicKey == "" {
 		return errors.New("pair has no completed peer identity")
 	}
-	if m.effectiveUID() != 0 && (m.Store == nil || pair.PrivateKeyPath == "") {
-		return errors.New("network pair reconciliation requires CAP_NET_ADMIN in the host network namespace; retry with sudo")
+	if m.effectiveUID() != 0 {
+		return m.pairPrivilegeError(pair, "reconcile")
+	}
+	if pair.ProtocolVersion != 2 || len(pair.Segments) != 1 || pair.LocalNetworkID == "" {
+		return errors.New("network pair must contain exactly one local network")
 	}
 	keyInfo, err := os.Lstat(pair.PrivateKeyPath)
 	if err != nil {
@@ -30,7 +34,7 @@ func (m *LinuxManager) Reconcile(ctx context.Context, pair domain.StackPair) err
 	if !keyInfo.Mode().IsRegular() || keyInfo.Mode().Perm() != 0o600 {
 		return errors.New("pair private key must be a regular file with mode 0600")
 	}
-	pair.OperationState = domain.PairApplying
+	pair.ApplyState = domain.PairApplying
 	// A responder that does not advertise an endpoint has no stable inbound
 	// port contract. Let WireGuard select a free port, including for pairs
 	// created before automatic responder ports were introduced.
@@ -38,7 +42,7 @@ func (m *LinuxManager) Reconcile(ctx context.Context, pair domain.StackPair) err
 		pair.ListenPort = 0
 	}
 	pair.UpdatedAt = time.Now().UTC()
-	if err := m.Store.UpdateStackPair(pair); err != nil {
+	if err := m.Store.UpdateNetworkPair(pair); err != nil {
 		return err
 	}
 
@@ -48,13 +52,9 @@ func (m *LinuxManager) Reconcile(ctx context.Context, pair domain.StackPair) err
 	}
 	pair.NamespacePID = anchor
 	pair.UpdatedAt = time.Now().UTC()
-	if err := m.Store.UpdateStackPair(pair); err != nil {
+	if err := m.Store.UpdateNetworkPair(pair); err != nil {
 		return err
 	}
-	if m.effectiveUID() != 0 {
-		return errors.New("network pair reconciliation requires CAP_NET_ADMIN in the host network namespace; retry with sudo")
-	}
-
 	remotePrefix, err := netip.ParsePrefix(pair.RemoteAddress)
 	if err != nil {
 		return fmt.Errorf("parse remote pair address: %w", err)
@@ -95,12 +95,164 @@ fi
 	if err := m.reconcilePairSegments(ctx, pair, anchor); err != nil {
 		return err
 	}
-	pair.OperationState = domain.PairReady
+	pair.ApplyState = domain.PairApplied
 	pair.UpdatedAt = time.Now().UTC()
-	return m.Store.UpdateStackPair(pair)
+	return m.Store.UpdateNetworkPair(pair)
 }
 
-func (m *LinuxManager) pairReconcileError(pair domain.StackPair, cause error) error {
+// Observe reports kernel state independently from the saved exchange and apply
+// state. A configured pair can therefore be absent after reboot without being
+// presented as connected.
+func (m *LinuxManager) ObservePair(ctx context.Context, pair domain.NetworkPair) domain.PairObservation {
+	observation := domain.PairObservation{Runtime: domain.PairRuntimeAbsent, ObservedAt: time.Now().UTC()}
+	if pair.ExchangeState != domain.PairConfigured {
+		observation.Detail = "identity exchange is incomplete"
+		return observation
+	}
+	if pair.ProtocolVersion != 2 || len(pair.Segments) != 1 || pair.LocalNetworkID == "" {
+		observation.Runtime = domain.PairRuntimePartial
+		observation.Detail = "legacy pair does not identify exactly one local network"
+		return observation
+	}
+	alive := m.PairProcessAlive
+	if alive == nil {
+		alive = processAlive
+	}
+	owned := m.PairAnchorOwned
+	if owned == nil {
+		owned = ownedPairAnchor
+	}
+	if pair.NamespacePID < 1 || !alive(pair.NamespacePID) || !owned(pair.NamespacePID, pair.ID) {
+		observation.Detail = "pair namespace is absent"
+		return observation
+	}
+	network, err := m.Store.ResolveNetwork(pair.LocalNetworkID)
+	if err != nil {
+		observation.Runtime = domain.PairRuntimePartial
+		observation.Detail = "local network record is unavailable"
+		return observation
+	}
+	localPrefix, localErr := netip.ParsePrefix(pair.LocalAddress)
+	remotePrefix, remoteErr := netip.ParsePrefix(pair.RemoteAddress)
+	if localErr != nil || remoteErr != nil {
+		observation.Runtime = domain.PairRuntimePartial
+		observation.Detail = "pair-private address configuration is invalid"
+		return observation
+	}
+	allowed := netip.PrefixFrom(remotePrefix.Addr(), remotePrefix.Addr().BitLen()).String()
+	segment := pair.Segments[0]
+	script := `
+set -eu
+iface="$1" pair_owner="$2" bridge="$3" vxlan="$4" segment_owner="$5" peer_key="$6"
+local_address="$7" wg_mtu="$8" allowed="$9" vni="${10}" local_ip="${11}" remote_ip="${12}"
+vxlan_port="${13}" segment_mtu="${14}"
+runtime=ready
+detail=
+if ! ip link show dev "$iface" >/dev/null 2>&1; then
+    runtime=partial
+    detail=wireguard-absent
+elif ! ip -details link show dev "$iface" | grep -F "alias $pair_owner" >/dev/null; then
+    runtime=partial
+    detail=wireguard-owner-conflict
+elif ! ip -6 -o address show dev "$iface" | grep -F " $local_address " >/dev/null; then
+    runtime=partial
+    detail=wireguard-address-mismatch
+elif ! ip -o link show dev "$iface" | grep -F "mtu $wg_mtu" >/dev/null; then
+    runtime=partial
+    detail=wireguard-mtu-mismatch
+elif ! ip link show dev "$bridge" >/dev/null 2>&1; then
+    runtime=partial
+    detail=bridge-absent
+elif ! ip -o link show dev "$bridge" | grep -F "mtu $segment_mtu" >/dev/null; then
+    runtime=partial
+    detail=bridge-mtu-mismatch
+elif ! ip link show dev "$vxlan" >/dev/null 2>&1; then
+    runtime=partial
+    detail=vxlan-absent
+elif ! ip -details link show dev "$vxlan" | grep -F "alias $segment_owner" >/dev/null; then
+    runtime=partial
+    detail=vxlan-owner-conflict
+elif ! ip -details -o link show dev "$vxlan" | grep -F "vxlan id $vni" >/dev/null ||
+     ! ip -details -o link show dev "$vxlan" | grep -F "local $local_ip" >/dev/null ||
+     ! ip -details -o link show dev "$vxlan" | grep -F "remote $remote_ip" >/dev/null ||
+     ! ip -details -o link show dev "$vxlan" | grep -F "dstport $vxlan_port" >/dev/null; then
+    runtime=partial
+    detail=vxlan-config-mismatch
+elif ! ip -o link show dev "$vxlan" | grep -F "mtu $segment_mtu" >/dev/null; then
+    runtime=partial
+    detail=vxlan-mtu-mismatch
+elif ! ip -o link show dev "$vxlan" | grep -F "master $bridge" >/dev/null; then
+    runtime=partial
+    detail=vxlan-detached
+fi
+peer="$(wg show "$iface" dump 2>/dev/null | awk -v key="$peer_key" -v allowed="$allowed" '$1 == key && $4 == allowed {print $3 "\t" $5 "\t" $6 "\t" $7; exit}')"
+if [ -n "$peer" ]; then
+	printf '%s\t%s\t%s\n' "$runtime" "$detail" "$peer"
+elif [ "$runtime" = ready ]; then
+    runtime=partial
+    detail=wireguard-peer-absent
+	printf '%s\t%s\t\t0\t0\t0\n' "$runtime" "$detail"
+else
+	printf '%s\t%s\t\t0\t0\t0\n' "$runtime" "$detail"
+fi
+`
+	arguments := []string{"--target", strconv.Itoa(pair.NamespacePID)}
+	if os.Geteuid() != 0 {
+		arguments = append(arguments, "--user", "--preserve-credentials")
+	}
+	arguments = append(arguments, "--net", "--", "sh", "-c", script, "sh",
+		pair.InterfaceName, "vm:pair:"+pair.ID, network.Bridge, pairSegmentInterface(segment.SegmentID),
+		pairSegmentAlias(pair.ID, segment.SegmentID), pair.RemotePublicKey, pair.LocalAddress,
+		strconv.Itoa(pair.WireGuardMTU), allowed, strconv.Itoa(segment.VNI), localPrefix.Addr().String(),
+		remotePrefix.Addr().String(), strconv.Itoa(segment.Port), strconv.Itoa(segment.MTU))
+	output := m.PairOutput
+	if output == nil {
+		output = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return subprocess.Output(ctx, subprocess.Spec{Operation: "inspect network pair runtime", Executable: name, Arguments: args})
+		}
+	}
+	data, err := output(ctx, "nsenter", arguments...)
+	if err != nil {
+		observation.Runtime = domain.PairRuntimeUnknown
+		observation.Detail = "pair runtime could not be inspected"
+		return observation
+	}
+	fields := strings.Split(strings.TrimSpace(string(data)), "\t")
+	if len(fields) != 6 {
+		observation.Runtime = domain.PairRuntimeUnknown
+		observation.Detail = "pair runtime returned an invalid observation"
+		return observation
+	}
+	observation.Runtime = domain.PairRuntimeState(fields[0])
+	switch observation.Runtime {
+	case domain.PairRuntimeAbsent, domain.PairRuntimePartial, domain.PairRuntimeReady:
+	default:
+		observation.Runtime = domain.PairRuntimeUnknown
+		observation.Detail = "pair runtime returned an invalid observation"
+		return observation
+	}
+	observation.Detail = strings.ReplaceAll(fields[1], "-", " ")
+	if fields[2] != "(none)" {
+		observation.ObservedEndpoint = fields[2]
+	}
+	unixSeconds, handshakeErr := strconv.ParseInt(fields[3], 10, 64)
+	received, receivedErr := strconv.ParseUint(fields[4], 10, 64)
+	transmitted, transmittedErr := strconv.ParseUint(fields[5], 10, 64)
+	if handshakeErr != nil || unixSeconds < 0 || receivedErr != nil || transmittedErr != nil {
+		observation.Runtime = domain.PairRuntimeUnknown
+		observation.Detail = "pair runtime returned an invalid observation"
+		observation.ObservedEndpoint = ""
+		return observation
+	}
+	if unixSeconds > 0 {
+		observation.LatestHandshake = time.Unix(unixSeconds, 0).UTC()
+	}
+	observation.ReceivedBytes = received
+	observation.TransmittedBytes = transmitted
+	return observation
+}
+
+func (m *LinuxManager) pairReconcileError(pair domain.NetworkPair, cause error) error {
 	hint := fmt.Sprintf("retry with `vm --state-dir %q network pair reconcile %s`", m.Store.Dir(), pair.ID)
 	if strings.Contains(cause.Error(), "Address already in use") {
 		hint = "recreate the pair with an unused port in the advertised endpoint"
@@ -122,9 +274,9 @@ func (m *LinuxManager) pairReconcileError(pair domain.StackPair, cause error) er
 	}
 }
 
-func (m *LinuxManager) Remove(ctx context.Context, pair domain.StackPair) error {
+func (m *LinuxManager) Remove(ctx context.Context, pair domain.NetworkPair) error {
 	if m.effectiveUID() != 0 {
-		return errors.New("network pair removal requires CAP_NET_ADMIN in the host network namespace; retry with sudo")
+		return m.pairPrivilegeError(pair, "remove")
 	}
 	alias := "vm:pair:" + pair.ID
 	anchor := pair.NamespacePID
@@ -155,7 +307,7 @@ fi
 	return nil
 }
 
-func (m *LinuxManager) reconcilePairSegments(ctx context.Context, pair domain.StackPair, anchor int) error {
+func (m *LinuxManager) reconcilePairSegments(ctx context.Context, pair domain.NetworkPair, anchor int) error {
 	localPrefix, err := netip.ParsePrefix(pair.LocalAddress)
 	if err != nil {
 		return fmt.Errorf("parse local pair address: %w", err)
@@ -204,7 +356,7 @@ nsenter --target "$pid" --net -- ip link set dev "$vxlan" mtu "${10}" master "$b
 	return nil
 }
 
-func (m *LinuxManager) removePairSegment(ctx context.Context, anchor int, pair domain.StackPair, segment domain.PairSegment) error {
+func (m *LinuxManager) removePairSegment(ctx context.Context, anchor int, pair domain.NetworkPair, segment domain.PairSegment) error {
 	if anchor < 1 || !processAlive(anchor) {
 		return nil
 	}
@@ -233,7 +385,7 @@ func pairSegmentAlias(pairID, segmentID string) string {
 	return "vm:segment:" + pairID + ":" + segmentID
 }
 
-func (m *LinuxManager) pairRemovalError(pair domain.StackPair, cause error) error {
+func (m *LinuxManager) pairRemovalError(pair domain.NetworkPair, cause error) error {
 	return &diagnostic.Error{
 		Code:    diagnostic.CodeUnavailable,
 		Summary: "could not remove network pair runtime",
@@ -246,6 +398,18 @@ func (m *LinuxManager) pairRemovalError(pair domain.StackPair, cause error) erro
 	}
 }
 
+func (m *LinuxManager) pairPrivilegeError(pair domain.NetworkPair, operation string) error {
+	command := fmt.Sprintf("sudo vm network pair %s %s", operation, pair.ID)
+	if m.Store != nil && m.Store.Dir() != "" {
+		command = fmt.Sprintf("sudo vm --state-dir %q network pair %s %s", m.Store.Dir(), operation, pair.ID)
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodePermission, Summary: "host privileges are required to " + operation + " the network pair",
+		Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "required capability", Value: "CAP_NET_ADMIN"}},
+		Hint:   "retry with `" + command + "`",
+	}
+}
+
 func (m *LinuxManager) effectiveUID() int {
 	if m.EffectiveUID != nil {
 		return m.EffectiveUID()
@@ -253,7 +417,7 @@ func (m *LinuxManager) effectiveUID() int {
 	return os.Geteuid()
 }
 
-func (m *LinuxManager) pairNamespace(ctx context.Context, pair domain.StackPair) (int, error) {
+func (m *LinuxManager) pairNamespace(ctx context.Context, pair domain.NetworkPair) (int, error) {
 	namespace, ok := m.exportNamespace()
 	if pair.NamespacePID > 0 && processAlive(pair.NamespacePID) && ownedPairAnchor(pair.NamespacePID, pair.ID) {
 		if !ok {
@@ -320,7 +484,7 @@ func startPairNamespace(ctx context.Context, pairID string) (int, error) {
 	})
 }
 
-func (m *LinuxManager) removePairInterface(ctx context.Context, anchor int, pair domain.StackPair) error {
+func (m *LinuxManager) removePairInterface(ctx context.Context, anchor int, pair domain.NetworkPair) error {
 	script := `
 set -eu
 pid="$1" iface="$2" owner="$3"

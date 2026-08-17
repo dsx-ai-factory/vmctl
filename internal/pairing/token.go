@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	OfferPrefix    = "vmp1o:"
-	ResponsePrefix = "vmp1r:"
+	OfferPrefix    = "vmp2o:"
+	ResponsePrefix = "vmp2r:"
 	maxPayloadSize = 16 * 1024
-	maxSegments    = 64
 )
 
 type Segment struct {
@@ -28,40 +27,52 @@ type Segment struct {
 	Port int    `json:"port"`
 }
 
+type NetworkIdentity struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	MTU  int    `json:"mtu"`
+}
+
 type Offer struct {
-	PairID       string    `json:"pair_id" yaml:"-"`
-	Deployment   string    `json:"deployment_id" yaml:"-"`
-	PublicKey    string    `json:"public_key" yaml:"-"`
-	Endpoint     string    `json:"advertised_endpoint" yaml:"-"`
-	ListenPort   int       `json:"listen_port" yaml:"-"`
-	WireGuardMTU int       `json:"wireguard_mtu" yaml:"-"`
-	Segments     []Segment `json:"segments,omitempty" yaml:"-"`
+	PairID       string          `json:"pair_id" yaml:"-"`
+	Network      NetworkIdentity `json:"network" yaml:"-"`
+	PublicKey    string          `json:"public_key" yaml:"-"`
+	Endpoint     string          `json:"advertised_endpoint" yaml:"-"`
+	ListenPort   int             `json:"listen_port" yaml:"-"`
+	WireGuardMTU int             `json:"wireguard_mtu" yaml:"-"`
+	Segment      Segment         `json:"segment" yaml:"-"`
 }
 
 type Response struct {
-	PairID     string `json:"pair_id" yaml:"-"`
-	OfferHash  string `json:"offer_hash" yaml:"-"`
-	Deployment string `json:"deployment_id" yaml:"-"`
-	PublicKey  string `json:"public_key" yaml:"-"`
-	Endpoint   string `json:"advertised_endpoint,omitempty" yaml:"-"`
+	PairID    string          `json:"pair_id" yaml:"-"`
+	OfferHash string          `json:"offer_hash" yaml:"-"`
+	Network   NetworkIdentity `json:"network" yaml:"-"`
+	PublicKey string          `json:"public_key" yaml:"-"`
+	Endpoint  string          `json:"advertised_endpoint,omitempty" yaml:"-"`
 }
 
 type compactOffer struct {
-	PairID       string  `yaml:"p"`
-	Deployment   string  `yaml:"d"`
-	PublicKey    string  `yaml:"k"`
-	Endpoint     string  `yaml:"e"`
-	ListenPort   int     `yaml:"l,omitempty"`
-	WireGuardMTU int     `yaml:"w"`
-	Segments     [][]any `yaml:"s,omitempty"`
+	PairID       string `yaml:"p"`
+	NetworkID    string `yaml:"n"`
+	NetworkName  string `yaml:"a"`
+	NetworkMTU   int    `yaml:"m"`
+	PublicKey    string `yaml:"k"`
+	Endpoint     string `yaml:"e"`
+	ListenPort   int    `yaml:"l,omitempty"`
+	WireGuardMTU int    `yaml:"w"`
+	SegmentID    string `yaml:"s"`
+	VNI          int    `yaml:"v"`
+	VXLANPort    int    `yaml:"x,omitempty"`
 }
 
 type compactResponse struct {
-	PairID     string `yaml:"p"`
-	OfferHash  string `yaml:"h"`
-	Deployment string `yaml:"d"`
-	PublicKey  string `yaml:"k"`
-	Endpoint   string `yaml:"e,omitempty"`
+	PairID      string `yaml:"p"`
+	OfferHash   string `yaml:"h"`
+	NetworkID   string `yaml:"n"`
+	NetworkName string `yaml:"a"`
+	NetworkMTU  int    `yaml:"m"`
+	PublicKey   string `yaml:"k"`
+	Endpoint    string `yaml:"e,omitempty"`
 }
 
 func EncodeOffer(offer Offer) (string, error) {
@@ -80,30 +91,27 @@ func offerPayload(offer Offer) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pair ID: %w", err)
 	}
-	deployment, err := compactUUID(offer.Deployment)
+	networkID, err := compactUUID(offer.Network.ID)
 	if err != nil {
-		return nil, fmt.Errorf("deployment ID: %w", err)
+		return nil, fmt.Errorf("network ID: %w", err)
 	}
-	segments := make([][]any, 0, len(offer.Segments))
-	for _, segment := range offer.Segments {
-		id, compactErr := compactUUID(segment.ID)
-		if compactErr != nil {
-			return nil, fmt.Errorf("segment ID: %w", compactErr)
-		}
-		row := []any{id, segment.VNI, segment.MTU}
-		if segment.Port != 0 && segment.Port != 4789 {
-			row = append(row, segment.Port)
-		}
-		segments = append(segments, row)
+	segmentID, err := compactUUID(offer.Segment.ID)
+	if err != nil {
+		return nil, fmt.Errorf("segment ID: %w", err)
 	}
 	listenPort := offer.ListenPort
 	if endpoint, parseErr := netip.ParseAddrPort(offer.Endpoint); parseErr == nil && listenPort == int(endpoint.Port()) {
 		listenPort = 0
 	}
+	vxlanPort := offer.Segment.Port
+	if vxlanPort == 4789 {
+		vxlanPort = 0
+	}
 	payload, err := yaml.Marshal(compactOffer{
-		PairID: pairID, Deployment: deployment, PublicKey: offer.PublicKey,
-		Endpoint: offer.Endpoint, ListenPort: listenPort,
-		WireGuardMTU: offer.WireGuardMTU, Segments: segments,
+		PairID: pairID, NetworkID: networkID, NetworkName: offer.Network.Name,
+		NetworkMTU: offer.Network.MTU, PublicKey: offer.PublicKey, Endpoint: offer.Endpoint,
+		ListenPort: listenPort, WireGuardMTU: offer.WireGuardMTU,
+		SegmentID: segmentID, VNI: offer.Segment.VNI, VXLANPort: vxlanPort,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("encode offer: %w", err)
@@ -119,12 +127,13 @@ func EncodeResponse(response Response) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pair ID: %w", err)
 	}
-	deployment, err := compactUUID(response.Deployment)
+	networkID, err := compactUUID(response.Network.ID)
 	if err != nil {
-		return "", fmt.Errorf("deployment ID: %w", err)
+		return "", fmt.Errorf("network ID: %w", err)
 	}
 	payload, err := yaml.Marshal(compactResponse{
-		PairID: pairID, OfferHash: response.OfferHash, Deployment: deployment,
+		PairID: pairID, OfferHash: response.OfferHash, NetworkID: networkID,
+		NetworkName: response.Network.Name, NetworkMTU: response.Network.MTU,
 		PublicKey: response.PublicKey, Endpoint: response.Endpoint,
 	})
 	if err != nil {
@@ -139,8 +148,10 @@ func Decode(token string) (any, error) {
 		return DecodeOffer(token)
 	case strings.HasPrefix(token, ResponsePrefix):
 		return DecodeResponse(token)
+	case strings.HasPrefix(token, "vmp1o:") || strings.HasPrefix(token, "vmp1r:"):
+		return nil, errors.New("v1 pair tokens refer to stack manifests and cannot be used for network pairing; create a new offer")
 	default:
-		return nil, errors.New("pair token must start with vmp1o: or vmp1r:")
+		return nil, errors.New("pair token must start with vmp2o: or vmp2r:")
 	}
 }
 
@@ -157,45 +168,28 @@ func DecodeOffer(token string) (Offer, error) {
 	if err != nil {
 		return Offer{}, fmt.Errorf("pair ID: %w", err)
 	}
-	deployment, err := expandUUID(compact.Deployment)
+	networkID, err := expandUUID(compact.NetworkID)
 	if err != nil {
-		return Offer{}, fmt.Errorf("deployment ID: %w", err)
+		return Offer{}, fmt.Errorf("network ID: %w", err)
 	}
-	offer := Offer{PairID: pairID, Deployment: deployment, PublicKey: compact.PublicKey,
-		Endpoint: compact.Endpoint, ListenPort: compact.ListenPort, WireGuardMTU: compact.WireGuardMTU}
+	segmentID, err := expandUUID(compact.SegmentID)
+	if err != nil {
+		return Offer{}, fmt.Errorf("segment ID: %w", err)
+	}
+	offer := Offer{
+		PairID:    pairID,
+		Network:   NetworkIdentity{ID: networkID, Name: compact.NetworkName, MTU: compact.NetworkMTU},
+		PublicKey: compact.PublicKey, Endpoint: compact.Endpoint, ListenPort: compact.ListenPort,
+		WireGuardMTU: compact.WireGuardMTU,
+		Segment:      Segment{ID: segmentID, VNI: compact.VNI, MTU: compact.NetworkMTU, Port: compact.VXLANPort},
+	}
 	if offer.ListenPort == 0 {
 		if endpoint, parseErr := netip.ParseAddrPort(offer.Endpoint); parseErr == nil {
 			offer.ListenPort = int(endpoint.Port())
 		}
 	}
-	for index, row := range compact.Segments {
-		if len(row) < 3 || len(row) > 4 {
-			return Offer{}, fmt.Errorf("segment %d must contain ID, VNI, MTU, and optional port", index+1)
-		}
-		idValue, ok := row[0].(string)
-		if !ok {
-			return Offer{}, fmt.Errorf("segment %d ID must be a string", index+1)
-		}
-		id, expandErr := expandUUID(idValue)
-		if expandErr != nil {
-			return Offer{}, fmt.Errorf("segment %d ID: %w", index+1, expandErr)
-		}
-		vni, ok := yamlInt(row[1])
-		if !ok {
-			return Offer{}, fmt.Errorf("segment %d VNI must be an integer", index+1)
-		}
-		mtu, ok := yamlInt(row[2])
-		if !ok {
-			return Offer{}, fmt.Errorf("segment %d MTU must be an integer", index+1)
-		}
-		port := 4789
-		if len(row) == 4 {
-			port, ok = yamlInt(row[3])
-			if !ok {
-				return Offer{}, fmt.Errorf("segment %d port must be an integer", index+1)
-			}
-		}
-		offer.Segments = append(offer.Segments, Segment{ID: id, VNI: vni, MTU: mtu, Port: port})
+	if offer.Segment.Port == 0 {
+		offer.Segment.Port = 4789
 	}
 	if err := ValidateOffer(offer); err != nil {
 		return Offer{}, err
@@ -216,12 +210,15 @@ func DecodeResponse(token string) (Response, error) {
 	if err != nil {
 		return Response{}, fmt.Errorf("pair ID: %w", err)
 	}
-	deployment, err := expandUUID(compact.Deployment)
+	networkID, err := expandUUID(compact.NetworkID)
 	if err != nil {
-		return Response{}, fmt.Errorf("deployment ID: %w", err)
+		return Response{}, fmt.Errorf("network ID: %w", err)
 	}
-	response := Response{PairID: pairID, OfferHash: compact.OfferHash,
-		Deployment: deployment, PublicKey: compact.PublicKey, Endpoint: compact.Endpoint}
+	response := Response{
+		PairID: pairID, OfferHash: compact.OfferHash,
+		Network:   NetworkIdentity{ID: networkID, Name: compact.NetworkName, MTU: compact.NetworkMTU},
+		PublicKey: compact.PublicKey, Endpoint: compact.Endpoint,
+	}
 	if err := ValidateResponse(response); err != nil {
 		return Response{}, err
 	}
@@ -265,8 +262,8 @@ func ValidateOffer(offer Offer) error {
 	if _, err := compactUUID(offer.PairID); err != nil {
 		return fmt.Errorf("pair ID: %w", err)
 	}
-	if _, err := compactUUID(offer.Deployment); err != nil {
-		return fmt.Errorf("deployment ID: %w", err)
+	if err := validateNetworkIdentity(offer.Network); err != nil {
+		return err
 	}
 	if err := validatePublicKey(offer.PublicKey); err != nil {
 		return err
@@ -284,23 +281,17 @@ func ValidateOffer(offer Offer) error {
 	if offer.WireGuardMTU < 576 || offer.WireGuardMTU > 65535 {
 		return errors.New("WireGuard MTU must be between 576 and 65535")
 	}
-	if len(offer.Segments) > maxSegments {
-		return fmt.Errorf("offer has more than %d segments", maxSegments)
+	if _, err := compactUUID(offer.Segment.ID); err != nil {
+		return fmt.Errorf("segment ID: %w", err)
 	}
-	seenIDs := map[string]bool{}
-	seenVNIs := map[int]bool{}
-	for _, segment := range offer.Segments {
-		if _, err := compactUUID(segment.ID); err != nil {
-			return fmt.Errorf("segment ID: %w", err)
-		}
-		if seenIDs[segment.ID] || seenVNIs[segment.VNI] {
-			return errors.New("offer contains duplicate segment IDs or VNIs")
-		}
-		seenIDs[segment.ID], seenVNIs[segment.VNI] = true, true
-		if segment.VNI < 1 || segment.VNI > 0xffffff || segment.MTU < 576 || segment.MTU > 65535 ||
-			segment.Port < 1 || segment.Port > 65535 {
-			return fmt.Errorf("segment %s has an invalid VNI, MTU, or port", segment.ID)
-		}
+	if offer.Segment.MTU != offer.Network.MTU {
+		return errors.New("segment MTU must match network MTU")
+	}
+	if offer.Segment.VNI < 1 || offer.Segment.VNI > 0xffffff || offer.Segment.Port < 1 || offer.Segment.Port > 65535 {
+		return errors.New("segment has an invalid VNI or port")
+	}
+	if offer.Segment.MTU+70 > offer.WireGuardMTU {
+		return fmt.Errorf("network MTU %d requires a WireGuard MTU of at least %d", offer.Segment.MTU, offer.Segment.MTU+70)
 	}
 	return nil
 }
@@ -309,8 +300,8 @@ func ValidateResponse(response Response) error {
 	if _, err := compactUUID(response.PairID); err != nil {
 		return fmt.Errorf("pair ID: %w", err)
 	}
-	if _, err := compactUUID(response.Deployment); err != nil {
-		return fmt.Errorf("deployment ID: %w", err)
+	if err := validateNetworkIdentity(response.Network); err != nil {
+		return err
 	}
 	if err := validatePublicKey(response.PublicKey); err != nil {
 		return err
@@ -327,8 +318,24 @@ func ValidateResponse(response Response) error {
 	return nil
 }
 
+func validateNetworkIdentity(network NetworkIdentity) error {
+	if _, err := compactUUID(network.ID); err != nil {
+		return fmt.Errorf("network ID: %w", err)
+	}
+	if strings.TrimSpace(network.Name) == "" || strings.ContainsAny(network.Name, "\r\n\x00") {
+		return errors.New("network name must be non-empty and contain no control characters")
+	}
+	if network.MTU < 576 || network.MTU > 65535 {
+		return errors.New("network MTU must be between 576 and 65535")
+	}
+	return nil
+}
+
 func decodePayload(token, prefix string) ([]byte, error) {
 	if !strings.HasPrefix(token, prefix) {
+		if strings.HasPrefix(token, "vmp1") {
+			return nil, errors.New("v1 pair tokens refer to stack manifests and cannot be used for network pairing; create a new offer")
+		}
 		return nil, fmt.Errorf("token must start with %s", prefix)
 	}
 	encoded := strings.TrimPrefix(token, prefix)
@@ -420,15 +427,4 @@ func expandUUID(value string) (string, error) {
 	}
 	text := hex.EncodeToString(decoded)
 	return text[:8] + "-" + text[8:12] + "-" + text[12:16] + "-" + text[16:20] + "-" + text[20:], nil
-}
-
-func yamlInt(value any) (int, bool) {
-	switch typed := value.(type) {
-	case int:
-		return typed, true
-	case uint64:
-		return int(typed), uint64(int(typed)) == typed
-	default:
-		return 0, false
-	}
 }

@@ -7,6 +7,7 @@ import (
 )
 
 type Runtime interface {
-	Reconcile(context.Context, domain.StackPair) error
-	Remove(context.Context, domain.StackPair) error
+	Reconcile(context.Context, domain.NetworkPair) error
+	Remove(context.Context, domain.NetworkPair) error
+	ObservePair(context.Context, domain.NetworkPair) domain.PairObservation
 }

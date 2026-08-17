@@ -14,9 +14,10 @@ func testOffer(t *testing.T) Offer {
 		t.Fatal(err)
 	}
 	return Offer{
-		PairID: "9a8f5d98-7f87-4a75-9f67-dbe3113e2687", Deployment: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d",
+		PairID:    "9a8f5d98-7f87-4a75-9f67-dbe3113e2687",
+		Network:   NetworkIdentity{ID: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", Name: "lab", MTU: 1300},
 		PublicKey: keys.Public, Endpoint: "203.0.113.10:51820", ListenPort: 51820, WireGuardMTU: 1380,
-		Segments: []Segment{{ID: "e804ffc0-4c66-49d0-a99c-4914f38e8c55", VNI: 7700, MTU: 1300, Port: 4789}},
+		Segment: Segment{ID: "e804ffc0-4c66-49d0-a99c-4914f38e8c55", VNI: 7700, MTU: 1300, Port: 4789},
 	}
 }
 
@@ -50,7 +51,7 @@ func TestResponseBindsExactOffer(t *testing.T) {
 	}
 	keys, _ := (X25519KeyGenerator{}).Generate()
 	response := Response{PairID: offer.PairID, OfferHash: hash,
-		Deployment: "b0598aaf-7e44-4288-b552-09b6c7960ac5", PublicKey: keys.Public}
+		Network: NetworkIdentity{ID: "b0598aaf-7e44-4288-b552-09b6c7960ac5", Name: "remote-lab", MTU: 1300}, PublicKey: keys.Public}
 	token, err := EncodeResponse(response)
 	if err != nil {
 		t.Fatal(err)
@@ -63,9 +64,9 @@ func TestResponseBindsExactOffer(t *testing.T) {
 
 func TestDecodeRejectsUnknownDuplicateAndAliasedYAML(t *testing.T) {
 	for name, payload := range map[string]string{
-		"unknown":   "p: x\nd: x\nk: x\ne: x\nw: 1380\nz: nope\n",
-		"duplicate": "p: x\np: x\nd: x\nk: x\ne: x\nw: 1380\n",
-		"alias":     "p: &pair x\nd: *pair\nk: x\ne: x\nw: 1380\n",
+		"unknown":   "p: x\nn: x\na: lab\nm: 1300\nk: x\ne: x\nw: 1380\ns: x\nv: 1\nz: nope\n",
+		"duplicate": "p: x\np: x\nn: x\na: lab\nm: 1300\nk: x\ne: x\nw: 1380\ns: x\nv: 1\n",
+		"alias":     "p: &pair x\nn: *pair\na: lab\nm: 1300\nk: x\ne: x\nw: 1380\ns: x\nv: 1\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			token := OfferPrefix + base64.RawURLEncoding.EncodeToString([]byte(payload))
@@ -101,7 +102,8 @@ func TestGenericDecodeAndFingerprintCoverBothTokenKinds(t *testing.T) {
 	}
 	hash, _ := OfferHash(offer)
 	keys, _ := (X25519KeyGenerator{}).Generate()
-	response := Response{PairID: offer.PairID, OfferHash: hash, Deployment: "b0598aaf-7e44-4288-b552-09b6c7960ac5", PublicKey: keys.Public}
+	response := Response{PairID: offer.PairID, OfferHash: hash,
+		Network: NetworkIdentity{ID: "b0598aaf-7e44-4288-b552-09b6c7960ac5", Name: "remote-lab", MTU: 1300}, PublicKey: keys.Public}
 	responseToken, err := EncodeResponse(response)
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +120,9 @@ func TestGenericDecodeAndFingerprintCoverBothTokenKinds(t *testing.T) {
 	}
 	if _, err := Decode("unknown"); err == nil {
 		t.Fatal("Decode accepted unknown prefix")
+	}
+	if _, err := Decode("vmp1o:bGVnYWN5"); err == nil || !strings.Contains(err.Error(), "cannot be used for network pairing") {
+		t.Fatalf("Decode legacy token error = %v", err)
 	}
 	if _, err := Fingerprint(struct{}{}); err == nil {
 		t.Fatal("Fingerprint accepted unsupported value")

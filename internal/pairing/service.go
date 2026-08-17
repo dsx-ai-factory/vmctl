@@ -7,26 +7,25 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
-	vmstack "github.com/awrenn/vm/internal/stack"
 )
+
+const vxlanIPv6Overhead = 70
 
 type Store interface {
 	Dir() string
-	StackDeploymentBySource(string) (domain.StackDeployment, error)
-	AddStackDeployment(domain.StackDeployment) error
-	StackPairForDeployment(string) (domain.StackPair, error)
-	StackPair(string) (domain.StackPair, error)
-	ListStackPairs() ([]domain.StackPair, error)
-	AddStackPair(domain.StackPair) error
-	UpdateStackPair(domain.StackPair) error
-	RemoveStackPair(string) error
+	NetworkPairForNetwork(string) (domain.NetworkPair, error)
+	NetworkPair(string) (domain.NetworkPair, error)
+	ListNetworkPairs() ([]domain.NetworkPair, error)
+	AddNetworkPair(domain.NetworkPair) error
+	UpdateNetworkPair(domain.NetworkPair) error
+	RemoveNetworkPair(string) error
 }
 
 type Service struct {
@@ -47,35 +46,49 @@ type AcceptOptions struct {
 	PersistentKeepalive int
 }
 
-func (s Service) Offer(config vmstack.Config, options OfferOptions) (domain.StackPair, Offer, error) {
+func (s Service) Offer(network domain.Network, options OfferOptions) (domain.NetworkPair, Offer, error) {
 	if options.ListenPort == 0 {
 		options.ListenPort = 51820
 	}
 	if options.MTU == 0 {
-		options.MTU = 1380
+		options.MTU = network.MTU + vxlanIPv6Overhead
 	}
-	deployment, err := s.deployment(config)
-	if err != nil {
-		return domain.StackPair{}, Offer{}, err
-	}
-	if existing, pairErr := s.Store.StackPairForDeployment(deployment.ID); pairErr == nil {
-		if existing.Role != domain.PairOfferer || existing.State != domain.PairPending {
-			return domain.StackPair{}, Offer{}, errors.New("stack deployment already belongs to a pair")
+	if options.MTU > 65535 || network.MTU+vxlanIPv6Overhead > options.MTU {
+		return domain.NetworkPair{}, Offer{}, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "network MTU is too large for the pair transport",
+			Fields: []diagnostic.Field{
+				{Label: "network", Value: network.Name},
+				{Label: "network MTU", Value: strconv.Itoa(network.MTU)},
+				{Label: "required WireGuard MTU", Value: strconv.Itoa(network.MTU + vxlanIPv6Overhead)},
+			},
+			Hint: "lower the network MTU before pairing it",
 		}
-		offer := offerFromPair(existing)
+	}
+	if existing, pairErr := s.Store.NetworkPairForNetwork(network.ID); pairErr == nil {
+		if existing.Role != domain.PairOfferer || existing.ExchangeState != domain.PairOfferPending {
+			return domain.NetworkPair{}, Offer{}, networkAlreadyPaired(network.Name, existing.ID)
+		}
+		offer, err := offerFromPair(existing)
+		if err != nil {
+			return domain.NetworkPair{}, Offer{}, err
+		}
 		if options.Endpoint != "" && options.Endpoint != offer.Endpoint {
-			return domain.StackPair{}, Offer{}, errors.New("pending offer uses a different advertised endpoint; cancel it before changing endpoints")
+			return domain.NetworkPair{}, Offer{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "pending network pair offer uses a different endpoint", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "saved endpoint", Value: offer.Endpoint}, {Label: "requested endpoint", Value: options.Endpoint}}, Hint: fmt.Sprintf("cancel pair %s before changing endpoints", existing.ID)}
 		}
 		if options.ListenPort != offer.ListenPort || options.MTU != offer.WireGuardMTU {
-			return domain.StackPair{}, Offer{}, errors.New("pending offer uses different listen-port or MTU settings; cancel it before changing them")
+			return domain.NetworkPair{}, Offer{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "pending network pair offer uses different transport settings", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Hint: fmt.Sprintf("cancel pair %s before changing its listen port or MTU", existing.ID)}
 		}
 		return existing, offer, nil
 	} else if !errors.Is(pairErr, identifier.ErrNotFound) {
-		return domain.StackPair{}, Offer{}, pairErr
+		return domain.NetworkPair{}, Offer{}, pairErr
 	}
 	pairID, err := identifier.New()
 	if err != nil {
-		return domain.StackPair{}, Offer{}, err
+		return domain.NetworkPair{}, Offer{}, err
+	}
+	vni := pairVNI(pairID)
+	if err := s.ensureVNIAvailable(pairID, vni); err != nil {
+		return domain.NetworkPair{}, Offer{}, err
 	}
 	keys := s.Keys
 	if keys == nil {
@@ -83,61 +96,72 @@ func (s Service) Offer(config vmstack.Config, options OfferOptions) (domain.Stac
 	}
 	keyPair, err := keys.Generate()
 	if err != nil {
-		return domain.StackPair{}, Offer{}, err
+		return domain.NetworkPair{}, Offer{}, err
 	}
 	local, remote := pairAddresses(pairID, domain.PairOfferer)
 	if err := s.ensureAddressesAvailable(pairID, local, remote); err != nil {
-		return domain.StackPair{}, Offer{}, err
+		return domain.NetworkPair{}, Offer{}, err
 	}
 	keyPath, err := writePrivateKey(s.Store.Dir(), pairID, keyPair.Private)
 	if err != nil {
-		return domain.StackPair{}, Offer{}, err
+		return domain.NetworkPair{}, Offer{}, err
 	}
 	now := s.now()
-	pair := domain.StackPair{
-		ID: pairID, LocalDeploymentID: deployment.ID, Role: domain.PairOfferer,
+	pair := domain.NetworkPair{
+		ID: pairID, ProtocolVersion: 2, LocalNetworkID: network.ID, Role: domain.PairOfferer,
 		PrivateKeyPath: keyPath, PublicKey: keyPair.Public, LocalAddress: local,
 		RemoteAddress: remote, ListenPort: options.ListenPort, AdvertisedEndpoint: options.Endpoint,
-		WireGuardMTU: options.MTU, InterfaceName: interfaceName(pairID), State: domain.PairPending,
-		OperationState: domain.PairReady, Segments: segmentsFromConfig(config), CreatedAt: now, UpdatedAt: now,
+		WireGuardMTU: options.MTU, InterfaceName: interfaceName(pairID),
+		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied,
+		Segments: []domain.PairSegment{{PairID: pairID, NetworkID: network.ID, NetworkName: network.Name,
+			SegmentID: pairID, VNI: vni, Port: 4789, MTU: network.MTU}},
+		CreatedAt: now, UpdatedAt: now,
 	}
-	offer := offerFromPair(pair)
-	pair.OfferDigest, err = OfferHash(offer)
+	offer, err := offerFromPair(pair)
 	if err == nil {
-		err = s.Store.AddStackPair(pair)
+		pair.OfferDigest, err = OfferHash(offer)
+	}
+	if err == nil {
+		err = s.Store.AddNetworkPair(pair)
 	}
 	if err != nil {
 		_ = removePrivateKey(keyPath)
-		return domain.StackPair{}, Offer{}, err
+		return domain.NetworkPair{}, Offer{}, err
 	}
 	return pair, offer, nil
 }
 
-func (s Service) Accept(config vmstack.Config, offer Offer, options AcceptOptions) (domain.StackPair, Response, error) {
-	if err := matchSegments(config, offer.Segments); err != nil {
-		return domain.StackPair{}, Response{}, err
+func (s Service) Accept(network domain.Network, offer Offer, options AcceptOptions) (domain.NetworkPair, Response, error) {
+	if network.ID == offer.Network.ID {
+		return domain.NetworkPair{}, Response{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "a network cannot be paired with itself", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "network ID", Value: network.ID}}, Hint: "use independently created networks on the two hosts"}
 	}
-	deployment, err := s.deployment(config)
-	if err != nil {
-		return domain.StackPair{}, Response{}, err
+	if network.MTU != offer.Network.MTU {
+		return domain.NetworkPair{}, Response{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "network MTUs do not match",
+			Fields: []diagnostic.Field{
+				{Label: "local network", Value: network.Name}, {Label: "local MTU", Value: strconv.Itoa(network.MTU)},
+				{Label: "offered network", Value: offer.Network.Name}, {Label: "offered MTU", Value: strconv.Itoa(offer.Network.MTU)},
+			}, Hint: "configure both networks with the same MTU and create a new offer",
+		}
 	}
-	if deployment.ID == offer.Deployment {
-		return domain.StackPair{}, Response{}, errors.New("cannot pair a stack deployment with itself")
+	if err := s.ensureVNIAvailable(offer.PairID, offer.Segment.VNI); err != nil {
+		return domain.NetworkPair{}, Response{}, err
 	}
 	digest, err := OfferHash(offer)
 	if err != nil {
-		return domain.StackPair{}, Response{}, err
+		return domain.NetworkPair{}, Response{}, err
 	}
-	if existing, pairErr := s.Store.StackPairForDeployment(deployment.ID); pairErr == nil {
+	if existing, pairErr := s.Store.NetworkPairForNetwork(network.ID); pairErr == nil {
 		if existing.Role == domain.PairResponder && existing.ID == offer.PairID &&
-			existing.RemoteDeploymentID == offer.Deployment && existing.RemotePublicKey == offer.PublicKey &&
+			existing.RemoteNetworkID == offer.Network.ID && existing.RemotePublicKey == offer.PublicKey &&
 			existing.OfferDigest == digest {
-			return existing, Response{PairID: existing.ID, OfferHash: digest, Deployment: deployment.ID,
-				PublicKey: existing.PublicKey, Endpoint: existing.AdvertisedEndpoint}, nil
+			return existing, Response{PairID: existing.ID, OfferHash: digest,
+				Network: networkIdentity(network), PublicKey: existing.PublicKey,
+				Endpoint: existing.AdvertisedEndpoint}, nil
 		}
-		return domain.StackPair{}, Response{}, errors.New("stack deployment already belongs to a different pair")
+		return domain.NetworkPair{}, Response{}, networkAlreadyPaired(network.Name, existing.ID)
 	} else if !errors.Is(pairErr, identifier.ErrNotFound) {
-		return domain.StackPair{}, Response{}, pairErr
+		return domain.NetworkPair{}, Response{}, pairErr
 	}
 	if options.ListenPort == 0 {
 		if endpoint, parseErr := netip.ParseAddrPort(options.Endpoint); parseErr == nil {
@@ -150,104 +174,93 @@ func (s Service) Accept(config vmstack.Config, offer Offer, options AcceptOption
 	}
 	keyPair, err := keys.Generate()
 	if err != nil {
-		return domain.StackPair{}, Response{}, err
+		return domain.NetworkPair{}, Response{}, err
 	}
 	local, remote := pairAddresses(offer.PairID, domain.PairResponder)
 	if err := s.ensureAddressesAvailable(offer.PairID, local, remote); err != nil {
-		return domain.StackPair{}, Response{}, err
+		return domain.NetworkPair{}, Response{}, err
 	}
 	keyPath, err := writePrivateKey(s.Store.Dir(), offer.PairID, keyPair.Private)
 	if err != nil {
-		return domain.StackPair{}, Response{}, err
+		return domain.NetworkPair{}, Response{}, err
 	}
 	now := s.now()
-	pair := domain.StackPair{
-		ID: offer.PairID, LocalDeploymentID: deployment.ID, RemoteDeploymentID: offer.Deployment,
-		Role: domain.PairResponder, PrivateKeyPath: keyPath, PublicKey: keyPair.Public,
-		RemotePublicKey: offer.PublicKey, LocalAddress: local, RemoteAddress: remote,
-		ListenPort: options.ListenPort, AdvertisedEndpoint: options.Endpoint, RemoteEndpoint: offer.Endpoint,
+	pair := domain.NetworkPair{
+		ID: offer.PairID, ProtocolVersion: 2, LocalNetworkID: network.ID, RemoteNetworkID: offer.Network.ID,
+		RemoteNetworkName: offer.Network.Name, Role: domain.PairResponder,
+		PrivateKeyPath: keyPath, PublicKey: keyPair.Public, RemotePublicKey: offer.PublicKey,
+		LocalAddress: local, RemoteAddress: remote, ListenPort: options.ListenPort,
+		AdvertisedEndpoint: options.Endpoint, RemoteEndpoint: offer.Endpoint,
 		PersistentKeepalive: options.PersistentKeepalive, WireGuardMTU: offer.WireGuardMTU,
-		InterfaceName: interfaceName(offer.PairID), State: domain.PairPaired, OperationState: domain.PairReady,
-		OfferDigest: digest, Segments: localSegments(config, offer.Segments), CreatedAt: now, UpdatedAt: now,
+		InterfaceName: interfaceName(offer.PairID), ExchangeState: domain.PairConfigured,
+		ApplyState: domain.PairNotApplied, OfferDigest: digest,
+		Segments: []domain.PairSegment{{PairID: offer.PairID, NetworkID: network.ID,
+			NetworkName: network.Name, SegmentID: offer.Segment.ID, VNI: offer.Segment.VNI,
+			Port: offer.Segment.Port, MTU: offer.Segment.MTU}}, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := s.Store.AddStackPair(pair); err != nil {
+	if err := s.Store.AddNetworkPair(pair); err != nil {
 		_ = removePrivateKey(keyPath)
-		return domain.StackPair{}, Response{}, err
+		return domain.NetworkPair{}, Response{}, err
 	}
-	response := Response{PairID: pair.ID, OfferHash: digest, Deployment: deployment.ID,
+	response := Response{PairID: pair.ID, OfferHash: digest, Network: networkIdentity(network),
 		PublicKey: keyPair.Public, Endpoint: options.Endpoint}
 	return pair, response, nil
 }
 
-func (s Service) Complete(config vmstack.Config, response Response) (domain.StackPair, error) {
-	pair, err := s.Store.StackPair(response.PairID)
+func (s Service) Complete(network domain.Network, response Response) (domain.NetworkPair, error) {
+	pair, err := s.Store.NetworkPair(response.PairID)
 	if err != nil {
-		return domain.StackPair{}, err
+		return domain.NetworkPair{}, err
+	}
+	if pair.ProtocolVersion != 2 {
+		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "legacy stack pair cannot accept a network-pair response", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}}, Hint: "remove the legacy pair on both hosts, then create a new network pair"}
 	}
 	if pair.Role != domain.PairOfferer {
-		return domain.StackPair{}, errors.New("response belongs to a pair created by the responder")
+		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair response cannot be completed on this host", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "local role", Value: string(pair.Role)}}, Hint: "complete the response on the host that created the offer"}
 	}
-	deployment, err := s.Store.StackDeploymentBySource(config.Source)
-	if err != nil {
-		return domain.StackPair{}, fmt.Errorf("stack deployment has no pending offer: %w", err)
-	}
-	if deployment.ID != pair.LocalDeploymentID {
-		return domain.StackPair{}, errors.New("response does not belong to this stack deployment")
+	if pair.LocalNetworkID != network.ID {
+		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "pair response belongs to a different local network", Fields: []diagnostic.Field{{Label: "requested network", Value: network.Name}, {Label: "pair network", Value: pair.LocalNetworkName()}}, Hint: fmt.Sprintf("retry with network %q", pair.LocalNetworkName())}
 	}
 	if pair.OfferDigest != response.OfferHash {
-		return domain.StackPair{}, errors.New("response does not bind the pending offer")
+		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair response does not match the pending offer", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}}, Hint: "use the response produced from this pair's latest offer"}
 	}
-	if pair.State == domain.PairPaired {
-		if pair.RemoteDeploymentID == response.Deployment && pair.RemotePublicKey == response.PublicKey {
+	if response.Network.MTU != network.MTU {
+		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network MTUs do not match", Fields: []diagnostic.Field{{Label: "local network", Value: network.Name}, {Label: "local MTU", Value: strconv.Itoa(network.MTU)}, {Label: "remote network", Value: response.Network.Name}, {Label: "remote MTU", Value: strconv.Itoa(response.Network.MTU)}}, Hint: "configure both networks with the same MTU and create a new offer"}
+	}
+	if pair.ExchangeState == domain.PairConfigured {
+		if pair.RemoteNetworkID == response.Network.ID && pair.RemotePublicKey == response.PublicKey {
 			return pair, nil
 		}
-		return domain.StackPair{}, errors.New("pair is already complete with a different peer")
+		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair is already configured with a different peer", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "local network", Value: network.Name}}, Hint: "remove the existing pair on both hosts before creating another one"}
 	}
-	pair.RemoteDeploymentID = response.Deployment
+	pair.RemoteNetworkID = response.Network.ID
+	pair.RemoteNetworkName = response.Network.Name
 	pair.RemotePublicKey = response.PublicKey
 	pair.RemoteEndpoint = response.Endpoint
-	pair.State = domain.PairPaired
+	pair.ExchangeState = domain.PairConfigured
+	pair.ApplyState = domain.PairNotApplied
 	pair.UpdatedAt = s.now()
-	if err := s.Store.UpdateStackPair(pair); err != nil {
-		return domain.StackPair{}, err
+	if err := s.Store.UpdateNetworkPair(pair); err != nil {
+		return domain.NetworkPair{}, err
 	}
 	return pair, nil
 }
 
-func (s Service) Cancel(pair domain.StackPair) error {
-	if pair.State != domain.PairPending {
-		return errors.New("only a pending pair offer can be cancelled")
+func (s Service) Cancel(pair domain.NetworkPair) error {
+	if pair.ExchangeState != domain.PairOfferPending {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "configured network pair cannot be cancelled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "exchange state", Value: string(pair.ExchangeState)}}, Hint: "use 'sudo vm network pair remove <pair>' to remove a configured pair"}
 	}
 	if err := removePrivateKey(pair.PrivateKeyPath); err != nil {
 		return err
 	}
-	return s.Store.RemoveStackPair(pair.ID)
+	return s.Store.RemoveNetworkPair(pair.ID)
 }
 
-func (s Service) Remove(pair domain.StackPair) error {
+func (s Service) Remove(pair domain.NetworkPair) error {
 	if err := removePrivateKey(pair.PrivateKeyPath); err != nil {
 		return err
 	}
-	return s.Store.RemoveStackPair(pair.ID)
-}
-
-func (s Service) deployment(config vmstack.Config) (domain.StackDeployment, error) {
-	deployment, err := s.Store.StackDeploymentBySource(config.Source)
-	if err == nil {
-		return deployment, nil
-	}
-	if !errors.Is(err, identifier.ErrNotFound) {
-		return domain.StackDeployment{}, err
-	}
-	id, err := identifier.New()
-	if err != nil {
-		return domain.StackDeployment{}, err
-	}
-	deployment = domain.StackDeployment{ID: id, StackName: config.Name, SourceIdentity: config.Source, CreatedAt: s.now()}
-	if err := s.Store.AddStackDeployment(deployment); err != nil {
-		return domain.StackDeployment{}, err
-	}
-	return deployment, nil
+	return s.Store.RemoveNetworkPair(pair.ID)
 }
 
 func (s Service) now() time.Time {
@@ -258,7 +271,7 @@ func (s Service) now() time.Time {
 }
 
 func (s Service) ensureAddressesAvailable(pairID, local, remote string) error {
-	pairs, err := s.Store.ListStackPairs()
+	pairs, err := s.Store.ListNetworkPairs()
 	if err != nil {
 		return err
 	}
@@ -273,65 +286,51 @@ func (s Service) ensureAddressesAvailable(pairID, local, remote string) error {
 	return nil
 }
 
-func offerFromPair(pair domain.StackPair) Offer {
-	segments := make([]Segment, 0, len(pair.Segments))
-	for _, segment := range pair.Segments {
-		segments = append(segments, Segment{ID: segment.SegmentID, VNI: segment.VNI, MTU: segment.MTU, Port: segment.Port})
+func (s Service) ensureVNIAvailable(pairID string, vni int) error {
+	pairs, err := s.Store.ListNetworkPairs()
+	if err != nil {
+		return err
 	}
-	return Offer{PairID: pair.ID, Deployment: pair.LocalDeploymentID, PublicKey: pair.PublicKey,
-		Endpoint: pair.AdvertisedEndpoint, ListenPort: pair.ListenPort, WireGuardMTU: pair.WireGuardMTU, Segments: segments}
-}
-
-func segmentsFromConfig(config vmstack.Config) []domain.PairSegment {
-	var segments []domain.PairSegment
-	for name, network := range config.Networks {
-		if network.CrossNode != nil {
-			networkName := name
-			if network.Name != "" {
-				networkName = network.Name
+	for _, pair := range pairs {
+		if pair.ID == pairID {
+			continue
+		}
+		for _, segment := range pair.Segments {
+			if segment.VNI == vni {
+				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "derived VXLAN identifier is already in use", Fields: []diagnostic.Field{{Label: "conflicting pair", Value: pair.ID}, {Label: "VNI", Value: strconv.Itoa(vni)}}, Hint: "cancel this offer and create another one to derive a different VNI"}
 			}
-			segments = append(segments, domain.PairSegment{NetworkName: networkName, SegmentID: network.CrossNode.Segment,
-				VNI: network.CrossNode.VNI, Port: network.CrossNode.Port, MTU: network.MTU})
-		}
-	}
-	sort.Slice(segments, func(i, j int) bool { return segments[i].SegmentID < segments[j].SegmentID })
-	return segments
-}
-
-func localSegments(config vmstack.Config, offered []Segment) []domain.PairSegment {
-	byID := map[string]string{}
-	for name, network := range config.Networks {
-		if network.CrossNode != nil {
-			networkName := name
-			if network.Name != "" {
-				networkName = network.Name
-			}
-			byID[network.CrossNode.Segment] = networkName
-		}
-	}
-	segments := make([]domain.PairSegment, 0, len(offered))
-	for _, segment := range offered {
-		segments = append(segments, domain.PairSegment{NetworkName: byID[segment.ID], SegmentID: segment.ID,
-			VNI: segment.VNI, Port: segment.Port, MTU: segment.MTU})
-	}
-	return segments
-}
-
-func matchSegments(config vmstack.Config, offered []Segment) error {
-	local := map[string]Segment{}
-	for _, segment := range segmentsFromConfig(config) {
-		local[segment.SegmentID] = Segment{ID: segment.SegmentID, VNI: segment.VNI, MTU: segment.MTU, Port: segment.Port}
-	}
-	for _, segment := range offered {
-		candidate, ok := local[segment.ID]
-		if !ok {
-			return fmt.Errorf("offer segment %s is not declared by the local stack", segment.ID)
-		}
-		if candidate != segment {
-			return fmt.Errorf("offer segment %s disagrees with the local VNI, port, or MTU", segment.ID)
 		}
 	}
 	return nil
+}
+
+func offerFromPair(pair domain.NetworkPair) (Offer, error) {
+	if pair.ProtocolVersion != 2 || len(pair.Segments) != 1 || pair.LocalNetworkID == "" {
+		return Offer{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "legacy stack pair cannot be resumed as a network pair", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}}, Hint: "remove the legacy pair on both hosts, then create a new network pair"}
+	}
+	segment := pair.Segments[0]
+	return Offer{PairID: pair.ID,
+		Network:   NetworkIdentity{ID: pair.LocalNetworkID, Name: segment.NetworkName, MTU: segment.MTU},
+		PublicKey: pair.PublicKey, Endpoint: pair.AdvertisedEndpoint, ListenPort: pair.ListenPort,
+		WireGuardMTU: pair.WireGuardMTU,
+		Segment:      Segment{ID: segment.SegmentID, VNI: segment.VNI, MTU: segment.MTU, Port: segment.Port}}, nil
+}
+
+func networkIdentity(network domain.Network) NetworkIdentity {
+	return NetworkIdentity{ID: network.ID, Name: network.Name, MTU: network.MTU}
+}
+
+func networkAlreadyPaired(network, pairID string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network already belongs to a pair", Fields: []diagnostic.Field{{Label: "network", Value: network}, {Label: "network pair", Value: pairID}}, Hint: "remove the existing pair before pairing this network again"}
+}
+
+func pairVNI(pairID string) int {
+	digest := sha256.Sum256([]byte("vni:" + pairID))
+	vni := int(digest[0])<<16 | int(digest[1])<<8 | int(digest[2])
+	if vni == 0 {
+		return 1
+	}
+	return vni
 }
 
 func pairAddresses(pairID string, role domain.PairRole) (string, string) {

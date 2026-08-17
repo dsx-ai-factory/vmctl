@@ -255,7 +255,7 @@ func (m *LinuxManager) exportNamespace() (ExportNamespace, bool) {
 			return namespace, true
 		}
 	}
-	pairs, err := m.Store.ListStackPairs()
+	pairs, err := m.Store.ListNetworkPairs()
 	if err != nil {
 		return ExportNamespace{}, false
 	}

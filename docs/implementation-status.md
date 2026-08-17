@@ -78,17 +78,17 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   desired-versus-observed drift reporting, concise host `CAP_NET_ADMIN`
   guidance, and post-reboot stack-up repair warnings. Stock Multus host-device
   consumption requires no custom adapter.
-- Offline two-stack `vm network pair` offer/accept/complete exchange with
-  paste-safe versioned tokens, fingerprint confirmation, owner-only WireGuard
-  keys, deterministic pair-private IPv6 addressing, explicit privileged
-  reconciliation, and automatic listen-port selection for non-advertising
-  responders.
+- Offline, stack-independent `vm network pair` offer/accept/complete exchange
+  between two networks selected by local name, with paste-safe v2 tokens,
+  fingerprint confirmation, owner-only WireGuard keys, deterministic
+  pair-private IPv6 addressing, explicit privileged reconciliation, and
+  automatic listen-port selection for non-advertising responders.
 - Pair-retained network namespaces reused by later VM startup, host-born
   WireGuard interfaces moved beside managed VM bridges, and one owned VXLAN
-  interface per strictly matched cross-node segment.
-- Strict `cross_node` stack YAML for canonical segment UUID, VNI, UDP port, and
-  inner MTU, with manifest agreement, namespace drift warnings, ownership-safe
-  removal, and stack-down dependency protection.
+  interface attached to the selected local network per pair.
+- One automatically derived segment identity and VNI per network pair, strict
+  local/remote MTU agreement, current runtime and handshake observations,
+  ownership-safe removal, and network-deletion dependency protection.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,
@@ -259,9 +259,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   allocation, exit/signal/start failure envelopes, invalid-UTF-8 base64
   preservation, bounded first/last output capture, stream teeing, environment
   redaction canaries, and interactive shell exclusion.
-- Pair token, persistence, schema, namespace retention, WireGuard/VXLAN command,
-  ownership-conflict, automatic responder-port migration, privilege-warning,
-  teardown-guard, and structured-error tests.
+- Network-oriented v2 pair token, v1 state migration, persistence, namespace
+  retention, WireGuard/VXLAN command, ownership-conflict, automatic responder
+  port, privilege-warning, paired-network deletion guard, and structured-error
+  tests. List/inspection tests keep configured exchange, observed runtime,
+  handshake time, and counters separate.
 - Live two-host `examples/cross-node-dhcp` acceptance using only repository-built
   `vm` lifecycle and guest-shell operations: the host-B VM acquired
   `10.88.0.144/24` from the host-A VM at `10.88.0.1`, reached the server across

@@ -3,6 +3,3 @@ name: stack-pairing
 networks:
   fabric:
     mtu: 1300
-    cross_node:
-      segment: 9a8f5d98-7f87-4a75-9f67-dbe3113e2687
-      vni: 7700

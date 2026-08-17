@@ -1,143 +1,162 @@
 # Cross-node networks
 
-`vm` can join one managed Ethernet network across two Linux hosts. The hosts
-exchange a paste-safe pairing offer and response, establish a WireGuard
-underlay, and carry the selected bridge traffic over VXLAN. Guests see an
-ordinary flat L2 segment: DHCP, ARP, broadcast, and unicast do not require host
-VLANs, guest-subnet routes, exported veth devices, or another host bridge.
+`vm` can join two ordinary managed Ethernet networks across two Linux hosts.
+The hosts exchange a paste-safe offer and response, establish a WireGuard
+underlay, and carry the selected bridge traffic over VXLAN. Guests see one flat
+L2 segment, including DHCP, ARP, broadcast, and non-IP traffic.
 
-The first implementation supports exactly two stack deployments per pair. It
-is daemonless and does not contact or configure the peer automatically.
+Pairing belongs to networks, not stacks. A participating network may be created
+imperatively or owned by any stack; stack YAML contains no pairing metadata.
+Each pair joins exactly one local network to exactly one remote network.
 
-## Stack configuration
+## Prepare the networks
 
-Both stacks declare the same segment UUID, VNI, UDP port, and MTU. Local
-network names may differ.
+Create or start a network on each host. Local names may differ, but MTUs must
+match:
 
-```yaml
-name: site-a
+```sh
+# host A
+vm network create --mtu 1300 fabric
 
-networks:
-  fabric:
-    mtu: 1300
-    cross_node:
-      segment: 9a8f5d98-7f87-4a75-9f67-dbe3113e2687
-      vni: 7700
-      port: 4789
+# host B
+vm network create --mtu 1300 remote-fabric
 ```
 
-`segment` must be a canonical UUID. VNI values must be unique within a stack
-and fit VXLAN's 24-bit range. `port` defaults to `4789`. A cross-node network
-cannot also be `external`. Pair acceptance fails before runtime changes when
-the two manifests disagree.
+The checked-in [`examples/stack-pairing`](../examples/stack-pairing) stack is a
+network-only alternative. [`examples/cross-node-dhcp`](../examples/cross-node-dhcp)
+provides a full two-host guest acceptance scenario.
 
-The network MTU is the inner Ethernet MTU. It must leave room inside the
-WireGuard MTU for VXLAN and IPv6 overhead; the current pair runtime rejects a
-segment when `network MTU + 70` exceeds the WireGuard MTU.
+Pairing automatically derives a shared segment UUID and collision-checked
+24-bit VNI from the pair identity. VXLAN uses UDP port `4789`. These transport
+details are recorded in pair state and exchanged in the token; operators do not
+declare them in stack files.
 
-## Pair two stacks
+## Pair two networks
 
-At least one host needs a numeric UDP endpoint reachable from the other. That
-host creates the offer:
+At least one host needs a numeric UDP endpoint reachable from the other. On
+host A, create an offer for the local network by name:
 
 ```sh
 vm network pair offer \
-  -f site-a.vm.yaml \
-  --advertise 203.0.113.10:51820
+  --advertise HOST_A_IP:51820 \
+  fabric
 ```
 
-The command prints a fingerprint and a single `vmp1o:` token containing public
-pairing material. Move the token to the second host, verify the fingerprint
-out of band, and accept it:
+The command prints a fingerprint and a `vmp2o:` token. Move the token to host B,
+verify the fingerprint out of band, and accept it for host B's local network:
 
 ```sh
 vm network pair accept \
-  -f site-b.vm.yaml \
   --persistent-keepalive 25s \
-  'vmp1o:...'
+  remote-fabric \
+  'vmp2o:...'
 ```
 
-Acceptance prints a `vmp1r:` response token. Move that token back to the first
-host and complete the exchange:
+Move the `vmp2r:` response back to host A and complete the exchange against the
+same local network used to make the offer:
 
 ```sh
-vm network pair complete -f site-a.vm.yaml 'vmp1r:...'
+vm network pair complete fabric 'vmp2r:...'
 ```
 
-`--quiet` makes the token the only stdout record for clipboard or shell
-capture. Non-interactive acceptance requires `--yes`; interactive acceptance
-asks the operator to confirm the fingerprint. Tokens are base64url-encoded for
-copying, not encrypted, and contain topology metadata and public keys but no
-private keys.
+`--quiet` makes a token the only stdout record. Non-interactive acceptance and
+completion require `--yes`; interactive commands ask the operator to confirm
+the peer fingerprint. Tokens are base64url encoded, not encrypted. They contain
+network identity, topology metadata, and public keys, but never private keys.
 
-The offerer's advertised endpoint has a fixed listen port. A responder without
-its own `--advertise` endpoint configures WireGuard listen port zero, allowing
-the kernel to choose a free local port. This avoids port allocation work and
-still supports initiation and endpoint roaming toward the offerer. An explicitly
-advertising responder binds the port in its advertised endpoint.
+Version 1 tokens described stack deployments and cannot be used with the
+network-oriented workflow. Remove any legacy pair on both hosts and create a
+new v2 offer.
 
-Use `vm network pair endpoints` to list local numeric endpoint candidates, or
-pass `--advertise` to skip interactive selection. Private candidates require
-routing or an operator-managed UDP port forward. The v1 workflow does not
-provide STUN, hole punching, relay service, or DNS endpoint refresh.
+The offerer's endpoint has a fixed listen port. A responder without its own
+`--advertise` endpoint lets WireGuard choose a local port and initiates toward
+the offerer. An advertising responder binds the port in its endpoint. Use
+`vm network pair endpoints` to list numeric candidates. Private addresses need
+routed LAN reachability or an operator-managed UDP port forward; `vm` does not
+provide STUN, relays, or DNS endpoint refresh.
 
-## Privileged realization
+## Apply the runtime
 
-Offer, accept, complete, decode, list, and inspect operate on local state as the
-invoking user. Accept and complete try runtime reconciliation, but preserve the
-completed exchange when host-network privilege is unavailable. Apply the
-runtime explicitly on each host when prompted:
+Offer, accept, complete, decode, list, and inspect mutate or read only local
+state. Accept and complete attempt to apply the runtime, but preserve the
+configuration when host-network privilege is unavailable. Follow the emitted
+hint on each host:
 
 ```sh
-sudo vm --state-dir /path/to/state network pair reconcile PAIR_ID
+sudo vm network pair reconcile PAIR_ID
 ```
 
-Reconciliation creates an owned WireGuard interface in the host network
-namespace and moves it into `vm`'s retained network namespace. It then creates
-one owned VXLAN interface per shared segment and attaches it to that segment's
-managed bridge. The encrypted WireGuard UDP socket retains ordinary host L3
-routing while decrypted pair and VXLAN traffic remain beside the VM bridges.
+Reconciliation creates an owned WireGuard interface in the initial host
+network namespace and moves it into the retained `vm` network namespace. The
+encrypted UDP socket continues to use ordinary host routing. An owned VXLAN
+interface is attached directly to the selected managed bridge. No exported
+veth, host VLAN, guest-subnet route, or second host bridge is required.
 
-When no VM is running, reconciliation retains a pair-owned namespace. Later VM
-startup reuses it. If a VM becomes the active namespace first, `vm stack up`
-warns with the exact reconcile command instead of elevating implicitly.
+When no VM is running, the pair retains the shared namespace. Later VM startup
+reuses it. Reconciliation is local and idempotent; it never contacts or mutates
+the other host's saved state.
 
-Pair runtime commands are local and idempotent:
+The network MTU is the inner Ethernet MTU. The default WireGuard MTU is the
+network MTU plus 70 bytes for VXLAN over IPv6. Operators must still ensure the
+physical underlay can carry or correctly fragment the resulting encrypted
+packets. For predictable full-size traffic, the examples use a 1300-byte inner
+MTU.
+
+## Understand status
+
+Pair state deliberately separates configuration from observed runtime:
+
+| Field | Meaning |
+| --- | --- |
+| `exchange_state: offer-pending` | A local offer exists; no peer response has been accepted. |
+| `exchange_state: configured` | The authenticated offer/response exchange is complete. This does not assert reachability. |
+| `apply_state` | The last saved apply transaction: `not-applied`, `applying`, or `applied`. It can be stale after reboot. |
+| `runtime` | Current observation of the owned namespace, WireGuard interface, bridge, and VXLAN attachment: `absent`, `partial`, `ready`, or `unknown`. |
+| `latest_handshake` | WireGuard's last authenticated peer handshake, or absent when none has been observed. |
+| byte counters | WireGuard transfer observations; they are not an application-level health check. |
+
+Use:
 
 ```sh
 vm network pair list
 vm network pair inspect PAIR_ID
-sudo vm network pair reconcile PAIR_ID
-sudo vm network pair remove PAIR_ID
 ```
 
-`remove` deletes only interfaces bearing the expected ownership aliases and
-then removes local pair state. It never contacts the peer; removal is bilateral.
-`vm stack down` refuses while its cross-node segments remain bound to a pair.
+`list` shows exchange state, observed runtime, and last handshake in separate
+columns. `inspect` returns the durable configuration and a fresh runtime
+observation as separate JSON objects. A `ready` runtime means the owned kernel
+topology is realized; it does not claim DHCP, addressing, routing, or guest
+traffic works. Inspection does not send a probe packet.
 
-Inspection currently reports durable pair configuration and operation state.
-Observed handshake age, traffic counters, learned endpoint, bridge membership,
-FDB entries, and runtime drift remain planned work.
+An observation can be `unknown` when the current user cannot enter the retained
+namespace. Reconciliation remains the explicit privileged repair path.
 
-## Example and accepted topology
+## Verify guest traffic
 
-[`examples/cross-node-dhcp`](../examples/cross-node-dhcp) uses the same generic
-image on both hosts. Stack environment selects either a DHCP-server role at
-`10.88.0.1/24` or an unconfigured DHCP-client role. Build, lifecycle, pairing,
-and guest verification all run through `vm`.
-
-The accepted two-host test used no host VLAN, guest-subnet route, exported
-network, or separate host bridge. The VM on host B acquired `10.88.0.144/24`
-from the VM on host A, reached `10.88.0.1` over VXLAN-over-WireGuard, and
-appeared in the server's dnsmasq lease table.
-
-Useful guest-side checks are:
+For end-to-end proof, bring up the site A and site B stacks in
+[`examples/cross-node-dhcp`](../examples/cross-node-dhcp), pair each local
+`fabric` network, and run on host B:
 
 ```sh
 vm shell l2-dhcp-client -- ip -4 -o address show
 vm shell l2-dhcp-client -- ping -c 3 10.88.0.1
-vm shell l2-dhcp-server -- cat /var/lib/misc/dnsmasq.leases
 ```
 
+Successful DHCP and ping prove guest traffic crossed VXLAN over WireGuard. The
+host-side status alone intentionally does not make that claim.
+
+## Remove a pair
+
+Removal is bilateral and local:
+
+```sh
+sudo vm network pair remove PAIR_ID
+```
+
+The command removes only interfaces bearing the expected ownership aliases,
+then deletes the local key and pair record. It never contacts the peer. A
+paired network cannot be destroyed, including through `vm stack down`, until
+its local pair has been removed.
+
 See `TODO/stack-pairing.md` and `TODO/cross-node-l2-networks.md` for remaining
-runtime observation, interruption, reboot, MTU, and teardown-hardening work.
+reboot, interruption, observation, MTU, and teardown-hardening work.

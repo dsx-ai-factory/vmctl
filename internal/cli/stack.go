@@ -329,54 +329,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 	if err := c.warnStackExportDrift(config); err != nil {
 		return c.fail(err)
 	}
-	if err := c.warnStackPairDrift(config); err != nil {
-		return c.fail(err)
-	}
 	return 0
-}
-
-func (c *CLI) warnStackPairDrift(config vmstack.Config) error {
-	deployment, err := c.Store.StackDeploymentBySource(config.Source)
-	if errors.Is(err, identifier.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	pair, err := c.Store.StackPairForDeployment(deployment.ID)
-	if errors.Is(err, identifier.ErrNotFound) {
-		return nil
-	}
-	if err != nil || pair.State != domain.PairPaired {
-		return err
-	}
-	drifted := pair.OperationState != domain.PairReady || pair.NamespacePID < 1
-	pairNamespace := ""
-	if !drifted {
-		pairNamespace, err = os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pair.NamespacePID))
-		drifted = err != nil
-	}
-	if !drifted {
-		machines, listErr := c.Store.List()
-		if listErr != nil {
-			return listErr
-		}
-		for _, machine := range machines {
-			if machine.Stack != config.Name || machine.State == domain.MachineStopped || machine.Runtime == nil || machine.Runtime.NamespacePID < 1 {
-				continue
-			}
-			machineNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", machine.Runtime.NamespacePID))
-			if readErr == nil && machineNamespace != pairNamespace {
-				drifted = true
-				break
-			}
-		}
-	}
-	if drifted {
-		fmt.Fprintf(c.Stderr, "warning: network pair %s is not realized in the active vm namespace; run `sudo vm --state-dir %q network pair reconcile %s`\n",
-			pair.ID, c.Store.Dir(), pair.ID)
-	}
-	return nil
 }
 
 func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
@@ -683,19 +636,6 @@ func (c *CLI) stackStop(config vmstack.Config, selected []string) int {
 }
 
 func (c *CLI) stackDown(config vmstack.Config, force bool) int {
-	deployment, deploymentErr := c.Store.StackDeploymentBySource(config.Source)
-	if deploymentErr == nil {
-		pair, pairErr := c.Store.StackPairForDeployment(deployment.ID)
-		if pairErr == nil && pair.State == domain.PairPaired && len(pair.Segments) != 0 {
-			retry, executableErr := c.privilegedVMCommand("network", "pair", "remove", pair.ID)
-			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot be removed while cross-node networks use a pair", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "network pair", Value: pair.ID}}, Hint: fmt.Sprintf("run '%s' first, then retry stack destruction", retry), Related: []error{executableErr}})
-		}
-		if pairErr != nil && !errors.Is(pairErr, identifier.ErrNotFound) {
-			return c.fail(pairErr)
-		}
-	} else if !errors.Is(deploymentErr, identifier.ErrNotFound) {
-		return c.fail(deploymentErr)
-	}
 	machines, err := c.Store.List()
 	if err != nil {
 		return c.fail(err)

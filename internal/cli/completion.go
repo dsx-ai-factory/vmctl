@@ -228,6 +228,18 @@ func (c *CLI) complete(args []string) int {
 			}
 			return 0
 		}
+		if len(args) == 4 && args[1] == "pair" && (args[2] == "offer" || args[2] == "accept" || args[2] == "complete") {
+			networks, err := c.Store.ListNetworks()
+			if err != nil {
+				return 0
+			}
+			for _, network := range networks {
+				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
+					fmt.Fprintln(c.Stdout, network.Name)
+				}
+			}
+			return 0
+		}
 		if len(args) == 3 && (args[1] == "destroy" || args[1] == "export" || args[1] == "unexport" || args[1] == "hide" || args[1] == "inspect") {
 			networks, err := c.Store.ListNetworks()
 			if err != nil {

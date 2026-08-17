@@ -18,7 +18,6 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/pairing"
-	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
 func (c *CLI) networkPair(args []string) int {
@@ -56,17 +55,16 @@ func (c *CLI) pairService() pairing.Service { return pairing.Service{Store: c.St
 func (c *CLI) networkPairOffer(args []string) int {
 	flags := flag.NewFlagSet("network pair offer", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	file := flags.String("f", "vm.yaml", "stack YAML file")
 	advertise := flags.String("advertise", "", "numeric endpoint advertised to the peer")
 	listenPort := flags.Int("listen-port", 51820, "local WireGuard UDP listen port")
-	mtu := flags.Int("mtu", 1380, "WireGuard interface MTU")
+	mtu := flags.Int("mtu", 0, "WireGuard interface MTU (default: network MTU plus encapsulation overhead)")
 	quiet := flags.Bool("quiet", false, "print only the offer token")
 	flags.BoolVar(quiet, "q", false, "print only the offer token")
 	if err := flags.Parse(args); err != nil {
 		return c.usageFail(flagParseError("vm network pair offer", err))
 	}
-	if flags.NArg() != 0 || *listenPort < 1 || *listenPort > 65535 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network pair offer options are invalid", Fields: []diagnostic.Field{{Label: "command", Value: "vm network pair offer"}, {Label: "expected listen port", Value: "1–65535"}}})
+	if flags.NArg() != 1 || *listenPort < 1 || *listenPort > 65535 || *mtu < 0 || *mtu > 65535 {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network pair offer options are invalid", Fields: []diagnostic.Field{{Label: "usage", Value: "vm network pair offer [options] <network>"}, {Label: "expected listen port", Value: "1–65535"}}})
 	}
 	if *advertise == "" {
 		if *quiet || !c.interactive() {
@@ -81,11 +79,11 @@ func (c *CLI) networkPairOffer(args []string) int {
 	if err := validateAdvertisedEndpoint(*advertise); err != nil {
 		return c.fail(err)
 	}
-	config, err := vmstack.Load(*file)
+	network, err := c.resolveNetwork(flags.Arg(0))
 	if err != nil {
 		return c.fail(err)
 	}
-	pair, offer, err := c.pairService().Offer(config, pairing.OfferOptions{
+	pair, offer, err := c.pairService().Offer(network, pairing.OfferOptions{
 		Endpoint: *advertise, ListenPort: *listenPort, MTU: *mtu,
 	})
 	if err != nil {
@@ -97,7 +95,7 @@ func (c *CLI) networkPairOffer(args []string) int {
 	}
 	if !*quiet {
 		fingerprint, _ := pairing.Fingerprint(offer)
-		fmt.Fprintf(c.Stderr, "Pair: %s\nFingerprint: %s\nVerify this fingerprint with the responder.\n", pair.ID, fingerprint)
+		fmt.Fprintf(c.Stderr, "Network: %s\nPair: %s\nFingerprint: %s\nVerify this fingerprint with the responder.\n", network.Name, pair.ID, fingerprint)
 	}
 	fmt.Fprintln(c.Stdout, token)
 	return 0
@@ -106,7 +104,6 @@ func (c *CLI) networkPairOffer(args []string) int {
 func (c *CLI) networkPairAccept(args []string) int {
 	flags := flag.NewFlagSet("network pair accept", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	file := flags.String("f", "vm.yaml", "stack YAML file")
 	advertise := flags.String("advertise", "", "optional numeric endpoint advertised to the peer")
 	listenPort := flags.Int("listen-port", 0, "fixed local WireGuard UDP port (default: automatic)")
 	keepalive := flags.Duration("persistent-keepalive", 0, "WireGuard persistent keepalive interval")
@@ -116,17 +113,17 @@ func (c *CLI) networkPairAccept(args []string) int {
 	if err := flags.Parse(args); err != nil {
 		return c.usageFail(flagParseError("vm network pair accept", err))
 	}
-	if flags.NArg() != 1 || *listenPort < 0 || *listenPort > 65535 || *keepalive < 0 || *keepalive%time.Second != 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network pair acceptance options are invalid", Fields: []diagnostic.Field{{Label: "command", Value: "vm network pair accept"}, {Label: "expected", Value: "one offer token, a valid listen port, and a whole-second non-negative keepalive"}}})
+	if flags.NArg() != 2 || *listenPort < 0 || *listenPort > 65535 || *keepalive < 0 || *keepalive%time.Second != 0 {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network pair acceptance options are invalid", Fields: []diagnostic.Field{{Label: "usage", Value: "vm network pair accept [options] <network> TOKEN"}, {Label: "expected", Value: "one local network, one offer token, a valid listen port, and a whole-second non-negative keepalive"}}})
 	}
 	if *advertise != "" {
 		if err := validateAdvertisedEndpoint(*advertise); err != nil {
 			return c.fail(err)
 		}
 	}
-	offer, err := pairing.DecodeOffer(flags.Arg(0))
+	offer, err := pairing.DecodeOffer(flags.Arg(1))
 	if err != nil {
-		return c.fail(err)
+		return c.fail(pairTokenError("offer", err))
 	}
 	fingerprint, _ := pairing.Fingerprint(offer)
 	if !*yes {
@@ -137,11 +134,11 @@ func (c *CLI) networkPairAccept(args []string) int {
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair acceptance was cancelled"})
 		}
 	}
-	config, err := vmstack.Load(*file)
+	network, err := c.resolveNetwork(flags.Arg(0))
 	if err != nil {
 		return c.fail(err)
 	}
-	pair, response, err := c.pairService().Accept(config, offer, pairing.AcceptOptions{
+	pair, response, err := c.pairService().Accept(network, offer, pairing.AcceptOptions{
 		Endpoint: *advertise, ListenPort: *listenPort, PersistentKeepalive: int(keepalive.Seconds()),
 	})
 	if err != nil {
@@ -154,7 +151,7 @@ func (c *CLI) networkPairAccept(args []string) int {
 	}
 	if !*quiet {
 		responseFingerprint, _ := pairing.Fingerprint(response)
-		fmt.Fprintf(c.Stderr, "Accepted pair %s. Response fingerprint: %s\n", pair.ID, responseFingerprint)
+		fmt.Fprintf(c.Stderr, "Configured network pair %s for %s. Response fingerprint: %s\n", pair.ID, network.Name, responseFingerprint)
 	}
 	fmt.Fprintln(c.Stdout, token)
 	return 0
@@ -163,17 +160,16 @@ func (c *CLI) networkPairAccept(args []string) int {
 func (c *CLI) networkPairComplete(args []string) int {
 	flags := flag.NewFlagSet("network pair complete", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	file := flags.String("f", "vm.yaml", "stack YAML file")
 	yes := flags.Bool("yes", false, "confirm the displayed fingerprint")
 	if err := flags.Parse(args); err != nil {
 		return c.usageFail(flagParseError("vm network pair complete", err))
 	}
-	if flags.NArg() != 1 {
-		return c.usageFail(requiredInput("response token", "vm network pair complete", "vm network pair complete [--yes] TOKEN"))
+	if flags.NArg() != 2 {
+		return c.usageFail(requiredInput("network and response token", "vm network pair complete", "vm network pair complete [--yes] <network> TOKEN"))
 	}
-	response, err := pairing.DecodeResponse(flags.Arg(0))
+	response, err := pairing.DecodeResponse(flags.Arg(1))
 	if err != nil {
-		return c.fail(err)
+		return c.fail(pairTokenError("response", err))
 	}
 	fingerprint, _ := pairing.Fingerprint(response)
 	if !*yes {
@@ -184,16 +180,16 @@ func (c *CLI) networkPairComplete(args []string) int {
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair completion was cancelled"})
 		}
 	}
-	config, err := vmstack.Load(*file)
+	network, err := c.resolveNetwork(flags.Arg(0))
 	if err != nil {
 		return c.fail(err)
 	}
-	pair, err := c.pairService().Complete(config, response)
+	pair, err := c.pairService().Complete(network, response)
 	if err != nil {
 		return c.fail(err)
 	}
 	c.tryReconcilePair(pair)
-	fmt.Fprintf(c.Stdout, "paired %s\n", pair.ID)
+	fmt.Fprintf(c.Stdout, "configured %s %s %s\n", pair.ID, network.Name, pair.RemoteNetworkName)
 	return 0
 }
 
@@ -203,7 +199,7 @@ func (c *CLI) networkPairDecode(args []string) int {
 	}
 	decoded, err := pairing.Decode(args[0])
 	if err != nil {
-		return c.fail(err)
+		return c.fail(pairTokenError("offer or response", err))
 	}
 	data, err := json.MarshalIndent(decoded, "", "  ")
 	if err != nil {
@@ -239,45 +235,58 @@ func (c *CLI) networkPairList(args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network pair list", args, "vm network pair list"))
 	}
-	pairs, err := c.Store.ListStackPairs()
+	pairs, err := c.Store.ListNetworkPairs()
 	if err != nil {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "PAIR\tROLE\tSTATE\tENDPOINT")
+	fmt.Fprintln(w, "PAIR\tLOCAL NETWORK\tREMOTE NETWORK\tEXCHANGE\tRUNTIME\tLAST HANDSHAKE\tENDPOINT")
 	for _, pair := range pairs {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", pair.ID, pair.Role, pair.State, pair.RemoteEndpoint)
+		observation := c.observePair(pair)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", pair.ID, pair.LocalNetworkName(),
+			pair.RemoteNetworkName, pair.ExchangeState, observation.Runtime,
+			formatPairHandshake(observation.LatestHandshake), pair.RemoteEndpoint)
 	}
 	_ = w.Flush()
 	return 0
+}
+
+type networkPairView struct {
+	Configuration domain.NetworkPair     `json:"configuration"`
+	Runtime       domain.PairObservation `json:"runtime"`
 }
 
 func (c *CLI) networkPairInspect(args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair inspect", "vm network pair inspect <pair>"))
 	}
-	pair, err := c.Store.StackPair(args[0])
+	pair, err := c.Store.NetworkPair(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
-	return c.writeJSON(pair)
+	return c.writeJSON(networkPairView{Configuration: pair, Runtime: c.observePair(pair)})
 }
 
 func (c *CLI) networkPairReconcile(args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair reconcile", "vm network pair reconcile <pair>"))
 	}
-	pair, err := c.Store.StackPair(args[0])
+	pair, err := c.Store.NetworkPair(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
-	if pair.State != domain.PairPaired {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair cannot be reconciled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "current state", Value: string(pair.State)}, {Label: "required state", Value: string(domain.PairPaired)}}, Hint: "complete the pairing exchange before reconciling it"})
+	if pair.ExchangeState != domain.PairConfigured {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair cannot be reconciled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "exchange state", Value: string(pair.ExchangeState)}, {Label: "required exchange state", Value: string(domain.PairConfigured)}}, Hint: "complete the pairing exchange before reconciling it"})
+	}
+	if pair.ProtocolVersion != 2 || len(pair.Segments) != 1 || pair.LocalNetworkID == "" {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "legacy stack pair cannot be reconciled as a network pair", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "configured network count", Value: strconv.Itoa(len(pair.Segments))}}, Hint: "remove the legacy pair on both hosts, then pair one network by name"})
 	}
 	if err := c.reconcilePair(pair); err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintf(c.Stdout, "reconciled %s\n", pair.ID)
+	observation := c.observePair(pair)
+	fmt.Fprintf(c.Stdout, "applied %s %s runtime=%s last-handshake=%s\n", pair.ID,
+		pair.LocalNetworkName(), observation.Runtime, formatPairHandshake(observation.LatestHandshake))
 	return 0
 }
 
@@ -285,7 +294,7 @@ func (c *CLI) networkPairCancel(args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair cancel", "vm network pair cancel <pair>"))
 	}
-	pair, err := c.Store.StackPair(args[0])
+	pair, err := c.Store.NetworkPair(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -300,7 +309,7 @@ func (c *CLI) networkPairRemove(args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair remove", "vm network pair remove <pair>"))
 	}
-	pair, err := c.Store.StackPair(args[0])
+	pair, err := c.Store.NetworkPair(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -316,7 +325,7 @@ func (c *CLI) networkPairRemove(args []string) int {
 	return 0
 }
 
-func (c *CLI) reconcilePair(pair domain.StackPair) error {
+func (c *CLI) reconcilePair(pair domain.NetworkPair) error {
 	if c.PairRuntime == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair runtime is unavailable", Fields: []diagnostic.Field{{Label: "required runtime", Value: "WireGuard"}}}
 	}
@@ -325,12 +334,28 @@ func (c *CLI) reconcilePair(pair domain.StackPair) error {
 	return c.PairRuntime.Reconcile(ctx, pair)
 }
 
-func (c *CLI) tryReconcilePair(pair domain.StackPair) {
+func (c *CLI) tryReconcilePair(pair domain.NetworkPair) {
 	if err := c.reconcilePair(pair); err == nil {
 		return
 	}
-	fmt.Fprintf(c.Stderr, "warning: network pair %s is saved but its runtime is not active\n", pair.ID)
+	fmt.Fprintf(c.Stderr, "warning: network pair %s is configured but its runtime is not active\n", pair.ID)
 	fmt.Fprintf(c.Stderr, "  hint: run `sudo vm --state-dir %q network pair reconcile %s`\n", c.Store.Dir(), pair.ID)
+}
+
+func (c *CLI) observePair(pair domain.NetworkPair) domain.PairObservation {
+	if c.PairRuntime == nil {
+		return domain.PairObservation{Runtime: domain.PairRuntimeUnknown, Detail: "pair runtime is unavailable", ObservedAt: time.Now().UTC()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return c.PairRuntime.ObservePair(ctx, pair)
+}
+
+func formatPairHandshake(value time.Time) string {
+	if value.IsZero() {
+		return "never"
+	}
+	return value.UTC().Format(time.RFC3339)
 }
 
 func (c *CLI) interactive() bool {
@@ -408,4 +433,13 @@ func validateAdvertisedEndpoint(value string) error {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "advertised endpoint is invalid", Fields: []diagnostic.Field{{Label: "received endpoint", Value: value}, {Label: "expected format", Value: "<numeric-IP>:<port>"}}, Cause: err}
 	}
 	return nil
+}
+
+func pairTokenError(kind string, cause error) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInvalidInput, Summary: "network pair token is invalid",
+		Fields: []diagnostic.Field{{Label: "expected token", Value: kind}, {Label: "reason", Value: cause.Error()}},
+		Hint:   "copy the complete token exactly as printed; create a new v2 offer when the token starts with vmp1",
+		Cause:  cause,
+	}
 }

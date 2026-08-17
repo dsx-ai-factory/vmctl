@@ -219,8 +219,8 @@ Ethernet segment: one endpoint belongs to the workload/host-side guest and the
 other belongs to its DPU. A future `paired` or `max_attachments: 2` network
 constraint could validate that topology and reduce repeated YAML, but it would
 not change the runtime datapath. This local topology is also unrelated to the
-cross-host `vm network pair` feature, which joins matching stack networks
-through WireGuard and VXLAN.
+cross-host `vm network pair` feature, which joins two selected managed networks
+through WireGuard and VXLAN regardless of stack ownership.
 
 Every added system needs values that are unique across all NICo stacks:
 
