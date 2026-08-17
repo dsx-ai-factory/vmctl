@@ -5,6 +5,10 @@ It aims to make VM lifecycle, flat L2 lab networks, PXE booting, and reusable
 Go-based profiles feel as approachable as a container CLI without hiding the
 machine model.
 
+Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) to build a two-VM Ubuntu
+lab, exercise `vm start` and `vm stop`, create networks, and connect a network
+across two hosts.
+
 The project is under active construction. The simple-PXE demonstration builds
 and runs four machines: a NAT gateway, a PXE server, a DHCP server, and a workload
 machine that installs minimal Ubuntu 26.04 over PXE.

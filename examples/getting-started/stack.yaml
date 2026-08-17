@@ -1,0 +1,35 @@
+name: getting-started
+
+images:
+  getting-started/network:
+    build: ../kubernetes-3-node/gateway
+  getting-started/ubuntu:
+    build: ../cross-node-dhcp/node
+
+networks:
+  lab: {}
+
+vms:
+  network:
+    image: getting-started/network
+    nics:
+      - network: lab
+        ip: 10.78.0.1/24
+    allow_egress: true
+    wait_ready: true
+    ready_timeout: 10m
+
+  ubuntu:
+    image: getting-started/ubuntu
+    nics:
+      - network: lab
+    env:
+      DHCP_ROLE: client
+    probes:
+      readiness:
+        provider: cloud-init
+        success_marker: VM-CROSS-NODE-DHCP/1 READY client
+        failure_marker: VM-CROSS-NODE-DHCP/1 ERROR
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [network]
