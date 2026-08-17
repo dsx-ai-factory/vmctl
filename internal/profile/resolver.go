@@ -253,6 +253,21 @@ func validate(definition profileapi.Definition) error {
 	if definition.CPUs < 0 || definition.MemoryMiB < 0 {
 		return fmt.Errorf("profile %q has invalid resource defaults", definition.Name)
 	}
+	seenNICs := make(map[string]struct{}, len(definition.NICs))
+	optionalNIC := false
+	for _, nic := range definition.NICs {
+		if !namePattern.MatchString(nic.Role) {
+			return fmt.Errorf("profile %q has invalid NIC role %q", definition.Name, nic.Role)
+		}
+		if _, exists := seenNICs[nic.Role]; exists {
+			return fmt.Errorf("profile %q repeats NIC role %q", definition.Name, nic.Role)
+		}
+		if optionalNIC && !nic.Optional {
+			return fmt.Errorf("profile %q has required NIC role %q after an optional role", definition.Name, nic.Role)
+		}
+		optionalNIC = optionalNIC || nic.Optional
+		seenNICs[nic.Role] = struct{}{}
+	}
 	if err := guestenv.Validate(definition.Environment); err != nil {
 		return fmt.Errorf("profile %q has invalid environment defaults: %w", definition.Name, err)
 	}

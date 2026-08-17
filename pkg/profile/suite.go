@@ -403,6 +403,7 @@ func validateDefinition(definition Definition) error {
 		return fmt.Errorf("profile %q has invalid resource defaults", definition.Name)
 	}
 	seen := make(map[string]struct{}, len(definition.NICs))
+	optional := false
 	for _, nic := range definition.NICs {
 		if !validName(nic.Role) {
 			return fmt.Errorf("profile %q has invalid NIC role %q", definition.Name, nic.Role)
@@ -410,6 +411,10 @@ func validateDefinition(definition Definition) error {
 		if _, exists := seen[nic.Role]; exists {
 			return fmt.Errorf("profile %q repeats NIC role %q", definition.Name, nic.Role)
 		}
+		if optional && !nic.Optional {
+			return fmt.Errorf("profile %q has required NIC role %q after an optional role", definition.Name, nic.Role)
+		}
+		optional = optional || nic.Optional
 		seen[nic.Role] = struct{}{}
 	}
 	return nil

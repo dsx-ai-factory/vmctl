@@ -80,14 +80,16 @@ build {
       print(ipaddress.ip_interface(sys.argv[1]))
       PY
       )
-      wanted=$(printf '%s' "$ENDPOINT_MAC" | tr 'A-F' 'a-f')
-      current=
-      for address_file in /sys/class/net/*/address; do
-        [ "$(cat "$address_file")" = "$wanted" ] || continue
-        current=$(basename "$(dirname "$address_file")")
-        break
-      done
-      [ -n "$current" ] || {
+      interface_for_mac() {
+        wanted=$(printf '%s' "$1" | tr 'A-F' 'a-f')
+        for address_file in /sys/class/net/*/address; do
+          [ "$(cat "$address_file")" = "$wanted" ] || continue
+          basename "$(dirname "$address_file")"
+          return 0
+        done
+        return 1
+      }
+      current=$(interface_for_mac "$ENDPOINT_MAC") || {
         echo "interface with MAC $ENDPOINT_MAC was not found" >&2
         exit 1
       }
@@ -100,10 +102,36 @@ build {
       ip address add "$ipaddress" dev "$ENDPOINT_INTERFACE"
       ip link set dev "$ENDPOINT_INTERFACE" up
 
+      if [ -n "$${ENDPOINT_MANAGEMENT_MAC:-}" ] || [ -n "$${ENDPOINT_MANAGEMENT_ADDRESS:-}" ]; then
+        : "$${ENDPOINT_MANAGEMENT_MAC:?ENDPOINT_MANAGEMENT_MAC is required}"
+        : "$${ENDPOINT_MANAGEMENT_ADDRESS:?ENDPOINT_MANAGEMENT_ADDRESS is required}"
+        management=$(interface_for_mac "$ENDPOINT_MANAGEMENT_MAC")
+        management_address=$(python3 - "$ENDPOINT_MANAGEMENT_ADDRESS" <<'PY'
+      import ipaddress
+      import sys
+      print(ipaddress.ip_interface(sys.argv[1]))
+      PY
+        )
+        ip address flush dev "$management"
+        ip address add "$management_address" dev "$management"
+        ip link set dev "$management" up
+        systemctl enable --now vm-endpoint-probe.service
+      fi
+
       : > /run/vm-behavioral-endpoint-ready
       printf "%s\\n" "VM-BEHAVIORAL-ENDPOINT/1 READY" >/dev/ttyS0
       trap - EXIT
     SCRIPT
+  }
+
+  provisioner "file" {
+    source      = "vm-endpoint-probe.py"
+    destination = "/tmp/vm-endpoint-probe"
+  }
+
+  provisioner "file" {
+    source      = "vm-endpoint-probe.service"
+    destination = "/tmp/vm-endpoint-probe.service"
   }
 
   provisioner "file" {
@@ -133,6 +161,8 @@ build {
       "sudo systemctl mask systemd-networkd-wait-online.service",
       "sudo install -d -m 0755 /usr/local/libexec",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
+      "sudo install -m 0755 /tmp/vm-endpoint-probe /usr/local/libexec/vm-endpoint-probe",
+      "sudo install -m 0644 /tmp/vm-endpoint-probe.service /etc/systemd/system/vm-endpoint-probe.service",
       "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
       "sudo systemctl enable vm-vsock-ssh.service",
       "sudo cloud-init clean --logs",

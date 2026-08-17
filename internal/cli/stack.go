@@ -199,7 +199,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			return c.fail(err)
 		}
 		profileDefinitions[name] = definition
-		if definition != nil && len(definition.NICs) != 0 && len(vm.NICs) != len(definition.NICs) {
+		if definition != nil && len(definition.NICs) != 0 && !profileNICCountValid(*definition, len(vm.NICs)) {
 			return c.fail(profileNICCountError(*definition, len(vm.NICs)))
 		}
 		if definition != nil && len(definition.Environment) != 0 {

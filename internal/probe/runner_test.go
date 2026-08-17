@@ -69,13 +69,14 @@ func TestHTTPProviderUsesVsockDialerAndRejectsRedirect(t *testing.T) {
 			if request.URL.Path != "/healthz" {
 				t.Errorf("path = %q", request.URL.Path)
 			}
-			_, _ = server.Write([]byte("HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 8\r\n\r\nredirect"))
+			_, _ = server.Write([]byte("HTTP/1.1 302 Found\r\nLocation: /ok\r\nX-VM-Probe-Detail: deployment failed at agent enrollment\r\nContent-Length: 8\r\n\r\nredirect"))
 		}()
 		return client, nil
 	}}}
 	spec := domain.ProbeSpec{Provider: "http", Method: "GET", Port: 8080, Path: "/healthz", SuccessStatuses: []int{200}}
 	observation := provider.Check(context.Background(), domain.Machine{VsockCID: 42}, spec)
-	if observation.Status != domain.ProbeUnhealthy || !strings.Contains(observation.Detail, "302") {
+	if observation.Status != domain.ProbeUnhealthy || !strings.Contains(observation.Detail, "302") ||
+		!strings.Contains(observation.Detail, "deployment failed at agent enrollment") {
 		t.Fatalf("observation = %#v", observation)
 	}
 }

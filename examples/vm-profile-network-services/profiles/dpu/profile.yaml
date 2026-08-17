@@ -1,5 +1,5 @@
 name: dpu
-description: OVS behavioral DPU with host-facing and fabric ports
+description: OVS DPU with standalone and real NICo-agent behavioral-HBN modes
 image:
   name: profile/network-services/dpu
   build: image
@@ -9,3 +9,5 @@ defaults:
   nics:
     - role: host-facing
     - role: fabric
+    - role: admin
+      optional: true

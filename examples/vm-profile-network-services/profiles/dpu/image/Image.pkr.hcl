@@ -114,9 +114,19 @@ build {
           ovs-vsctl set interface fabric0 mtu_request="$DPU_MTU"
           ip link set dev "$DPU_BRIDGE" up
           ;;
-        nico-fnn-adapter)
-          : "$${DPU_FABRIC_ADDRESS:?DPU_FABRIC_ADDRESS is required in adapter mode}"
-          : "$${DPU_ADAPTER_TOKEN:?DPU_ADAPTER_TOKEN is required in adapter mode}"
+        nico-dpu-agent)
+          : "$${DPU_FABRIC_ADDRESS:?DPU_FABRIC_ADDRESS is required in agent mode}"
+          : "$${DPU_FABRIC_PEER_IP:?DPU_FABRIC_PEER_IP is required in agent mode}"
+          : "$${DPU_ADMIN_MAC:?DPU_ADMIN_MAC is required in agent mode}"
+          : "$${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required in agent mode}"
+          : "$${DPU_BOOTSTRAP_TOKEN:?DPU_BOOTSTRAP_TOKEN is required in agent mode}"
+          : "$${NICO_CORE_API:?NICO_CORE_API is required in agent mode}"
+          : "$${NICO_PXE_URL:?NICO_PXE_URL is required in agent mode}"
+          : "$${NICO_DPU_AGENT_IMAGE:?NICO_DPU_AGENT_IMAGE is required in agent mode}"
+          : "$${NVUE_USERNAME:?NVUE_USERNAME is required in agent mode}"
+          : "$${NVUE_PASSWORD:?NVUE_PASSWORD is required in agent mode}"
+          rename_interface "$DPU_ADMIN_MAC" admin0
+          ip link set dev admin0 up
           fabric_address=$(python3 - "$DPU_FABRIC_ADDRESS" <<'PY'
       import ipaddress
       import sys
@@ -125,8 +135,32 @@ build {
           )
           ip address flush dev fabric0
           ip address add "$fabric_address" dev fabric0
+          cat >/etc/systemd/network/00-vm-nico-fabric.network <<EOF
+      [Match]
+      Name=fabric0
+
+      [Network]
+      Address=$fabric_address
+      Gateway=10.120.0.1
+      EOF
+          cat >/etc/systemd/network/01-vm-nico-admin.network <<'EOF'
+      [Match]
+      Name=admin0
+
+      [Network]
+      DHCP=ipv4
+
+      [DHCPv4]
+      ClientIdentifier=mac
+      UseRoutes=no
+      EOF
+          systemctl restart systemd-networkd
+          grep -q '[[:space:]]nico-api\.lab\.nico\([[:space:]]\|$\)' /etc/hosts ||
+            printf '%s\n' '10.120.0.176 nico-api.lab.nico' >>/etc/hosts
           ovs-vsctl --if-exists del-br "$DPU_BRIDGE"
           ovs-vsctl --if-exists del-br br-vpc
+          export DPU_FABRIC_IP=$${fabric_address%/*}
+          printf 'DPU_FABRIC_IP=%s\n' "$DPU_FABRIC_IP" >>/etc/vm/environment
           systemctl enable --now vm-nico-fnn-adapter.service
           ;;
         *)
@@ -168,11 +202,16 @@ build {
     destination = "/tmp/vm-nico-fnn-adapter.service"
   }
 
+  provisioner "file" {
+    source      = "vm-nico-dpu-agent.service"
+    destination = "/tmp/vm-nico-dpu-agent.service"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openvswitch-switch python3 socat",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openvswitch-switch openssl podman python3 socat",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
@@ -181,6 +220,12 @@ build {
       "sudo install -m 0755 /tmp/vm-nico-fnn-adapter /usr/local/libexec/vm-nico-fnn-adapter",
       "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
       "sudo install -m 0644 /tmp/vm-nico-fnn-adapter.service /etc/systemd/system/vm-nico-fnn-adapter.service",
+      "sudo install -m 0644 /tmp/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dpu-agent.service",
+      "sudo install -d -m 0700 /etc/vm-nico-hbn",
+      "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=vm-nico-hbn -keyout /etc/vm-nico-hbn/tls.key -out /etc/vm-nico-hbn/tls.crt",
+      "sudo chmod 0600 /etc/vm-nico-hbn/tls.key",
+      "sudo install -d -m 0755 /etc/containers/registries.conf.d",
+      "printf '%s\n' '[[registry]]' 'location = \"10.120.0.1:5000\"' 'insecure = true' | sudo tee /etc/containers/registries.conf.d/nico-lab.conf >/dev/null",
       "sudo systemctl enable vm-vsock-ssh.service",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",

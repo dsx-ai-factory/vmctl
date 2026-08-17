@@ -11,7 +11,7 @@ import (
 func TestLoadEmbeddedSuiteMergesDefaultsAndStreamsBuildContext(t *testing.T) {
 	files := fstest.MapFS{
 		"profiles/defaults.yaml":                        {Data: []byte("name: network-services\ndescription: Network appliances\ndefaults:\n  arch: x86_64\n  cpus: 2\n  memory_mib: 2048\n  nic_model: virtio-net-pci\n  environment:\n    LOG_LEVEL: info\n")},
-		"profiles/dhcp-server/profile.yaml":             {Data: []byte("name: dhcp-server\ndescription: DHCP appliance\nimage:\n  name: services/dhcp\n  build: image\ndefaults:\n  cpus: 4\n  nics:\n    - role: service\n  environment:\n    DHCP_LEASE: 12h\n")},
+		"profiles/dhcp-server/profile.yaml":             {Data: []byte("name: dhcp-server\ndescription: DHCP appliance\nimage:\n  name: services/dhcp\n  build: image\ndefaults:\n  cpus: 4\n  nics:\n    - role: service\n    - role: admin\n      optional: true\n  environment:\n    DHCP_LEASE: 12h\n")},
 		"profiles/dhcp-server/image/Image.pkr.hcl":      {Data: []byte("packer {}\n")},
 		"profiles/dhcp-server/image/scripts/install.sh": {Data: []byte("#!/bin/sh\n"), Mode: 0o755},
 	}
@@ -29,6 +29,9 @@ func TestLoadEmbeddedSuiteMergesDefaultsAndStreamsBuildContext(t *testing.T) {
 	}
 	if definition.DefinitionDigest == "" || definition.BuildDigest == "" {
 		t.Fatalf("missing digests: %#v", definition)
+	}
+	if len(definition.NICs) != 2 || definition.NICs[0].Optional || !definition.NICs[1].Optional {
+		t.Fatalf("NIC defaults = %#v", definition.NICs)
 	}
 	var archive bytes.Buffer
 	if err := suite.WriteBuildContext(&archive, "dhcp-server"); err != nil {
@@ -52,6 +55,17 @@ func TestLoadEmbeddedSuiteMergesDefaultsAndStreamsBuildContext(t *testing.T) {
 	}
 	if seen["Image.pkr.hcl"] != "packer {}\n" || seen["scripts/install.sh"] != "#!/bin/sh\n" {
 		t.Fatalf("archive entries = %#v", seen)
+	}
+}
+
+func TestLoadEmbeddedSuiteRejectsRequiredNICAfterOptionalNIC(t *testing.T) {
+	files := fstest.MapFS{
+		"profiles/defaults.yaml":            {Data: []byte("name: suite\ndefaults: {arch: x86_64, cpus: 1, memory_mib: 512}\n")},
+		"profiles/node/profile.yaml":        {Data: []byte("name: node\nimage: {name: suite/node, build: image}\ndefaults:\n  nics:\n    - {role: admin, optional: true}\n    - {role: service}\n")},
+		"profiles/node/image/Image.pkr.hcl": {Data: []byte("packer {}\n")},
+	}
+	if _, err := LoadEmbedded(files, "profiles"); err == nil {
+		t.Fatal("LoadEmbedded accepted a required NIC after an optional NIC")
 	}
 }
 

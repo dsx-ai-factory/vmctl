@@ -28,7 +28,8 @@ type Definition struct {
 }
 
 type NIC struct {
-	Role string `json:"role" yaml:"role"`
+	Role     string `json:"role" yaml:"role"`
+	Optional bool   `json:"optional,omitempty" yaml:"optional,omitempty"`
 }
 
 type Image struct {

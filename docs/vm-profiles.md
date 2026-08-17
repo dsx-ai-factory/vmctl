@@ -79,8 +79,11 @@ passes that directory through its normal image-builder interface.
 
 Resolution order is platform defaults, suite defaults, selected profile
 defaults, then explicit CLI or stack values. Profiles may declare logical NIC
-roles, but callers provide deployment-specific network names. Secrets and host
-environment values belong in CLI or stack input, not reusable profile YAML.
+roles, but callers provide deployment-specific network names. NIC roles are
+ordered. Trailing roles may set `optional: true`; callers may omit those roles,
+but must provide every required role and may not exceed the declared list.
+Secrets and host environment values belong in CLI or stack input, not reusable
+profile YAML.
 
 The suite executable protocol is versioned and read-only:
 
@@ -115,5 +118,6 @@ and host-derived values stay in explicit CLI or stack configuration.
 The [`examples/behavioral-dpu`](../examples/behavioral-dpu) stack demonstrates
 how profiles and deployment configuration divide responsibility for a
 multi-NIC appliance. The DPU profile owns OVS and expects ordered host-facing
-and fabric roles. The stack owns both network names, stable MAC addresses, and
-the runtime values used by the guest to map those MACs to OVS ports.
+and fabric roles, plus an optional trailing admin role for NICo DHCP/PXE
+bootstrap. The stack owns the network names, stable MAC addresses, and runtime
+values used by the guest to map those MACs to their appliance roles.

@@ -74,15 +74,36 @@ func TestBehavioralDPUAdapterIsFailClosedAndNICoIdentified(t *testing.T) {
 	root := filepath.Join("..", "..")
 	image := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "Image.pkr.hcl")
 	adapter := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "nico-fnn-adapter.py")
-	for _, want := range []string{"nico-fnn-adapter", "ovs-vsctl --if-exists del-br br-vpc", "DPU_ADAPTER_TOKEN", "DPU_FABRIC_ADDRESS"} {
+	agentService := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "vm-nico-dpu-agent.service")
+	for _, want := range []string{"nico-fnn-adapter", "ovs-vsctl --if-exists del-br br-vpc", "DPU_BOOTSTRAP_TOKEN", "DPU_FABRIC_ADDRESS", "DPU_ADMIN_MAC", "DPU_FACTORY_MAC", "rename_interface \"$DPU_ADMIN_MAC\" admin0", "NICO_PXE_URL", "00-vm-nico-fabric.network", "Address=$fabric_address", "01-vm-nico-admin.network", "Name=admin0", "DHCP=ipv4", "ClientIdentifier=mac", "UseRoutes=no", "vm-nico-dpu-agent.service"} {
 		if !strings.Contains(image, want) {
 			t.Fatalf("DPU adapter image contract is missing %q", want)
 		}
 	}
-	for _, want := range []string{"version", "vpc_id", "prefix_id", "options:key=", "nico-vpc-id", "ThreadingHTTPServer", "hmac.compare_digest"} {
+	for _, want := range []string{"/nvue_v1/revision", "/v1/enroll", "options:key=", "nico-nvue-revision", "ThreadingHTTPServer", "hmac.compare_digest", "pf0hpf_if", `{"build": "HBN 3.2.0"}`, "service_", "journalctl", "recent_log", "enrollment_from_pxe", "configure_bootstrap_routes", "admin_nameservers", `run("resolvectl", "dns", "admin0")`, `DATA_DIR / "nameservers"`, "admin0 has no DHCP-provided nameservers", "NICO_CORE_API", "NICO_PXE_URL", "/api/v0/cloud-init/user-data", "/api/v0/tls/root_ca", "PXE bootstrap pending", "10.124.0.0/24"} {
 		if !strings.Contains(adapter, want) {
 			t.Fatalf("behavioral FNN adapter is missing %q", want)
 		}
+	}
+	for _, want := range []string{
+		"is-fake-dpu = false", "root_ca", "machine_interface_id", "interface-id =", "version-check-secs = 600",
+		`"block_devices": []`, `"infiniband_interfaces": []`, `"gpus": []`,
+		`"memory_devices": []`, `"cpu_info": []`, `"switches": []`,
+		`Unspecified Base Board Serial Number`, `Unspecified Chassis Board Serial Number`,
+		`MACHINE_ID_RE = re.compile(r"spiffe://[^/]+/[^/]+/machine/([a-z0-9]+)")`,
+	} {
+		if !strings.Contains(adapter, want) {
+			t.Fatalf("DPU self-registration contract is missing %q", want)
+		}
+	}
+	if strings.Contains(adapter, "machine/([0-9a-fA-F-]{36})") {
+		t.Fatal("DPU certificate parsing must not assume NICo machine IDs are UUIDs")
+	}
+	if strings.Contains(agentService, "--override-machine-id") {
+		t.Fatal("real DPU agent must self-register instead of receiving a tower-selected machine ID")
+	}
+	if !strings.Contains(agentService, "/data:Z,ro") {
+		t.Fatal("real DPU agent must consume the guest-owned hardware discovery snapshot")
 	}
 }
 

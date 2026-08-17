@@ -21,7 +21,8 @@ for required_path in \
   helm-prereqs/setup.sh \
   helm/Chart.yaml \
   pxe/scout-firmware-scripts \
-  crates/api/Cargo.toml; do
+  crates/api/Cargo.toml \
+  crates/bmc-mock/Dockerfile; do
   if [ ! -e "$source_dir/$required_path" ]; then
     echo "infra-controller checkout is incomplete: missing $required_path" >&2
     echo "disable sparse checkout or use a complete clone" >&2
@@ -35,6 +36,8 @@ short_revision=$(printf '%.12s' "$actual_revision")
 build_image="$registry/build-container:$tag-amd64"
 runtime_image="$registry/runtime-container:$tag-amd64"
 core_image="$registry/nvmetal-carbide:$tag"
+agent_image="$registry/forge-dpu-agent:$tag"
+bmc_image="$registry/bmc-mock:$tag"
 rest_images="nico-rest-api nico-rest-workflow nico-rest-site-manager nico-rest-site-agent nico-rest-db nico-rest-cert-manager"
 
 if ! curl -fsS http://localhost:5000/v2/ >/dev/null 2>&1; then
@@ -70,6 +73,23 @@ docker buildx build --platform linux/amd64 --push \
   --file "$source_dir/dev/docker/Dockerfile.release-container-sa-x86_64" \
   --tag "$core_image" "$source_dir"
 
+# Package the exact agent binary from the pinned Core build. The DPU VM runs
+# this image unchanged; only its NVUE/HBN target is behavioral in QEMU.
+docker buildx build --platform linux/amd64 --push \
+  --build-arg "NICO_RUNTIME_IMAGE=$runtime_image" \
+  --build-arg "NICO_CORE_IMAGE=$core_image" \
+  --build-arg "NICO_GIT_REVISION=$actual_revision" \
+  --file "$example_dir/images/dpu-agent/Dockerfile" \
+  --tag "$agent_image" "$example_dir"
+
+# Package NICo's own standalone Redfish simulator. One instance runs in each
+# BMC VM, behind the same HTTPS contract used by production Site Explorer.
+docker buildx build --platform linux/amd64 --push \
+  --build-arg "VERSION=$actual_revision" \
+  --build-arg "CI_COMMIT_SHORT_SHA=$short_revision" \
+  --file "$source_dir/crates/bmc-mock/Dockerfile" \
+  --tag "$bmc_image" "$source_dir"
+
 for image in $rest_images; do
   docker buildx build --platform linux/amd64 --push \
     --build-arg TARGETOS=linux \
@@ -81,3 +101,5 @@ for image in $rest_images; do
 done
 
 echo "$core_image"
+echo "$agent_image"
+echo "$bmc_image"

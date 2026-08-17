@@ -1,16 +1,22 @@
 # NICo end-to-end lab
 
+Detailed stage documentation is organized in [`docs/`](docs/README.md):
+architecture, control-plane bring-up, tower deployment, DPU discovery, VPC
+lifecycle, and troubleshooting.
+
 This example is being built in acceptance tiers. The first runnable tier boots
 three dedicated K3s site-controller VMs, a separate `nico-tower` deployment
-VM, and two workload/behavioral-DPU pairs for NVIDIA Infra Controller (NICo).
+VM, and two workload/real-agent DPU pairs with distinct host- and DPU-BMC
+guests for NVIDIA Infra Controller (NICo).
 The controllers do not overlap with the managed dataplane VMs.
 
-The stack has two isolated L2 planes:
+The stack has five isolated L2 networks:
 
 - `site-controller` (`10.120.0.0/24`) carries the Kubernetes API, K3s Flannel,
-  and externally addressed NICo services;
-- `oob` (`10.121.0.0/24`) will carry NICo DHCP, DNS, PXE, NTP, BMC, and machine
-  discovery traffic.
+  externally addressed NICo services, and the DPU VXLAN underlay;
+- `oob` (`10.121.0.0/24`) carries NICo DHCP, DNS, PXE, NTP, BMC, and machine
+  discovery traffic;
+- `admin` (`10.124.0.0/24`) carries each DPU's NICo DHCP/PXE bootstrap identity;
 - `workload-1` and `workload-2` are private two-endpoint links. Their only
   path to one another is through OVS inside the two DPU guests and a VXLAN on
   the site-controller underlay.
@@ -38,22 +44,30 @@ boundary. A simulated hardware component is acceptable only behind the same
 interface and lifecycle contract used in production, and the example must name
 that simulated boundary.
 
-The current behavioral VPC tier does not yet satisfy this final contract: tower
-extracts NICo's allocated VNI and submits desired state directly to the custom
-DPU adapters, while control-plane bootstrap and several verification steps use
-host-side `vm shell`. These are accepted incremental proofs, not the intended
-end state. The planned real-agent tier must make NICo Core generate managed-host
-network intent, have the upstream DPU agent consume and acknowledge it, and
-leave only the HBN/BlueField boundary explicitly simulated.
+The current real-agent tier satisfies this ownership contract. NICo Core
+generates managed-host network intent, the unmodified agent binary from the
+pinned Core build consumes and acknowledges it, and tower never submits a VNI
+or other network intent to a DPU. Generic QEMU cannot reproduce BlueField
+representors or production HBN, so each DPU exposes an NVUE-compatible HTTPS
+service that projects agent-submitted bridge/VLAN/VNI configuration onto real
+OVS. That NVUE/HBN hardware boundary is the only simulated dataplane component.
+Machine inventory is not synthesized by `machine-a-tron`. Tower declares
+Expected Machines through NICo REST, each BMC obtains its address through the
+OOB DHCP relay, and the real Site Explorer consumes the pinned NICo `bmc-mock`
+Redfish implementation. DPU guests self-register through Core's production
+`DiscoverMachine` flow. The upstream Redfish simulator is the explicit BMC
+hardware boundary; it does not create Core rows or host/DPU associations.
 
 ## Control-plane bring-up
 
 Requirements are Linux/KVM, QEMU, Packer 1.14 or newer, at least 40 GiB of
 available RAM, and enough host storage for three sparse 40 GiB controller
-disks. Build the repository-local CLI and run:
+disks. Build the repository-local CLI, install the repository's profile suite,
+and run:
 
 ```sh
 just build
+go install ./examples/vm-profile-network-services
 export NICO_E2E_TOWER_TOKEN="$(openssl rand -hex 32)"
 export NICO_E2E_DPU_TOKEN="$(openssl rand -hex 32)"
 ./examples/nico-e2e/run-control-plane.sh
@@ -67,17 +81,13 @@ The example reuses the immutable, pinned gateway template from
 `examples/kubernetes-3-node` and carries a dedicated site-controller template
 with the same pinned Ubuntu and K3s inputs. Its 40 GiB disk is required to
 unpack the NICo runtime image alongside K3s, Vault, and Postgres. Runtime
-network configuration is replaced for the NICo dual-plane topology. All state
+network configuration is replaced for the NICo multi-plane topology. All state
 remains repository-local in `.state/`.
 
-Success means shell access works on all three site controllers, both lab
-planes are reachable from every controller, DNS and egress work through the
-gateway, and this command shows exactly three Ready nodes:
-
-```sh
-build/bin/vm --state-dir .state shell site-controller-1 -- \
-  sudo k3s kubectl get nodes -o wide
-```
+The gateway and controllers configure themselves during first boot. A shared
+lab-only K3s token is resolved from `NICO_E2E_TOWER_TOKEN`; controller 1 forms
+the server and controllers 2 and 3 join it before tower is allowed to start.
+No host-side guest shell orchestration is part of bring-up.
 
 Rerun verification independently with:
 
@@ -85,12 +95,25 @@ Rerun verification independently with:
 ./examples/nico-e2e/verify-control-plane.sh
 ```
 
-## NICo Core, REST, and behavioral VPC deployment
+## NICo Core, REST, and real-agent VPC deployment
 
-The deployment installs NICo API and BMC proxy, NICo REST and its development
-Keycloak, plus the upstream Postgres, Temporal, Vault, cert-manager,
-external-secrets, and MetalLB prerequisites. It intentionally skips the real
-DPF operator, Flow, DHCP/PXE, and machine simulation.
+The deployment installs NICo API, BMC proxy, DHCP, DNS, NTP, PXE, and Site
+Explorer, NICo REST and its development Keycloak, plus the upstream Postgres,
+Temporal, Vault, cert-manager, external-secrets, and MetalLB prerequisites.
+DHCP points at the live Unbound resolver (`10.121.0.161`), NTP
+(`10.121.0.162`), and PXE (`10.121.0.163`) services rather than chart
+placeholders. Unbound serves the legacy `carbide-*.forge` records required by
+the unmodified production DPU agent and forwards other queries to cluster DNS;
+NICo's authoritative DNS remains cluster-internal. Tower configures the PXE VIP
+to preserve source addresses, declares both Expected Machines, and lets Site
+Explorer form the predicted host/DPU relationships from the real BMC and agent
+discoveries. Tower verifies those relationships through Core's authenticated
+operator inventory. This tier consumes PXE cloud-init and its CA for DPU
+identity; PXE OS artifacts and host scout remain part of the next tier. The
+deployment intentionally skips the
+real DPF operator and Flow. This tier discovers and associates the
+two managed systems without an in-cluster machine simulator; PXE/scout is the
+next lifecycle tier.
 
 The `nico-tower` image clones the exact `infra-controller` revision recorded in
 `versions.env` while the image is built. It also contains the checksum-pinned
@@ -112,12 +135,21 @@ the control plane with both tokens still exported, and wait for the tower:
 
 The tower waits until exactly three Kubernetes nodes are Ready, applies the
 lab-only Vault resource and Postgres volume overrides, invokes the pinned
-upstream `helm-prereqs/setup.sh`, creates a real FNN VPC and prefix through
-NICo REST, and reports health over a machine-private vsock endpoint. It then
-submits the allocated VNI and resource IDs to authenticated adapters inside
-both DPU VMs. Before that submission, both adapters are required to be
-fail-closed. REST components use one replica in this workstation lab; Core
-Postgres and Vault retain three replicas.
+upstream `helm-prereqs/setup.sh`. Each DPU agent self-registers with Core and
+receives its machine certificate through `DiscoverMachine`. Its admin NIC uses
+the Redfish-discovered DPU OOB MAC, gets a Core-owned address from NICo DHCP,
+and fetches the interface ID, generated
+agent configuration, and bootstrap CA directly from NICo PXE/cloud-init. Core
+authenticates discovery against that request source with insecure discovery
+disabled. Tower declares Expected Machines through REST, waits for both host
+and DPU BMCs to enter through NICo DHCP and Site Explorer, and observes each
+agent self-enroll through PXE. The pre-scout REST machine inventory intentionally
+omits predicted hosts, so tower uses Core's authenticated operator inventory to
+verify each host's BMC identity and DPU ID plus each DPU's host ID and discovery
+serial. This tier stops there: reaching `Ready` requires the subsequent
+PXE/scout lifecycle, so tower does not create instances or claim VPC acceptance
+yet. REST components use one replica in this workstation lab; Core Postgres and
+Vault retain three.
 
 For a host-local unauthenticated registry, publish it on port 5000, tag the
 Core and REST images below `localhost:5000/nico`, and use
@@ -126,8 +158,8 @@ the host-side registry, and K3s is configured to use its HTTP endpoint.
 
 The example includes an amd64-only local build path for this x86 VM lab. It
 starts a loopback-only Docker Registry container named `nico-e2e-registry` when
-needed and checksum/revision-gates the source before building Core and the six
-REST images required by the lab:
+needed and checksum/revision-gates the source before building Core, the six
+REST images and the exact pinned DPU-agent package:
 
 ```sh
 NICO_CORE_IMAGE_TAG=nico-e2e \
@@ -147,16 +179,20 @@ Run the destructive create/delete/recreate proof independently with:
 ./examples/nico-e2e/verify-vpc-lifecycle.sh
 ```
 
-The VPC proof uses NICo's real REST/Core resource lifecycle and allocated VNI,
-but its DPU endpoint is explicitly a behavioral FNN adapter. It is not the
-upstream DPU agent, NVUE, HBN, the DPF operator, or BlueField emulation. The
-adapter reconciles real OVS VXLAN state and persists its last version so a
-service restart restores the same dataplane.
+The VPC scripts remain the intended next-stage acceptance, but tower does not
+invoke them until PXE/scout has driven both hosts to `Ready`. Host verification
+for this tier observes tower health and the published NICo API only.
+
+The agent is real and its Core/NVUE lifecycle is exercised. HBN and BlueField
+remain behavioral: the VM NVUE service translates the agent's submitted host
+access VLAN and VNI into an OVS VXLAN between the two DPU guests. This does not
+claim PCIe, representor, EVPN control-plane, offload, DPF, or BlueField fidelity.
 
 Tower health requires Core and REST deployments available, the three-replica
 Postgres and Vault clusters healthy, every PVC bound, and the NICo API assigned
-the expected `10.120.0.176` MetalLB VIP. It also requires the VPC/prefix and
-both DPU adapters to reconcile successfully. The lab shortens REST's inventory
+the expected `10.120.0.176` MetalLB VIP. It also requires two distinct
+BMC-discovered host identities whose declared DPU serial relationships match
+the two active real agents. The lab shortens REST's inventory
 reconciliation schedule to ten seconds so lifecycle acceptance does not wait
 on the production-oriented three-minute default. The stack publishes the NICo
 API and debug UI through `nico-gateway` on host loopback. Open:
@@ -166,15 +202,8 @@ https://127.0.0.1:8443/admin/
 ```
 
 The pinned NICo revision uses HTTP Basic authentication with username `admin`.
-For diagnostics, read its generated password from the Kubernetes secret on the
-tower with:
-
-```sh
-build/bin/vm --state-dir .state shell nico-tower -- \
-  sudo env KUBECONFIG=/etc/nico-tower/kubeconfig.yaml \
-  kubectl -n nico-system get secret nico-api-web-basic-auth \
-  -o 'jsonpath={.data.password}' | base64 -d; echo
-```
+Its generated password remains inside the cluster; routine host acceptance
+does not retrieve it or enter tower through `vm shell`.
 
 The browser may warn about the lab TLS certificate because its hostname does
 not match `127.0.0.1`. The gateway proxy is installed during control-plane
@@ -199,7 +228,7 @@ separate host-side container after the lab no longer needs its images:
 docker rm -f nico-e2e-registry
 ```
 
-The next acceptance tier adds the 12 managed host, DPU, host-BMC, and DPU-BMC
-VMs and then enables only the NICo services needed for their lifecycle tests.
+The next acceptance tier adds the PXE/scout host lifecycle needed to reach
+`Ready`, then reenables the existing instance/VPC create-delete-recreate proof.
 
 Artifact and upstream provenance is recorded in [SOURCES.md](SOURCES.md).

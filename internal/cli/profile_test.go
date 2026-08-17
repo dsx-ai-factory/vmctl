@@ -124,6 +124,24 @@ func TestProfileRunRejectsMissingAndStaleBuildBeforeBackendMutation(t *testing.T
 	}
 }
 
+func TestProfileNICCountAllowsOnlyTrailingOptionalRoles(t *testing.T) {
+	definition := profileapi.Definition{NICs: []profileapi.NIC{
+		{Role: "host-facing"},
+		{Role: "fabric"},
+		{Role: "admin", Optional: true},
+	}}
+	for _, count := range []int{2, 3} {
+		if !profileNICCountValid(definition, count) {
+			t.Fatalf("NIC count %d rejected", count)
+		}
+	}
+	for _, count := range []int{0, 1, 4} {
+		if profileNICCountValid(definition, count) {
+			t.Fatalf("NIC count %d accepted", count)
+		}
+	}
+}
+
 func TestStackBuildAndUpUseProfileWithoutImageField(t *testing.T) {
 	resolver := profileResolverFixture(t)
 	directory := t.TempDir()

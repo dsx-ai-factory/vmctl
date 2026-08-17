@@ -96,6 +96,10 @@ build {
     destination = "/tmp/nico-vpc"
   }
   provisioner "file" {
+    source      = "nico-agent-enroll.sh"
+    destination = "/tmp/nico-agent-enroll"
+  }
+  provisioner "file" {
     source      = "status.py"
     destination = "/tmp/nico-tower-status"
   }
@@ -123,7 +127,6 @@ build {
     source      = "../values/vault.yaml"
     destination = "/tmp/vault.yaml"
   }
-
   provisioner "shell" {
     environment_vars = [
       "NICO_GIT_URL=${local.nico_git_url}",
@@ -160,6 +163,7 @@ build {
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0755 /tmp/nico-tower-deploy /opt/nico/bin/deploy",
       "sudo install -m 0755 /tmp/nico-vpc /opt/nico/bin/nico-vpc",
+      "sudo install -m 0755 /tmp/nico-agent-enroll /opt/nico/bin/nico-agent-enroll",
       "sudo install -m 0755 /tmp/nico-tower-status /usr/local/libexec/nico-tower-status",
       "sudo install -m 0644 /tmp/nico-tower-status.service /etc/systemd/system/nico-tower-status.service",
       "sudo install -m 0644 /tmp/nico-tower-vsock.service /etc/systemd/system/nico-tower-vsock.service",

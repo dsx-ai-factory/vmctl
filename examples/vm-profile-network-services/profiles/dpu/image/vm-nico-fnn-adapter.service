@@ -1,5 +1,5 @@
 [Unit]
-Description=Behavioral NICo FNN to OVS adapter
+Description=Behavioral NVUE/HBN boundary for the real NICo DPU agent
 After=openvswitch-switch.service
 Requires=openvswitch-switch.service
 

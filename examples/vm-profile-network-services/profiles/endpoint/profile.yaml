@@ -1,5 +1,5 @@
 name: endpoint
-description: Single-NIC endpoint for behavioral network-service labs
+description: Workload endpoint with an optional tower-controlled management probe
 image:
   name: profile/network-services/endpoint
   build: image

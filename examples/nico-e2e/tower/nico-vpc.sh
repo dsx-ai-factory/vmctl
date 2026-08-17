@@ -2,7 +2,7 @@
 set -euo pipefail
 
 . /etc/vm/environment
-: "${NICO_DPU_ADAPTER_TOKEN:?NICO_DPU_ADAPTER_TOKEN is required}"
+: "${NICO_DPU_BOOTSTRAP_TOKEN:?NICO_DPU_BOOTSTRAP_TOKEN is required}"
 
 action=${1:-apply}
 case "$action" in apply|delete|status) ;; *) echo "usage: $0 [apply|delete|status]" >&2; exit 2 ;; esac
@@ -116,42 +116,53 @@ wait_status() {
   return 1
 }
 
-adapter() {
-  ip=$1
-  method=$2
-  body=${3:-}
-  if [ -n "$body" ]; then
-    curl -fsS -X "$method" -H "Authorization: Bearer $NICO_DPU_ADAPTER_TOKEN" \
-      -H 'Content-Type: application/json' --data "$body" "http://$ip:9480/v1/config"
-  else
-    curl -fsS -X "$method" -H "Authorization: Bearer $NICO_DPU_ADAPTER_TOKEN" \
-      "http://$ip:9480/v1/config"
-  fi
-}
-
-adapter_status() {
-  curl -fsS -H "Authorization: Bearer $NICO_DPU_ADAPTER_TOKEN" \
-    "http://$1:9480/v1/status"
+hbn_status() {
+  curl -kfsS -H "Authorization: Bearer $NICO_DPU_BOOTSTRAP_TOKEN" \
+    "https://$1:8765/v1/status"
 }
 
 if [ "$action" = status ]; then
   test -f "$state_file"
   jq . "$state_file"
-  adapter_status 10.120.0.21 | jq .
-  adapter_status 10.120.0.22 | jq .
+  hbn_status 10.120.0.21 | jq .
+  hbn_status 10.120.0.22 | jq .
   exit
 fi
 
 if [ "$action" = delete ]; then
   test -f "$state_file"
+  for instance_id in $(jq -r '.instance_ids[]?' "$state_file"); do
+    delete_and_wait "/instance/$instance_id" "instance"
+  done
   prefix_id=$(jq -er .prefix_id "$state_file")
   vpc_id=$(jq -er .vpc_id "$state_file")
   delete_and_wait "/vpc-prefix/$prefix_id" "VPC prefix"
   delete_and_wait "/vpc/$vpc_id" "VPC"
-  adapter 10.120.0.21 DELETE >/dev/null
-  adapter 10.120.0.22 DELETE >/dev/null
+  for ip in 10.120.0.21 10.120.0.22; do
+    for attempt in $(seq 1 120); do
+      current=$(hbn_status "$ip")
+      applied=$(jq -r '.applied_revision // empty' <<<"$current")
+      if [ -n "$applied" ] &&
+         [ "$(jq -r --arg revision "$applied" '.revisions[$revision].dataplane == null' <<<"$current")" = true ]; then
+        break
+      fi
+      [ "$attempt" -ne 120 ] || { jq . <<<"$current" >&2; exit 1; }
+      sleep 2
+    done
+  done
+  for pair in '10.120.0.31 10.123.0.3' '10.120.0.32 10.123.0.2'; do
+    set -- $pair
+    probe_status=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+      -H "Authorization: Bearer $NICO_DPU_BOOTSTRAP_TOKEN" \
+      -H 'Content-Type: application/json' --data "{\"target\":\"$2\"}" \
+      "http://$1:9080/v1/ping")
+    if [ "$probe_status" != 422 ]; then
+      echo "workload traffic remained reachable after NICo instance deletion" >&2
+      exit 1
+    fi
+  done
   rm -f "$state_file"
-  echo "NICo VPC, prefix, and behavioral dataplane deleted"
+  echo "NICo instances, VPC, and prefix deleted; real agents reconciled their HBN targets"
   exit
 fi
 
@@ -161,19 +172,19 @@ site=$(api GET '/site?pageSize=100' | jq -ec '.[] | select(.name == "nico-e2e")'
 site_id=$(jq -er .id <<<"$site")
 
 root_block=$(api GET "/ipblock?siteId=$site_id&pageSize=100" |
-  jq -ec '.[] | select(.name == "vm-behavioral-root")' | head -n1 || true)
+  jq -ec '.[] | select(.name == "vm-agent-root")' | head -n1 || true)
 if [ -z "$root_block" ]; then
-  root_block=$(jq -nc --arg site "$site_id" '{name:"vm-behavioral-root",description:"Behavioral FNN lab pool",siteId:$site,routingType:"DatacenterOnly",prefix:"10.123.0.0",prefixLength:16,protocolVersion:"IPv4"}' |
+  root_block=$(jq -nc --arg site "$site_id" '{name:"vm-agent-root",description:"Real-agent FNN lab pool",siteId:$site,routingType:"DatacenterOnly",prefix:"10.123.0.0",prefixLength:16,protocolVersion:"IPv4"}' |
     { read -r body; api POST /ipblock "$body"; })
 fi
 root_block_id=$(jq -er .id <<<"$root_block")
 wait_status "/ipblock/$root_block_id" Ready >/dev/null
 
 allocation=$(api GET "/allocation?siteId=$site_id&resourceTypeId=$root_block_id&pageSize=100" |
-  jq -ec '.[] | select(.name == "vm-behavioral-allocation")' | head -n1 || true)
+  jq -ec '.[] | select(.name == "vm-agent-allocation")' | head -n1 || true)
 if [ -z "$allocation" ]; then
   allocation_body=$(jq -nc --arg tenant "$tenant_id" --arg site "$site_id" --arg block "$root_block_id" \
-    '{name:"vm-behavioral-allocation",description:"Behavioral FNN tenant allocation",tenantId:$tenant,siteId:$site,allocationConstraints:[{resourceType:"IPBlock",resourceTypeId:$block,constraintType:"Reserved",constraintValue:24}]}')
+    '{name:"vm-agent-allocation",description:"Real-agent FNN tenant allocation",tenantId:$tenant,siteId:$site,allocationConstraints:[{resourceType:"IPBlock",resourceTypeId:$block,constraintType:"Reserved",constraintValue:24}]}')
   allocation=$(api POST /allocation "$allocation_body")
 fi
 allocation_id=$(jq -er .id <<<"$allocation")
@@ -181,9 +192,9 @@ allocation=$(wait_status "/allocation/$allocation_id" Registered)
 tenant_block_id=$(jq -er '.allocationConstraints[] | select(.resourceType == "IPBlock") | .derivedResourceId' <<<"$allocation")
 
 vpc=$(api GET "/vpc?siteId=$site_id&pageSize=100" |
-  jq -ec '.[] | select(.name == "vm-behavioral-vpc")' | head -n1 || true)
+  jq -ec '.[] | select(.name == "vm-agent-vpc")' | head -n1 || true)
 if [ -z "$vpc" ]; then
-  vpc_body=$(jq -nc --arg site "$site_id" '{name:"vm-behavioral-vpc",description:"Behavioral FNN adapter acceptance",siteId:$site,networkVirtualizationType:"FNN",routingProfile:"external"}')
+  vpc_body=$(jq -nc --arg site "$site_id" '{name:"vm-agent-vpc",description:"Real forge-dpu-agent acceptance",siteId:$site,networkVirtualizationType:"FNN",routingProfile:"external"}')
   vpc=$(api POST /vpc "$vpc_body")
 fi
 vpc_id=$(jq -er .id <<<"$vpc")
@@ -191,39 +202,64 @@ vpc=$(wait_status "/vpc/$vpc_id" Ready)
 vni=$(jq -er .vni <<<"$vpc")
 
 prefix=$(api GET "/vpc-prefix?vpcId=$vpc_id&pageSize=100" |
-  jq -ec '.[] | select(.name == "vm-behavioral-prefix")' | head -n1 || true)
+  jq -ec '.[] | select(.name == "vm-agent-prefix")' | head -n1 || true)
 if [ -z "$prefix" ]; then
-  prefix_body=$(jq -nc --arg vpc "$vpc_id" --arg block "$tenant_block_id" '{name:"vm-behavioral-prefix",vpcId:$vpc,ipBlockId:$block,prefixLength:24}')
+  prefix_body=$(jq -nc --arg vpc "$vpc_id" --arg block "$tenant_block_id" '{name:"vm-agent-prefix",vpcId:$vpc,ipBlockId:$block,prefixLength:24}')
   prefix=$(api POST /vpc-prefix "$prefix_body")
 fi
 prefix_id=$(jq -er .id <<<"$prefix")
 prefix=$(wait_status "/vpc-prefix/$prefix_id" Ready)
 
-for ip in 10.120.0.21 10.120.0.22; do
-  current=$(adapter_status "$ip")
-  if [ "$(jq -r .enabled <<<"$current")" = true ]; then
-    current_vpc=$(jq -r .vpc_id <<<"$current")
-    current_prefix=$(jq -r .prefix_id <<<"$current")
-    current_vni=$(jq -r .vni <<<"$current")
-    [ "$current_vpc" = "$vpc_id" ] && [ "$current_prefix" = "$prefix_id" ] && [ "$current_vni" = "$vni" ] || {
-      echo "adapter $ip has unexpected active NICo identity" >&2
-      exit 1
-    }
+agent_state=/var/lib/nico-tower/dpu-agents.json
+test -f "$agent_state"
+instance_ids=()
+for number in 1 2; do
+  host_id=$(jq -er ".host_$number" "$agent_state")
+  instance=$(api GET "/instance?machineId=$host_id&pageSize=100" |
+    jq -ec ".[] | select(.name == \"vm-agent-workload-$number\")" | head -n1 || true)
+  if [ -z "$instance" ]; then
+    instance_body=$(jq -nc --arg name "vm-agent-workload-$number" \
+      --arg tenant "$tenant_id" --arg vpc "$vpc_id" --arg machine "$host_id" \
+      --arg prefix "$prefix_id" \
+      '{name:$name,description:"Real forge-dpu-agent managed-host acceptance",tenantId:$tenant,vpcId:$vpc,machineId:$machine,ipxeScript:"#!ipxe\nexit\n",phoneHomeEnabled:false,interfaces:[{vpcPrefixId:$prefix}]}')
+    instance=$(api POST /instance "$instance_body")
   fi
+  instance_id=$(jq -er .id <<<"$instance")
+  instance_ids+=("$instance_id")
+  wait_status "/instance/$instance_id" Ready >/dev/null
 done
-version_1=$(($(adapter_status 10.120.0.21 | jq -r .version) + 1))
-version_2=$(($(adapter_status 10.120.0.22 | jq -r .version) + 1))
-config_1=$(jq -nc --arg vpc "$vpc_id" --arg prefix "$prefix_id" --argjson vni "$vni" --argjson version "$version_1" \
-  '{version:$version,vpc_id:$vpc,prefix_id:$prefix,vni:$vni,local_ip:"10.120.0.21",remote_ip:"10.120.0.22"}')
-config_2=$(jq -nc --arg vpc "$vpc_id" --arg prefix "$prefix_id" --argjson vni "$vni" --argjson version "$version_2" \
-  '{version:$version,vpc_id:$vpc,prefix_id:$prefix,vni:$vni,local_ip:"10.120.0.22",remote_ip:"10.120.0.21"}')
-adapter 10.120.0.21 PUT "$config_1" >/dev/null
-adapter 10.120.0.22 PUT "$config_2" >/dev/null
+
+# Read-only inspection proves the real agents submitted the Core-owned VNI to
+# their NVUE targets. Tower never supplies intent to the dataplane boundary.
+for ip in 10.120.0.21 10.120.0.22; do
+  for attempt in $(seq 1 120); do
+    current=$(hbn_status "$ip")
+    applied=$(jq -r '.applied_revision // empty' <<<"$current")
+    current_vni=$(jq -r --arg revision "$applied" '.revisions[$revision].dataplane.vni // empty' <<<"$current")
+    if [ -n "$applied" ] && [ "$current_vni" = "$vni" ] &&
+       [ "$(jq -r '.agent.active' <<<"$current")" = true ]; then
+      break
+    fi
+    [ "$attempt" -ne 120 ] || { jq . <<<"$current" >&2; exit 1; }
+    sleep 2
+  done
+done
+
+probe() {
+  source_ip=$1
+  target_ip=$2
+  curl -fsS -X POST -H "Authorization: Bearer $NICO_DPU_BOOTSTRAP_TOKEN" \
+    -H 'Content-Type: application/json' --data "{\"target\":\"$target_ip\"}" \
+    "http://$source_ip:9080/v1/ping" | jq -e '.success == true' >/dev/null
+}
+probe 10.120.0.31 10.123.0.3
+probe 10.120.0.32 10.123.0.2
 
 jq -n --arg site_id "$site_id" --arg root_block_id "$root_block_id" \
   --arg allocation_id "$allocation_id" --arg tenant_block_id "$tenant_block_id" \
   --arg vpc_id "$vpc_id" --arg prefix_id "$prefix_id" --argjson vni "$vni" \
-  '{site_id:$site_id,root_block_id:$root_block_id,allocation_id:$allocation_id,tenant_block_id:$tenant_block_id,vpc_id:$vpc_id,prefix_id:$prefix_id,vni:$vni}' \
+  --arg instance_1 "${instance_ids[0]}" --arg instance_2 "${instance_ids[1]}" \
+  '{site_id:$site_id,root_block_id:$root_block_id,allocation_id:$allocation_id,tenant_block_id:$tenant_block_id,vpc_id:$vpc_id,prefix_id:$prefix_id,vni:$vni,instance_ids:[$instance_1,$instance_2]}' \
   >"$state_file"
 chmod 0600 "$state_file"
-echo "NICo behavioral VPC ready: vpc=$vpc_id prefix=$prefix_id vni=$vni"
+echo "NICo real-agent VPC ready: vpc=$vpc_id prefix=$prefix_id vni=$vni"

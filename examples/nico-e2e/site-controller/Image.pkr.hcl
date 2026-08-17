@@ -64,6 +64,11 @@ build {
   sources = ["source.qemu.site-controller"]
 
   provisioner "file" {
+    source      = "first-boot.sh"
+    destination = "/tmp/vm-first-boot"
+  }
+
+  provisioner "file" {
     destination = "/tmp/90-vm.yaml"
     content     = <<-NETPLAN
       network:
@@ -116,6 +121,7 @@ build {
       "curl -fsSL https://raw.githubusercontent.com/k3s-io/k3s/v1.36.3%2Bk3s1/install.sh -o /tmp/k3s-install.sh",
       "echo \"$K3S_INSTALL_SCRIPT_SHA256  /tmp/k3s-install.sh\" | sha256sum -c -",
       "sudo install -d -m 0755 /usr/local/libexec",
+      "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0755 /tmp/k3s-install.sh /usr/local/libexec/k3s-install.sh",
       "printf 'overlay\\nbr_netfilter\\n' | sudo tee /etc/modules-load.d/kubernetes.conf >/dev/null",
       "sudo modprobe overlay",
@@ -143,7 +149,7 @@ build {
       "vm.cpus"       = "2"
       "vm.memory_mib" = "4096"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", attempts = 60, interval = "2s", timeout = "3s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-nico-site-controller-ready"], attempts = 100, interval = "5s", timeout = "3s" } })
     }
   }
 }

@@ -1,8 +1,10 @@
 name: nico-e2e
 
 images:
-  kubernetes-3-node/gateway:
-    build: ../kubernetes-3-node/gateway
+  nico-e2e/gateway:
+    build: gateway
+  nico-e2e/bmc:
+    build: bmc
   nico-e2e/site-controller:
     build: site-controller
   nico-e2e/tower:
@@ -13,6 +15,8 @@ networks:
     mtu: 1500
   oob:
     mtu: 1500
+  admin:
+    mtu: 1500
   workload-1:
     mtu: 1500
   workload-2:
@@ -20,7 +24,7 @@ networks:
 
 vms:
   nico-gateway:
-    image: kubernetes-3-node/gateway
+    image: nico-e2e/gateway
     nics:
       - network: site-controller
         ip: 10.120.0.1/24
@@ -28,6 +32,9 @@ vms:
       - network: oob
         ip: 10.121.0.1/24
         mac: 52:54:00:12:10:01
+      - network: admin
+        ip: 10.124.0.1/24
+        mac: 52:54:00:12:40:01
     allow_egress: true
     publish:
       - host_port: 8443
@@ -35,6 +42,15 @@ vms:
         protocol: tcp
     wait_ready: true
     ready_timeout: 10m
+    env:
+      NICO_GATEWAY_BOOTSTRAP:
+        value: enabled
+      NICO_GATEWAY_SITE_MAC:
+        value: 52:54:00:12:00:01
+      NICO_GATEWAY_OOB_MAC:
+        value: 52:54:00:12:10:01
+      NICO_GATEWAY_ADMIN_MAC:
+        value: 52:54:00:12:40:01
 
   site-controller-1:
     image: nico-e2e/site-controller
@@ -54,6 +70,17 @@ vms:
       NICO_TOWER_TOKEN:
         valueFrom:
           env: NICO_E2E_TOWER_TOKEN
+      K3S_CLUSTER_TOKEN:
+        valueFrom:
+          env: NICO_E2E_TOWER_TOKEN
+      K3S_NODE_NAME:
+        value: site-controller-1
+      K3S_NODE_ADDRESS:
+        value: 10.120.0.11
+      K3S_OOB_ADDRESS:
+        value: 10.121.0.11
+      K3S_ROLE:
+        value: server
 
   site-controller-2:
     image: nico-e2e/site-controller
@@ -68,7 +95,19 @@ vms:
     memory_mib: 8192
     wait_ready: true
     ready_timeout: 10m
-    depends_on: [nico-gateway]
+    depends_on: [nico-gateway, site-controller-1]
+    env:
+      K3S_CLUSTER_TOKEN:
+        valueFrom:
+          env: NICO_E2E_TOWER_TOKEN
+      K3S_NODE_NAME:
+        value: site-controller-2
+      K3S_NODE_ADDRESS:
+        value: 10.120.0.12
+      K3S_OOB_ADDRESS:
+        value: 10.121.0.12
+      K3S_ROLE:
+        value: agent
 
   site-controller-3:
     image: nico-e2e/site-controller
@@ -83,14 +122,28 @@ vms:
     memory_mib: 8192
     wait_ready: true
     ready_timeout: 10m
-    depends_on: [nico-gateway]
+    depends_on: [nico-gateway, site-controller-1]
+    env:
+      K3S_CLUSTER_TOKEN:
+        valueFrom:
+          env: NICO_E2E_TOWER_TOKEN
+      K3S_NODE_NAME:
+        value: site-controller-3
+      K3S_NODE_ADDRESS:
+        value: 10.120.0.13
+      K3S_OOB_ADDRESS:
+        value: 10.121.0.13
+      K3S_ROLE:
+        value: agent
 
   nico-workload-1:
-    profile: network-services/endpoint
+    image: profile/network-services/endpoint
     nics:
       - network: workload-1
         ip: 10.123.0.2/24
         mac: 52:54:00:12:21:02
+      - network: site-controller
+        mac: 52:54:00:12:20:31
     wait_ready: true
     env:
       ENDPOINT_MAC:
@@ -99,6 +152,13 @@ vms:
         value: 10.123.0.2/24
       ENDPOINT_INTERFACE:
         value: tenant0
+      ENDPOINT_MANAGEMENT_MAC:
+        value: 52:54:00:12:20:31
+      ENDPOINT_MANAGEMENT_ADDRESS:
+        value: 10.120.0.31/24
+      ENDPOINT_PROBE_TOKEN:
+        valueFrom:
+          env: NICO_E2E_DPU_TOKEN
 
   nico-dpu-1:
     profile: network-services/dpu
@@ -107,27 +167,82 @@ vms:
         mac: 52:54:00:12:21:01
       - network: site-controller
         mac: 52:54:00:12:20:21
+      - network: admin
+        mac: 02:00:00:01:00:03
     wait_ready: true
     depends_on: [nico-gateway]
     env:
       DPU_HOST_MAC:
         value: 52:54:00:12:21:01
+      DPU_SERIAL:
+        value: MT020000010003
+      DPU_ADMIN_MAC:
+        value: 02:00:00:01:00:03
+      DPU_FACTORY_MAC:
+        value: 02:00:00:01:00:02
       DPU_FABRIC_MAC:
         value: 52:54:00:12:20:21
       DPU_FABRIC_ADDRESS:
         value: 10.120.0.21/24
+      DPU_FABRIC_PEER_IP:
+        value: 10.120.0.22
       DPU_CONTROL_MODE:
-        value: nico-fnn-adapter
-      DPU_ADAPTER_TOKEN:
+        value: nico-dpu-agent
+      DPU_BOOTSTRAP_TOKEN:
+        valueFrom:
+          env: NICO_E2E_DPU_TOKEN
+      NICO_CORE_API:
+        value: https://nico-api.lab.nico:443
+      NICO_PXE_URL:
+        value: http://10.121.0.163:8080
+      NICO_DPU_AGENT_IMAGE:
+        value: 10.120.0.1:5000/nico/forge-dpu-agent:nico-e2e
+      NVUE_USERNAME:
+        value: carbide
+      NVUE_PASSWORD:
         valueFrom:
           env: NICO_E2E_DPU_TOKEN
 
+  nico-host-bmc-1:
+    image: nico-e2e/bmc
+    nics:
+      - network: oob
+        mac: 02:00:00:01:00:04
+    depends_on: [nico-gateway]
+    env:
+      BMC_MAC:
+        value: 02:00:00:01:00:04
+      BMC_MACHINE_ROLE:
+        value: host
+      BMC_INSTANCE_INDEX:
+        value: "1"
+      NICO_BMC_IMAGE:
+        value: 10.120.0.1:5000/nico/bmc-mock:nico-e2e
+
+  nico-dpu-bmc-1:
+    image: nico-e2e/bmc
+    nics:
+      - network: oob
+        mac: 02:00:00:01:00:01
+    depends_on: [nico-gateway]
+    env:
+      BMC_MAC:
+        value: 02:00:00:01:00:01
+      BMC_MACHINE_ROLE:
+        value: dpu
+      BMC_INSTANCE_INDEX:
+        value: "1"
+      NICO_BMC_IMAGE:
+        value: 10.120.0.1:5000/nico/bmc-mock:nico-e2e
+
   nico-workload-2:
-    profile: network-services/endpoint
+    image: profile/network-services/endpoint
     nics:
       - network: workload-2
         ip: 10.123.0.3/24
         mac: 52:54:00:12:22:02
+      - network: site-controller
+        mac: 52:54:00:12:20:32
     wait_ready: true
     env:
       ENDPOINT_MAC:
@@ -136,6 +251,13 @@ vms:
         value: 10.123.0.3/24
       ENDPOINT_INTERFACE:
         value: tenant0
+      ENDPOINT_MANAGEMENT_MAC:
+        value: 52:54:00:12:20:32
+      ENDPOINT_MANAGEMENT_ADDRESS:
+        value: 10.120.0.32/24
+      ENDPOINT_PROBE_TOKEN:
+        valueFrom:
+          env: NICO_E2E_DPU_TOKEN
 
   nico-dpu-2:
     profile: network-services/dpu
@@ -144,20 +266,73 @@ vms:
         mac: 52:54:00:12:22:01
       - network: site-controller
         mac: 52:54:00:12:20:22
+      - network: admin
+        mac: 02:00:00:02:00:03
     wait_ready: true
     depends_on: [nico-gateway]
     env:
       DPU_HOST_MAC:
         value: 52:54:00:12:22:01
+      DPU_SERIAL:
+        value: MT020000020003
+      DPU_ADMIN_MAC:
+        value: 02:00:00:02:00:03
+      DPU_FACTORY_MAC:
+        value: 02:00:00:02:00:02
       DPU_FABRIC_MAC:
         value: 52:54:00:12:20:22
       DPU_FABRIC_ADDRESS:
         value: 10.120.0.22/24
+      DPU_FABRIC_PEER_IP:
+        value: 10.120.0.21
       DPU_CONTROL_MODE:
-        value: nico-fnn-adapter
-      DPU_ADAPTER_TOKEN:
+        value: nico-dpu-agent
+      DPU_BOOTSTRAP_TOKEN:
         valueFrom:
           env: NICO_E2E_DPU_TOKEN
+      NICO_CORE_API:
+        value: https://nico-api.lab.nico:443
+      NICO_PXE_URL:
+        value: http://10.121.0.163:8080
+      NICO_DPU_AGENT_IMAGE:
+        value: 10.120.0.1:5000/nico/forge-dpu-agent:nico-e2e
+      NVUE_USERNAME:
+        value: carbide
+      NVUE_PASSWORD:
+        valueFrom:
+          env: NICO_E2E_DPU_TOKEN
+
+  nico-host-bmc-2:
+    image: nico-e2e/bmc
+    nics:
+      - network: oob
+        mac: 02:00:00:02:00:04
+    depends_on: [nico-gateway]
+    env:
+      BMC_MAC:
+        value: 02:00:00:02:00:04
+      BMC_MACHINE_ROLE:
+        value: host
+      BMC_INSTANCE_INDEX:
+        value: "2"
+      NICO_BMC_IMAGE:
+        value: 10.120.0.1:5000/nico/bmc-mock:nico-e2e
+
+  nico-dpu-bmc-2:
+    image: nico-e2e/bmc
+    nics:
+      - network: oob
+        mac: 02:00:00:02:00:01
+    depends_on: [nico-gateway]
+    env:
+      BMC_MAC:
+        value: 02:00:00:02:00:01
+      BMC_MACHINE_ROLE:
+        value: dpu
+      BMC_INSTANCE_INDEX:
+        value: "2"
+      NICO_BMC_IMAGE:
+        value: 10.120.0.1:5000/nico/bmc-mock:nico-e2e
 
   nico-tower:
     image: nico-e2e/tower
@@ -169,7 +344,7 @@ vms:
     cpus: 2
     memory_mib: 4096
     wait_ready: true
-    ready_timeout: 10m
+    ready_timeout: 45m
     depends_on: [site-controller-1, site-controller-2, site-controller-3, nico-dpu-1, nico-dpu-2]
     env:
       NICO_TOWER_TOKEN:
@@ -181,6 +356,6 @@ vms:
         value: nico-e2e
       NICO_REST_IMAGE_TAG:
         value: nico-e2e
-      NICO_DPU_ADAPTER_TOKEN:
+      NICO_DPU_BOOTSTRAP_TOKEN:
         valueFrom:
           env: NICO_E2E_DPU_TOKEN

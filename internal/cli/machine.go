@@ -101,7 +101,7 @@ func (c *CLI) run(args []string) int {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
-	if definition != nil && len(definition.NICs) != 0 && len(nics) != len(definition.NICs) {
+	if definition != nil && len(definition.NICs) != 0 && !profileNICCountValid(*definition, len(nics)) {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(profileNICCountError(*definition, len(nics)))
 	}
@@ -434,7 +434,7 @@ func (c *CLI) create(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if definition != nil && len(definition.NICs) != 0 && len(nics) != len(definition.NICs) {
+	if definition != nil && len(definition.NICs) != 0 && !profileNICCountValid(*definition, len(nics)) {
 		return c.fail(profileNICCountError(*definition, len(nics)))
 	}
 	machine := domain.Machine{

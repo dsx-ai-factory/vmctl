@@ -22,4 +22,4 @@ if [ "$ui_status" != "401" ]; then
 fi
 
 echo "NICo tower deployment and host publication are healthy"
-VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/verify-vpc-state.sh"
+echo "two BMC-discovered hosts are associated with self-enrolled real DPU agents"

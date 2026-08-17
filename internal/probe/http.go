@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/awrenn/vm/internal/domain"
 )
@@ -34,6 +35,9 @@ func (p HTTPProvider) Check(ctx context.Context, machine domain.Machine, spec do
 	}
 	defer response.Body.Close()
 	detail := "HTTP " + strconv.Itoa(response.StatusCode)
+	if providerDetail := strings.TrimSpace(response.Header.Get("X-VM-Probe-Detail")); providerDetail != "" {
+		detail += ": " + providerDetail
+	}
 	for _, status := range spec.SuccessStatuses {
 		if response.StatusCode == status {
 			return domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: detail}

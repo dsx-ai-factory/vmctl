@@ -244,10 +244,32 @@ func profileImageBuildRequired(definition profileapi.Definition, summary string)
 
 func profileNICCountError(definition profileapi.Definition, observed int) error {
 	roles := make([]string, 0, len(definition.NICs))
+	required := 0
 	for _, nic := range definition.NICs {
-		roles = append(roles, nic.Role)
+		role := nic.Role
+		if nic.Optional {
+			role += " (optional)"
+		} else {
+			required++
+		}
+		roles = append(roles, role)
 	}
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network attachments do not satisfy the profile", Fields: []diagnostic.Field{{Label: "profile", Value: definition.Name}, {Label: "required NIC count", Value: fmt.Sprint(len(definition.NICs))}, {Label: "received NIC count", Value: fmt.Sprint(observed)}, {Label: "NIC roles", Value: strings.Join(roles, ", ")}}, Hint: "provide one --network option for each profile NIC role"}
+	fields := []diagnostic.Field{{Label: "profile", Value: definition.Name}, {Label: "required NIC count", Value: fmt.Sprint(required)}}
+	if required != len(definition.NICs) {
+		fields = append(fields, diagnostic.Field{Label: "maximum NIC count", Value: fmt.Sprint(len(definition.NICs))})
+	}
+	fields = append(fields, diagnostic.Field{Label: "received NIC count", Value: fmt.Sprint(observed)}, diagnostic.Field{Label: "NIC roles", Value: strings.Join(roles, ", ")})
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network attachments do not satisfy the profile", Fields: fields, Hint: "provide networks in profile NIC role order; omit only trailing optional roles"}
+}
+
+func profileNICCountValid(definition profileapi.Definition, observed int) bool {
+	required := 0
+	for _, nic := range definition.NICs {
+		if !nic.Optional {
+			required++
+		}
+	}
+	return observed >= required && observed <= len(definition.NICs)
 }
 
 func profileOperationError(summary, name string, cause error) error {

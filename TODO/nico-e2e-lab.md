@@ -1,7 +1,8 @@
 # NICo end-to-end virtual lab
 
-Status: in progress; tower-driven NICo Core and REST plus the local two-DPU
-behavioral FNN/VPC create/delete/recreate tier live-accepted
+Status: in progress; real DPU-agent/NVUE boundary and the distinct-BMC NICo
+DHCP/PXE/Site Explorer association tier are live-accepted; PXE/scout host
+provisioning is required before restoring the VPC instance tier
 
 ## Motivation
 
@@ -26,10 +27,10 @@ site-controller VMs. Managed hosts and site-controller nodes must never
 overlap, making the core lab 15 VMs before any dedicated gateway, registry, or
 other service appliance is added.
 
-NICo already provides `machine-a-tron` for simulated hosts, DPUs, and BMC
-endpoints. The lab should reuse its supported discovery payloads and hardware
-models where possible while using distinct VMs to validate real network,
-boot, power, and failure boundaries that an in-cluster mock cannot prove.
+The lab must use distinct guests and NICo's production DHCP, PXE, scout,
+`DiscoverMachine`, and DPU-agent interfaces to validate real network, boot,
+power, and failure boundaries. An in-cluster machine simulator is not part of
+the accepted topology.
 
 ## Scope
 
@@ -56,8 +57,8 @@ boot, power, and failure boundaries that an in-cluster mock cannot prove.
   firmware state, health state, and lifecycle authority.
 - Provide separate OOB, Kubernetes/site-controller, DPU-control/provisioning,
   fabric, and per-system host-facing networks.
-- Reuse NICo `machine-a-tron`, BMC mock, discovery fixtures, and expected
-  machine formats rather than inventing incompatible Redfish resources.
+- Reuse NICo's BMC mock fixtures and expected-machine formats when implementing
+  the distinct host-BMC and DPU-BMC guests, without deploying machine-a-tron.
 - Exercise discovery, expected-machine matching, BMC exploration, host/DPU
   pairing, power control, PXE or HTTP boot, and failure recovery in progressive
   acceptance tiers.
@@ -76,8 +77,7 @@ boot, power, and failure boundaries that an in-cluster mock cannot prove.
 - Claiming that a generic aarch64 VM is hardware-equivalent to BlueField.
 - Running production credentials, production PKI, or an externally reachable
   NICo deployment.
-- Testing thousands of machines; NICo's in-cluster `machine-a-tron` scale mode
-  remains the appropriate tool for that.
+- Testing thousands of simulated machines.
 - Making every NICo service mandatory in the first bootable milestone.
 - Hiding unsupported behavior behind a passing smoke test. Each acceptance tier
   must state what is simulated and what is exercised across real VM boundaries.
@@ -204,23 +204,32 @@ through FNN/HBN. Its `dev/k8s/dpf-sim-controller` is intentionally limited to
 DPF provisioning status and supplies no dataplane. The lab will not describe
 that simulator as an OVN, HBN, or DPU-agent replacement.
 
-The first VPC tier enables NICo REST and its pinned development Keycloak,
-creates a service-account tenant, VPC, and prefix through the supported REST
-workflow, and records the controller VPC ID, allocated VNI, prefix ID, and
-resource status. A tower-owned controller then sends authenticated, versioned
-desired state to a behavioral adapter inside each DPU VM. That adapter uses
-real OVS and a VXLAN tunnel keyed by the NICo-allocated VNI. Delete removes the
-adapter state after the NICo resource is deleted. This proves that NICo
-lifecycle and identity drive the behavioral dataplane, while explicitly
-stopping short of `GetManagedHostNetworkConfig`, NVUE, HBN, DPF, or hardware
-fidelity.
+The current VPC tier enables NICo REST and its pinned development Keycloak and
+runs the exact `forge-dpu-agent` binary from the pinned Core build. Each DPU
+agent must self-register through `DiscoverMachine` and receive its machine
+certificate from Core. Before registration, Site Explorer must create the DPU
+interface from BMC DHCP/Redfish discovery. The DPU operating-system NIC must
+obtain its Core-owned admin address through NICo DHCP and fetch its interface
+ID, generated agent configuration, and trust root through NICo PXE/cloud-init.
+Tower must neither observe nor pass that bootstrap identity. Core must
+authenticate `DiscoverMachine` by the DHCP-owned request source with insecure
+discovery disabled. Expected Machines are declared through NICo REST and
+distinct BMC guests enter through NICo DHCP and Site Explorer; later host
+lifecycle transitions use PXE/scout. Tower must not synthesize machine rows,
+associations, or certificates. Tower must create targeted instances through
+REST only after two real guest-discovered host/DPU pairs are ready. The current
+BMC tier stops after association because `Ready` requires the later PXE/scout
+lifecycle. NICo DNS, NTP, and PXE endpoints are already live on dedicated OOB
+VIPs so DHCP advertises real services; the PXE endpoint receives boot artifacts
+and scout only in that later phase. Core owns `ManagedHostNetworkConfig`; the
+agents fetch, submit through NVUE, and acknowledge it. Tower never extracts VNI
+intent to program a DPU.
 
-The first proof runs two DPU/workload pairs on one physical host. Cross-host
-placement, real NICo instance allocation, and replacement of the adapter with
-a supported upstream DPU-agent/HBN runtime remain separate acceptance tiers.
-The tower-to-adapter submission is therefore a transitional behavioral proof,
-not an acceptable final demonstration contract: it bypasses Core's
-`ManagedHostNetworkConfig` ownership and the agent's status acknowledgment.
+Generic QEMU cannot run production BlueField HBN. Each DPU therefore implements
+the agent-facing NVUE HTTPS contract and projects the submitted host-access VLAN
+and VNI onto real OVS. This is an explicitly behavioral HBN/hardware boundary,
+not an agent replacement. The first proof remains local to one physical host;
+cross-host placement is a later tier.
 
 - Pin a tested NICo commit and record its Kubernetes, container runtime, CNI,
   Helm, Helmfile, DPF, DOCA, and container-image expectations in `SOURCES.md`.
@@ -247,8 +256,8 @@ not an acceptable final demonstration contract: it bypasses Core's
 ## Implementation phases
 
 1. Capture the pinned NICo revision, supported quick-start prerequisites,
-   `machine-a-tron` fixtures, expected-machine format, and minimum useful E2E
-   test selection.
+   expected-machine format, discovery fixtures, and minimum useful E2E test
+   selection.
 2. Implement and accept generic multi-NIC runtime/state/stack support.
 3. Prove one host/DPU pair can exchange traffic over its private ordinary L2
    network while the DPU also reaches the separate fabric. Completed by the
@@ -266,12 +275,16 @@ not an acceptable final demonstration contract: it bypasses Core's
    drive two local OVS DPU adapters with the resulting VNI. Prove fail-closed,
    positive connectivity, deletion, and reconciliation. Completed for the
    explicitly behavioral, single-physical-host tier.
-9. Replace direct tower-to-adapter programming with real managed-host and
-   instance allocation, the pinned upstream DPU agent, Core-owned
+9. Replace direct tower-to-adapter programming with DPU-agent self-registration,
+   guest-owned host DHCP/PXE/scout discovery, real managed-host and instance
+   allocation, the pinned upstream DPU agent, Core-owned
    `ManagedHostNetworkConfig`, and agent status acknowledgment. Keep only the
-   HBN/BlueField boundary explicitly simulated in QEMU.
+   HBN/BlueField boundary explicitly simulated in QEMU. DPU-agent, behavioral
+   HBN, BMC discovery, and predicted host/DPU association are live-accepted;
+   PXE/scout host provisioning remains.
 10. Move remaining control-plane bootstrap and application-level verification
-    out of host-side `vm shell` scripts and into idempotent tower services.
+    out of host-side `vm shell` scripts and into idempotent guest/tower services.
+    Implemented and live-accepted for the current two-DPU association tier.
 11. Build the 12-VM discovery/lifecycle topology and pair its host, DPU, and BMC
    identities through NICo-supported contracts.
 12. Place two host/DPU pairs on separate physical hosts, join only their DPU
@@ -381,12 +394,12 @@ not an acceptable final demonstration contract: it bypasses Core's
   kubeadm/containerd/Calico baseline.
 - Whether the first accepted deployment uses `--skip-dpf`, and which later
   milestone is allowed to remove that flag.
-- Whether to run `machine-a-tron` logic inside the six BMC VMs, adapt only its
-  Redfish fixtures, or use a smaller compatible mock implementation.
+- Whether later lifecycle tiers need Redfish behavior beyond the pinned
+  standalone `bmc-mock` host/DPU profiles now used by the distinct BMC guests.
 - Whether DPU VMs are x86_64 behavioral appliances or aarch64 guests, and what
   NICo/DPF agent can legitimately run inside them.
-- How NICo DHCP/PXE services reach pre-boot host and DPU interfaces while the
-  services themselves run behind Kubernetes networking.
+- Whether the OOB gateway's production-shaped DHCP relay is also sufficient
+  for PXE/HTTP boot, or that later tier needs additional relay/routing policy.
 - Whether the lab builds NICo images from source, consumes published images,
   or supports both through explicit modes.
 - What minimum NICo upstream E2E test subset defines success before adding
@@ -403,7 +416,5 @@ not an acceptable final demonstration contract: it bypasses Core's
 - [NICo IP pools and VPC VTEP addressing](https://docs.nvidia.com/infra-controller/documentation/provisioning-day-0/ip-and-network-configuration)
 - [NICo quick start](https://docs.nvidia.com/infra-controller/documentation/getting-started/quick-start-guide)
 - [NICo prerequisite installer](https://github.com/NVIDIA/infra-controller/tree/main/helm-prereqs)
-- [NICo machine-a-tron chart](https://github.com/NVIDIA/infra-controller/tree/main/helm/charts/nico-machine-a-tron)
-- [NICo machine-a-tron source](https://github.com/NVIDIA/infra-controller/tree/main/crates/machine-a-tron)
 - [NICo QEMU PXE development notes](https://github.com/NVIDIA/infra-controller/blob/main/docs/development/vm_pxe_client.md)
 - [DOCA VPC OVN service](https://docs.nvidia.com/networking/display/dpf25101/doca-vpc-ovn-service)
