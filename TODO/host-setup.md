@@ -18,10 +18,10 @@ apply its supported host prerequisites idempotently.
 - Add `vm host deps` to report the supported package manager, required runtime
   packages, and optional build dependencies without changing the host.
 - Add `--build-tools` to include system packages such as `xorriso` that are
-  needed only when `vm build` runs on that host; Packer remains separately
-  supplied.
+  needed only when `vm build` runs on that host.
 - Add `sudo vm host deps --install` for explicit dependency installation on
-  supported Debian/Ubuntu amd64 hosts.
+  supported Debian/Ubuntu amd64 hosts, including Packer from HashiCorp's signed
+  APT repository.
 - Add `vm host setup` to print the exact binary, AppArmor, udev, module, device,
   user, and dependency plan without mutation.
 - Add `sudo vm host setup --apply` to install the currently running executable
@@ -33,14 +33,15 @@ apply its supported host prerequisites idempotently.
 - Add `--skip-deps` for already-provisioned or externally managed hosts.
 - Derive the device ACL user from `SUDO_UID`, with an explicit `--user-id`
   escape hatch for direct root automation.
-- Keep Packer optional because it is needed for image builds, not VM runtime.
+- Treat Packer as a standard host dependency because image builds are a core
+  CLI workflow, while keeping ancillary ISO tooling behind `--build-tools`.
 - Keep setup within the one `vm` binary and preserve the rule that `vm` never
   invokes `sudo` or elevates itself.
 
 ## Non-goals
 
 - Supporting every distribution or package manager in the first delivery.
-- Adding HashiCorp package repositories or silently installing Packer.
+- Supporting non-APT Packer repositories or unmanaged binary downloads.
 - Managing BIOS, IOMMU, Secure Boot, kernel command lines, nested
   virtualization, firewall policy, or UDP port forwarding.
 - Storing or prompting for sudo credentials.
@@ -84,6 +85,8 @@ ordinary administrator-visible system artifacts:
 /etc/apparmor.d/usr.local.bin.vm              production policy
 /etc/apparmor.d/vm-dev                        exact-path development policy
 /etc/udev/rules.d/70-vm-uaccess-<uid>.rules   persistent device ACL policy
+/usr/share/keyrings/hashicorp-archive-keyring.gpg
+/etc/apt/sources.list.d/hashicorp.list
 ```
 
 Package-manager state, loaded kernel modules, current ACLs, and policy loading
@@ -108,7 +111,8 @@ attachments contain the exact executable path.
 ## Verification strategy
 
 - Unit tests prove reporting executes no commands and installation invokes the
-  exact supported package plan only after `--install`.
+  exact supported package plan, signed HashiCorp repository setup, and Packer
+  installation only after `--install`.
 - Privilege tests prove mutation refuses non-root execution and never invokes
   `sudo`.
 - Filesystem-isolated tests verify production binary bytes/mode, exact-path
@@ -152,6 +156,9 @@ attachments contain the exact executable path.
   to an inferred or untrusted UID.
 - Package installation is network-dependent, slow, and outside SQLite
   transaction guarantees.
+- HashiCorp signing-key rotation or repository support changes can break clean
+  host bootstrap, and the owned APT filenames can conflict with an
+  administrator's existing HashiCorp repository configuration.
 
 ## Unresolved decisions
 
@@ -159,8 +166,6 @@ attachments contain the exact executable path.
   explicit `--apply` flag?
 - Should dependency installation detect and skip `apt-get update` when every
   required package is already installed?
-- Should Packer installation remain a separate documented operation or gain an
-  opt-in `vm host deps --build-tools` flow?
 - Should supported aarch64 package selection land before declaring the command
   stable?
 - Should AppArmor installation be conditional when the LSM is disabled, or is
