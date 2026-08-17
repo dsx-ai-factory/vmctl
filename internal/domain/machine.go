@@ -72,6 +72,7 @@ type MachineNIC struct {
 }
 
 type RuntimeNIC struct {
-	NetworkID string `json:"network_id"`
-	Tap       string `json:"tap"`
+	NetworkID    string `json:"network_id"`
+	Tap          string `json:"tap"`
+	NamespacePID int    `json:"namespace_pid,omitempty"`
 }

@@ -116,6 +116,26 @@ func New(stdout, stderr io.Writer) *CLI {
 }
 
 func (c *CLI) Run(args []string) (exitCode int) {
+<<<<<<< HEAD
+=======
+	if len(args) > 0 && args[0] == "_network-anchor" {
+		return networkAnchor(args[1:])
+	}
+	args, stateDir, err := parseGlobalOptions(args)
+	if err != nil {
+		return c.usageFail(err)
+	}
+	if stateDir == "" {
+		config, err := projectconfig.Discover("")
+		if err != nil {
+			return c.usageFail(err)
+		}
+		stateDir = config.StateDir
+	}
+	if stateDir != "" {
+		c.useStateDir(stateDir)
+	}
+>>>>>>> c62840f (Isolate managed network namespaces)
 	defer func() {
 		if err := c.Store.Close(); err != nil && exitCode == 0 {
 			exitCode = c.fail(err)
@@ -129,7 +149,114 @@ func (c *CLI) Run(args []string) (exitCode int) {
 	} else if err != nil && !errors.As(err, &commandErr) {
 		c.printError(err)
 	}
+<<<<<<< HEAD
 	return exitCode
+=======
+	switch args[0] {
+	case "help", "-h", "--help":
+		c.printHelp(c.Stdout)
+		return 0
+	case "version", "--version":
+		fmt.Fprintf(c.Stdout, "vm %s\n", version)
+		return 0
+	case "doctor":
+		return c.doctor()
+	case "host":
+		return c.host(args[1:])
+	case "create":
+		return c.create(args[1:])
+	case "list", "ls":
+		return c.list(args[1:])
+	case "clone":
+		return c.clone(args[1:])
+	case "destroy", "rm":
+		return c.destroy(args[1:])
+	case "publish":
+		return c.publish(args[1:])
+	case "unpublish":
+		return c.unpublish(args[1:])
+	case "start", "stop", "kill", "freeze", "unfreeze":
+		return c.lifecycle(args[0], args[1:])
+	case "network":
+		return c.network(args[1:])
+	case "build":
+		return c.build(args[1:])
+	case "image", "images":
+		return c.images(args[1:])
+	case "run":
+		return c.run(args[1:])
+	case "completion":
+		return c.completion(args[1:])
+	case "__complete":
+		return c.complete(args[1:])
+	case "shell":
+		return c.shell(args[1:])
+	case "health":
+		return c.health(args[1:])
+	case "inspect":
+		return c.inspect(args[1:])
+	case "_vsock-connect":
+		return c.vsockConnect(args[1:])
+	case "_tap-open":
+		return c.tapOpen(args[1:])
+	case "profiles":
+		return c.profiles(args[1:])
+	case "profile":
+		return c.profile(args[1:])
+	case "stack":
+		return c.stack(args[1:])
+	default:
+		return c.usageFail(&diagnostic.Error{
+			Code:    diagnostic.CodeInvalidInput,
+			Summary: fmt.Sprintf("unknown command %q", args[0]),
+			Fields:  []diagnostic.Field{{Label: "requested command", Value: args[0]}},
+			Hint:    "run 'vm help' to see available commands",
+		})
+	}
+}
+
+func networkAnchor(args []string) int {
+	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
+		return 2
+	}
+	for {
+		time.Sleep(time.Hour)
+	}
+}
+
+func parseGlobalOptions(args []string) ([]string, string, error) {
+	if len(args) == 0 {
+		return args, "", nil
+	}
+	if args[0] == "--state-dir" {
+		if len(args) < 2 || args[1] == "" {
+			return nil, "", &diagnostic.Error{
+				Code:    diagnostic.CodeInvalidInput,
+				Summary: "state directory path is required",
+				Fields: []diagnostic.Field{
+					{Label: "option", Value: "--state-dir"},
+					{Label: "expected", Value: "a path after '--state-dir'"},
+				},
+			}
+		}
+		return args[2:], args[1], nil
+	}
+	if strings.HasPrefix(args[0], "--state-dir=") {
+		dir := strings.TrimPrefix(args[0], "--state-dir=")
+		if dir == "" {
+			return nil, "", &diagnostic.Error{
+				Code:    diagnostic.CodeInvalidInput,
+				Summary: "state directory path is required",
+				Fields: []diagnostic.Field{
+					{Label: "option", Value: "--state-dir"},
+					{Label: "expected", Value: "a non-empty path after '--state-dir='"},
+				},
+			}
+		}
+		return args[1:], dir, nil
+	}
+	return args, "", nil
+>>>>>>> c62840f (Isolate managed network namespaces)
 }
 
 func (c *CLI) useStateDir(dir string) {

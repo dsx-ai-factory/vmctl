@@ -46,7 +46,7 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 		if r.Network != nil {
 			attachment := domain.NetworkAttachment{NamespacePID: machine.Runtime.NamespacePID}
 			for _, nic := range machine.Runtime.NICs {
-				attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap})
+				attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
 			}
 			if err := r.Network.Release(ctx, attachment); err != nil {
 				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stale machine runtime could not be reconciled", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "stage", Value: "release machine networking"}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: "inspect the machine and its network interfaces before retrying", Cause: err}

@@ -21,7 +21,8 @@ directory rather than root's.
 Each network has at most one export. SQLite retains its UUID, host and VM-side
 interface names, locally administered MAC, MTU, and desired state. Kernel
 links are observed runtime and may disappear independently, particularly on
-reboot or when the final VM releases the shared network namespace.
+reboot. A visible export retains only its network's isolated namespace, even
+when no VM is running.
 
 ```sh
 vm network export default
@@ -36,6 +37,10 @@ compatibility alias. Unexporting removes the veth without disrupting VM-to-VM
 traffic and retains its identity; exporting again restores the same name, MAC,
 and MTU. It refuses to withdraw a peer that appears to have been moved into a
 live consumer namespace.
+
+Exporting an otherwise empty network starts its namespace anchor and realizes
+only that network's bridge. Unexporting stops the anchor when no machine or
+pair still consumes the network.
 
 Destroying an exported network is refused until it is unexported. The error
 includes the exact privileged `sudo vm --state-dir ... network unexport ...`

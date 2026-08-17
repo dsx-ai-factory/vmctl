@@ -151,7 +151,7 @@ func (s Service) Kill(ctx context.Context, target string) (domain.Machine, error
 func runtimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {
 	attachment := domain.NetworkAttachment{NamespacePID: runtime.NamespacePID}
 	for _, nic := range runtime.NICs {
-		attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap})
+		attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
 	}
 	return attachment
 }

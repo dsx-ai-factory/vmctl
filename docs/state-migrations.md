@@ -39,3 +39,10 @@ Migration 8 separates content-addressed image artifacts from local name/version
 history. Existing version hashes and paths become identity-version-1 artifact
 rows without rewriting machine backing references. New builds and imports use
 identity version 2, and multiple local versions may reference one artifact.
+
+Migration 12 adds runtime namespace PIDs to managed networks and machine
+runtime NICs. It deliberately leaves upgraded values at zero: a legacy machine
+PID may represent several networks, so copying it would preserve the shared
+namespace coupling. A running legacy machine must be stopped before its network
+is realized again; the next consumer then creates the network's isolated
+anchor.

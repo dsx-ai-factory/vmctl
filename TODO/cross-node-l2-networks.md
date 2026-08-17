@@ -21,8 +21,8 @@ to ordinary network records and must not require stack-specific schema.
 - Derive segment UUID and VNI from the pair identity and collision-check the VNI
   against local active pair records.
 - Require identical inner Ethernet MTUs before accepting a pair.
-- Attach VXLAN directly to the selected managed bridge inside the retained `vm`
-  namespace.
+- Attach VXLAN directly to the selected managed bridge inside that network's
+  isolated namespace.
 - Flood broadcast, multicast, and unknown unicast only toward the single peer,
   while allowing ordinary bridge MAC learning locally.
 - Observe missing, partial, conflicting, and ready runtime without conflating

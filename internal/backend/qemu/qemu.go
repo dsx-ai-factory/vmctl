@@ -52,20 +52,21 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 			defer nic.TapFile.Close()
 		}
 	}
-	if attachment.NamespaceFile != nil {
-		defer attachment.NamespaceFile.Close()
-	}
-	if attachment.UserNamespaceFile != nil {
-		defer attachment.UserNamespaceFile.Close()
-	}
 	started := false
-	if attachment.NamespaceHolderPID > 0 {
-		defer func() {
-			if !started {
-				_ = syscall.Kill(attachment.NamespaceHolderPID, syscall.SIGTERM)
-			}
-		}()
+	holders := make(map[int]struct{})
+	for _, nic := range attachment.NICs {
+		if nic.NamespaceHolderPID > 0 {
+			holders[nic.NamespaceHolderPID] = struct{}{}
+		}
 	}
+	defer func() {
+		if started {
+			return
+		}
+		for pid := range holders {
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+		}
+	}()
 	dir := filepath.Join(b.RuntimeDir, machine.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, pathDiagnostic("machine runtime directory cannot be created", machine.Name, "", dir, err)
@@ -78,7 +79,10 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		NamespacePID: attachment.NamespacePID,
 	}
 	for _, nic := range attachment.NICs {
-		runtime.NICs = append(runtime.NICs, domain.RuntimeNIC{NetworkID: nic.NetworkID, Tap: nic.Tap})
+		runtime.NICs = append(runtime.NICs, domain.RuntimeNIC{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
+		if runtime.NamespacePID == 0 {
+			runtime.NamespacePID = nic.NamespacePID
+		}
 	}
 	if registeredProvider(machine, "guest-agent") {
 		runtime.GuestAgentPath = filepath.Join(dir, "guest-agent.sock")
@@ -101,12 +105,6 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		if nic.TapFile != nil {
 			files = append(files, nic.TapFile)
 		}
-	}
-	if attachment.NamespaceFile != nil {
-		files = append(files, attachment.NamespaceFile)
-	}
-	if attachment.UserNamespaceFile != nil {
-		files = append(files, attachment.UserNamespaceFile)
 	}
 	if !options.WaitForCloudInit || runtime.SerialPath == "" {
 		if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
@@ -418,13 +416,6 @@ func (b *Backend) command(machine domain.Machine, runtime domain.Runtime, attach
 		args = append(args,
 			"-netdev", tapBackend,
 			"-device", device)
-	}
-	if attachment.NamespaceFile != nil {
-		args = append(args, "-add-fd", "fd="+strconv.Itoa(nextFD)+",set=1,opaque=vm-network-namespace")
-		nextFD++
-	}
-	if attachment.UserNamespaceFile != nil {
-		args = append(args, "-add-fd", "fd="+strconv.Itoa(nextFD)+",set=2,opaque=vm-user-namespace")
 	}
 	if attachment.AllowEgress {
 		usernet := "user,id=egress"

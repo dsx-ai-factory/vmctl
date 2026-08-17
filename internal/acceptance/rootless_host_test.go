@@ -18,7 +18,7 @@ import (
 	"github.com/awrenn/vm/internal/state"
 )
 
-func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
+func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 	if os.Getenv("VM_ROOTLESS_INTEGRATION") != "1" {
 		t.Skip("set VM_ROOTLESS_INTEGRATION=1 under the installed vm AppArmor profile")
 	}
@@ -62,9 +62,14 @@ func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
 			if err == nil {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
-			attachment := domain.NetworkAttachment{}
+			_, _ = store.Update(machine.ID, func(current *domain.Machine) error {
+				current.State = domain.MachineStopped
+				current.Runtime = nil
+				return nil
+			})
+			attachment := domain.NetworkAttachment{NamespacePID: runtime.NamespacePID}
 			for _, nic := range runtime.NICs {
-				attachment.NICs = append(attachment.NICs, domain.NICAttachment{Tap: nic.Tap})
+				attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
 			}
 			_ = network.Release(context.Background(), attachment)
 		})
@@ -76,6 +81,9 @@ func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
 	if len(first.Runtime.NICs) != 2 || first.Runtime.NICs[0].Tap == first.Runtime.NICs[1].Tap {
 		t.Fatalf("multi-NIC runtime = %#v", first.Runtime.NICs)
 	}
+	if first.Runtime.NICs[0].NamespacePID == first.Runtime.NICs[1].NamespacePID || second.Runtime.NICs[0].NamespacePID != first.Runtime.NICs[0].NamespacePID {
+		t.Fatalf("per-network namespace assignment: first=%#v second=%#v", first.Runtime.NICs, second.Runtime.NICs)
+	}
 	firstPID, err := pidFromFile(first.Runtime.PIDFile)
 	if err != nil {
 		t.Fatal(err)
@@ -84,11 +92,11 @@ func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstNamespace, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", firstPID))
+	firstQEMUNamespace, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", firstPID))
 	if err != nil {
 		t.Fatal(err)
 	}
-	secondNamespace, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", secondPID))
+	secondQEMUNamespace, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", secondPID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,8 +104,16 @@ func TestRootlessQEMUsShareReconciledNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if firstNamespace == hostNamespace || secondNamespace != firstNamespace {
-		t.Fatalf("network namespaces: host=%q first=%q second=%q", hostNamespace, firstNamespace, secondNamespace)
+	defaultNamespace, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", first.Runtime.NICs[0].NamespacePID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataNamespace, err := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", first.Runtime.NICs[1].NamespacePID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstQEMUNamespace != hostNamespace || secondQEMUNamespace != hostNamespace || defaultNamespace == hostNamespace || dataNamespace == hostNamespace || dataNamespace == defaultNamespace {
+		t.Fatalf("network namespaces: host=%q qemu-first=%q qemu-second=%q default=%q data=%q", hostNamespace, firstQEMUNamespace, secondQEMUNamespace, defaultNamespace, dataNamespace)
 	}
 }
 

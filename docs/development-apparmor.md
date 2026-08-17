@@ -1,9 +1,9 @@
 # Development AppArmor setup
 
 Ubuntu 24.04 and newer mediate unprivileged user-namespace creation through
-AppArmor. `vm` needs one such namespace to create its rootless L2 network
-runtime, so an unprofiled checkout-local `build/bin/vm` exits before a managed
-network can start.
+AppArmor. `vm` needs such namespaces to create isolated rootless L2 runtimes
+for managed networks, so an unprofiled checkout-local `build/bin/vm` exits
+before a managed network can start.
 
 Run this from anywhere inside the repository:
 

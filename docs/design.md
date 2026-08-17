@@ -169,17 +169,20 @@
 - Per-machine network release is idempotent and best-effort. Every managed NIC
   has an independent TAP; TAPs and bridges are disposable kernel state, and
   their namespace may vanish concurrently with VM termination.
-- QEMU runs in the host network namespace and holds the per-user user and
-  network namespaces open as inherited file descriptors. Retaining both lets
-  later unprivileged commands recover a namespace anchor after the original
-  holder process exits, so independently restarted VMs rejoin the existing L2
-  bridges. One private L2 TAP descriptor per managed NIC is opened in that
-  namespace and passed directly to QEMU.
+- Each managed network owns an isolated user/network namespace and one
+  `_network-anchor` process identified by the network UUID. A multi-NIC VM may
+  therefore use TAPs from several namespaces without placing unrelated bridges
+  in one failure or privilege boundary. Machines, an active pair, and a visible
+  export retain only the namespace for the network they consume.
+- QEMU runs in the host network namespace. One private L2 TAP descriptor per
+  managed NIC is opened in that NIC's network namespace and passed directly to
+  QEMU; QEMU does not retain or select a shared network namespace.
 - Durable SQLite state describes networks and machines that should exist.
   SQLite WAL transactions allow concurrent readers while serializing focused
   mutations; no `vm` daemon or system SQLite installation is required. Kernel
   namespaces, bridges, TAPs, PIDs, and sockets are disposable runtime state
-  and are recreated or reconciled by later CLI invocations.
+  and are recreated or reconciled by later CLI invocations. Namespace PIDs are
+  persisted per network and per running NIC only as owned runtime locators.
 - The userspace egress NIC opens ordinary host sockets, so it follows wired,
   Wi-Fi, VPN, DNS, and route changes without selecting a host interface.
 - On Ubuntu, the root-owned installed `vm` executable has a narrowly scoped

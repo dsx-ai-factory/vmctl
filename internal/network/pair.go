@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -46,7 +45,11 @@ func (m *LinuxManager) Reconcile(ctx context.Context, pair domain.NetworkPair) e
 		return err
 	}
 
-	anchor, err := m.pairNamespace(ctx, pair)
+	network, err := m.Store.ResolveNetwork(pair.LocalNetworkID)
+	if err != nil {
+		return fmt.Errorf("resolve local pair network: %w", err)
+	}
+	anchor, err := m.pairNamespace(ctx, pair, network)
 	if err != nil {
 		return err
 	}
@@ -114,22 +117,18 @@ func (m *LinuxManager) ObservePair(ctx context.Context, pair domain.NetworkPair)
 		observation.Detail = "legacy pair does not identify exactly one local network"
 		return observation
 	}
-	alive := m.PairProcessAlive
-	if alive == nil {
-		alive = processAlive
-	}
-	owned := m.PairAnchorOwned
-	if owned == nil {
-		owned = ownedPairAnchor
-	}
-	if pair.NamespacePID < 1 || !alive(pair.NamespacePID) || !owned(pair.NamespacePID, pair.ID) {
-		observation.Detail = "pair namespace is absent"
-		return observation
-	}
 	network, err := m.Store.ResolveNetwork(pair.LocalNetworkID)
 	if err != nil {
 		observation.Runtime = domain.PairRuntimePartial
 		observation.Detail = "local network record is unavailable"
+		return observation
+	}
+	alive := m.PairProcessAlive
+	if alive == nil {
+		alive = processAlive
+	}
+	if pair.NamespacePID < 1 || pair.NamespacePID != network.NamespacePID || !alive(pair.NamespacePID) || !m.networkAnchorOwned(pair.NamespacePID, network.ID) {
+		observation.Detail = "pair namespace is absent"
 		return observation
 	}
 	localPrefix, localErr := netip.ParsePrefix(pair.LocalAddress)
@@ -286,7 +285,19 @@ func (m *LinuxManager) Remove(ctx context.Context, pair domain.NetworkPair) erro
 		return m.pairPrivilegeError(pair, "remove")
 	}
 	alias := "vm:pair:" + pair.ID
-	anchor := pair.NamespacePID
+	anchor := 0
+	pairOwned := processAlive(pair.NamespacePID) && ownedPairAnchor(pair.NamespacePID, pair.ID)
+	canonicalAnchor := 0
+	if network, err := m.Store.ResolveNetwork(pair.LocalNetworkID); err == nil {
+		if network.NamespacePID > 0 && m.Processes.Alive(network.NamespacePID) && m.networkAnchorOwned(network.NamespacePID, network.ID) {
+			canonicalAnchor = network.NamespacePID
+		}
+	}
+	if pairOwned {
+		anchor = pair.NamespacePID
+	} else if canonicalAnchor > 0 {
+		anchor = canonicalAnchor
+	}
 	for _, segment := range pair.Segments {
 		if err := m.removePairSegment(ctx, anchor, pair, segment); err != nil {
 			return m.pairRemovalError(pair, err)
@@ -308,8 +319,18 @@ fi
 	if err := m.Runner.Run(ctx, "sh", "-eu", "-c", script, "sh", strconv.Itoa(anchor), pair.InterfaceName, alias); err != nil {
 		return m.pairRemovalError(pair, fmt.Errorf("remove WireGuard interface: %w", err))
 	}
-	if ownedPairAnchor(anchor, pair.ID) {
+	if pairOwned {
 		_ = syscall.Kill(anchor, syscall.SIGTERM)
+	}
+	retain, err := m.networkRuntimeInUse(pair.LocalNetworkID, "", pair.ID, "")
+	if err != nil {
+		return m.pairRemovalError(pair, fmt.Errorf("inspect network namespace consumers: %w", err))
+	}
+	if !retain && canonicalAnchor > 0 {
+		_ = m.Processes.Stop(canonicalAnchor)
+		if err := m.Store.ClearNetworkNamespacePID(pair.LocalNetworkID, canonicalAnchor); err != nil {
+			return m.pairRemovalError(pair, fmt.Errorf("clear network namespace anchor: %w", err))
+		}
 	}
 	return nil
 }
@@ -328,7 +349,7 @@ func (m *LinuxManager) reconcilePairSegments(ctx context.Context, pair domain.Ne
 		if segment.MTU+vxlanIPv6Overhead > pair.WireGuardMTU {
 			return fmt.Errorf("network %q MTU %d exceeds WireGuard VXLAN payload limit %d", segment.NetworkName, segment.MTU, pair.WireGuardMTU-vxlanIPv6Overhead)
 		}
-		network, err := m.Store.ResolveNetwork(segment.NetworkName)
+		network, err := m.Store.ResolveNetwork(segment.NetworkID)
 		if err != nil {
 			return fmt.Errorf("resolve cross-node network %q: %w", segment.NetworkName, err)
 		}
@@ -424,71 +445,48 @@ func (m *LinuxManager) effectiveUID() int {
 	return os.Geteuid()
 }
 
-func (m *LinuxManager) pairNamespace(ctx context.Context, pair domain.NetworkPair) (int, error) {
-	namespace, ok := m.exportNamespace()
-	if pair.NamespacePID > 0 && processAlive(pair.NamespacePID) && ownedPairAnchor(pair.NamespacePID, pair.ID) {
-		if !ok {
-			return pair.NamespacePID, nil
+func (m *LinuxManager) pairNamespace(ctx context.Context, pair domain.NetworkPair, network domain.Network) (int, error) {
+	current, err := m.Store.ResolveNetwork(network.ID)
+	if err != nil {
+		return 0, err
+	}
+	if current.NamespacePID > 0 && pair.NamespacePID == current.NamespacePID && m.Processes.Alive(current.NamespacePID) && m.networkAnchorOwned(current.NamespacePID, current.ID) {
+		return current.NamespacePID, nil
+	}
+	legacy, err := m.legacyNetworkConsumers(current.ID)
+	if err != nil {
+		return 0, err
+	}
+	if len(legacy) != 0 {
+		return 0, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "network pair requires namespace migration",
+			Fields: []diagnostic.Field{{Label: "network", Value: current.Name}, {Label: "running machines", Lines: legacy}},
+			Hint:   "stop the listed machines, then retry so the pair can use the network's isolated namespace",
 		}
-		current, currentErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pair.NamespacePID))
-		desired, desiredErr := os.Readlink(namespace.Network)
-		if currentErr == nil && desiredErr == nil && current == desired {
-			return pair.NamespacePID, nil
+	}
+	pairOwned := pair.NamespacePID > 0 && processAlive(pair.NamespacePID) && ownedPairAnchor(pair.NamespacePID, pair.ID)
+	networkOwned := pair.NamespacePID > 0 && m.Processes.Alive(pair.NamespacePID) && m.networkAnchorOwned(pair.NamespacePID, current.ID)
+	if pairOwned || networkOwned {
+		for _, segment := range pair.Segments {
+			if err := m.removePairSegment(ctx, pair.NamespacePID, pair, segment); err != nil {
+				return 0, fmt.Errorf("remove legacy pair segment: %w", err)
+			}
 		}
 		if err := m.removePairInterface(ctx, pair.NamespacePID, pair); err != nil {
 			return 0, err
 		}
-		_ = syscall.Kill(pair.NamespacePID, syscall.SIGTERM)
-	}
-	if !ok {
-		start := m.StartPairNamespace
-		if start == nil {
-			start = startPairNamespace
+		if pairOwned {
+			_ = syscall.Kill(pair.NamespacePID, syscall.SIGTERM)
+		} else {
+			_ = m.Processes.Stop(pair.NamespacePID)
+			_ = m.Store.ClearNetworkNamespacePID(current.ID, pair.NamespacePID)
 		}
-		anchor, err := start(ctx, pair.ID)
-		if err != nil {
-			return 0, fmt.Errorf("start pair-owned vm network namespace: %w", err)
-		}
-		return anchor, nil
 	}
-	enter := m.EnterPairNamespace
-	if enter == nil {
-		enter = enterPairNamespace
-	}
-	anchor, err := enter(ctx, namespace, pair.ID)
+	anchor, _, err := m.networkNamespace(ctx, current)
 	if err != nil {
-		if isPermissionError(err) {
-			return 0, errors.New("entering the vm network namespace requires CAP_SYS_ADMIN; retry with sudo")
-		}
-		return 0, fmt.Errorf("retain vm network namespace for pair: %w", err)
-	}
-	select {
-	case <-ctx.Done():
-		_ = syscall.Kill(anchor, syscall.SIGTERM)
-		return 0, ctx.Err()
-	default:
+		return 0, err
 	}
 	return anchor, nil
-}
-
-func startPairNamespace(ctx context.Context, pairID string) (int, error) {
-	hostNamespace, err := os.Readlink("/proc/self/ns/net")
-	if err != nil {
-		return 0, fmt.Errorf("inspect host network namespace: %w", err)
-	}
-	marker := "vm-pair-" + pairID
-	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--",
-		"sh", "-c", `while :; do sleep 3600; done`, marker)
-	if os.Geteuid() == 0 {
-		uid, uidErr := strconv.Atoi(os.Getenv("SUDO_UID"))
-		gid, gidErr := strconv.Atoi(os.Getenv("SUDO_GID"))
-		if uidErr == nil && gidErr == nil && uid > 0 && gid >= 0 {
-			command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
-		}
-	}
-	return startNamespaceProcess(ctx, command, func(targetNamespace string) bool {
-		return targetNamespace != hostNamespace
-	})
 }
 
 func (m *LinuxManager) removePairInterface(ctx context.Context, anchor int, pair domain.NetworkPair) error {
@@ -505,41 +503,6 @@ fi
 		return fmt.Errorf("remove stale WireGuard pair %s: %w", pair.ID, err)
 	}
 	return nil
-}
-
-func enterPairNamespace(ctx context.Context, namespace ExportNamespace, pairID string) (int, error) {
-	target, err := os.Readlink(namespace.Network)
-	if err != nil {
-		return 0, fmt.Errorf("inspect retained network namespace: %w", err)
-	}
-	marker := "vm-pair-" + pairID
-	args := make([]string, 0, 7)
-	if os.Geteuid() != 0 && namespace.User != "" {
-		args = append(args, "--user="+namespace.User, "--preserve-credentials")
-	}
-	args = append(args, "--net="+namespace.Network, "--", "sh", "-c", `while :; do sleep 3600; done`, marker)
-	command := exec.Command("nsenter", args...)
-	if err := command.Start(); err != nil {
-		return 0, err
-	}
-	go func() { _ = command.Wait() }()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		current, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", command.Process.Pid))
-		if readErr == nil && current == target {
-			return command.Process.Pid, nil
-		}
-		if !processAlive(command.Process.Pid) {
-			return 0, errors.New("pair namespace anchor exited")
-		}
-		select {
-		case <-ctx.Done():
-			_ = command.Process.Kill()
-			return 0, ctx.Err()
-		case <-ticker.C:
-		}
-	}
 }
 
 func ownedPairAnchor(pid int, pairID string) bool {

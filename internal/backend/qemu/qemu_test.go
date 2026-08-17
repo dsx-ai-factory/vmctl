@@ -147,7 +147,7 @@ func TestPublishAndUnpublishUseEgressHMPCommands(t *testing.T) {
 	}
 }
 
-func TestStartPassesRootlessNetworkFileDescriptors(t *testing.T) {
+func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 	runner := &recordingRunner{}
 	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}
@@ -155,15 +155,7 @@ func TestStartPassesRootlessNetworkFileDescriptors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	netns, err := os.Open("/dev/null")
-	if err != nil {
-		t.Fatal(err)
-	}
-	userns, err := os.Open("/dev/null")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = backend.Start(context.Background(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest", TapFile: tap}}, NamespaceFile: netns, UserNamespaceFile: userns}, vmbackend.StartOptions{})
+	runtime, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: "network-id", Tap: "vmttest", NamespacePID: 4242, TapFile: tap}}}, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,13 +163,13 @@ func TestStartPassesRootlessNetworkFileDescriptors(t *testing.T) {
 		t.Fatalf("executable = %q, want direct QEMU", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"tap,id=l2,fd=3", "fd=4,set=1,opaque=vm-network-namespace", "fd=5,set=2,opaque=vm-user-namespace"} {
+	for _, want := range []string{"tap,id=l2,fd=3"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("namespaced QEMU args missing %q: %s", want, joined)
 		}
 	}
-	if len(runner.files) != 3 {
-		t.Fatalf("passed files = %d, want TAP and two namespaces", len(runner.files))
+	if len(runner.files) != 1 || runtime.NamespacePID != 4242 || len(runtime.NICs) != 1 || runtime.NICs[0].NamespacePID != 4242 {
+		t.Fatalf("runtime/files = %#v/%d, want one TAP and per-network namespace", runtime, len(runner.files))
 	}
 }
 
@@ -199,20 +191,12 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	netns, err := os.Open("/dev/null")
-	if err != nil {
-		t.Fatal(err)
-	}
-	userns, err := os.Open("/dev/null")
-	if err != nil {
-		t.Fatal(err)
-	}
 	attachment := domain.NetworkAttachment{
 		NICs: []domain.NICAttachment{
-			{NetworkID: "admin-id", Tap: "tap-admin", TapFile: first},
-			{NetworkID: "data-id", Tap: "tap-data", TapFile: second},
+			{NetworkID: "admin-id", Tap: "tap-admin", NamespacePID: 4242, TapFile: first},
+			{NetworkID: "data-id", Tap: "tap-data", NamespacePID: 4343, TapFile: second},
 		},
-		NamespaceFile: netns, UserNamespaceFile: userns, AllowEgress: true,
+		AllowEgress: true,
 	}
 	runtime, err := backend.Start(context.Background(), machine, attachment, vmbackend.StartOptions{})
 	if err != nil {
@@ -221,14 +205,13 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 	joined := strings.Join(runner.args, " ")
 	for _, want := range []string{
 		"tap,id=l2,fd=3", "addr=0x3,netdev=l2,mac=02:00:00:00:00:11",
-		"tap,id=l2-1,fd=4", "addr=0x4,netdev=l2-1,mac=02:00:00:00:00:12",
-		"fd=5,set=1,opaque=vm-network-namespace", "fd=6,set=2,opaque=vm-user-namespace", "addr=0x7,netdev=egress",
+		"tap,id=l2-1,fd=4", "addr=0x4,netdev=l2-1,mac=02:00:00:00:00:12", "addr=0x7,netdev=egress",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("multi-NIC QEMU args missing %q: %s", want, joined)
 		}
 	}
-	if len(runner.files) != 4 || len(runtime.NICs) != 2 || runtime.NICs[1].Tap != "tap-data" {
+	if len(runner.files) != 2 || len(runtime.NICs) != 2 || runtime.NICs[1].Tap != "tap-data" || runtime.NICs[0].NamespacePID != 4242 || runtime.NICs[1].NamespacePID != 4343 {
 		t.Fatalf("files/runtime = %d %#v", len(runner.files), runtime)
 	}
 }

@@ -153,11 +153,11 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		HealthObservation:    &domain.ProbeObservation{Kind: "health", Status: domain.ProbeUnhealthy, ObservedAt: now, BootID: "boot", Detail: "not ready"},
 		State:                domain.MachineRunning,
 		Runtime: &domain.Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
-			{NetworkID: "network-id", Tap: "tap0"}, {NetworkID: "data-id", Tap: "tap1"},
+			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
 		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123},
 		CreatedAt: now, Stack: "demo",
 	}
-	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, CreatedAt: now, Stack: "demo"}
+	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, CreatedAt: now, Stack: "demo"}
 	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, ProfileSuite: "smart", ProfileName: "node", ProfileProtocol: 1, ProfileDefinitionDigest: "sha256:definition", ProfileBuildDigest: "sha256:build", CreatedAt: now}
 	store := New(dir)
 	if err := store.AddNetwork(wantNetwork); err != nil {
@@ -234,8 +234,8 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != networkPairProtocolMigrationVersion {
-		t.Fatalf("migration version = %d, want %d", version, networkPairProtocolMigrationVersion)
+	if version != latestSchemaVersion {
+		t.Fatalf("migration version = %d, want %d", version, latestSchemaVersion)
 	}
 	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments"} {
 		var exists int
@@ -497,8 +497,50 @@ VALUES ('bb000000-0000-4000-8000-000000000043',
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != networkPairProtocolMigrationVersion {
-		t.Fatalf("migration version = %d, want %d", version, networkPairProtocolMigrationVersion)
+	if version != latestSchemaVersion {
+		t.Fatalf("migration version = %d, want %d", version, latestSchemaVersion)
+	}
+}
+
+func TestGooseUpgradesVersionElevenWithoutAdoptingSharedNamespace(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	migrationFS, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(context.Background(), networkPairProtocolMigrationVersion); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO networks
+(id, name, bridge, mtu, created_at, stack)
+VALUES ('network-id', 'lab', 'vmblab', 1500, '2026-08-17T00:00:00Z', '')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Up(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var namespacePID int
+	if err := db.QueryRow(`SELECT namespace_pid FROM networks WHERE id = 'network-id'`).Scan(&namespacePID); err != nil {
+		t.Fatal(err)
+	}
+	if namespacePID != 0 {
+		t.Fatalf("upgraded network namespace PID = %d, want unassigned", namespacePID)
+	}
+	var runtimeNICColumn int
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info('machine_runtime_nics') WHERE name = 'namespace_pid' AND dflt_value = '0'`).Scan(&runtimeNICColumn); err != nil {
+		t.Fatal(err)
+	}
+	if runtimeNICColumn != 1 {
+		t.Fatal("runtime NIC namespace column was not added with an unassigned default")
 	}
 }
 
@@ -794,11 +836,12 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 		t.Fatalf("migrated NIC = %q %q", networkID, mac)
 	}
 	var tap string
-	if err := db.QueryRow(`SELECT tap FROM machine_runtime_nics WHERE machine_id = 'machine-id'`).Scan(&tap); err != nil {
+	var runtimeNamespacePID int
+	if err := db.QueryRow(`SELECT tap, namespace_pid FROM machine_runtime_nics WHERE machine_id = 'machine-id'`).Scan(&tap, &runtimeNamespacePID); err != nil {
 		t.Fatal(err)
 	}
-	if tap != "tap0" {
-		t.Fatalf("migrated runtime TAP = %q", tap)
+	if tap != "tap0" || runtimeNamespacePID != 0 {
+		t.Fatalf("migrated runtime NIC = tap %q namespace %d", tap, runtimeNamespacePID)
 	}
 	var defaultNetworkID string
 	if err := db.QueryRow(`SELECT network_id FROM machine_nics WHERE machine_id = 'default-machine'`).Scan(&defaultNetworkID); err != nil {
@@ -813,6 +856,11 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	}
 	if len(networks) != 2 || networks[1].Name != "default" && networks[0].Name != "default" {
 		t.Fatalf("migrated networks = %#v", networks)
+	}
+	for _, network := range networks {
+		if network.NamespacePID != 0 {
+			t.Fatalf("legacy network %q adopted shared namespace PID %d", network.Name, network.NamespacePID)
+		}
 	}
 	var legacy int
 	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&legacy); err != nil {

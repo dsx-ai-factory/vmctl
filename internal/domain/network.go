@@ -6,12 +6,13 @@ import (
 )
 
 type Network struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Bridge    string    `json:"bridge"`
-	MTU       int       `json:"mtu"`
-	CreatedAt time.Time `json:"created_at"`
-	Stack     string    `json:"stack,omitempty"`
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	Bridge       string    `json:"bridge"`
+	MTU          int       `json:"mtu"`
+	NamespacePID int       `json:"namespace_pid,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	Stack        string    `json:"stack,omitempty"`
 }
 
 type ExportDesiredState string
@@ -52,18 +53,17 @@ const (
 )
 
 type NetworkAttachment struct {
-	NICs               []NICAttachment
-	AllowEgress        bool
-	NamespacePID       int
-	NamespaceHolderPID int
-	NamespaceFile      *os.File
-	UserNamespaceFile  *os.File
+	NICs         []NICAttachment
+	AllowEgress  bool
+	NamespacePID int
 }
 
 type NICAttachment struct {
-	NetworkID string
-	Bridge    string
-	Tap       string
-	MTU       int
-	TapFile   *os.File
+	NetworkID          string
+	Bridge             string
+	Tap                string
+	MTU                int
+	NamespacePID       int
+	NamespaceHolderPID int
+	TapFile            *os.File
 }

@@ -91,6 +91,46 @@ func (s *Store) ListNetworks() ([]domain.Network, error) {
 	return withRead(db, listNetworks)
 }
 
+func (s *Store) UpdateNetworkNamespacePID(id string, pid int) error {
+	return s.write(func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(context.Background(), `UPDATE networks SET namespace_pid = ? WHERE id = ?`, pid, id)
+		if err != nil {
+			return fmt.Errorf("update network namespace: %w", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if rows != 1 {
+			return identifier.ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) ClearNetworkNamespacePID(id string, pid int) error {
+	return s.write(func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(context.Background(), `UPDATE networks SET namespace_pid = 0 WHERE id = ? AND namespace_pid = ?`, id, pid)
+		if err != nil {
+			return fmt.Errorf("clear network namespace: %w", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			var exists int
+			if err := conn.QueryRowContext(context.Background(), `SELECT count(*) FROM networks WHERE id = ?`, id).Scan(&exists); err != nil {
+				return err
+			}
+			if exists == 0 {
+				return identifier.ErrNotFound
+			}
+		}
+		return nil
+	})
+}
+
 func (s *Store) ResolveNetwork(target string) (domain.Network, error) {
 	networks, err := s.ListNetworks()
 	if err != nil {

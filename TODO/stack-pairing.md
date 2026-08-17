@@ -22,8 +22,8 @@ guest traffic works merely because tokens were exchanged.
   derived segment identity, and derived VNI through versioned v2 tokens.
 - Persist private keys in owner-only files and exclude them from tokens,
   diagnostics, JSON, command arguments, and debug artifacts.
-- Retain the shared network namespace when no VM is running and reuse it for
-  later VM startup.
+- Retain the selected network's isolated namespace when no VM is running and
+  reuse that same canonical anchor for later VM startup.
 - Separate offline exchange state, last apply transaction, current runtime
   observation, last handshake, and byte counters.
 - Reject mismatched MTUs, duplicate local pair membership, pair-private address

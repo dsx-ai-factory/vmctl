@@ -40,10 +40,10 @@ func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &recordingRunner{}
+	processes := &fakeProcesses{next: 4242}
 	manager := &LinuxManager{
 		Store: store, Runner: runner, EffectiveUID: func() int { return 0 },
-		LookupExportNamespace: func() (ExportNamespace, bool) { return ExportNamespace{Network: "/proc/fake/ns/net"}, true },
-		EnterPairNamespace:    func(context.Context, ExportNamespace, string) (int, error) { return 4242, nil },
+		Processes: processes,
 	}
 	if err := manager.Reconcile(context.Background(), pair); err != nil {
 		t.Fatal(err)
@@ -60,6 +60,10 @@ func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 	updated, err := store.NetworkPair(pair.ID)
 	if err != nil || updated.ApplyState != domain.PairApplied || updated.NamespacePID != 4242 {
 		t.Fatalf("updated pair = %#v, %v", updated, err)
+	}
+	updatedNetwork, err := store.ResolveNetwork(network.ID)
+	if err != nil || updatedNetwork.NamespacePID != 4242 || len(processes.startedOwners) != 1 || processes.startedOwners[0] != network.ID {
+		t.Fatalf("network namespace = %#v, owners=%#v, err=%v", updatedNetwork, processes.startedOwners, err)
 	}
 }
 
@@ -86,14 +90,10 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 	if err := store.AddNetworkPair(pair); err != nil {
 		t.Fatal(err)
 	}
-	started := false
+	processes := &fakeProcesses{next: 4343}
 	manager := &LinuxManager{
 		Store: store, Runner: &recordingRunner{}, EffectiveUID: func() int { return 0 },
-		LookupExportNamespace: func() (ExportNamespace, bool) { return ExportNamespace{}, false },
-		StartPairNamespace: func(_ context.Context, pairID string) (int, error) {
-			started = pairID == pair.ID
-			return 4343, nil
-		},
+		Processes: processes,
 	}
 	if err := manager.Reconcile(context.Background(), pair); err != nil {
 		t.Fatal(err)
@@ -102,8 +102,8 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !started || updated.NamespacePID != 4343 || updated.ApplyState != domain.PairApplied || updated.ListenPort != 0 {
-		t.Fatalf("pair namespace was not retained: started=%t pair=%#v", started, updated)
+	if len(processes.startedOwners) != 1 || processes.startedOwners[0] != network.ID || updated.NamespacePID != 4343 || updated.ApplyState != domain.PairApplied || updated.ListenPort != 0 {
+		t.Fatalf("pair namespace was not retained: owners=%#v pair=%#v", processes.startedOwners, updated)
 	}
 }
 
@@ -117,7 +117,7 @@ func TestPairReconcileRequiresExplicitHostPrivilege(t *testing.T) {
 
 func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 	store := state.New(t.TempDir())
-	network := domain.Network{ID: "cc000000-0000-4000-8000-000000000021", Name: "lab", Bridge: "vmbcc000002", MTU: 1300, CreatedAt: time.Now().UTC()}
+	network := domain.Network{ID: "cc000000-0000-4000-8000-000000000021", Name: "lab", Bridge: "vmbcc000002", MTU: 1300, NamespacePID: 4242, CreatedAt: time.Now().UTC()}
 	if err := store.AddNetwork(network); err != nil {
 		t.Fatal(err)
 	}
@@ -130,9 +130,10 @@ func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 			NetworkName: "lab", SegmentID: "bb000000-0000-4000-8000-000000000022", VNI: 7700, Port: 4789, MTU: 1300}},
 	}
 	manager := &LinuxManager{
-		Store:            store,
-		PairProcessAlive: func(int) bool { return true },
-		PairAnchorOwned:  func(int, string) bool { return true },
+		Store:              store,
+		Processes:          &fakeProcesses{alive: map[int]bool{4242: true}},
+		PairProcessAlive:   func(int) bool { return true },
+		NetworkAnchorOwned: func(int, string) bool { return true },
 		PairOutput: func(_ context.Context, name string, args ...string) ([]byte, error) {
 			if name != "nsenter" || !strings.Contains(strings.Join(args, " "), network.Bridge) {
 				t.Fatalf("observation command = %s %v", name, args)
@@ -149,7 +150,12 @@ func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 }
 
 func TestPairObservationDoesNotTreatSavedApplyAsRuntime(t *testing.T) {
-	manager := &LinuxManager{PairProcessAlive: func(int) bool { return false }}
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	manager := &LinuxManager{Store: store, Processes: &fakeProcesses{}, PairProcessAlive: func(int) bool { return false }}
 	observation := manager.ObservePair(context.Background(), domain.NetworkPair{
 		ID: "bb000000-0000-4000-8000-000000000023", ProtocolVersion: 2, LocalNetworkID: "network-id",
 		ExchangeState: domain.PairConfigured, ApplyState: domain.PairApplied, NamespacePID: 4242,
@@ -157,6 +163,82 @@ func TestPairObservationDoesNotTreatSavedApplyAsRuntime(t *testing.T) {
 	})
 	if observation.Runtime != domain.PairRuntimeAbsent || observation.Detail != "pair namespace is absent" {
 		t.Fatalf("observation = %#v", observation)
+	}
+}
+
+func TestPairRemovalRetainsNamespaceUsedByMachine(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{NICs: []domain.RuntimeNIC{{NetworkID: network.ID, Tap: "vmttest", NamespacePID: 4242}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
+	manager := &LinuxManager{
+		Store: store, Runner: &recordingRunner{}, Processes: processes, EffectiveUID: func() int { return 0 },
+		NetworkAnchorOwned: func(int, string) bool { return true },
+	}
+	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
+	if err := manager.Remove(context.Background(), pair); err != nil {
+		t.Fatal(err)
+	}
+	if len(processes.stopped) != 0 {
+		t.Fatalf("pair removal stopped machine namespace: %#v", processes.stopped)
+	}
+	got, err := store.ResolveNetwork(network.ID)
+	if err != nil || got.NamespacePID != 4242 {
+		t.Fatalf("network after pair removal = %#v, %v", got, err)
+	}
+}
+
+func TestPairRemovalStopsUnusedNetworkNamespace(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
+	manager := &LinuxManager{
+		Store: store, Runner: &recordingRunner{}, Processes: processes, EffectiveUID: func() int { return 0 },
+		NetworkAnchorOwned: func(int, string) bool { return true },
+	}
+	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
+	if err := manager.Remove(context.Background(), pair); err != nil {
+		t.Fatal(err)
+	}
+	if len(processes.stopped) != 1 || processes.stopped[0] != 4242 {
+		t.Fatalf("stopped namespace PIDs = %#v", processes.stopped)
+	}
+	got, err := store.ResolveNetwork(network.ID)
+	if err != nil || got.NamespacePID != 0 {
+		t.Fatalf("network after pair removal = %#v, %v", got, err)
+	}
+}
+
+func TestPairRemovalDoesNotEnterReusedNamespacePID(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
+	runner := &recordingRunner{}
+	manager := &LinuxManager{
+		Store: store, Runner: runner, Processes: processes, EffectiveUID: func() int { return 0 },
+		NetworkAnchorOwned: func(int, string) bool { return false },
+	}
+	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
+	if err := manager.Remove(context.Background(), pair); err != nil {
+		t.Fatal(err)
+	}
+	commands := strings.Join(runner.commands, "\n")
+	if strings.Contains(commands, "sh 4242") || len(processes.stopped) != 0 {
+		t.Fatalf("foreign PID was targeted: commands=%q stopped=%#v", commands, processes.stopped)
 	}
 }
 

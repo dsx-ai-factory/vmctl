@@ -55,8 +55,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Directory-shaped `vm build -t ... <directory>` targets with a conventional
   `Image.pkr.hcl` entrypoint, backed by Packer manifests.
 - Raw or qcow2 build artifacts converted into per-machine qcow2 overlays.
-- Rootless, namespaced L2 Linux bridges and one TAP per ordered machine NIC,
-  with stable per-attachment MACs and explicit MTU.
+- Rootless, per-network user/network namespaces with one bridge per namespace
+  and one TAP per ordered machine NIC, with stable per-attachment MACs and
+  explicit MTU.
 - Repeatable `--network`, named per-attachment `--ip` and `--mac`, ordered QEMU
   devices and calculated inherited file descriptors, multi-TAP lifecycle and
   reconciliation, and clone-safe attachment identities.
@@ -67,12 +68,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   strict stack YAML, host-port collision checks, and forced-destroy cleanup.
 - Host-routed `--allow-egress` without binding to a named interface, so wired,
   Wi-Fi, VPN, DNS, and route failover follow the host routing policy. QEMU runs
-  in the host namespace while private L2 uses inherited TAP and network-
-  namespace file descriptors.
-- Detached QEMUs retain the shared user and network namespace descriptors.
-  Later CLI invocations recover an anchor from a running QEMU before preparing
-  a restarted VM, preserving shared L2 connectivity; canonical SQLite network
-  state is replayed only when a genuinely new namespace is required.
+  in the host namespace while private L2 uses inherited TAP descriptors.
+- Durable per-network namespace anchors shared only by consumers of the same
+  network. Multi-NIC VMs persist a namespace PID per runtime NIC; machine stop,
+  pair removal, export removal, and network deletion release only the selected
+  network runtime. Running legacy shared-namespace machines fail with explicit
+  stop-and-retry migration guidance.
 - Durable single-uplink network exports with stable veth names and MACs,
   explicit `network export`/`unexport` (`hide` compatibility alias),
   desired-versus-observed drift reporting, concise host `CAP_NET_ADMIN`
@@ -83,9 +84,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   fingerprint confirmation, owner-only WireGuard keys, deterministic
   pair-private IPv6 addressing, explicit privileged reconciliation, and
   automatic listen-port selection for non-advertising responders.
-- Pair-retained network namespaces reused by later VM startup, host-born
-  WireGuard interfaces moved beside managed VM bridges, and one owned VXLAN
-  interface attached to the selected local network per pair.
+- Pair references to the selected network's canonical namespace anchor,
+  host-born WireGuard interfaces moved beside that network's bridge, and one
+  owned VXLAN interface attached to the selected local network per pair.
 - One automatically derived segment identity and VNI per network pair, strict
   local/remote MTU agreement, current runtime and handshake observations,
   ownership-safe removal, and network-deletion dependency protection.
@@ -230,12 +231,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Live `examples/port-publish` build, boot, persisted restart replay, dynamic
   unpublish/republish, exact host-side nginx response assertion, and cleanup
   of all validation state through the installed rootless/AppArmor path.
-- Live unprivileged export against a temporary running VM, including retained
-  user/network namespace descriptors, later namespace re-entry, the exact
-  CAP_NET_ADMIN retry guidance, clean intent rollback, and removal of the
-  validation VM.
+- Live unprivileged export against a temporary running VM, including later
+  per-network namespace re-entry, the exact CAP_NET_ADMIN retry guidance,
+  clean intent rollback, and removal of the validation VM.
 - Live NICo gateway and site-controller restart recovery across separate CLI
-  invocations, proving namespace re-entry preserves both private network planes,
+  invocations, proving per-network namespace re-entry preserves both private
+  network planes,
   all three K3s nodes return Ready, and the reduced NICo Core verification
   passes after the documented Vault re-unseal workflow.
 - Live tower-driven NICo Core deployment from a pinned source image using a

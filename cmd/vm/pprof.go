@@ -62,5 +62,5 @@ func isInternalCommand(args []string) bool {
 	if len(args) == 0 {
 		return false
 	}
-	return args[0] == "_vsock-connect" || args[0] == "_tap-open"
+	return args[0] == "_vsock-connect" || args[0] == "_tap-open" || args[0] == "_network-anchor"
 }

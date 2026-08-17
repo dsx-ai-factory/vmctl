@@ -158,14 +158,14 @@ guest_agent_path, serial_path, namespace_pid FROM machine_runtimes WHERE machine
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
 	)
 	if err == nil {
-		runtimeRows, rowsErr := r.QueryContext(ctx, `SELECT network_id, tap
+		runtimeRows, rowsErr := r.QueryContext(ctx, `SELECT network_id, tap, namespace_pid
 FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		if rowsErr != nil {
 			return fmt.Errorf("load runtime NICs for machine %q: %w", machine.Name, rowsErr)
 		}
 		for runtimeRows.Next() {
 			var nic domain.RuntimeNIC
-			if scanErr := runtimeRows.Scan(&nic.NetworkID, &nic.Tap); scanErr != nil {
+			if scanErr := runtimeRows.Scan(&nic.NetworkID, &nic.Tap, &nic.NamespacePID); scanErr != nil {
 				runtimeRows.Close()
 				return fmt.Errorf("decode runtime NIC for machine %q: %w", machine.Name, scanErr)
 			}
@@ -300,8 +300,8 @@ machine_id, pid_file, qmp_path, log_path, tap, boot_id, guest_agent_path, serial
 		}
 		for ordinal, nic := range runtime.NICs {
 			if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtime_nics (
-machine_id, ordinal, network_id, tap) VALUES (?, ?, ?, ?)`,
-				machine.ID, ordinal, nic.NetworkID, nic.Tap); err != nil {
+machine_id, ordinal, network_id, tap, namespace_pid) VALUES (?, ?, ?, ?, ?)`,
+				machine.ID, ordinal, nic.NetworkID, nic.Tap, nic.NamespacePID); err != nil {
 				return err
 			}
 		}
@@ -355,7 +355,7 @@ func replaceMachine(r sqlRunner, oldID string, machine domain.Machine) error {
 }
 
 func listNetworks(r sqlRunner) ([]domain.Network, error) {
-	rows, err := r.QueryContext(context.Background(), `SELECT id, name, bridge, mtu, created_at, stack
+	rows, err := r.QueryContext(context.Background(), `SELECT id, name, bridge, mtu, namespace_pid, created_at, stack
 FROM networks ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("query networks: %w", err)
@@ -364,7 +364,7 @@ FROM networks ORDER BY created_at, id`)
 	for rows.Next() {
 		var network domain.Network
 		var createdAt string
-		if err := rows.Scan(&network.ID, &network.Name, &network.Bridge, &network.MTU, &createdAt, &network.Stack); err != nil {
+		if err := rows.Scan(&network.ID, &network.Name, &network.Bridge, &network.MTU, &network.NamespacePID, &createdAt, &network.Stack); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("decode network row: %w", err)
 		}
@@ -386,8 +386,8 @@ FROM networks ORDER BY created_at, id`)
 
 func insertNetwork(r sqlRunner, network domain.Network) error {
 	_, err := r.ExecContext(context.Background(), `INSERT INTO networks
-(id, name, bridge, mtu, created_at, stack) VALUES (?, ?, ?, ?, ?, ?)`, network.ID,
-		network.Name, network.Bridge, network.MTU, formatTime(network.CreatedAt), network.Stack)
+(id, name, bridge, mtu, namespace_pid, created_at, stack) VALUES (?, ?, ?, ?, ?, ?, ?)`, network.ID,
+		network.Name, network.Bridge, network.MTU, network.NamespacePID, formatTime(network.CreatedAt), network.Stack)
 	return err
 }
 

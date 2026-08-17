@@ -105,14 +105,15 @@ sudo vm network pair reconcile PAIR_ID
 ```
 
 Reconciliation creates an owned WireGuard interface in the initial host
-network namespace and moves it into the retained `vm` network namespace. The
-encrypted UDP socket continues to use ordinary host routing. An owned VXLAN
-interface is attached directly to the selected managed bridge. No exported
-veth, host VLAN, guest-subnet route, or second host bridge is required.
+network namespace and moves it into the selected network's isolated namespace.
+The encrypted UDP socket continues to use ordinary host routing. An owned
+VXLAN interface is attached directly to that network's managed bridge. No
+exported veth, host VLAN, guest-subnet route, or second host bridge is required.
 
-When no VM is running, the pair retains the shared namespace. Later VM startup
-reuses it. Reconciliation is local and idempotent; it never contacts or mutates
-the other host's saved state.
+When no VM is running, the pair retains that network's canonical namespace
+anchor. A later VM attached to the same network reuses it; unrelated networks
+remain in different namespaces. Reconciliation is local and idempotent; it
+never contacts or mutates the other host's saved state.
 
 The network MTU is the inner Ethernet MTU. The default WireGuard MTU is the
 network MTU plus 70 bytes for VXLAN over IPv6. Operators must still ensure the

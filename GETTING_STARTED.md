@@ -232,9 +232,10 @@ vm network inspect sandbox
 vm network list
 ```
 
-Creating a network saves its identity and MTU. Its bridge is realized in the
-private `vm` network namespace when a running machine uses it. An empty
-imperative network can be removed with:
+Creating a network saves its identity and MTU. Its bridge is realized in that
+network's private namespace when a machine, pair, or export uses it. Different
+managed networks never share a bridge namespace. An empty imperative network
+can be removed with:
 
 ```sh
 vm network destroy sandbox

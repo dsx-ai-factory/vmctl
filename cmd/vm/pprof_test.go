@@ -40,7 +40,7 @@ func TestProfilerRejectsNonLoopbackAddress(t *testing.T) {
 
 func TestInternalCommandsDoNotStartProfiler(t *testing.T) {
 	t.Setenv(pprofAddressEnvironment, "127.0.0.1:0")
-	for _, command := range []string{"_vsock-connect", "_tap-open"} {
+	for _, command := range []string{"_vsock-connect", "_tap-open", "_network-anchor"} {
 		profiler, err := startProfilerFromEnvironment([]string{command}, io.Discard)
 		if err != nil {
 			t.Fatalf("%s: %v", command, err)
