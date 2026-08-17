@@ -345,9 +345,10 @@ func (c *CLI) interactive() bool {
 }
 
 func (c *CLI) confirmFingerprint(fingerprint string) bool {
-	fmt.Fprintf(c.Stderr, "Verify peer fingerprint %s. Type it to continue: ", fingerprint)
+	fmt.Fprintf(c.Stderr, "Verify peer fingerprint %s. Press Enter to accept the displayed fingerprint, or type it to confirm: ", fingerprint)
 	line, _ := bufio.NewReader(c.Stdin).ReadString('\n')
-	return strings.EqualFold(strings.TrimSpace(line), fingerprint)
+	input := strings.TrimSpace(line)
+	return input == "" || strings.EqualFold(input, fingerprint)
 }
 
 func (c *CLI) selectEndpoint(port int) (string, error) {
