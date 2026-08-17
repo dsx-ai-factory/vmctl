@@ -6,6 +6,8 @@
   `--state-dir .state` to the CLI.
 - Build local binaries with `just build`. The recipe writes executables to
   `build/bin/`; use those binaries instead of installed copies when possible.
+- Every bugfix must include a regression test that fails without the fix and
+  passes with it.
 
 ## VM operations
 
