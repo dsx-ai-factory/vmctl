@@ -1,172 +1,206 @@
-# Transfer and pull VM images
+# Local and OCI registry image transfer
 
 Status: partially complete; local file and stream export/import are implemented
-and live-accepted. First-class cross-host transport and remote image storage are
-explicitly deferred.
+and live-accepted. OCI registry login, push, and pull are planned.
 
 ## Motivation
 
 A prepared host can run VMs but cannot join a multi-host workflow until it has
 a locally built image. Requiring every runtime host to install Packer and repeat
-an image build is slow, produces avoidable drift, and prevents `vm` from moving
-its own artifacts between hosts without lower-level filesystem workarounds.
+an image build is slow and produces avoidable drift. Local `.vmi` transfer
+solves manual copying, but operators should also be able to publish and retrieve
+the same verified artifacts through Docker-compatible registries they already
+operate.
 
 ## Scope
 
-- Export an immutable image version and its `vm` metadata as one streamable,
-  checksummed artifact.
-- Import that artifact into another state directory without changing its
-  content identity.
-- Pull and push the same artifact format through a supported remote transport.
-- Store and retrieve `.vmi` artifacts through an explicitly configured remote
-  image store without changing their content identity.
-- Preserve tags as explicit operator choices rather than silently replacing a
-  destination tag.
-- Verify size, digest, format version, and metadata before publishing an import.
-- Keep all disk copying and registration behind the `vm image` command family.
-- Make the exported image hash genuinely content-addressed: it covers disk
-  content and functional boot/runtime metadata, but excludes names, version
-  counters, timestamps, paths, and internal database identifiers.
-- Allow multiple local name versions to reference one immutable artifact when
-  a rebuild or import produces identical content.
+- Retain export and import of an immutable image version and its metadata as one
+  streamable, checksummed `.vmi` artifact.
+- Authenticate to OCI Distribution registries through `vm image login` and
+  remove stored credentials through `vm image logout`.
+- Push and pull `.vmi` artifacts through Docker-compatible registries without
+  changing their `vm` content identity.
+- Support explicit remote tags for publishing and tags or OCI manifest digests
+  for retrieval.
+- Preserve local tags as explicit operator choices rather than silently moving
+  a local or remote tag.
+- Verify OCI descriptor digests and sizes as well as the embedded `.vmi` size,
+  digest, format version, and metadata before publishing a pull locally.
+- Keep all disk copying, registry traffic, and local registration behind the
+  `vm image` command family.
+- Keep credentials out of command arguments, `.vmi` artifacts, SQLite state,
+  diagnostics, debug artifacts, and ordinary output.
+- Continue to allow multiple local name versions to reference one immutable
+  artifact when a rebuild, import, or pull produces identical content.
 
 ## Non-goals
 
+- Implementing or operating a registry server.
+- General-purpose container image build, push, pull, or package management.
+- Treating VM images as runnable Linux container images.
 - Live migration or copying a running machine's writable disk.
-- Synchronizing the entire state database between hosts.
-- Inventing a general-purpose container registry or package manager.
-- Automatically distributing images as part of stack pairing.
-- Trusting transport security as a substitute for artifact verification.
+- Synchronizing the state database or automatically distributing stack images.
+- Registry-side retention, replication, garbage collection, or authorization
+  policy.
+- Multi-platform OCI indexes, referrers, signatures, and attestations in the
+  first delivery.
+- Trusting registry TLS or OCI descriptor verification as a substitute for
+  verification of the `.vmi` artifact itself.
 
 ## Proposed CLI and data model
 
+The implemented local interface remains:
+
 ```sh
-vm image export <tag-or-hash> --output image.vmi
-vm image import image.vmi [--tag <name>]
-vm image push <tag-or-hash> <reference>
-vm image pull <reference> [--tag <name>]
+vm image export <name-or-hash> --output image.vmi
+vm image import image.vmi [--tag <local-name>] [--replace]
 ```
 
-`--output -` and an input of `-` support streaming between operator-selected
-transports. Version 1 is a gzip-compressed `.vmi` stream containing a strict,
-bounded manifest followed by exactly one disk payload. The manifest contains
-the artifact schema and identity versions, image hash, disk byte size and
-digest, disk format, architecture, hardware defaults, boot behavior, SSH user,
-probe registration, source name/version/timestamp provenance, and the immutable
-disk payload description. It contains no portable UUID.
+OCI registry operations add:
 
-The artifact hash is calculated from a canonical identity document containing
-the identity-schema version, disk content digest, disk format, architecture,
-CPU and memory defaults, network-boot behavior, SSH user, and probe
-registration. Source name, local version, source and import timestamps, local
-paths, and internal database IDs are excluded. Consequently, identical
-rebuilds increment the name's version while sharing one hash and stored disk.
+```sh
+printf '%s' "$REGISTRY_TOKEN" |
+  vm image login registry.example.com --username <user> --password-stdin
+vm image logout registry.example.com
 
-The importing host allocates the destination name's next local version and
-records the import time as that version's displayed creation timestamp. Source
-name, version, and timestamp remain artifact provenance only. With no `--tag`,
-import uses the source name. An existing destination name fails without
-mutation unless `--replace` is supplied; replacement adds the next version and
-advances the name without deleting history.
-
-Remote references initially use one documented transport and authentication
-contract; transport credentials never enter the artifact or SQLite state.
-
-Imported content creates the normal artifact and image-version rows only after
-verification and atomic placement. Re-importing the same hash as the current
-version of the same name is an idempotent success. A conflicting hash with
-different bytes or metadata is rejected. A conflicting name requires
-`--replace` or a different `--tag`; `--replace` never overwrites a version.
-
-Artifact storage and name history are normalized conceptually as:
-
-```text
-image_artifacts(hash, disk path, disk digest, format, architecture, defaults,
-                probes, identity version)
-image_versions(internal id, name, version, artifact hash, created timestamp)
-image_tags(name, current version)
+vm image push <name-or-hash> registry.example.com/team/image:<remote-tag>
+vm image push <name-or-hash> registry.example.com/team/image:<remote-tag> --replace
+vm image pull registry.example.com/team/image:<remote-tag> [--tag <local-name>] [--replace]
+vm image pull registry.example.com/team/image@sha256:<oci-manifest-digest> [--tag <local-name>] [--replace]
 ```
 
-Internal IDs remain local implementation details and do not enter the artifact
-or its hash. Name deletion removes all versions of that name and reclaims only
-artifacts no longer referenced by another version or machine. Hash deletion
-selects the shared artifact and therefore every name version that references
-it, subject to the existing dependent-machine refusal/force behavior.
+`login` may prompt for a username and secret only when both input and the
+controlling terminal make that safe. Automated use supplies the secret through
+`--password-stdin`; there is no password flag or positional password. Registry
+credentials are user-scoped rather than state-database objects. The client
+uses a credential-provider boundary compatible with native Docker credential
+helpers where available. The selected fallback and its security properties
+must be documented before implementation. `logout` removes only the selected
+registry credential.
+
+Remote references use the OCI Distribution reference grammar. Push requires an
+explicit registry, repository, and tag. It refuses to move an existing remote
+tag to different content unless `--replace` is supplied. Pull requires an
+explicit tag or manifest digest; it does not assume `latest`. Without `--tag`,
+pull derives the local name from the final repository component and never uses
+the remote tag as an implicit local replacement. Existing local-name conflict
+behavior matches `image import`: identical content is idempotent, different
+content requires `--replace`, and replacement creates a new local version.
+
+Each published artifact uses an OCI image manifest for compatibility with
+Docker registries. The manifest has one small, canonical `vm` config descriptor
+and exactly one layer containing the byte-for-byte `.vmi` stream. Versioned
+vendor media types distinguish both descriptors from container root filesystems.
+The config records the `.vmi` schema version, `vm` artifact hash, architecture,
+and layer media type; values duplicated inside the `.vmi` manifest must agree.
+The OCI manifest digest identifies the registry object, while the `vm` hash
+continues to identify functional disk content and runtime metadata. Commands
+print the immutable digest or hash needed to identify their result; progress is
+written only to stderr.
+
+The local artifact hash remains calculated from the canonical identity document
+described in `docs/image-transfer.md`: it covers disk content and functional
+boot/runtime metadata while excluding names, version counters, timestamps,
+paths, and internal database identifiers. Pull downloads into owner-only
+temporary storage under the selected state directory, verifies every layer of
+identity, and creates normal artifact and image-version rows only after atomic
+placement. Registry references and credentials are not added to SQLite in the
+first delivery; remote source reference and OCI digest may be retained only as
+non-identity provenance if a later schema explicitly needs them.
 
 ## Implementation phases
 
-1. Normalize immutable artifact storage from local name/version history and add
-   a versioned, canonical content-identity calculation without rewriting
-   already-published legacy hashes.
-2. Specify and test the gzip-compressed versioned artifact envelope, digest
-   rules, limits, strict entry set, and deterministic metadata encoding.
-3. Add atomic local `image export` and `image import`, including stdin/stdout
-   streaming, `--replace`, collision handling, owner-only temporary files, and
-   interruption cleanup.
-4. Select one remote transport and add `image push` and `image pull` using the
-   same verified artifact stream.
-5. Define remote-storage naming, authentication, retention, immutability,
-   collision, and garbage-collection behavior without turning local SQLite
-   state into a distributed database.
-6. Add remote interrupted-transfer cleanup, progress output, structured
-   diagnostics, and end-to-end transfer verification between two clean state
-   directories.
-7. Document the accepted contract, update implementation status, and remove
-   this TODO.
+1. Preserve the completed identity-v2, `.vmi`, local export/import, and
+   deduplicated artifact-storage contracts as the transport foundation.
+2. Specify canonical OCI config and manifest documents, vendor media types,
+   reference parsing, tag replacement behavior, and the distinction between
+   OCI manifest digests and `vm` artifact hashes.
+3. Add an OCI Distribution client boundary supporting HTTPS, registry auth
+   challenges, bounded uploads/downloads, cancellation, and test doubles; do
+   not shell out to Docker, Packer, or lower-level VM tooling.
+4. Add `image login` and `image logout`, credential-helper integration, safe
+   terminal/stdin handling, redaction, and exact diagnostics for authentication
+   and credential-storage failures.
+5. Add `image push`, including local verification before upload, blob-existence
+   checks, cross-repository-safe blob upload, explicit remote-tag collision
+   handling, progress on stderr, and final manifest-digest output.
+6. Add `image pull`, including manifest and media-type validation, digest and
+   size verification during download, `.vmi` verification, atomic local
+   publication, retries, and interruption cleanup.
+7. Run authenticated and anonymous acceptance tests against a disposable
+   Docker-compatible registry, document the accepted contract, update
+   `docs/implementation-status.md`, and remove this TODO.
 
 ## Verification strategy
 
-- Round-trip an image between isolated state directories and compare its hash,
-  disk digest, virtual size, metadata, and boot behavior.
-- Corrupt headers, metadata, payload bytes, and truncated streams and assert
-  that no image version or partial final disk is published.
-- Exercise stdin/stdout streaming without contaminating artifact bytes with
-  progress or diagnostics.
-- Rebuild identical input twice and assert two local versions share one hash
-  and one immutable disk artifact.
-- Import under a new name and verify the destination receives a local version
-  and timestamp without changing the artifact hash.
-- Verify tag collision, duplicate content, retry, cancellation, and remote
-  authentication failures with exact diagnostic-output tests.
-- Run a two-host acceptance test where the destination launches the imported or
-  pulled image exclusively through `vm`.
+- Round-trip an image through an actual disposable OCI registry and two clean
+  state directories; compare its `vm` hash, disk digest, virtual size,
+  metadata, and boot behavior.
+- Exercise anonymous pulls, basic/bearer challenge flows, token credentials,
+  successful logout, expired credentials, denied repositories, and secret
+  redaction with exact diagnostic-output tests.
+- Assert that secrets supplied through stdin never appear in argv, stdout,
+  stderr, SQLite, `.vmi` or OCI metadata, subprocess debug artifacts, or test
+  failure output.
+- Verify push of an existing blob, idempotent repeat push, remote tag conflict,
+  explicit replacement, unknown media types, missing layers, oversized
+  descriptors, corrupt blobs, manifest/config disagreement, and digest-pinned
+  pulls.
+- Interrupt uploads and downloads at each publication boundary and confirm no
+  visible local image, corrupt final artifact, or misleading remote tag remains;
+  retry the operation successfully.
+- Confirm that pull progress and diagnostics never contaminate artifact bytes
+  or machine-readable stdout.
+- Exercise repository names with ports and nested paths and reject ambiguous,
+  tagless, invalid, or insecure references with deterministic diagnostics.
+- Launch the pulled image exclusively through the repository-built `vm` CLI.
 
 ## Acceptance criteria
 
-- A host with no build tooling can receive a `vm` image and launch it through
-  the CLI.
-- Export/import and push/pull preserve immutable content identity and reject
-  corruption before registration.
-- Interrupted operations leave no visible image version and can be retried.
-- Normal output never exposes credentials or writes progress into a streamed
-  artifact.
-- Existing destination tags are never moved implicitly.
-- Artifact hashes contain no name, timestamp, path, or internal identifier.
+- An operator can log in and push a local `vm` image to a supported
+  Docker-compatible registry without invoking Docker or copying artifact files.
+- A host with no build tooling can log in when required, pull that image, and
+  launch it through `vm` with the original content identity intact.
+- A digest-pinned pull retrieves exactly the requested OCI manifest, and every
+  pull rejects corruption or metadata disagreement before local registration.
+- Existing local and remote tags are never moved implicitly; repeated transfer
+  of identical content is idempotent.
+- Interrupted operations leave no visible partial local image and can be
+  retried safely.
+- Credentials and tokens do not enter process arguments, SQLite, artifacts,
+  normal output, diagnostics, or debug capture.
+- The supported registry authentication, TLS, media-type, size-limit, and tag
+  replacement contracts are documented and covered by acceptance tests.
 
 ## Risks
 
-- VM disks are large, so buffering, free-space checks, sparse-file handling,
-  cancellation, and progress reporting materially affect usability.
-- Archive parsing and decompression require strict size and path validation.
-- Registry or object-store authentication can broaden configuration and secret
-  handling beyond the local CLI's current contract.
-- The initial gzip stream favors portability and sparse-zero compression over
-  resumability or random access; format evolution must remain explicit.
-- Existing published hashes use the legacy identity calculation. They must
-  remain resolvable and exportable without renaming backing paths or breaking
-  machine overlays while new artifacts use the content-addressed identity.
+- VM disks are large, so registry upload protocols, retry behavior, free-space
+  checks, sparse-file expansion, cancellation, and progress reporting materially
+  affect usability.
+- Registry implementations differ in accepted media types, authentication
+  challenges, redirects, blob mounting, upload cleanup, and tag mutability.
+- A preflight tag check cannot make replacement atomic on registries without a
+  conditional manifest-write facility; concurrent publishers can race.
+- Archive parsing and decompression require strict size and path validation
+  even after OCI descriptor verification succeeds.
+- Credential fallback storage may be weaker than a platform keyring, and
+  helper behavior varies across headless development hosts.
+- Existing identity-v1 artifacts must remain resolvable and exportable without
+  renaming backing paths or breaking machine overlays.
 
 ## Unresolved decisions
 
-- Should the first remote transport be OCI registries, SSH streams, or object
-  storage?
-- Is remote storage a conventional OCI/object store, a `vm`-specific service,
-  or only a client-side convention over existing storage?
-- How are remote names, immutable hashes, retention, and garbage collection
-  represented without making a remote mutable tag authoritative over local
-  version history?
-- Do artifacts carry optional signatures in v1, and which trust roots verify
-  them?
-- Should `image pull` support resumable range requests in its first delivery?
-- Should a later command expose source provenance and local import timestamps
-  separately from the current concise image listing?
+- Which Docker credential helpers and config locations are supported, and does
+  login fail or use an owner-only auth-file fallback when no helper is present?
+- Which exact vendor media-type names and OCI manifest annotations are stable
+  enough to publish as the first external contract?
+- Should Docker Hub shorthand be accepted, or should the first version require
+  an explicit registry host for deterministic references and diagnostics?
+- Which maximum config, manifest, and `.vmi` sizes are enforced before and
+  during download?
+- Are custom certificate authorities supported only through the system trust
+  store, and is plaintext HTTP intentionally unsupported in the first version?
+- Should remote source reference and OCI digest become inspectable local
+  provenance in a later state migration?
+- Should resumable pulls, multi-platform indexes, signatures, or attestations
+  follow as separate independently deliverable plans?
