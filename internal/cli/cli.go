@@ -116,8 +116,6 @@ func New(stdout, stderr io.Writer) *CLI {
 }
 
 func (c *CLI) Run(args []string) (exitCode int) {
-<<<<<<< HEAD
-=======
 	if len(args) > 0 && args[0] == "_network-anchor" {
 		return networkAnchor(args[1:])
 	}
@@ -135,7 +133,6 @@ func (c *CLI) Run(args []string) (exitCode int) {
 	if stateDir != "" {
 		c.useStateDir(stateDir)
 	}
->>>>>>> c62840f (Isolate managed network namespaces)
 	defer func() {
 		if err := c.Store.Close(); err != nil && exitCode == 0 {
 			exitCode = c.fail(err)
@@ -149,9 +146,6 @@ func (c *CLI) Run(args []string) (exitCode int) {
 	} else if err != nil && !errors.As(err, &commandErr) {
 		c.printError(err)
 	}
-<<<<<<< HEAD
-	return exitCode
-=======
 	switch args[0] {
 	case "help", "-h", "--help":
 		c.printHelp(c.Stdout)
