@@ -26,8 +26,9 @@ const (
 type Store struct {
 	dir string
 
-	mu sync.Mutex
-	db *sql.DB
+	mu        sync.Mutex
+	db        *sql.DB
+	directory *os.File
 }
 
 type sudoOwner struct {
@@ -50,12 +51,23 @@ func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
+		if s.directory != nil {
+			err := s.directory.Close()
+			s.directory = nil
+			return err
+		}
 		return nil
 	}
 	err := s.db.Close()
 	s.db = nil
 	if ownershipErr := s.restoreSudoOwnership(); err == nil {
 		err = ownershipErr
+	}
+	if s.directory != nil {
+		if closeErr := s.directory.Close(); err == nil {
+			err = closeErr
+		}
+		s.directory = nil
 	}
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, databaseName)}, {Label: "stage", Value: "close database or restore invoking-user ownership"}, {Label: "reason", Value: normalizedDatabaseReason(err)}}, Cause: err}
@@ -102,26 +114,19 @@ func (s *Store) initialize() (*sql.DB, error) {
 	if s.dir == "" {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path"}}}
 	}
-	directoryExisted := true
-	if info, err := os.Stat(s.dir); errors.Is(err, os.ErrNotExist) {
-		directoryExisted = false
-	} else if err != nil {
-		return nil, statePathError("state directory cannot be accessed", s.dir, err)
-	} else if !info.IsDir() {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "expected a state directory", Fields: []diagnostic.Field{{Label: "expected path", Value: s.dir}, {Label: "found", Value: fileType(info)}}, Hint: "choose a directory with '--state-dir <path>'"}
+	owner, sudo := invokingSudoOwner()
+	directory, _, err := openStateDirectory(s.dir, owner, sudo)
+	if err != nil {
+		return nil, err
 	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return nil, statePathError("state directory cannot be created", s.dir, err)
-	}
-	if !directoryExisted {
-		if owner, ok := invokingSudoOwner(); ok {
-			if err := os.Chown(s.dir, owner.uid, owner.gid); err != nil {
-				return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state directory ownership cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: s.dir}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
-			}
+	keepDirectory := false
+	defer func() {
+		if !keepDirectory {
+			directory.Close() //nolint:errcheck
 		}
-	}
-	if owner, ok := invokingSudoOwner(); ok {
-		info, err := os.Stat(s.dir)
+	}()
+	if sudo {
+		info, err := directory.Stat()
 		if err != nil {
 			return nil, statePathError("state directory cannot be accessed", s.dir, err)
 		}
@@ -130,9 +135,13 @@ func (s *Store) initialize() (*sql.DB, error) {
 			return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state directory is not owned by the invoking user", Fields: []diagnostic.Field{{Label: "expected path", Value: s.dir}, {Label: "expected owner", Value: strconv.Itoa(owner.uid)}, {Label: "observed owner", Value: strconv.FormatUint(uint64(stat.Uid), 10)}}, Hint: "correct the directory ownership before running vm with sudo"}
 		}
 	}
-	lock, err := os.OpenFile(filepath.Join(s.dir, lockName), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := openStateFile(directory, s.dir, lockName, "state lock cannot be opened", syscall.O_CREAT|syscall.O_RDWR, 0o600)
 	if err != nil {
-		return nil, statePathError("state lock cannot be opened", filepath.Join(s.dir, lockName), err)
+		return nil, err
+	}
+	if err := lock.Chmod(0o600); err != nil {
+		lock.Close() //nolint:errcheck
+		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state lock permissions cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "expected permissions", Value: "0600"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
 	}
 	defer lock.Close()
 	lockDeadline := time.Now().Add(5 * time.Second)
@@ -148,25 +157,20 @@ func (s *Store) initialize() (*sql.DB, error) {
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) //nolint:errcheck
 
+	if err := validateOptionalStateFiles(directory, s.dir, databaseName+"-wal", databaseName+"-shm"); err != nil {
+		return nil, err
+	}
 	databasePath := filepath.Join(s.dir, databaseName)
-	databaseExists, err := regularFileExists(databasePath)
+	databaseFile, err := openStateFile(directory, s.dir, databaseName, "state database cannot be opened", syscall.O_CREAT|syscall.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if !databaseExists {
-		file, err := os.OpenFile(databasePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-		if err != nil {
-			return nil, statePathError("state database cannot be created", databasePath, err)
-		}
-		if err := file.Close(); err != nil {
-			return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: databasePath}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
-		}
-	}
-	if err := os.Chmod(databasePath, 0o600); err != nil {
+	defer databaseFile.Close()
+	if err := databaseFile.Chmod(0o600); err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state database permissions cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: databasePath}, {Label: "expected permissions", Value: "0600"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
 	}
 
-	db, err := openDatabase(databasePath)
+	db, err := openDatabaseAt(stateDatabaseAccessPath(directory), databasePath)
 	if err != nil {
 		return nil, err
 	}
@@ -178,10 +182,17 @@ func (s *Store) initialize() (*sql.DB, error) {
 		}
 		return nil, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "state database migration failed", Fields: []diagnostic.Field{{Label: "source", Value: databasePath}}, Hint: "preserve the database and retry with a compatible vm version", Cause: err}
 	}
-	if err := s.restoreSudoOwnership(); err != nil {
+	if err := validateOptionalStateFiles(directory, s.dir, databaseName, databaseName+"-wal", databaseName+"-shm"); err != nil {
 		db.Close()
 		return nil, err
 	}
+	s.directory = directory
+	if err := s.restoreSudoOwnership(); err != nil {
+		db.Close()
+		s.directory = nil
+		return nil, err
+	}
+	keepDirectory = true
 	return db, nil
 }
 
@@ -255,39 +266,44 @@ func invokingSudoOwner() (sudoOwner, bool) {
 
 func (s *Store) restoreSudoOwnership() error {
 	owner, ok := invokingSudoOwner()
-	if !ok || s.dir == "" {
+	if !ok || s.dir == "" || s.directory == nil {
 		return nil
 	}
 	for _, name := range []string{lockName, databaseName, databaseName + "-wal", databaseName + "-shm"} {
 		path := filepath.Join(s.dir, name)
-		info, err := os.Lstat(path)
-		if errors.Is(err, os.ErrNotExist) {
+		file, err := openOptionalStateFile(s.directory, s.dir, name)
+		if file == nil && err == nil {
 			continue
 		}
 		if err != nil {
-			return statePathError("state file cannot be accessed", path, err)
+			return err
 		}
-		if !info.Mode().IsRegular() {
-			return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "state file has an unsafe type", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "expected type", Value: "regular file"}, {Label: "found", Value: fileType(info)}}, Hint: "inspect the state directory before retrying"}
-		}
-		if err := os.Chown(path, owner.uid, owner.gid); err != nil {
+		if err := file.Chown(owner.uid, owner.gid); err != nil {
+			file.Close() //nolint:errcheck
 			return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "stage", Value: "restore invoking-user ownership"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
+		}
+		if err := file.Close(); err != nil {
+			return statePathError("state file cannot be accessed", path, err)
 		}
 	}
 	return nil
 }
 
 func openDatabase(path string) (*sql.DB, error) {
-	dsn := "file:" + filepath.ToSlash(path) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)"
+	return openDatabaseAt(path, path)
+}
+
+func openDatabaseAt(accessPath, displayPath string) (*sql.DB, error) {
+	dsn := "file:" + filepath.ToSlash(accessPath) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, databaseOpenError(path, err)
+		return nil, databaseOpenError(displayPath, err)
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	if err := db.Ping(); err != nil {
 		db.Close()
-		return nil, databaseOpenError(path, err)
+		return nil, databaseOpenError(displayPath, err)
 	}
 	return db, nil
 }
@@ -437,18 +453,4 @@ func (s *Store) write(fn func(*sql.Conn) error) error {
 		return err
 	}
 	return withImmediate(db, fn)
-}
-
-func regularFileExists(path string) (bool, error) {
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, statePathError("state database cannot be accessed", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return false, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "expected a state database file", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "found", Value: fileType(info)}}, Hint: "inspect the state directory before retrying"}
-	}
-	return true, nil
 }

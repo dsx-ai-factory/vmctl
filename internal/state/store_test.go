@@ -102,6 +102,61 @@ func TestFreshStoreCreatesSecureSQLiteState(t *testing.T) {
 	}
 }
 
+func TestStoreRejectsSymlinkedStateFilesBeforeUsingTargets(t *testing.T) {
+	for _, name := range []string{lockName, databaseName} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(t.TempDir(), "target")
+			if err := os.WriteFile(target, []byte("not state"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(target, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := New(dir).List()
+			want := "state file has an unsafe type\n" +
+				"  expected path: " + filepath.Join(dir, name) + "\n" +
+				"  expected type: regular file\n" +
+				"  found: symbolic link\n" +
+				"  hint: inspect the state directory before retrying"
+			if err == nil || err.Error() != want {
+				t.Fatalf("List() error = %q, want %q", err, want)
+			}
+			info, statErr := os.Stat(target)
+			if statErr != nil {
+				t.Fatal(statErr)
+			}
+			if info.Mode().Perm() != 0o644 {
+				t.Fatalf("target mode = %o, want 0644", info.Mode().Perm())
+			}
+		})
+	}
+}
+
+func TestStoreRejectsSymlinkedStateDirectory(t *testing.T) {
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "state")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	_, err := New(link).List()
+	want := "state directory has an unsafe type\n" +
+		"  expected path: " + link + "\n" +
+		"  expected type: directory\n" +
+		"  found: symbolic link\n" +
+		"  hint: inspect the state directory before retrying"
+	if err == nil || err.Error() != want {
+		t.Fatalf("List() error = %q, want %q", err, want)
+	}
+	if _, statErr := os.Stat(filepath.Join(target, databaseName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("database target stat error = %v, want not exist", statErr)
+	}
+}
+
 func TestDatabasePragmas(t *testing.T) {
 	store := New(t.TempDir())
 	db, err := store.database()

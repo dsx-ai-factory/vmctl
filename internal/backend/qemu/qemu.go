@@ -15,6 +15,7 @@ import (
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/qemuprocess"
 	"github.com/awrenn/vm/internal/qmp"
 	"github.com/awrenn/vm/internal/subprocess"
 )
@@ -40,7 +41,7 @@ type Backend struct {
 	QMP        Commander
 }
 
-var errInvalidPIDFile = errors.New("invalid QEMU PID file")
+var errInvalidPIDFile = qemuprocess.ErrInvalidPIDFile
 
 func New(runtimeDir string) *Backend {
 	return &Backend{RuntimeDir: runtimeDir, Runner: ExecRunner{}, QMP: qmp.NewClient()}
@@ -78,6 +79,17 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		BootID:       strconv.FormatInt(time.Now().UTC().UnixNano(), 36),
 		NamespacePID: attachment.NamespacePID,
 	}
+	for _, stale := range []struct {
+		kind string
+		path string
+	}{
+		{kind: "PID file", path: runtime.PIDFile},
+		{kind: "QMP socket", path: runtime.QMPPath},
+	} {
+		if err := os.Remove(stale.path); err != nil && !os.IsNotExist(err) {
+			return nil, runtimePathDiagnostic("stale machine runtime path cannot be removed", machine.Name, stale.kind, stale.path, err)
+		}
+	}
 	for _, nic := range attachment.NICs {
 		runtime.NICs = append(runtime.NICs, domain.RuntimeNIC{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
 		if runtime.NamespacePID == 0 {
@@ -109,9 +121,9 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	if !options.WaitForCloudInit || runtime.SerialPath == "" {
 		if err := b.Runner.Run(ctx, executable, files, args...); err != nil {
 			// QEMU daemonizes before the launcher observes its exit status. If the
-			// daemon wrote a live PID file, it successfully started despite the
-			// launcher's non-zero result; keep it managed instead of orphaning it.
-			if waitForQEMUProcess(ctx, runtime.PIDFile, runtime.QMPPath) {
+			// daemon wrote a PID file identifying this exact QEMU invocation, it
+			// successfully started despite the launcher's non-zero result.
+			if qemuprocess.Alive(runtime.PIDFile) {
 				started = true
 				return runtime, nil
 			}
@@ -139,42 +151,6 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-}
-
-func qemuProcessAlive(pidFile string) bool {
-	data, err := os.ReadFile(pidFile)
-	if err != nil {
-		return false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid <= 0 {
-		return false
-	}
-	return syscall.Kill(pid, 0) == nil
-}
-
-func waitForQEMUProcess(ctx context.Context, pidFile, qmpPath string) bool {
-	deadline := time.NewTimer(60 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if qemuProcessAlive(pidFile) || qemuSocketExists(qmpPath) {
-			return true
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-deadline.C:
-			return false
-		case <-ticker.C:
-		}
-	}
-}
-
-func qemuSocketExists(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode()&os.ModeSocket != 0
 }
 
 func qemuStartError(machine domain.Machine, logPath string, cause error) error {
@@ -226,6 +202,24 @@ func pathDiagnostic(summary, machine, socket, path string, cause error) error {
 	return &diagnostic.Error{Code: code, Summary: summary, Fields: fields, Cause: cause}
 }
 
+func runtimePathDiagnostic(summary, machine, artifact, path string, cause error) error {
+	reason := "filesystem error"
+	code := diagnostic.CodeUnavailable
+	if errors.Is(cause, os.ErrPermission) {
+		reason, code = "permission denied", diagnostic.CodePermission
+	}
+	return &diagnostic.Error{
+		Code: code, Summary: summary,
+		Fields: []diagnostic.Field{
+			{Label: "machine", Value: machine},
+			{Label: "runtime artifact", Value: artifact},
+			{Label: "expected path", Value: path},
+			{Label: "reason", Value: reason},
+		},
+		Cause: cause,
+	}
+}
+
 func (b *Backend) Stop(ctx context.Context, machine domain.Machine) error {
 	if err := b.execute(ctx, machine, "system_powerdown"); err != nil {
 		return err
@@ -241,23 +235,18 @@ func (b *Backend) Kill(ctx context.Context, machine domain.Machine) error {
 }
 
 func waitForExit(ctx context.Context, pidFile string) error {
-	data, err := os.ReadFile(pidFile)
+	pid, err := qemuprocess.ReadPID(pidFile)
 	if err != nil {
+		if errors.Is(err, qemuprocess.ErrInvalidPIDFile) {
+			return err
+		}
 		return fmt.Errorf("read QEMU PID file: %w", err)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid < 1 {
-		return fmt.Errorf("%w: %s", errInvalidPIDFile, pidFile)
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		err := syscall.Kill(pid, 0)
-		if err == syscall.ESRCH {
+		if !qemuprocess.Matches(pid, pidFile) {
 			return nil
-		}
-		if err != nil && err != syscall.EPERM {
-			return fmt.Errorf("inspect QEMU process %d: %w", pid, err)
 		}
 		select {
 		case <-ctx.Done():

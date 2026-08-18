@@ -3,10 +3,13 @@ package qemu
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	vmbackend "github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
@@ -59,6 +62,43 @@ type recordingRunner struct {
 	files []*os.File
 }
 
+type staleRuntimeFailureRunner struct {
+	cause            error
+	artifactsPresent bool
+}
+
+type unrelatedPIDFailureRunner struct{ cause error }
+
+func (r unrelatedPIDFailureRunner) Run(_ context.Context, _ string, _ []*os.File, args ...string) error {
+	for index := 0; index+1 < len(args); index++ {
+		if args[index] == "-pidfile" {
+			if err := os.WriteFile(args[index+1], []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	return r.cause
+}
+
+func (r *staleRuntimeFailureRunner) Run(_ context.Context, _ string, _ []*os.File, args ...string) error {
+	for index := 0; index+1 < len(args); index++ {
+		var path string
+		switch args[index] {
+		case "-pidfile":
+			path = args[index+1]
+		case "-qmp":
+			path = strings.TrimSuffix(strings.TrimPrefix(args[index+1], "unix:"), ",server=on,wait=off")
+		}
+		if path != "" {
+			if _, err := os.Lstat(path); err == nil {
+				r.artifactsPresent = true
+			}
+		}
+	}
+	return r.cause
+}
+
 func TestWaitForExitAcceptsExitedProcess(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
 	if err := os.WriteFile(pidFile, []byte("4194303\n"), 0o600); err != nil {
@@ -66,6 +106,74 @@ func TestWaitForExitAcceptsExitedProcess(t *testing.T) {
 	}
 	if err := waitForExit(context.Background(), pidFile); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWaitForExitTreatsUnrelatedLivePIDAsExited(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := waitForExit(ctx, pidFile); err != nil {
+		t.Fatalf("waitForExit() = %v, want unrelated process treated as exited", err)
+	}
+}
+
+func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
+	runtimeDir := t.TempDir()
+	machineDir := filepath.Join(runtimeDir, "id")
+	if err := os.MkdirAll(machineDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(machineDir, "qemu.pid"), []byte("4194303\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(machineDir, "qmp.sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	cause := errors.New("launch failed")
+	runner := &staleRuntimeFailureRunner{cause: cause}
+	backend := &Backend{RuntimeDir: runtimeDir, Runner: runner, QMP: &recordingQMP{}}
+	_, err = backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	if err == nil || !errors.Is(err, cause) {
+		t.Fatalf("Start() error = %v, want launch failure", err)
+	}
+	if runner.artifactsPresent {
+		t.Fatal("Start() left stale PID or QMP artifacts in place before launch")
+	}
+}
+
+func TestStartFailureRejectsUnrelatedLivePID(t *testing.T) {
+	cause := errors.New("launch failed")
+	backend := &Backend{RuntimeDir: t.TempDir(), Runner: unrelatedPIDFailureRunner{cause: cause}, QMP: &recordingQMP{}}
+	_, err := backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	if err == nil || !errors.Is(err, cause) {
+		t.Fatalf("Start() error = %v, want launch failure", err)
+	}
+}
+
+func TestStartDiagnosesStaleRuntimePathRemoval(t *testing.T) {
+	runtimeDir := t.TempDir()
+	qmpPath := filepath.Join(runtimeDir, "id", "qmp.sock")
+	if err := os.MkdirAll(qmpPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(qmpPath, "entry"), []byte("occupied"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backend := &Backend{RuntimeDir: runtimeDir, Runner: &recordingRunner{}, QMP: &recordingQMP{}}
+	_, err := backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	want := "stale machine runtime path cannot be removed\n" +
+		"  machine: node\n" +
+		"  runtime artifact: QMP socket\n" +
+		"  expected path: " + qmpPath + "\n" +
+		"  reason: filesystem error"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Start() error = %q, want %q", err, want)
 	}
 }
 

@@ -1,18 +1,12 @@
 package reconcile
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"fmt"
-	"os"
-	"strconv"
-	"strings"
-	"syscall"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/qemuprocess"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -71,29 +65,5 @@ func QEMUAlive(machine domain.Machine) bool {
 	if machine.Runtime == nil || machine.Runtime.PIDFile == "" {
 		return false
 	}
-	data, err := os.ReadFile(machine.Runtime.PIDFile)
-	if err != nil {
-		return false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil || pid < 1 {
-		return false
-	}
-	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
-		return false
-	}
-	commandLine, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-	if err != nil {
-		return false
-	}
-	arguments := bytes.Split(bytes.TrimSuffix(commandLine, []byte{0}), []byte{0})
-	if len(arguments) == 0 || !strings.Contains(string(arguments[0]), "qemu-system-") {
-		return false
-	}
-	for index := 0; index+1 < len(arguments); index++ {
-		if string(arguments[index]) == "-pidfile" && string(arguments[index+1]) == machine.Runtime.PIDFile {
-			return true
-		}
-	}
-	return false
+	return qemuprocess.Alive(machine.Runtime.PIDFile)
 }
