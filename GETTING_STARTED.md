@@ -63,9 +63,9 @@ name: getting-started
 
 images:
   getting-started/network:
-    build: ../kubernetes-3-node/gateway
+    build: network
   getting-started/ubuntu:
-    build: ../cross-node-dhcp/node
+    build: worker
 
 networks:
   lab: {}
@@ -88,19 +88,23 @@ vms:
       DHCP_ROLE: client
     probes:
       readiness:
-        provider: cloud-init
-        success_marker: VM-CROSS-NODE-DHCP/1 READY client
-        failure_marker: VM-CROSS-NODE-DHCP/1 ERROR
+        provider: ssh
+        timeout: 30s
+        user: vm
+        command:
+          - sh
+          - -c
+          - "cloud-init status --wait >/dev/null && ip -4 -o address show scope global | grep -Fq ' inet 10.78.0.'"
     wait_ready: true
     ready_timeout: 10m
     depends_on: [network]
 ```
 
-The image build paths are relative to `stack.yaml`. This first stack reuses two
-small Ubuntu-based image definitions from the existing examples: a DHCP/NAT
-gateway and a DHCP client. `allow_egress` gives only the gateway a second,
-host-provided egress NIC. `depends_on` starts the gateway before the Ubuntu
-client, and the client's readiness marker confirms that DHCP completed.
+The image build paths are relative to `stack.yaml`. This example owns two small
+Ubuntu-based image definitions: a DHCP/NAT gateway and a DHCP client.
+`allow_egress` gives only the gateway a second, host-provided egress NIC.
+`depends_on` starts the gateway before the Ubuntu client, and the client's
+readiness command confirms that DHCP assigned an address on the lab subnet.
 
 Validate the file without creating anything:
 
@@ -167,9 +171,13 @@ vm shell network -- sudo systemd-run \
   --unit=getting-started-web \
   --property=WorkingDirectory=/tmp/getting-started-web \
   -- python3 -m http.server 8080
+vm shell network -- curl --fail --silent --show-error \
+  --retry 10 --retry-delay 1 --retry-all-errors \
+  --output /dev/null http://127.0.0.1:8080/
 ```
 
-Publish guest port `8080` as port `8080` on the host, then verify the page:
+The last command waits for the transient service to accept connections. Publish
+guest port `8080` as port `8080` on the host, then verify the page:
 
 ```sh
 vm publish 8080:network:8080
@@ -205,11 +213,14 @@ only the Ubuntu VM, inspect its state, and start it again:
 vm stop ubuntu
 vm list
 vm start ubuntu
+vm stack up -f examples/getting-started/stack.yaml
 vm shell ubuntu -- uptime
 ```
 
 `vm stop` preserves the machine definition and writable disk. `vm start`
-restarts that same machine; it does not create a replacement.
+restarts that same machine; it does not create a replacement. The idempotent
+`stack up` waits for the stack's configured readiness checks before the shell
+command runs.
 
 To stop or restart every machine in the stack instead:
 
@@ -256,9 +267,13 @@ stack:
       DHCP_ROLE: client
     probes:
       readiness:
-        provider: cloud-init
-        success_marker: VM-CROSS-NODE-DHCP/1 READY client
-        failure_marker: VM-CROSS-NODE-DHCP/1 ERROR
+        provider: ssh
+        timeout: 30s
+        user: vm
+        command:
+          - sh
+          - -c
+          - "cloud-init status --wait >/dev/null && ip -4 -o address show scope global | grep -Fq ' inet 10.78.0.'"
     wait_ready: true
     ready_timeout: 10m
     depends_on: [network]
@@ -268,7 +283,7 @@ Run `stack validate`, then repeat `stack up`. The new VM joins the existing
 `lab` network and receives another lease from the same gateway. No host bridge,
 guest-subnet route, or second NAT configuration is needed.
 
-## 9. Join a network across two hosts
+## 8. Join a network across two hosts
 
 `vm` can extend one ordinary managed network across exactly two Linux hosts
 using WireGuard and VXLAN. Pairing is a network operation, not a stack
@@ -337,15 +352,13 @@ VM on host A through VXLAN over the WireGuard pair. Read
 [`docs/cross-node-networks.md`](docs/cross-node-networks.md) for the complete
 endpoint, pairing, privilege, MTU, verification, and cleanup workflow.
 
-## 10. Clean up
+## 9. Clean up
 
 Remove the getting-started stack's machines and owned `lab` network while
-keeping the built image versions for later use. Then remove the stopped
-standalone VM:
+keeping the built image versions for later use:
 
 ```sh
 vm stack down -f examples/getting-started/stack.yaml
-vm destroy hello
 ```
 
 If a disposable VM will not stop gracefully, add `--force` to `stack down`.

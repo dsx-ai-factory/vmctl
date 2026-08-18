@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	vmnetwork "github.com/awrenn/vm/internal/network"
@@ -26,6 +27,77 @@ func (privilegeFailingNetwork) Release(context.Context, domain.NetworkAttachment
 }
 func (privilegeFailingNetwork) Destroy(_ context.Context, network domain.Network) error {
 	return &vmnetwork.HostPrivilegeError{Network: network.Name, Operation: "delete managed bridge", Capability: "CAP_SYS_ADMIN", Err: errors.New("permission denied")}
+}
+
+type contextTrackingBackend struct {
+	fakeVMBackend
+	startContext context.Context
+}
+
+func (b *contextTrackingBackend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
+	b.startContext = ctx
+	return b.fakeVMBackend.Start(ctx, machine, attachment, options)
+}
+
+type contextCheckingReadyWaiter struct {
+	backend *contextTrackingBackend
+	waited  bool
+}
+
+func (w *contextCheckingReadyWaiter) Wait(context.Context, domain.Machine) error {
+	w.waited = true
+	select {
+	case <-w.backend.startContext.Done():
+		return errors.New("machine start context ended before readiness")
+	default:
+		return nil
+	}
+}
+
+func TestStackUpKeepsMachineStartAliveThroughReadiness(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `name: demo
+images:
+  demo/base: {build: ./base}
+vms:
+  node:
+    image: demo/base
+    wait_ready: true
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "base"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base", "Image.pkr.hcl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runtime := &contextTrackingBackend{}
+	ready := &contextCheckingReadyWaiter{backend: runtime}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
+	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
+	c.Backend = runtime
+	c.Network = nil
+	c.Ready = ready
+	c.Reconciler = nil
+
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	if !ready.waited {
+		t.Fatal("stack did not wait for machine readiness")
+	}
+	select {
+	case <-runtime.startContext.Done():
+	default:
+		t.Fatal("machine start context remained active after readiness")
+	}
 }
 
 func TestStackUpIsIdempotentAndDownRemovesOnlyOwnedResources(t *testing.T) {

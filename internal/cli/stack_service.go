@@ -16,17 +16,20 @@ import (
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
-type stackRuntime struct{ cli *CLI }
-
-func (c *CLI) stackService() vmstack.StackService {
-	return vmstack.NewStackService(c.Store, stackRuntime{cli: c})
+type stackRuntime struct {
+	cli           *CLI
+	pendingStarts map[string]context.CancelFunc
 }
 
-func (r stackRuntime) CreateNetwork(_ context.Context, network domain.Network) error {
+func (c *CLI) stackService() vmstack.StackService {
+	return vmstack.NewStackService(c.Store, &stackRuntime{cli: c, pendingStarts: make(map[string]context.CancelFunc)})
+}
+
+func (r *stackRuntime) CreateNetwork(_ context.Context, network domain.Network) error {
 	return r.cli.Store.AddNetwork(network)
 }
 
-func (r stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.ResolvedMachine) (domain.Machine, error) {
+func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.ResolvedMachine) (domain.Machine, error) {
 	machine := machineFromResolvedSpec(resolved.Spec, time.Now().UTC())
 	image := resolved.Image
 	request := lifecycle.CreationRequest{
@@ -38,34 +41,67 @@ func (r stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resolv
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	return service.ApplyCreation(opCtx, plan, request)
+	opCtx, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(2*time.Minute, cancel)
+	running, err := service.ApplyCreation(opCtx, plan, request)
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return domain.Machine{}, err
+	}
+	r.retainStartContext(running.ID, resolved.WaitReady, cancel)
+	return running, nil
 }
 
-func (r stackRuntime) StartMachine(ctx context.Context, target string, waitForCloudInit bool) (domain.Machine, error) {
-	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	return r.cli.machineService().Start(opCtx, target, vmbackend.StartOptions{WaitForCloudInit: waitForCloudInit})
+func (r *stackRuntime) StartMachine(ctx context.Context, target string, waitForCloudInit bool) (domain.Machine, error) {
+	opCtx, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(15*time.Second, cancel)
+	running, err := r.cli.machineService().Start(opCtx, target, vmbackend.StartOptions{WaitForCloudInit: waitForCloudInit})
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return domain.Machine{}, err
+	}
+	r.retainStartContext(running.ID, waitForCloudInit, cancel)
+	return running, nil
 }
 
-func (r stackRuntime) WaitMachineReady(ctx context.Context, target, timeout string) error {
+func (r *stackRuntime) retainStartContext(target string, waitReady bool, cancel context.CancelFunc) {
+	if !waitReady {
+		cancel()
+		return
+	}
+	if previous := r.pendingStarts[target]; previous != nil {
+		previous()
+	}
+	r.pendingStarts[target] = cancel
+}
+
+func (r *stackRuntime) releaseStartContext(target string) {
+	if cancel := r.pendingStarts[target]; cancel != nil {
+		delete(r.pendingStarts, target)
+		cancel()
+	}
+}
+
+func (r *stackRuntime) WaitMachineReady(ctx context.Context, target, timeout string) error {
+	defer r.releaseStartContext(target)
 	return r.cli.waitStackReady(ctx, target, timeout)
 }
 
-func (r stackRuntime) StopMachine(ctx context.Context, target string) (domain.Machine, error) {
+func (r *stackRuntime) StopMachine(ctx context.Context, target string) (domain.Machine, error) {
 	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return r.cli.machineService().Stop(opCtx, target)
 }
 
-func (r stackRuntime) KillMachine(ctx context.Context, target string) (domain.Machine, error) {
+func (r *stackRuntime) KillMachine(ctx context.Context, target string) (domain.Machine, error) {
 	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return r.cli.machineService().Kill(opCtx, target)
 }
 
-func (r stackRuntime) DestroyMachine(_ context.Context, target string) (domain.Machine, error) {
+func (r *stackRuntime) DestroyMachine(_ context.Context, target string) (domain.Machine, error) {
 	machine, err := r.cli.Store.Resolve(target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -84,7 +120,7 @@ func (r stackRuntime) DestroyMachine(_ context.Context, target string) (domain.M
 	return removed, nil
 }
 
-func (r stackRuntime) DestroyNetwork(ctx context.Context, network domain.Network, options vmstack.DownOptions) error {
+func (r *stackRuntime) DestroyNetwork(ctx context.Context, network domain.Network, options vmstack.DownOptions) error {
 	removed, err := r.cli.Store.RemoveNetwork(network.ID)
 	if err != nil {
 		return err
@@ -114,6 +150,6 @@ func (r stackRuntime) DestroyNetwork(ctx context.Context, network domain.Network
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network could not be deleted", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "stage", Value: "remove network runtime"}, {Label: "recovery", Value: "the network record was restored"}}, Hint: "inspect the network runtime before retrying", Cause: err}
 }
 
-func (r stackRuntime) InspectNetworkExports(_ context.Context, config vmstack.Config) error {
+func (r *stackRuntime) InspectNetworkExports(_ context.Context, config vmstack.Config) error {
 	return r.cli.warnStackExportDrift(config)
 }

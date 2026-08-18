@@ -101,35 +101,17 @@ build {
     NFT
   }
 
-  provisioner "file" {
-    destination = "/tmp/vm-vsock-ssh.service"
-    content     = <<-UNIT
-      [Unit]
-      Description=Bridge VM vsock to local SSH
-      After=ssh.service
-      Requires=ssh.service
-
-      [Service]
-      ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP:127.0.0.1:22
-      Restart=always
-
-      [Install]
-      WantedBy=multi-user.target
-    UNIT
-  }
-
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dnsmasq nftables socat",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y dnsmasq nftables",
       "sudo install -m 0644 /tmp/90-getting-started.yaml /etc/netplan/90-getting-started.yaml",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "echo 'net.ipv4.ip_forward=1' | sudo tee /etc/sysctl.d/90-getting-started.conf >/dev/null",
       "sudo install -m 0644 /tmp/getting-started-dhcp.conf /etc/dnsmasq.d/getting-started.conf",
       "sudo install -m 0644 /tmp/getting-started.nft /etc/nftables.conf",
-      "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
-      "sudo systemctl enable dnsmasq nftables vm-vsock-ssh.service",
+      "sudo systemctl enable dnsmasq nftables",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
       "sudo truncate -s 0 /etc/machine-id"
