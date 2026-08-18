@@ -1,15 +1,16 @@
 # Canonical machine specification and resolution
 
-Status: in progress; phases 1 through 5 complete, phase 6 pending
+Status: in progress; phases 1 through 6 complete, phase 7 pending
 
 Priority: HIGH
 
 The current source, precedence, validation, persistence, and drift inventory is
 now durable in [docs/machine-specification.md](../docs/machine-specification.md).
 `internal/machinespec` owns the pure canonical resolver and source provenance,
-and imperative `create` and `run` persist its resolved result. Stack-created
-machines currently reach that resolver through the `run` adapter; direct stack
-resolution and canonical drift comparison remain pending.
+and imperative and stack creation persist its resolved result. Stack creation
+now resolves directly instead of reconstructing `run` arguments, and stack
+drift compares the same canonical desired fields with durable machine state.
+Superseded helpers and live acceptance remain pending.
 
 ## Motivation
 
@@ -87,7 +88,9 @@ separate concern.
    precedence, secret-safe provenance, copying, and cross-field validation.
 5. Completed 2026-08-17: move imperative machine creation to the resolver
    without changing output or persisted behavior.
-6. Move stack creation and `matchesStackVM` drift checks to the same resolver.
+6. Completed 2026-08-17: move stack creation and persisted-state drift checks
+   to direct canonical resolution, removing reconstructed `run` arguments and
+   hidden stack-to-command handoff fields.
 7. Remove superseded resolution and validation helpers after parity and live
    acceptance are demonstrated.
 
@@ -146,3 +149,8 @@ separate concern.
   separate from the secret-free creation plan.
 - `domain.Machine` remains the durable registration and observed runtime model;
   one CLI adapter maps the resolved desired specification into it.
+- Stack drift now compares every canonical persisted desired field. This is
+  intentionally stricter than the former checks: inherited resource values,
+  backing-image identity, generated NIC identity, hardware defaults, and
+  effective probe state can now report drift even when the stack omitted an
+  explicit override.

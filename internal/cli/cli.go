@@ -36,27 +36,25 @@ import (
 const version = "0.0.0-dev"
 
 type CLI struct {
-	Stdout             io.Writer
-	Stderr             io.Writer
-	Store              *state.Store
-	Backend            backend.VM
-	Network            vmnetwork.Manager
-	Builder            ImageBuilder
-	Disk               disk.Cloner
-	Dialer             readiness.Dialer
-	Ready              ReadyWaiter
-	Probes             ProbeRunner
-	ShellRunner        vmshell.Runner
-	Stdin              io.Reader
-	Profiles           vmprofile.Resolver
-	Reconciler         RuntimeReconciler
-	PairRuntime        pairing.Runtime
-	PairEndpoints      pairing.EndpointDiscoverer
-	PairEndpointCheck  pairing.EndpointAvailabilityChecker
-	HostSetup          HostSetupManager
-	stackOwner         string
-	stackProbeOverride *domain.ProbeOverride
-	stackEnv           map[string]string
+	Stdout            io.Writer
+	Stderr            io.Writer
+	Store             *state.Store
+	Backend           backend.VM
+	Network           vmnetwork.Manager
+	Builder           ImageBuilder
+	Disk              disk.Cloner
+	Dialer            readiness.Dialer
+	Ready             ReadyWaiter
+	Probes            ProbeRunner
+	ShellRunner       vmshell.Runner
+	Stdin             io.Reader
+	Profiles          vmprofile.Resolver
+	Reconciler        RuntimeReconciler
+	PairRuntime       pairing.Runtime
+	PairEndpoints     pairing.EndpointDiscoverer
+	PairEndpointCheck pairing.EndpointAvailabilityChecker
+	HostSetup         HostSetupManager
+	stackOwner        string
 }
 
 type ImageBuilder interface {

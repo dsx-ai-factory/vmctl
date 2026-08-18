@@ -81,9 +81,10 @@ observed runtime status rather than overwriting desired configuration.
    and run now plan the resolved machine/image identities, catalog and image
    prerequisites, storage and registration effects, nested start effects, and
    compensation before applying; the secret-bearing resolved request remains
-   separate from the plan. Imperative creation now consumes the canonical
-   machine specification; direct stack resolution and canonical stack drift
-   comparison remain pending.
+   separate from the plan. Imperative and stack creation now consume the
+   canonical machine specification, and stack drift compares that resolved
+   desired state with the durable registration. Whole-stack preflight and
+   planning remain pending.
 4. Apply the same conventions to stack up/down without breaking whole-stack
    ownership, dependency order, and rollback.
 5. Evaluate network export and pairing against the model, extracting shared

@@ -174,10 +174,6 @@ The following differences are intentional:
 
 The following current behavior still needs migration under the common model:
 
-- stack input still reconstructs imperative `run` arguments and stack drift
-  still compares persisted fields independently; new stack machines reach the
-  canonical resolver through that adapter, but direct stack resolution remains
-  pending;
 - `stack up` does not finish every knowable ownership and drift check before
   its first image or network mutation;
 - some best-effort rollback writes discard cleanup errors instead of retaining

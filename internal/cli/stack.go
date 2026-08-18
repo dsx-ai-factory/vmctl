@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -20,6 +19,7 @@ import (
 	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/lifecycle"
+	"github.com/awrenn/vm/internal/machinespec"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmstack "github.com/awrenn/vm/internal/stack"
 	profileapi "github.com/awrenn/vm/pkg/profile"
@@ -179,17 +179,19 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		}
 	}
 	profileDefinitions := make(map[string]*profileapi.Definition, len(config.VMs))
+	resolvedImages := make(map[string]*domain.Image, len(config.VMs))
 	profileCtx, profileCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer profileCancel()
 	for _, name := range vmstack.SortedKeys(config.VMs) {
 		vm := config.VMs[name]
-		definition, _, err := c.resolveProfileImage(profileCtx, vm.Profile, vm.Image, true)
+		definition, image, err := c.resolveProfileImage(profileCtx, vm.Profile, vm.Image, true)
 		if err != nil {
 			return c.fail(err)
 		}
 		profileDefinitions[name] = definition
-		if definition != nil && len(definition.NICs) != 0 && !profileNICCountValid(*definition, len(vm.NICs)) {
-			return c.fail(profileNICCountError(*definition, len(vm.NICs)))
+		resolvedImages[name] = image
+		if err := machinespec.ValidateProfileNICs(name, machineProfileDefaults(definition), len(vm.NICs)); err != nil {
+			return c.fail(err)
 		}
 		if definition != nil && len(definition.Environment) != 0 {
 			combined := maps.Clone(definition.Environment)
@@ -197,7 +199,6 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			if err := guestenv.Validate(combined); err != nil {
 				return c.fail(err)
 			}
-			resolvedEnvironments[name] = combined
 		}
 	}
 	for _, localName := range vmstack.SortedKeys(config.Networks) {
@@ -241,12 +242,30 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 	for _, name := range order {
 		vm := config.VMs[name]
 		existing, err := c.Store.Resolve(name)
-		if err == nil {
+		exists := err == nil
+		if exists {
 			if existing.Stack != config.Name {
 				return c.fail(stackAdoptionError("machine", name, existing.Stack, config.Name))
 			}
-			if err := matchesStackVM(existing, config, vm, profileDefinitions[name], resolvedEnvironments[name]); err != nil {
+		} else if !errors.Is(err, identifier.ErrNotFound) {
+			return c.fail(err)
+		}
+		machineID := existing.ID
+		if !exists {
+			machineID, err = identifier.New()
+			if err != nil {
 				return c.fail(err)
+			}
+		}
+		spec, err := c.resolveStackMachineSpec(
+			config, name, vm, machineID, resolvedImages[name], profileDefinitions[name], resolvedEnvironments[name],
+		)
+		if err != nil {
+			return c.fail(err)
+		}
+		if exists {
+			if field, different := machinespec.FirstMachineDifference(spec, existing); different {
+				return c.fail(stackMachineChanged(existing.Name, stackMachineDriftLabel(field)))
 			}
 			if existing.State == domain.MachineStopped {
 				if code := c.lifecycle("start", []string{existing.ID}, vmbackend.StartOptions{WaitForCloudInit: vm.WaitReady}); code != 0 {
@@ -260,49 +279,16 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			}
 			continue
 		}
-		if !errors.Is(err, identifier.ErrNotFound) {
+		created, err := c.createStackMachine(spec, resolvedImages[name], vm.WaitReady)
+		if err != nil {
 			return c.fail(err)
 		}
-		runConfig := runOptions{name: name, readyTimeout: 30 * time.Minute}
-		for _, nic := range vm.NICs {
-			network := stackNICNetworkName(nic.Network, config.Networks)
-			runConfig.networks = append(runConfig.networks, network)
-			if nic.IP != "" {
-				runConfig.ips = append(runConfig.ips, network+":"+nic.IP)
-			}
-			if nic.MAC != "" {
-				runConfig.macs = append(runConfig.macs, network+":"+nic.MAC)
+		if vm.WaitReady {
+			if err := c.waitStackReady(created.ID, vm.ReadyTimeout); err != nil {
+				return c.fail(err)
 			}
 		}
-		if vm.Profile != "" {
-			runConfig.profile = vm.Profile
-		}
-		runConfig.cpus = vm.CPUs
-		runConfig.memory = vm.MemoryMiB
-		runConfig.allowEgress = vm.AllowEgress
-		for _, publication := range vm.Publish {
-			runConfig.publications = append(runConfig.publications, fmt.Sprintf("%d:%d", publication.HostPort, publication.GuestPort))
-		}
-		runConfig.waitReady = vm.WaitReady
-		if vm.ReadyTimeout != "" {
-			runConfig.readyTimeout, _ = time.ParseDuration(vm.ReadyTimeout)
-		}
-		runArgs := []string{}
-		if image := config.ImageFor(vm); image != "" {
-			runArgs = append(runArgs, image)
-		}
-		c.stackOwner = config.Name
-		if vm.Probes != nil {
-			c.stackProbeOverride = vm.Probes.Override
-		}
-		c.stackEnv = resolvedEnvironments[name]
-		code := c.run(runArgs, runConfig)
-		c.stackOwner = ""
-		c.stackProbeOverride = nil
-		c.stackEnv = nil
-		if code != 0 {
-			return code
-		}
+		fmt.Fprintln(c.Stdout, created.ID)
 	}
 	if err := c.warnStackExportDrift(config); err != nil {
 		return c.fail(err)
@@ -361,52 +347,6 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 		}
 		fmt.Fprintf(c.Stderr, "warning: network %q was exported but its host veth is %s; run `vm network export %s` to repair it\n",
 			network.Name, observed, network.Name)
-	}
-	return nil
-}
-
-func matchesStackVM(machine domain.Machine, config vmstack.Config, vm vmstack.VMConfig, definition *profileapi.Definition, resolvedEnv map[string]string) error {
-	if (vm.Image != "" && machine.Image != config.ImageFor(vm)) || len(machine.NICs) != len(vm.NICs) || len(machine.Publications) != len(vm.Publish) {
-		return stackMachineChanged(machine.Name, "machine configuration")
-	}
-	expectedEgress := vm.AllowEgress || (definition != nil && definition.AllowEgress)
-	if machine.AllowEgress != expectedEgress {
-		return stackMachineChanged(machine.Name, "egress configuration")
-	}
-	for index, desired := range vm.Publish {
-		actual := machine.Publications[index]
-		if actual.ListenAddress != "127.0.0.1" || actual.HostPort != desired.HostPort || actual.GuestPort != desired.GuestPort || actual.Protocol != desired.Protocol {
-			return stackMachineChanged(machine.Name, "port publications")
-		}
-	}
-	for index, desired := range vm.NICs {
-		network := stackNICNetworkName(desired.Network, config.Networks)
-		actual := machine.NICs[index]
-		if actual.NetworkName != network || actual.IP != desired.IP || (desired.MAC != "" && actual.MAC != desired.MAC) {
-			return stackMachineChanged(machine.Name, "network configuration")
-		}
-	}
-	if vm.Profile != "" && machine.Profile != vm.Profile {
-		return stackMachineChanged(machine.Name, "profile")
-	}
-	if definition != nil && machine.ProfileDefinitionDigest != definition.DefinitionDigest {
-		return stackMachineChanged(machine.Name, "profile definition")
-	}
-	if vm.CPUs != 0 && machine.CPUs != vm.CPUs {
-		return stackMachineChanged(machine.Name, "CPU count")
-	}
-	if vm.MemoryMiB != 0 && machine.MemoryMiB != vm.MemoryMiB {
-		return stackMachineChanged(machine.Name, "memory")
-	}
-	var override *domain.ProbeOverride
-	if vm.Probes != nil {
-		override = vm.Probes.Override
-	}
-	if !reflect.DeepEqual(machine.ProbeOverride, override) {
-		return stackMachineChanged(machine.Name, "probe override")
-	}
-	if !maps.Equal(machine.Env, resolvedEnv) {
-		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack machine configuration changed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "changed field", Value: "environment"}}, Hint: "run 'vm stack down' before recreating it"}
 	}
 	return nil
 }

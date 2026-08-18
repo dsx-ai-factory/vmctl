@@ -179,3 +179,69 @@ func TestCreateReportsProfileNICMismatchBeforeReadingProbes(t *testing.T) {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
 }
+
+func TestStackDriftUsesCanonicalInheritedState(t *testing.T) {
+	resolver := profileResolverFixture(t)
+	directory := t.TempDir()
+	configPath := filepath.Join(directory, "vm.yaml")
+	config := `name: canonical-drift
+vms:
+  node:
+    profile: test/node
+    probes:
+      readiness:
+        provider: cloud-init
+        success_marker: READY
+        failure_marker: ERROR
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(filepath.Join(directory, "state"))
+	c.Reconciler, c.Network = nil, nil
+	c.Profiles = resolver
+	c.Builder = fakeImageBuilder{image: domain.Image{
+		Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
+	}}
+	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
+	c.Backend = &fakeVMBackend{}
+	if code := c.Run([]string{"profile", "build", resolver.definition.Name}); code != 0 {
+		t.Fatalf("profile build code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("idempotent stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := c.Store.Update("node", func(machine *domain.Machine) error {
+		machine.CPUs++
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 ||
+		!bytes.Contains(stderr.Bytes(), []byte("changed field: CPU count")) {
+		t.Fatalf("CPU drift code/stderr = %d %q", code, stderr.String())
+	}
+	if _, err := c.Store.Update("node", func(machine *domain.Machine) error {
+		machine.CPUs = resolver.definition.CPUs
+		machine.BackingImageHash = "sha256:stale"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 ||
+		!bytes.Contains(stderr.Bytes(), []byte("changed field: image")) {
+		t.Fatalf("image drift code/stderr = %d %q", code, stderr.String())
+	}
+}

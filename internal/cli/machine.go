@@ -69,7 +69,7 @@ func (c *CLI) run(args []string, options runOptions) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	probeOverride := c.stackProbeOverride
+	var probeOverride *domain.ProbeOverride
 	if options.probesFile != "" {
 		probeOverride, err = vmprobe.ReadOverride(options.probesFile)
 		if err != nil {
@@ -98,19 +98,18 @@ func (c *CLI) run(args []string, options runOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	intentSource := machineIntentSource(c.stackOwner)
-	imageSource := intentSource
+	imageSource := machinespec.SourceCommand
 	if explicitImage == "" {
 		imageSource = machinespec.SourceProfile
 	}
 	resolved, err := machinespec.Resolve(machinespec.Input{
-		ID: id, Name: options.name, Stack: c.stackOwner, Source: intentSource, VsockCID: vsock.CIDForID(id),
+		ID: id, Name: options.name, Source: machinespec.SourceCommand, VsockCID: vsock.CIDForID(id),
 		Image: &image, ImageSource: imageSource,
-		Profile: profileDefaults, ProfileSource: intentSource,
+		Profile: profileDefaults, ProfileSource: machinespec.SourceCommand,
 		NICs: nics, Publications: parsedPublications,
 		Overrides: machinespec.Overrides{
 			CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,
-			Environment: c.stackEnv, ProbeOverride: probeOverride, Source: intentSource,
+			ProbeOverride: probeOverride, Source: machinespec.SourceCommand,
 		},
 	})
 	if err != nil {

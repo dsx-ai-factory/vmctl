@@ -44,10 +44,3 @@ func machineFromResolvedSpec(spec machinespec.ResolvedMachineSpec, createdAt tim
 		State: domain.MachineStopped, CreatedAt: createdAt,
 	}
 }
-
-func machineIntentSource(stack string) machinespec.Source {
-	if stack != "" {
-		return machinespec.SourceStack
-	}
-	return machinespec.SourceCommand
-}

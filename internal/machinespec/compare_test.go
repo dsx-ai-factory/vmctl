@@ -1,0 +1,81 @@
+package machinespec
+
+import (
+	"testing"
+
+	"github.com/awrenn/vm/internal/domain"
+)
+
+func TestFirstMachineDifferenceCoversPersistedDesiredFields(t *testing.T) {
+	ready := &domain.ProbeSpec{Provider: "ssh", Command: []string{"true"}}
+	spec := ResolvedMachineSpec{
+		ID: "machine-id", Name: "node", Stack: "demo",
+		Image:   ImageIdentity{ID: "image-id", Tag: "base", Hash: "sha256:image"},
+		Profile: ProfileIdentity{Name: "suite/node", Protocol: 1, DefinitionDigest: "sha256:profile"},
+		Arch:    "x86_64", MachineType: "q35", CPUModel: "host", CPUs: 4, MemoryMiB: 2048,
+		NICModel: "virtio-net-pci", Firmware: "/firmware",
+		NICs:         []domain.MachineNIC{{NetworkID: "network-id", NetworkName: "default", MAC: "02:00:00:00:00:01"}},
+		AllowEgress:  true,
+		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80, Protocol: "tcp"}},
+		Environment:  map[string]string{"TOKEN": "secret"}, BootOnceNetwork: true,
+		VsockCID: 42, SSHUser: "guest",
+		ImageProbes:   &domain.ProbeRegistration{Version: 1, Readiness: ready},
+		ProbeOverride: &domain.ProbeOverride{Version: 1, Readiness: ready},
+		Probes:        &domain.ProbeRegistration{Version: 1, Readiness: ready},
+	}
+	machine := persistedMachine(spec)
+	if field, different := FirstMachineDifference(spec, machine); different {
+		t.Fatalf("equal machine differs at %q", field)
+	}
+
+	tests := []struct {
+		name   string
+		field  Field
+		mutate func(*domain.Machine)
+	}{
+		{name: "identity", field: FieldIdentity, mutate: func(machine *domain.Machine) { machine.VsockCID++ }},
+		{name: "stack", field: FieldStack, mutate: func(machine *domain.Machine) { machine.Stack = "other" }},
+		{name: "image", field: FieldImage, mutate: func(machine *domain.Machine) { machine.BackingImageHash = "changed" }},
+		{name: "profile", field: FieldProfile, mutate: func(machine *domain.Machine) { machine.Profile = "other" }},
+		{name: "profile definition", field: FieldProfileDefinition, mutate: func(machine *domain.Machine) { machine.ProfileDefinitionDigest = "changed" }},
+		{name: "architecture", field: FieldArch, mutate: func(machine *domain.Machine) { machine.Arch = "aarch64" }},
+		{name: "machine type", field: FieldMachineType, mutate: func(machine *domain.Machine) { machine.MachineType = "virt" }},
+		{name: "CPU model", field: FieldCPUModel, mutate: func(machine *domain.Machine) { machine.CPUModel = "max" }},
+		{name: "CPUs", field: FieldCPUs, mutate: func(machine *domain.Machine) { machine.CPUs++ }},
+		{name: "memory", field: FieldMemory, mutate: func(machine *domain.Machine) { machine.MemoryMiB++ }},
+		{name: "NIC model", field: FieldNICModel, mutate: func(machine *domain.Machine) { machine.NICModel = "e1000" }},
+		{name: "firmware", field: FieldFirmware, mutate: func(machine *domain.Machine) { machine.Firmware = "changed" }},
+		{name: "NICs", field: FieldNICs, mutate: func(machine *domain.Machine) { machine.NICs[0].IP = "192.0.2.2/24" }},
+		{name: "egress", field: FieldAllowEgress, mutate: func(machine *domain.Machine) { machine.AllowEgress = false }},
+		{name: "publications", field: FieldPublications, mutate: func(machine *domain.Machine) { machine.Publications[0].GuestPort++ }},
+		{name: "environment", field: FieldEnvironment, mutate: func(machine *domain.Machine) { machine.Env["TOKEN"] = "changed" }},
+		{name: "network boot", field: FieldBootOnceNetwork, mutate: func(machine *domain.Machine) { machine.BootOnceNetwork = false }},
+		{name: "SSH user", field: FieldSSHUser, mutate: func(machine *domain.Machine) { machine.SSHUser = "root" }},
+		{name: "probes", field: FieldProbes, mutate: func(machine *domain.Machine) { machine.ProbeOverride = nil }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			changed := persistedMachine(spec)
+			test.mutate(&changed)
+			field, different := FirstMachineDifference(spec, changed)
+			if !different || field != test.field {
+				t.Fatalf("difference = %q/%t, want %q/true", field, different, test.field)
+			}
+		})
+	}
+}
+
+func persistedMachine(spec ResolvedMachineSpec) domain.Machine {
+	return domain.Machine{
+		ID: spec.ID, Name: spec.Name, Stack: spec.Stack,
+		Image: spec.Image.Tag, BackingImageID: spec.Image.ID, BackingImageHash: spec.Image.Hash,
+		Profile: spec.Profile.Name, ProfileProtocol: spec.Profile.Protocol, ProfileDefinitionDigest: spec.Profile.DefinitionDigest,
+		Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel,
+		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, NICModel: spec.NICModel, Firmware: spec.Firmware,
+		NICs: append([]domain.MachineNIC(nil), spec.NICs...), AllowEgress: spec.AllowEgress,
+		Publications:    append([]domain.PortPublication(nil), spec.Publications...),
+		Env:             map[string]string{"TOKEN": spec.Environment["TOKEN"]},
+		BootOnceNetwork: spec.BootOnceNetwork, VsockCID: spec.VsockCID, SSHUser: spec.SSHUser,
+		ImageProbes: spec.ImageProbes, ProbeOverride: spec.ProbeOverride, Probes: spec.Probes,
+	}
+}
