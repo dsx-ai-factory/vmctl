@@ -1,8 +1,10 @@
 # External-tool client isolation and simulated integration
 
-Status: in progress; design and shell-out guard complete, QEMU/QMP/process,
-Linux IP/namespace, and WireGuard/VXLAN behavior extracted with deterministic
-dry implementations; `qemu-img`, Packer, and SSH are the next slices
+Status: in progress; design and shell-out guard complete; QEMU/QMP/process,
+Linux IP/namespace, WireGuard/VXLAN, `qemu-img`, Packer, SSH, host
+administration, and executable-readiness behavior are extracted behind live
+and deterministic dry implementations; broader failure matrices and Plan/Apply
+retirement remain
 
 Priority: HIGH
 
@@ -143,11 +145,11 @@ a common interface, serialization contract, or test target.
    `grep`, and `awk` parsing from pair orchestration and make peer/runtime state
    typed. Split the former all-purpose Linux manager into separate attachment,
    export, and pair-runtime services.
-5. Extract `qemu-img`, Packer, and SSH. Consolidate interactive shell and SSH
+5. Completed: extract `qemu-img`, Packer, and SSH. Consolidate interactive shell and SSH
    probe execution on one adapter. Keep Packer manifest semantics in the
    Packer package and map its artifact result to VM image state above the tool
    boundary.
-6. Extract apt, AppArmor, udev, module-loading, and ACL operations used by host
+6. Completed: extract apt, AppArmor, udev, module-loading, and ACL operations used by host
    setup. Use small fakes where stateful simulation is unnecessary.
 7. Build integration fixtures that use real temporary SQLite and filesystem
    state with the dry tool suite. Cover machine create/run/lifecycle,

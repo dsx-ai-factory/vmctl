@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/subprocess"
+	toolqemuimg "github.com/awrenn/vm/internal/tool/qemuimg"
 )
 
 type Cloner interface {
@@ -17,42 +16,46 @@ type Cloner interface {
 	Copy(context.Context, string, string) (string, error)
 }
 
-func (q QEMUImg) Copy(ctx context.Context, source, machineDir string) (string, error) {
+type ClonerService struct {
+	Client toolqemuimg.Client
+}
+
+func NewCloner(client toolqemuimg.Client) ClonerService {
+	return ClonerService{Client: client}
+}
+
+func (q ClonerService) Copy(ctx context.Context, source, machineDir string) (string, error) {
 	if err := os.MkdirAll(machineDir, 0o700); err != nil {
 		return "", diskPathError("machine storage directory cannot be created", machineDir, err)
 	}
 	destination := filepath.Join(machineDir, "disk.qcow2")
-	if err := q.Run(ctx, "qemu-img", "convert", "-O", "qcow2", source, destination); err != nil {
+	if err := q.client().Convert(ctx, toolqemuimg.ConvertRequest{Source: source, Destination: destination, Format: "qcow2"}); err != nil {
 		return "", diskToolError("machine disk could not be copied", destination, err)
 	}
 	return destination, nil
 }
 
-type QEMUImg struct {
-	Run func(context.Context, string, ...string) error
-}
-
-func NewQEMUImg() QEMUImg {
-	return QEMUImg{Run: func(ctx context.Context, name string, args ...string) error {
-		operation := "qemu-img command"
-		if len(args) != 0 && (args[0] == "create" || args[0] == "convert") {
-			operation = "qemu-img " + args[0]
-		}
-		return subprocess.Run(ctx, subprocess.Spec{Operation: operation, Executable: name, Arguments: args})
-	}}
-}
-
-func (q QEMUImg) Clone(ctx context.Context, image domain.Image, machineDir string) (string, error) {
+func (q ClonerService) Clone(ctx context.Context, image domain.Image, machineDir string) (string, error) {
 	if err := os.MkdirAll(machineDir, 0o700); err != nil {
 		return "", diskPathError("machine storage directory cannot be created", machineDir, err)
 	}
 	destination := filepath.Join(machineDir, "disk.qcow2")
-	if err := q.Run(ctx, "qemu-img", "create", "-f", "qcow2", "-F", image.Format, "-b", image.DiskPath, destination); err != nil {
+	if err := q.client().CreateOverlay(ctx, toolqemuimg.OverlayRequest{
+		BackingPath: image.DiskPath, BackingFormat: image.Format,
+		Destination: destination, Format: "qcow2",
+	}); err != nil {
 		structured := diskToolError("machine disk overlay could not be created", destination, err)
 		structured.Fields = append([]diagnostic.Field{{Label: "image", Value: image.Tag}}, structured.Fields...)
 		return "", structured
 	}
 	return destination, nil
+}
+
+func (q ClonerService) client() toolqemuimg.Client {
+	if q.Client == nil {
+		return toolqemuimg.NewLive()
+	}
+	return q.Client
 }
 
 func diskPathError(summary, path string, cause error) error {
@@ -65,7 +68,7 @@ func diskPathError(summary, path string, cause error) error {
 }
 
 func diskToolError(summary, destination string, cause error) *diagnostic.Error {
-	if errors.Is(cause, exec.ErrNotFound) || errors.Is(cause, os.ErrNotExist) {
+	if errors.Is(cause, toolqemuimg.ErrNotInstalled) {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine disk tool is not installed", Fields: []diagnostic.Field{{Label: "required executable", Value: "qemu-img"}}, Hint: "install qemu-img and retry", Cause: cause}
 	}
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{{Label: "destination", Value: destination}, {Label: "disk tool", Value: "qemu-img"}}, Cause: cause}

@@ -1,59 +1,48 @@
 package disk
 
 import (
-	"context"
 	"errors"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/subprocess"
+	"github.com/awrenn/vm/internal/tool/qemuimg"
+	qemuimgdry "github.com/awrenn/vm/internal/tool/qemuimg/dryrun"
 )
 
 func TestCloneCreatesQCOW2Overlay(t *testing.T) {
-	var command string
-	cloner := QEMUImg{Run: func(_ context.Context, name string, args ...string) error {
-		command = name + " " + strings.Join(args, " ")
-		return nil
-	}}
+	client := qemuimgdry.New()
+	cloner := NewCloner(client)
 	destination, err := cloner.Clone(t.Context(), domain.Image{Tag: "base", Format: "raw", DiskPath: "/images/base.raw"}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"qemu-img create", "-f qcow2", "-F raw", "-b /images/base.raw", destination} {
-		if !strings.Contains(command, want) {
-			t.Fatalf("command missing %q: %s", want, command)
-		}
+	actions := client.Actions()
+	want := qemuimg.OverlayRequest{BackingPath: "/images/base.raw", BackingFormat: "raw", Destination: destination, Format: "qcow2"}
+	if len(actions) != 1 || actions[0].Overlay == nil || *actions[0].Overlay != want {
+		t.Fatalf("actions = %#v, want overlay %#v", actions, want)
 	}
 }
 
-func TestCloneFailureWritesConfiguredDebugLog(t *testing.T) {
-	directory := filepath.Join(t.TempDir(), "debug")
-	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
-	t.Setenv("PATH", t.TempDir())
-	_, err := NewQEMUImg().Clone(t.Context(), domain.Image{Tag: "base", Format: "qcow2", DiskPath: "/images/base.qcow2"}, t.TempDir())
-	var failure *subprocess.Failure
-	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
-		t.Fatalf("clone error = %v, failure = %#v", err, failure)
-	}
-	if _, err := os.Stat(failure.LogPath); err != nil {
-		t.Fatal(err)
+func TestCloneMapsMissingToolDiagnostic(t *testing.T) {
+	client := qemuimgdry.New()
+	client.AddFault(qemuimgdry.Fault{Operation: qemuimg.OperationCreateOverlay, Err: qemuimg.ErrNotInstalled})
+	_, err := NewCloner(client).Clone(t.Context(), domain.Image{Tag: "base", Format: "qcow2", DiskPath: "/images/base.qcow2"}, t.TempDir())
+	const want = "machine disk tool is not installed\n  image: base\n  required executable: qemu-img\n  hint: install qemu-img and retry"
+	if err == nil || err.Error() != want || !errors.Is(err, qemuimg.ErrNotInstalled) {
+		t.Fatalf("clone error = %v, want %q", err, want)
 	}
 }
 
 func TestCopyCreatesIndependentQCOW2(t *testing.T) {
-	var command string
-	cloner := QEMUImg{Run: func(_ context.Context, name string, args ...string) error {
-		command = name + " " + strings.Join(args, " ")
-		return nil
-	}}
+	client := qemuimgdry.New()
+	cloner := NewCloner(client)
 	destination, err := cloner.Copy(t.Context(), "/machines/source.qcow2", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "qemu-img convert -O qcow2 /machines/source.qcow2 " + destination; command != want {
-		t.Fatalf("command = %q, want %q", command, want)
+	actions := client.Actions()
+	want := qemuimg.ConvertRequest{Source: "/machines/source.qcow2", Destination: destination, Format: "qcow2"}
+	if len(actions) != 1 || actions[0].Convert == nil || *actions[0].Convert != want {
+		t.Fatalf("actions = %#v, want conversion %#v", actions, want)
 	}
 }

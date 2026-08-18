@@ -27,9 +27,10 @@ import (
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/readiness"
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
-	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
 	toolip "github.com/awrenn/vm/internal/tool/ip"
+	toolqemuimg "github.com/awrenn/vm/internal/tool/qemuimg"
+	toolssh "github.com/awrenn/vm/internal/tool/ssh"
 	"github.com/awrenn/vm/internal/vsock"
 )
 
@@ -47,7 +48,7 @@ type CLI struct {
 	Dialer            readiness.Dialer
 	Ready             ReadyWaiter
 	Probes            ProbeRunner
-	ShellRunner       vmshell.Runner
+	ShellSSH          toolssh.Client
 	Stdin             io.Reader
 	Reconciler        RuntimeReconciler
 	PairRuntime       pairing.Runtime
@@ -88,8 +89,8 @@ func New(stdout, stderr io.Writer) *CLI {
 		Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, Store: store,
 		Backend: qemubackend.New(runtimeDir),
 		Network: networkRuntimes.Attachments, NetworkExports: networkRuntimes.Exports,
-		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
-		Dialer: dialer, ShellRunner: vmshell.ExecRunner{},
+		Builder: vmbuild.NewPacker(), Disk: disk.NewCloner(toolqemuimg.NewLive()),
+		Dialer: dialer, ShellSSH: toolssh.NewLive(os.Stdin, stdout, stderr),
 		PairEndpoints:     pairing.HostEndpointDiscoverer{},
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 		networkRuntimes:   &networkRuntimes,
@@ -98,7 +99,7 @@ func New(stdout, stderr io.Writer) *CLI {
 	c.HostSetup = host.NewSetupManager(stdout, stderr)
 	c.HostReadiness = host.NewReadinessService()
 	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
-		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: store.Dir()},
+		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: store.Dir(), SSH: toolssh.NewLive(nil, nil, nil)},
 		"guest-agent": vmprobe.GuestAgentProvider{},
 		"http":        vmprobe.HTTPProvider{Dialer: dialer},
 		"cloud-init":  vmprobe.CloudInitProvider{},

@@ -1,96 +1,50 @@
 package shell
 
 import (
-	"bytes"
 	"errors"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identity"
-	"github.com/awrenn/vm/internal/subprocess"
+	toolssh "github.com/awrenn/vm/internal/tool/ssh"
+	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
 )
 
-type recordingRunner struct {
-	name           string
-	args           []string
-	stdin          io.Reader
-	stdout, stderr io.Writer
-}
-
-func TestInteractiveRunnerNeverCreatesSubcommandDebugLog(t *testing.T) {
-	directory := filepath.Join(t.TempDir(), "debug")
-	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
-	err := (ExecRunner{}).Run(filepath.Join(t.TempDir(), "missing-ssh"), nil, nil, io.Discard, io.Discard)
-	if err == nil {
-		t.Fatal("missing interactive command succeeded")
-	}
-	if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("interactive command created debug directory: %v", err)
-	}
-}
-
-func (r *recordingRunner) Run(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	r.name, r.args = name, args
-	r.stdin, r.stdout, r.stderr = stdin, stdout, stderr
-	return nil
-}
-
-func TestOpenUsesManagedSSHOverVsock(t *testing.T) {
-	runner := &recordingRunner{}
-	client := Client{
-		VMExecutable: "/opt/vm tools/vm",
-		Identity:     identity.Identity{PrivateKeyPath: "/state/identity"}, Runner: runner,
-	}
+func TestOpenDescribesManagedSSHSession(t *testing.T) {
+	ssh := sshdry.New()
+	client := Client{VMExecutable: "/opt/vm tools/vm", Identity: identity.Identity{PrivateKeyPath: "/state/identity"}, SSH: ssh}
 	machine := domain.Machine{ID: "abcdef", Name: "node", VsockCID: 42, SSHUser: "ubuntu"}
-	if err := client.Open(machine, nil); err != nil {
+	command := []string{"printf", "%s\n", "two words", "it's literal", "$HOME"}
+	if err := client.Open(t.Context(), machine, command); err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"-i /state/identity", "UserKnownHostsFile=/dev/null", "StrictHostKeyChecking=no", "LogLevel=ERROR", "ProxyCommand='/opt/vm tools/vm' _vsock-connect 42 22", "ubuntu@vm-abcdef", "-t"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("ssh args missing %q: %s", want, joined)
-		}
+	actions := ssh.Actions()
+	want := toolssh.SessionRequest{
+		VMExecutable: "/opt/vm tools/vm", IdentityPath: "/state/identity",
+		MachineID: "abcdef", VsockCID: 42, User: "ubuntu", Command: command,
+	}
+	if len(actions) != 1 || actions[0].Request.MachineID != want.MachineID || actions[0].Request.VMExecutable != want.VMExecutable || actions[0].Request.IdentityPath != want.IdentityPath || actions[0].Request.User != want.User || len(actions[0].Request.Command) != len(want.Command) {
+		t.Fatalf("actions = %#v, want request %#v", actions, want)
 	}
 }
 
-func TestOpenRunsQuotedRemoteCommandWithoutTTY(t *testing.T) {
-	runner := &recordingRunner{}
-	stdin := strings.NewReader("input")
-	var stdout, stderr bytes.Buffer
-	client := Client{
-		VMExecutable: "/usr/bin/vm",
-		Identity:     identity.Identity{PrivateKeyPath: "/state/identity"},
-		Runner:       runner,
-		Stdin:        stdin,
-		Stdout:       &stdout,
-		Stderr:       &stderr,
-	}
-	machine := domain.Machine{ID: "abcdef", Name: "node", VsockCID: 42, SSHUser: "ubuntu"}
-	command := []string{"printf", "%s\\n", "two words", "it's literal", "$HOME"}
-
-	if err := client.Open(machine, command); err != nil {
+func TestOpenUsesDefaultSSHUser(t *testing.T) {
+	ssh := sshdry.New()
+	err := (Client{SSH: ssh}).Open(t.Context(), domain.Machine{ID: "abcdef", Name: "node", VsockCID: 42}, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if got := ssh.Actions()[0].Request.User; got != "vm" {
+		t.Fatalf("user = %q, want vm", got)
+	}
+}
 
-	if runner.name != "ssh" {
-		t.Fatalf("runner name = %q, want ssh", runner.name)
-	}
-	if got, want := runner.args[len(runner.args)-2], "ubuntu@vm-abcdef"; got != want {
-		t.Fatalf("destination = %q, want %q", got, want)
-	}
-	if got, want := runner.args[len(runner.args)-1], `'printf' '%s\n' 'two words' 'it'\''s literal' '$HOME'`; got != want {
-		t.Fatalf("remote command = %q, want %q", got, want)
-	}
-	for _, argument := range runner.args {
-		if argument == "-t" {
-			t.Fatal("remote command unexpectedly allocated a TTY")
-		}
-	}
-	if runner.stdin != stdin || runner.stdout != &stdout || runner.stderr != &stderr {
-		t.Fatal("remote command did not preserve standard streams")
+func TestOpenMapsMissingSSHClient(t *testing.T) {
+	ssh := sshdry.New()
+	ssh.AddFault(sshdry.Fault{Operation: toolssh.OperationOpen, Err: toolssh.ErrNotInstalled})
+	err := (Client{SSH: ssh}).Open(t.Context(), domain.Machine{Name: "node", VsockCID: 42}, nil)
+	const want = "SSH client is not installed\n  required executable: ssh\n  hint: install an OpenSSH client and retry"
+	if err == nil || err.Error() != want || !errors.Is(err, toolssh.ErrNotInstalled) {
+		t.Fatalf("error = %v, want %q", err, want)
 	}
 }

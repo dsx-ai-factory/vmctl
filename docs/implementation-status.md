@@ -82,8 +82,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Machine create, list, independent-disk clone, bulk destroy with optional
   forced termination, run, and lifecycle commands.
 - Directory-shaped `vm build -t ... <directory>` targets with a conventional
-  `Image.pkr.hcl` entrypoint, backed by Packer manifests.
-- Raw or qcow2 build artifacts converted into per-machine qcow2 overlays.
+  `Image.pkr.hcl` entrypoint, backed by an isolated Packer client that owns
+  command and manifest semantics and has a deterministic dry implementation.
+- Raw or qcow2 build artifacts converted into per-machine qcow2 overlays
+  through an isolated `qemu-img` client with semantic dry artifacts.
 - Rootless, per-network user/network namespaces with one bridge per namespace
   and one TAP per ordered machine NIC, with stable per-attachment MACs and
   explicit MTU.
@@ -258,7 +260,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   diagnostics, and preservation of shell's `--` payload boundary.
 - Interactive and inline `vm shell` SSH construction, including literal
   argument quoting, required `--`, TTY selection, standard streams, and remote
-  exit-status propagation.
+  exit-status propagation, shared with command probes through one isolated SSH
+  client and deterministic dry implementation.
 - Guest-environment schema and coercion rejection, key/value and size limits,
   deterministic shell quoting, CIDATA contents and permissions, SQLite
   round-trips, QEMU attachment, stack drift, and configurable DHCP example
@@ -389,4 +392,4 @@ disk is sparse and does not allocate 20 GiB on creation.
 - Add graceful-shutdown escalation for installer/live environments that ignore
   ACPI powerdown, instead of only timing out.
 - Decide whether to internalize or replace QEMU image operations and Packer;
-  each is behind a narrow interface to preserve that option.
+  each is isolated behind a semantic tool client to preserve that option.

@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/domain"
+	toolssh "github.com/awrenn/vm/internal/tool/ssh"
+	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
 )
 
 type fakeProvider struct {
@@ -89,6 +91,54 @@ func TestSSHBannerProvider(t *testing.T) {
 	}}}
 	observation := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
 	if observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v", observation)
+	}
+}
+
+func TestSSHCommandProviderUsesSemanticClient(t *testing.T) {
+	ssh := sshdry.New()
+	provider := SSHProvider{
+		StateDir: t.TempDir(), SSH: ssh,
+		Executable: func() (string, error) { return "/opt/vm tools/vm", nil },
+	}
+	machine := domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "ubuntu"}
+	spec := domain.ProbeSpec{Command: []string{"test", "-f", "/run/ready"}}
+	observation := provider.Check(t.Context(), machine, spec)
+	if observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v", observation)
+	}
+	actions := ssh.Actions()
+	if len(actions) != 1 || actions[0].Operation != toolssh.OperationRun {
+		t.Fatalf("actions = %#v", actions)
+	}
+	request := actions[0].Request
+	if request.VMExecutable != "/opt/vm tools/vm" || request.MachineID != "abcdef" || request.VsockCID != 42 || request.User != "ubuntu" || len(request.Command) != 3 {
+		t.Fatalf("request = %#v", request)
+	}
+}
+
+func TestSSHCommandProviderClassifiesRemoteExit(t *testing.T) {
+	ssh := sshdry.New()
+	ssh.AddOutcome(sshdry.Outcome{Operation: toolssh.OperationRun, Result: toolssh.Result{ExitCode: 7}})
+	provider := SSHProvider{
+		StateDir: t.TempDir(), SSH: ssh,
+		Executable: func() (string, error) { return "/usr/bin/vm", nil },
+	}
+	observation := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"false"}})
+	if observation.Status != domain.ProbeUnhealthy || observation.ExitCode == nil || *observation.ExitCode != 7 || observation.Detail != "command exited with status 7" {
+		t.Fatalf("observation = %#v", observation)
+	}
+}
+
+func TestSSHCommandProviderClassifiesLocalClientFailure(t *testing.T) {
+	ssh := sshdry.New()
+	ssh.AddFault(sshdry.Fault{Operation: toolssh.OperationRun, Err: toolssh.ErrNotInstalled})
+	provider := SSHProvider{
+		StateDir: t.TempDir(), SSH: ssh,
+		Executable: func() (string, error) { return "/usr/bin/vm", nil },
+	}
+	observation := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"true"}})
+	if observation.Status != domain.ProbeUnavailable || observation.Detail != "SSH client could not be started" {
 		t.Fatalf("observation = %#v", observation)
 	}
 }

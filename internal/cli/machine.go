@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,6 +25,7 @@ import (
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
+	toolssh "github.com/awrenn/vm/internal/tool/ssh"
 	"github.com/awrenn/vm/internal/vsock"
 )
 
@@ -157,15 +157,14 @@ func (c *CLI) shell(ctx context.Context, args []string) int {
 	}
 	client := vmshell.Client{
 		VMExecutable: executable,
-		Identity:     sshIdentity, Runner: c.ShellRunner,
-		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr,
+		Identity:     sshIdentity, SSH: c.ShellSSH,
 	}
 	var remoteCommand []string
 	if len(args) > 1 {
 		remoteCommand = args[2:]
 	}
-	if err := client.Open(machine, remoteCommand); err != nil {
-		var exitErr *exec.ExitError
+	if err := client.Open(ctx, machine, remoteCommand); err != nil {
+		var exitErr *toolssh.ExitError
 		if errors.As(err, &exitErr) {
 			code := exitErr.ExitCode()
 			if code > 0 {

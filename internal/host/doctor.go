@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"syscall"
 
 	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/tool/hostcheck"
 )
 
 const readWriteAccess = 6 // R_OK | W_OK for access(2).
@@ -21,7 +21,7 @@ type Check struct {
 }
 
 type Inspector struct {
-	LookPath func(string) (string, error)
+	Commands hostcheck.Client
 	Stat     func(string) (os.FileInfo, error)
 	Access   func(string, uint32) error
 	GOOS     string
@@ -44,7 +44,7 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 	if err := ctx.Err(); err != nil {
 		return ReadinessReport{}, err
 	}
-	if s.Inspector.LookPath == nil || s.Inspector.Stat == nil {
+	if s.Inspector.Commands == nil || s.Inspector.Stat == nil {
 		return ReadinessReport{}, &diagnostic.Error{
 			Code: diagnostic.CodeInternal, Summary: "host readiness inspection is unavailable",
 			Fields: []diagnostic.Field{{Label: "problem", Value: "inspector dependencies are incomplete"}},
@@ -63,7 +63,7 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 }
 
 func NewInspector() Inspector {
-	return Inspector{LookPath: exec.LookPath, Stat: os.Stat, Access: syscall.Access, GOOS: runtime.GOOS}
+	return Inspector{Commands: hostcheck.NewLive(), Stat: os.Stat, Access: syscall.Access, GOOS: runtime.GOOS}
 }
 
 func (i Inspector) Checks() []Check {
@@ -76,23 +76,14 @@ func (i Inspector) Checks() []Check {
 
 	checks = append(checks, i.device("kvm", "/dev/kvm", true))
 	checks = append(checks, i.device("vsock", "/dev/vhost-vsock", true))
-	checks = append(checks, i.command("qemu", "qemu-system-x86_64", true))
-	checks = append(checks, i.command("qemu-img", "qemu-img", true))
-	checks = append(checks, i.command("ssh", "ssh", true))
-	checks = append(checks, i.command("ip", "ip", true))
-	checks = append(checks, i.command("unshare", "unshare", true))
-	checks = append(checks, i.command("nsenter", "nsenter", true))
-	checks = append(checks, i.command("wireguard", "wg", true))
-	checks = append(checks, i.command("packer", "packer", false))
-	return checks
-}
-
-func (i Inspector) command(name, executable string, required bool) Check {
-	path, err := i.LookPath(executable)
-	if err != nil {
-		return Check{Name: name, Required: required, Detail: executable + " not found on PATH"}
+	for _, command := range i.Commands.Inspect() {
+		detail := command.Path
+		if !command.Available {
+			detail = command.Executable + " not found on PATH"
+		}
+		checks = append(checks, Check{Name: command.Name, Required: command.Required, OK: command.Available, Detail: detail})
 	}
-	return Check{Name: name, Required: required, OK: true, Detail: path}
+	return checks
 }
 
 func (i Inspector) device(name, path string, required bool) Check {

@@ -94,9 +94,21 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   composes typed IP link methods instead of constructing IP commands above the
   tool layer. Its stateful `dryrun` implementation records typed actions and
   supports before-effect and after-effect failures for pair-runtime tests.
+- `internal/tool/qemuimg` owns overlay and conversion command construction;
+  `internal/disk` owns machine storage paths and product diagnostics.
+  `internal/tool/packer` owns initialization, build execution, variable
+  encoding, and manifest semantics; `internal/build` validates build inputs and
+  maps typed artifacts into VM image state. `internal/tool/ssh` owns the shared
+  OpenSSH/vsock argument and exit contract used by interactive shell and SSH
+  command probes.
+- `internal/tool/apt`, `apparmor`, `udev`, `module`, and `acl` expose distinct
+  host-administration effects instead of a generic command runner.
+  `internal/tool/hostcheck` owns the executable readiness inventory consumed by
+  doctor. Their dry implementations let host workflows run without changing
+  the host.
 - New production shell-outs belong under `internal/tool`. An acceptance source
-  test rejects new `os/exec` and `internal/subprocess` imports elsewhere and
-  tracks the explicit legacy files still awaiting extraction.
+  test rejects `os/exec` and `internal/subprocess` imports elsewhere, with only
+  `internal/subprocess` itself exempt as the shared managed-command mechanism.
 
 The 2026-08-15 review made these structural changes without changing package
 APIs or user-visible behavior:

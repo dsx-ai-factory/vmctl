@@ -6,13 +6,16 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 
-	"github.com/awrenn/vm/internal/subprocess"
+	toolacl "github.com/awrenn/vm/internal/tool/acl"
+	toolapparmor "github.com/awrenn/vm/internal/tool/apparmor"
+	toolapt "github.com/awrenn/vm/internal/tool/apt"
+	toolmodule "github.com/awrenn/vm/internal/tool/module"
+	tooludev "github.com/awrenn/vm/internal/tool/udev"
 )
 
 var RuntimePackages = []string{
@@ -21,19 +24,6 @@ var RuntimePackages = []string{
 }
 
 var BuildPackages = []string{"xorriso"}
-
-type SetupRunner interface {
-	Run(context.Context, string, ...string) error
-}
-
-type StreamingRunner struct {
-	Stdout io.Writer
-	Stderr io.Writer
-}
-
-func (r StreamingRunner) Run(ctx context.Context, name string, args ...string) error {
-	return subprocess.Run(ctx, subprocess.Spec{Operation: "host setup command", Executable: name, Arguments: args, Stdout: r.Stdout, Stderr: r.Stderr})
-}
 
 type SetupOptions struct {
 	Apply       bool
@@ -45,7 +35,11 @@ type SetupOptions struct {
 type SetupManager struct {
 	Stdout       io.Writer
 	Stderr       io.Writer
-	Runner       SetupRunner
+	Apt          toolapt.Client
+	AppArmor     toolapparmor.Client
+	Udev         tooludev.Client
+	Modules      toolmodule.Client
+	ACL          toolacl.Client
 	GOOS         string
 	GOARCH       string
 	Root         string
@@ -53,16 +47,18 @@ type SetupManager struct {
 	EffectiveUID func() int
 	RealUID      func() int
 	Getenv       func(string) string
-	LookPath     func(string) (string, error)
 	Stat         func(string) (os.FileInfo, error)
 }
 
 func NewSetupManager(stdout, stderr io.Writer) *SetupManager {
 	return &SetupManager{
-		Stdout: stdout, Stderr: stderr, Runner: StreamingRunner{Stdout: stdout, Stderr: stderr},
+		Stdout: stdout, Stderr: stderr,
+		Apt: toolapt.NewLive(stdout, stderr), AppArmor: toolapparmor.NewLive(stdout, stderr),
+		Udev: tooludev.NewLive(stdout, stderr), Modules: toolmodule.NewLive(stdout, stderr),
+		ACL:  toolacl.NewLive(stdout, stderr),
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Executable: os.Executable,
 		EffectiveUID: os.Geteuid, RealUID: os.Getuid, Getenv: os.Getenv,
-		LookPath: exec.LookPath, Stat: os.Stat,
+		Stat: os.Stat,
 	}
 }
 
@@ -84,11 +80,10 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 	if m.effectiveUID() != 0 {
 		return errors.New("host dependency installation requires root; retry with sudo")
 	}
-	if err := m.runner().Run(ctx, "apt-get", "update"); err != nil {
+	if err := m.apt().Update(ctx); err != nil {
 		return fmt.Errorf("update host package metadata: %w", err)
 	}
-	args := append([]string{"install", "-y"}, packages...)
-	if err := m.runner().Run(ctx, "apt-get", args...); err != nil {
+	if err := m.apt().Install(ctx, packages); err != nil {
 		return fmt.Errorf("install host dependencies: %w", err)
 	}
 	fmt.Fprintln(m.Stdout, "Host runtime dependencies installed.")
@@ -148,10 +143,10 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if err := m.installFile(filepath.Join("/etc/apparmor.d", profileName), []byte(profile), 0o644); err != nil {
 		return fmt.Errorf("install AppArmor profile: %w", err)
 	}
-	if _, err := m.lookPath("apparmor_parser"); err != nil {
+	if !m.appArmor().Available() {
 		return errors.New("apparmor_parser is unavailable after dependency installation")
 	}
-	if err := m.runner().Run(ctx, "apparmor_parser", "-r", m.target(filepath.Join("/etc/apparmor.d", profileName))); err != nil {
+	if err := m.appArmor().Reload(ctx, m.target(filepath.Join("/etc/apparmor.d", profileName))); err != nil {
 		return fmt.Errorf("load AppArmor profile: %w", err)
 	}
 	rule := strings.ReplaceAll(udevRule, "@VM_UID@", strconv.Itoa(uid))
@@ -159,11 +154,11 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if err := m.installFile(rulePath, []byte(rule), 0o644); err != nil {
 		return fmt.Errorf("install device ACL rule: %w", err)
 	}
-	if err := m.runner().Run(ctx, "udevadm", "control", "--reload-rules"); err != nil {
+	if err := m.udev().ReloadRules(ctx); err != nil {
 		return fmt.Errorf("reload udev rules: %w", err)
 	}
-	if _, err := m.lookPath("modprobe"); err == nil {
-		if err := m.runner().Run(ctx, "modprobe", "vhost_vsock"); err != nil {
+	if m.modules().Available() {
+		if err := m.modules().Load(ctx, "vhost_vsock"); err != nil {
 			return fmt.Errorf("load vhost_vsock: %w", err)
 		}
 	}
@@ -174,8 +169,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		}
 	}
 	if len(devices) != 0 {
-		args := append([]string{"-m", fmt.Sprintf("u:%d:rw", uid)}, devices...)
-		if err := m.runner().Run(ctx, "setfacl", args...); err != nil {
+		if err := m.acl().GrantReadWrite(ctx, uid, devices); err != nil {
 			return fmt.Errorf("grant immediate VM device access: %w", err)
 		}
 	}
@@ -190,7 +184,7 @@ func (m *SetupManager) validatePlatform() error {
 	if m.GOARCH != "amd64" {
 		return fmt.Errorf("automatic host dependency installation currently supports amd64; current architecture is %s", m.GOARCH)
 	}
-	if _, err := m.lookPath("apt-get"); err != nil {
+	if !m.apt().Available() {
 		return errors.New("automatic host dependency installation currently requires apt-get")
 	}
 	return nil
@@ -250,11 +244,39 @@ func (m *SetupManager) target(path string) string {
 	return filepath.Join(m.Root, strings.TrimPrefix(path, "/"))
 }
 
-func (m *SetupManager) runner() SetupRunner {
-	if m.Runner != nil {
-		return m.Runner
+func (m *SetupManager) apt() toolapt.Client {
+	if m.Apt != nil {
+		return m.Apt
 	}
-	return StreamingRunner{Stdout: m.Stdout, Stderr: m.Stderr}
+	return toolapt.NewLive(m.Stdout, m.Stderr)
+}
+
+func (m *SetupManager) appArmor() toolapparmor.Client {
+	if m.AppArmor != nil {
+		return m.AppArmor
+	}
+	return toolapparmor.NewLive(m.Stdout, m.Stderr)
+}
+
+func (m *SetupManager) udev() tooludev.Client {
+	if m.Udev != nil {
+		return m.Udev
+	}
+	return tooludev.NewLive(m.Stdout, m.Stderr)
+}
+
+func (m *SetupManager) modules() toolmodule.Client {
+	if m.Modules != nil {
+		return m.Modules
+	}
+	return toolmodule.NewLive(m.Stdout, m.Stderr)
+}
+
+func (m *SetupManager) acl() toolacl.Client {
+	if m.ACL != nil {
+		return m.ACL
+	}
+	return toolacl.NewLive(m.Stdout, m.Stderr)
 }
 
 func (m *SetupManager) effectiveUID() int {
@@ -283,13 +305,6 @@ func (m *SetupManager) executable() (string, error) {
 		return m.Executable()
 	}
 	return os.Executable()
-}
-
-func (m *SetupManager) lookPath(name string) (string, error) {
-	if m.LookPath != nil {
-		return m.LookPath(name)
-	}
-	return exec.LookPath(name)
 }
 
 func (m *SetupManager) stat(path string) (os.FileInfo, error) {

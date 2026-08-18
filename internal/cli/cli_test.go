@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,18 +15,9 @@ import (
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/state"
+	toolssh "github.com/awrenn/vm/internal/tool/ssh"
+	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
 )
-
-type recordingShellRunner struct {
-	name string
-	args []string
-	err  error
-}
-
-func (r *recordingShellRunner) Run(name string, args []string, _ io.Reader, _, _ io.Writer) error {
-	r.name, r.args = name, args
-	return r.err
-}
 
 type fakeImageBuilder struct{ image domain.Image }
 
@@ -269,10 +258,10 @@ func TestEmptyStateDirOptionIsStructured(t *testing.T) {
 
 func TestShellRunsInlineCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	runner := &recordingShellRunner{}
+	ssh := sshdry.New()
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
-	c.ShellRunner = runner
+	c.ShellSSH = ssh
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "node",
@@ -284,19 +273,19 @@ func TestShellRunsInlineCommand(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"shell", "node", "--", "cat", "/proc/1/status"}); code != 0 {
 		t.Fatalf("shell code = %d, stderr = %q", code, stderr.String())
 	}
-	if runner.name != "ssh" {
-		t.Fatalf("runner name = %q, want ssh", runner.name)
+	actions := ssh.Actions()
+	if len(actions) != 1 || actions[0].Operation != toolssh.OperationOpen {
+		t.Fatalf("SSH actions = %#v", actions)
 	}
-	if got, want := runner.args[len(runner.args)-1], "'cat' '/proc/1/status'"; got != want {
-		t.Fatalf("remote command = %q, want %q", got, want)
+	if got := actions[0].Request.Command; len(got) != 2 || got[0] != "cat" || got[1] != "/proc/1/status" {
+		t.Fatalf("remote command = %#v", got)
 	}
 
-	runner.name, runner.args = "", nil
 	stderr.Reset()
 	if code := c.Run(t.Context(), []string{"shell", "node", "cat", "/proc/1/status"}); code != 2 {
 		t.Fatalf("shell without separator code = %d, want 2", code)
 	}
-	if runner.name != "" {
+	if len(ssh.Actions()) != 1 {
 		t.Fatal("shell without separator invoked SSH")
 	}
 	if !strings.Contains(stderr.String(), "vm shell <machine> [-- <command> [args...]]") {
@@ -306,12 +295,11 @@ func TestShellRunsInlineCommand(t *testing.T) {
 
 func TestShellReturnsRemoteCommandExitCode(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	command := exec.Command("sh", "-c", "exit 23")
-	exitErr := command.Run()
-	runner := &recordingShellRunner{err: exitErr}
+	ssh := sshdry.New()
+	ssh.AddOutcome(sshdry.Outcome{Operation: toolssh.OperationOpen, Result: toolssh.Result{ExitCode: 23}})
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
-	c.ShellRunner = runner
+	c.ShellSSH = ssh
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "node",

@@ -1,19 +1,17 @@
 package probe
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net"
 	"os"
-	"os/exec"
-	"strconv"
-	"strings"
+	"path/filepath"
 	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identity"
+	toolssh "github.com/awrenn/vm/internal/tool/ssh"
 )
 
 type Dialer interface {
@@ -24,6 +22,7 @@ type SSHProvider struct {
 	Dialer     Dialer
 	StateDir   string
 	Executable func() (string, error)
+	SSH        toolssh.Client
 }
 
 func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec domain.ProbeSpec) domain.ProbeObservation {
@@ -48,7 +47,7 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 		}
 		return domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "SSH banner received"}
 	}
-	managedIdentity, err := identity.Ensure(p.StateDir + "/ssh")
+	managedIdentity, err := identity.Ensure(filepath.Join(p.StateDir, "ssh"))
 	if err != nil {
 		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
 	}
@@ -68,39 +67,21 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 	if user == "" {
 		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "SSH probe has no user"}
 	}
-	proxy := shellQuote(executable) + " _vsock-connect " + strconv.FormatUint(uint64(machine.VsockCID), 10) + " 22"
-	args := []string{"-i", managedIdentity.PrivateKeyPath, "-o", "IdentitiesOnly=yes", "-o", "UserKnownHostsFile=/dev/null", "-o", "StrictHostKeyChecking=no", "-o", "LogLevel=ERROR", "-o", "BatchMode=yes", "-o", "ProxyCommand=" + proxy, user + "@vm-" + machine.ID}
-	remoteCommand := make([]string, 0, len(spec.Command))
-	for _, argument := range spec.Command {
-		remoteCommand = append(remoteCommand, shellQuote(argument))
+	client := p.SSH
+	if client == nil {
+		client = toolssh.NewLive(nil, nil, nil)
 	}
-	args = append(args, strings.Join(remoteCommand, " "))
-	command := exec.CommandContext(ctx, "ssh", args...)
-	var stdout, stderr cappedBuffer
-	command.Stdout, command.Stderr = &stdout, &stderr
-	err = command.Run()
-	if err == nil {
+	result, err := client.Run(ctx, toolssh.SessionRequest{
+		VMExecutable: executable, IdentityPath: managedIdentity.PrivateKeyPath,
+		MachineID: machine.ID, VsockCID: machine.VsockCID, User: user,
+		Command: spec.Command,
+	})
+	if err != nil {
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "SSH client could not be started"}
+	}
+	if result.ExitCode == 0 {
 		return domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "command completed"}
 	}
-	if exit, ok := err.(*exec.ExitError); ok {
-		code := exit.ExitCode()
-		return domain.ProbeObservation{Status: domain.ProbeUnhealthy, ExitCode: &code, Detail: fmt.Sprintf("command exited with status %d", code)}
-	}
-	return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "SSH client could not be started"}
+	code := result.ExitCode
+	return domain.ProbeObservation{Status: domain.ProbeUnhealthy, ExitCode: &code, Detail: fmt.Sprintf("command exited with status %d", code)}
 }
-
-type cappedBuffer struct{ bytes.Buffer }
-
-func (b *cappedBuffer) Write(value []byte) (int, error) {
-	original := len(value)
-	remaining := maxDetail + 1 - b.Len()
-	if remaining > 0 {
-		if len(value) > remaining {
-			value = value[:remaining]
-		}
-		_, _ = b.Buffer.Write(value)
-	}
-	return original, nil
-}
-
-func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }

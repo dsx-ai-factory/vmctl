@@ -63,13 +63,6 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	// application package unnoticed, and remove entries as each vertical slice
 	// is extracted.
 	legacy := map[string]map[string]bool{
-		"internal/build/packer.go":   {"os/exec": true, "github.com/awrenn/vm/internal/subprocess": true},
-		"internal/cli/machine.go":    {"os/exec": true},
-		"internal/disk/qemuimg.go":   {"os/exec": true, "github.com/awrenn/vm/internal/subprocess": true},
-		"internal/host/doctor.go":    {"os/exec": true},
-		"internal/host/setup.go":     {"os/exec": true, "github.com/awrenn/vm/internal/subprocess": true},
-		"internal/probe/ssh.go":      {"os/exec": true},
-		"internal/shell/ssh.go":      {"os/exec": true},
 		"internal/subprocess/run.go": {"os/exec": true},
 	}
 	guarded := map[string]bool{

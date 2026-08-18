@@ -1,0 +1,156 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
+	vmbuild "github.com/awrenn/vm/internal/build"
+	"github.com/awrenn/vm/internal/disk"
+	"github.com/awrenn/vm/internal/domain"
+	vmnetwork "github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/state"
+	"github.com/awrenn/vm/internal/tool/ip/dryrun"
+	toolpacker "github.com/awrenn/vm/internal/tool/packer"
+	packerdry "github.com/awrenn/vm/internal/tool/packer/dryrun"
+	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
+	qemudry "github.com/awrenn/vm/internal/tool/qemu/dryrun"
+	toolqemuimg "github.com/awrenn/vm/internal/tool/qemuimg"
+	qemuimgdry "github.com/awrenn/vm/internal/tool/qemuimg/dryrun"
+	toolssh "github.com/awrenn/vm/internal/tool/ssh"
+	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
+	wgdry "github.com/awrenn/vm/internal/tool/wireguard/dryrun"
+)
+
+type dryToolFixture struct {
+	cli      *CLI
+	store    *state.Store
+	stdout   *bytes.Buffer
+	stderr   *bytes.Buffer
+	packer   *packerdry.Client
+	image    *qemuimgdry.Client
+	qemu     *qemudry.Client
+	ip       *dryrun.Client
+	ssh      *sshdry.Client
+	buildDir string
+}
+
+func newDryToolFixture(t *testing.T) dryToolFixture {
+	t.Helper()
+	stateDir := t.TempDir()
+	store := state.New(stateDir)
+	artifactPath := filepath.Join(t.TempDir(), "built.qcow2")
+	if err := os.WriteFile(artifactPath, []byte("dry image artifact"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buildDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(buildDir, toolpacker.Entrypoint), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	packer := packerdry.New(toolpacker.Artifact{
+		Source: filepath.Join(buildDir, toolpacker.ManifestName), DiskPath: artifactPath,
+		Format: "qcow2", Architecture: "x86_64", CPUs: 2, MemoryMiB: 1024,
+		SSHUser: "ubuntu",
+	})
+	image := qemuimgdry.New()
+	qemu := qemudry.New(filepath.Join(stateDir, "runtime"))
+	ip := dryrun.New()
+	ssh := sshdry.New()
+	services := vmnetwork.NewRuntimeServicesWithClients(store, ip, wgdry.New())
+	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
+	c := New(stdout, stderr)
+	c.Store = store
+	c.Builder = vmbuild.NewPackerWithClient(packer)
+	c.Disk = disk.NewCloner(image)
+	c.Backend = qemubackend.NewWithClient(qemu)
+	c.Network, c.NetworkExports = services.Attachments, services.Exports
+	c.PairRuntime = services.Pairs
+	c.ShellSSH = ssh
+	c.Reconciler = nil
+	return dryToolFixture{cli: c, store: store, stdout: stdout, stderr: stderr, packer: packer, image: image, qemu: qemu, ip: ip, ssh: ssh, buildDir: buildDir}
+}
+
+func (f dryToolFixture) run(t *testing.T, arguments ...string) {
+	t.Helper()
+	f.stdout.Reset()
+	f.stderr.Reset()
+	if code := f.cli.Run(t.Context(), arguments); code != 0 || f.stderr.Len() != 0 {
+		t.Fatalf("vm %v = code %d, stdout %q, stderr %q", arguments, code, f.stdout.String(), f.stderr.String())
+	}
+}
+
+func TestCLIDryToolSuiteBuildsRunsAndShellsThroughRealState(t *testing.T) {
+	fixture := newDryToolFixture(t)
+	defer fixture.store.Close()
+	fixture.run(t, "build", "-t", "demo/base", fixture.buildDir)
+	fixture.run(t, "run", "--name", "node", "demo/base")
+	fixture.run(t, "shell", "node", "--", "test", "-f", "/run/ready")
+
+	images, err := fixture.store.ListImages(t.Context())
+	if err != nil || len(images) != 1 || images[0].Tag != "demo/base" || !images[0].Managed {
+		t.Fatalf("images = %#v, %v", images, err)
+	}
+	machine, err := fixture.store.Resolve(t.Context(), "node")
+	if err != nil || machine.State != domain.MachineRunning || machine.Runtime == nil {
+		t.Fatalf("machine = %#v, %v", machine, err)
+	}
+	if actions := fixture.packer.Actions(); len(actions) != 1 || actions[0].Operation != toolpacker.OperationBuild {
+		t.Fatalf("Packer actions = %#v", actions)
+	}
+	if actions := fixture.image.Actions(); len(actions) != 1 || actions[0].Operation != toolqemuimg.OperationCreateOverlay {
+		t.Fatalf("qemu-img actions = %#v", actions)
+	}
+	if actions := fixture.qemu.Actions(); len(actions) == 0 || actions[0].Operation != toolqemu.OperationStart {
+		t.Fatalf("QEMU actions = %#v", actions)
+	}
+	if actions := fixture.ssh.Actions(); len(actions) != 1 || actions[0].Operation != toolssh.OperationOpen || strings.Join(actions[0].Request.Command, " ") != "test -f /run/ready" {
+		t.Fatalf("SSH actions = %#v", actions)
+	}
+	if len(fixture.ip.Actions()) == 0 {
+		t.Fatal("IP client recorded no network effects")
+	}
+}
+
+func TestCLIPackerAmbiguousFailureLeavesNoCatalogEntryAndRetryConverges(t *testing.T) {
+	fixture := newDryToolFixture(t)
+	defer fixture.store.Close()
+	cause := errors.New("simulated ambiguous Packer result")
+	fixture.packer.AddFault(packerdry.Fault{Occurrence: 1, Point: packerdry.AfterEffect, Err: cause})
+	if code := fixture.cli.Run(t.Context(), []string{"build", "-t", "demo/retry", fixture.buildDir}); code == 0 || !strings.Contains(fixture.stderr.String(), "image build failed") {
+		t.Fatalf("failed build = code %d, stderr %q", code, fixture.stderr.String())
+	}
+	if images, err := fixture.store.ListImages(t.Context()); err != nil || len(images) != 0 {
+		t.Fatalf("images after ambiguous failure = %#v, %v", images, err)
+	}
+	if _, ok := fixture.packer.Artifacts()[fixture.buildDir]; !ok {
+		t.Fatalf("dry Packer did not retain ambiguous artifact: %#v", fixture.packer.Artifacts())
+	}
+	fixture.run(t, "build", "-t", "demo/retry", fixture.buildDir)
+	if images, err := fixture.store.ListImages(t.Context()); err != nil || len(images) != 1 || images[0].Tag != "demo/retry" {
+		t.Fatalf("images after retry = %#v, %v", images, err)
+	}
+}
+
+func TestCLIQEMUImgPreEffectFailureLeavesNoMachineAndRetryConverges(t *testing.T) {
+	fixture := newDryToolFixture(t)
+	defer fixture.store.Close()
+	fixture.run(t, "build", "-t", "demo/base", fixture.buildDir)
+	cause := errors.New("simulated overlay failure")
+	fixture.image.AddFault(qemuimgdry.Fault{Operation: toolqemuimg.OperationCreateOverlay, Occurrence: 1, Point: qemuimgdry.BeforeEffect, Err: cause})
+	fixture.stdout.Reset()
+	fixture.stderr.Reset()
+	if code := fixture.cli.Run(t.Context(), []string{"create", "--name", "retry-node", "--image", "demo/base"}); code == 0 || !strings.Contains(fixture.stderr.String(), "machine disk overlay could not be created") {
+		t.Fatalf("failed create = code %d, stderr %q", code, fixture.stderr.String())
+	}
+	if _, err := fixture.store.Resolve(t.Context(), "retry-node"); err == nil {
+		t.Fatal("machine was registered after pre-effect disk failure")
+	}
+	fixture.run(t, "create", "--name", "retry-node", "--image", "demo/base")
+	if machine, err := fixture.store.Resolve(t.Context(), "retry-node"); err != nil || machine.State != domain.MachineStopped {
+		t.Fatalf("machine after retry = %#v, %v", machine, err)
+	}
+}

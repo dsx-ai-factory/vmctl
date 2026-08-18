@@ -54,9 +54,9 @@ The cross-resource stage contract and current exceptions are recorded in
 
 Every production third-party executable or protocol is isolated behind a thin
 semantic package. Code above that boundary passes typed intent and does not
-construct arguments or parse tool output. A source test rejects new imports of
-`os/exec` and `internal/subprocess` outside dedicated tool packages while the
-explicit legacy inventory is migrated.
+construct arguments or parse tool output. A source test rejects imports of
+`os/exec` and `internal/subprocess` outside dedicated tool packages and the
+shared `internal/subprocess` implementation.
 
 Stateful dry tool implementations run the real application and CLI workflows
 against real temporary SQLite and filesystem state. They record deterministic
@@ -75,6 +75,12 @@ descriptor-boundary construction inside the owning tool package.
 The WireGuard dry client drives pair reconciliation, observation, and removal
 against real pair and network records, while its live-package tests own exact
 `wg` construction, typed peer-stat parsing, and IP-link composition.
+The combined external-tool CLI fixture builds an image with dry Packer, creates
+its overlay with dry `qemu-img`, starts it with dry IP/QEMU clients, and opens a
+dry SSH session while using real temporary SQLite and filesystem state. It also
+proves retry convergence after an ambiguous Packer result and a pre-effect
+overlay failure. Host setup tests compose the apt, AppArmor, udev, module, and
+ACL dry clients and assert typed effects and stop boundaries.
 
 ### Process and kernel-bound tests
 

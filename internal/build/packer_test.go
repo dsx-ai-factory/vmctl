@@ -1,8 +1,6 @@
 package build
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,155 +8,86 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/awrenn/vm/internal/subprocess"
+	toolpacker "github.com/awrenn/vm/internal/tool/packer"
+	packerdry "github.com/awrenn/vm/internal/tool/packer/dryrun"
 )
 
-type recordedPackerRun struct {
-	dir  string
-	args []string
-}
-
-func TestPackerFailureStreamsAndWritesConfiguredDebugLog(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, Entrypoint), nil, 0o600); err != nil {
+func buildDirectory(t *testing.T) string {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, Entrypoint), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	debugDirectory := filepath.Join(t.TempDir(), "debug")
-	t.Setenv(subprocess.DebugDirectoryEnvironment, debugDirectory)
-	t.Setenv("PATH", t.TempDir())
-	_, err := (Packer{Runner: ExecRunner{}}).Build(t.Context(), dir, nil)
-	var failure *subprocess.Failure
-	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
-		t.Fatalf("build error = %v, failure = %#v", err, failure)
-	}
-	data, readErr := os.ReadFile(failure.LogPath)
-	if readErr != nil || !strings.Contains(string(data), "operation: packer init") || strings.Contains(string(data), "PKR_VAR_") {
-		t.Fatalf("debug log = %q, %v", data, readErr)
-	}
+	return directory
 }
 
-func TestPackerRunnerStreamsFailureWhileCapturingDebugLog(t *testing.T) {
-	debugDirectory := filepath.Join(t.TempDir(), "debug")
-	t.Setenv(subprocess.DebugDirectoryEnvironment, debugDirectory)
-	var stdout, stderr bytes.Buffer
-	runner := ExecRunner{Stdout: &stdout, Stderr: &stderr}
-	err := runner.Run(t.Context(), t.TempDir(), nil, "sh", "-c", "printf packer-out; printf packer-err >&2; exit 3")
-	if err == nil || stdout.String() != "packer-out" || stderr.String() != "packer-err" {
-		t.Fatalf("streamed output/error = %q, %q, %v", stdout.String(), stderr.String(), err)
+func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
+	directory := buildDirectory(t)
+	artifact := toolpacker.Artifact{
+		Source: "/build/packer-manifest.json", DiskPath: "/output/disk.qcow2",
+		Format: "qcow2", Architecture: "aarch64", CPUs: 4, MemoryMiB: 4096,
+		BootOnceNetwork: true, SSHUser: "ubuntu",
 	}
-	var failure *subprocess.Failure
-	if !errors.As(err, &failure) || failure.LogPath == "" {
-		t.Fatal(err)
-	}
-	data, readErr := os.ReadFile(failure.LogPath)
-	if text := string(data); readErr != nil || !strings.Contains(text, "packer-out") || !strings.Contains(text, "packer-err") {
-		t.Fatalf("debug log = %q, %v", data, readErr)
-	}
-}
-
-type recordingPackerRunner struct {
-	runs []recordedPackerRun
-}
-
-func (r *recordingPackerRunner) Run(_ context.Context, dir string, _ []string, executable string, args ...string) error {
-	r.runs = append(r.runs, recordedPackerRun{dir: dir, args: append([]string{executable}, args...)})
-	return nil
-}
-
-func TestPackerBuildUsesDirectoryEntrypoint(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, Entrypoint), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	manifest := []byte(`{"builds":[{"artifact_id":"disk.qcow2"}]}`)
-	if err := os.WriteFile(filepath.Join(dir, "packer-manifest.json"), manifest, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runner := &recordingPackerRunner{}
-	image, err := (Packer{Runner: runner}).Build(t.Context(), dir, nil)
+	client := packerdry.New(artifact)
+	variables := map[string]string{"release": "stable"}
+	image, err := NewPackerWithClient(client).Build(t.Context(), directory, variables)
 	if err != nil {
 		t.Fatal(err)
 	}
-	absDir, err := filepath.Abs(dir)
+	if image.DiskPath != artifact.DiskPath || image.Arch != artifact.Architecture || image.CPUs != 4 || image.MemoryMiB != 4096 || !image.BootOnceNetwork || image.SSHUser != "ubuntu" {
+		t.Fatalf("image = %#v", image)
+	}
+	absDirectory, err := filepath.Abs(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []recordedPackerRun{
-		{dir: absDir, args: []string{"packer", "init", Entrypoint}},
-		{dir: absDir, args: []string{"packer", "build", "-force", Entrypoint}},
-	}
-	if !reflect.DeepEqual(runner.runs, want) {
-		t.Fatalf("runs = %#v, want %#v", runner.runs, want)
-	}
-	if image.DiskPath != filepath.Join(absDir, "disk.qcow2") {
-		t.Fatalf("disk path = %q", image.DiskPath)
+	actions := client.Actions()
+	want := toolpacker.BuildRequest{Directory: absDirectory, Variables: variables}
+	if len(actions) != 1 || !reflect.DeepEqual(actions[0].Request, want) {
+		t.Fatalf("actions = %#v, want request %#v", actions, want)
 	}
 }
 
 func TestPackerBuildRequiresConventionalEntrypoint(t *testing.T) {
-	_, err := (Packer{Runner: &recordingPackerRunner{}}).Build(t.Context(), t.TempDir(), nil)
+	client := packerdry.New(toolpacker.Artifact{})
+	_, err := NewPackerWithClient(client).Build(t.Context(), t.TempDir(), nil)
 	if err == nil || !strings.Contains(err.Error(), Entrypoint) {
 		t.Fatalf("error = %v", err)
 	}
-}
-
-func TestReadManifestUsesLastRunAndCustomMetadata(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "packer-manifest.json")
-	data := []byte(`{
-  "last_run_uuid": "new",
-  "builds": [
-    {"packer_run_uuid":"old", "artifact_id":"old.qcow2"},
-    {"packer_run_uuid":"new", "artifact_id":"ignored", "custom_data": {
-      "vm.disk_path":"output/workload.qcow2", "vm.arch":"x86_64",
-      "vm.cpus":"1", "vm.memory_mib":"1024", "vm.boot_once":"network"
-    }}
-  ]
-}`)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	image, err := ReadManifest(path, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if image.DiskPath != filepath.Join(dir, "output/workload.qcow2") || !image.BootOnceNetwork || image.MemoryMiB != 1024 {
-		t.Fatalf("unexpected image: %#v", image)
+	if len(client.Actions()) != 0 {
+		t.Fatalf("Packer called despite invalid entrypoint: %#v", client.Actions())
 	}
 }
 
-func TestReadManifestDecodesProbeMetadata(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "packer-manifest.json")
-	data := []byte(`{"last_run_uuid":"run","builds":[{"packer_run_uuid":"run","artifact_id":"disk.qcow2","custom_data":{"vm.probes":"{\"version\":1,\"readiness\":{\"provider\":\"http\",\"port\":8080}}"}}]}`)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
+func TestPackerMapsMissingToolDiagnostic(t *testing.T) {
+	client := packerdry.New(toolpacker.Artifact{})
+	client.AddFault(packerdry.Fault{Err: toolpacker.ErrNotInstalled})
+	_, err := NewPackerWithClient(client).Build(t.Context(), buildDirectory(t), nil)
+	const want = "image builder is not installed\n  required executable: packer\n  hint: install Packer and retry"
+	if err == nil || err.Error() != want || !errors.Is(err, toolpacker.ErrNotInstalled) {
+		t.Fatalf("error = %v, want %q", err, want)
 	}
-	image, err := ReadManifest(path, dir)
+}
+
+func TestPackerBuildDecodesProbeMetadata(t *testing.T) {
+	artifact := toolpacker.Artifact{
+		Source: "/build/packer-manifest.json", DiskPath: "/output/disk.qcow2",
+		Format: "qcow2", Architecture: "x86_64", CPUs: 2, MemoryMiB: 2048,
+		HasProbes: true, ProbeRegistration: `{"version":1,"readiness":{"provider":"http","port":8080}}`,
+	}
+	image, err := NewPackerWithClient(packerdry.New(artifact)).Build(t.Context(), buildDirectory(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if image.Probes == nil || image.Probes.Readiness.Provider != "http" || image.SSHUser != "" {
+	if image.Probes == nil || image.Probes.Readiness.Provider != "http" {
 		t.Fatalf("image = %#v", image)
 	}
 }
 
-func TestReadManifestRejectsMalformedProbeMetadataAtomically(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "packer-manifest.json")
-	data := []byte(`{"builds":[{"artifact_id":"disk.qcow2","custom_data":{"vm.probes":"{bad"}}]}`)
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, err := ReadManifest(path, dir)
-	if err == nil || !strings.Contains(err.Error(), "vm.probes") {
-		t.Fatalf("error = %v", err)
-	}
-}
-
-func TestPackerEnvironmentIsDeterministic(t *testing.T) {
-	got := packerEnvironment(map[string]string{"z": "last", "a": "first"})
-	if len(got) != 2 || got[0] != "PKR_VAR_a=first" || got[1] != "PKR_VAR_z=last" {
-		t.Fatalf("environment = %#v", got)
+func TestPackerBuildRejectsMalformedProbeMetadataAtomically(t *testing.T) {
+	artifact := toolpacker.Artifact{Source: "/build/packer-manifest.json", DiskPath: "/output/disk.qcow2", HasProbes: true, ProbeRegistration: "{bad"}
+	image, err := NewPackerWithClient(packerdry.New(artifact)).Build(t.Context(), buildDirectory(t), nil)
+	if err == nil || !strings.Contains(err.Error(), "vm.probes") || image.DiskPath != "" {
+		t.Fatalf("image/error = %#v, %v", image, err)
 	}
 }

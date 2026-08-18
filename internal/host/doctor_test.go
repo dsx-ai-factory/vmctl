@@ -7,54 +7,58 @@ import (
 	"testing"
 
 	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/tool/hostcheck"
+	hostcheckdry "github.com/awrenn/vm/internal/tool/hostcheck/dryrun"
 )
 
-func TestInspectorAndReadiness(t *testing.T) {
-	inspector := Inspector{
-		GOOS: "linux",
-		LookPath: func(name string) (string, error) {
-			if name == "packer" {
-				return "", errors.New("missing optional tool")
-			}
-			return "/usr/bin/" + name, nil
-		},
+func availableCommands() []hostcheck.Check {
+	return []hostcheck.Check{
+		{Name: "qemu", Executable: "qemu-system-x86_64", Required: true, Available: true, Path: "/usr/bin/qemu-system-x86_64"},
+		{Name: "qemu-img", Executable: "qemu-img", Required: true, Available: true, Path: "/usr/bin/qemu-img"},
+		{Name: "ssh", Executable: "ssh", Required: true, Available: true, Path: "/usr/bin/ssh"},
+		{Name: "ip", Executable: "ip", Required: true, Available: true, Path: "/usr/bin/ip"},
+		{Name: "unshare", Executable: "unshare", Required: true, Available: true, Path: "/usr/bin/unshare"},
+		{Name: "nsenter", Executable: "nsenter", Required: true, Available: true, Path: "/usr/bin/nsenter"},
+		{Name: "wireguard", Executable: "wg", Required: true, Available: true, Path: "/usr/bin/wg"},
+		{Name: "packer", Executable: "packer", Required: false, Available: true, Path: "/usr/bin/packer"},
+	}
+}
+
+func testInspector(commands []hostcheck.Check) Inspector {
+	return Inspector{
+		GOOS: "linux", Commands: hostcheckdry.New(commands),
 		Stat:   func(string) (os.FileInfo, error) { return nil, nil },
 		Access: func(string, uint32) error { return nil },
 	}
-	checks := inspector.Checks()
-	if !Ready(checks) {
+}
+
+func TestInspectorAndReadiness(t *testing.T) {
+	commands := availableCommands()
+	commands[len(commands)-1].Available, commands[len(commands)-1].Path = false, ""
+	if !Ready(testInspector(commands).Checks()) {
 		t.Fatal("optional missing tools made host unready")
 	}
 }
 
 func TestRootlessNamespaceToolsAreRequired(t *testing.T) {
-	inspector := Inspector{
-		GOOS: "linux",
-		LookPath: func(name string) (string, error) {
-			if name == "unshare" {
-				return "", errors.New("missing")
-			}
-			return "/usr/bin/" + name, nil
-		},
-		Stat:   func(string) (os.FileInfo, error) { return nil, nil },
-		Access: func(string, uint32) error { return nil },
+	commands := availableCommands()
+	for index := range commands {
+		if commands[index].Name == "unshare" {
+			commands[index].Available, commands[index].Path = false, ""
+		}
 	}
-	if Ready(inspector.Checks()) {
+	if Ready(testInspector(commands).Checks()) {
 		t.Fatal("host without unshare should not be ready")
 	}
 }
 
 func TestInaccessibleDeviceIsNotReady(t *testing.T) {
-	inspector := Inspector{
-		GOOS:     "linux",
-		LookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
-		Stat:     func(string) (os.FileInfo, error) { return nil, nil },
-		Access: func(path string, _ uint32) error {
-			if path == "/dev/vhost-vsock" {
-				return errors.New("permission denied")
-			}
-			return nil
-		},
+	inspector := testInspector(availableCommands())
+	inspector.Access = func(path string, _ uint32) error {
+		if path == "/dev/vhost-vsock" {
+			return errors.New("permission denied")
+		}
+		return nil
 	}
 	if Ready(inspector.Checks()) {
 		t.Fatal("inaccessible vsock device should make host unready")
@@ -62,29 +66,19 @@ func TestInaccessibleDeviceIsNotReady(t *testing.T) {
 }
 
 func TestMissingRequiredToolIsNotReady(t *testing.T) {
-	inspector := Inspector{
-		GOOS:     "linux",
-		LookPath: func(string) (string, error) { return "", errors.New("missing") },
-		Stat:     func(string) (os.FileInfo, error) { return nil, nil },
-		Access:   func(string, uint32) error { return nil },
+	commands := availableCommands()
+	for index := range commands {
+		commands[index].Available, commands[index].Path = false, ""
 	}
-	if Ready(inspector.Checks()) {
+	if Ready(testInspector(commands).Checks()) {
 		t.Fatal("missing QEMU tools should make host unready")
 	}
 }
 
 func TestReadinessServiceReturnsReport(t *testing.T) {
-	service := ReadinessService{Inspector: Inspector{
-		GOOS: "linux",
-		LookPath: func(name string) (string, error) {
-			if name == "packer" {
-				return "", errors.New("missing optional tool")
-			}
-			return "/usr/bin/" + name, nil
-		},
-		Stat:   func(string) (os.FileInfo, error) { return nil, nil },
-		Access: func(string, uint32) error { return nil },
-	}}
+	commands := availableCommands()
+	commands[len(commands)-1].Available, commands[len(commands)-1].Path = false, ""
+	service := ReadinessService{Inspector: testInspector(commands)}
 	report, err := service.Inspect(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -95,12 +89,11 @@ func TestReadinessServiceReturnsReport(t *testing.T) {
 }
 
 func TestReadinessServiceReportsMissingRequirementsExactly(t *testing.T) {
-	service := ReadinessService{Inspector: Inspector{
-		GOOS:     "linux",
-		LookPath: func(string) (string, error) { return "", errors.New("missing") },
-		Stat:     func(string) (os.FileInfo, error) { return nil, nil },
-		Access:   func(string, uint32) error { return nil },
-	}}
+	commands := availableCommands()
+	for index := range commands {
+		commands[index].Available, commands[index].Path = false, ""
+	}
+	service := ReadinessService{Inspector: testInspector(commands)}
 	report, err := service.Inspect(t.Context())
 	const want = "host is not ready\n  required components: one or more checks shown above are missing\n  hint: install the required components and run 'vm doctor' again"
 	if report.Ready || len(report.Checks) == 0 || err == nil || err.Error() != want {
