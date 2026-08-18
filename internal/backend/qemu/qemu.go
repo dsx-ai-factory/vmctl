@@ -16,24 +16,14 @@ import (
 	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
 )
 
-type Runner = toolqemu.Runner
-type Commander = toolqemu.Monitor
-type Process = toolqemu.Process
-
 type Backend struct {
-	RuntimeDir string
-	Client     toolqemu.Client
-	// Runner, QMP, and Process preserve focused live-adapter injection while
-	// callers migrate to injecting the semantic Client directly.
-	Runner  Runner
-	QMP     Commander
-	Process Process
+	Client toolqemu.Client
 }
 
 var errInvalidPIDFile = toolqemu.ErrInvalidPIDFile
 
 func New(runtimeDir string) *Backend {
-	return &Backend{RuntimeDir: runtimeDir, Client: toolqemu.NewLive(runtimeDir)}
+	return &Backend{Client: toolqemu.NewLive(runtimeDir)}
 }
 
 func NewWithClient(client toolqemu.Client) *Backend { return &Backend{Client: client} }
@@ -42,17 +32,7 @@ func (b *Backend) tool() toolqemu.Client {
 	if b.Client != nil {
 		return b.Client
 	}
-	live := toolqemu.NewLive(b.RuntimeDir)
-	if b.Runner != nil {
-		live.Runner = b.Runner
-	}
-	if b.QMP != nil {
-		live.Monitor = b.QMP
-	}
-	if b.Process != nil {
-		live.Process = b.Process
-	}
-	return live
+	return toolqemu.NewLive("")
 }
 
 func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {

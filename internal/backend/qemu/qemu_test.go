@@ -14,6 +14,7 @@ import (
 	vmbackend "github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/subprocess"
+	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
 )
 
 func TestQEMUStartErrorHidesRawLog(t *testing.T) {
@@ -137,7 +138,7 @@ func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
 	defer listener.Close()
 	cause := errors.New("launch failed")
 	runner := &staleRuntimeFailureRunner{cause: cause}
-	backend := &Backend{RuntimeDir: runtimeDir, Runner: runner, QMP: &recordingQMP{}}
+	backend := testBackend(runtimeDir, runner, &recordingQMP{})
 	_, err = backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err == nil || !errors.Is(err, cause) {
 		t.Fatalf("Start() error = %v, want launch failure", err)
@@ -149,7 +150,7 @@ func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
 
 func TestStartFailureRejectsUnrelatedLivePID(t *testing.T) {
 	cause := errors.New("launch failed")
-	backend := &Backend{RuntimeDir: t.TempDir(), Runner: unrelatedPIDFailureRunner{cause: cause}, QMP: &recordingQMP{}}
+	backend := testBackend(t.TempDir(), unrelatedPIDFailureRunner{cause: cause}, &recordingQMP{})
 	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err == nil || !errors.Is(err, cause) {
 		t.Fatalf("Start() error = %v, want launch failure", err)
@@ -165,7 +166,7 @@ func TestStartDiagnosesStaleRuntimePathRemoval(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(qmpPath, "entry"), []byte("occupied"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	backend := &Backend{RuntimeDir: runtimeDir, Runner: &recordingRunner{}, QMP: &recordingQMP{}}
+	backend := testBackend(runtimeDir, &recordingRunner{}, &recordingQMP{})
 	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	want := "stale machine runtime path cannot be removed\n" +
 		"  machine: node\n" +
@@ -189,6 +190,17 @@ type recordingQMP struct {
 	err     error
 }
 
+func testBackend(runtimeDir string, runner toolqemu.Runner, monitor toolqemu.Monitor) *Backend {
+	live := toolqemu.NewLive(runtimeDir)
+	if runner != nil {
+		live.Runner = runner
+	}
+	if monitor != nil {
+		live.Monitor = monitor
+	}
+	return NewWithClient(live)
+}
+
 func (q *recordingQMP) HumanMonitorCommand(_ context.Context, socket, command string) (string, error) {
 	q.socket, q.command = socket, command
 	return q.output, nil
@@ -201,7 +213,7 @@ func (q *recordingQMP) Execute(_ context.Context, socket, command string) error 
 
 func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", ConfigDrivePath: "/machines/id/config-drive.img", BootOnceNetwork: true, VsockCID: 42}
 	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmtabcdef"}}, AllowEgress: true}
 	runtime, err := backend.Start(t.Context(), machine, attachment, vmbackend.StartOptions{})
@@ -221,7 +233,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 
 func TestStartReappliesPortPublicationsToEgress(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{
 		ID: "id", Name: "web", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true,
 		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}},
@@ -236,7 +248,7 @@ func TestStartReappliesPortPublicationsToEgress(t *testing.T) {
 
 func TestPublishAndUnpublishUseEgressHMPCommands(t *testing.T) {
 	q := &recordingQMP{output: "host forwarding rule for tcp:127.0.0.1:8888 removed\r\n"}
-	backend := &Backend{QMP: q}
+	backend := testBackend("", nil, q)
 	machine := domain.Machine{Name: "web", Runtime: &domain.Runtime{QMPPath: "/qmp"}}
 	publication := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}
 	q.output = ""
@@ -257,7 +269,7 @@ func TestPublishAndUnpublishUseEgressHMPCommands(t *testing.T) {
 
 func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}
 	tap, err := os.Open("/dev/null")
 	if err != nil {
@@ -283,7 +295,7 @@ func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 
 func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{
 		ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true,
 		NICs: []domain.MachineNIC{
@@ -326,7 +338,7 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 
 func TestLifecycleUsesQMP(t *testing.T) {
 	q := &recordingQMP{}
-	backend := &Backend{QMP: q}
+	backend := testBackend("", nil, q)
 	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "/run/qmp.sock"}}
 	if err := backend.Freeze(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -366,7 +378,7 @@ func TestLifecycleQMPFailuresAreStructured(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			backend := &Backend{QMP: &recordingQMP{err: test.err}}
+			backend := testBackend("", nil, &recordingQMP{err: test.err})
 			machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "/state/qmp.sock"}}
 			err := backend.Unfreeze(t.Context(), machine)
 			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, test.err) {
@@ -374,7 +386,7 @@ func TestLifecycleQMPFailuresAreStructured(t *testing.T) {
 			}
 		})
 	}
-	backend := &Backend{QMP: &recordingQMP{}}
+	backend := testBackend("", nil, &recordingQMP{})
 	if err := backend.Unfreeze(t.Context(), domain.Machine{Name: "node"}); err == nil || !strings.Contains(err.Error(), "runtime information is incomplete") {
 		t.Fatalf("missing runtime error = %v", err)
 	}
@@ -386,7 +398,7 @@ func TestKillImmediatelyQuitsQEMU(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := &recordingQMP{}
-	backend := &Backend{QMP: q}
+	backend := testBackend("", nil, q)
 	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{PIDFile: pidFile, QMPPath: "/run/qmp.sock"}}
 	if err := backend.Kill(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -398,7 +410,7 @@ func TestKillImmediatelyQuitsQEMU(t *testing.T) {
 
 func TestCommandAppliesHardwareProfile(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
+	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{
 		ID: "id", Name: "arm", Arch: "aarch64", MachineType: "virt", CPUModel: "max",
 		NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
@@ -426,7 +438,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	backend := &Backend{RuntimeDir: runtimeDir, Runner: runner, QMP: &recordingQMP{}}
+	backend := testBackend(runtimeDir, runner, &recordingQMP{})
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{
 		Readiness: &domain.ProbeSpec{Provider: "cloud-init"}, Health: &domain.ProbeSpec{Provider: "guest-agent"},
 	}}
