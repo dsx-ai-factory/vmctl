@@ -256,14 +256,12 @@ The target enrollment flow for an add-on stack is:
    create machine rows, inject interface IDs or certificates, or program the
    DPU dataplane directly.
 
-The pair-local enrollment VM and data-driven inventory are not implemented
-yet. Until they are, scaling is a same-stack source change: add the new
+Pair-local enrollment and data-driven inventory are outside the current
+example scope. Scaling is a same-stack source change: add the new
 `workload-*`, DPU, workload, and BMC entries to [`vm.yaml`](vm.yaml); extend the
 inventory in [`tower/nico-agent-enroll.sh`](tower/nico-agent-enroll.sh); update
 [`verify-nico.sh`](verify-nico.sh) and the NICo acceptance tests; then rebuild
-the tower and DPU profile images and rerun the complete live acceptance. The
-roadmap in [`TODO/nico-e2e-lab.md`](../../TODO/nico-e2e-lab.md) tracks replacing
-that fixed inventory with the add-on-stack flow above.
+the tower and DPU profile images and rerun the complete live acceptance.
 
 Run the destructive create/delete/recreate proof independently with:
 
@@ -271,8 +269,8 @@ Run the destructive create/delete/recreate proof independently with:
 ./examples/nico-e2e/verify-vpc-lifecycle.sh
 ```
 
-The VPC scripts remain the intended next-stage acceptance, but tower does not
-invoke them until PXE/scout has driven both hosts to `Ready`. Host verification
+The VPC scripts remain optional manual acceptance, and tower does not invoke
+them until PXE/scout has driven both hosts to `Ready`. Host verification
 for this tier observes tower health and the published NICo API only.
 
 The agent is real and its Core/NVUE lifecycle is exercised. HBN and BlueField

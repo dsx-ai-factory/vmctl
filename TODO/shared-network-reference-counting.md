@@ -11,8 +11,9 @@ machines by naming that network directly on a NIC, or by declaring an
 relationship. Attached machine records currently
 prevent deletion while those machines exist, yet there is no reference count,
 consumer listing, ownership transfer, or protection for a consumer stack that
-has declared the network but has not created a machine. Add-on NICo stacks make
-this lifecycle ambiguity visible and justify a general design review.
+has declared the network but has not created a machine. Independent stacks
+sharing one network make this lifecycle ambiguity visible and justify a
+general design review.
 
 ## Scope
 
@@ -86,10 +87,10 @@ The default error for owner teardown should resemble:
 ```text
 vm: stack network is still referenced
   network: site-controller
-  owner stack: nico-e2e
+  owner stack: base-lab
   referenced by stacks:
-    nico-e2e-pair-3-4
-  hint: run 'vm stack down -f examples/nico-e2e-pair/vm.yaml' first
+    shared-services
+  hint: run 'vm stack down -f examples/shared-services/vm.yaml' first
 ```
 
 Ownership transfer, if supported, should require a separate explicit command
@@ -127,8 +128,8 @@ implicit effect of `stack down`.
   and reference release.
 - Test exported-network and cross-node-pair teardown ordering without deleting
   host runtime owned by another lifecycle object.
-- Live-accept a base NICo stack plus an add-on DPU stack, including independent
-  add-on teardown/recreate and an intentionally misordered base teardown.
+- Live-accept two independent stacks sharing one network, including independent
+  consumer teardown/recreate and an intentionally misordered owner teardown.
 - Run race tests around concurrent stack operations targeting the same network.
 
 ## Acceptance criteria

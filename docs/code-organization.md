@@ -117,7 +117,6 @@ Every file above 500 lines after the review has an explicit decision:
 | `internal/state/codec.go` | Keep persisted row codecs centralized so the SQLite schema-to-domain mapping can be audited without crossing resource files. |
 | `internal/state/store.go` | Keep shared machine/network transaction behavior and store-wide constraints together; new resource-specific persistence should use a resource file. |
 | `internal/network/linux.go` | Keep the Linux namespace, bridge, TAP, and link realization adapter together because it owns one kernel boundary and shared rollback rules. Network catalog creation/destruction planning belongs in `internal/network/service.go`; export planning remains in its dedicated service file. |
-| `TODO/kubernetes-vm-operator.md` | Keep as one planned project: its phases share a single operator API and acceptance contract. TODO length is reviewed for independently deliverable scope, not subjected to Go-file splits. |
 
 No large shell script or other non-generated source file crossed the 500-line
 review signal. Generated output, `.state`, vendored dependencies, and build

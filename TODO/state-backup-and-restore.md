@@ -24,7 +24,7 @@ copying a live state directory by hand.
 
 - Crash-consistent snapshots of running guest filesystems.
 - Remote backup scheduling, retention services, or deduplicated repositories.
-- Encrypting backups independently of the secret-custody design.
+- Adding an independent encrypted-backup format in the first version.
 - Merging two arbitrary state directories in the first version.
 - Preserving disposable namespaces, PIDs, sockets, TAPs, or QMP endpoints.
 
@@ -72,7 +72,7 @@ Archive paths are logical and cannot contain absolute or parent traversal.
 
 - Large overlays and images can make backups unexpectedly expensive.
 - Backing-chain or hard-link assumptions can break archive portability.
-- Pairing keys and future secrets make backup files highly sensitive.
+- Pairing keys and guest configuration make backup files highly sensitive.
 - A metadata-consistent backup can still contain application-inconsistent disks.
 
 ## Unresolved decisions
@@ -81,5 +81,6 @@ Archive paths are logical and cannot contain absolute or parent traversal.
   with an explicitly inconsistent mode.
 - Whether images and machine disks default to included or require flags.
 - Compression format and streaming versus random-access tradeoffs.
-- How future encrypted secrets are backed up without weakening key custody.
+- Whether a later encrypted-backup envelope is needed and how its keys are
+  recovered.
 - Whether restore may adopt a different owner UID on another host.

@@ -66,5 +66,5 @@ models the reset signal with a node-side relay in the temporary inventory
 environment: the Redfish appliance records the reset action and the inventory
 environment performs the reboot when it observes that action. It does not
 expose QMP and a BMC cannot power on an absent QEMU process. Native external
-BMC transport, durable bindings, and true off-to-on behavior remain tracked in
-`TODO/bmc-stack-bindings.md`.
+BMC transport, durable bindings, and true off-to-on behavior are outside the
+current `vm` scope.

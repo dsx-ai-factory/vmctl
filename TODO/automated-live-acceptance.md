@@ -6,7 +6,7 @@ Status: planned
 
 The repository records substantial live acceptance, but most accepted flows
 are manually initiated and their evidence is summarized in documentation.
-Kernel namespaces, QEMU, PXE, Redfish, AF_VSOCK, and cross-host networking need
+Kernel namespaces, QEMU, PXE, AF_VSOCK, and cross-host networking need
 repeatable automation so regressions are found before release.
 
 ## Scope
@@ -49,7 +49,7 @@ and artifact paths. Secret values and resolved credentials are never recorded.
 2. Build a shared harness around repository-built CLI invocations.
 3. Automate rootless lifecycle, image transfer, port publication, and a small
    boot flow on one host.
-4. Add PXE, Redfish, behavioral DPU, Kubernetes, and interruption suites.
+4. Add PXE, multi-NIC, readiness, and interruption suites.
 5. Add scheduled two-host WireGuard/VXLAN acceptance and retained evidence.
 6. Integrate accepted run references with release verification.
 

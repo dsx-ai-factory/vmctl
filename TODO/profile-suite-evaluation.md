@@ -1,9 +1,8 @@
 # Evaluate VM profile suites with more consumers
 
-Status: in progress; the initial DHCP, PXE, and DPU suite is implemented and
-accepted, and a configurable endpoint plus OVS behavioral-DPU stack now
-exercise runtime MAC/role mapping. Additional materially different consumers
-remain required before the configuration surface or protocol expands.
+Status: in progress; the initial network-service suites are implemented and
+accepted. Additional materially different local workloads remain required
+before the configuration surface or protocol expands.
 
 ## Motivation
 
@@ -16,8 +15,8 @@ are the right durable boundary.
 
 ## Scope
 
-- Select additional materially different repository consumers, such as a
-  Kubernetes node, BMC/Redfish appliance, PXE client, or NICo component.
+- Select additional materially different local repository consumers without
+  expanding `vm` into an application-specific integration layer.
 - Express each selected role through the existing public suite API and YAML
   schema before adding new protocol fields.
 - Compare the profile-backed workflow with its explicit image and stack form.
@@ -112,10 +111,8 @@ contexts, but must not silently establish new public fields.
 
 ## Unresolved decisions
 
-- Which two additional roles provide the strongest contrast with DHCP, PXE,
-  and DPU appliances?
-- Should Kubernetes control-plane and worker roles share one suite or remain
-  ordinary stack configuration over a shared image?
+- Which two additional local workloads provide the strongest contrast with
+  the existing network-service appliances?
 - Does a PXE client need a profile-owned image recipe, or only reusable hardware
   and boot defaults?
 - Which current defaults should be removable or moved into image metadata?

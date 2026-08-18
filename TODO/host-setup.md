@@ -46,8 +46,7 @@ apply its supported host prerequisites idempotently.
   virtualization, firewall policy, or UDP port forwarding.
 - Storing or prompting for sudo credentials.
 - Automatically applying changes when the user only requests a plan.
-- Replacing general configuration management, immutable-node images, or
-  Kubernetes node provisioning.
+- Replacing general configuration management or immutable-node provisioning.
 - Removing operator-created system policy without a separate ownership-aware
   uninstall design.
 
