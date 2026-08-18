@@ -233,36 +233,6 @@ func profileImageBuildRequired(definition profileapi.Definition, summary string)
 	return &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: summary, Fields: []diagnostic.Field{{Label: "profile", Value: definition.Name}, {Label: "expected image", Value: definition.Image.Name}, {Label: "recipe digest", Value: definition.BuildDigest}}, Hint: fmt.Sprintf("run 'vm profile build %s'", definition.Name)}
 }
 
-func profileNICCountError(definition profileapi.Definition, observed int) error {
-	roles := make([]string, 0, len(definition.NICs))
-	required := 0
-	for _, nic := range definition.NICs {
-		role := nic.Role
-		if nic.Optional {
-			role += " (optional)"
-		} else {
-			required++
-		}
-		roles = append(roles, role)
-	}
-	fields := []diagnostic.Field{{Label: "profile", Value: definition.Name}, {Label: "required NIC count", Value: fmt.Sprint(required)}}
-	if required != len(definition.NICs) {
-		fields = append(fields, diagnostic.Field{Label: "maximum NIC count", Value: fmt.Sprint(len(definition.NICs))})
-	}
-	fields = append(fields, diagnostic.Field{Label: "received NIC count", Value: fmt.Sprint(observed)}, diagnostic.Field{Label: "NIC roles", Value: strings.Join(roles, ", ")})
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network attachments do not satisfy the profile", Fields: fields, Hint: "provide networks in profile NIC role order; omit only trailing optional roles"}
-}
-
-func profileNICCountValid(definition profileapi.Definition, observed int) bool {
-	required := 0
-	for _, nic := range definition.NICs {
-		if !nic.Optional {
-			required++
-		}
-	}
-	return observed >= required && observed <= len(definition.NICs)
-}
-
 func profileOperationError(summary, name string, cause error) error {
 	fields := []diagnostic.Field{}
 	if name != "" {

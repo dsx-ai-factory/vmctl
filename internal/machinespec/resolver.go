@@ -38,7 +38,6 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		VsockCID: input.VsockCID, SSHUser: "vm",
 		NICs:         append([]domain.MachineNIC(nil), input.NICs...),
 		Publications: append([]domain.PortPublication(nil), input.Publications...),
-		Environment:  make(map[string]string),
 		Provenance: Provenance{
 			Fields: map[Field]Source{
 				FieldIdentity: intentSource, FieldStack: intentSource,
@@ -95,8 +94,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 			resolved.AllowEgress = true
 			resolved.Provenance.Fields[FieldAllowEgress] = SourceProfile
 		}
-		for name, value := range profile.Environment {
-			resolved.Environment[name] = value
+		for name := range profile.Environment {
 			resolved.Provenance.Environment[name] = SourceProfile
 		}
 		if len(profile.Environment) != 0 {
@@ -125,7 +123,6 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		resolved.Provenance.Fields[FieldAllowEgress] = overrideSource
 	}
 	if len(input.Overrides.Environment) != 0 {
-		maps.Copy(resolved.Environment, input.Overrides.Environment)
 		for name := range input.Overrides.Environment {
 			resolved.Provenance.Environment[name] = overrideSource
 		}
@@ -156,8 +153,24 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 			Cause: ErrInvalidResources,
 		}
 	}
-	if err := guestenv.Validate(resolved.Environment); err != nil {
+	environment, err := ResolveEnvironment(input.Profile, input.Overrides.Environment)
+	if err != nil {
 		return ResolvedMachineSpec{}, err
+	}
+	resolved.Environment = environment
+	return resolved, nil
+}
+
+// ResolveEnvironment applies profile defaults and explicit overrides by name,
+// then validates the effective guest environment.
+func ResolveEnvironment(profile *ProfileDefaults, overrides map[string]string) (map[string]string, error) {
+	resolved := make(map[string]string)
+	if profile != nil {
+		maps.Copy(resolved, profile.Environment)
+	}
+	maps.Copy(resolved, overrides)
+	if err := guestenv.Validate(resolved); err != nil {
+		return nil, err
 	}
 	return resolved, nil
 }

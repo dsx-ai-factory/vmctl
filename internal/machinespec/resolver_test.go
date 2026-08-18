@@ -130,6 +130,24 @@ func TestResolveReportsCurrentCrossFieldDiagnostics(t *testing.T) {
 	}
 }
 
+func TestValidateProfileNICsAllowsOnlyTrailingOptionalRoles(t *testing.T) {
+	profile := &ProfileDefaults{Name: "suite/router", NICs: []ProfileNIC{
+		{Role: "host-facing"},
+		{Role: "fabric"},
+		{Role: "admin", Optional: true},
+	}}
+	for _, count := range []int{2, 3} {
+		if err := ValidateProfileNICs("router", profile, count); err != nil {
+			t.Fatalf("NIC count %d rejected: %v", count, err)
+		}
+	}
+	for _, count := range []int{0, 1, 4} {
+		if err := ValidateProfileNICs("router", profile, count); err == nil {
+			t.Fatalf("NIC count %d accepted", count)
+		}
+	}
+}
+
 func TestResolveCopiesMutableInputs(t *testing.T) {
 	probe := &domain.ProbeSpec{Provider: "ssh", Command: []string{"true"}, SuccessStatuses: []int{200}}
 	input := Input{
@@ -137,6 +155,9 @@ func TestResolveCopiesMutableInputs(t *testing.T) {
 		Image:   &domain.Image{Tag: "base", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{Version: 1, Readiness: probe}},
 		Profile: &ProfileDefaults{Name: "profile", Arch: "x86_64", Environment: map[string]string{"ROLE": "worker"}},
 		NICs:    []domain.MachineNIC{{NetworkName: "default", MAC: "02:00:00:00:00:01"}},
+		Overrides: Overrides{
+			Environment: map[string]string{"TOKEN": "override"},
+		},
 	}
 	resolved, err := Resolve(input)
 	if err != nil {
@@ -144,8 +165,10 @@ func TestResolveCopiesMutableInputs(t *testing.T) {
 	}
 	resolved.NICs[0].MAC = "changed"
 	resolved.Environment["ROLE"] = "changed"
+	resolved.Environment["TOKEN"] = "changed"
 	resolved.ImageProbes.Readiness.Command[0] = "changed"
-	if input.NICs[0].MAC == "changed" || input.Profile.Environment["ROLE"] == "changed" || input.Image.Probes.Readiness.Command[0] == "changed" {
+	if input.NICs[0].MAC == "changed" || input.Profile.Environment["ROLE"] == "changed" ||
+		input.Overrides.Environment["TOKEN"] == "changed" || input.Image.Probes.Readiness.Command[0] == "changed" {
 		t.Fatal("resolved specification aliases mutable input")
 	}
 	if reflect.DeepEqual(resolved.NICs, input.NICs) {

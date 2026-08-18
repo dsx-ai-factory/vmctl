@@ -1,6 +1,6 @@
 # Canonical machine specification and resolution
 
-Status: in progress; phases 1 through 6 complete, phase 7 pending
+Status: in progress; phase 7 cleanup complete, live acceptance blocked on host authorization
 
 Priority: HIGH
 
@@ -10,7 +10,9 @@ now durable in [docs/machine-specification.md](../docs/machine-specification.md)
 and imperative and stack creation persist its resolved result. Stack creation
 now resolves directly instead of reconstructing `run` arguments, and stack
 drift compares the same canonical desired fields with durable machine state.
-Superseded helpers and live acceptance remain pending.
+Superseded resolution and validation helpers have been removed. Final live boot
+acceptance requires the development AppArmor authorization for this checkout's
+exact `build/bin/vm` path.
 
 ## Motivation
 
@@ -91,8 +93,10 @@ separate concern.
 6. Completed 2026-08-17: move stack creation and persisted-state drift checks
    to direct canonical resolution, removing reconstructed `run` arguments and
    hidden stack-to-command handoff fields.
-7. Remove superseded resolution and validation helpers after parity and live
-   acceptance are demonstrated.
+7. Cleanup completed 2026-08-17: remove superseded resolution and validation
+   helpers after parity. Live acceptance remains pending because the
+   repository-built CLI reports that rootless namespace startup is blocked by
+   host security policy and directs the operator to run `just setup-dev`.
 
 ## Verification strategy
 
@@ -154,3 +158,23 @@ separate concern.
   backing-image identity, generated NIC identity, hardware defaults, and
   effective probe state can now report drift even when the stack omitted an
   explicit override.
+
+## Pending live acceptance
+
+On 2026-08-17, isolated acceptance used the repository-built CLI with literal
+`--state-dir .state` and the checked-in `examples/port-publish` stack. The
+image built successfully through the CLI, including its KVM boot and guest SSH
+provisioning. Stack VM startup then stopped at the supported host boundary:
+
+```text
+vm: rootless network namespace could not start
+  executable: unshare
+  reason: blocked by host security policy
+  hint: run 'just setup-dev' to authorize the repository-built vm executable
+```
+
+The failed creation compensated its machine registration, and the disposable
+image, network, state directory, and generated build artifacts were cleaned up.
+Completing acceptance requires explicit authorization to install and reload
+the checkout-specific development AppArmor profile, followed by stack up,
+idempotent stack up, host response verification, and CLI-managed stack down.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,7 +15,6 @@ import (
 	vmbackend "github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/lifecycle"
 	"github.com/awrenn/vm/internal/machinespec"
@@ -193,12 +191,8 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		if err := machinespec.ValidateProfileNICs(name, machineProfileDefaults(definition), len(vm.NICs)); err != nil {
 			return c.fail(err)
 		}
-		if definition != nil && len(definition.Environment) != 0 {
-			combined := maps.Clone(definition.Environment)
-			maps.Copy(combined, resolvedEnvironments[name])
-			if err := guestenv.Validate(combined); err != nil {
-				return c.fail(err)
-			}
+		if _, err := machinespec.ResolveEnvironment(machineProfileDefaults(definition), resolvedEnvironments[name]); err != nil {
+			return c.fail(err)
 		}
 	}
 	for _, localName := range vmstack.SortedKeys(config.Networks) {
