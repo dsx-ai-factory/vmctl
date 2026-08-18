@@ -96,19 +96,18 @@ func (c *CLI) createStackMachine(spec machinespec.ResolvedMachineSpec, image *do
 		}
 	}
 	machine := machineFromResolvedSpec(spec, time.Now().UTC())
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
-	creator := lifecycle.NewCreationService(c.Store, c.Disk, service)
+	service := c.machineService()
 	request := lifecycle.CreationRequest{
 		Machine: machine, Image: image, Start: true,
 		StartOptions: vmbackend.StartOptions{WaitForCloudInit: waitReady},
 	}
-	plan, err := creator.PlanCreation(request)
+	plan, err := service.PlanCreation(request)
 	if err != nil {
 		return domain.Machine{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	return creator.ApplyCreation(ctx, plan, request)
+	return service.ApplyCreation(ctx, plan, request)
 }
 
 func stackMachineDriftLabel(field machinespec.Field) string {

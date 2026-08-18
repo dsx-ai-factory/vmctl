@@ -62,7 +62,7 @@ func TestLifecycleTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := &fakeBackend{}
-	service := Service{Store: store, Backend: backend}
+	service := transitionService{Store: store, Backend: backend}
 	ctx := context.Background()
 
 	running, err := service.Start(ctx, "b")
@@ -92,7 +92,7 @@ func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := &fakeBackend{}
-	_, err := (Service{Store: store, Backend: backend}).Stop(context.Background(), "node")
+	_, err := (transitionService{Store: store, Backend: backend}).Stop(context.Background(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestLifecycleStateErrorIsStructured(t *testing.T) {
 	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := (Service{Store: store, Backend: &fakeBackend{}}).Freeze(context.Background(), "node")
+	_, err := (transitionService{Store: store, Backend: &fakeBackend{}}).Freeze(context.Background(), "node")
 	want := "machine cannot be frozen\n" +
 		"  machine: node\n" +
 		"  current state: stopped\n" +
@@ -126,7 +126,7 @@ func TestKillFrozenImmediatelyStopsMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := &fakeBackend{}
-	machine, err := (Service{Store: store, Backend: backend}).Kill(context.Background(), "node")
+	machine, err := (transitionService{Store: store, Backend: backend}).Kill(context.Background(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestStartAllowsNetworkManagerToUpdateCatalog(t *testing.T) {
 	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
-	service := Service{Store: store, Backend: &fakeBackend{}, Network: catalogNetwork{store: store}}
+	service := transitionService{Store: store, Backend: &fakeBackend{}, Network: catalogNetwork{store: store}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := service.Start(context.Background(), "node")
@@ -167,7 +167,7 @@ func TestStopAllowsNetworkManagerToReadCatalog(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	service := Service{Store: store, Backend: &fakeBackend{}, Network: catalogNetwork{store: store}}
+	service := transitionService{Store: store, Backend: &fakeBackend{}, Network: catalogNetwork{store: store}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := service.Stop(context.Background(), "node")

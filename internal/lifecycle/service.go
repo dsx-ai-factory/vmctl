@@ -17,13 +17,13 @@ var (
 	ErrRuntimeStateDisagreement = errors.New("machine runtime and saved state may disagree")
 )
 
-type Service struct {
+type transitionService struct {
 	Store   MachineStore
 	Backend backend.VM
 	Network network.Manager
 }
 
-func (s Service) Start(ctx context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
+func (s transitionService) Start(ctx context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
 	plan, err := s.PlanStart(target, options...)
 	if err != nil {
 		return domain.Machine{}, err
@@ -31,7 +31,7 @@ func (s Service) Start(ctx context.Context, target string, options ...backend.St
 	return s.Apply(ctx, plan)
 }
 
-func (s Service) applyStart(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) applyStart(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
 	var attachment domain.NetworkAttachment
 	if plan.hasStep(StepPrepareNetwork) {
 		var err error
@@ -78,7 +78,7 @@ func (s Service) applyStart(ctx context.Context, plan Plan, machine domain.Machi
 	return running, nil
 }
 
-func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error) {
+func (s transitionService) Stop(ctx context.Context, target string) (domain.Machine, error) {
 	plan, err := s.PlanStop(target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -86,7 +86,7 @@ func (s Service) Stop(ctx context.Context, target string) (domain.Machine, error
 	return s.Apply(ctx, plan)
 }
 
-func (s Service) applyStop(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) applyStop(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
 	resumed := false
 	if plan.hasStep(StepResumeRuntime) {
 		if err := s.Backend.Unfreeze(ctx, machine); err != nil {
@@ -122,7 +122,7 @@ func (s Service) applyStop(ctx context.Context, plan Plan, machine domain.Machin
 	return updated, nil
 }
 
-func (s Service) Kill(ctx context.Context, target string) (domain.Machine, error) {
+func (s transitionService) Kill(ctx context.Context, target string) (domain.Machine, error) {
 	plan, err := s.PlanKill(target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -130,7 +130,7 @@ func (s Service) Kill(ctx context.Context, target string) (domain.Machine, error
 	return s.Apply(ctx, plan)
 }
 
-func (s Service) applyKill(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) applyKill(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
 	if err := s.Backend.Kill(ctx, machine); err != nil {
 		return domain.Machine{}, err
 	}
@@ -164,7 +164,7 @@ func runtimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {
 	return attachment
 }
 
-func (s Service) Freeze(ctx context.Context, target string) (domain.Machine, error) {
+func (s transitionService) Freeze(ctx context.Context, target string) (domain.Machine, error) {
 	plan, err := s.PlanFreeze(target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -172,7 +172,7 @@ func (s Service) Freeze(ctx context.Context, target string) (domain.Machine, err
 	return s.Apply(ctx, plan)
 }
 
-func (s Service) applyFreeze(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) applyFreeze(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
 	if err := s.Backend.Freeze(ctx, machine); err != nil {
 		return domain.Machine{}, err
 	}
@@ -189,7 +189,7 @@ func (s Service) applyFreeze(ctx context.Context, plan Plan, machine domain.Mach
 	return updated, nil
 }
 
-func (s Service) Unfreeze(ctx context.Context, target string) (domain.Machine, error) {
+func (s transitionService) Unfreeze(ctx context.Context, target string) (domain.Machine, error) {
 	plan, err := s.PlanUnfreeze(target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -197,7 +197,7 @@ func (s Service) Unfreeze(ctx context.Context, target string) (domain.Machine, e
 	return s.Apply(ctx, plan)
 }
 
-func (s Service) applyUnfreeze(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) applyUnfreeze(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
 	if err := s.Backend.Unfreeze(ctx, machine); err != nil {
 		return domain.Machine{}, err
 	}
@@ -214,7 +214,7 @@ func (s Service) applyUnfreeze(ctx context.Context, plan Plan, machine domain.Ma
 	return updated, nil
 }
 
-func (s Service) Apply(ctx context.Context, plan Plan) (domain.Machine, error) {
+func (s transitionService) Apply(ctx context.Context, plan Plan) (domain.Machine, error) {
 	if !validPlan(plan) || (plan.hasStep(StepPrepareNetwork) || plan.hasStep(StepReleaseNetwork)) && s.Network == nil {
 		return domain.Machine{}, invalidPlan(plan)
 	}

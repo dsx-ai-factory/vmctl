@@ -115,10 +115,10 @@ func creationRequest(start bool) CreationRequest {
 	}
 }
 
-func newTestCreationService(t *testing.T, events *[]string, runtime *creationBackend) (CreationService, *creationMemoryStore) {
+func newTestCreationService(t *testing.T, events *[]string, runtime *creationBackend) (creationService, *creationMemoryStore) {
 	t.Helper()
 	store := newCreationMemoryStore(t.TempDir(), events)
-	service := NewCreationService(store, creationDisk{events: events, path: "/machines/node/disk.qcow2"}, Service{Backend: runtime})
+	service := newCreationService(store, creationDisk{events: events, path: "/machines/node/disk.qcow2"}, transitionService{Backend: runtime})
 	service.createConfigDrive = func(_, _ string, _ map[string]string) (string, error) {
 		*events = append(*events, "prepare-config-drive")
 		return "/machines/node/config-drive.img", nil
@@ -134,7 +134,7 @@ func TestPlanCreationDescribesResolvedEffectsWithoutGuestEnvironment(t *testing.
 	var events []string
 	runtime := &creationBackend{events: &events}
 	service, _ := newTestCreationService(t, &events, runtime)
-	service.Lifecycle.Network = orderedNetwork{events: &events}
+	service.lifecycle.Network = orderedNetwork{events: &events}
 	plan, err := service.PlanCreation(creationRequest(true))
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestPlanCreationRejectsCatalogConflictBeforeStoragePreparation(t *testing.T
 	}
 	var events []string
 	runtime := &creationBackend{events: &events}
-	service := NewCreationService(store, creationDisk{events: &events}, Service{Backend: runtime})
+	service := newCreationService(store, creationDisk{events: &events}, transitionService{Backend: runtime})
 	_, err := service.PlanCreation(creationRequest(false))
 	if !errors.Is(err, state.ErrNameExists) {
 		t.Fatalf("PlanCreation error = %v, want name conflict", err)
@@ -275,7 +275,7 @@ func TestApplyCreationCleansPartialStorageAfterDiskFailure(t *testing.T) {
 	runtime := &creationBackend{events: &events}
 	service, store := newTestCreationService(t, &events, runtime)
 	diskErr := errors.New("clone failed")
-	service.Disk = creationDisk{events: &events, err: diskErr}
+	service.disk = creationDisk{events: &events, err: diskErr}
 	request := creationRequest(false)
 	plan, err := service.PlanCreation(request)
 	if err != nil {
@@ -382,7 +382,7 @@ func TestApplyCreationPreservesRegistrationAndStorageOnRuntimeDisagreement(t *te
 	releaseErr := errors.New("network release failed")
 	runtime := &creationBackend{events: &events, startErr: startErr}
 	service, store := newTestCreationService(t, &events, runtime)
-	service.Lifecycle.Network = orderedNetwork{events: &events, releaseErr: releaseErr}
+	service.lifecycle.Network = orderedNetwork{events: &events, releaseErr: releaseErr}
 	request := creationRequest(true)
 	request.Machine.Env = nil
 	plan, err := service.PlanCreation(request)

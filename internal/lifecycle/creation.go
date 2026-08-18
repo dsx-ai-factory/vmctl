@@ -10,6 +10,7 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/guestenv"
+	"github.com/awrenn/vm/internal/mutation"
 )
 
 type CreationStore interface {
@@ -51,6 +52,10 @@ type CreationPlan struct {
 func (p CreationPlan) Operation() Operation   { return p.operation }
 func (p CreationPlan) Target() CreationTarget { return p.target }
 
+func (p CreationPlan) Resource() mutation.ResourceRef {
+	return mutation.ResourceRef{Kind: mutation.ResourceMachine, ID: p.target.MachineID}
+}
+
 func (p CreationPlan) Prerequisites() []Prerequisite {
 	return append([]Prerequisite(nil), p.prerequisites...)
 }
@@ -79,29 +84,29 @@ func (p CreationPlan) hasStep(want Step) bool {
 	return false
 }
 
-type CreationService struct {
-	Store     CreationStore
-	Disk      DiskPreparer
-	Lifecycle Service
+type creationService struct {
+	store     CreationStore
+	disk      DiskPreparer
+	lifecycle transitionService
 
 	createConfigDrive func(string, string, map[string]string) (string, error)
 	removeStorage     func(string) error
 }
 
-func NewCreationService(store CreationStore, disk DiskPreparer, runtime Service) CreationService {
+func newCreationService(store CreationStore, disk DiskPreparer, runtime transitionService) creationService {
 	runtime.Store = store
-	return CreationService{
-		Store: store, Disk: disk, Lifecycle: runtime,
+	return creationService{
+		store: store, disk: disk, lifecycle: runtime,
 		createConfigDrive: guestenv.CreateConfigDrive,
 		removeStorage:     os.RemoveAll,
 	}
 }
 
-func (s CreationService) PlanCreation(request CreationRequest) (CreationPlan, error) {
+func (s creationService) PlanCreation(request CreationRequest) (CreationPlan, error) {
 	if err := s.validateRequest(request); err != nil {
 		return CreationPlan{}, err
 	}
-	if err := s.Store.ValidateMachineRegistration(request.Machine); err != nil {
+	if err := s.store.ValidateMachineRegistration(request.Machine); err != nil {
 		return CreationPlan{}, err
 	}
 
@@ -147,11 +152,11 @@ func (s CreationService) PlanCreation(request CreationRequest) (CreationPlan, er
 		})
 	}
 	if request.Start {
-		if err := s.Store.VerifyMachineImage(request.Machine); err != nil {
+		if err := s.store.VerifyMachineImage(request.Machine); err != nil {
 			return CreationPlan{}, err
 		}
 		plan.prerequisites = append(plan.prerequisites, PrerequisiteBackingImageHealthy)
-		plan.startPlan = s.Lifecycle.planStart(request.Machine, request.StartOptions)
+		plan.startPlan = s.lifecycle.planStart(request.Machine, request.StartOptions)
 		plan.steps = append(plan.steps, plan.startPlan.steps...)
 		plan.compensations = append(plan.compensations, creationStartCompensations(plan.startPlan)...)
 		plan.reconciliation = plan.startPlan.reconciliation
@@ -159,22 +164,22 @@ func (s CreationService) PlanCreation(request CreationRequest) (CreationPlan, er
 	return plan, nil
 }
 
-func (s CreationService) ApplyCreation(ctx context.Context, plan CreationPlan, request CreationRequest) (domain.Machine, error) {
+func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, request CreationRequest) (domain.Machine, error) {
 	if err := s.validateRequest(request); err != nil {
 		return domain.Machine{}, err
 	}
 	if err := validateCreationPlan(plan, request); err != nil {
 		return domain.Machine{}, err
 	}
-	if err := s.Store.ValidateMachineRegistration(request.Machine); err != nil {
+	if err := s.store.ValidateMachineRegistration(request.Machine); err != nil {
 		return domain.Machine{}, err
 	}
 
 	machine := request.Machine
 	machineDir := ""
 	if plan.hasStep(StepPrepareMachineDisk) {
-		machineDir = filepath.Join(s.Store.Dir(), "machines", machine.ID)
-		diskPath, err := s.Disk.Clone(ctx, *request.Image, machineDir)
+		machineDir = filepath.Join(s.store.Dir(), "machines", machine.ID)
+		diskPath, err := s.disk.Clone(ctx, *request.Image, machineDir)
 		if err != nil {
 			return domain.Machine{}, s.withStorageCleanup(machine, machineDir, "prepare machine disk", err)
 		}
@@ -187,7 +192,7 @@ func (s CreationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 		}
 		machine.ConfigDrivePath = configDrivePath
 	}
-	if err := s.Store.Add(machine); err != nil {
+	if err := s.store.Add(machine); err != nil {
 		if machineDir == "" {
 			return domain.Machine{}, err
 		}
@@ -197,7 +202,7 @@ func (s CreationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 		return machine, nil
 	}
 
-	running, err := s.Lifecycle.Apply(ctx, plan.startPlan)
+	running, err := s.lifecycle.Apply(ctx, plan.startPlan)
 	if err == nil {
 		return running, nil
 	}
@@ -211,8 +216,8 @@ func (s CreationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 	return domain.Machine{}, creationCleanupError(machine, "start machine", err, cleanupErrs...)
 }
 
-func (s CreationService) validateRequest(request CreationRequest) error {
-	if s.Store == nil {
+func (s creationService) validateRequest(request CreationRequest) error {
+	if s.store == nil {
 		return invalidCreationPlan("machine store is unavailable")
 	}
 	if request.Machine.ID == "" {
@@ -235,7 +240,7 @@ func (s CreationService) validateRequest(request CreationRequest) error {
 		request.Machine.BackingImageHash != request.Image.Hash) {
 		return invalidCreationPlan("resolved image does not match the machine registration")
 	}
-	if request.Image != nil && s.Disk == nil {
+	if request.Image != nil && s.disk == nil {
 		return invalidCreationPlan("disk preparer is unavailable")
 	}
 	if request.Image != nil && s.removeStorage == nil {
@@ -247,7 +252,7 @@ func (s CreationService) validateRequest(request CreationRequest) error {
 	if request.Start && request.Image == nil {
 		return invalidCreationPlan("run requires a resolved image")
 	}
-	if request.Start && s.Lifecycle.Backend == nil {
+	if request.Start && s.lifecycle.Backend == nil {
 		return invalidCreationPlan("machine runtime is unavailable")
 	}
 	if err := guestenv.Validate(request.Machine.Env); err != nil {
@@ -298,11 +303,11 @@ func creationStartCompensations(startPlan Plan) []Compensation {
 	return result
 }
 
-func (s CreationService) withStorageCleanup(machine domain.Machine, machineDir, stage string, primary error) error {
+func (s creationService) withStorageCleanup(machine domain.Machine, machineDir, stage string, primary error) error {
 	return creationCleanupError(machine, stage, primary, s.removeMachineStorage(machine.ID, machineDir))
 }
 
-func (s CreationService) removeMachineStorage(machineID, machineDir string) error {
+func (s creationService) removeMachineStorage(machineID, machineDir string) error {
 	if machineDir == "" {
 		return nil
 	}
@@ -316,17 +321,17 @@ func (s CreationService) removeMachineStorage(machineID, machineDir string) erro
 	return nil
 }
 
-func (s CreationService) removeRegistration(machine domain.Machine) (bool, []error) {
+func (s creationService) removeRegistration(machine domain.Machine) (bool, []error) {
 	var cleanupErrs []error
 	if len(machine.Publications) != 0 {
-		if _, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+		if _, err := s.store.Update(machine.ID, func(current *domain.Machine) error {
 			current.Publications = nil
 			return nil
 		}); err != nil {
 			cleanupErrs = append(cleanupErrs, err)
 		}
 	}
-	if _, err := s.Store.Remove(machine.ID); err != nil {
+	if _, err := s.store.Remove(machine.ID); err != nil {
 		cleanupErrs = append(cleanupErrs, err)
 		return false, cleanupErrs
 	}

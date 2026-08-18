@@ -1,16 +1,17 @@
 # Common mutation pipeline and lifecycle semantics
 
-Status: in progress; phases 1 and 2 complete, phase 3 machine work underway
+Status: in progress; phases 1 through 3 complete, phase 4 stack work next
 
 Priority: HIGH
 
 The current workflow inventory and accepted pipeline and failure contract are
 now durable in [docs/mutation-pipeline.md](../docs/mutation-pipeline.md), with
 the corresponding design and testing rules linked from `docs/design.md` and
-`docs/testing.md`. Phase 3 now has typed plans for machine lifecycle
-transitions and for applying an already-resolved machine registration.
-Canonical machine input resolution and the broader application boundary remain
-pending, so the phase is not yet complete.
+`docs/testing.md`. Phase 3 added typed plans for machine creation and lifecycle
+transitions, canonical machine input resolution, and one `MachineService`
+application boundary used by imperative and stack callers. Machine plans also
+implement the small common read-only plan contract without sharing an executor
+or forcing other resources into the machine method set.
 
 ## Motivation
 
@@ -74,7 +75,7 @@ observed runtime status rather than overwriting desired configuration.
 2. Completed 2026-08-17: write the accepted pipeline and failure guarantees
    into design and testing documentation, explicitly recording justified
    exceptions and current migration gaps.
-3. In progress: model and test typed plans for machine creation and lifecycle
+3. Completed 2026-08-17: model and test typed plans for machine creation and lifecycle
    using the canonical machine specification and application boundaries.
    Lifecycle transitions now plan canonical identity, state prerequisites,
    ordered effects, compensation, and reconciliation before applying. Create
@@ -83,8 +84,10 @@ observed runtime status rather than overwriting desired configuration.
    compensation before applying; the secret-bearing resolved request remains
    separate from the plan. Imperative and stack creation now consume the
    canonical machine specification, and stack drift compares that resolved
-   desired state with the durable registration. Whole-stack preflight and
-   planning remain pending.
+   desired state with the durable registration. A single resource service now
+   exposes both core lifecycle and machine-specific operations to the CLI while
+   private creation and transition executors preserve their focused behavior.
+   Whole-stack preflight and planning remain phase 4 work.
 4. Apply the same conventions to stack up/down without breaking whole-stack
    ownership, dependency order, and rollback.
 5. Evaluate network export and pairing against the model, extracting shared

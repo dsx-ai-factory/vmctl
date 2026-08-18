@@ -25,6 +25,25 @@ and presentation-neutral facts, but not raw credentials, guest environment
 values, formatted diagnostics, writers, or command flag objects. Durable plan
 identity requires a separate demonstrated retry or coordination need.
 
+## Resource and service boundaries
+
+Domain resources are passive data. A `Machine`, `Network`, `Image`, or other
+domain value is a saved or observed snapshot; it does not start, destroy, or
+otherwise mutate itself. Resource services own resolution, validation,
+planning, application, compensation, and resource-specific operations.
+
+Services use the same pipeline vocabulary, but they are not required to
+implement one universal lifecycle interface or expose the same method set.
+Operations such as machine freeze, network export, and image push remain typed
+capabilities of the service that owns them. The CLI wires services statically
+and invokes those methods rather than registering callbacks on domain values.
+
+Resource-specific plans expose a small read-only common view containing their
+resource identity, operation, ordered steps, and reconciliation policy. Their
+typed targets, prerequisites, compensation, apply inputs, and results remain
+resource-specific. The common plan view is an inspection boundary for tests
+and lifecycle tooling, not an untyped executor or serialization contract.
+
 ## Failure guarantees
 
 ### Validation and transaction boundaries

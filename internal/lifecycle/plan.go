@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/mutation"
 )
 
 type MachineStore interface {
@@ -11,7 +12,7 @@ type MachineStore interface {
 	Update(string, func(*domain.Machine) error) (domain.Machine, error)
 }
 
-type Operation string
+type Operation = mutation.Operation
 
 const (
 	OperationCreate   Operation = "create"
@@ -33,7 +34,7 @@ const (
 	PrerequisiteBackingImageHealthy       Prerequisite = "backing-image-healthy"
 )
 
-type Step string
+type Step = mutation.Step
 
 const (
 	StepPrepareMachineDisk        Step = "prepare-machine-disk"
@@ -53,7 +54,7 @@ const (
 	StepSaveStoppedState          Step = "save-stopped-state"
 )
 
-type ReconciliationPolicy string
+type ReconciliationPolicy = mutation.ReconciliationPolicy
 
 const (
 	ReconciliationNone           ReconciliationPolicy = "none"
@@ -85,6 +86,10 @@ type Plan struct {
 func (p Plan) Operation() Operation { return p.operation }
 func (p Plan) Target() Target       { return p.target }
 
+func (p Plan) Resource() mutation.ResourceRef {
+	return mutation.ResourceRef{Kind: mutation.ResourceMachine, ID: p.target.MachineID}
+}
+
 func (p Plan) Prerequisites() []Prerequisite {
 	return append([]Prerequisite(nil), p.prerequisites...)
 }
@@ -114,7 +119,7 @@ func (p Plan) hasStep(want Step) bool {
 	return false
 }
 
-func (s Service) PlanStart(target string, options ...backend.StartOptions) (Plan, error) {
+func (s transitionService) PlanStart(target string, options ...backend.StartOptions) (Plan, error) {
 	machine, err := s.resolveForPlan(target, OperationStart)
 	if err != nil {
 		return Plan{}, err
@@ -125,7 +130,7 @@ func (s Service) PlanStart(target string, options ...backend.StartOptions) (Plan
 	return s.planStart(machine, options...), nil
 }
 
-func (s Service) planStart(machine domain.Machine, options ...backend.StartOptions) Plan {
+func (s transitionService) planStart(machine domain.Machine, options ...backend.StartOptions) Plan {
 	plan := newPlan(OperationStart, machine, domain.MachineRunning)
 	plan.prerequisites = append(plan.prerequisites, PrerequisiteBackingImageHealthy)
 	if len(options) != 0 {
@@ -148,7 +153,7 @@ func (s Service) planStart(machine domain.Machine, options ...backend.StartOptio
 	return plan
 }
 
-func (s Service) PlanStop(target string) (Plan, error) {
+func (s transitionService) PlanStop(target string) (Plan, error) {
 	machine, err := s.resolveForPlan(target, OperationStop)
 	if err != nil {
 		return Plan{}, err
@@ -165,7 +170,7 @@ func (s Service) PlanStop(target string) (Plan, error) {
 	return plan, nil
 }
 
-func (s Service) PlanKill(target string) (Plan, error) {
+func (s transitionService) PlanKill(target string) (Plan, error) {
 	machine, err := s.resolveForPlan(target, OperationKill)
 	if err != nil {
 		return Plan{}, err
@@ -179,7 +184,7 @@ func (s Service) PlanKill(target string) (Plan, error) {
 	return plan, nil
 }
 
-func (s Service) PlanFreeze(target string) (Plan, error) {
+func (s transitionService) PlanFreeze(target string) (Plan, error) {
 	machine, err := s.resolveForPlan(target, OperationFreeze)
 	if err != nil {
 		return Plan{}, err
@@ -189,7 +194,7 @@ func (s Service) PlanFreeze(target string) (Plan, error) {
 	return plan, nil
 }
 
-func (s Service) PlanUnfreeze(target string) (Plan, error) {
+func (s transitionService) PlanUnfreeze(target string) (Plan, error) {
 	machine, err := s.resolveForPlan(target, OperationUnfreeze)
 	if err != nil {
 		return Plan{}, err
@@ -209,7 +214,7 @@ func newPlan(operation Operation, machine domain.Machine, result domain.MachineS
 	}
 }
 
-func (s Service) resolveForPlan(target string, operation Operation) (domain.Machine, error) {
+func (s transitionService) resolveForPlan(target string, operation Operation) (domain.Machine, error) {
 	machine, err := s.Store.Resolve(target)
 	if err != nil {
 		return domain.Machine{}, err

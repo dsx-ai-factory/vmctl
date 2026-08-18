@@ -116,17 +116,16 @@ func (c *CLI) run(args []string, options runOptions) int {
 		return c.fail(err)
 	}
 	machine := machineFromResolvedSpec(resolved, time.Now().UTC())
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
-	creator := lifecycle.NewCreationService(c.Store, c.Disk, service)
+	service := c.machineService()
 	request := lifecycle.CreationRequest{
 		Machine: machine, Image: &image, Start: true,
 		StartOptions: vmbackend.StartOptions{WaitForCloudInit: options.waitReady},
 	}
-	plan, err := creator.PlanCreation(request)
+	plan, err := service.PlanCreation(request)
 	if err != nil {
 		return c.fail(err)
 	}
-	running, err := creator.ApplyCreation(ctx, plan, request)
+	running, err := service.ApplyCreation(ctx, plan, request)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -337,7 +336,7 @@ func (c *CLI) lifecycle(command string, args []string, options ...vmbackend.Star
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
+	service := c.machineService()
 	var machine domain.Machine
 	var err error
 	switch command {
@@ -357,6 +356,10 @@ func (c *CLI) lifecycle(command string, args []string, options ...vmbackend.Star
 	}
 	fmt.Fprintf(c.Stdout, "%s\n", machine.ID)
 	return 0
+}
+
+func (c *CLI) machineService() lifecycle.MachineService {
+	return lifecycle.NewMachineService(c.Store, c.Disk, c.Backend, c.Network)
 }
 
 type createOptions struct {
@@ -437,14 +440,13 @@ func (c *CLI) create(args []string, options createOptions) int {
 		return c.fail(err)
 	}
 	machine := machineFromResolvedSpec(resolved, time.Now().UTC())
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
-	creator := lifecycle.NewCreationService(c.Store, c.Disk, service)
+	service := c.machineService()
 	request := lifecycle.CreationRequest{Machine: machine, Image: registeredImage}
-	plan, err := creator.PlanCreation(request)
+	plan, err := service.PlanCreation(request)
 	if err != nil {
 		return c.fail(err)
 	}
-	created, err := creator.ApplyCreation(ctx, plan, request)
+	created, err := service.ApplyCreation(ctx, plan, request)
 	if err != nil {
 		return c.fail(err)
 	}

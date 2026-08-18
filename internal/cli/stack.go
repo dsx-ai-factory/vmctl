@@ -16,7 +16,6 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/lifecycle"
 	"github.com/awrenn/vm/internal/machinespec"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmstack "github.com/awrenn/vm/internal/stack"
@@ -595,7 +594,7 @@ func (c *CLI) stackDown(config vmstack.Config, force bool) int {
 		if machine.Stack == config.Name && machine.State != domain.MachineStopped {
 			if force {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				_, err := (lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}).Kill(ctx, machine.ID)
+				_, err := c.machineService().Kill(ctx, machine.ID)
 				cancel()
 				if err != nil {
 					return c.fail(err)

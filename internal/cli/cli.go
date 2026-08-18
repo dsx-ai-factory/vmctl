@@ -21,7 +21,6 @@ import (
 	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
 	vmprobe "github.com/awrenn/vm/internal/probe"
@@ -417,7 +416,7 @@ func (c *CLI) destroy(args []string, force bool) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
+	service := c.machineService()
 	for _, target := range args {
 		owned, err := c.Store.Resolve(target)
 		if err != nil {
@@ -459,7 +458,7 @@ func stackOwnedError(resource, name, stack string) error {
 }
 
 func (c *CLI) destroyImageMachines(machines []identifier.Candidate) error {
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
+	service := c.machineService()
 	for _, candidate := range machines {
 		machine, err := c.Store.Resolve(candidate.ID)
 		if err != nil {
