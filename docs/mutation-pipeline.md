@@ -162,18 +162,25 @@ services implement a shared executor interface.
 | network create | Validate name and MTU; add the network in one state transaction. Runtime is created lazily by a consumer. | Uniqueness is transactional. Repeating the command reports the existing-name conflict rather than silently adopting it. |
 | network attachment | Resolve each network; create or recover its namespace and bridge; persist a namespace PID; create and open TAPs; pass them to machine start. | Preparation cleans earlier TAPs and newly started namespace holders on failure. Release is idempotent and retains a namespace while another machine, pair, or visible export consumes it. |
 | network destroy | Reconcile; validate ownership and dependencies; remove the row transactionally; delete owned bridge/namespace runtime. | Runtime failure attempts to restore the network row. Restore failure reports state/runtime disagreement. The runtime delete is otherwise safe to repeat. |
-| export | Resolve and validate backend support; create or update a durable export with `applying`; publish the host veth idempotently; save visible/ready; observe and render. | Runtime failure removes a new row or restores the previous ready row on a best-effort basis. Final state failure reports exported runtime with stale hidden state. Post-commit observation is not yet consistently classified as incomplete observation. |
-| unexport | Save `applying`; remove the owned host veth and release an unused namespace; save hidden/ready. | Runtime failure best-effort restores the prior ready row. Final state failure reports hidden runtime with stale visible state. |
+| export | Resolve the network and backend; construct a typed plan containing the stable export identity, applying marker, runtime publish, ready intent, compensation, and observation; recheck the planned state; add or update `applying`; publish the host veth idempotently; save visible/ready; observe and render. | A stale plan fails before mutation. Runtime failure removes a new row or restores the previous ready row. Compensation failure retains both causes and reports possible state/runtime disagreement. Final state failure reports exported runtime with stale hidden state. Post-commit observation failure preserves visible/ready intent and directs inspection. |
+| unexport | Resolve the durable identity into a typed plan; recheck it; save `applying`; remove the owned host veth and release an unused namespace; save hidden/ready. | A stale plan fails before mutation. Runtime failure restores the prior ready row; compensation failure retains both causes. Final state failure reports hidden runtime with stale visible state. |
 | export reconciliation | `network inspect`, list, and stack drift checks observe runtime independently from desired state. `network reconcile` currently reports every desired/observed pair but does not apply repairs. | Repeating export or unexport performs the available convergence. A dedicated apply-style reconcile remains a migration decision. |
 
 ### Network pairs
 
 | Workflow | Current stage and mutation order | Rollback, retry, and observation |
 | --- | --- | --- |
-| offer / accept | Validate network, endpoint, MTU, VNI, addresses, and existing pair; generate a key; durably write the private key; add the pair and segment in one state transaction. | State failure removes the private key. An identical pending offer or accepted offer returns the existing identity and token; conflicting inputs require cancel/removal. |
-| complete | Validate the response against the pending offer; update peer identity and configured/not-applied state transactionally; attempt runtime reconciliation from the CLI. | Repeating an identical response is idempotent. Runtime failure emits a warning and retains configured intent for explicit reconciliation. |
-| reconcile | Save `applying`; create or converge the network namespace, WireGuard interface, and VXLAN segment; save namespace PID as it becomes known; then save `applied`. | Kernel operations are ownership-checked and mostly convergent. Failure leaves visible `applying` state for retry, although the exact failed effect is not durably identified. Runtime observation remains separate. |
-| cancel / remove | Cancel deletes a pending key then its row. Configured removal deletes kernel runtime, then the key, then the state row. | Runtime and key deletion are repeatable. A late state failure may leave a row whose runtime and key are already absent; retry can finish removal. Multi-host removal is operator-coordinated, not atomic. |
+| offer / accept | Validate network, endpoint, MTU, VNI, addresses, and existing pair into a secret-free typed plan; recheck the planned absence or idempotent identity; generate a key; durably write the private key; add the pair and segment in one state transaction. | A stale plan fails before key generation. State failure removes the private key; cleanup failure is retained with the registration cause. An identical pending offer or accepted offer returns the existing identity and token; conflicting inputs require cancel/removal. |
+| complete | Validate the response and pending snapshot into a typed plan; recheck that snapshot; update peer identity and configured/not-applied state transactionally; then plan and attempt runtime reconciliation through the same service. | Repeating an identical response is idempotent. A stale plan changes nothing. Runtime failure emits a warning and retains configured intent for explicit reconciliation. |
+| reconcile | Validate configured v2 state into a typed plan and recheck it before runtime; save `applying`; create or converge the network namespace, WireGuard interface, and VXLAN segment; save namespace PID as it becomes known; then save `applied` and observe independently. | Kernel operations are ownership-checked and mostly convergent. Failure leaves visible `applying` state for retry, although the exact failed effect is not durably identified. Runtime observation remains separate. |
+| cancel / remove | Typed plans snapshot the pair and ordered destructive effects before application. Cancel deletes a pending key then its row. Configured removal deletes kernel runtime, then the key, then the state row. | A changed snapshot fails before deletion. Runtime and key deletion are repeatable. Runtime failure leaves the key and row intact; a later state failure may leave a row whose runtime and key are already absent, and retry can finish removal. Multi-host removal is operator-coordinated, not atomic. |
+
+Network export and pairing deliberately share only the common read-only plan
+view. Their compensation mechanics are not identical: export restores prior
+declarative intent around idempotent kernel state, offer and accept clean an
+unpublished unique key artifact, and pair removal preserves partial destructive
+progress for retry. There is therefore no common executor or callback-based
+compensation utility.
 
 ### Images and registry operations
 
@@ -202,12 +209,13 @@ The following differences are intentional:
 - Registry and peer operations cannot share a transaction with local SQLite;
   their contracts use identity, explicit replacement, and reconciliation.
 
-The following current behavior still needs migration under the common model:
+The following behavior outside the migrated network export and pairing service
+boundaries still needs migration under the common model:
 
 - some best-effort rollback writes discard cleanup errors instead of retaining
   them as related diagnostic causes; and
-- successful apply followed by failed observation is not classified
-  consistently across resource families.
+- successful apply followed by failed observation is not yet classified
+  consistently in every resource family.
 
 Shared execution or compensation helpers must wait until at least two migrated
 resource workflows have identical ordering and failure semantics. The stage

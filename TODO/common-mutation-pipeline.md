@@ -1,6 +1,6 @@
 # Common mutation pipeline and lifecycle semantics
 
-Status: in progress; phases 1 through 4 complete, phase 5 network work next
+Status: in progress; phases 1 through 5 complete, phase 6 cleanup next
 
 Priority: HIGH
 
@@ -14,7 +14,10 @@ implement the small common read-only plan contract without sharing an executor
 or forcing other resources into the machine method set. Phase 4 added the
 corresponding `StackService` and secret-free typed plans for `up`, `stop`, and
 `down`, with whole-stack ownership, drift, dependency, and order validation
-before stack-owned resources are mutated.
+before stack-owned resources are mutated. Phase 5 added typed `ExportService`
+and `PairingService` plans, stale-plan checks, retained compensation failures,
+and explicit export observation classification without introducing a shared
+executor for their different failure contracts.
 
 ## Motivation
 
@@ -102,8 +105,20 @@ observed runtime status rather than overwriting desired configuration.
    machines in reverse dependency order and networks in reverse name order.
    Resolved machine specifications remain in a separate apply request because
    they can contain guest environment values.
-5. Evaluate network export and pairing against the model, extracting shared
-   utilities only for proven identical mechanics.
+5. Completed 2026-08-17: evaluate network export and pairing against the model.
+   Network export and unexport now use a typed `ExportService` plan that records
+   stable identity, ordered durable/runtime effects, compensation, and required
+   observation before applying. Pair offer, accept, complete, reconcile,
+   cancel, and remove use secret-free typed plans through `PairingService`,
+   while generated private keys remain apply-only artifacts. Both services
+   reject stale plans before their first effect. Export rollback failures and
+   pair-key cleanup failures retain the apply error as the primary cause and
+   the cleanup error as a related cause; successful export followed by failed
+   observation is explicitly reported as committed intent with incomplete
+   inspection. No shared executor or compensation helper was extracted:
+   exports restore declarative intent around idempotent runtime, while pair
+   exchange publishes a unique artifact and pair removal intentionally keeps
+   partial, retryable progress.
 6. Add invariant tests and remove obsolete control-flow helpers after all
    migrated workflows meet the documented guarantees.
 
@@ -144,7 +159,9 @@ observed runtime status rather than overwriting desired configuration.
 
 - Whether stack reconciliation should consume individual resource plans or one
   stack-owned composite plan.
-- Which two workflows justify the first shared execution utility?
+- No two migrated workflows yet justify a shared execution utility. Revisit
+  only when a later resource demonstrates the same effect ordering and failure
+  semantics as an existing plan.
 
 ## Decisions recorded during phases 1 and 2
 

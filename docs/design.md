@@ -197,6 +197,13 @@ external effect is idempotent, compensable, or durably visible for
 reconciliation. Plans are typed per resource and initially ephemeral; they do
 not contain raw credentials or guest environment values.
 
+Domain resources remain passive saved or observed data. Named resource
+services such as `MachineService`, `StackService`, `ExportService`, and
+`PairingService` own their resource-specific plan and apply methods; they share
+the read-only plan view but do not implement one universal lifecycle executor.
+The CLI composes these capabilities statically, and generated private keys or
+resolved guest environment values remain outside inspectable plans.
+
 Saved configuration remains authoritative intent while process, kernel, peer,
 and probe observations are independently derived. Multi-resource stack and
 multi-target commands may retain successful partial progress, but retries must

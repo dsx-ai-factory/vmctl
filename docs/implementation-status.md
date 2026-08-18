@@ -81,6 +81,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   desired-versus-observed drift reporting, concise host `CAP_NET_ADMIN`
   guidance, and post-reboot stack-up repair warnings. Stock Multus host-device
   consumption requires no custom adapter.
+- Typed, resource-specific mutation plans for network export/unexport and the
+  complete network-pair lifecycle. Plans expose canonical identities, ordered
+  effects, compensation, and reconciliation without generated private keys;
+  apply rejects stale snapshots, retains cleanup failures as related causes,
+  and keeps export observation failure distinct from committed intent.
 - Offline, stack-independent `vm network pair` offer/accept/complete exchange
   between two networks selected by local name, with paste-safe v2 tokens,
   fingerprint confirmation, owner-only WireGuard keys, deterministic

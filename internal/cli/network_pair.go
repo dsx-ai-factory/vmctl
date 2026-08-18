@@ -26,8 +26,8 @@ func (c *CLI) networkPair(args []string) int {
 	return c.usageFail(unknownSubcommand("network pair", args[0], "offer, accept, complete, decode, endpoints, list, inspect, reconcile, cancel, or remove"))
 }
 
-func (c *CLI) pairService() pairing.Service {
-	return pairing.Service{Store: c.Store, EndpointCheck: c.PairEndpointCheck}
+func (c *CLI) pairService() pairing.PairingService {
+	return pairing.PairingService{Store: c.Store, EndpointCheck: c.PairEndpointCheck, Runtime: c.PairRuntime}
 }
 
 type pairOfferOptions struct {
@@ -58,9 +58,14 @@ func (c *CLI) networkPairOffer(args []string, options pairOfferOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	pair, offer, err := c.pairService().Offer(network, pairing.OfferOptions{
+	service := c.pairService()
+	plan, err := service.PlanOffer(network, pairing.OfferOptions{
 		Endpoint: options.advertise, ListenPort: options.listenPort, MTU: options.mtu,
 	})
+	if err != nil {
+		return c.fail(err)
+	}
+	pair, offer, err := service.ApplyOffer(plan)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -110,9 +115,14 @@ func (c *CLI) networkPairAccept(args []string, options pairAcceptOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	pair, response, err := c.pairService().Accept(network, offer, pairing.AcceptOptions{
+	service := c.pairService()
+	plan, err := service.PlanAccept(network, offer, pairing.AcceptOptions{
 		Endpoint: options.advertise, ListenPort: options.listenPort, PersistentKeepalive: int(options.keepalive.Seconds()),
 	})
+	if err != nil {
+		return c.fail(err)
+	}
+	pair, response, err := service.ApplyAccept(plan)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -150,7 +160,12 @@ func (c *CLI) networkPairComplete(args []string, yes bool) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	pair, err := c.pairService().Complete(network, response)
+	service := c.pairService()
+	plan, err := service.PlanComplete(network, response)
+	if err != nil {
+		return c.fail(err)
+	}
+	pair, err := service.ApplyComplete(plan)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -230,17 +245,15 @@ func (c *CLI) networkPairReconcile(args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair reconcile", "vm network pair reconcile <pair>"))
 	}
-	pair, err := c.Store.NetworkPair(args[0])
+	service := c.pairService()
+	plan, err := service.PlanReconcile(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
-	if pair.ExchangeState != domain.PairConfigured {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair cannot be reconciled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "exchange state", Value: string(pair.ExchangeState)}, {Label: "required exchange state", Value: string(domain.PairConfigured)}}, Hint: "complete the pairing exchange before reconciling it"})
-	}
-	if pair.ProtocolVersion != 2 || len(pair.Segments) != 1 || pair.LocalNetworkID == "" {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "legacy stack pair cannot be reconciled as a network pair", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "configured network count", Value: strconv.Itoa(len(pair.Segments))}}, Hint: "remove the legacy pair on both hosts, then pair one network by name"})
-	}
-	if err := c.reconcilePair(pair); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pair, err := service.ApplyReconcile(ctx, plan)
+	if err != nil {
 		return c.fail(err)
 	}
 	observation := c.observePair(pair)
@@ -253,14 +266,15 @@ func (c *CLI) networkPairCancel(args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair cancel", "vm network pair cancel <pair>"))
 	}
-	pair, err := c.Store.NetworkPair(args[0])
+	service := c.pairService()
+	plan, err := service.PlanCancel(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := c.pairService().Cancel(pair); err != nil {
+	if err := service.ApplyCancel(plan); err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintf(c.Stdout, "cancelled %s\n", pair.ID)
+	fmt.Fprintf(c.Stdout, "cancelled %s\n", plan.Pair().ID)
 	return 0
 }
 
@@ -268,29 +282,30 @@ func (c *CLI) networkPairRemove(args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair remove", "vm network pair remove <pair>"))
 	}
-	pair, err := c.Store.NetworkPair(args[0])
+	service := c.pairService()
+	plan, err := service.PlanRemove(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
-	if c.PairRuntime != nil {
-		if err := c.PairRuntime.Remove(context.Background(), pair); err != nil {
-			return c.fail(err)
-		}
-	}
-	if err := c.pairService().Remove(pair); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := service.ApplyRemove(ctx, plan); err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintf(c.Stdout, "removed %s\n", pair.ID)
+	fmt.Fprintf(c.Stdout, "removed %s\n", plan.Pair().ID)
 	return 0
 }
 
 func (c *CLI) reconcilePair(pair domain.NetworkPair) error {
-	if c.PairRuntime == nil {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair runtime is unavailable", Fields: []diagnostic.Field{{Label: "required runtime", Value: "WireGuard"}}}
+	service := c.pairService()
+	plan, err := service.PlanReconcile(pair.ID)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return c.PairRuntime.Reconcile(ctx, pair)
+	_, err = service.ApplyReconcile(ctx, plan)
+	return err
 }
 
 func (c *CLI) tryReconcilePair(pair domain.NetworkPair) {
