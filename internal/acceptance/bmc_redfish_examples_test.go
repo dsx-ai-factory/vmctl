@@ -79,8 +79,8 @@ func TestBMCRedfishExampleContainsInventoryResetInstallHandoff(t *testing.T) {
 		}
 	}
 	config := readBMCExample(t, "vm.yaml")
-	if !strings.Contains(config, "build: ../simple-pxe/workload") {
-		t.Fatal("node build does not reuse the simple-pxe workload build directory")
+	if !strings.Contains(config, "bmc-redfish/node:\n    build: node") {
+		t.Fatal("node build is not owned by the BMC Redfish example")
 	}
 	if !strings.Contains(run, `vm stack up --build -f "$example_dir/vm.yaml"`) {
 		t.Fatal("run script does not build the current stack config")

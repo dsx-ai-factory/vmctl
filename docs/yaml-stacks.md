@@ -25,11 +25,12 @@ peers.
 
 Locally built images are declared under `images`, keyed by their image tag;
 each image requires a `build` directory containing `Image.pkr.hcl`. A VM
-requires either `image` or a qualified `profile`; it may also set `cpus`, `memory_mib`, `nics`,
+requires `image`; it may also set `cpus`, `memory_mib`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
-`vm stack build` explicitly builds embedded images for referenced profiles.
-`stack up` reports a missing or stale profile image without building it or
-creating stack resources. Explicit stack values override profile defaults.
+`vm stack build` explicitly builds images declared by the stack. `stack up`
+builds missing locally declared images, but reports missing external images
+without creating stack resources. Explicit stack values override image
+defaults.
 `nics` is an ordered sequence whose entries require `network` and may set
 optional `ip` and `mac` values:
 

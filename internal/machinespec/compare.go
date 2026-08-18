@@ -21,12 +21,6 @@ func FirstMachineDifference(spec ResolvedMachineSpec, machine domain.Machine) (F
 	if spec.Image.Tag != machine.Image || spec.Image.ID != machine.BackingImageID || spec.Image.Hash != machine.BackingImageHash {
 		return FieldImage, true
 	}
-	if spec.Profile.Name != machine.Profile {
-		return FieldProfile, true
-	}
-	if spec.Profile.Protocol != machine.ProfileProtocol || spec.Profile.DefinitionDigest != machine.ProfileDefinitionDigest {
-		return FieldProfileDefinition, true
-	}
 	if spec.Arch != machine.Arch {
 		return FieldArch, true
 	}

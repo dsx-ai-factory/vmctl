@@ -507,7 +507,8 @@ func TestCreateFromRegisteredImageClonesWritableDisk(t *testing.T) {
 	c.Reconciler = nil
 	image := domain.Image{
 		ID: "11111111-1111-4111-8111-111111111111", Tag: "ubuntu",
-		DiskPath: "/images/ubuntu.qcow2", Format: "qcow2", BootOnceNetwork: true,
+		DiskPath: "/images/ubuntu.qcow2", Format: "qcow2", Arch: "x86_64",
+		CPUs: 2, MemoryMiB: 2048, BootOnceNetwork: true,
 	}
 	if err := c.Store.AddImage(t.Context(), image); err != nil {
 		t.Fatal(err)
@@ -1005,18 +1006,6 @@ func TestCompletionScripts(t *testing.T) {
 		if code := New(&stdout, &stderr).Run(t.Context(), []string{"completion", shell}); code != 0 || !strings.Contains(stdout.String(), "__complete") {
 			t.Fatalf("completion %s = %d, %q, %q", shell, code, stdout.String(), stderr.String())
 		}
-	}
-}
-
-func TestProfilesListsBuiltinAarch64Profile(t *testing.T) {
-	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
-	if code := c.Run(t.Context(), []string{"profiles"}); code != 0 {
-		t.Fatalf("profiles code = %d, stderr = %q", code, stderr.String())
-	}
-	if output := stdout.String(); !strings.Contains(output, "aarch64-nic") || !strings.Contains(output, "legacy") {
-		t.Fatalf("profiles output = %q", output)
 	}
 }
 

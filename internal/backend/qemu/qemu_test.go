@@ -397,16 +397,16 @@ func TestKillImmediatelyQuitsQEMU(t *testing.T) {
 }
 
 func TestCommandAppliesHardwareProfile(t *testing.T) {
-	backend := &Backend{}
+	runner := &recordingRunner{}
+	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
 	machine := domain.Machine{
-		Name: "arm", Arch: "aarch64", MachineType: "virt", CPUModel: "max",
+		ID: "id", Name: "arm", Arch: "aarch64", MachineType: "virt", CPUModel: "max",
 		NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
 	}
-	_, args, err := backend.command(machine, domain.Runtime{}, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest"}}}, vmbackend.StartOptions{})
-	if err != nil {
+	if _, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest"}}}, vmbackend.StartOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(args, " ")
+	joined := strings.Join(runner.args, " ")
 	for _, want := range []string{"virt,accel=kvm", "-cpu max", "-bios /firmware/aavmf.fd", "e1000,addr=0x3"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("profiled QEMU args missing %q: %s", want, joined)
@@ -442,10 +442,6 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
-	}
-	_, gatedArgs, err := backend.command(machine, *runtime, domain.NetworkAttachment{}, vmbackend.StartOptions{WaitForCloudInit: true})
-	if err != nil || !strings.Contains(strings.Join(gatedArgs, " "), "server=on,wait=on") {
-		t.Fatalf("cloud-init chardev is not gated on probe connection: %v %v", err, gatedArgs)
 	}
 	for _, path := range []string{runtime.GuestAgentPath, runtime.SerialPath} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {

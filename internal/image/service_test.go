@@ -43,13 +43,8 @@ func TestImageServicePlansAndAppliesBuild(t *testing.T) {
 	service.newIdentifier = func() (string, error) { return testImageID, nil }
 	createdAt := time.Date(2026, 8, 18, 10, 30, 0, 0, time.FixedZone("test", -7*60*60))
 	service.now = func() time.Time { return createdAt }
-	profile := &BuildProfile{
-		DisplayName: "test/node", Suite: "test", Name: "node", Protocol: 1,
-		DefinitionDigest: "sha256:definition", BuildDigest: "sha256:build",
-	}
-
 	plan, err := service.PlanBuild(t.Context(), BuildRequest{
-		Tag: "profiles/test-node", Directory: "/build/context", ExpectedArch: "x86_64", Profile: profile,
+		Tag: "demo/test-node", Directory: "/build/context",
 	})
 
 	if err != nil {
@@ -58,20 +53,16 @@ func TestImageServicePlansAndAppliesBuild(t *testing.T) {
 	if got, want := plan.Operation(), OperationBuild; got != want {
 		t.Fatalf("operation = %q, want %q", got, want)
 	}
-	if got, want := plan.Resource().ID, "name:profiles/test-node"; got != want {
+	if got, want := plan.Resource().ID, "name:demo/test-node"; got != want {
 		t.Fatalf("resource ID = %q, want %q", got, want)
 	}
 	if got, want := plan.Steps(), []Step{StepEnsureSSHIdentity, StepBuildImageArtifact, StepPublishImage}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("steps = %#v, want %#v", got, want)
 	}
 	target := plan.Target()
-	if target.ImageID != testImageID || target.Tag != "profiles/test-node" || target.Directory != "/build/context" ||
-		target.ExpectedArch != "x86_64" || !target.CreatedAt.Equal(createdAt.UTC()) || !reflect.DeepEqual(target.Profile, profile) {
+	if target.ImageID != testImageID || target.Tag != "demo/test-node" || target.Directory != "/build/context" ||
+		!target.CreatedAt.Equal(createdAt.UTC()) {
 		t.Fatalf("target = %#v", target)
-	}
-	target.Profile.Name = "changed"
-	if plan.Target().Profile.Name != "node" {
-		t.Fatal("mutating returned profile changed build plan")
 	}
 	steps := plan.Steps()
 	steps[0] = StepPublishImage
@@ -94,33 +85,9 @@ func TestImageServicePlansAndAppliesBuild(t *testing.T) {
 		gotVariables["vm_ssh_private_key_file"] != "/keys/private" {
 		t.Fatalf("builder variables = %#v", gotVariables)
 	}
-	if published.ID != testImageID || published.Tag != "profiles/test-node" || !published.CreatedAt.Equal(createdAt.UTC()) ||
-		published.ProfileSuite != "test" || published.ProfileName != "node" || published.ProfileProtocol != 1 ||
-		published.ProfileDefinitionDigest != "sha256:definition" || published.ProfileBuildDigest != "sha256:build" ||
+	if published.ID != testImageID || published.Tag != "demo/test-node" || !published.CreatedAt.Equal(createdAt.UTC()) ||
 		!published.Managed || published.Hash == "" {
 		t.Fatalf("published image = %#v", published)
-	}
-}
-
-func TestImageServiceRejectsProfileArchitectureMismatch(t *testing.T) {
-	store := state.New(t.TempDir())
-	service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string) (domain.Image, error) {
-		return domain.Image{Arch: "aarch64"}, nil
-	}))
-	service.ensureIdentity = func(string) (identity.Identity, error) { return identity.Identity{}, nil }
-	service.newIdentifier = func() (string, error) { return testImageID, nil }
-	service.now = func() time.Time { return time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC) }
-
-	_, err := service.Build(t.Context(), BuildRequest{
-		Tag: "profiles/test-node", Directory: "/build/context", ExpectedArch: "x86_64",
-		Profile: &BuildProfile{DisplayName: "test/node"},
-	})
-	const want = "profile image architecture does not match its defaults\n  profile: test/node\n  profile architecture: x86_64\n  image architecture: aarch64\n  hint: correct the embedded Packer manifest metadata"
-	if err == nil || err.Error() != want {
-		t.Fatalf("Build() error = %q, want %q", err, want)
-	}
-	if images, listErr := store.ListImages(t.Context()); listErr != nil || len(images) != 0 {
-		t.Fatalf("images after rejected build = %#v, %v", images, listErr)
 	}
 }
 

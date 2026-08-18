@@ -25,7 +25,6 @@ import (
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
 	vmprobe "github.com/awrenn/vm/internal/probe"
-	vmprofile "github.com/awrenn/vm/internal/profile"
 	"github.com/awrenn/vm/internal/readiness"
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	vmshell "github.com/awrenn/vm/internal/shell"
@@ -48,7 +47,6 @@ type CLI struct {
 	Probes            ProbeRunner
 	ShellRunner       vmshell.Runner
 	Stdin             io.Reader
-	Profiles          vmprofile.Resolver
 	Reconciler        RuntimeReconciler
 	PairRuntime       pairing.Runtime
 	PairEndpoints     pairing.EndpointDiscoverer
@@ -89,7 +87,6 @@ func New(stdout, stderr io.Writer) *CLI {
 		Network: networkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
 		Dialer: dialer, ShellRunner: vmshell.ExecRunner{},
-		Profiles:          vmprofile.NewResolver(),
 		PairEndpoints:     pairing.HostEndpointDiscoverer{},
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 	}
@@ -103,7 +100,11 @@ func New(stdout, stderr io.Writer) *CLI {
 		"cloud-init":  vmprobe.CloudInitProvider{},
 	}}
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
-		reconciler := vmreconcile.New(c.Store, c.Network)
+		var observers []vmreconcile.RuntimeObserver
+		if observer, ok := c.Backend.(vmreconcile.RuntimeObserver); ok {
+			observers = append(observers, observer)
+		}
+		reconciler := vmreconcile.New(c.Store, c.Network, observers...)
 		return reconciler.Reconcile(ctx)
 	})
 	return c

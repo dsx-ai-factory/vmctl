@@ -4,7 +4,7 @@ images:
   bmc-redfish/bmc:
     build: bmc
   bmc-redfish/node:
-    build: ../simple-pxe/workload
+    build: node
   bmc-redfish/nat-gateway:
     build: nat-gateway
   bmc-redfish/pxe-server:

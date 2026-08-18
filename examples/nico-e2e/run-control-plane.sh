@@ -11,6 +11,7 @@ export PATH
 
 # Guest first-boot services configure the gateway and form K3s. Tower waits on
 # those readiness contracts and performs all NICo deployment and acceptance.
+"$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$repo_root/examples/network-services/vm.yaml"
 "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
 "$VM_BIN" --state-dir "$STATE_DIR" stack up -f "$example_dir/vm.yaml"
 "$VM_BIN" --state-dir "$STATE_DIR" health --wait --timeout 75m nico-tower

@@ -6,7 +6,7 @@ Status: planned
 
 The repository currently reports `0.0.0-dev`, has no release artifacts or
 license file, and does not define how long persisted state, stack files, image
-artifacts, or profile protocols remain compatible. Long-lived labs need a
+artifacts, or network-pair protocols remain compatible. Long-lived labs need a
 predictable upgrade contract before external users can safely depend on them.
 
 ## Scope
@@ -15,7 +15,7 @@ predictable upgrade contract before external users can safely depend on them.
 - Derive semantic version and source-revision information at build time.
 - Publish checksummed, signed Linux binaries and reproducible release notes.
 - Define compatibility promises for SQLite state, stack YAML, `.vm.cfg`, `.vmi`
-  artifacts, network-pair tokens, and VM-profile protocols.
+  artifacts and network-pair tokens.
 - Publish a supported host matrix covering distributions, kernels, QEMU,
   Packer, architectures, KVM, AF_VSOCK, AppArmor, and network tooling.
 - Define deprecation, migration, rollback, and security-fix policies.

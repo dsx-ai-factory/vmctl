@@ -205,7 +205,6 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	override := &domain.ProbeOverride{Version: 1, HealthDisabled: true}
 	wantMachine := domain.Machine{
 		ID: "machine-id", Name: "node", Image: "demo/base", DiskPath: "/disk", Arch: "x86_64",
-		Profile: "smart/node", ProfileProtocol: 1, ProfileDefinitionDigest: "sha256:definition",
 		MachineType: "q35", CPUModel: "host", NICModel: "virtio-net-pci",
 		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048,
 		NICs: []domain.MachineNIC{
@@ -223,7 +222,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		CreatedAt: now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, CreatedAt: now, Stack: "demo"}
-	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, ProfileSuite: "smart", ProfileName: "node", ProfileProtocol: 1, ProfileDefinitionDigest: "sha256:definition", ProfileBuildDigest: "sha256:build", CreatedAt: now}
+	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
 	store := New(dir)
 	if err := store.AddNetwork(t.Context(), wantNetwork); err != nil {
 		t.Fatal(err)
@@ -320,7 +319,7 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	}
 }
 
-func TestGooseUpgradesVersionEightImagesWithEmptyProfileProvenance(t *testing.T) {
+func TestGooseUpgradesVersionEightAndDropsRetiredColumns(t *testing.T) {
 	dir := t.TempDir()
 	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
@@ -361,8 +360,22 @@ created_at, artifact_hash
 	if err != nil {
 		t.Fatal(err)
 	}
-	if image.ProfileSuite != "" || image.ProfileName != "" || image.ProfileProtocol != 0 || image.ProfileDefinitionDigest != "" || image.ProfileBuildDigest != "" {
-		t.Fatalf("legacy profile provenance = %#v", image)
+	if image.ID != "image-id" {
+		t.Fatalf("upgraded image = %#v", image)
+	}
+	upgraded, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	for _, table := range []string{"machines", "image_versions"} {
+		var retiredColumns int
+		if err := upgraded.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = 'profile' OR name LIKE 'profile_%'`, table).Scan(&retiredColumns); err != nil {
+			t.Fatal(err)
+		}
+		if retiredColumns != 0 {
+			t.Fatalf("%s retained %d retired columns", table, retiredColumns)
+		}
 	}
 }
 

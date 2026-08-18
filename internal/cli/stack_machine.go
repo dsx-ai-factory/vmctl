@@ -9,7 +9,6 @@ import (
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmstack "github.com/awrenn/vm/internal/stack"
 	"github.com/awrenn/vm/internal/vsock"
-	profileapi "github.com/awrenn/vm/pkg/profile"
 )
 
 func (c *CLI) resolveStackMachineSpec(
@@ -19,7 +18,6 @@ func (c *CLI) resolveStackMachineSpec(
 	vm vmstack.VMConfig,
 	machineID string,
 	image *domain.Image,
-	definition *profileapi.Definition,
 	environment map[string]string,
 	networks map[string]domain.Network,
 ) (machinespec.ResolvedMachineSpec, error) {
@@ -38,15 +36,10 @@ func (c *CLI) resolveStackMachineSpec(
 	if vm.Probes != nil {
 		probeOverride = vm.Probes.Override
 	}
-	imageSource := machinespec.SourceStack
-	if vm.Image == "" {
-		imageSource = machinespec.SourceProfile
-	}
 	return machinespec.Resolve(machinespec.Input{
 		ID: machineID, Name: name, Stack: config.Name, Source: machinespec.SourceStack,
 		VsockCID: vsock.CIDForID(machineID),
-		Image:    image, ImageSource: imageSource,
-		Profile: machineProfileDefaults(definition), ProfileSource: machinespec.SourceStack,
+		Image:    image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
 			CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, AllowEgress: vm.AllowEgress,

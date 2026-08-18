@@ -151,12 +151,9 @@
 - Running an image creates a writable qcow2 overlay; the pinned version
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.
-- Go profile suites package multiple VM roles as YAML defaults and embedded
-  Packer build directories. A `vm-profile-<suite>` executable serves a
-  versioned, read-only catalog and build-context protocol through the public
-  `pkg/profile` helper. Explicit profile builds publish ordinary immutable,
-  versioned images; machines persist all resolved values and never execute a
-  profile plugin when starting.
+- Related VM roles can be grouped as ordinary image build directories and
+  declared together in an image-only stack. Explicit builds publish immutable,
+  versioned images.
 - Backend commands live behind Go interfaces. QEMU and Packer may be
   replaced later without changing persisted domain objects or CLI semantics.
 
@@ -211,7 +208,7 @@ converge through canonical identity and ownership. The complete contract,
 current workflow inventory, justified exceptions, and migration gaps are in
 [mutation-pipeline.md](mutation-pipeline.md).
 
-Machine creation resolves image metadata, profile defaults, and stack or
-command overrides through the canonical desired-state model described in
+Machine creation resolves image metadata and stack or command overrides
+through the canonical desired-state model described in
 [machine-specification.md](machine-specification.md). Runtime and observation
 fields remain outside that specification.

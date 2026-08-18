@@ -1,0 +1,19 @@
+# Ubuntu worker image
+
+This example builds `ubuntu/worker`, a minimal Ubuntu 26.04 worker image with a
+`vm` user, two CPUs, 2 GiB of memory, and SSH access over the host-to-guest
+vsock transport.
+
+Build the repository commands and image with repository-local state:
+
+```sh
+just build
+PATH="$PWD/build/bin:$PATH" build/bin/vm --state-dir .state build examples/ubuntu-worker ubuntu/worker
+```
+
+Run a worker on an existing network:
+
+```sh
+PATH="$PWD/build/bin:$PATH" build/bin/vm --state-dir .state run \
+  --name ubuntu-worker --network default ubuntu/worker
+```

@@ -117,7 +117,7 @@ install-system: _require-go _require-apt build
         fi
     done
 
-# Install optional QEMU and UEFI firmware support for aarch64 profiles.
+# Install optional QEMU and UEFI firmware support for aarch64 images.
 install-aarch64: _require-apt
     sudo apt-get update
     sudo apt-get install -y qemu-system-arm qemu-efi-aarch64

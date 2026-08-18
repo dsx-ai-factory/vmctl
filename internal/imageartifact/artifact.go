@@ -44,14 +44,6 @@ type Hardware struct {
 	BootOnceNetwork bool   `json:"bootOnceNetwork"`
 }
 
-type ProfileSource struct {
-	Suite            string `json:"suite"`
-	Name             string `json:"name"`
-	Protocol         int    `json:"protocol"`
-	DefinitionDigest string `json:"definitionDigest"`
-	BuildDigest      string `json:"buildDigest"`
-}
-
 type Manifest struct {
 	Schema          string                    `json:"schema"`
 	IdentityVersion int                       `json:"identityVersion"`
@@ -61,7 +53,6 @@ type Manifest struct {
 	Hardware        Hardware                  `json:"hardware"`
 	SSHUser         string                    `json:"sshUser,omitempty"`
 	Probes          *domain.ProbeRegistration `json:"probes,omitempty"`
-	Profile         *ProfileSource            `json:"profile,omitempty"`
 }
 
 type identity struct {
@@ -110,11 +101,6 @@ func Write(output io.Writer, image domain.Image) error {
 		Disk:     Disk{Name: diskName, Format: image.Format, SizeBytes: image.SizeBytes, ContentDigest: image.ContentDigest},
 		Hardware: Hardware{Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork},
 		SSHUser:  image.SSHUser, Probes: image.Probes,
-	}
-	if image.ProfileSuite != "" {
-		manifest.Profile = &ProfileSource{Suite: image.ProfileSuite, Name: image.ProfileName,
-			Protocol: image.ProfileProtocol, DefinitionDigest: image.ProfileDefinitionDigest,
-			BuildDigest: image.ProfileBuildDigest}
 	}
 	if manifest.IdentityVersion == 0 {
 		manifest.IdentityVersion = 1
@@ -184,9 +170,16 @@ func Read(input io.Reader, diskPath string) (domain.Image, Source, error) {
 		return domain.Image{}, Source{}, fmt.Errorf("read image manifest: %w", err)
 	}
 	var manifest Manifest
+	// Accept and discard provenance written by releases that supported VM
+	// profiles. New artifacts never emit this retired field.
+	var retiredProvenance json.RawMessage
+	wire := struct {
+		*Manifest
+		RetiredProvenance *json.RawMessage `json:"profile"`
+	}{Manifest: &manifest, RetiredProvenance: &retiredProvenance}
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&manifest); err != nil {
+	if err := decoder.Decode(&wire); err != nil {
 		return domain.Image{}, Source{}, fmt.Errorf("decode image manifest: %w", err)
 	}
 	if decoder.Decode(&struct{}{}) != io.EOF {
@@ -249,11 +242,6 @@ func Read(input io.Reader, diskPath string) (domain.Image, Source, error) {
 		SSHUser: manifest.SSHUser, Probes: manifest.Probes, SizeBytes: written,
 		ContentDigest: digest, Managed: true, IdentityVersion: manifest.IdentityVersion,
 	}
-	if manifest.Profile != nil {
-		image.ProfileSuite, image.ProfileName = manifest.Profile.Suite, manifest.Profile.Name
-		image.ProfileProtocol = manifest.Profile.Protocol
-		image.ProfileDefinitionDigest, image.ProfileBuildDigest = manifest.Profile.DefinitionDigest, manifest.Profile.BuildDigest
-	}
 	if manifest.IdentityVersion == IdentityVersion {
 		calculated, hashErr := Hash(image)
 		if hashErr != nil {
@@ -284,9 +272,6 @@ func validateManifest(manifest Manifest) error {
 	}
 	if manifest.Hardware.Arch == "" || manifest.Hardware.CPUs < 0 || manifest.Hardware.MemoryMiB < 0 {
 		return fmt.Errorf("image manifest contains invalid hardware defaults")
-	}
-	if manifest.Profile != nil && (manifest.Profile.Suite == "" || manifest.Profile.Name == "" || manifest.Profile.Protocol < 1 || !validDigest(manifest.Profile.DefinitionDigest) || !validDigest(manifest.Profile.BuildDigest)) {
-		return fmt.Errorf("image manifest contains invalid profile provenance")
 	}
 	return nil
 }

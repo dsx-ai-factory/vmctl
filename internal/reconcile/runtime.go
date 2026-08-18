@@ -6,20 +6,29 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/network"
-	"github.com/awrenn/vm/internal/qemuprocess"
 	"github.com/awrenn/vm/internal/state"
+	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
 )
 
 type RuntimeAlive func(domain.Machine) bool
 
-type Reconciler struct {
-	Store   *state.Store
-	Network network.Manager
-	Alive   RuntimeAlive
+type RuntimeObserver interface {
+	Alive(context.Context, domain.Machine) bool
 }
 
-func New(store *state.Store, manager network.Manager) Reconciler {
-	return Reconciler{Store: store, Network: manager, Alive: QEMUAlive}
+type Reconciler struct {
+	Store    *state.Store
+	Network  network.Manager
+	Alive    RuntimeAlive
+	Observer RuntimeObserver
+}
+
+func New(store *state.Store, manager network.Manager, observers ...RuntimeObserver) Reconciler {
+	reconciler := Reconciler{Store: store, Network: manager, Alive: QEMUAlive}
+	if len(observers) != 0 {
+		reconciler.Observer = observers[0]
+	}
+	return reconciler
 }
 
 func (r Reconciler) Reconcile(ctx context.Context) error {
@@ -33,7 +42,14 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 	}
 	stale := make(map[string]string)
 	for _, machine := range machines {
-		if machine.State == domain.MachineStopped || machine.Runtime == nil || alive(machine) {
+		if machine.State == domain.MachineStopped || machine.Runtime == nil {
+			continue
+		}
+		isAlive := alive(machine)
+		if r.Observer != nil {
+			isAlive = r.Observer.Alive(ctx, machine)
+		}
+		if isAlive {
 			continue
 		}
 		stale[machine.ID] = machine.Runtime.PIDFile
@@ -65,5 +81,5 @@ func QEMUAlive(machine domain.Machine) bool {
 	if machine.Runtime == nil || machine.Runtime.PIDFile == "" {
 		return false
 	}
-	return qemuprocess.Alive(machine.Runtime.PIDFile)
+	return toolqemu.ProcessAlive(machine.Runtime.PIDFile)
 }

@@ -13,6 +13,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 ## Implemented
 
 - Direct QEMU process launch and QMP start/stop/kill/freeze/unfreeze lifecycle.
+  QEMU launch, QMP, exact-process observation, and port forwarding now share a
+  thin semantic tool package; a deterministic stateful implementation supports
+  typed action traces plus before-effect, after-effect, and observation failure
+  injection. CLI lifecycle integration runs against that implementation with
+  real temporary SQLite state.
 - Owner-only SQLite state with WAL, full synchronous durability, embedded
   transactional Goose migrations, concurrent read snapshots, and serialized
   mutations. Existing version-1 state is adopted and upgraded in place.
@@ -124,12 +129,17 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   package tests cover dependency and catalog races, force policy, immutable
   plan views, managed-path rejection, and post-catalog artifact failure.
 - Typed image build plans now keep managed-identity preparation, builder
-  invocation, profile architecture/provenance validation, and immutable catalog
-  publication behind `ImageService`. Direct and profile builds share this path;
-  `profile.BuildService` owns bounded, digest-verified profile context staging.
+  invocation, and immutable catalog publication behind `ImageService`.
   Publication repeats the legacy-image dependency guard in its SQLite write
   transaction and removes a newly created managed artifact when that guard
   detects drift introduced during the build.
+- Machine configuration is image-driven. `vm run` requires one image argument,
+  stack VMs require `image`, and `vm create` retains image-less platform
+  defaults of x86_64, two CPUs, and 2048 MiB. The former VM-profile commands,
+  flags, stack field, executable protocol, public helper package, and examples
+  are removed. Schema migration 13 drops their durable columns; image import
+  accepts and discards provenance from older artifacts without emitting it in
+  new artifacts.
 - Offline, stack-independent `vm network pair` offer/accept/complete exchange
   between two networks selected by local name, with paste-safe v2 tokens,
   fingerprint confirmation, owner-only WireGuard keys, deterministic
@@ -169,21 +179,14 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   bound, one overall deadline, deterministic complete output, aggregate status,
   and informational-only boot-scoped observations. Plain `stack ps` performs no
   probe I/O.
-- Bash, zsh, and fish completion, including machine UUIDs, image tags, network
-  names, and built-in or installed VM profiles.
-- Go-authored VM profile suites with strict embedded YAML,
-  multiple qualified roles per executable, embedded Packer build contexts,
-  explicit profile builds, versioned-image provenance, stale-build preflight,
-  persisted resolved defaults, and owner-only bounded extraction. A typed
-  `profile.CatalogService` owns definition/image joins, legacy/missing/built/
-  stale classification, inspection diagnostics, and the profile-default versus
-  explicit-image selection reused by `run`, `create`, and `stack up`.
+- Bash, zsh, and fish completion, including machine UUIDs, image tags, and
+  network names.
 - A local Level-1 behavioral DPU stack using ordinary private host-link and
   fabric networks, MAC-driven guest interface roles, real OVS forwarding, and
   vsock SSH readiness without claiming PF/VF, representor, or PCIe fidelity.
 - Directory-scoped Packer targets across the simple-PXE, BMC/Redfish,
-  Kubernetes, dual-plane, port-publish, behavioral-DPU, and embedded
-  profile-suite examples.
+  Kubernetes, dual-plane, port-publish, behavioral-DPU, and network-service
+  examples.
 - Strict YAML stack parsing and normalized configuration for image-owned build
   directives, owned flat L2 networks, direct existing-network references,
   explicitly aliased external networks, and ordered multi-NIC VMs with optional
@@ -197,7 +200,7 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   provide semantic messages while default output hides raw wrapped causes.
 - Opt-in owner-only failed-subcommand artifacts through
   `VM_SUBCOMMAND_DEBUG_DIR`, covering Packer, `qemu-img`, QEMU launch, managed
-  networking, host setup, and external VM-profile commands while
+  networking and host setup while
   excluding interactive shell and guest-payload commands.
 - Declarative simple-PXE four-VM, BMC/Redfish five-VM, Kubernetes four-VM, and
   dual-plane two-VM and behavioral-DPU three-VM stack configurations.
@@ -211,18 +214,15 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Development AppArmor template compilation without kernel loading, plus a
   `setup-dev` dry run from a repository subdirectory proving checkout-relative
   path resolution through `justfile_directory()`.
-- Build of the example `vm-profile-network-services` suite.
-- Process-boundary profile-suite discovery, catalog, build-context, image
-  provenance, and persistence tests.
-- Live repository-built profile-suite acceptance for DHCP, PXE, and DPU roles:
-  each embedded context built through `vm profile build`, each VM launched
-  without an explicit image, profile hardware and NIC defaults persisted, and
-  SSH readiness reached healthy before complete CLI-managed teardown.
+- Builds of the ordinary DHCP, PXE, endpoint, and DPU image directories in
+  `examples/network-services`.
+- Exact CLI and YAML rejection tests for the removed VM-profile surfaces, plus
+  state-upgrade coverage proving migration 13 removes retired columns.
 - Live `examples/behavioral-dpu` acceptance with one endpoint on each of two
   isolated managed networks and the only path through guest OVS: ICMP passed
   initially, failed after removing the DPU's `fabric0` OVS port, and recovered
   after idempotent guest reconciliation, followed by complete CLI-managed
-  teardown of all VMs, networks, and profile images.
+  teardown of all VMs, networks, and images.
 - OpenSSH parsing of the generated managed private key.
 - `sh -n` for the checked-in example run/verification scripts and validation
   of their YAML stack contracts.
@@ -371,8 +371,7 @@ disk is sparse and does not allocate 20 GiB on creation.
 - Generalize `--ip` into guest configuration injection. The simple-PXE service IPs are
   intentionally baked into their build files; `--ip` is persisted and checked
   by the CLI but is not yet applied to arbitrary images.
-- Discover and validate architecture-specific firmware automatically. External
-  profiles can already supply firmware paths.
+- Discover and validate architecture-specific firmware automatically.
 - Add graceful-shutdown escalation for installer/live environments that ignore
   ACPI powerdown, instead of only timing out.
 - Decide whether to internalize or replace QEMU image operations and Packer;

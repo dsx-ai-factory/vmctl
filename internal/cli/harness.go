@@ -123,7 +123,6 @@ func (c *CLI) harness() *urfavecli.Command {
 		stringSliceOption("ip", "repeatable [network:]guest address in CIDR notation"),
 		stringSliceOption("mac", "repeatable [network:]guest MAC address override"),
 		stringOption("image", "", "image tag or ID"),
-		stringOption("profile", "default", "Go-authored VM profile"),
 		stringOption("arch", "", "machine architecture override"),
 		intOption("cpus", 0, "virtual CPU override"),
 		intOption("memory", 0, "memory override in MiB"),
@@ -141,7 +140,6 @@ func (c *CLI) harness() *urfavecli.Command {
 		boolOption("wait-ready", "wait for guest readiness"),
 		durationOption("ready-timeout", 30*time.Minute, "maximum guest readiness wait"),
 		boolOption("attach", "attach to the machine console"),
-		stringOption("profile", "", "Go-authored VM profile"),
 		intOption("cpus", 0, "virtual CPU override"),
 		intOption("memory", 0, "memory override in MiB"),
 	}
@@ -282,17 +280,6 @@ func (c *CLI) harness() *urfavecli.Command {
 		},
 	}
 
-	profileCommand := &urfavecli.Command{
-		Name:         "profile",
-		Usage:        "manage Go-authored VM profiles",
-		Action:       actionFor(c.profile),
-		OnUsageError: frameworkUsageError,
-		Commands: []*urfavecli.Command{
-			withAliases(leaf("list", "list profiles", "", c.profileList), "ls"),
-			leaf("inspect", "inspect a profile", "<suite/profile>", c.profileInspect),
-			leaf("build", "build a profile image", "<suite/profile>", c.profileBuild),
-		},
-	}
 	hostCommand := &urfavecli.Command{
 		Name:         "host",
 		Usage:        "inspect, install, and configure host dependencies",
@@ -323,7 +310,7 @@ func (c *CLI) harness() *urfavecli.Command {
 	createCommand := commandLeaf("create", "create a machine definition", "", func(ctx context.Context, command *urfavecli.Command) int {
 		return c.create(ctx, command.Args().Slice(), createOptions{
 			name: command.String("name"), networks: command.StringSlice("network"), ips: command.StringSlice("ip"),
-			macs: command.StringSlice("mac"), image: command.String("image"), profile: command.String("profile"),
+			macs: command.StringSlice("mac"), image: command.String("image"),
 			arch: command.String("arch"), cpus: command.Int("cpus"), memory: command.Int("memory"),
 			allowEgress: command.Bool("allow-egress"), probesFile: command.String("probes-file"),
 		})
@@ -337,12 +324,12 @@ func (c *CLI) harness() *urfavecli.Command {
 	destroyCommand := withAliases(commandLeaf("destroy", "destroy machines", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
 		return c.destroy(ctx, command.Args().Slice(), command.Bool("force"))
 	}, boolOption("force", "force immediate termination of running machines", "f")), "rm")
-	runCommand := commandLeaf("run", "create and start a machine from an image", "[image]", func(ctx context.Context, command *urfavecli.Command) int {
+	runCommand := commandLeaf("run", "create and start a machine from an image", "<image>", func(ctx context.Context, command *urfavecli.Command) int {
 		return c.run(ctx, command.Args().Slice(), runOptions{
 			name: command.String("name"), networks: command.StringSlice("network"), ips: command.StringSlice("ip"),
 			macs: command.StringSlice("mac"), publications: command.StringSlice("publish"), allowEgress: command.Bool("allow-egress"),
 			probesFile: command.String("probes-file"), waitReady: command.Bool("wait-ready"), readyTimeout: command.Duration("ready-timeout"),
-			attach: command.Bool("attach"), profile: command.String("profile"), cpus: command.Int("cpus"), memory: command.Int("memory"),
+			attach: command.Bool("attach"), cpus: command.Int("cpus"), memory: command.Int("memory"),
 		})
 	}, runFlags...)
 	healthCommand := commandLeaf("health", "actively check machine health", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
@@ -454,8 +441,6 @@ func (c *CLI) harness() *urfavecli.Command {
 			buildCommand,
 			imageCommand,
 			networkCommand,
-			profileCommand,
-			leaf("profiles", "alias for 'profile list'", "", c.profiles),
 			stackCommand,
 			leaf("completion", "generate a shell completion script", "<bash|zsh|fish>", c.completion),
 			leaf("doctor", "check host readiness", "", func(ctx context.Context, args []string) int {

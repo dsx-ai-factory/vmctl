@@ -8,7 +8,7 @@ networks:
 
 vms:
   dpu-host:
-    profile: network-services/endpoint
+    image: network-services/endpoint
     nics:
       - network: host-link
         ip: 10.90.0.2/24
@@ -23,7 +23,7 @@ vms:
         value: host0
 
   behavioral-dpu:
-    profile: network-services/dpu
+    image: network-services/dpu
     nics:
       - network: host-link
         mac: "52:54:00:90:00:01"
@@ -41,7 +41,7 @@ vms:
         value: "1500"
 
   fabric-peer:
-    profile: network-services/endpoint
+    image: network-services/endpoint
     nics:
       - network: fabric
         ip: 10.90.0.3/24

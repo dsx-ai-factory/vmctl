@@ -21,7 +21,7 @@ portability without silently changing a stack's execution characteristics.
   emitting KVM-only options.
 - Report the effective accelerator in machine inspection, stack output, and
   diagnostics.
-- Make readiness timeouts and recommended resource profiles account for slower
+- Make readiness timeouts and recommended resource presets account for slower
   software emulation.
 - Extend host readiness output to distinguish QEMU availability from KVM
   availability.
@@ -54,8 +54,8 @@ vms:
 
 Supported values initially are `kvm` and `tcg`; the default remains `kvm`.
 The selected accelerator is persisted on the machine record and treated as an
-immutable runtime-defining property for stack drift checks. Hardware profiles
-may provide a default, but an explicit VM or stack value wins.
+immutable runtime-defining property for stack drift checks. Image metadata may
+provide a default, but an explicit VM or stack value wins.
 
 ## Implementation phases
 
@@ -63,7 +63,7 @@ may provide a default, but an explicit VM or stack value wins.
    stack drift handling.
 2. Teach the QEMU backend to emit KVM or TCG machine/CPU arguments without
    silently retrying another accelerator.
-3. Add CLI flags, YAML, completion, help, profiles, and structured diagnostics.
+3. Add CLI flags, YAML, completion, help, and structured diagnostics.
 4. Adjust probe and stack readiness guidance for expected TCG slowness.
 5. Run KVM-disabled acceptance, document the durable contract, update
    implementation status, and remove this TODO.
@@ -106,7 +106,7 @@ may provide a default, but an explicit VM or stack value wins.
 
 - Should the CLI call the value `tcg`, `software`, or expose both with one
   canonical persisted value?
-- Should accelerator defaults live in VM profiles, a stack-level default,
+- Should accelerator defaults live in image metadata, a stack-level default,
   or only per VM?
 - Which CPU model should x86_64 TCG use by default?
 - Should explicit TCG automatically extend readiness timeouts, or only print

@@ -4,15 +4,15 @@ Status: planned
 
 ## Motivation
 
-Stack YAML can refer to mutable image names, profile definitions, build inputs,
-and environment-dependent defaults. A lockfile should capture the exact
+Stack YAML can refer to mutable image names, build inputs, and
+environment-dependent defaults. A lockfile should capture the exact
 artifacts and resolved non-secret contracts needed to reproduce or audit a lab
 on another compatible host.
 
 ## Scope
 
-- Record exact image identities, profile suite and definition digests, build
-  digests, architectures, and resolved hardware defaults.
+- Record exact image identities, build digests, architectures, and resolved
+  hardware defaults.
 - Record stack schema and minimum compatible VM version.
 - Detect stale locks before builds or mutations.
 - Support intentional lock refresh with a deterministic diff.
@@ -40,7 +40,7 @@ vm stack plan -f vm.yaml --locked
 
 The default path is `vm.lock.yaml` beside the stack. The versioned document
 records the stack source digest, normalized logical resources, immutable image
-hashes, profile provenance, build-context digests, resolved machine defaults,
+hashes, build-context digests, resolved machine defaults,
 and compatibility requirements. Entries are ordered deterministically.
 
 ## Implementation phases
@@ -48,13 +48,13 @@ and compatibility requirements. Entries are ordered deterministically.
 1. Define what is portable, host-specific, mutable, secret, and lockable.
 2. Specify the strict versioned schema and deterministic encoder.
 3. Generate and check locks without mutation.
-4. Make locked build/up/plan resolve exact image and profile identities.
+4. Make locked build/up/plan resolve exact image identities.
 5. Add explicit refresh diffs and missing-artifact guidance.
 6. Exercise export/import and reproduction in a second state directory and host.
 
 ## Verification strategy
 
-- Reordered-YAML, relative-path, identical-build, profile-change, image-retag,
+- Reordered-YAML, relative-path, identical-build, recipe-change, image-retag,
   missing-artifact, architecture, and future-version fixtures.
 - Golden deterministic lockfiles across repeated runs.
 - Redaction tests proving environment and secret values never enter the lock.

@@ -40,7 +40,6 @@ type NetworkConfig struct {
 
 type VMConfig struct {
 	Image        string                  `yaml:"image,omitempty"`
-	Profile      string                  `yaml:"profile,omitempty"`
 	CPUs         int                     `yaml:"cpus,omitempty"`
 	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
 	Network      string                  `yaml:"network,omitempty"`
@@ -315,7 +314,7 @@ func rejectAliases(node *yaml.Node) error {
 func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name":  true,
-		"build": true, "image": true, "profile": true, "network": true,
+		"build": true, "image": true, "network": true,
 		"ip": true, "mac": true, "ready_timeout": true, "segment": true,
 	}
 	if node.Kind == yaml.MappingNode {
@@ -405,8 +404,8 @@ func (c Config) Validate() error {
 	}
 	published := make(map[string]string)
 	for name, vm := range c.VMs {
-		if vm.Image == "" && vm.Profile == "" {
-			return fmt.Errorf("VM %q requires image or profile", name)
+		if vm.Image == "" {
+			return fmt.Errorf("VM %q requires image", name)
 		}
 		if _, err := vm.ResolveEnv(func(string) (string, bool) { return "", true }); err != nil {
 			return fmt.Errorf("VM %q env: %w", name, err)

@@ -5,7 +5,7 @@ Machine creation resolves all effective desired configuration into one
 creation plan. The specification is an ephemeral application value, not a
 second state record and not a public API.
 
-The resolver is pure: callers resolve image, profile, and network references
+The resolver is pure: callers resolve image and network references
 before invoking it. It applies defaults and precedence, validates cross-field
 constraints, deep-copies mutable inputs, and records source provenance. A
 resolved specification can contain guest environment values because the
@@ -21,22 +21,19 @@ does not erase a lower value unless stated otherwise.
 | Effective field | Sources and precedence | Validation and normalization | Durable field and stack drift behavior |
 | --- | --- | --- | --- |
 | machine identity and owner | generated UUID; CLI or stack machine name; stack ownership when applicable | command and stack adapters require a non-empty name; catalog registration rechecks UUID, name, and ownership conflicts | `ID`, `Name`, `Stack`; stack adoption checks ownership before reuse |
-| image identity | explicit CLI/stack selection or profile image default | the catalog resolves tag, UUID, or hash before canonical resolution; profile/image architecture and profile build freshness are checked at lookup | `Image`, `BackingImageID`, `BackingImageHash`; stack drift compares the complete resolved identity, including profile-selected images and backing hash |
-| profile identity | platform-selected built-in default for `create`; explicit CLI/stack profile; suite-qualified profile definition | the profile resolver validates protocol, names, architecture, resources, NIC roles, environment defaults, and image compatibility | `Profile`, `ProfileProtocol`, `ProfileDefinitionDigest`; stack drift compares the complete resolved profile identity |
-| architecture | platform empty; image metadata; profile; `create --arch` | the final resource specification retains the normalized string supplied by the selected source | `Arch`; stack drift compares the resolved value |
-| machine type, CPU model, NIC model, firmware | platform empty; profile | selecting a profile replaces each field, including an empty optional profile value | matching `domain.Machine` fields; stack drift compares every resolved value |
-| CPU count and memory | platform zero; image metadata; positive profile defaults; non-zero stack/CLI override | both resolved values must be greater than zero; zero profile or explicit override means inherit, while a negative explicit value reaches the same resolved-resource diagnostic | `CPUs`, `MemoryMiB`; stack drift compares effective values whether inherited or explicitly overridden |
-| NIC attachments | CLI or normalized stack NIC order after every network reference is canonicalized | CIDRs and MACs normalize at the adapter; networks cannot repeat; profile required and trailing-optional NIC counts are checked by the canonical resolver; catalog registration rechecks MAC conflicts | ordered `NICs`; stack drift compares canonical network identity, name, IP, and explicit or deterministically generated MAC |
-| egress and publications | platform disabled; profile can enable egress; stack/CLI can enable egress; publications come from stack/CLI | publications require effective egress; the current stack schema additionally requires explicit `allow_egress: true` when `publish` is declared; publication endpoints and catalog conflicts are validated before registration and transactionally rechecked | `AllowEgress`, `Publications`; stack drift compares effective egress and ordered normalized publications |
-| guest environment | profile defaults; stack values override by variable name | names, values, count, and encoded size are validated after merge; values stay out of plan and provenance data | `Env`; stack drift compares effective values but diagnostics reveal only that the environment changed |
+| image identity | explicit CLI or stack selection | the catalog resolves tag, UUID, or hash before canonical resolution | `Image`, `BackingImageID`, `BackingImageHash`; stack drift compares the complete resolved identity and backing hash |
+| architecture | platform `x86_64`; image metadata; `create --arch` | the final resource specification retains the normalized string supplied by the selected source | `Arch`; stack drift compares the resolved value |
+| machine type, CPU model, NIC model, firmware | platform empty | QEMU selects architecture-appropriate machine, `host` CPU, and `virtio-net-pci` NIC defaults when these durable fields are empty | matching `domain.Machine` fields; stack drift compares every resolved value |
+| CPU count and memory | platform 2 CPUs and 2048 MiB; image metadata; non-zero stack/CLI override | both resolved values must be greater than zero; a negative explicit value reaches the same resolved-resource diagnostic | `CPUs`, `MemoryMiB`; stack drift compares effective values whether inherited or explicitly overridden |
+| NIC attachments | CLI or normalized stack NIC order after every network reference is canonicalized | CIDRs and MACs normalize at the adapter; networks cannot repeat; catalog registration rechecks MAC conflicts | ordered `NICs`; stack drift compares canonical network identity, name, IP, and explicit or deterministically generated MAC |
+| egress and publications | platform disabled; stack/CLI can enable egress; publications come from stack/CLI | publications require effective egress; the current stack schema additionally requires explicit `allow_egress: true` when `publish` is declared; publication endpoints and catalog conflicts are validated before registration and transactionally rechecked | `AllowEgress`, `Publications`; stack drift compares effective egress and ordered normalized publications |
+| guest environment | stack values | names, values, count, and encoded size are validated; values stay out of plan and provenance data | `Env`; stack drift compares effective values but diagnostics reveal only that the environment changed |
 | readiness and health | image registration; stack or `--probes-file` override | probe files and image metadata normalize before resolution; the canonical resolver composes the effective registration; waiting for a disabled readiness probe fails before creation | `ImageProbes`, `ProbeOverride`, `Probes`; stack drift compares defaults, overrides, and effective probes |
-| boot-once-network and SSH user | platform `vm` SSH user when no image exists; image metadata replaces it and supplies boot-once-network | no later profile or command override currently exists | `BootOnceNetwork`, `SSHUser`; stack drift compares both resolved values |
+| boot-once-network and SSH user | platform `vm` SSH user when no image exists; image metadata replaces it and supplies boot-once-network | no later command override currently exists | `BootOnceNetwork`, `SSHUser`; stack drift compares both resolved values |
 | vsock CID | deterministic derivation from the generated machine UUID | catalog registration rechecks uniqueness | `VsockCID`; stack drift compares the deterministic value |
 
 Project configuration currently selects the state directory but contributes no
-machine fields. Profile suites contribute through their validated profile and
-image definitions; there is no separate suite-level precedence layer today.
-Runtime state, disk paths, config-drive paths, QEMU locators, and probe
+machine fields. Runtime state, disk paths, config-drive paths, QEMU locators, and probe
 observations are deliberately excluded from the canonical desired
 specification.
 
@@ -45,12 +42,11 @@ specification.
 `internal/machinespec` owns the dependency-neutral input, resolved value,
 precedence, provenance, and cross-field validation. It depends only on domain
 values and the established guest-environment and probe normalization helpers;
-it does not depend on CLI, stack, profile-resolution, lifecycle, or state
+it does not depend on CLI, stack, lifecycle, or state
 packages.
 
 The imperative and stack adapters each resolve their surface-specific
-references and network attachments, convert profile definitions into canonical
-defaults, and invoke the same resolver. One mapper converts the result into the
+references and network attachments, then invoke the same resolver. One mapper converts the result into the
 durable machine registration consumed by the typed creation plan. Stack drift
 re-resolves desired intent with the existing machine identity and compares all
 canonical persisted fields; runtime and probe observations remain excluded.

@@ -18,7 +18,7 @@ manually gather privileged state or disclose credentials.
 - Record collection failures without aborting unrelated collectors.
 - Produce an owner-only, versioned, bounded archive and inspectable manifest.
 - Permit explicit guest diagnostic commands declared by trusted images or
-  profiles, with conservative defaults and output limits.
+  presets, with conservative defaults and output limits.
 - Work for both active and partially broken labs.
 
 ## Non-goals

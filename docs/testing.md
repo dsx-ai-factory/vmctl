@@ -50,6 +50,23 @@ workflow, tests prove:
 The cross-resource stage contract and current exceptions are recorded in
 [mutation-pipeline.md](mutation-pipeline.md).
 
+### Tool-adapter and simulated integration tests
+
+Every production third-party executable or protocol is isolated behind a thin
+semantic package. Code above that boundary passes typed intent and does not
+construct arguments or parse tool output. A source test rejects new imports of
+`os/exec` and `internal/subprocess` outside dedicated tool packages while the
+explicit legacy inventory is migrated.
+
+Stateful dry tool implementations run the real application and CLI workflows
+against real temporary SQLite and filesystem state. They record deterministic
+typed actions and support failures before an effect, after a partial or
+ambiguous effect, during observation, and during cleanup. Tests assert durable
+state, action order, diagnostics, retry, and reconciliation instead of treating
+the simulator's internal implementation as the behavior under test. Dry tool
+implementations are test infrastructure and do not define a public CLI dry-run
+mode.
+
 ### Process and kernel-bound tests
 
 QEMU, QMP, `qemu-img`, Packer, SSH, host networking, namespaces, WireGuard,
@@ -73,7 +90,7 @@ deterministic logic.
 | --- | --- | --- |
 | State durability and migrations | `internal/state` | CLI restart and live flows |
 | Image identity, versions, import, deletion | `internal/imageartifact`, `internal/state`, `internal/cli` | transferred-image live boot |
-| Machine specification, creation, lifecycle, and QMP control | `internal/machinespec`, `internal/lifecycle`, `internal/state`, `internal/backend/qemu`, `internal/cli` | rootless QEMU acceptance |
+| Machine specification, creation, lifecycle, and QMP control | `internal/machinespec`, `internal/lifecycle`, `internal/state`, `internal/tool/qemu`, `internal/backend/qemu`, `internal/cli` | rootless QEMU acceptance |
 | Network attachment and cleanup | `internal/network`, `internal/reconcile`, `internal/cli` | disposable namespaces and live stacks |
 | Pair tokens, keys, lifecycle, and cross-node state | `internal/pairing`, `internal/state`, `internal/cli` | two-host DHCP acceptance |
 | Stack schema and orchestration | `internal/stack`, `internal/cli` | checked-in example acceptance |
@@ -85,9 +102,8 @@ deterministic logic.
 The Linux AF_VSOCK dial syscall, privileged namespace realization, and actual
 hypervisor behavior are intentionally not treated as ordinary unit-test
 targets. Their deterministic inputs and failure classification are unit-tested;
-their system behavior is accepted live. VM profile suites are tested at both
-the public helper and subprocess protocol boundaries, while their Packer and
-QEMU behavior is accepted through repository-built CLI flows.
+their system behavior is accepted live. Packer and QEMU behavior is accepted
+through repository-built CLI flows.
 
 ## Error tests
 
@@ -110,7 +126,7 @@ Every meaningful external boundary should cover the applicable cases:
 
 ## Coverage review
 
-Use a temporary profile outside tracked source:
+Write the coverage profile outside tracked source:
 
 ```sh
 go test -coverprofile=/tmp/vm.cover ./...

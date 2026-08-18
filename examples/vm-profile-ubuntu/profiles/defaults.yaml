@@ -1,7 +1,0 @@
-name: ubuntu
-description: General-purpose Ubuntu virtual machines
-defaults:
-  arch: x86_64
-  machine_type: q35
-  cpu_model: host
-  nic_model: virtio-net-pci

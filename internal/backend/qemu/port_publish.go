@@ -2,41 +2,45 @@ package qemu
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
 )
 
 func (b *Backend) Publish(ctx context.Context, machine domain.Machine, publication domain.PortPublication) error {
-	if machine.Runtime == nil || machine.Runtime.QMPPath == "" {
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine runtime information is incomplete", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "missing field", Value: "QMP endpoint"}}, Hint: "inspect the machine and recreate it if its runtime state is corrupt"}
-	}
-	command := fmt.Sprintf("hostfwd_add egress %s:%s:%d-:%d", publication.Protocol, publication.ListenAddress, publication.HostPort, publication.GuestPort)
-	output, err := b.QMP.HumanMonitorCommand(ctx, machine.Runtime.QMPPath, command)
+	target, err := runtimeTarget(machine)
 	if err != nil {
-		return qmpControlError(machine, "publish port", err)
+		return err
 	}
-	if strings.TrimSpace(output) != "" {
-		return publicationError("port publication failed", machine, publication, fmt.Errorf("QEMU rejected publication: %s", strings.TrimSpace(output)))
-	}
-	return nil
+	err = b.tool().PublishPort(ctx, target, portForward(publication))
+	return publicationDiagnostic("port publication failed", machine, publication, err)
 }
 
 func (b *Backend) Unpublish(ctx context.Context, machine domain.Machine, publication domain.PortPublication) error {
-	if machine.Runtime == nil || machine.Runtime.QMPPath == "" {
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine runtime information is incomplete", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "missing field", Value: "QMP endpoint"}}, Hint: "inspect the machine and recreate it if its runtime state is corrupt"}
-	}
-	command := fmt.Sprintf("hostfwd_remove egress %s:%s:%d", publication.Protocol, publication.ListenAddress, publication.HostPort)
-	output, err := b.QMP.HumanMonitorCommand(ctx, machine.Runtime.QMPPath, command)
+	target, err := runtimeTarget(machine)
 	if err != nil {
-		return qmpControlError(machine, "remove port publication", err)
+		return err
 	}
-	if normalized := strings.ToLower(strings.TrimSpace(output)); normalized != "" && !strings.Contains(normalized, "removed") {
-		return publicationError("port publication could not be removed", machine, publication, fmt.Errorf("QEMU rejected removal: %s", strings.TrimSpace(output)))
+	err = b.tool().UnpublishPort(ctx, target, portForward(publication))
+	return publicationDiagnostic("port publication could not be removed", machine, publication, err)
+}
+
+func portForward(publication domain.PortPublication) toolqemu.PortForward {
+	return toolqemu.PortForward{ListenAddress: publication.ListenAddress, HostPort: publication.HostPort, GuestPort: publication.GuestPort, Protocol: publication.Protocol}
+}
+
+func publicationDiagnostic(summary string, machine domain.Machine, publication domain.PortPublication, err error) error {
+	if err == nil {
+		return nil
 	}
-	return nil
+	var control *toolqemu.ControlError
+	if errors.As(err, &control) {
+		return qmpControlError(machine, control.Operation, control.Cause)
+	}
+	return publicationError(summary, machine, publication, err)
 }
 
 func publicationError(summary string, machine domain.Machine, publication domain.PortPublication, cause error) error {

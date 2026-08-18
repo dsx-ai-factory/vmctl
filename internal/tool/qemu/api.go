@@ -1,0 +1,188 @@
+// Package qemu isolates QEMU process and monitor-protocol behavior behind a
+// semantic interface. Callers describe a virtual machine; only this package
+// constructs QEMU arguments or speaks QMP.
+package qemu
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+)
+
+type Client interface {
+	Start(context.Context, StartRequest) (Runtime, error)
+	Stop(context.Context, Target) error
+	Kill(context.Context, Target) error
+	Pause(context.Context, Target) error
+	Resume(context.Context, Target) error
+	PublishPort(context.Context, Target, PortForward) error
+	UnpublishPort(context.Context, Target, PortForward) error
+	Observe(context.Context, Target) (Observation, error)
+}
+
+type StartRequest struct {
+	ID               string
+	Name             string
+	Architecture     string
+	MachineType      string
+	CPUModel         string
+	NICModel         string
+	Firmware         string
+	CPUs             int
+	MemoryMiB        int
+	DiskPath         string
+	ConfigDrivePath  string
+	BootOnceNetwork  bool
+	VsockCID         uint32
+	GuestAgent       bool
+	CloudInitSerial  bool
+	WaitForCloudInit bool
+	NICs             []NIC
+	AllowEgress      bool
+	PortForwards     []PortForward
+}
+
+type NIC struct {
+	Tap          string
+	MAC          string
+	File         *os.File
+	NamespacePID int
+}
+
+type PortForward struct {
+	ListenAddress string
+	HostPort      int
+	GuestPort     int
+	Protocol      string
+}
+
+type Runtime struct {
+	PIDFile        string
+	QMPPath        string
+	LogPath        string
+	BootID         string
+	GuestAgentPath string
+	SerialPath     string
+}
+
+type Target struct {
+	ID      string
+	Name    string
+	Runtime Runtime
+}
+
+type RuntimeState string
+
+const (
+	RuntimeStopped RuntimeState = "stopped"
+	RuntimeRunning RuntimeState = "running"
+	RuntimePaused  RuntimeState = "paused"
+)
+
+type Observation struct {
+	State RuntimeState
+}
+
+type Operation string
+
+const (
+	OperationStart         Operation = "qemu.start"
+	OperationStop          Operation = "qemu.stop"
+	OperationKill          Operation = "qemu.kill"
+	OperationPause         Operation = "qemu.pause"
+	OperationResume        Operation = "qemu.resume"
+	OperationPublishPort   Operation = "qemu.publish-port"
+	OperationUnpublishPort Operation = "qemu.unpublish-port"
+	OperationObserve       Operation = "qemu.observe"
+)
+
+var (
+	ErrInvalidPIDFile        = errors.New("invalid QEMU PID file")
+	ErrNotInstalled          = errors.New("QEMU is not installed")
+	ErrUnsupportedArch       = errors.New("unsupported QEMU architecture")
+	ErrRuntimeAlreadyPresent = errors.New("QEMU runtime already exists")
+	ErrRuntimeNotFound       = errors.New("QEMU runtime was not found")
+	ErrInvalidTransition     = errors.New("invalid QEMU runtime transition")
+)
+
+type PathOperation string
+
+const (
+	PathCreateRuntimeDirectory PathOperation = "create-runtime-directory"
+	PathRemoveRuntimeArtifact  PathOperation = "remove-runtime-artifact"
+)
+
+type PathError struct {
+	Operation PathOperation
+	Artifact  string
+	Path      string
+	Cause     error
+}
+
+func (e *PathError) Error() string { return fmt.Sprintf("%s %s: %v", e.Operation, e.Path, e.Cause) }
+func (e *PathError) Unwrap() error { return e.Cause }
+
+type ArchitectureError struct {
+	Architecture string
+}
+
+func (e *ArchitectureError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrUnsupportedArch, e.Architecture)
+}
+func (e *ArchitectureError) Unwrap() error { return ErrUnsupportedArch }
+
+type StartError struct {
+	Executable string
+	LogPath    string
+	Missing    bool
+	Cause      error
+}
+
+func (e *StartError) Error() string { return fmt.Sprintf("start %s: %v", e.Executable, e.Cause) }
+func (e *StartError) Unwrap() error { return e.Cause }
+func (e *StartError) Is(target error) bool {
+	return target == ErrNotInstalled && e.Missing || errors.Is(e.Cause, target)
+}
+
+type ControlError struct {
+	Operation string
+	Socket    string
+	Cause     error
+}
+
+func (e *ControlError) Error() string { return fmt.Sprintf("%s QEMU: %v", e.Operation, e.Cause) }
+func (e *ControlError) Unwrap() error { return e.Cause }
+
+type WaitError struct {
+	Mode    string
+	PIDFile string
+	Cause   error
+}
+
+func (e *WaitError) Error() string { return fmt.Sprintf("wait for %s QEMU stop: %v", e.Mode, e.Cause) }
+func (e *WaitError) Unwrap() error { return e.Cause }
+
+type ForwardError struct {
+	Operation string
+	Forward   PortForward
+	Output    string
+	Cause     error
+}
+
+func (e *ForwardError) Error() string {
+	if e.Output != "" {
+		return fmt.Sprintf("%s QEMU port forward: %s", e.Operation, e.Output)
+	}
+	return fmt.Sprintf("%s QEMU port forward: %v", e.Operation, e.Cause)
+}
+func (e *ForwardError) Unwrap() error { return e.Cause }
+
+type Action struct {
+	Sequence  int
+	Operation Operation
+	MachineID string
+	Forward   *PortForward
+	At        time.Time
+}

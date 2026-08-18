@@ -86,7 +86,7 @@ func TestNICoE2EControlPlaneTopology(t *testing.T) {
 		linkName := "workload-" + string(rune('0'+index))
 		workload := config.VMs[workloadName]
 		dpu := config.VMs[dpuName]
-		if workload.Image != "profile/network-services/endpoint" || dpu.Profile != "network-services/dpu" ||
+		if workload.Image != "network-services/endpoint" || dpu.Image != "network-services/dpu" ||
 			len(workload.NICs) != 2 || len(dpu.NICs) != 3 || workload.NICs[0].Network != linkName ||
 			workload.NICs[1].Network != "site-controller" ||
 			dpu.NICs[0].Network != linkName || dpu.NICs[1].Network != "site-controller" ||

@@ -7,34 +7,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/mutation"
 )
 
-type BuildProfile struct {
-	DisplayName      string
-	Suite            string
-	Name             string
-	Protocol         int
-	DefinitionDigest string
-	BuildDigest      string
-}
-
 type BuildRequest struct {
-	Tag          string
-	Directory    string
-	ExpectedArch string
-	Profile      *BuildProfile
+	Tag       string
+	Directory string
 }
 
 type BuildTarget struct {
-	ImageID      string
-	Tag          string
-	Directory    string
-	ExpectedArch string
-	CreatedAt    time.Time
-	Profile      *BuildProfile
+	ImageID   string
+	Tag       string
+	Directory string
+	CreatedAt time.Time
 }
 
 type BuildPlan struct {
@@ -52,9 +38,7 @@ func (p BuildPlan) Resource() mutation.ResourceRef {
 func (p BuildPlan) Operation() Operation { return p.operation }
 
 func (p BuildPlan) Target() BuildTarget {
-	target := p.target
-	target.Profile = cloneBuildProfile(target.Profile)
-	return target
+	return p.target
 }
 
 func (p BuildPlan) Steps() []Step { return append([]Step(nil), p.steps...) }
@@ -88,8 +72,7 @@ func (s ImageService) PlanBuild(ctx context.Context, request BuildRequest) (Buil
 		valid: true, operation: OperationBuild,
 		target: BuildTarget{
 			ImageID: id, Tag: request.Tag, Directory: request.Directory,
-			ExpectedArch: request.ExpectedArch, CreatedAt: s.now().UTC(),
-			Profile: cloneBuildProfile(request.Profile),
+			CreatedAt: s.now().UTC(),
 		},
 		steps:          []Step{StepEnsureSSHIdentity, StepBuildImageArtifact, StepPublishImage},
 		reconciliation: ReconciliationNone,
@@ -116,23 +99,7 @@ func (s ImageService) ApplyBuild(ctx context.Context, plan BuildPlan) (domain.Im
 	if err != nil {
 		return domain.Image{}, err
 	}
-	if image.Arch != "" && plan.target.ExpectedArch != "" && image.Arch != plan.target.ExpectedArch {
-		profile := ""
-		if plan.target.Profile != nil {
-			profile = plan.target.Profile.DisplayName
-		}
-		return domain.Image{}, &diagnostic.Error{
-			Code: diagnostic.CodeConflict, Summary: "profile image architecture does not match its defaults",
-			Fields: []diagnostic.Field{{Label: "profile", Value: profile}, {Label: "profile architecture", Value: plan.target.ExpectedArch}, {Label: "image architecture", Value: image.Arch}},
-			Hint:   "correct the embedded Packer manifest metadata",
-		}
-	}
 	image.ID, image.Tag, image.CreatedAt = plan.target.ImageID, plan.target.Tag, plan.target.CreatedAt
-	if profile := plan.target.Profile; profile != nil {
-		image.ProfileSuite, image.ProfileName = profile.Suite, profile.Name
-		image.ProfileProtocol = profile.Protocol
-		image.ProfileDefinitionDigest, image.ProfileBuildDigest = profile.DefinitionDigest, profile.BuildDigest
-	}
 	return s.Store.PublishImage(ctx, image)
 }
 
@@ -162,12 +129,4 @@ func (s ImageService) validateBuildPlan(plan BuildPlan) error {
 		return invalidPlan("managed SSH identity is unavailable")
 	}
 	return nil
-}
-
-func cloneBuildProfile(profile *BuildProfile) *BuildProfile {
-	if profile == nil {
-		return nil
-	}
-	copy := *profile
-	return &copy
 }

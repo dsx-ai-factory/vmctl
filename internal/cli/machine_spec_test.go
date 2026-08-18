@@ -6,20 +6,19 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
-	profileapi "github.com/awrenn/vm/pkg/profile"
 )
 
 func TestImperativeAndStackMachineResolutionAreEquivalent(t *testing.T) {
-	resolver := profileResolverFixture(t)
 	directory := t.TempDir()
 	configPath := filepath.Join(directory, "vm.yaml")
 	config := `name: parity
 vms:
   declarative:
-    profile: test/node
+    image: test/node
     cpus: 6
     memory_mib: 4096
     allow_egress: true
@@ -34,21 +33,13 @@ vms:
 	c := New(&stdout, &stderr)
 	c.Store = state.New(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
-	c.Profiles = resolver
-	c.Builder = fakeImageBuilder{image: domain.Image{
-		Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
-		BootOnceNetwork: true, SSHUser: "image-user",
-	}}
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend = &fakeVMBackend{}
-	if code := c.Run(t.Context(), []string{"profile", "build", resolver.definition.Name}); code != 0 {
-		t.Fatalf("profile build code = %d, stderr = %q", code, stderr.String())
-	}
+	publishMachineSpecImage(t, c.Store, "test/node", true)
 	stdout.Reset()
 	stderr.Reset()
 	if code := c.Run(t.Context(), []string{
-		"run", "--name", "imperative", "--profile", resolver.definition.Name,
-		"--cpus", "6", "--memory", "4096", "--allow-egress",
+		"run", "--name", "imperative", "--cpus", "6", "--memory", "4096", "--allow-egress", "test/node",
 	}); code != 0 {
 		t.Fatalf("imperative run code = %d, stderr = %q", code, stderr.String())
 	}
@@ -72,26 +63,23 @@ vms:
 }
 
 type comparableResolvedMachine struct {
-	Image                   string
-	BackingImageHash        string
-	Arch                    string
-	Profile                 string
-	ProfileProtocol         int
-	ProfileDefinitionDigest string
-	MachineType             string
-	CPUModel                string
-	NICModel                string
-	Firmware                string
-	CPUs                    int
-	MemoryMiB               int
-	Networks                []string
-	AllowEgress             bool
-	Environment             map[string]string
-	BootOnceNetwork         bool
-	SSHUser                 string
-	ImageProbes             *domain.ProbeRegistration
-	ProbeOverride           *domain.ProbeOverride
-	Probes                  *domain.ProbeRegistration
+	Image            string
+	BackingImageHash string
+	Arch             string
+	MachineType      string
+	CPUModel         string
+	NICModel         string
+	Firmware         string
+	CPUs             int
+	MemoryMiB        int
+	Networks         []string
+	AllowEgress      bool
+	Environment      map[string]string
+	BootOnceNetwork  bool
+	SSHUser          string
+	ImageProbes      *domain.ProbeRegistration
+	ProbeOverride    *domain.ProbeOverride
+	Probes           *domain.ProbeRegistration
 }
 
 func comparableMachineSpec(machine domain.Machine) comparableResolvedMachine {
@@ -101,9 +89,7 @@ func comparableMachineSpec(machine domain.Machine) comparableResolvedMachine {
 	}
 	return comparableResolvedMachine{
 		Image: machine.Image, BackingImageHash: machine.BackingImageHash,
-		Arch: machine.Arch, Profile: machine.Profile, ProfileProtocol: machine.ProfileProtocol,
-		ProfileDefinitionDigest: machine.ProfileDefinitionDigest,
-		MachineType:             machine.MachineType, CPUModel: machine.CPUModel,
+		Arch: machine.Arch, MachineType: machine.MachineType, CPUModel: machine.CPUModel,
 		NICModel: machine.NICModel, Firmware: machine.Firmware,
 		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, Networks: networks,
 		AllowEgress: machine.AllowEgress, Environment: machine.Env,
@@ -112,21 +98,20 @@ func comparableMachineSpec(machine domain.Machine) comparableResolvedMachine {
 	}
 }
 
-func TestCreateResourceDiagnosticRemainsUsageError(t *testing.T) {
+func TestCreateWithoutImageUsesPlatformResources(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 	c.Reconciler = nil
-	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--profile="}); code != 2 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm: machine resources are invalid\n" +
-		"  machine: node\n" +
-		"  resolved CPUs: 0\n" +
-		"  resolved memory: 0 MiB\n" +
-		"  expected: CPUs and memory greater than zero\n"
-	if stderr.String() != want {
-		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	machine, err := c.Store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Arch != "x86_64" || machine.CPUs != 2 || machine.MemoryMiB != 2048 {
+		t.Fatalf("platform resources = %#v", machine)
 	}
 }
 
@@ -154,40 +139,45 @@ func TestRunResourceDiagnosticRemainsRuntimeError(t *testing.T) {
 	}
 }
 
-func TestCreateReportsProfileNICMismatchBeforeReadingProbes(t *testing.T) {
-	resolver := &staticProfileResolver{definition: profileapi.Definition{
-		ProtocolVersion: 1, Suite: "test", LocalName: "router", Name: "test/router",
-		Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
-		NICs: []profileapi.NIC{{Role: "service"}, {Role: "admin"}},
-	}}
+func TestCreateRejectsRemovedProfileOption(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 	c.Reconciler = nil
-	c.Profiles = resolver
-	missing := filepath.Join(t.TempDir(), "missing-probes.yaml")
-	if code := c.Run(t.Context(), []string{"create", "--name", "router", "--profile", resolver.definition.Name, "--probes-file", missing}); code != 1 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "router", "--profile", "test/router"}); code != 2 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm: network attachments do not satisfy the profile\n" +
-		"  profile: test/router\n" +
-		"  required NIC count: 2\n" +
-		"  received NIC count: 1\n" +
-		"  NIC roles: service, admin\n" +
-		"  hint: provide networks in profile NIC role order; omit only trailing optional roles\n"
+	want := "vm: option is not supported\n" +
+		"  command: vm create\n" +
+		"  received option: --profile\n" +
+		"  hint: run 'vm help' for command usage\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestProfileCommandIsRemoved(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	if code := c.Run(t.Context(), []string{"profile"}); code != 2 {
+		t.Fatalf("profile code = %d, stderr = %q", code, stderr.String())
+	}
+	want := "vm: unknown command \"profile\"\n" +
+		"  requested command: profile\n" +
+		"  hint: run 'vm help' to see available commands\n"
 	if stderr.String() != want {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
 }
 
 func TestStackDriftUsesCanonicalInheritedState(t *testing.T) {
-	resolver := profileResolverFixture(t)
 	directory := t.TempDir()
 	configPath := filepath.Join(directory, "vm.yaml")
 	config := `name: canonical-drift
 vms:
   node:
-    profile: test/node
+    image: test/node
     probes:
       readiness:
         provider: cloud-init
@@ -202,15 +192,9 @@ vms:
 	c := New(&stdout, &stderr)
 	c.Store = state.New(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
-	c.Profiles = resolver
-	c.Builder = fakeImageBuilder{image: domain.Image{
-		Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
-	}}
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend = &fakeVMBackend{}
-	if code := c.Run(t.Context(), []string{"profile", "build", resolver.definition.Name}); code != 0 {
-		t.Fatalf("profile build code = %d, stderr = %q", code, stderr.String())
-	}
+	publishMachineSpecImage(t, c.Store, "test/node", false)
 	stdout.Reset()
 	stderr.Reset()
 	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
@@ -233,7 +217,7 @@ vms:
 		t.Fatalf("CPU drift code/stderr = %d %q", code, stderr.String())
 	}
 	if _, err := c.Store.Update(t.Context(), "node", func(machine *domain.Machine) error {
-		machine.CPUs = resolver.definition.CPUs
+		machine.CPUs = 1
 		machine.BackingImageHash = "sha256:stale"
 		return nil
 	}); err != nil {
@@ -244,4 +228,21 @@ vms:
 		!bytes.Contains(stderr.Bytes(), []byte("changed field: image")) {
 		t.Fatalf("image drift code/stderr = %d %q", code, stderr.String())
 	}
+}
+
+func publishMachineSpecImage(t *testing.T, store *state.Store, tag string, bootOnce bool) domain.Image {
+	t.Helper()
+	disk := filepath.Join(t.TempDir(), "disk.qcow2")
+	if err := os.WriteFile(disk, []byte("test image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image, err := store.PublishImage(t.Context(), domain.Image{
+		ID: "11111111-1111-4111-8111-111111111111", Tag: tag,
+		DiskPath: disk, Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
+		BootOnceNetwork: bootOnce, SSHUser: "image-user", CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return image
 }

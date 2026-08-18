@@ -24,7 +24,6 @@ import (
 	"github.com/awrenn/vm/internal/machinespec"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
-	vmprofile "github.com/awrenn/vm/internal/profile"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/vsock"
@@ -41,34 +40,24 @@ type runOptions struct {
 	waitReady    bool
 	readyTimeout time.Duration
 	attach       bool
-	profile      string
 	cpus         int
 	memory       int
 }
 
 func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
-	if options.name == "" || len(args) > 1 || (len(args) == 0 && options.profile == "") {
+	if options.name == "" || len(args) != 1 {
 		if options.name == "" {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "expected option", Value: "--name <name>"}}})
 		}
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "usage", Value: "vm run --name <name> [options] [image]"}, {Label: "expected", Value: "an image argument or --profile with a built image"}}})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "usage", Value: "vm run --name <name> [options] <image>"}, {Label: "expected", Value: "one image argument"}}})
 	}
 	if options.attach {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "attached mode is not supported", Fields: []diagnostic.Field{{Label: "option", Value: "--attach"}}, Hint: "omit '--attach' to start the machine in detached mode"})
 	}
-	explicitImage := ""
-	if len(args) == 1 {
-		explicitImage = args[0]
-	}
-	preflightCtx, preflightCancel := context.WithTimeout(ctx, 15*time.Second)
-	resolution, err := c.profileCatalogService().Resolve(preflightCtx, vmprofile.ResolutionRequest{
-		Profile: options.profile, Image: explicitImage, ImageRequired: true,
-	})
-	preflightCancel()
+	image, err := c.Store.ResolveImage(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
-	definition, image := resolution.Definition, *resolution.Image
 	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
@@ -93,22 +82,13 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	profileDefaults := machineProfileDefaults(definition)
-	if err := machinespec.ValidateProfileNICs(options.name, profileDefaults, len(nics)); err != nil {
-		return c.fail(err)
-	}
 	parsedPublications, err := parseRunPublications(options.publications)
 	if err != nil {
 		return c.fail(err)
 	}
-	imageSource := machinespec.SourceCommand
-	if explicitImage == "" {
-		imageSource = machinespec.SourceProfile
-	}
 	resolved, err := machinespec.Resolve(machinespec.Input{
 		ID: id, Name: options.name, Source: machinespec.SourceCommand, VsockCID: vsock.CIDForID(id),
-		Image: &image, ImageSource: imageSource,
-		Profile: profileDefaults, ProfileSource: machinespec.SourceCommand,
+		Image: &image, ImageSource: machinespec.SourceCommand,
 		NICs: nics, Publications: parsedPublications,
 		Overrides: machinespec.Overrides{
 			CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,
@@ -371,7 +351,6 @@ type createOptions struct {
 	ips         []string
 	macs        []string
 	image       string
-	profile     string
 	arch        string
 	cpus        int
 	memory      int
@@ -386,15 +365,14 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 		}
 		return c.usageFail(unexpectedArguments("vm create", args, "vm create --name <name> [--image <image>]"))
 	}
-	preflightCtx, preflightCancel := context.WithTimeout(ctx, 15*time.Second)
-	resolution, err := c.profileCatalogService().Resolve(preflightCtx, vmprofile.ResolutionRequest{
-		Profile: options.profile, Image: options.image,
-	})
-	preflightCancel()
-	if err != nil {
-		return c.fail(err)
+	var registeredImage *domain.Image
+	if options.image != "" {
+		image, err := c.Store.ResolveImage(ctx, options.image)
+		if err != nil {
+			return c.fail(err)
+		}
+		registeredImage = &image
 	}
-	definition, registeredImage := resolution.Definition, resolution.Image
 	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
@@ -408,10 +386,6 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 	if err != nil {
 		return c.fail(err)
 	}
-	profileDefaults := machineProfileDefaults(definition)
-	if err := machinespec.ValidateProfileNICs(options.name, profileDefaults, len(nics)); err != nil {
-		return c.fail(err)
-	}
 	var probeOverride *domain.ProbeOverride
 	if options.probesFile != "" {
 		override, readErr := vmprobe.ReadOverride(options.probesFile)
@@ -421,18 +395,9 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 		probeOverride = override
 	}
 	intentSource := machinespec.SourceCommand
-	imageSource := intentSource
-	if options.image == "" && definition != nil && definition.Image.Name != "" {
-		imageSource = machinespec.SourceProfile
-	}
-	profileSource := intentSource
-	if options.profile == "default" {
-		profileSource = machinespec.SourcePlatform
-	}
 	resolved, err := machinespec.Resolve(machinespec.Input{
 		ID: id, Name: options.name, Source: intentSource, VsockCID: vsock.CIDForID(id),
-		Image: registeredImage, ImageSource: imageSource,
-		Profile: profileDefaults, ProfileSource: profileSource,
+		Image: registeredImage, ImageSource: intentSource,
 		NICs: nics,
 		Overrides: machinespec.Overrides{
 			Arch: options.arch, CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,

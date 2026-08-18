@@ -137,7 +137,7 @@ vms:
         value: agent
 
   nico-workload-1:
-    image: profile/network-services/endpoint
+    image: network-services/endpoint
     nics:
       - network: workload-1
         ip: 10.123.0.2/24
@@ -161,7 +161,7 @@ vms:
           env: NICO_E2E_DPU_TOKEN
 
   nico-dpu-1:
-    profile: network-services/dpu
+    image: network-services/dpu
     nics:
       - network: workload-1
         mac: 52:54:00:12:21:01
@@ -236,7 +236,7 @@ vms:
         value: 10.120.0.1:5000/nico/bmc-mock:nico-e2e
 
   nico-workload-2:
-    image: profile/network-services/endpoint
+    image: network-services/endpoint
     nics:
       - network: workload-2
         ip: 10.123.0.3/24
@@ -260,7 +260,7 @@ vms:
           env: NICO_E2E_DPU_TOKEN
 
   nico-dpu-2:
-    profile: network-services/dpu
+    image: network-services/dpu
     nics:
       - network: workload-2
         mac: 52:54:00:12:22:01

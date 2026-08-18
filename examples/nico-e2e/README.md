@@ -62,12 +62,10 @@ hardware boundary; it does not create Core rows or host/DPU associations.
 
 Requirements are Linux/KVM, QEMU, Packer 1.14 or newer, at least 40 GiB of
 available RAM, and enough host storage for three sparse 40 GiB controller
-disks. Build the repository-local CLI, install the repository's profile suite,
-and run:
+disks. Build the repository-local CLI and run:
 
 ```sh
 just build
-go install ./examples/vm-profile-network-services
 export NICO_E2E_TOWER_TOKEN="$(openssl rand -hex 32)"
 export NICO_E2E_DPU_TOKEN="$(openssl rand -hex 32)"
 ./examples/nico-e2e/run-control-plane.sh
@@ -261,7 +259,9 @@ example scope. Scaling is a same-stack source change: add the new
 `workload-*`, DPU, workload, and BMC entries to [`vm.yaml`](vm.yaml); extend the
 inventory in [`tower/nico-agent-enroll.sh`](tower/nico-agent-enroll.sh); update
 [`verify-nico.sh`](verify-nico.sh) and the NICo acceptance tests; then rebuild
-the tower and DPU profile images and rerun the complete live acceptance.
+the tower and DPU images and rerun the complete live acceptance. The
+roadmap in [`TODO/nico-e2e-lab.md`](../../TODO/nico-e2e-lab.md) tracks replacing
+that fixed inventory with the add-on-stack flow above.
 
 Run the destructive create/delete/recreate proof independently with:
 

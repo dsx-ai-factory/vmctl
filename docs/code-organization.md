@@ -45,20 +45,13 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   and JSON output.
 - `internal/image` owns typed image build, local import/export, deletion, and
   pruning capabilities. Build owns managed SSH identity preparation, builder
-  invocation, profile metadata validation, and immutable publication. Transfer
+  invocation, and immutable publication. Transfer
   owns path/stream selection, envelope verification, temporary storage,
   identity allocation, atomic file export, imported catalog publication, and
   cleanup; registry pull composes the same artifact-import method. Deletion owns
   dependent cleanup through `MachineService`, transactional stale-catalog
   checks, shared-artifact retention, filesystem safety validation, and orphan
   diagnostics. Image command adapters retain only syntax and rendering.
-- `internal/profile` owns catalog observation, profile/image selection, embedded
-  profile resolution, bounded build-context staging, digest-verified extraction,
-  cleanup, and delegation to `ImageService`. `CatalogService` joins discovered
-  definitions with local images, classifies build status, and applies the same
-  missing/stale/architecture rules for direct machine and stack planning.
-  Profile adapters render typed catalog entries or definitions; the build
-  adapter supplies a profile name and renders the resulting image identity.
 - `internal/ociregistry` owns both the low-level OCI Distribution client and a
   typed transfer service. The transfer service composes `ImageService`, owns
   operation timeouts, credential-backed transport construction, owner-only
@@ -75,9 +68,18 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   write transaction to close races.
 - `internal/machinespec` owns canonical desired-machine precedence,
   provenance, copying, cross-field validation, and comparison with durable
-  machine registrations. It has no dependency on CLI, stack, profile
-  resolution, lifecycle, or state packages; adapters resolve references before
+  machine registrations. It has no dependency on CLI, stack, lifecycle, or
+  state packages; adapters resolve references before
   calling it.
+- `internal/tool/qemu` is the semantic third-party boundary for QEMU launch,
+  QMP control, process observation, and port forwarding. It alone constructs
+  QEMU arguments or speaks QMP. Its deterministic `dryrun` implementation
+  maintains runtime state, records typed actions, and injects failures for
+  integration tests. `internal/backend/qemu` maps VM domain values into that
+  contract and maps typed tool failures into product diagnostics.
+- New production shell-outs belong under `internal/tool`. An acceptance source
+  test rejects new `os/exec` and `internal/subprocess` imports elsewhere and
+  tracks the explicit legacy files still awaiting extraction.
 
 The 2026-08-15 review made these structural changes without changing package
 APIs or user-visible behavior:

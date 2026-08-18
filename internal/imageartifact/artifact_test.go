@@ -56,8 +56,6 @@ func TestWriteReadRoundTrip(t *testing.T) {
 		Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, SSHUser: "ubuntu",
 		SizeBytes: int64(len(payload)), ContentDigest: digest(payload), Managed: true,
 		IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC().Truncate(time.Second),
-		ProfileSuite: "network", ProfileName: "dhcp", ProfileProtocol: 1,
-		ProfileDefinitionDigest: "sha256:" + strings.Repeat("b", 64), ProfileBuildDigest: "sha256:" + strings.Repeat("c", 64),
 	}
 	image.Hash, _ = Hash(image)
 	var archive bytes.Buffer
@@ -69,7 +67,7 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Hash != image.Hash || got.ContentDigest != image.ContentDigest || got.Format != image.Format || got.ProfileSuite != image.ProfileSuite || got.ProfileName != image.ProfileName || got.ProfileDefinitionDigest != image.ProfileDefinitionDigest || got.ProfileBuildDigest != image.ProfileBuildDigest {
+	if got.Hash != image.Hash || got.ContentDigest != image.ContentDigest || got.Format != image.Format {
 		t.Fatalf("imported image = %#v", got)
 	}
 	if source.Name != image.Tag || source.Version != image.Version || !source.CreatedAt.Equal(image.CreatedAt) {
@@ -97,6 +95,32 @@ func TestReadRejectsTruncatedArtifact(t *testing.T) {
 	_, _, err := Read(bytes.NewReader(data[:len(data)/2]), filepath.Join(t.TempDir(), "out.raw"))
 	if err == nil {
 		t.Fatal("truncated artifact succeeded")
+	}
+}
+
+func TestReadDiscardsRetiredProfileProvenance(t *testing.T) {
+	payload := []byte("verified disk")
+	manifest := testManifest(t, payload)
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["profile"] = map[string]any{
+		"suite": "legacy", "name": "node", "protocol": 1,
+		"definitionDigest": "sha256:" + strings.Repeat("a", 64),
+		"buildDigest":      "sha256:" + strings.Repeat("b", 64),
+	}
+	encoded, err = json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := testArchive(t, encoded, manifest.Disk.Name, payload, "")
+	if _, _, err := Read(bytes.NewReader(archive), filepath.Join(t.TempDir(), "disk.raw")); err != nil {
+		t.Fatalf("Read legacy artifact: %v", err)
 	}
 }
 

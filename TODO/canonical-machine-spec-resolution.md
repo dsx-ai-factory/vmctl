@@ -16,8 +16,8 @@ exact `build/bin/vm` path.
 
 ## Motivation
 
-Imperative machine commands, stack YAML, project configuration, image metadata,
-and VM profiles all contribute values to a machine definition. Today those
+Imperative machine commands, stack YAML, project configuration, and image
+metadata all contribute values to a machine definition. Today those
 inputs are resolved and compared along more than one code path, especially in
 `internal/cli/machine.go` and `internal/cli/stack.go`. That makes precedence,
 validation, persistence, and drift behavior harder to change safely because a
@@ -29,10 +29,10 @@ mutation begins.
 
 ## Scope
 
-- Define one internal resolved-machine specification shared by imperative,
-  stack, and profile-backed workflows.
-- Define explicit precedence for platform, project, image, suite, profile,
-  stack, and command-line values.
+- Define one internal resolved-machine specification shared by imperative and
+  stack workflows.
+- Define explicit precedence for platform, project, image, stack, and
+  command-line values.
 - Centralize default application, normalization, cross-field validation, and
   source-aware conflict diagnostics.
 - Preserve enough provenance to explain effective values and compare declared
@@ -43,7 +43,7 @@ mutation begins.
 
 ## Non-goals
 
-- Removing project configuration, stack YAML, profiles, image defaults, or CLI
+- Removing project configuration, stack YAML, image defaults, or CLI
   flags.
 - Changing documented precedence or accepted configuration as an incidental
   consequence of the refactor.
@@ -64,9 +64,9 @@ vm stack validate
 vm stack up
 ```
 
-Introduce an internal input model for canonical image, profile, and attachment
+Introduce an internal input model for canonical image and attachment
 references plus explicit override layers, and a `ResolvedMachineSpec`
-containing canonical image identity, profile provenance, architecture, machine
+containing canonical image identity, architecture, machine
 type, CPU model and count, memory, firmware, NICs, egress policy, guest
 environment, and readiness and health configuration. Reference lookup remains
 at the application boundary so resolution itself stays pure. Each value that
@@ -81,8 +81,8 @@ separate concern.
 
 1. Completed 2026-08-17: inventory every machine-setting source, current
    default, precedence rule, validator, persisted field, and drift comparison.
-2. Completed 2026-08-17: add characterization tests that feed equivalent CLI,
-   stack, and profile declarations through existing behavior and record exact
+2. Completed 2026-08-17: add characterization tests that feed equivalent CLI
+   and stack declarations through existing behavior and record exact
    diagnostics.
 3. Completed 2026-08-17: define source-layer input and resolved specification
    types in the dependency-neutral `internal/machinespec` package.
@@ -104,7 +104,7 @@ separate concern.
 - Equivalence tests proving CLI and stack inputs produce the same resolved
   specification when they express the same machine.
 - Exact structured-diagnostic tests for invalid and conflicting values.
-- Golden persistence and drift tests covering profiles, multiple NICs, guest
+- Golden persistence and drift tests covering multiple NICs, guest
   environment, readiness, health, firmware, and architecture.
 - Existing imperative and checked-in stack acceptance through
   `build/bin/vm --state-dir .state`.
@@ -118,7 +118,7 @@ separate concern.
   validation implementation.
 - Stack drift compares canonical desired intent with persisted resolved state
   instead of independently reimplementing resolution.
-- Existing supported machine, stack, project, image, and profile inputs retain
+- Existing supported machine, stack, project, and image inputs retain
   behavior and diagnostics or have explicitly reviewed compatibility notes.
 - Adding a machine option does not require separate defaulting and validation
   implementations for CLI and stack workflows.
@@ -133,12 +133,6 @@ separate concern.
 
 ## Unresolved decisions
 
-- Should explicitly selecting the same built-in profile used by the platform
-  default become distinguishable from accepting that default? The current flag
-  adapter cannot distinguish those cases and records the effective built-in as
-  platform-selected.
-- How should image metadata and profile constraints report a conflict when
-  neither source is an operator override?
 - Which normalized specification should future stack plan and lockfile formats
   expose without freezing an internal Go structure?
 
@@ -146,7 +140,7 @@ separate concern.
 
 - `internal/machinespec` owns the canonical input, resolved value, precedence,
   provenance, and cross-field validation without depending on CLI, stack,
-  profile resolution, lifecycle, or state packages.
+  lifecycle, or state packages.
 - Provenance is transient. It records effective field sources and environment
   variable names, never guest environment values.
 - The resolved specification is secret-bearing application input and remains

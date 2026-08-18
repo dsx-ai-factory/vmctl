@@ -137,7 +137,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 	sourceStore := state.New(sourceDirectory)
 	want, err := sourceStore.PublishImage(t.Context(), domain.Image{
-		ID: "registry-source", Tag: "profile/ubuntu/worker", DiskPath: disk,
+		ID: "registry-source", Tag: "ubuntu/worker", DiskPath: disk,
 		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048,
 		SSHUser: "vm", CreatedAt: time.Now().UTC(),
 	})
@@ -394,8 +394,6 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	sourceImage, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "source-version", Tag: "demo/base", DiskPath: disk, Format: "qcow2",
 		Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, CreatedAt: time.Now().UTC().Add(-time.Hour),
-		ProfileSuite: "network", ProfileName: "dhcp", ProfileProtocol: 1,
-		ProfileDefinitionDigest: "sha256:" + strings.Repeat("a", 64), ProfileBuildDigest: "sha256:" + strings.Repeat("b", 64),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -424,7 +422,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(images) != 1 || images[0].Tag != "copied/base" || images[0].Version != 1 || images[0].Hash != sourceImage.Hash || images[0].ProfileSuite != sourceImage.ProfileSuite || images[0].ProfileName != sourceImage.ProfileName || images[0].ProfileDefinitionDigest != sourceImage.ProfileDefinitionDigest || images[0].ProfileBuildDigest != sourceImage.ProfileBuildDigest {
+	if len(images) != 1 || images[0].Tag != "copied/base" || images[0].Version != 1 || images[0].Hash != sourceImage.Hash {
 		t.Fatalf("imported images = %#v", images)
 	}
 	if !images[0].CreatedAt.After(sourceImage.CreatedAt) {

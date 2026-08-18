@@ -20,8 +20,8 @@ is old.
 ## Scope
 
 - Inventory compatibility behavior across CLI aliases, YAML and project
-  configuration, SQLite migrations, image artifacts, profiles, network-pair
-  protocols, and persisted fallback fields.
+  configuration, SQLite migrations, image artifacts, network-pair protocols,
+  persisted fallback fields, and migration-only data from retired features.
 - Classify each path as supported, deprecated with a published window,
   migration-only, or undocumented internal behavior.
 - Add characterization fixtures for every supported old representation.
@@ -62,7 +62,7 @@ they are not inferred from scattered branches.
    `TODO/release-and-compatibility.md` before changing behavior.
 3. Add missing fixtures and upgrade tests for every supported path.
 4. Consolidate CLI and configuration aliases at parse boundaries.
-5. Consolidate persisted-state, artifact, profile, and pairing compatibility at
+5. Consolidate persisted-state, artifact, and pairing compatibility at
    their respective decode or migration boundaries.
 6. Propose deprecation or retirement only as separate reviewed changes with
    release notes, detection, migration guidance, and the promised support
@@ -73,7 +73,7 @@ they are not inferred from scattered branches.
 ## Verification strategy
 
 - Golden fixtures for every supported SQLite schema, YAML form, image artifact,
-  profile protocol, and network-pair protocol version.
+  and network-pair protocol version, including migration-only retired fields.
 - Tests proving legacy and current inputs normalize to equivalent canonical
   values where their semantics are equivalent.
 - Exact tests for canonical and compatibility CLI aliases, including warnings

@@ -34,13 +34,13 @@ func TestBehavioralDPUExampleTopology(t *testing.T) {
 		}
 	}
 	dpu := config.VMs["behavioral-dpu"]
-	if dpu.Profile != "network-services/dpu" || len(dpu.NICs) != 2 ||
+	if dpu.Image != "network-services/dpu" || len(dpu.NICs) != 2 ||
 		dpu.NICs[0].Network != "host-link" || dpu.NICs[1].Network != "fabric" {
 		t.Fatalf("behavioral DPU does not preserve host/fabric NIC order: %+v", dpu)
 	}
 	host := config.VMs["dpu-host"]
 	peer := config.VMs["fabric-peer"]
-	if host.Profile != "network-services/endpoint" || peer.Profile != host.Profile ||
+	if host.Image != "network-services/endpoint" || peer.Image != host.Image ||
 		host.NICs[0].IP != "10.90.0.2/24" || peer.NICs[0].IP != "10.90.0.3/24" {
 		t.Fatalf("endpoint configuration is invalid: host=%+v peer=%+v", host, peer)
 	}
@@ -48,7 +48,7 @@ func TestBehavioralDPUExampleTopology(t *testing.T) {
 
 func TestBehavioralDPUExampleOwnsForwardingInsideGuest(t *testing.T) {
 	root := filepath.Join("..", "..")
-	dpuImage := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "Image.pkr.hcl")
+	dpuImage := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "Image.pkr.hcl")
 	for _, want := range []string{
 		"openvswitch-switch", "DPU_HOST_MAC", "DPU_FABRIC_MAC",
 		"ovs-vsctl --may-exist add-br", "add-port \"$DPU_BRIDGE\" host0",
@@ -72,9 +72,9 @@ func TestBehavioralDPUExampleOwnsForwardingInsideGuest(t *testing.T) {
 
 func TestBehavioralDPUAdapterIsFailClosedAndNICoIdentified(t *testing.T) {
 	root := filepath.Join("..", "..")
-	image := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "Image.pkr.hcl")
-	adapter := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "nico-fnn-adapter.py")
-	agentService := readBehavioralDPUFile(t, root, "examples", "vm-profile-network-services", "profiles", "dpu", "image", "vm-nico-dpu-agent.service")
+	image := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "Image.pkr.hcl")
+	adapter := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "nico-fnn-adapter.py")
+	agentService := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "vm-nico-dpu-agent.service")
 	for _, want := range []string{"nico-fnn-adapter", "ovs-vsctl --if-exists del-br br-vpc", "DPU_BOOTSTRAP_TOKEN", "DPU_FABRIC_ADDRESS", "DPU_ADMIN_MAC", "DPU_FACTORY_MAC", "rename_interface \"$DPU_ADMIN_MAC\" admin0", "NICO_PXE_URL", "00-vm-nico-fabric.network", "Address=$fabric_address", "01-vm-nico-admin.network", "Name=admin0", "DHCP=ipv4", "ClientIdentifier=mac", "UseRoutes=no", "vm-nico-dpu-agent.service"} {
 		if !strings.Contains(image, want) {
 			t.Fatalf("DPU adapter image contract is missing %q", want)

@@ -20,13 +20,13 @@ and, if so, where their ownership boundary belongs.
 ## Scope
 
 - Inventory repeated guest-image files, packages, scripts, services, metadata,
-  and cleanup steps across examples and profile-owned images.
+  and cleanup steps across examples and standalone images.
 - Start with vsock-backed SSH access and identify other candidates only when
   they have multiple real consumers.
 - Define what makes a component portable across distributions, architectures,
   image builders, and standalone build contexts.
 - Compare repository-owned component assets, staged build-context fragments,
-  Packer-native composition, profile-suite assets, and a small `vm build`
+  Packer-native composition, shared authoring assets, and a small `vm build`
   component mechanism.
 - Make component selection explicit and visible in image source rather than
   injecting behavior into every image implicitly.
@@ -77,7 +77,7 @@ The resolved image version should record component identity for inspection and
 reproducibility if component selection affects the published artifact.
 
 The evaluation must also consider a no-new-CLI result in which shared assets
-are staged explicitly by repository tooling or packaged by profile suites. A
+are staged explicitly by repository tooling. A
 plain shared directory is insufficient if it makes build contexts depend on a
 particular repository layout or silently recreates cross-example imports.
 
@@ -87,9 +87,8 @@ particular repository layout or silently recreates cross-example imports.
    package dependencies, distribution assumptions, and security effects.
 2. Extract the vsock-to-SSH behavior into a reference component prototype
    without migrating existing images.
-3. Exercise the prototype in at least one ordinary Packer directory and one
-   profile-owned embedded build, including builds outside the repository
-   checkout.
+3. Exercise the prototype in at least two ordinary Packer directories,
+   including builds outside the repository checkout.
 4. Compare the candidate mechanisms for source clarity, portability, builder
    coupling, diagnostics, cache behavior, provenance, and upgrade handling.
 5. Select and document a component contract, or record why explicit local
@@ -151,8 +150,8 @@ particular repository layout or silently recreates cross-example imports.
 
 ## Unresolved decisions
 
-- Should reusable components be a `vm build` feature, Packer-level assets,
-  profile-suite assets, or repository authoring helpers with no runtime API?
+- Should reusable components be a `vm build` feature, Packer-level assets, or
+  repository authoring helpers with no runtime API?
 - Should the first component own only the vsock-to-TCP bridge, or also install
   and configure the guest SSH server and readiness metadata?
 - How should components declare and install distribution-specific packages?

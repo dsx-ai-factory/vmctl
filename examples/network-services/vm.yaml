@@ -1,0 +1,11 @@
+name: network-services-images
+
+images:
+  network-services/dhcp-server:
+    build: dhcp-server
+  network-services/dpu:
+    build: dpu
+  network-services/endpoint:
+    build: endpoint
+  network-services/pxe-server:
+    build: pxe-server

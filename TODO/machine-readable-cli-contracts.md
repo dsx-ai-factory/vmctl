@@ -47,7 +47,7 @@ documented representation.
 
 1. Inventory command output, consumers, and existing JSON shapes.
 2. Specify common envelopes, identifiers, time/duration rules, and errors.
-3. Convert list, inspect, image, network, profile, health, and stack read paths.
+3. Convert list, inspect, image, network, health, and stack read paths.
 4. Publish generated or hand-audited JSON Schemas and golden fixtures.
 5. Add stack and project configuration schemas with editor examples.
 6. Document compatibility and deprecation rules under the release policy.

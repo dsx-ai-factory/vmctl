@@ -5,7 +5,6 @@ disk for three sparse controller disks.
 
 ```sh
 just build
-go install ./examples/vm-profile-network-services
 export NICO_E2E_TOWER_TOKEN="$(openssl rand -hex 32)"
 export NICO_E2E_DPU_TOKEN="$(openssl rand -hex 32)"
 ./examples/nico-e2e/run-control-plane.sh

@@ -14,9 +14,7 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/machinespec"
 	vmnetwork "github.com/awrenn/vm/internal/network"
-	vmprofile "github.com/awrenn/vm/internal/profile"
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
@@ -104,17 +102,6 @@ func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []
 				return code
 			}
 		}
-		profiles := make(map[string]struct{})
-		for _, vm := range config.VMs {
-			if vm.Profile != "" && strings.Contains(vm.Profile, "/") {
-				profiles[vm.Profile] = struct{}{}
-			}
-		}
-		for _, name := range vmstack.SortedKeys(profiles) {
-			if code := c.profileBuild(ctx, []string{name}); code != 0 {
-				return code
-			}
-		}
 		return 0
 	}
 	for _, target := range selected {
@@ -124,19 +111,17 @@ func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []
 			}
 			continue
 		}
-		if vm, ok := config.VMs[target]; ok && vm.Profile != "" {
-			if code := c.profileBuild(ctx, []string{vm.Profile}); code != 0 {
+		if vm, ok := config.VMs[target]; ok {
+			image, declared := config.Images[vm.Image]
+			if !declared {
+				return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target has no declared build", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}, {Label: "image", Value: vm.Image}}, Hint: "select an image declared in the stack's images section"})
+			}
+			if code := c.build(ctx, []string{image.Build}, vm.Image); code != 0 {
 				return code
 			}
 			continue
 		}
-		if strings.Contains(target, "/") {
-			if code := c.profileBuild(ctx, []string{target}); code != 0 {
-				return code
-			}
-			continue
-		}
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}}, Hint: "select a declared image, a profiled VM, or a qualified profile"})
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}}, Hint: "select a declared image or VM"})
 	}
 	return 0
 }
@@ -175,23 +160,12 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 			}
 		}
 	}
-	profileCtx, profileCancel := context.WithTimeout(ctx, 30*time.Second)
-	defer profileCancel()
 	request := vmstack.UpRequest{Config: config, Machines: make(map[string]vmstack.ResolvedMachine, len(config.VMs))}
 	plannedNetworks := targets.Networks()
 	for _, name := range vmstack.SortedKeys(config.VMs) {
 		vm := config.VMs[name]
-		resolution, err := c.profileCatalogService().Resolve(profileCtx, vmprofile.ResolutionRequest{
-			Profile: vm.Profile, Image: vm.Image, ImageRequired: true,
-		})
+		image, err := c.Store.ResolveImage(ctx, vm.Image)
 		if err != nil {
-			return c.fail(err)
-		}
-		definition, image := resolution.Definition, resolution.Image
-		if err := machinespec.ValidateProfileNICs(name, machineProfileDefaults(definition), len(vm.NICs)); err != nil {
-			return c.fail(err)
-		}
-		if _, err := machinespec.ResolveEnvironment(machineProfileDefaults(definition), resolvedEnvironments[name]); err != nil {
 			return c.fail(err)
 		}
 		target, ok := targets.Machine(name)
@@ -199,7 +173,7 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "resolved stack machine target is missing", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "machine", Value: name}}})
 		}
 		spec, err := c.resolveStackMachineSpec(
-			ctx, config, name, vm, target.ID, image, definition, resolvedEnvironments[name], plannedNetworks,
+			ctx, config, name, vm, target.ID, &image, resolvedEnvironments[name], plannedNetworks,
 		)
 		if err != nil {
 			return c.fail(err)
@@ -212,7 +186,7 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 			})
 		}
 		request.Machines[name] = vmstack.ResolvedMachine{
-			Spec: spec, Image: *image, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
+			Spec: spec, Image: image, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
 		}
 	}
 	plan, err := service.PlanUp(config, targets, request)

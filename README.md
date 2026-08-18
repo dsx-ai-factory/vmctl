@@ -2,8 +2,8 @@
 
 `vm` is a small, local-first virtual machine toolkit for direct QEMU hosts.
 It aims to make VM lifecycle, flat L2 lab networks, PXE booting, and reusable
-Go-based profiles feel as approachable as a container CLI without hiding the
-machine model.
+images feel as approachable as a container CLI without hiding the machine
+model.
 
 Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) to build a two-VM Ubuntu
 lab, exercise `vm start` and `vm stop`, create networks, and connect a network
@@ -117,24 +117,16 @@ readiness and health checks as described in
 configuration through `/etc/vm/environment`. See
 [docs/project-config.md](docs/project-config.md) for per-project global defaults.
 
-## Go VM profile suites
+## Reusable network-service images
 
-Profile suites are ordinary Go executables that embed YAML VM defaults and
-complete Packer build directories. One `vm-profile-<suite>` executable can
-provide several qualified profiles without Go's fragile same-toolchain `.so`
-plugin constraint. Image builds remain explicit and publish normal versioned
-images.
+Reusable VM roles are ordinary Packer build directories declared as stack
+images. Builds remain explicit and publish normal versioned images.
 
 ```sh
-go install ./examples/vm-profile-network-services
-vm profile list
-vm profile inspect network-services/dhcp-server
-vm profile build network-services/dhcp-server
-vm run --name dhcp --profile network-services/dhcp-server
+vm stack build -f examples/network-services/vm.yaml
+vm stack up -f examples/behavioral-dpu/vm.yaml
 ```
 
-See [docs/vm-profiles.md](docs/vm-profiles.md) and
-[examples/vm-profile-network-services](examples/vm-profile-network-services)
-for the complete suite layout. The
-[behavioral DPU example](examples/behavioral-dpu) composes its endpoint and OVS
-DPU profiles across separate host-facing and fabric networks.
+See [examples/network-services](examples/network-services) for the image build
+directories. The [behavioral DPU example](examples/behavioral-dpu) composes its
+endpoint and OVS DPU images across separate host-facing and fabric networks.

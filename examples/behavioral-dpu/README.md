@@ -9,13 +9,13 @@ Open vSwitch to bridge its `host0` and `fabric0` ports.
 dpu-host -- host-link -- behavioral-dpu/OVS -- fabric -- fabric-peer
 ```
 
-The endpoint and DPU images come from the embedded
-`vm-profile-network-services` suite. Stable stack-provided MAC addresses are
+The endpoint and DPU images come from ordinary build directories in
+`examples/network-services`. Stable stack-provided MAC addresses are
 delivered with runtime environment values, and each image's first-boot hook
 uses those identities to name and configure its interfaces. SSH and readiness
 remain available through vsock rather than an out-of-band dataplane bypass.
 
-Build the repository binaries, then build, boot, and verify the profiles:
+Build the repository binaries, then build, boot, and verify the images:
 
 ```sh
 just build
