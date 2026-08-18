@@ -110,47 +110,37 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   test rejects `os/exec` and `internal/subprocess` imports elsewhere, with only
   `internal/subprocess` itself exempt as the shared managed-command mechanism.
 
-The 2026-08-15 review made these structural changes without changing package
-APIs or user-visible behavior:
+Earlier responsibility-based splits moved command dispatch, command families,
+image operations, and image persistence out of the original general CLI and
+store files. Test helpers remain package-local so family tests can share one
+fixture without introducing a second public abstraction.
 
-- `internal/cli/cli.go` fell from about 1,810 to 797 lines and later to about
-  640 lines after command dispatch moved to `harness.go`. It retains dependency
-  assembly, shared operation helpers, and rendering. Machine, image, and
-  image-transfer implementations live in `machine.go`, `image.go`, and
-  `image_transfer.go` in the same package.
-- `internal/state/store.go` fell from about 887 to 535 lines. It retains the
-  shared store and machine/network transactions; image catalog transactions
-  now live beside artifact publication in `images.go`.
-- `internal/cli/cli_test.go` fell from 1,490 to 896 lines. Image and stack
-  scenarios now live in `image_test.go` and `stack_test.go`.
-- `internal/state/store_test.go` fell from more than 1,100 to 796 lines. Image
-  persistence, integrity, deletion, and concurrency scenarios now live in
-  `images_test.go`.
+## Current large-file review
 
-Test helpers remain package-local and may be shared across test files. Keeping
-the fakes near the general CLI harness avoids a second abstraction layer while
-the test names and behavior-specific files remain directly navigable.
+The source inventory was refreshed on 2026-08-18. Every Go file above the
+advisory 500-line signal has an explicit decision; generated output, `.state`,
+vendored dependencies, and build artifacts are excluded.
 
-## Reviewed files retained as cohesive
+| File | Lines | Decision |
+| --- | ---: | --- |
+| `internal/state/store_test.go` | 1,171 | Retain the store-wide security, schema, sequential migration, machine/network constraint, and transaction fixtures together. Resource-specific image tests remain separate; new resource families should not grow this file. |
+| `internal/cli/cli_test.go` | 1,055 | Retain shared CLI dependencies/fakes plus general dispatch, project state, core machine, health, completion, and diagnostic cases. Substantial command families continue to use dedicated test files. |
+| `internal/stack/service.go` | 831 | Keep target resolution, change planning, snapshot revalidation, and ordered up/stop/down effects in one stack ownership state machine. Rendering and CLI syntax remain outside this package. |
+| `internal/state/images.go` | 703 | Keep image publication, integrity, resolution, deletion, pruning, artifact references, and their transactional invariants in one resource persistence file. |
+| `internal/state/store.go` | 650 | Keep shared machine/network transactions and store-wide constraints together; image persistence and new resource domains belong in dedicated files. |
+| `internal/state/codec.go` | 553 | Keep SQLite row hydration/insertion codecs centralized so schema-to-domain mappings can be audited in one place. |
+| `internal/cli/image_test.go` | 529 | Keep image build, registry credential, push/pull, catalog, deletion, and local transfer CLI scenarios with their shared image fixture. |
+| `internal/stack/config.go` | 519 | Keep strict YAML decoding, normalization, environment/probe handling, reference validation, dependency validation, and normalized marshaling visible as one schema contract. |
+| `internal/network/linux.go` | 518 | Keep attachment preparation/release and their shared namespace-consumer coordination together; export and pair runtimes remain separate services. |
+| `internal/acceptance/nico_e2e_examples_test.go` | 515 | Keep the single NICo example's topology and workflow source-contract acceptance together so the pinned multi-file scenario is reviewed as one unit. |
+| `internal/network/linux_test.go` | 512 | Keep attachment, cleanup/retry, namespace isolation, export, and observation tests with the shared dry IP fixture used by that runtime boundary. |
+| `internal/cli/stack_test.go` | 505 | Keep stack CLI integration for idempotency, external networks, teardown dependencies, environment resolution, and non-mutating validation in one family suite. |
+| `internal/cli/machine.go` | 505 | Keep imperative run/create input resolution, shell, health, inspection, and lifecycle adaptation together; multi-effect lifecycle operations remain in `internal/lifecycle`. |
 
-Every file above 500 lines after the review has an explicit decision:
-
-| File | Decision |
-| --- | --- |
-| `internal/cli/cli_test.go` | Keep the general CLI, machine, health, completion, and diagnostic harness together; command families with substantial scenarios have dedicated test files. |
-| `internal/cli/cli.go` | Keep dependency defaults, shared operation helpers, and output rendering together. Public parsing and dispatch belong in `harness.go`; command implementations belong in family files. |
-| `internal/state/store_test.go` | Keep generic store lifecycle, schema, migration, machine, network, and transaction tests together; resource-specific image tests are separate. |
-| `internal/cli/stack.go` | Keep stack orchestration together because validation, dependency ordering, reconciliation, rollback, and down are one ownership transaction. |
-| `internal/cli/machine.go` | Keep imperative machine input resolution, inspection, health, shell, and lifecycle command adaptation together; multi-effect creation, cloning, runtime control, and destruction belong to `internal/lifecycle`. Port-publication syntax and rendering remain in `internal/cli/publish.go`, while publication lookup, QMP/state coordination, and compensation belong to the machine service. Direct CLI destruction, forced image-dependent cleanup, and stack teardown pass explicit policy to the same machine service. |
-| `internal/stack/config.go` | Keep strict YAML decoding, normalization, reference validation, and dependency validation visible as one configuration contract. |
-| `internal/state/images.go` | Keep image catalog transactions and immutable artifact publication together so identity and deletion invariants remain reviewable in one resource domain. |
-| `internal/image/service.go` | Keep shared image service dependencies plus direct deletion/prune orchestration together; image build execution lives in `internal/image/build.go`, local artifact transfer lives in `internal/image/transfer.go`, catalog transactions remain in `internal/state`, and machine destruction remains in `internal/lifecycle`. |
-| `internal/state/codec.go` | Keep persisted row codecs centralized so the SQLite schema-to-domain mapping can be audited without crossing resource files. |
-| `internal/state/store.go` | Keep shared machine/network transaction behavior and store-wide constraints together; new resource-specific persistence should use a resource file. |
-
-No large shell script or other non-generated source file crossed the 500-line
-review signal. Generated output, `.state`, vendored dependencies, and build
-artifacts are excluded from the inventory.
+The two test harnesses above 1,000 lines have recorded cohesion reasons rather
+than an automatic exception. Their next additions should prefer an existing
+behavior-specific test file or introduce one when a new command/resource
+vocabulary appears.
 
 ## Future review guidance
 

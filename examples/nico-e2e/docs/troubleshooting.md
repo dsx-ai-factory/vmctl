@@ -13,10 +13,11 @@ initialization, Helm waits, and External Secrets reconciliation can take many
 minutes on this workstation-sized K3s cluster. Tower publishes progress and
 bounded failure diagnostics instead of requiring guest shell access.
 
-Known boundary: the current tier has not yet closed the gap from prerequisite
-bootstrap through successful DPU machine-identity reporting in one complete
-run. Preserve tower health output and workload diagnostics before destroying a
-failed stack.
+The automated base workflow ends after successful DPU machine identity and
+host/DPU association. PXE/scout readiness and VPC lifecycle are a separate
+tower-operated stage. Preserve tower health output and workload diagnostics
+before destroying a failed stack, and do not interpret base health alone as
+proof that the VPC stage ran.
 
 Cleanup is declarative:
 

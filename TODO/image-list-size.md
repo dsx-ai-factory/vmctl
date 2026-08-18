@@ -3,6 +3,8 @@
 Status: planned; managed image artifact byte size is already persisted as
 `Image.SizeBytes`, but the human image listing does not display it.
 
+Priority: LOW
+
 ## Motivation
 
 `vm image list` currently shows hash, name, version, creation time, and whether

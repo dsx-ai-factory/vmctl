@@ -43,3 +43,7 @@ cluster and never exports that credential to the host.
 
 The host observes tower health and published APIs only. It does not run Helm,
 edit NICo state, or use `vm shell`.
+
+This base workflow ends after enrollment and host/DPU association. It does not
+automatically advance hosts through PXE/scout or run the separately accepted
+VPC create/delete/recreate stage.

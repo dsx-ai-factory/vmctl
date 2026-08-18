@@ -2,6 +2,8 @@
 
 Status: proposed; not implemented
 
+Priority: MEDIUM
+
 ## Motivation
 
 Some development, CI, nested-virtualization, and backup hosts cannot create KVM

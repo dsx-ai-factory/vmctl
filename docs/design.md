@@ -36,7 +36,9 @@
 - `vm ls -q` prints canonical machine UUIDs only. `vm destroy` accepts one or
   more targets, allowing `vm destroy $(vm ls -q)` for bulk cleanup. Passing
   `-f` immediately terminates running or frozen targets before removing them.
-- `vm run` is detached by default. `--attach` requests foreground operation.
+- `vm run` is detached. The parser recognizes `--attach`, but the current
+  runtime rejects it with an unsupported diagnostic before mutation; there is
+  no foreground console contract.
 - `vm shell <machine>` opens an interactive shell over a host-private transport
   and must not require the caller to know the guest IP address. Supplying a
   `--` followed by a command and its arguments after the machine, for example
@@ -97,8 +99,9 @@
   public CLI.
 - `--allow-egress` does not alter the ordinary L2 network and does not place a
   VM on the host's physical LAN.
-- A future `--bridge-host <bridge>` may explicitly attach a NIC to an existing
-  host bridge. It is a different capability from host-provided egress.
+- Direct attachment to an administrator-owned host bridge is not supported.
+  Explicit host access uses a managed network export and remains distinct from
+  host-provided egress.
 - The underlay preserves Ethernet semantics so guests may run overlays such as
   Calico VXLAN. `vm` owns underlay MTU validation and propagation.
 - `vm network export <network>` publishes one stable host veth for a managed

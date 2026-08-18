@@ -2,6 +2,8 @@
 
 Status: planned
 
+Priority: MEDIUM
+
 ## Motivation
 
 Machines currently receive one writable overlay derived from their boot image.

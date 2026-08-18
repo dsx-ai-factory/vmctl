@@ -21,9 +21,10 @@ requires after enrollment. NICo's authoritative DNS remains available inside
 the cluster. The lab-only 60-second lease
 (30-second renewal, 45-second rebinding) ensures BMC DHCP discovery is refreshed
 after asynchronous site registration. Tower requires Kea to remain Ready
-without restarting before BMC discovery can proceed. The current tier consumes
-PXE cloud-init and its bootstrap CA for DPU-agent identity; PXE operating-system
-artifacts and host scout belong to the next acceptance tier.
+without restarting before BMC discovery can proceed. The base deployment
+consumes PXE cloud-init and its bootstrap CA for DPU-agent identity. PXE
+operating-system artifacts and host scout are prerequisites of the separate
+VPC lifecycle stage, not part of control-plane bring-up.
 
 In NICo's site model, `10.121.0.0/24` is an underlay OOB segment so Site
 Explorer can scan its Redfish endpoints. The separate `10.124.0.0/24` admin

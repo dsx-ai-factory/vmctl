@@ -67,8 +67,9 @@ visible in stack YAML; values obtained through `valueFrom.env` are not written
 to normalized stack output, but both forms are visible in SQLite state, `vm
 inspect`, the machine-owned seed image, and the guest file. This is sufficient
 for disposable test-cluster credentials but is not protected secret storage.
-First-class secret objects, protected persistence, and `valueFrom.secret` are a
-separate planned capability.
+First-class secret objects, protected persistence, and `valueFrom.secret` are
+not supported. Use this mechanism only for values that may safely exist in all
+of the plaintext locations above.
 
 The initial lifecycle is immutable and first-boot-oriented. The environment
 file and any configuration rendered from it remain on the guest disk across

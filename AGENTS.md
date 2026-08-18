@@ -55,17 +55,29 @@
 ## Planned work
 
 - Keep work that is agreed but not yet implemented in `TODO/`.
+- Keep `TODO/README.md` as the authoritative roadmap index. Every active TODO
+  must appear exactly once with its status, priority, dependencies or overlap,
+  and next decision.
 - Use one kebab-case Markdown file per independently deliverable feature or
   project, for example `TODO/multi-nic-support.md`.
 - Do not combine unrelated roadmap items in one TODO file merely because they
   may land in the same release.
+- Use only `proposed`, `planned`, `in progress`, or `blocked` for TODO status,
+  and `HIGH`, `MEDIUM`, or `LOW` for priority. A blocked plan must name the
+  decision, authorization, environment, or external dependency preventing
+  progress.
 - Every TODO plan must state its status, motivation, scope, non-goals, proposed
   CLI and data model, implementation phases, verification strategy, acceptance
   criteria, risks, and unresolved decisions.
+- Update `TODO/README.md` in the same logical change whenever a TODO is added,
+  removed, renamed, reprioritized, changes status, changes dependencies or
+  overlap, or reaches a new next decision. A plan change is incomplete if the
+  index disagrees with it.
 - Plans describe intended behavior, not completed behavior. Durable contracts
   belong in `docs/` after implementation and acceptance.
 - Update an existing TODO file when its design changes instead of creating a
   second plan for the same feature.
 - When a plan is completed, transfer lasting design decisions to `docs/`, add
-  the relevant verification to `docs/implementation-status.md`, and remove the
-  completed TODO file in the same logical change.
+  the relevant verification to `docs/implementation-status.md`, remove the
+  completed TODO file, and remove its roadmap-index row in the same logical
+  change. Completed work must not remain in `TODO/README.md`.

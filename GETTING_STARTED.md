@@ -42,6 +42,11 @@ build/bin/vm --state-dir .state doctor
 On another supported Linux host, run the `doctor` command directly after the
 host installation.
 
+The executable also provides read-only `vm host deps` and `vm host setup`
+inspection plus explicit root-applied setup. Their supported platform,
+security, ownership, and verification boundaries are documented in
+[`docs/host-setup.md`](docs/host-setup.md).
+
 `doctor` should report all required checks as `ok`. The commands below use the
 repository-built binary and keep this checkout's state in `.state/`. Define a
 short shell function for the rest of this guide:

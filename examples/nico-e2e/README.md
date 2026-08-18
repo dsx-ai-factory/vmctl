@@ -4,10 +4,9 @@ Detailed stage documentation is organized in [`docs/`](docs/README.md):
 architecture, control-plane bring-up, tower deployment, DPU discovery, VPC
 lifecycle, and troubleshooting.
 
-This example is being built in acceptance tiers. The first runnable tier boots
-three dedicated K3s site-controller VMs, a separate `nico-tower` deployment
-VM, and two workload/real-agent DPU pairs with distinct host- and DPU-BMC
-guests for NVIDIA Infra Controller (NICo).
+The accepted lab boots three dedicated K3s site-controller VMs, a separate
+`nico-tower` deployment VM, and two workload/real-agent DPU pairs with distinct
+host- and DPU-BMC guests for NVIDIA Infra Controller (NICo).
 The controllers do not overlap with the managed dataplane VMs.
 
 The stack has five isolated L2 networks:
@@ -25,15 +24,17 @@ The stack has five isolated L2 networks:
 optional TCP proxy from `10.120.0.1:5000` to a registry listening on the host
 at `127.0.0.1:5000`. `nico-tower` also has a direct userspace egress NIC for
 chart and package access. Each site controller has a stable address and MAC on
-both lab networks. K3s uses only `enp0s3` on the site-controller plane; NICo
-service VIPs can later advertise over either plane.
+both lab networks. K3s uses only `enp0s3` on the site-controller plane; the
+accepted NICo service VIPs use that plane while OOB discovery remains
+separate.
 
 ## Execution and fidelity contract
 
-The finished example must execute every NICo setup, lifecycle demonstration,
-and application-level verification from `nico-tower`. The host may build images,
-start or stop the declarative stack through `vm`, and observe published results;
-it must not use `vm shell` to manufacture guest state or drive a demonstration.
+NICo setup, lifecycle mutations, and application-level verification belong in
+`nico-tower`. The host may build images, start or stop the declarative stack
+through `vm`, invoke checked-in stage wrappers, and observe published results;
+it must not use `vm shell` to manufacture guest state or directly program the
+dataplane.
 
 Tower automation must also remain feasible against a production NICo
 deployment. It may call supported NICo, Kubernetes, Redfish, DPU-agent, or other
@@ -106,12 +107,11 @@ NICo's authoritative DNS remains cluster-internal. Tower configures the PXE VIP
 to preserve source addresses, declares both Expected Machines, and lets Site
 Explorer form the predicted host/DPU relationships from the real BMC and agent
 discoveries. Tower verifies those relationships through Core's authenticated
-operator inventory. This tier consumes PXE cloud-init and its CA for DPU
-identity; PXE OS artifacts and host scout remain part of the next tier. The
-deployment intentionally skips the
-real DPF operator and Flow. This tier discovers and associates the
-two managed systems without an in-cluster machine simulator; PXE/scout is the
-next lifecycle tier.
+operator inventory. The base workflow consumes PXE cloud-init and its CA for
+DPU identity, discovers and associates the two managed systems without an
+in-cluster machine simulator, and intentionally skips the real DPF operator
+and Flow. PXE OS/scout readiness and VPC lifecycle are a separate
+tower-operated acceptance stage rather than part of `deploy-nico.sh`.
 
 The `nico-tower` image clones the exact `infra-controller` revision recorded in
 `versions.env` while the image is built. It also contains the checksum-pinned
@@ -144,10 +144,9 @@ and DPU BMCs to enter through NICo DHCP and Site Explorer, and observes each
 agent self-enroll through PXE. The pre-scout REST machine inventory intentionally
 omits predicted hosts, so tower uses Core's authenticated operator inventory to
 verify each host's BMC identity and DPU ID plus each DPU's host ID and discovery
-serial. This tier stops there: reaching `Ready` requires the subsequent
-PXE/scout lifecycle, so tower does not create instances or claim VPC acceptance
-yet. REST components use one replica in this workstation lab; Core Postgres and
-Vault retain three.
+serial. The base deployment stops at this association boundary. The separately
+accepted PXE/scout and VPC stage is not invoked automatically. REST components
+use one replica in this workstation lab; Core Postgres and Vault retain three.
 
 For a host-local unauthenticated registry, publish it on port 5000, tag the
 Core and REST images below `localhost:5000/nico`, and use
@@ -171,107 +170,26 @@ After deployment, rerun the durable NICo acceptance checks with:
 ./examples/nico-e2e/verify-nico.sh
 ```
 
-## Adding more DPU systems
+## Accepted scope and VPC evidence
 
-The live-accepted stack currently contains two composed systems and tower's
-enrollment inventory is explicitly defined for systems 1 and 2. Adding VM
-blocks alone is therefore not sufficient today: an added DPU may boot, but
-tower will not declare its Expected Machine or include its host/DPU association
-in the acceptance result.
+The accepted stack contains exactly two composed systems, and tower's
+enrollment inventory is explicit for those systems. Arbitrary add-on stacks,
+pair-local enrollment, data-driven inventory, attachment-count policy,
+multi-peer VXLAN, and EVPN are outside this example's contract. The durable
+fidelity boundary is recorded in
+[`docs/dpu-and-nico.md`](../../docs/dpu-and-nico.md).
 
-The intended scaling unit is an add-on stack containing one or more complete
-systems. Each system contributes a host-side workload guest, a DPU guest, a
-host BMC, and a DPU BMC. An add-on stack should reuse the base control networks
-as external networks and own a private host-facing network for each local
-host/DPU pair:
-
-```yaml
-name: nico-e2e-pair-3-4
-
-networks:
-  site-controller:
-    name: site-controller
-    external: true
-  oob:
-    name: oob
-    external: true
-  admin:
-    name: admin
-    external: true
-  workload-3:
-    mtu: 1500
-  workload-4:
-    mtu: 1500
-```
-
-`external: true` tells `vm stack up` to attach to a network that already exists
-without adopting or deleting it. The base NICo stack must therefore be up
-first, and it remains the owner of the three shared networks. Taking down the
-add-on stack deletes only its VMs and its `workload-*` networks. Add-on stacks
-must be taken down before the base stack because their VMs still hold
-attachments to base-owned networks.
-
-No special point-to-point backend is needed for a local pair. A normal managed
-L2 network with exactly two attachments already supplies the required private
-Ethernet segment: one endpoint belongs to the workload/host-side guest and the
-other belongs to its DPU. A future `paired` or `max_attachments: 2` network
-constraint could validate that topology and reduce repeated YAML, but it would
-not change the runtime datapath. This local topology is also unrelated to the
-cross-host `vm network pair` feature, which joins two selected managed networks
-through WireGuard and VXLAN regardless of stack ownership.
-
-Every added system needs values that are unique across all NICo stacks:
-
-| Identity | System 3 example | Purpose |
-| --- | --- | --- |
-| workload-facing DPU MAC | `52:54:00:12:23:01` | DPU port on `workload-3` |
-| workload guest MAC | `52:54:00:12:23:02` | peer port on `workload-3` |
-| DPU fabric MAC/IP | `52:54:00:12:20:23`, `10.120.0.23/24` | agent and VXLAN underlay |
-| DPU BMC MAC | `02:00:00:03:00:01` | BlueField BMC DHCP/Redfish identity |
-| DPU factory MAC | `02:00:00:03:00:02` | Redfish-reported host-facing PF identity |
-| DPU admin MAC | `02:00:00:03:00:03` | NICo DHCP/PXE bootstrap identity |
-| host BMC MAC | `02:00:00:03:00:04` | managed-host DHCP/Redfish identity |
-| DPU serial | `MT020000030003` | agent discovery and Expected Machine fallback |
-| host chassis serial | `020000030004` | Expected Machine identity |
-
-When adding two dataplane systems, assign their `DPU_FABRIC_PEER_IP` values to
-one another. The current behavioral HBN model creates a direct VXLAN peer and
-does not yet implement a multi-peer or EVPN fabric.
-
-The target enrollment flow for an add-on stack is:
-
-1. Bring up and verify the base NICo stack.
-2. Start the add-on systems on the shared external networks and their private
-   workload networks.
-3. Start a small enrollment VM in the add-on stack after its local DPU and BMC
-   guests are ready. Cross-stack `depends_on` is intentionally unavailable, so
-   this VM polls the Kubernetes API and NICo health endpoints instead of naming
-   base-stack VMs as dependencies.
-4. Have that VM declare the add-on Expected Machines through NICo REST, then
-   observe DHCP/PXE agent enrollment and verify Core's bidirectional host/DPU
-   associations through the authenticated operator inventory.
-5. Publish a pair-local health result for host-side acceptance. It must not
-   create machine rows, inject interface IDs or certificates, or program the
-   DPU dataplane directly.
-
-Pair-local enrollment and data-driven inventory are outside the current
-example scope. Scaling is a same-stack source change: add the new
-`workload-*`, DPU, workload, and BMC entries to [`vm.yaml`](vm.yaml); extend the
-inventory in [`tower/nico-agent-enroll.sh`](tower/nico-agent-enroll.sh); update
-[`verify-nico.sh`](verify-nico.sh) and the NICo acceptance tests; then rebuild
-the tower and DPU images and rerun the complete live acceptance. The
-roadmap in [`TODO/nico-e2e-lab.md`](../../TODO/nico-e2e-lab.md) tracks replacing
-that fixed inventory with the add-on-stack flow above.
-
-Run the destructive create/delete/recreate proof independently with:
+After the tower-operated PXE/scout and VPC stage has completed, check its
+published result with:
 
 ```sh
 ./examples/nico-e2e/verify-vpc-lifecycle.sh
 ```
 
-The VPC scripts remain optional manual acceptance, and tower does not invoke
-them until PXE/scout has driven both hosts to `Ready`. Host verification
-for this tier observes tower health and the published NICo API only.
+These host wrappers observe tower health; they do not drive PXE/scout, create
+NICo resources, or execute the lifecycle themselves. A healthy base deployment
+alone is therefore not a standalone VPC proof. Host verification observes
+tower-owned results and the published NICo API only.
 
 The agent is real and its Core/NVUE lifecycle is exercised. HBN and BlueField
 remain behavioral: the VM NVUE service translates the agent's submitted host
@@ -301,8 +219,8 @@ bootstrap and persists across VM restarts; the stack's declarative port
 publication is replayed when `nico-gateway` starts.
 
 This deliberately differs from upstream `make images-core`, which also builds
-and publishes arm64 variants. Full DPU tiers will need the upstream multi-arch
-path; the reduced control-plane tier runs only on amd64 site controllers.
+and publishes arm64 variants. The accepted lab runs only on amd64 site
+controllers and does not provide the upstream multi-architecture build path.
 
 Remove the disposable control plane while retaining built images with:
 
@@ -318,7 +236,8 @@ separate host-side container after the lab no longer needs its images:
 docker rm -f nico-e2e-registry
 ```
 
-The next acceptance tier adds the PXE/scout host lifecycle needed to reach
-`Ready`, then reenables the existing instance/VPC create-delete-recreate proof.
+The automated base workflow ends at host/DPU association. The separately
+recorded PXE/scout and instance/VPC create-delete-recreate acceptance requires
+its tower-operated prerequisites and is not rerun by `deploy-nico.sh`.
 
 Artifact and upstream provenance is recorded in [SOURCES.md](SOURCES.md).

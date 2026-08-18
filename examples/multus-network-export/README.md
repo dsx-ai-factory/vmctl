@@ -23,7 +23,7 @@ After deleting the pod, withdraw host access without changing the VM bridge:
 
 ```sh
 kubectl delete -f pod.yaml
-sudo vm network hide default
+sudo vm network unexport default
 ```
 
 The image is intentionally a simple diagnostic workload. Supplying DHCP, PXE,

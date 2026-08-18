@@ -10,6 +10,27 @@ remain detached on one namespaced L2 bridge. The workload DHCP/PXE boots,
 downloads Ubuntu 26.04, performs an unattended offline minimal installation,
 reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 
+## Capability matrix
+
+This matrix summarizes current product boundaries. Detailed implementation and
+acceptance evidence remains below; planned work and dependencies are indexed in
+[`TODO/README.md`](../TODO/README.md).
+
+| Capability | State | Deterministic evidence | Live boundary | Durable contract |
+| --- | --- | --- | --- | --- |
+| State, migrations, and catalogs | implemented | `internal/state`, `internal/domain` | Exercised by accepted CLI workflows | [State migrations](state-migrations.md) |
+| Image build, identity, transfer, and registry | implemented | `internal/build`, `internal/image`, `internal/imageartifact`, `internal/ociregistry` | Local export/import, OCI registry, and NVCR flows recorded below | [Image transfer](image-transfer.md) |
+| Machine specification and lifecycle | implemented | `internal/machinespec`, `internal/lifecycle`, `internal/backend/qemu` | Rootless QEMU, PXE, publication, and imported-image boots recorded below | [Machine specification](machine-specification.md), [design](design.md) |
+| Managed networks and exports | implemented | `internal/network`, `internal/tool/ip`, `internal/reconcile` | Namespace, TAP, export, and multi-NIC flows recorded below | [Network exports](network-exports.md), [design](design.md) |
+| Two-host network pairing | implemented | `internal/pairing`, `internal/network`, `internal/tool/wireguard` | Two-host DHCP over VXLAN/WireGuard recorded below | [Cross-node networks](cross-node-networks.md) |
+| Behavioral DPU and NICo lab | implemented at documented behavioral tier | `internal/acceptance`, checked-in example contracts | DPU failure/recovery and NICo VPC lifecycle recorded below | [DPU and NICo](dpu-and-nico.md) |
+| Stack configuration and lifecycle | implemented | `internal/stack`, `internal/cli` | Multiple checked-in stacks accepted below | [YAML stacks](yaml-stacks.md) |
+| Three-node Kubernetes example | implemented | `internal/acceptance/kubernetes_3_node_examples_test.go` | Standalone live run not separately recorded | [Three-node Kubernetes example](kubernetes-3-node-example.md) |
+| Probes, health, and guest shell | implemented | `internal/probe`, `internal/readiness`, `internal/shell` | SSH, cloud-init, health, and restart flows recorded below | [Health probes](health-probes.md) |
+| Host dependency and policy setup | implemented | `internal/host`, `internal/cli`, dry host-tool clients | Clean-host and reboot acceptance not recorded | [Host setup](host-setup.md) |
+| External-tool isolation and simulated integration | implemented, acceptance ongoing | `internal/tool`, source-integrity tests, dry-client CLI suites | Focused live adapter acceptance remains indexed | [Code organization](code-organization.md), [testing](testing.md) |
+| Structured diagnostics and debug artifacts | implemented | `internal/diagnostic`, boundary exact-output tests | Exercised by accepted failure paths below | [Error handling](error-handling.md), [debug logs](subcommand-debug-logs.md) |
+
 ## Implemented
 
 - Direct QEMU process launch and QMP start/stop/kill/freeze/unfreeze lifecycle.
@@ -29,9 +50,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   that composes typed IP link operations for the paired VXLAN. Peer dump
   parsing, command construction, and link cleanup no longer live in network
   orchestration. A deterministic stateful implementation supports typed action
-  traces and before-effect and after-effect failures. The former all-purpose
-  Linux manager was removed; attachment, export, and pair runtime are separate
-  services sharing only an unexported namespace coordinator.
+  traces and before-effect and after-effect failures. Attachment, export, and
+  pair runtime are separate services sharing only an unexported namespace
+  coordinator.
 - Owner-only SQLite state with WAL, full synchronous durability, embedded
   transactional Goose migrations, concurrent read snapshots, and serialized
   mutations. Existing version-1 state is adopted and upgraded in place.
@@ -46,6 +67,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Explicit `just setup-dev` installation of a development-only AppArmor
   `userns` profile attached to the current checkout's exact `build/bin/vm`
   path, independently of the production `/usr/local/bin/vm` profile.
+- First-class `vm host deps` and `vm host setup` inspection and explicit
+  root-applied mutation for supported Debian/Ubuntu amd64 hosts. Production and
+  development modes own exact AppArmor and udev paths, derive or require the
+  device ACL user, load `vhost_vsock` when available, and never invoke `sudo`
+  or prompt for credentials.
 - Machine, versioned-image, and flat-L2 network catalogs. Image names advance
   through monotonic versions backed by immutable state-owned artifacts and
   Docker-style SHA-256 version identities; listings expose hashes, names,
@@ -143,11 +169,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   managed artifact when that guard detects drift introduced during the build.
 - Machine configuration is image-driven. `vm run` requires one image argument,
   stack VMs require `image`, and `vm create` retains image-less platform
-  defaults of x86_64, two CPUs, and 2048 MiB. The former VM-profile commands,
-  flags, stack field, executable protocol, public helper package, and examples
-  are removed. Schema migration 13 drops their durable columns; image import
-  accepts and discards provenance from older artifacts without emitting it in
-  new artifacts.
+  defaults of x86_64, two CPUs, and 2048 MiB. Effective machine configuration
+  resolves through the single canonical specification described in
+  `docs/machine-specification.md`.
 - Offline, stack-independent `vm network pair` offer/accept/complete exchange
   between two networks selected by local name, with paste-safe v2 tokens,
   fingerprint confirmation, owner-only WireGuard keys, deterministic
@@ -214,7 +238,7 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   `VM_SUBCOMMAND_DEBUG_DIR`, covering Packer, `qemu-img`, QEMU launch, managed
   networking and host setup while
   excluding interactive shell and guest-payload commands.
-- Declarative simple-PXE four-VM, BMC/Redfish five-VM, Kubernetes four-VM, and
+- Declarative simple-PXE four-VM, BMC/Redfish six-VM, Kubernetes four-VM, and
   dual-plane two-VM and behavioral-DPU three-VM stack configurations.
 
 ## Verification completed
@@ -226,10 +250,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Development AppArmor template compilation without kernel loading, plus a
   `setup-dev` dry run from a repository subdirectory proving checkout-relative
   path resolution through `justfile_directory()`.
+- Host dependency and setup CLI tests plus filesystem-isolated service tests
+  proving read-only behavior, privilege refusal, package ordering,
+  production/development installation, and dry AppArmor, udev, module, and ACL
+  effects. Clean-host and reboot acceptance are not recorded.
 - Builds of the ordinary DHCP, PXE, endpoint, and DPU image directories in
   `examples/network-services`.
-- Exact CLI and YAML rejection tests for the removed VM-profile surfaces, plus
-  state-upgrade coverage proving migration 13 removes retired columns.
 - Live `examples/behavioral-dpu` acceptance with one endpoint on each of two
   isolated managed networks and the only path through guest OVS: ICMP passed
   initially, failed after removing the DPU's `fabric0` OVS port, and recovered
@@ -238,6 +264,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - OpenSSH parsing of the generated managed private key.
 - `sh -n` for the checked-in example run/verification scripts and validation
   of their YAML stack contracts.
+- Deterministic acceptance of the three-node Kubernetes example contract: one
+  private cluster network, a sole egress gateway, one K3s server, two agents,
+  and host-independent verification through `vm shell`.
 - Parser fixtures for strict fields, aliases, relative paths, references, and
   dependency cycles; fake-runtime lifecycle coverage for idempotent stack up
   and ownership-scoped down, including direct existing-network attachments,
@@ -245,7 +274,7 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Clean live execution of `examples/simple-pxe/vm.yaml` through installed-workload SSH
   and of `examples/bmc-redfish/vm.yaml` through two inventory reports, two Redfish
   resets, and authenticated SSH to both installed nodes.
-- Packer `fmt` and `validate -syntax-only` for all nine HCL entrypoints.
+- Packer `fmt` and `validate -syntax-only` for the checked-in HCL entrypoints.
 - Checksum verification for the temporary official Packer validation binary.
 - `git diff --check` and a clean worktree after each logical commit.
 - Probe schema, metadata, provider protocol, retry/deadline, multi-NIC QEMU
@@ -289,8 +318,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   `docs/testing.md`.
 - Repository-wide large-file review with responsibility-based CLI, image-state,
   and test-suite splits. Every remaining file above the advisory 500-line
-  signal has an explicit ownership decision in `docs/code-organization.md`;
-  no Go test file remains above 1,000 lines.
+  signal has an explicit ownership decision in `docs/code-organization.md`,
+  including the two cohesive test harnesses currently above 1,000 lines.
 - Live repository-built CLI export/import between isolated state directories:
   the `.vmi` file was owner-only, the destination retained the exact source
   hash under local version 1, and a VM launched from the imported image before
@@ -373,19 +402,22 @@ The Ubuntu 26.04 live ISO needs substantial initramfs headroom during HTTP
 netboot, so the simple-PXE workload uses 12 GiB RAM while installing. Its 20 GiB qcow2
 disk is sparse and does not allocate 20 GiB on creation.
 
-## Known follow-up work
+## Current limitations
 
-- Complete privileged host-veth publication and stock Multus host-device live
-  acceptance after installing the rebuilt binary; the unprivileged boundary
-  and rollback path are verified.
+Agreed future work is indexed in [`TODO/README.md`](../TODO/README.md). The
+following statements are current product or verification boundaries, not
+roadmap commitments:
 
-- Implement `--attach`; detached operation is complete, but the explicit
-  foreground console mode currently returns an unsupported error.
-- Generalize `--ip` into guest configuration injection. The simple-PXE service IPs are
-  intentionally baked into their build files; `--ip` is persisted and checked
-  by the CLI but is not yet applied to arbitrary images.
-- Discover and validate architecture-specific firmware automatically.
-- Add graceful-shutdown escalation for installer/live environments that ignore
-  ACPI powerdown, instead of only timing out.
-- Decide whether to internalize or replace QEMU image operations and Packer;
-  each is isolated behind a semantic tool client to preserve that option.
+- Successful privileged host-veth publication with a stock Multus
+  `host-device` consumer is not recorded as live acceptance. The unprivileged
+  refusal, rollback, persistence, and repair boundaries are verified.
+- `vm run --attach` is recognized but returns an unsupported diagnostic before
+  mutation; detached execution is the supported runtime mode.
+- Machine `--ip` values are validated and persisted intent. Arbitrary images
+  must still consume that intent through their own configuration path.
+- Architecture-specific firmware selection is explicit rather than discovered
+  automatically.
+- Graceful stop reports a timeout when a guest ignores ACPI powerdown; it does
+  not automatically escalate to a forced stop.
+- `qemu-img` and Packer remain external executables behind semantic tool
+  clients.

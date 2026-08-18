@@ -2,6 +2,8 @@
 
 Status: planned
 
+Priority: HIGH
+
 ## Motivation
 
 The repository records substantial live acceptance, but most accepted flows

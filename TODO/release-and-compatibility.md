@@ -2,6 +2,8 @@
 
 Status: planned
 
+Priority: HIGH
+
 ## Motivation
 
 The repository currently reports `0.0.0-dev`, has no release artifacts or

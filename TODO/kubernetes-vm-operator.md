@@ -2,6 +2,8 @@
 
 Status: proposed
 
+Priority: LOW
+
 ## Motivation
 
 Kubernetes users should be able to declare and operate individual `vm` virtual

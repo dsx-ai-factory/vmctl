@@ -3,6 +3,8 @@
 Status: planned; investigate a reusable, explicit mechanism before changing
 the image-build contract or moving existing scripts.
 
+Priority: LOW
+
 ## Motivation
 
 Many checked-in Packer definitions independently install the same guest-side

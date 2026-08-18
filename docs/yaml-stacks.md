@@ -137,6 +137,9 @@ are diagnostic and do not cause `stack up` to restart or replace machines.
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
 [BMC/Redfish stack](../examples/bmc-redfish/vm.yaml), and
 [dual-plane stack](../examples/dual-plane/vm.yaml) are executable examples.
-Point-to-point networks, storage, BMC bindings, first-class protected secrets,
-source-spanned diagnostics, and automatic update/recreate reconciliation are
-separate planned features in `TODO/`.
+There is no special point-to-point network type or BMC lifecycle binding;
+examples compose ordinary L2 networks, guests, and explicit environment
+values. Guest environment values are plaintext rather than protected secrets.
+Changed immutable machine definitions require an explicit stack teardown and
+recreation. Persistent storage and source-spanned diagnostic work remain
+separately scoped in the [roadmap](../TODO/README.md).

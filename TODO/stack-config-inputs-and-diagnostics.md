@@ -1,8 +1,12 @@
 # Stack configuration inputs and diagnostics
 
-Status: partially complete; structured literal and `valueFrom.env` VM
-environment inputs are implemented. Source-aware aggregate diagnostics and
-portable path handling remain planned.
+Status: in progress
+
+Priority: HIGH
+
+Progress: structured literal and `valueFrom.env` VM environment inputs are
+implemented. Source-aware aggregate diagnostics and portable path handling
+remain planned.
 
 ## Motivation
 

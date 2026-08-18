@@ -4,6 +4,8 @@ Status: planned; the existing foreground readiness runner and persisted
 same-boot observations can support most of the command, but late attachment to
 cloud-init serial markers needs a reliable design.
 
+Priority: MEDIUM
+
 ## Motivation
 
 `vm run --wait-ready` and stack `wait_ready: true` can block while starting a

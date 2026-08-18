@@ -25,7 +25,7 @@ processes remain unprivileged inside a per-user network namespace.
 
 ```sh
 ./examples/simple-pxe/run.sh
-vm shell workload
+build/bin/vm --state-dir .state shell workload
 ```
 
 The Ubuntu checksums are pinned to the released artifacts visible on

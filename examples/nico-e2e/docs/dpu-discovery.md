@@ -79,6 +79,7 @@ The DPU adapter exposes PXE bootstrap state, service state, restart counters,
 and filtered agent logs while enrollment is incomplete. Its hardware cache
 contains the complete DiscoveryInfo shape expected by the upstream agent.
 
-This is the current implementation target. The PXE cloud-init identity path is
-real; PXE OS installation, host scout, and the transition to `Ready` are
-deliberately not faked by tower.
+The PXE cloud-init identity path is real. The base deployment deliberately does
+not fake PXE OS installation, host scout, or the transition to `Ready`; those
+are external prerequisites of the separate tower-operated VPC acceptance
+stage.

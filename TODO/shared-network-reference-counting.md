@@ -1,7 +1,11 @@
 # Shared stack network ownership and reference counting
 
-Status: investigation planned; current networks have one lifecycle owner and
-external consumer references are not stored durably
+Status: proposed
+
+Priority: MEDIUM
+
+Progress: current networks have one lifecycle owner and external consumer
+references are not stored durably.
 
 ## Motivation
 
@@ -176,6 +180,5 @@ implicit effect of `stack down`.
 - Whether an explicit ownership-transfer command is useful or unnecessary.
 - How stale references are released when a stack file is lost without making
   destructive garbage collection automatic.
-- Whether network references belong in future stack lockfiles.
 - How reference semantics interact with remote state once cross-host storage is
   implemented.

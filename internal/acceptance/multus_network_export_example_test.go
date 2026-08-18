@@ -25,7 +25,7 @@ func TestMultusNetworkExportExampleUsesStockHostDevice(t *testing.T) {
 			t.Fatalf("NetworkAttachmentDefinition template missing %q", want)
 		}
 	}
-	for _, want := range []string{"vm network export --format json default", "vm network hide default", "k8s.v1.cni.cncf.io/networks: vm-default"} {
+	for _, want := range []string{"vm network export --format json default", "vm network unexport default", "k8s.v1.cni.cncf.io/networks: vm-default"} {
 		if !strings.Contains(readme+pod, want) {
 			t.Fatalf("Multus example missing %q", want)
 		}

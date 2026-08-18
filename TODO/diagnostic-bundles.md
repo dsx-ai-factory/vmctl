@@ -2,6 +2,8 @@
 
 Status: planned
 
+Priority: MEDIUM
+
 ## Motivation
 
 Complex lab failures cross SQLite state, QEMU, QMP, namespaces, bridges,

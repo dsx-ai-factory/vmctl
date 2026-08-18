@@ -2,6 +2,8 @@
 
 Status: planned
 
+Priority: HIGH
+
 ## Motivation
 
 SQLite state, managed image artifacts, machine overlays, identities, pairing

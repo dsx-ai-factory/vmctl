@@ -1,6 +1,6 @@
 # Behavioral DPU forwarding
 
-This example is the first, deliberately hardware-incomplete DPU milestone. A
+This example is the accepted, deliberately hardware-incomplete DPU tier. A
 compute endpoint and a fabric endpoint live on separate ordinary managed L2
 networks. The behavioral DPU is the only VM attached to both networks and runs
 Open vSwitch to bridge its `host0` and `fabric0` ports.
@@ -26,6 +26,8 @@ Verification proves the initial OVS topology, host-to-fabric traffic, loss of
 connectivity when the DPU fabric port is removed, and recovery after the DPU
 configuration is reconciled. This is a transparent forwarding baseline, not a
 NICo-created VPC and not PF/VF, representor, PCIe, DMA, or offload emulation.
+The durable fidelity boundary is recorded in
+[`docs/dpu-and-nico.md`](../../docs/dpu-and-nico.md).
 
 Clean up with:
 

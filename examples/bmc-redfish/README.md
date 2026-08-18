@@ -61,10 +61,9 @@ reserves about 25 GiB of guest memory.
 
 ## Boundary of the example
 
-The current `vm` runtime has no native BMC binding yet. This example therefore
-models the reset signal with a node-side relay in the temporary inventory
-environment: the Redfish appliance records the reset action and the inventory
-environment performs the reboot when it observes that action. It does not
-expose QMP and a BMC cannot power on an absent QEMU process. Native external
-BMC transport, durable bindings, and true off-to-on behavior are outside the
-current `vm` scope.
+`vm` does not couple machine lifecycle to BMC objects. This example models the
+reset signal with a node-side relay in the temporary inventory environment:
+the Redfish appliance records the reset action and the inventory environment
+performs the reboot when it observes that action. It does not expose QMP, and
+a BMC cannot power on an absent QEMU process. External BMC transport and true
+off-to-on behavior are outside this example's contract.

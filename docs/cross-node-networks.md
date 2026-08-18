@@ -196,5 +196,7 @@ paired network cannot be destroyed, including through `vm stack down`, until
 its local pair has been removed. Configured pair state is retained when the
 runtime backend is unavailable so an owned interface is not orphaned.
 
-See `TODO/stack-pairing.md` and `TODO/cross-node-l2-networks.md` for remaining
-reboot, interruption, observation, MTU, and teardown-hardening work.
+The accepted product boundary is the explicit two-host, one-network-per-pair
+workflow documented here. Runtime status remains an observation rather than an
+application probe; the guest DHCP and ping workflow is the end-to-end traffic
+acceptance check.

@@ -1,0 +1,96 @@
+# Host dependency and setup commands
+
+`vm` can inspect and apply its supported Linux host prerequisites without
+invoking `sudo` itself. Read-only commands print the intended work. Mutating
+commands require both an explicit option and an already-root process.
+
+The automatic installation path currently supports Debian or Ubuntu on amd64
+through `apt-get`.
+
+## Dependency commands
+
+Inspect the runtime package set without changing the host:
+
+```sh
+vm host deps
+```
+
+Install it explicitly:
+
+```sh
+sudo vm host deps --install
+```
+
+Add the system packages used by checked-in image builds:
+
+```sh
+sudo vm host deps --install --build-tools
+```
+
+The runtime set includes QEMU, `qemu-img`, iPXE ROMs, iproute2, OpenSSH,
+ACL, util-linux, WireGuard tools, and AppArmor. `--build-tools` currently adds
+`xorriso`. Packer remains an external image-build dependency and is reported
+separately rather than installed by `vm host deps`.
+
+## Setup commands
+
+Review the production setup without mutation:
+
+```sh
+vm host setup
+```
+
+Apply it as root:
+
+```sh
+sudo vm host setup --apply
+```
+
+Production setup installs the currently running executable as
+`/usr/local/bin/vm`, installs the runtime dependency set, writes and reloads an
+executable-specific AppArmor profile, installs a persistent udev ACL rule,
+loads `vhost_vsock` when module loading is available, and grants immediate
+read/write access to existing `/dev/kvm` and `/dev/vhost-vsock` devices.
+
+Development mode authorizes the absolute path of the currently running binary
+without replacing `/usr/local/bin/vm`:
+
+```sh
+sudo build/bin/vm host setup --apply --development
+```
+
+Use `--skip-deps` when packages are managed separately. Setup derives the
+device ACL user from `SUDO_UID`; direct root automation must pass an explicit
+nonzero `--user-id`.
+
+`vm` never invokes `sudo`, prompts for credentials, or elevates itself. A
+read-only invocation performs no package, filesystem, AppArmor, udev, module,
+ACL, or database mutation.
+
+## Owned host artifacts
+
+Depending on mode, setup owns these administrator-visible paths:
+
+```text
+/usr/local/bin/vm
+/etc/apparmor.d/usr.local.bin.vm
+/etc/apparmor.d/vm-dev
+/etc/udev/rules.d/70-vm-uaccess-<uid>.rules
+```
+
+Reapplying setup reconciles those exact paths and operations. There is no host
+teardown command; removing or customizing administrator-owned policy remains a
+manual operation.
+
+The repository's `just install-host` and `just setup-dev` recipes remain
+convenience entrypoints for repository development. The `vm host` commands are
+the executable-owned interface for inspecting and applying host setup.
+
+## Verification boundary
+
+CLI dispatch, privilege refusal, platform checks, dependency ordering,
+filesystem isolation, production/development modes, AppArmor, udev, module,
+and ACL effects are covered with deterministic tests and dry tool clients.
+Clean-host installation, reboot persistence, and distribution support beyond
+the stated Debian/Ubuntu amd64 boundary are not recorded as live acceptance in
+this repository.

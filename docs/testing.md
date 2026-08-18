@@ -182,8 +182,11 @@ cross-cutting or persisted-state change, run:
 go test -race ./...
 go vet ./...
 just build
-git diff --check
 ```
+
+Also check changed text for trailing whitespace and stale local references.
+Use Git-based checks only when the current working context explicitly permits
+the corresponding Git operation.
 
 Run the smallest relevant live acceptance whenever a change affects external
 command construction, privilege boundaries, lifecycle ordering, artifact

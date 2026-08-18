@@ -13,19 +13,32 @@ The project is under active construction. The simple-PXE demonstration builds
 and runs four machines: a NAT gateway, a PXE server, a DHCP server, and a workload
 machine that installs minimal Ubuntu 26.04 over PXE.
 
-`examples/bmc-redfish/` adds a six-VM, dual-plane provisioning demonstration
-with two target nodes, one Redfish BMC appliance per target, a PXE controller,
-and a routing/NAT gateway between isolated admin and dataplane networks.
+[`examples/bmc-redfish`](examples/bmc-redfish) adds a six-VM, dual-plane
+provisioning demonstration with two target nodes, one Redfish BMC appliance per
+target, a PXE controller, and a routing/NAT gateway between isolated admin and
+dataplane networks.
 
-`examples/kubernetes-3-node/` builds a private DHCP/NAT network, one K3s server,
-and two agents, then verifies the cluster through `vm shell`.
+[`examples/kubernetes-3-node`](examples/kubernetes-3-node) builds a private
+DHCP/NAT network, one K3s server, and two agents, then verifies the cluster
+through `vm shell`; its supported boundary is recorded in
+[docs/kubernetes-3-node-example.md](docs/kubernetes-3-node-example.md).
 
-Both demonstrations are declared as strict YAML stacks. For example:
+The demonstrations are declared as strict YAML stacks. For example:
 
 ```sh
 vm stack validate -f examples/simple-pxe/vm.yaml
 vm stack up -f examples/simple-pxe/vm.yaml
 ```
+
+## Documentation
+
+Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) for the runnable CLI
+journey. [`docs/README.md`](docs/README.md) indexes the durable product,
+operations, testing, and acceptance contracts. Current implemented behavior
+and recorded live evidence are summarized in
+[`docs/implementation-status.md`](docs/implementation-status.md); work that is
+agreed but not yet accepted is indexed separately in
+[`TODO/README.md`](TODO/README.md).
 
 ## Development
 
@@ -61,7 +74,8 @@ just setup-dev
 
 This builds `build/bin/vm` and authorizes that exact checkout-local path. See
 [`docs/development-apparmor.md`](docs/development-apparmor.md) for the security
-contract and relocation behavior.
+contract and relocation behavior. The executable-owned dependency and setup
+interface is documented in [`docs/host-setup.md`](docs/host-setup.md).
 
 `--state-dir` overrides the persistent state location for one invocation. The
 nearest `.vm.cfg` can provide the same default for every command in a project:
@@ -130,3 +144,5 @@ vm stack up -f examples/behavioral-dpu/vm.yaml
 See [examples/network-services](examples/network-services) for the image build
 directories. The [behavioral DPU example](examples/behavioral-dpu) composes its
 endpoint and OVS DPU images across separate host-facing and fabric networks.
+The behavioral DPU and NICo lab fidelity boundary is recorded in
+[docs/dpu-and-nico.md](docs/dpu-and-nico.md).

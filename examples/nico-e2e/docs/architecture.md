@@ -29,5 +29,8 @@ NVUE-compatible HTTPS boundary that projects agent configuration onto OVS. The
 BMC guest uses the upstream Redfish mock through the interface Site Explorer
 consumes in production.
 
-The current tier stops after BMC discovery and host/DPU association. PXE/scout
-is required before a host reaches `Ready`, so VPC acceptance is a later tier.
+The accepted tier continues through PXE/scout readiness, VPC and prefix
+creation, NICo-allocated VNI application to two authenticated behavioral DPU
+adapters, bidirectional workload traffic, fail-closed deletion, and successful
+recreation. It does not claim BlueField representor, HBN offload, PCIe, or
+hardware lifecycle fidelity.
