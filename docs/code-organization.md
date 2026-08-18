@@ -28,6 +28,10 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
 - `internal/state` exposes read-only machine-registration preflight for
   knowable catalog conflicts and repeats the same constraints inside `Add`'s
   write transaction to close races.
+- `internal/machinespec` owns canonical desired-machine precedence,
+  provenance, copying, and cross-field validation. It has no dependency on
+  CLI, stack, profile resolution, lifecycle, or state packages; adapters
+  resolve references before calling it.
 
 The 2026-08-15 review made these structural changes without changing package
 APIs or user-visible behavior:

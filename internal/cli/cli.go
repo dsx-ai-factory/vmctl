@@ -558,10 +558,6 @@ func flagParseError(command string, err error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "command options are invalid", Fields: []diagnostic.Field{{Label: "command", Value: command}}, Hint: "run 'vm help' for command usage", Cause: err}
 }
 
-func machineResourcesError(machine domain.Machine) error {
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine resources are invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "resolved CPUs", Value: strconv.Itoa(machine.CPUs)}, {Label: "resolved memory", Value: fmt.Sprintf("%d MiB", machine.MemoryMiB)}, {Label: "expected", Value: "CPUs and memory greater than zero"}}}
-}
-
 func (c *CLI) printError(err error) {
 	var structured *diagnostic.Error
 	if errors.As(err, &structured) {

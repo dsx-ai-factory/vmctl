@@ -203,3 +203,8 @@ multi-target commands may retain successful partial progress, but retries must
 converge through canonical identity and ownership. The complete contract,
 current workflow inventory, justified exceptions, and migration gaps are in
 [mutation-pipeline.md](mutation-pipeline.md).
+
+Machine creation resolves image metadata, profile defaults, and stack or
+command overrides through the canonical desired-state model described in
+[machine-specification.md](machine-specification.md). Runtime and observation
+fields remain outside that specification.

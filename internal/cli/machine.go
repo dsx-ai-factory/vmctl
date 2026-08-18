@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -22,12 +21,12 @@ import (
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
+	"github.com/awrenn/vm/internal/machinespec"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/vsock"
-	profileapi "github.com/awrenn/vm/pkg/profile"
 )
 
 type runOptions struct {
@@ -91,41 +90,33 @@ func (c *CLI) run(args []string, options runOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if definition != nil && len(definition.NICs) != 0 && !profileNICCountValid(*definition, len(nics)) {
-		return c.fail(profileNICCountError(*definition, len(nics)))
+	profileDefaults := machineProfileDefaults(definition)
+	if err := machinespec.ValidateProfileNICs(options.name, profileDefaults, len(nics)); err != nil {
+		return c.fail(err)
 	}
 	parsedPublications, err := parseRunPublications(options.publications)
 	if err != nil {
 		return c.fail(err)
 	}
-	effectiveAllowEgress := options.allowEgress || (definition != nil && definition.AllowEgress)
-	if len(parsedPublications) != 0 && !effectiveAllowEgress {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publishing requires an egress NIC", Fields: []diagnostic.Field{{Label: "machine", Value: options.name}}, Hint: "add '--allow-egress' when creating or running the machine"})
+	intentSource := machineIntentSource(c.stackOwner)
+	imageSource := intentSource
+	if explicitImage == "" {
+		imageSource = machinespec.SourceProfile
 	}
-	machine := domain.Machine{
-		ID: id, Name: options.name, Image: image.Tag, BackingImageID: image.ID,
-		BackingImageHash: image.Hash,
-		Arch:             image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
-		NICs:        nics,
-		AllowEgress: effectiveAllowEgress, Publications: parsedPublications, BootOnceNetwork: image.BootOnceNetwork,
-		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
-		ImageProbes: image.Probes, ProbeOverride: probeOverride, Probes: effectiveProbes,
-		Env:   maps.Clone(c.stackEnv),
-		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
-		Stack: c.stackOwner,
+	resolved, err := machinespec.Resolve(machinespec.Input{
+		ID: id, Name: options.name, Stack: c.stackOwner, Source: intentSource, VsockCID: vsock.CIDForID(id),
+		Image: &image, ImageSource: imageSource,
+		Profile: profileDefaults, ProfileSource: intentSource,
+		NICs: nics, Publications: parsedPublications,
+		Overrides: machinespec.Overrides{
+			CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,
+			Environment: c.stackEnv, ProbeOverride: probeOverride, Source: intentSource,
+		},
+	})
+	if err != nil {
+		return c.fail(err)
 	}
-	if definition != nil {
-		applyProfile(&machine, *definition)
-	}
-	if options.cpus != 0 {
-		machine.CPUs = options.cpus
-	}
-	if options.memory != 0 {
-		machine.MemoryMiB = options.memory
-	}
-	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
-		return c.fail(machineResourcesError(machine))
-	}
+	machine := machineFromResolvedSpec(resolved, time.Now().UTC())
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
 	creator := lifecycle.NewCreationService(c.Store, c.Disk, service)
 	request := lifecycle.CreationRequest{
@@ -409,46 +400,44 @@ func (c *CLI) create(args []string, options createOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if definition != nil && len(definition.NICs) != 0 && !profileNICCountValid(*definition, len(nics)) {
-		return c.fail(profileNICCountError(*definition, len(nics)))
+	profileDefaults := machineProfileDefaults(definition)
+	if err := machinespec.ValidateProfileNICs(options.name, profileDefaults, len(nics)); err != nil {
+		return c.fail(err)
 	}
-	machine := domain.Machine{
-		ID: id, Name: options.name, Image: options.image,
-		NICs: nics, AllowEgress: options.allowEgress || (definition != nil && definition.AllowEgress),
-		VsockCID: vsock.CIDForID(id), SSHUser: "vm",
-		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
-	}
-	if registeredImage != nil {
-		machine.Image = registeredImage.Tag
-		machine.BackingImageID = registeredImage.ID
-		machine.BackingImageHash = registeredImage.Hash
-		machine.SSHUser = registeredImage.SSHUser
-		machine.ImageProbes = registeredImage.Probes
-		machine.BootOnceNetwork = registeredImage.BootOnceNetwork
-	}
+	var probeOverride *domain.ProbeOverride
 	if options.probesFile != "" {
 		override, readErr := vmprobe.ReadOverride(options.probesFile)
 		if readErr != nil {
 			return c.fail(readErr)
 		}
-		machine.ProbeOverride = override
+		probeOverride = override
 	}
-	machine.Probes = vmprobe.Resolve(machine.ImageProbes, machine.ProbeOverride)
-	if definition != nil {
-		applyProfile(&machine, *definition)
+	intentSource := machinespec.SourceCommand
+	imageSource := intentSource
+	if options.image == "" && definition != nil && definition.Image.Name != "" {
+		imageSource = machinespec.SourceProfile
 	}
-	if options.arch != "" {
-		machine.Arch = options.arch
+	profileSource := intentSource
+	if options.profile == "default" {
+		profileSource = machinespec.SourcePlatform
 	}
-	if options.cpus != 0 {
-		machine.CPUs = options.cpus
+	resolved, err := machinespec.Resolve(machinespec.Input{
+		ID: id, Name: options.name, Source: intentSource, VsockCID: vsock.CIDForID(id),
+		Image: registeredImage, ImageSource: imageSource,
+		Profile: profileDefaults, ProfileSource: profileSource,
+		NICs: nics,
+		Overrides: machinespec.Overrides{
+			Arch: options.arch, CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,
+			ProbeOverride: probeOverride, Source: intentSource,
+		},
+	})
+	if err != nil {
+		if errors.Is(err, machinespec.ErrInvalidResources) {
+			return c.usageFail(err)
+		}
+		return c.fail(err)
 	}
-	if options.memory != 0 {
-		machine.MemoryMiB = options.memory
-	}
-	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
-		return c.usageFail(machineResourcesError(machine))
-	}
+	machine := machineFromResolvedSpec(resolved, time.Now().UTC())
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
 	creator := lifecycle.NewCreationService(c.Store, c.Disk, service)
 	request := lifecycle.CreationRequest{Machine: machine, Image: registeredImage}
@@ -550,29 +539,4 @@ func attachmentValue(raw string, networkNames []string, byName map[string]int, k
 		return 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address does not identify a network", Fields: []diagnostic.Field{{Label: "received IP", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: "use '--ip <network>:<CIDR>'"}
 	}
 	return 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: kind + " does not identify a network", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: fmt.Sprintf("use '--%s <network>:%s'", strings.ToLower(kind), strings.ToLower(kind))}
-}
-
-func applyProfile(machine *domain.Machine, definition profileapi.Definition) {
-	machine.Profile = definition.Name
-	machine.ProfileProtocol = definition.ProtocolVersion
-	machine.ProfileDefinitionDigest = definition.DefinitionDigest
-	machine.Arch = definition.Arch
-	machine.MachineType = definition.MachineType
-	machine.CPUModel = definition.CPUModel
-	machine.NICModel = definition.NICModel
-	machine.Firmware = definition.Firmware
-	if definition.CPUs > 0 {
-		machine.CPUs = definition.CPUs
-	}
-	if definition.MemoryMiB > 0 {
-		machine.MemoryMiB = definition.MemoryMiB
-	}
-	if definition.AllowEgress {
-		machine.AllowEgress = true
-	}
-	if len(definition.Environment) != 0 {
-		environment := maps.Clone(definition.Environment)
-		maps.Copy(environment, machine.Env)
-		machine.Env = environment
-	}
 }
