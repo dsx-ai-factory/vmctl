@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -24,20 +22,14 @@ type networkExportView struct {
 	Runtime domain.ExportRuntimeState `json:"runtime"`
 }
 
-func (c *CLI) networkExport(args []string) int {
-	flags := flag.NewFlagSet("network export", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	format := flags.String("format", "text", "output format: text or json")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm network export", err))
-	}
-	if flags.NArg() != 1 || (*format != "text" && *format != "json") {
+func (c *CLI) networkExport(args []string, format string) int {
+	if len(args) != 1 || (format != "text" && format != "json") {
 		return c.usageFail(requiredInput("network", "vm network export", "vm network export [--format text|json] <network>"))
 	}
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	network, err := c.resolveNetwork(flags.Arg(0))
+	network, err := c.resolveNetwork(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -90,7 +82,7 @@ func (c *CLI) networkExport(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	return c.printNetworkExport(network, export, observed, *format)
+	return c.printNetworkExport(network, export, observed, format)
 }
 
 func (c *CLI) networkHide(args []string) int {
@@ -139,26 +131,20 @@ func (c *CLI) networkHide(args []string) int {
 	return 0
 }
 
-func (c *CLI) networkInspect(args []string) int {
-	flags := flag.NewFlagSet("network inspect", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	format := flags.String("format", "text", "output format: text or json")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm network inspect", err))
-	}
-	if flags.NArg() != 1 || (*format != "text" && *format != "json") {
+func (c *CLI) networkInspect(args []string, format string) int {
+	if len(args) != 1 || (format != "text" && format != "json") {
 		return c.usageFail(requiredInput("network", "vm network inspect", "vm network inspect [--format text|json] <network>"))
 	}
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	network, err := c.resolveNetwork(flags.Arg(0))
+	network, err := c.resolveNetwork(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
 	export, err := c.Store.NetworkExport(network.ID)
 	if errors.Is(err, identifier.ErrNotFound) {
-		if *format == "json" {
+		if format == "json" {
 			return c.writeJSON(struct {
 				Network domain.Network `json:"network"`
 			}{Network: network})
@@ -177,7 +163,7 @@ func (c *CLI) networkInspect(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	return c.printNetworkExport(network, export, observed, *format)
+	return c.printNetworkExport(network, export, observed, format)
 }
 
 func (c *CLI) networkReconcile(args []string) int {

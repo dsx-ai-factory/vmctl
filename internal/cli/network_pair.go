@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/netip"
@@ -24,69 +23,43 @@ func (c *CLI) networkPair(args []string) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("network pair command", "vm network pair", "vm network pair <offer|accept|complete|decode|endpoints|list|inspect|reconcile|cancel|remove>"))
 	}
-	switch args[0] {
-	case "offer":
-		return c.networkPairOffer(args[1:])
-	case "accept":
-		return c.networkPairAccept(args[1:])
-	case "complete":
-		return c.networkPairComplete(args[1:])
-	case "decode":
-		return c.networkPairDecode(args[1:])
-	case "endpoints":
-		return c.networkPairEndpoints(args[1:])
-	case "list", "ls":
-		return c.networkPairList(args[1:])
-	case "inspect":
-		return c.networkPairInspect(args[1:])
-	case "reconcile":
-		return c.networkPairReconcile(args[1:])
-	case "cancel":
-		return c.networkPairCancel(args[1:])
-	case "remove", "rm":
-		return c.networkPairRemove(args[1:])
-	default:
-		return c.usageFail(unknownSubcommand("network pair", args[0], "offer, accept, complete, decode, endpoints, list, inspect, reconcile, cancel, or remove"))
-	}
+	return c.usageFail(unknownSubcommand("network pair", args[0], "offer, accept, complete, decode, endpoints, list, inspect, reconcile, cancel, or remove"))
 }
 
 func (c *CLI) pairService() pairing.Service {
 	return pairing.Service{Store: c.Store, EndpointCheck: c.PairEndpointCheck}
 }
 
-func (c *CLI) networkPairOffer(args []string) int {
-	flags := flag.NewFlagSet("network pair offer", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	advertise := flags.String("advertise", "", "numeric endpoint advertised to the peer")
-	listenPort := flags.Int("listen-port", 51820, "local WireGuard UDP listen port")
-	mtu := flags.Int("mtu", 0, "WireGuard interface MTU (default: network MTU plus encapsulation overhead)")
-	quiet := flags.Bool("quiet", false, "print only the offer token")
-	flags.BoolVar(quiet, "q", false, "print only the offer token")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm network pair offer", err))
-	}
-	if flags.NArg() != 1 || *listenPort < 1 || *listenPort > 65535 || *mtu < 0 || *mtu > 65535 {
+type pairOfferOptions struct {
+	advertise  string
+	listenPort int
+	mtu        int
+	quiet      bool
+}
+
+func (c *CLI) networkPairOffer(args []string, options pairOfferOptions) int {
+	if len(args) != 1 || options.listenPort < 1 || options.listenPort > 65535 || options.mtu < 0 || options.mtu > 65535 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network pair offer options are invalid", Fields: []diagnostic.Field{{Label: "usage", Value: "vm network pair offer [options] <network>"}, {Label: "expected listen port", Value: "1–65535"}}})
 	}
-	if *advertise == "" {
-		if *quiet || !c.interactive() {
-			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "advertised endpoint is required", Fields: []diagnostic.Field{{Label: "option", Value: "--advertise"}, {Label: "reason", Value: "input is non-interactive or quiet mode is enabled"}}, Hint: fmt.Sprintf("retry with '--advertise <IP>:%d'", *listenPort)})
+	if options.advertise == "" {
+		if options.quiet || !c.interactive() {
+			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "advertised endpoint is required", Fields: []diagnostic.Field{{Label: "option", Value: "--advertise"}, {Label: "reason", Value: "input is non-interactive or quiet mode is enabled"}}, Hint: fmt.Sprintf("retry with '--advertise <IP>:%d'", options.listenPort)})
 		}
-		selected, err := c.selectEndpoint(*listenPort)
+		selected, err := c.selectEndpoint(options.listenPort)
 		if err != nil {
 			return c.fail(err)
 		}
-		*advertise = selected
+		options.advertise = selected
 	}
-	if err := validateAdvertisedEndpoint(*advertise); err != nil {
+	if err := validateAdvertisedEndpoint(options.advertise); err != nil {
 		return c.fail(err)
 	}
-	network, err := c.resolveNetwork(flags.Arg(0))
+	network, err := c.resolveNetwork(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
 	pair, offer, err := c.pairService().Offer(network, pairing.OfferOptions{
-		Endpoint: *advertise, ListenPort: *listenPort, MTU: *mtu,
+		Endpoint: options.advertise, ListenPort: options.listenPort, MTU: options.mtu,
 	})
 	if err != nil {
 		return c.fail(err)
@@ -95,7 +68,7 @@ func (c *CLI) networkPairOffer(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if !*quiet {
+	if !options.quiet {
 		fingerprint, _ := pairing.Fingerprint(offer)
 		fmt.Fprintf(c.Stderr, "Network: %s\nPair: %s\nFingerprint: %s\nVerify this fingerprint with the responder.\n", network.Name, pair.ID, fingerprint)
 	}
@@ -103,45 +76,42 @@ func (c *CLI) networkPairOffer(args []string) int {
 	return 0
 }
 
-func (c *CLI) networkPairAccept(args []string) int {
-	flags := flag.NewFlagSet("network pair accept", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	advertise := flags.String("advertise", "", "optional numeric endpoint advertised to the peer")
-	listenPort := flags.Int("listen-port", 0, "fixed local WireGuard UDP port (default: automatic)")
-	keepalive := flags.Duration("persistent-keepalive", 0, "WireGuard persistent keepalive interval")
-	yes := flags.Bool("yes", false, "confirm the displayed fingerprint")
-	quiet := flags.Bool("quiet", false, "print only the response token")
-	flags.BoolVar(quiet, "q", false, "print only the response token")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm network pair accept", err))
-	}
-	if flags.NArg() != 2 || *listenPort < 0 || *listenPort > 65535 || *keepalive < 0 || *keepalive%time.Second != 0 {
+type pairAcceptOptions struct {
+	advertise  string
+	listenPort int
+	keepalive  time.Duration
+	yes        bool
+	quiet      bool
+}
+
+func (c *CLI) networkPairAccept(args []string, options pairAcceptOptions) int {
+	if len(args) != 2 || options.listenPort < 0 || options.listenPort > 65535 || options.keepalive < 0 || options.keepalive%time.Second != 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network pair acceptance options are invalid", Fields: []diagnostic.Field{{Label: "usage", Value: "vm network pair accept [options] <network> TOKEN"}, {Label: "expected", Value: "one local network, one offer token, a valid listen port, and a whole-second non-negative keepalive"}}})
 	}
-	if *advertise != "" {
-		if err := validateAdvertisedEndpoint(*advertise); err != nil {
+	if options.advertise != "" {
+		if err := validateAdvertisedEndpoint(options.advertise); err != nil {
 			return c.fail(err)
 		}
 	}
-	offer, err := pairing.DecodeOffer(flags.Arg(1))
+	offer, err := pairing.DecodeOffer(args[1])
 	if err != nil {
 		return c.fail(pairTokenError("offer", err))
 	}
 	fingerprint, _ := pairing.Fingerprint(offer)
-	if !*yes {
-		if *quiet || !c.interactive() {
+	if !options.yes {
+		if options.quiet || !c.interactive() {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "fingerprint confirmation is required", Fields: []diagnostic.Field{{Label: "peer fingerprint", Value: fingerprint}}, Hint: "verify the fingerprint with the peer and retry with '--yes'"})
 		}
 		if !c.confirmFingerprint(fingerprint) {
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair acceptance was cancelled"})
 		}
 	}
-	network, err := c.resolveNetwork(flags.Arg(0))
+	network, err := c.resolveNetwork(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
 	pair, response, err := c.pairService().Accept(network, offer, pairing.AcceptOptions{
-		Endpoint: *advertise, ListenPort: *listenPort, PersistentKeepalive: int(keepalive.Seconds()),
+		Endpoint: options.advertise, ListenPort: options.listenPort, PersistentKeepalive: int(options.keepalive.Seconds()),
 	})
 	if err != nil {
 		return c.fail(err)
@@ -151,7 +121,7 @@ func (c *CLI) networkPairAccept(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if !*quiet {
+	if !options.quiet {
 		responseFingerprint, _ := pairing.Fingerprint(response)
 		fmt.Fprintf(c.Stderr, "Configured network pair %s for %s. Response fingerprint: %s\n", pair.ID, network.Name, responseFingerprint)
 	}
@@ -159,22 +129,16 @@ func (c *CLI) networkPairAccept(args []string) int {
 	return 0
 }
 
-func (c *CLI) networkPairComplete(args []string) int {
-	flags := flag.NewFlagSet("network pair complete", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	yes := flags.Bool("yes", false, "confirm the displayed fingerprint")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm network pair complete", err))
-	}
-	if flags.NArg() != 2 {
+func (c *CLI) networkPairComplete(args []string, yes bool) int {
+	if len(args) != 2 {
 		return c.usageFail(requiredInput("network and response token", "vm network pair complete", "vm network pair complete [--yes] <network> TOKEN"))
 	}
-	response, err := pairing.DecodeResponse(flags.Arg(1))
+	response, err := pairing.DecodeResponse(args[1])
 	if err != nil {
 		return c.fail(pairTokenError("response", err))
 	}
 	fingerprint, _ := pairing.Fingerprint(response)
-	if !*yes {
+	if !yes {
 		if !c.interactive() {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "fingerprint confirmation is required", Fields: []diagnostic.Field{{Label: "peer fingerprint", Value: fingerprint}}, Hint: "verify the fingerprint with the peer and retry with '--yes'"})
 		}
@@ -182,7 +146,7 @@ func (c *CLI) networkPairComplete(args []string) int {
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair completion was cancelled"})
 		}
 	}
-	network, err := c.resolveNetwork(flags.Arg(0))
+	network, err := c.resolveNetwork(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -211,22 +175,15 @@ func (c *CLI) networkPairDecode(args []string) int {
 	return 0
 }
 
-func (c *CLI) networkPairEndpoints(args []string) int {
-	flags := flag.NewFlagSet("network pair endpoints", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	port := flags.Int("port", 51820, "advertised UDP port")
-	jsonOutput := flags.Bool("json", false, "print JSON")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm network pair endpoints", err))
+func (c *CLI) networkPairEndpoints(args []string, port int, jsonOutput bool) int {
+	if len(args) != 0 {
+		return c.usageFail(unexpectedArguments("vm network pair endpoints", args, "vm network pair endpoints [--port PORT] [--json]"))
 	}
-	if flags.NArg() != 0 {
-		return c.usageFail(unexpectedArguments("vm network pair endpoints", flags.Args(), "vm network pair endpoints [--port PORT] [--json]"))
-	}
-	candidates, err := c.PairEndpoints.Discover(*port)
+	candidates, err := c.PairEndpoints.Discover(port)
 	if err != nil {
 		return c.fail(err)
 	}
-	if *jsonOutput {
+	if jsonOutput {
 		return c.writeJSON(candidates)
 	}
 	c.printEndpointCandidates(c.Stdout, candidates)

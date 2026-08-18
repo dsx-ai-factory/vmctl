@@ -21,7 +21,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Declarative urfave/cli v3 command routing with typed and repeatable options,
   generated root and nested help, explicit aliases, global options accepted
   before or after subcommands, and centralized conversion of parser failures
-  into vm's structured diagnostic and exit-status contract.
+  into vm's structured diagnostic and exit-status contract. Command actions
+  consume urfave/cli's typed values directly; command-family operations and
+  stack orchestration do not reparse or synthesize option strings.
 - Explicit `just setup-dev` installation of a development-only AppArmor
   `userns` profile attached to the current checkout's exact `build/bin/vm`
   path, independently of the production `/usr/local/bin/vm` profile.

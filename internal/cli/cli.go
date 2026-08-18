@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -116,23 +115,6 @@ func New(stdout, stderr io.Writer) *CLI {
 }
 
 func (c *CLI) Run(args []string) (exitCode int) {
-	if len(args) > 0 && args[0] == "_network-anchor" {
-		return networkAnchor(args[1:])
-	}
-	args, stateDir, err := parseGlobalOptions(args)
-	if err != nil {
-		return c.usageFail(err)
-	}
-	if stateDir == "" {
-		config, err := projectconfig.Discover("")
-		if err != nil {
-			return c.usageFail(err)
-		}
-		stateDir = config.StateDir
-	}
-	if stateDir != "" {
-		c.useStateDir(stateDir)
-	}
 	defer func() {
 		if err := c.Store.Close(); err != nil && exitCode == 0 {
 			exitCode = c.fail(err)
@@ -146,67 +128,7 @@ func (c *CLI) Run(args []string) (exitCode int) {
 	} else if err != nil && !errors.As(err, &commandErr) {
 		c.printError(err)
 	}
-	switch args[0] {
-	case "help", "-h", "--help":
-		c.printHelp(c.Stdout)
-		return 0
-	case "version", "--version":
-		fmt.Fprintf(c.Stdout, "vm %s\n", version)
-		return 0
-	case "doctor":
-		return c.doctor()
-	case "host":
-		return c.host(args[1:])
-	case "create":
-		return c.create(args[1:])
-	case "list", "ls":
-		return c.list(args[1:])
-	case "clone":
-		return c.clone(args[1:])
-	case "destroy", "rm":
-		return c.destroy(args[1:])
-	case "publish":
-		return c.publish(args[1:])
-	case "unpublish":
-		return c.unpublish(args[1:])
-	case "start", "stop", "kill", "freeze", "unfreeze":
-		return c.lifecycle(args[0], args[1:])
-	case "network":
-		return c.network(args[1:])
-	case "build":
-		return c.build(args[1:])
-	case "image", "images":
-		return c.images(args[1:])
-	case "run":
-		return c.run(args[1:])
-	case "completion":
-		return c.completion(args[1:])
-	case "__complete":
-		return c.complete(args[1:])
-	case "shell":
-		return c.shell(args[1:])
-	case "health":
-		return c.health(args[1:])
-	case "inspect":
-		return c.inspect(args[1:])
-	case "_vsock-connect":
-		return c.vsockConnect(args[1:])
-	case "_tap-open":
-		return c.tapOpen(args[1:])
-	case "profiles":
-		return c.profiles(args[1:])
-	case "profile":
-		return c.profile(args[1:])
-	case "stack":
-		return c.stack(args[1:])
-	default:
-		return c.usageFail(&diagnostic.Error{
-			Code:    diagnostic.CodeInvalidInput,
-			Summary: fmt.Sprintf("unknown command %q", args[0]),
-			Fields:  []diagnostic.Field{{Label: "requested command", Value: args[0]}},
-			Hint:    "run 'vm help' to see available commands",
-		})
-	}
+	return exitCode
 }
 
 func networkAnchor(args []string) int {
@@ -216,41 +138,6 @@ func networkAnchor(args []string) int {
 	for {
 		time.Sleep(time.Hour)
 	}
-}
-
-func parseGlobalOptions(args []string) ([]string, string, error) {
-	if len(args) == 0 {
-		return args, "", nil
-	}
-	if args[0] == "--state-dir" {
-		if len(args) < 2 || args[1] == "" {
-			return nil, "", &diagnostic.Error{
-				Code:    diagnostic.CodeInvalidInput,
-				Summary: "state directory path is required",
-				Fields: []diagnostic.Field{
-					{Label: "option", Value: "--state-dir"},
-					{Label: "expected", Value: "a path after '--state-dir'"},
-				},
-			}
-		}
-		return args[2:], args[1], nil
-	}
-	if strings.HasPrefix(args[0], "--state-dir=") {
-		dir := strings.TrimPrefix(args[0], "--state-dir=")
-		if dir == "" {
-			return nil, "", &diagnostic.Error{
-				Code:    diagnostic.CodeInvalidInput,
-				Summary: "state directory path is required",
-				Fields: []diagnostic.Field{
-					{Label: "option", Value: "--state-dir"},
-					{Label: "expected", Value: "a non-empty path after '--state-dir='"},
-				},
-			}
-		}
-		return args[1:], dir, nil
-	}
-	return args, "", nil
->>>>>>> c62840f (Isolate managed network namespaces)
 }
 
 func (c *CLI) useStateDir(dir string) {
@@ -308,117 +195,104 @@ func (c *CLI) network(args []string) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("network command", "vm network", "vm network <create|list|inspect|export|unexport|hide|reconcile|destroy|pair> [options]"))
 	}
-	switch args[0] {
-	case "pair":
-		return c.networkPair(args[1:])
-	case "export":
-		return c.networkExport(args[1:])
-	case "unexport", "hide":
-		return c.networkHide(args[1:])
-	case "inspect":
-		return c.networkInspect(args[1:])
-	case "reconcile":
-		return c.networkReconcile(args[1:])
-	case "create":
-		flags := flag.NewFlagSet("network create", flag.ContinueOnError)
-		flags.SetOutput(io.Discard)
-		mtu := flags.Int("mtu", 1500, "network MTU")
-		if err := flags.Parse(args[1:]); err != nil {
-			return c.usageFail(flagParseError("vm network create", err))
-		}
-		if flags.NArg() != 1 {
-			return c.usageFail(requiredInput("network name", "vm network create", "vm network create [--mtu <576-65535>] <name>"))
-		}
-		if *mtu < 576 || *mtu > 65535 {
-			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network MTU is invalid", Fields: []diagnostic.Field{{Label: "received MTU", Value: strconv.Itoa(*mtu)}, {Label: "expected range", Value: "576–65535"}}})
-		}
-		if err := c.reconcileRuntimeState(); err != nil {
-			return c.fail(err)
-		}
-		id, err := identifier.New()
-		if err != nil {
-			return c.fail(err)
-		}
-		network := domain.Network{ID: id, Name: flags.Arg(0), Bridge: linuxInterfaceName("vmb", id), MTU: *mtu, CreatedAt: time.Now().UTC(), Stack: c.stackOwner}
-		if err := c.Store.AddNetwork(network); err != nil {
-			return c.fail(err)
-		}
-		fmt.Fprintln(c.Stdout, network.ID)
-		return 0
-	case "list", "ls":
-		if len(args) != 1 {
-			return c.usageFail(unexpectedArguments("vm network list", args[1:], "vm network list"))
-		}
-		if err := c.reconcileRuntimeState(); err != nil {
-			return c.fail(err)
-		}
-		if _, err := c.ensureDefaultNetwork(); err != nil {
-			return c.fail(err)
-		}
-		networks, err := c.Store.ListNetworks()
-		if err != nil {
-			return c.fail(err)
-		}
-		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-		exports, err := c.Store.ListNetworkExports()
-		if err != nil {
-			return c.fail(err)
-		}
-		exportsByNetwork := make(map[string]domain.NetworkExport, len(exports))
-		for _, export := range exports {
-			exportsByNetwork[export.NetworkID] = export
-		}
-		fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
-		for _, network := range networks {
-			export, ok := exportsByNetwork[network.ID]
-			if !ok {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
-				continue
-			}
-			observed, observeErr := c.observeExport(network, export)
-			if observeErr != nil {
-				return c.fail(observeErr)
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
-				network.Bridge, network.MTU, export.DesiredState, observed, export.HostInterface, export.HostMAC)
-		}
-		if err := w.Flush(); err != nil {
-			return c.fail(err)
-		}
-		return 0
-	case "destroy", "rm":
-		if len(args) != 2 {
-			return c.usageFail(requiredInput("network", "vm network destroy", "vm network destroy <network>"))
-		}
-		if err := c.reconcileRuntimeState(); err != nil {
-			return c.fail(err)
-		}
-		owned, err := c.Store.ResolveNetwork(args[1])
-		if err != nil {
-			return c.fail(err)
-		}
-		if owned.Stack != "" {
-			return c.fail(stackOwnedError("network", owned.Name, owned.Stack))
-		}
-		network, err := c.Store.RemoveNetwork(args[1])
-		if err != nil {
-			return c.fail(err)
-		}
-		if c.Network != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			if err := c.Network.Destroy(ctx, network); err != nil {
-				if rollbackErr := c.Store.AddNetwork(network); rollbackErr != nil {
-					return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network runtime cleanup failed and its saved state could not be restored", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "possible saved state", Value: "deleted"}, {Label: "possible runtime state", Value: "present"}}, Hint: "inspect the state database and network namespace before retrying", Cause: err, Related: []error{rollbackErr}})
-				}
-				return c.fail(err)
-			}
-		}
-		fmt.Fprintln(c.Stdout, network.ID)
-		return 0
-	default:
-		return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, unexport, hide, reconcile, destroy, or pair"))
+	return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, unexport, hide, reconcile, destroy, or pair"))
+}
+
+func (c *CLI) networkCreate(args []string, mtu int) int {
+	if len(args) != 1 {
+		return c.usageFail(requiredInput("network name", "vm network create", "vm network create [--mtu <576-65535>] <name>"))
 	}
+	if mtu < 576 || mtu > 65535 {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network MTU is invalid", Fields: []diagnostic.Field{{Label: "received MTU", Value: strconv.Itoa(mtu)}, {Label: "expected range", Value: "576–65535"}}})
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
+	}
+	id, err := identifier.New()
+	if err != nil {
+		return c.fail(err)
+	}
+	network := domain.Network{ID: id, Name: args[0], Bridge: linuxInterfaceName("vmb", id), MTU: mtu, CreatedAt: time.Now().UTC(), Stack: c.stackOwner}
+	if err := c.Store.AddNetwork(network); err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintln(c.Stdout, network.ID)
+	return 0
+}
+
+func (c *CLI) networkList(args []string) int {
+	if len(args) != 0 {
+		return c.usageFail(unexpectedArguments("vm network list", args, "vm network list"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
+	}
+	if _, err := c.ensureDefaultNetwork(); err != nil {
+		return c.fail(err)
+	}
+	networks, err := c.Store.ListNetworks()
+	if err != nil {
+		return c.fail(err)
+	}
+	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+	exports, err := c.Store.ListNetworkExports()
+	if err != nil {
+		return c.fail(err)
+	}
+	exportsByNetwork := make(map[string]domain.NetworkExport, len(exports))
+	for _, export := range exports {
+		exportsByNetwork[export.NetworkID] = export
+	}
+	fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
+	for _, network := range networks {
+		export, ok := exportsByNetwork[network.ID]
+		if !ok {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
+			continue
+		}
+		observed, observeErr := c.observeExport(network, export)
+		if observeErr != nil {
+			return c.fail(observeErr)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
+			network.Bridge, network.MTU, export.DesiredState, observed, export.HostInterface, export.HostMAC)
+	}
+	if err := w.Flush(); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) networkDestroy(args []string) int {
+	if len(args) != 1 {
+		return c.usageFail(requiredInput("network", "vm network destroy", "vm network destroy <network>"))
+	}
+	if err := c.reconcileRuntimeState(); err != nil {
+		return c.fail(err)
+	}
+	owned, err := c.Store.ResolveNetwork(args[0])
+	if err != nil {
+		return c.fail(err)
+	}
+	if owned.Stack != "" {
+		return c.fail(stackOwnedError("network", owned.Name, owned.Stack))
+	}
+	network, err := c.Store.RemoveNetwork(args[0])
+	if err != nil {
+		return c.fail(err)
+	}
+	if c.Network != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := c.Network.Destroy(ctx, network); err != nil {
+			if rollbackErr := c.Store.AddNetwork(network); rollbackErr != nil {
+				return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network runtime cleanup failed and its saved state could not be restored", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "possible saved state", Value: "deleted"}, {Label: "possible runtime state", Value: "present"}}, Hint: "inspect the state database and network namespace before retrying", Cause: err, Related: []error{rollbackErr}})
+			}
+			return c.fail(err)
+		}
+	}
+	fmt.Fprintln(c.Stdout, network.ID)
+	return 0
 }
 
 func (c *CLI) ensureDefaultNetwork() (domain.Network, error) {
@@ -439,17 +313,9 @@ func linuxInterfaceName(prefix, id string) string {
 	return prefix + compact
 }
 
-func (c *CLI) list(args []string) int {
-	flags := flag.NewFlagSet("list", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	quiet := false
-	flags.BoolVar(&quiet, "q", false, "print only machine IDs")
-	flags.BoolVar(&quiet, "quiet", false, "print only machine IDs")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm list", err))
-	}
-	if flags.NArg() != 0 {
-		return c.usageFail(unexpectedArguments("vm list", flags.Args(), "vm list [-q]"))
+func (c *CLI) list(args []string, quiet bool) int {
+	if len(args) != 0 {
+		return c.usageFail(unexpectedArguments("vm list", args, "vm list [-q]"))
 	}
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
@@ -499,17 +365,8 @@ func machineIPs(machine domain.Machine) string {
 	return valueOrDash(strings.Join(values, ","))
 }
 
-func (c *CLI) clone(args []string) int {
-	flags := flag.NewFlagSet("clone", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	name := flags.String("name", "", "new machine name")
-	if len(args) == 3 && !strings.HasPrefix(args[0], "-") && args[1] == "--name" {
-		args = []string{args[1], args[2], args[0]}
-	}
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm clone", err))
-	}
-	if flags.NArg() != 1 || *name == "" {
+func (c *CLI) clone(args []string, name string) int {
+	if len(args) != 1 || name == "" {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "clone source and name are required", Fields: []diagnostic.Field{{Label: "command", Value: "vm clone"}, {Label: "usage", Value: "vm clone <machine> --name <new-name>"}}})
 	}
 	if err := c.reconcileRuntimeState(); err != nil {
@@ -519,7 +376,7 @@ func (c *CLI) clone(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	source, err := c.Store.Resolve(flags.Arg(0))
+	source, err := c.Store.Resolve(args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -541,8 +398,8 @@ func (c *CLI) clone(args []string) int {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
-	clone, err := c.Store.Clone(flags.Arg(0), domain.Machine{
-		ID: id, Name: *name, VsockCID: vsock.CIDForID(id),
+	clone, err := c.Store.Clone(args[0], domain.Machine{
+		ID: id, Name: name, VsockCID: vsock.CIDForID(id),
 		DiskPath: diskPath, ConfigDrivePath: configDrivePath, CreatedAt: time.Now().UTC(),
 	})
 	if err != nil {
@@ -555,22 +412,15 @@ func (c *CLI) clone(args []string) int {
 	return 0
 }
 
-func (c *CLI) destroy(args []string) int {
-	flags := flag.NewFlagSet("destroy", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	force := flags.Bool("f", false, "force immediate termination of running machines")
-	flags.BoolVar(force, "force", false, "force immediate termination of running machines")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm destroy", err))
-	}
-	if flags.NArg() == 0 {
+func (c *CLI) destroy(args []string, force bool) int {
+	if len(args) == 0 {
 		return c.usageFail(requiredInput("machine", "vm destroy", "vm destroy [-f] <machine> [machine...]"))
 	}
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
-	for _, target := range flags.Args() {
+	for _, target := range args {
 		owned, err := c.Store.Resolve(target)
 		if err != nil {
 			return c.fail(err)
@@ -578,7 +428,7 @@ func (c *CLI) destroy(args []string) int {
 		if owned.Stack != "" {
 			return c.fail(stackOwnedError("machine", owned.Name, owned.Stack))
 		}
-		if *force {
+		if force {
 			machine := owned
 			if err := c.clearPublications(machine); err != nil {
 				return c.fail(err)

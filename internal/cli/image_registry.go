@@ -20,11 +20,21 @@ import (
 
 const maximumRegistrySecretSize = 64 << 10
 
-func (c *CLI) imageLogin(args []string) int {
-	registryHost, username, passwordStdin, err := parseImageLoginArgs(args)
-	if err != nil {
-		return c.usageFail(err)
+func (c *CLI) imageLogin(args []string, username string, passwordStdin bool) int {
+	if len(args) == 0 {
+		return c.usageFail(requiredInput("registry host", "vm image login", "vm image login <registry> --username <user> --password-stdin"))
 	}
+	if len(args) > 1 {
+		return c.usageFail(unexpectedArguments("vm image login", []string{args[1]}, "vm image login <registry> --username <user> --password-stdin"))
+	}
+	registryHost := args[0]
+	if username == "" {
+		return c.usageFail(requiredInput("registry username", "vm image login", "vm image login <registry> --username <user> --password-stdin"))
+	}
+	if strings.ContainsAny(username, "\x00\r\n") {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry username is invalid", Fields: []diagnostic.Field{{Label: "command", Value: "vm image login"}, {Label: "expected", Value: "one non-empty line"}}})
+	}
+	var err error
 	registry, err := ociregistry.ParseRegistry(registryHost)
 	if err != nil {
 		return c.usageFail(registryInputError("vm image login", registryHost, err))
@@ -70,11 +80,15 @@ func (c *CLI) imageLogout(args []string) int {
 	return 0
 }
 
-func (c *CLI) imagePush(args []string) int {
-	target, rawReference, replace, err := parseImagePushArgs(args)
-	if err != nil {
-		return c.usageFail(err)
+func (c *CLI) imagePush(args []string, replace bool) int {
+	if len(args) < 2 {
+		return c.usageFail(requiredInput("image and remote reference", "vm image push", "vm image push <name|hash> <registry/repository:tag> [--replace]"))
 	}
+	if len(args) > 2 {
+		return c.usageFail(unexpectedArguments("vm image push", []string{args[2]}, "vm image push <name|hash> <registry/repository:tag> [--replace]"))
+	}
+	target, rawReference := args[0], args[1]
+	var err error
 	reference, err := ociregistry.ParseReference(rawReference, true)
 	if err != nil {
 		return c.usageFail(registryInputError("vm image push", rawReference, err))
@@ -122,11 +136,15 @@ func (c *CLI) imagePush(args []string) int {
 	return 0
 }
 
-func (c *CLI) imagePull(args []string) int {
-	rawReference, tag, replace, err := parseImagePullArgs(args)
-	if err != nil {
-		return c.usageFail(err)
+func (c *CLI) imagePull(args []string, tag string, replace bool) int {
+	if len(args) == 0 {
+		return c.usageFail(requiredInput("remote image reference", "vm image pull", "vm image pull <registry/repository:tag|@digest> [--tag <name>] [--replace]"))
 	}
+	if len(args) > 1 {
+		return c.usageFail(unexpectedArguments("vm image pull", []string{args[1]}, "vm image pull <registry/repository:tag|@digest> [--tag <name>] [--replace]"))
+	}
+	rawReference := args[0]
+	var err error
 	reference, err := ociregistry.ParseReference(rawReference, false)
 	if err != nil {
 		return c.usageFail(registryInputError("vm image pull", rawReference, err))
@@ -185,87 +203,6 @@ func (c *CLI) registryTemporaryDirectory(operation string) (string, error) {
 		return "", registryTemporaryError(parent, err)
 	}
 	return directory, nil
-}
-
-func parseImageLoginArgs(args []string) (registry, username string, passwordStdin bool, err error) {
-	for index := 0; index < len(args); index++ {
-		switch argument := args[index]; {
-		case argument == "--username":
-			index++
-			if index >= len(args) || args[index] == "" {
-				return "", "", false, requiredInput("registry username", "vm image login", "vm image login <registry> --username <user> --password-stdin")
-			}
-			username = args[index]
-		case strings.HasPrefix(argument, "--username="):
-			username = strings.TrimPrefix(argument, "--username=")
-		case argument == "--password-stdin":
-			passwordStdin = true
-		case strings.HasPrefix(argument, "-"):
-			return "", "", false, imageTransferOptionError("vm image login", argument)
-		case registry == "":
-			registry = argument
-		default:
-			return "", "", false, unexpectedArguments("vm image login", []string{argument}, "vm image login <registry> --username <user> --password-stdin")
-		}
-	}
-	if registry == "" {
-		return "", "", false, requiredInput("registry host", "vm image login", "vm image login <registry> --username <user> --password-stdin")
-	}
-	if username == "" {
-		return "", "", false, requiredInput("registry username", "vm image login", "vm image login <registry> --username <user> --password-stdin")
-	}
-	if strings.ContainsAny(username, "\x00\r\n") {
-		return "", "", false, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry username is invalid", Fields: []diagnostic.Field{{Label: "command", Value: "vm image login"}, {Label: "expected", Value: "one non-empty line"}}}
-	}
-	return registry, username, passwordStdin, nil
-}
-
-func parseImagePushArgs(args []string) (target, reference string, replace bool, err error) {
-	for _, argument := range args {
-		switch {
-		case argument == "--replace":
-			replace = true
-		case strings.HasPrefix(argument, "-"):
-			return "", "", false, imageTransferOptionError("vm image push", argument)
-		case target == "":
-			target = argument
-		case reference == "":
-			reference = argument
-		default:
-			return "", "", false, unexpectedArguments("vm image push", []string{argument}, "vm image push <name|hash> <registry/repository:tag> [--replace]")
-		}
-	}
-	if target == "" || reference == "" {
-		return "", "", false, requiredInput("image and remote reference", "vm image push", "vm image push <name|hash> <registry/repository:tag> [--replace]")
-	}
-	return target, reference, replace, nil
-}
-
-func parseImagePullArgs(args []string) (reference, tag string, replace bool, err error) {
-	for index := 0; index < len(args); index++ {
-		switch argument := args[index]; {
-		case argument == "--tag":
-			index++
-			if index >= len(args) || args[index] == "" {
-				return "", "", false, requiredInput("local image name", "vm image pull", "vm image pull <registry/repository:tag|@digest> [--tag <name>] [--replace]")
-			}
-			tag = args[index]
-		case strings.HasPrefix(argument, "--tag="):
-			tag = strings.TrimPrefix(argument, "--tag=")
-		case argument == "--replace":
-			replace = true
-		case strings.HasPrefix(argument, "-"):
-			return "", "", false, imageTransferOptionError("vm image pull", argument)
-		case reference == "":
-			reference = argument
-		default:
-			return "", "", false, unexpectedArguments("vm image pull", []string{argument}, "vm image pull <registry/repository:tag|@digest> [--tag <name>] [--replace]")
-		}
-	}
-	if reference == "" {
-		return "", "", false, requiredInput("remote image reference", "vm image pull", "vm image pull <registry/repository:tag|@digest> [--tag <name>] [--replace]")
-	}
-	return reference, tag, replace, nil
 }
 
 func readRegistrySecret(reader io.Reader) (string, error) {

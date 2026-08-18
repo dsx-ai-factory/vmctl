@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -15,10 +14,16 @@ import (
 	"github.com/awrenn/vm/internal/imageartifact"
 )
 
-func (c *CLI) imageExport(args []string) int {
-	target, output, err := parseImageExportArgs(args)
-	if err != nil {
-		return c.usageFail(err)
+func (c *CLI) imageExport(args []string, output string) int {
+	if len(args) == 0 {
+		return c.usageFail(requiredInput("image", "vm image export", "vm image export <name|hash> --output <path|->"))
+	}
+	if len(args) > 1 {
+		return c.usageFail(unexpectedArguments("vm image export", []string{args[1]}, "vm image export <name|hash> --output <path|->"))
+	}
+	target := args[0]
+	if output == "" {
+		return c.usageFail(requiredInput("output path", "vm image export", "vm image export <name|hash> --output <path|->"))
 	}
 	image, err := c.Store.ResolveImage(target)
 	if err != nil {
@@ -42,13 +47,17 @@ func (c *CLI) imageExport(args []string) int {
 	return 0
 }
 
-func (c *CLI) imageImport(args []string) int {
-	sourcePath, tag, replace, err := parseImageImportArgs(args)
-	if err != nil {
-		return c.usageFail(err)
+func (c *CLI) imageImport(args []string, tag string, replace bool) int {
+	if len(args) == 0 {
+		return c.usageFail(requiredInput("image artifact", "vm image import", "vm image import <path|-> [--tag <name>] [--replace]"))
 	}
+	if len(args) > 1 {
+		return c.usageFail(unexpectedArguments("vm image import", []string{args[1]}, "vm image import <path|-> [--tag <name>] [--replace]"))
+	}
+	sourcePath := args[0]
 	var source io.Reader = c.Stdin
 	var sourceFile *os.File
+	var err error
 	if sourcePath != "-" {
 		sourceFile, err = os.Open(sourcePath)
 		if err != nil {
@@ -120,66 +129,6 @@ func (c *CLI) publishImageArtifact(source io.Reader, sourceLabel, tag string, re
 	return published, nil
 }
 
-func parseImageExportArgs(args []string) (string, string, error) {
-	var target, output string
-	for index := 0; index < len(args); index++ {
-		argument := args[index]
-		switch {
-		case argument == "--output":
-			index++
-			if index >= len(args) || args[index] == "" {
-				return "", "", requiredInput("output path", "vm image export", "vm image export <name|hash> --output <path|->")
-			}
-			output = args[index]
-		case strings.HasPrefix(argument, "--output="):
-			output = strings.TrimPrefix(argument, "--output=")
-		case strings.HasPrefix(argument, "-"):
-			return "", "", imageTransferOptionError("vm image export", argument)
-		case target == "":
-			target = argument
-		default:
-			return "", "", unexpectedArguments("vm image export", []string{argument}, "vm image export <name|hash> --output <path|->")
-		}
-	}
-	if target == "" {
-		return "", "", requiredInput("image", "vm image export", "vm image export <name|hash> --output <path|->")
-	}
-	if output == "" {
-		return "", "", requiredInput("output path", "vm image export", "vm image export <name|hash> --output <path|->")
-	}
-	return target, output, nil
-}
-
-func parseImageImportArgs(args []string) (string, string, bool, error) {
-	var source, tag string
-	var replace bool
-	for index := 0; index < len(args); index++ {
-		argument := args[index]
-		switch {
-		case argument == "--tag":
-			index++
-			if index >= len(args) || args[index] == "" {
-				return "", "", false, requiredInput("image name", "vm image import", "vm image import <path|-> [--tag <name>] [--replace]")
-			}
-			tag = args[index]
-		case strings.HasPrefix(argument, "--tag="):
-			tag = strings.TrimPrefix(argument, "--tag=")
-		case argument == "--replace":
-			replace = true
-		case strings.HasPrefix(argument, "-") && argument != "-":
-			return "", "", false, imageTransferOptionError("vm image import", argument)
-		case source == "":
-			source = argument
-		default:
-			return "", "", false, unexpectedArguments("vm image import", []string{argument}, "vm image import <path|-> [--tag <name>] [--replace]")
-		}
-	}
-	if source == "" {
-		return "", "", false, requiredInput("image artifact", "vm image import", "vm image import <path|-> [--tag <name>] [--replace]")
-	}
-	return source, tag, replace, nil
-}
-
 func writeImageArtifactFile(path string, write func(io.Writer) error) error {
 	directory := filepath.Dir(path)
 	temporary, err := os.CreateTemp(directory, ".vm-image-export-")
@@ -236,8 +185,4 @@ func imageExportError(target, destination string, cause error) error {
 		hint = "choose a writable destination or correct its permissions"
 	}
 	return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "image", Value: target}, {Label: "destination", Value: destination}}, Hint: hint, Cause: cause}
-}
-
-func imageTransferOptionError(command, option string) error {
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "unknown option", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "option", Value: option}}}
 }

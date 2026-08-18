@@ -15,9 +15,11 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
 - `internal/cli/cli.go` owns dependency assembly, shared operation helpers,
   diagnostic rendering, and machine/network operations that have not yet
   earned a family file. Raw user options do not reach these operations; the
-  harness passes a normalized representation after parsing and validation.
+  harness passes positional arguments and typed option values after urfave/cli
+  parsing and validation, without serializing and reparsing flags.
 - Command-family files continue to own business workflows. They may invoke
-  operations directly for compound workflows such as stack builds, without
+  operations directly with the same typed option structures for compound
+  workflows such as stack builds, without fabricating command lines or
   recursively entering the public command parser.
 
 The 2026-08-15 review made these structural changes without changing package

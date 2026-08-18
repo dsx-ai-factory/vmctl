@@ -24,16 +24,7 @@ func (c *CLI) profile(args []string) int {
 	if len(args) == 0 {
 		return c.profileList(nil)
 	}
-	switch args[0] {
-	case "list", "ls":
-		return c.profileList(args[1:])
-	case "inspect":
-		return c.profileInspect(args[1:])
-	case "build":
-		return c.profileBuild(args[1:])
-	default:
-		return c.usageFail(unknownSubcommand("profile", args[0], "build, inspect, list, or ls"))
-	}
+	return c.usageFail(unknownSubcommand("profile", args[0], "build, inspect, list, or ls"))
 }
 
 func (c *CLI) profiles(args []string) int {

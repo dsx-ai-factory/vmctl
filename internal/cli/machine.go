@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -32,41 +31,38 @@ import (
 	profileapi "github.com/awrenn/vm/pkg/profile"
 )
 
-func (c *CLI) run(args []string) int {
-	flags := flag.NewFlagSet("run", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	name := flags.String("name", "", "machine name")
-	var networkNames, ips, macs, publications stringList
-	flags.Var(&networkNames, "network", "repeatable flat L2 network name")
-	flags.Var(&ips, "ip", "repeatable [network:]guest address in CIDR notation")
-	flags.Var(&macs, "mac", "repeatable [network:]guest MAC address override")
-	flags.Var(&publications, "publish", "repeatable HOST_PORT:GUEST_PORT TCP publication")
-	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
-	probesFile := flags.String("probes-file", "", "JSON or YAML readiness and health overrides")
-	waitReady := flags.Bool("wait-ready", false, "wait for guest readiness")
-	readyTimeout := flags.Duration("ready-timeout", 30*time.Minute, "maximum guest readiness wait")
-	attach := flags.Bool("attach", false, "attach to the machine console")
-	profileName := flags.String("profile", "", "Go-authored VM profile")
-	cpus := flags.Int("cpus", 0, "virtual CPU override")
-	memory := flags.Int("memory", 0, "memory override in MiB")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm run", err))
-	}
-	if *name == "" || flags.NArg() > 1 || (flags.NArg() == 0 && *profileName == "") {
-		if *name == "" {
+type runOptions struct {
+	name         string
+	networks     []string
+	ips          []string
+	macs         []string
+	publications []string
+	allowEgress  bool
+	probesFile   string
+	waitReady    bool
+	readyTimeout time.Duration
+	attach       bool
+	profile      string
+	cpus         int
+	memory       int
+}
+
+func (c *CLI) run(args []string, options runOptions) int {
+	if options.name == "" || len(args) > 1 || (len(args) == 0 && options.profile == "") {
+		if options.name == "" {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "expected option", Value: "--name <name>"}}})
 		}
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "usage", Value: "vm run --name <name> [options] [image]"}, {Label: "expected", Value: "an image argument or --profile with a built image"}}})
 	}
-	if *attach {
+	if options.attach {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "attached mode is not supported", Fields: []diagnostic.Field{{Label: "option", Value: "--attach"}}, Hint: "omit '--attach' to start the machine in detached mode"})
 	}
 	explicitImage := ""
-	if flags.NArg() == 1 {
-		explicitImage = flags.Arg(0)
+	if len(args) == 1 {
+		explicitImage = args[0]
 	}
 	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	definition, selectedImage, err := c.resolveProfileImage(preflightCtx, *profileName, explicitImage, true)
+	definition, selectedImage, err := c.resolveProfileImage(preflightCtx, options.profile, explicitImage, true)
 	preflightCancel()
 	if err != nil {
 		return c.fail(err)
@@ -76,15 +72,15 @@ func (c *CLI) run(args []string) int {
 		return c.fail(err)
 	}
 	probeOverride := c.stackProbeOverride
-	if *probesFile != "" {
-		probeOverride, err = vmprobe.ReadOverride(*probesFile)
+	if options.probesFile != "" {
+		probeOverride, err = vmprobe.ReadOverride(options.probesFile)
 		if err != nil {
 			return c.fail(err)
 		}
 	}
 	effectiveProbes := vmprobe.Resolve(image.Probes, probeOverride)
-	if *waitReady && c.Ready == nil && (effectiveProbes == nil || effectiveProbes.Readiness == nil) {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine cannot wait for a disabled readiness probe", Fields: []diagnostic.Field{{Label: "machine", Value: *name}, {Label: "image", Value: image.Tag}}, Hint: "enable the readiness probe or omit '--wait-ready'"})
+	if options.waitReady && c.Ready == nil && (effectiveProbes == nil || effectiveProbes.Readiness == nil) {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine cannot wait for a disabled readiness probe", Fields: []diagnostic.Field{{Label: "machine", Value: options.name}, {Label: "image", Value: image.Tag}}, Hint: "enable the readiness probe or omit '--wait-ready'"})
 	}
 	id, err := identifier.New()
 	if err != nil {
@@ -97,7 +93,7 @@ func (c *CLI) run(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	nics, err := buildMachineNICs(c.Store, id, *name, networkNames, ips, macs)
+	nics, err := buildMachineNICs(c.Store, id, options.name, options.networks, options.ips, options.macs)
 	if err != nil {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
@@ -106,18 +102,18 @@ func (c *CLI) run(args []string) int {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(profileNICCountError(*definition, len(nics)))
 	}
-	parsedPublications, err := parseRunPublications(publications)
+	parsedPublications, err := parseRunPublications(options.publications)
 	if err != nil {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
-	effectiveAllowEgress := *allowEgress || (definition != nil && definition.AllowEgress)
+	effectiveAllowEgress := options.allowEgress || (definition != nil && definition.AllowEgress)
 	if len(parsedPublications) != 0 && !effectiveAllowEgress {
 		_ = os.RemoveAll(machineDir)
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publishing requires an egress NIC", Fields: []diagnostic.Field{{Label: "machine", Value: *name}}, Hint: "add '--allow-egress' when creating or running the machine"})
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publishing requires an egress NIC", Fields: []diagnostic.Field{{Label: "machine", Value: options.name}}, Hint: "add '--allow-egress' when creating or running the machine"})
 	}
 	machine := domain.Machine{
-		ID: id, Name: *name, Image: image.Tag, BackingImageID: image.ID,
+		ID: id, Name: options.name, Image: image.Tag, BackingImageID: image.ID,
 		BackingImageHash: image.Hash, DiskPath: diskPath,
 		Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
 		NICs:        nics,
@@ -131,11 +127,11 @@ func (c *CLI) run(args []string) int {
 	if definition != nil {
 		applyProfile(&machine, *definition)
 	}
-	if *cpus != 0 {
-		machine.CPUs = *cpus
+	if options.cpus != 0 {
+		machine.CPUs = options.cpus
 	}
-	if *memory != 0 {
-		machine.MemoryMiB = *memory
+	if options.memory != 0 {
+		machine.MemoryMiB = options.memory
 	}
 	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
 		_ = os.RemoveAll(machineDir)
@@ -151,7 +147,7 @@ func (c *CLI) run(args []string) int {
 		return c.fail(err)
 	}
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
-	startOptions := vmbackend.StartOptions{WaitForCloudInit: *waitReady}
+	startOptions := vmbackend.StartOptions{WaitForCloudInit: options.waitReady}
 	running, err := service.Start(ctx, machine.ID, startOptions)
 	if err != nil {
 		_, _ = c.Store.Update(machine.ID, func(current *domain.Machine) error {
@@ -162,8 +158,8 @@ func (c *CLI) run(args []string) int {
 		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
-	if *waitReady {
-		readyCtx, readyCancel := context.WithTimeout(context.Background(), *readyTimeout)
+	if options.waitReady {
+		readyCtx, readyCancel := context.WithTimeout(context.Background(), options.readyTimeout)
 		defer readyCancel()
 		if c.Ready != nil {
 			if err := c.Ready.Wait(readyCtx, running); err != nil {
@@ -227,28 +223,24 @@ func (c *CLI) shell(args []string) int {
 	return 0
 }
 
-func (c *CLI) health(args []string) int {
-	flags := flag.NewFlagSet("health", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	wait := flags.Bool("wait", false, "retry until healthy")
-	timeout := flags.Duration("timeout", 2*time.Minute, "overall health-check deadline")
-	quiet := false
-	flags.BoolVar(&quiet, "q", false, "print stable name and status fields only")
-	flags.BoolVar(&quiet, "quiet", false, "print stable name and status fields only")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm health", err))
-	}
-	if flags.NArg() == 0 {
+type healthOptions struct {
+	wait    bool
+	timeout time.Duration
+	quiet   bool
+}
+
+func (c *CLI) health(args []string, options healthOptions) int {
+	if len(args) == 0 {
 		return c.usageFail(requiredInput("machine", "vm health", "vm health [--wait] [--timeout <duration>] [-q] <machine> [machine...]"))
 	}
-	if *timeout <= 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm health"}, {Label: "received timeout", Value: timeout.String()}}})
+	if options.timeout <= 0 {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm health"}, {Label: "received timeout", Value: options.timeout.String()}}})
 	}
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
 	failed := false
-	for _, target := range flags.Args() {
+	for _, target := range args {
 		machine, err := c.Store.Resolve(target)
 		if err != nil {
 			c.printError(err)
@@ -263,9 +255,9 @@ func (c *CLI) health(args []string) int {
 		} else if c.Probes == nil {
 			status, detail, failed = string(domain.ProbeUnavailable), "probe runner is unavailable", true
 		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+			ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
 			var observation domain.ProbeObservation
-			if *wait {
+			if options.wait {
 				observation, err = c.Probes.Wait(ctx, machine, "health")
 			} else {
 				observation = c.Probes.Check(ctx, machine, "health")
@@ -279,7 +271,7 @@ func (c *CLI) health(args []string) int {
 				failed = true
 			}
 		}
-		if quiet {
+		if options.quiet {
 			fmt.Fprintf(c.Stdout, "%s\t%s\n", machine.Name, status)
 		} else {
 			fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", machine.Name, status, detail)
@@ -395,32 +387,29 @@ func (c *CLI) lifecycle(command string, args []string, options ...vmbackend.Star
 	return 0
 }
 
-func (c *CLI) create(args []string) int {
-	flags := flag.NewFlagSet("create", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	name := flags.String("name", "", "machine name")
-	var networkNames, ips, macs stringList
-	flags.Var(&networkNames, "network", "repeatable flat L2 network name")
-	flags.Var(&ips, "ip", "repeatable [network:]guest address in CIDR notation")
-	flags.Var(&macs, "mac", "repeatable [network:]guest MAC address override")
-	image := flags.String("image", "", "image tag or ID")
-	profileName := flags.String("profile", "default", "Go-authored VM profile")
-	arch := flags.String("arch", "", "machine architecture override")
-	cpus := flags.Int("cpus", 0, "virtual CPU override")
-	memory := flags.Int("memory", 0, "memory override in MiB")
-	allowEgress := flags.Bool("allow-egress", false, "add a host-provided egress NIC")
-	probesFile := flags.String("probes-file", "", "JSON or YAML readiness and health overrides")
-	if err := flags.Parse(args); err != nil {
-		return c.usageFail(flagParseError("vm create", err))
-	}
-	if *name == "" || flags.NArg() != 0 {
-		if *name == "" {
+type createOptions struct {
+	name        string
+	networks    []string
+	ips         []string
+	macs        []string
+	image       string
+	profile     string
+	arch        string
+	cpus        int
+	memory      int
+	allowEgress bool
+	probesFile  string
+}
+
+func (c *CLI) create(args []string, options createOptions) int {
+	if options.name == "" || len(args) != 0 {
+		if options.name == "" {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm create"}, {Label: "expected option", Value: "--name <name>"}, {Label: "usage", Value: "vm create --name <name> [--image <image>]"}}})
 		}
-		return c.usageFail(unexpectedArguments("vm create", flags.Args(), "vm create --name <name> [--image <image>]"))
+		return c.usageFail(unexpectedArguments("vm create", args, "vm create --name <name> [--image <image>]"))
 	}
 	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	definition, registeredImage, err := c.resolveProfileImage(preflightCtx, *profileName, *image, false)
+	definition, registeredImage, err := c.resolveProfileImage(preflightCtx, options.profile, options.image, false)
 	preflightCancel()
 	if err != nil {
 		return c.fail(err)
@@ -434,7 +423,7 @@ func (c *CLI) create(args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	nics, err := buildMachineNICs(c.Store, id, *name, networkNames, ips, macs)
+	nics, err := buildMachineNICs(c.Store, id, options.name, options.networks, options.ips, options.macs)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -442,8 +431,8 @@ func (c *CLI) create(args []string) int {
 		return c.fail(profileNICCountError(*definition, len(nics)))
 	}
 	machine := domain.Machine{
-		ID: id, Name: *name, Image: *image,
-		NICs: nics, AllowEgress: *allowEgress || (definition != nil && definition.AllowEgress),
+		ID: id, Name: options.name, Image: options.image,
+		NICs: nics, AllowEgress: options.allowEgress || (definition != nil && definition.AllowEgress),
 		VsockCID: vsock.CIDForID(id), SSHUser: "vm",
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}
@@ -455,8 +444,8 @@ func (c *CLI) create(args []string) int {
 		machine.ImageProbes = registeredImage.Probes
 		machine.BootOnceNetwork = registeredImage.BootOnceNetwork
 	}
-	if *probesFile != "" {
-		override, readErr := vmprobe.ReadOverride(*probesFile)
+	if options.probesFile != "" {
+		override, readErr := vmprobe.ReadOverride(options.probesFile)
 		if readErr != nil {
 			return c.fail(readErr)
 		}
@@ -466,14 +455,14 @@ func (c *CLI) create(args []string) int {
 	if definition != nil {
 		applyProfile(&machine, *definition)
 	}
-	if *arch != "" {
-		machine.Arch = *arch
+	if options.arch != "" {
+		machine.Arch = options.arch
 	}
-	if *cpus != 0 {
-		machine.CPUs = *cpus
+	if options.cpus != 0 {
+		machine.CPUs = options.cpus
 	}
-	if *memory != 0 {
-		machine.MemoryMiB = *memory
+	if options.memory != 0 {
+		machine.MemoryMiB = options.memory
 	}
 	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
 		return c.usageFail(machineResourcesError(machine))
@@ -519,12 +508,8 @@ func requestedMAC(raw, id string) (string, error) {
 	return mac.String(), nil
 }
 
-type stringList []string
-
-func (values *stringList) String() string { return strings.Join(*values, ",") }
-func (values *stringList) Set(value string) error {
-	*values = append(*values, value)
-	return nil
+func invalidIP(value string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--ip"}, {Label: "received value", Value: value}, {Label: "expected format", Value: "<CIDR> or <network>:<CIDR>"}}, Cause: cause}
 }
 
 func buildMachineNICs(store *state.Store, machineID, machineName string, networkNames, ips, macs []string) ([]domain.MachineNIC, error) {

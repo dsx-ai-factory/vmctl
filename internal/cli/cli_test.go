@@ -204,6 +204,24 @@ func TestHarnessAcceptsGlobalOptionAfterCommand(t *testing.T) {
 	}
 }
 
+func TestHarnessDispatchesCommandOnce(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	builder := &countingImageBuilder{image: domain.Image{
+		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024,
+	}}
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Builder = builder
+	c.Reconciler = nil
+
+	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
+	}
+	if builder.count != 1 {
+		t.Fatalf("build count = %d, want 1", builder.count)
+	}
+}
+
 func TestEmptyStateDirOptionIsStructured(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := New(&stdout, &stderr).Run([]string{"--state-dir=", "--help"}); code != 2 {

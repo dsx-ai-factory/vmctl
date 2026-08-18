@@ -3,9 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -27,7 +25,16 @@ import (
 	profileapi "github.com/awrenn/vm/pkg/profile"
 )
 
-func (c *CLI) stack(args []string) int {
+type stackOptions struct {
+	file         string
+	buildImages  bool
+	forceDown    bool
+	checkHealth  bool
+	quiet        bool
+	checkTimeout time.Duration
+}
+
+func (c *CLI) stack(args []string, options stackOptions) int {
 	if len(args) == 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|up|ps|stop|down> [-f vm.yaml]"}}, Hint: "run 'vm help' to see available commands"})
 	}
@@ -48,39 +55,17 @@ func (c *CLI) stack(args []string) int {
 			Hint: "run 'vm help'",
 		})
 	}
-	flags := flag.NewFlagSet("stack "+command, flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	file := flags.String("f", "vm.yaml", "stack YAML file")
-	buildImages := false
-	forceDown := false
-	checkHealth := false
-	quiet := false
-	checkTimeout := 2 * time.Minute
-	if command == "up" {
-		flags.BoolVar(&buildImages, "build", false, "rebuild all stack images")
+	positionals := args[1:]
+	if command != "build" && command != "stop" && len(positionals) != 0 {
+		return c.usageFail(unexpectedArguments("vm stack "+command, positionals, "vm stack "+command+" [-f vm.yaml]"))
 	}
-	if command == "down" {
-		flags.BoolVar(&forceDown, "force", false, "force immediate termination of running VMs")
-	}
-	if command == "ps" {
-		flags.BoolVar(&checkHealth, "check", false, "actively check VM health probes")
-		flags.BoolVar(&quiet, "q", false, "with --check, print stable name and health fields only")
-		flags.BoolVar(&quiet, "quiet", false, "with --check, print stable name and health fields only")
-		flags.DurationVar(&checkTimeout, "timeout", 2*time.Minute, "overall health-check deadline")
-	}
-	if err := flags.Parse(args[1:]); err != nil {
-		return c.usageFail(flagParseError("vm stack "+command, err))
-	}
-	if command != "build" && command != "stop" && flags.NArg() != 0 {
-		return c.usageFail(unexpectedArguments("vm stack "+command, flags.Args(), "vm stack "+command+" [-f vm.yaml]"))
-	}
-	if command == "ps" && quiet && !checkHealth {
+	if command == "ps" && options.quiet && !options.checkHealth {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option requires another option", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "option", Value: "--quiet"}, {Label: "required option", Value: "--check"}}})
 	}
-	if command == "ps" && checkTimeout <= 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "received timeout", Value: checkTimeout.String()}}})
+	if command == "ps" && options.checkTimeout <= 0 {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "received timeout", Value: options.checkTimeout.String()}}})
 	}
-	config, err := vmstack.Load(*file)
+	config, err := vmstack.Load(options.file)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -104,15 +89,15 @@ func (c *CLI) stack(args []string) int {
 		}
 		return 0
 	case "build":
-		return c.stackBuild(config, flags.Args())
+		return c.stackBuild(config, positionals)
 	case "up":
-		return c.stackUp(config, buildImages)
+		return c.stackUp(config, options.buildImages)
 	case "ps":
-		return c.stackPS(config, checkHealth, quiet, checkTimeout)
+		return c.stackPS(config, options.checkHealth, options.quiet, options.checkTimeout)
 	case "stop":
-		return c.stackStop(config, flags.Args())
+		return c.stackStop(config, positionals)
 	case "down":
-		return c.stackDown(config, forceDown)
+		return c.stackDown(config, options.forceDown)
 	}
 	return 2
 }
@@ -120,7 +105,7 @@ func (c *CLI) stack(args []string) int {
 func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 	if len(selected) == 0 {
 		for _, tag := range vmstack.SortedKeys(config.Images) {
-			if code := c.build([]string{"-t", tag, config.Images[tag].Build}); code != 0 {
+			if code := c.build([]string{config.Images[tag].Build}, tag); code != 0 {
 				return code
 			}
 		}
@@ -139,7 +124,7 @@ func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 	}
 	for _, target := range selected {
 		if image, ok := config.Images[target]; ok {
-			if code := c.build([]string{"-t", target, image.Build}); code != 0 {
+			if code := c.build([]string{image.Build}, target); code != 0 {
 				return code
 			}
 			continue
@@ -246,7 +231,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			mtu = 1500
 		}
 		c.stackOwner = config.Name
-		code := c.network([]string{"create", "--mtu", fmt.Sprint(mtu), actualName})
+		code := c.networkCreate([]string{actualName}, mtu)
 		c.stackOwner = ""
 		if code != 0 {
 			return code
@@ -278,38 +263,31 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		if !errors.Is(err, identifier.ErrNotFound) {
 			return c.fail(err)
 		}
-		runArgs := []string{"--name", name}
+		runConfig := runOptions{name: name, readyTimeout: 30 * time.Minute}
 		for _, nic := range vm.NICs {
 			network := stackNICNetworkName(nic.Network, config.Networks)
-			runArgs = append(runArgs, "--network", network)
+			runConfig.networks = append(runConfig.networks, network)
 			if nic.IP != "" {
-				runArgs = append(runArgs, "--ip", network+":"+nic.IP)
+				runConfig.ips = append(runConfig.ips, network+":"+nic.IP)
 			}
 			if nic.MAC != "" {
-				runArgs = append(runArgs, "--mac", network+":"+nic.MAC)
+				runConfig.macs = append(runConfig.macs, network+":"+nic.MAC)
 			}
 		}
 		if vm.Profile != "" {
-			runArgs = append(runArgs, "--profile", vm.Profile)
+			runConfig.profile = vm.Profile
 		}
-		if vm.CPUs != 0 {
-			runArgs = append(runArgs, "--cpus", fmt.Sprint(vm.CPUs))
-		}
-		if vm.MemoryMiB != 0 {
-			runArgs = append(runArgs, "--memory", fmt.Sprint(vm.MemoryMiB))
-		}
-		if vm.AllowEgress {
-			runArgs = append(runArgs, "--allow-egress")
-		}
+		runConfig.cpus = vm.CPUs
+		runConfig.memory = vm.MemoryMiB
+		runConfig.allowEgress = vm.AllowEgress
 		for _, publication := range vm.Publish {
-			runArgs = append(runArgs, "--publish", fmt.Sprintf("%d:%d", publication.HostPort, publication.GuestPort))
+			runConfig.publications = append(runConfig.publications, fmt.Sprintf("%d:%d", publication.HostPort, publication.GuestPort))
 		}
-		if vm.WaitReady {
-			runArgs = append(runArgs, "--wait-ready")
-		}
+		runConfig.waitReady = vm.WaitReady
 		if vm.ReadyTimeout != "" {
-			runArgs = append(runArgs, "--ready-timeout", vm.ReadyTimeout)
+			runConfig.readyTimeout, _ = time.ParseDuration(vm.ReadyTimeout)
 		}
+		runArgs := []string{}
 		if image := config.ImageFor(vm); image != "" {
 			runArgs = append(runArgs, image)
 		}
@@ -318,7 +296,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			c.stackProbeOverride = vm.Probes.Override
 		}
 		c.stackEnv = resolvedEnvironments[name]
-		code := c.run(runArgs)
+		code := c.run(runArgs, runConfig)
 		c.stackOwner = ""
 		c.stackProbeOverride = nil
 		c.stackEnv = nil
