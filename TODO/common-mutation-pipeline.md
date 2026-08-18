@@ -1,14 +1,15 @@
 # Common mutation pipeline and lifecycle semantics
 
-Status: in progress; phases 1 and 2 completed 2026-08-17
+Status: in progress; phases 1 and 2 complete, phase 3 lifecycle work underway
 
 Priority: HIGH
 
 The current workflow inventory and accepted pipeline and failure contract are
 now durable in [docs/mutation-pipeline.md](../docs/mutation-pipeline.md), with
 the corresponding design and testing rules linked from `docs/design.md` and
-`docs/testing.md`. Phase 3 is next; no runtime workflow is yet claimed as
-migrated merely because its existing behavior has been inventoried.
+`docs/testing.md`. Phase 3 now has typed plans for machine lifecycle
+transitions. Canonical machine creation planning remains pending and is not
+claimed complete merely because existing creation behavior was inventoried.
 
 ## Motivation
 
@@ -72,8 +73,11 @@ observed runtime status rather than overwriting desired configuration.
 2. Completed 2026-08-17: write the accepted pipeline and failure guarantees
    into design and testing documentation, explicitly recording justified
    exceptions and current migration gaps.
-3. Model and test typed plans for machine creation and lifecycle using the
-   canonical machine specification and application boundaries.
+3. In progress: model and test typed plans for machine creation and lifecycle
+   using the canonical machine specification and application boundaries.
+   Lifecycle transitions now plan canonical identity, state prerequisites,
+   ordered effects, compensation, and reconciliation before applying; machine
+   creation remains pending.
 4. Apply the same conventions to stack up/down without breaking whole-stack
    ownership, dependency order, and rollback.
 5. Evaluate network export and pairing against the model, extracting shared
