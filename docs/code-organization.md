@@ -45,10 +45,13 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   dependent cleanup through `MachineService`, transactional stale-catalog
   checks, shared-artifact retention, filesystem safety validation, and orphan
   diagnostics. Image command adapters retain only syntax and rendering.
-- `internal/profile` owns embedded profile resolution, bounded build-context
-  staging, digest-verified extraction, cleanup, and delegation to
-  `ImageService`. The profile-build adapter supplies a profile name and renders
-  the resulting image identity.
+- `internal/profile` owns catalog observation, profile/image selection, embedded
+  profile resolution, bounded build-context staging, digest-verified extraction,
+  cleanup, and delegation to `ImageService`. `CatalogService` joins discovered
+  definitions with local images, classifies build status, and applies the same
+  missing/stale/architecture rules for direct machine and stack planning.
+  Profile adapters render typed catalog entries or definitions; the build
+  adapter supplies a profile name and renders the resulting image identity.
 - `internal/ociregistry` owns both the low-level OCI Distribution client and a
   typed transfer service. The transfer service composes `ImageService`, owns
   operation timeouts, credential-backed transport construction, owner-only

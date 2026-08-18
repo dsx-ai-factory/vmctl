@@ -24,6 +24,7 @@ import (
 	"github.com/awrenn/vm/internal/machinespec"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
+	vmprofile "github.com/awrenn/vm/internal/profile"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/vsock"
@@ -60,12 +61,14 @@ func (c *CLI) run(args []string, options runOptions) int {
 		explicitImage = args[0]
 	}
 	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	definition, selectedImage, err := c.resolveProfileImage(preflightCtx, options.profile, explicitImage, true)
+	resolution, err := c.profileCatalogService().Resolve(preflightCtx, vmprofile.ResolutionRequest{
+		Profile: options.profile, Image: explicitImage, ImageRequired: true,
+	})
 	preflightCancel()
 	if err != nil {
 		return c.fail(err)
 	}
-	image := *selectedImage
+	definition, image := resolution.Definition, *resolution.Image
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
@@ -384,11 +387,14 @@ func (c *CLI) create(args []string, options createOptions) int {
 		return c.usageFail(unexpectedArguments("vm create", args, "vm create --name <name> [--image <image>]"))
 	}
 	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 15*time.Second)
-	definition, registeredImage, err := c.resolveProfileImage(preflightCtx, options.profile, options.image, false)
+	resolution, err := c.profileCatalogService().Resolve(preflightCtx, vmprofile.ResolutionRequest{
+		Profile: options.profile, Image: options.image,
+	})
 	preflightCancel()
 	if err != nil {
 		return c.fail(err)
 	}
+	definition, registeredImage := resolution.Definition, resolution.Image
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}

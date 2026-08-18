@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
@@ -121,6 +123,53 @@ func TestProfileRunRejectsMissingAndStaleBuildBeforeBackendMutation(t *testing.T
 	}
 	if backend.started {
 		t.Fatal("stale profile build started backend")
+	}
+}
+
+func TestProfileListReportsMissingBuiltAndStaleCatalogStatus(t *testing.T) {
+	resolver := profileResolverFixture(t)
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Profiles = resolver
+	if code := c.Run([]string{"profile", "list"}); code != 0 {
+		t.Fatalf("missing profile list code = %d, stderr = %q", code, stderr.String())
+	}
+	if output := stdout.String(); !strings.Contains(output, resolver.definition.Image.Name) || !strings.Contains(output, "missing") {
+		t.Fatalf("missing profile list output = %q", output)
+	}
+
+	disk := filepath.Join(t.TempDir(), "profile.raw")
+	if err := os.WriteFile(disk, []byte("profile image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	definition := resolver.definition
+	image, err := c.Store.PublishImage(domain.Image{
+		ID: "profile-version", Tag: definition.Image.Name, DiskPath: disk, Format: "raw", Arch: definition.Arch,
+		CreatedAt: time.Now().UTC(), ProfileSuite: definition.Suite, ProfileName: definition.LocalName,
+		ProfileProtocol: definition.ProtocolVersion, ProfileDefinitionDigest: definition.DefinitionDigest,
+		ProfileBuildDigest: definition.BuildDigest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"profile", "list"}); code != 0 {
+		t.Fatalf("built profile list code = %d, stderr = %q", code, stderr.String())
+	}
+	if output := stdout.String(); !strings.Contains(output, "v1") || !strings.Contains(output, "built") {
+		t.Fatalf("built profile list output = %q, image = %#v", output, image)
+	}
+
+	resolver.definition.DefinitionDigest = "sha256:changed"
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"profile", "list"}); code != 0 {
+		t.Fatalf("stale profile list code = %d, stderr = %q", code, stderr.String())
+	}
+	if output := stdout.String(); !strings.Contains(output, "v1") || !strings.Contains(output, "stale") {
+		t.Fatalf("stale profile list output = %q", output)
 	}
 }
 

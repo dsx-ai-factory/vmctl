@@ -16,6 +16,7 @@ import (
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/machinespec"
 	vmnetwork "github.com/awrenn/vm/internal/network"
+	vmprofile "github.com/awrenn/vm/internal/profile"
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
@@ -180,10 +181,13 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 	plannedNetworks := targets.Networks()
 	for _, name := range vmstack.SortedKeys(config.VMs) {
 		vm := config.VMs[name]
-		definition, image, err := c.resolveProfileImage(profileCtx, vm.Profile, vm.Image, true)
+		resolution, err := c.profileCatalogService().Resolve(profileCtx, vmprofile.ResolutionRequest{
+			Profile: vm.Profile, Image: vm.Image, ImageRequired: true,
+		})
 		if err != nil {
 			return c.fail(err)
 		}
+		definition, image := resolution.Definition, resolution.Image
 		if err := machinespec.ValidateProfileNICs(name, machineProfileDefaults(definition), len(vm.NICs)); err != nil {
 			return c.fail(err)
 		}

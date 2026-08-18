@@ -167,7 +167,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Go-authored VM profile suites with strict embedded YAML,
   multiple qualified roles per executable, embedded Packer build contexts,
   explicit profile builds, versioned-image provenance, stale-build preflight,
-  persisted resolved defaults, and owner-only bounded extraction.
+  persisted resolved defaults, and owner-only bounded extraction. A typed
+  `profile.CatalogService` owns definition/image joins, legacy/missing/built/
+  stale classification, inspection diagnostics, and the profile-default versus
+  explicit-image selection reused by `run`, `create`, and `stack up`.
 - A local Level-1 behavioral DPU stack using ordinary private host-link and
   fabric networks, MAC-driven guest interface roles, real OVS forwarding, and
   vsock SSH readiness without claiming PF/VF, representor, or PCIe fidelity.
