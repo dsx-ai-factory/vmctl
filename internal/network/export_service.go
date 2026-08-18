@@ -160,14 +160,14 @@ func (s ExportService) Apply(ctx context.Context, plan ExportPlan) (ExportResult
 			if err != nil {
 				return ExportResult{}, err
 			}
-			return ExportResult{}, invalidExportPlan("network export identity changed after planning")
+			return ExportResult{}, staleExportPlan(plan.network, "network export identity changed")
 		}
 	} else {
 		if err != nil {
 			return ExportResult{}, err
 		}
 		if current != plan.previous {
-			return ExportResult{}, invalidExportPlan("network export changed after planning")
+			return ExportResult{}, staleExportPlan(plan.network, "saved network export changed")
 		}
 	}
 
@@ -270,7 +270,19 @@ func (s ExportService) now() time.Time {
 }
 
 func invalidExportPlan(reason string) error {
-	return fmt.Errorf("%w: %s", ErrInvalidExportPlan, reason)
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInternal, Summary: "network export plan is invalid",
+		Fields: []diagnostic.Field{{Label: "problem", Value: reason}},
+		Hint:   "create a new network export plan before applying it", Cause: ErrInvalidExportPlan,
+	}
+}
+
+func staleExportPlan(network domain.Network, reason string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "network export changed after planning",
+		Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "change", Value: reason}},
+		Hint:   "inspect the network and retry the operation", Cause: ErrInvalidExportPlan,
+	}
 }
 
 func exportCompensationError(plan ExportPlan, cause, rollback error) error {

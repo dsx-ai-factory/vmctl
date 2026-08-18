@@ -63,7 +63,6 @@ type Plan struct {
 	pair           domain.NetworkPair
 	before         domain.NetworkPair
 	offer          Offer
-	response       Response
 	offerOptions   OfferOptions
 	acceptOptions  AcceptOptions
 	reuse          bool
@@ -269,7 +268,7 @@ func (s PairingService) PlanComplete(network domain.Network, response Response) 
 	}
 	plan := Plan{
 		valid: true, operation: OperationComplete, network: network, pair: pair, before: pair,
-		response: response, reconciliation: ReconciliationApplyPair,
+		reconciliation: ReconciliationApplyPair,
 	}
 	if pair.ExchangeState == domain.PairConfigured {
 		if pair.RemoteNetworkID == response.Network.ID && pair.RemotePublicKey == response.PublicKey {
@@ -436,12 +435,12 @@ func (s PairingService) validatePairSnapshot(plan Plan) error {
 			return err
 		}
 		if !equalPair(current, plan.before) {
-			return invalidPlan("network pair changed after planning")
+			return stalePairPlan(plan.pair.ID, "saved network pair changed")
 		}
 		return nil
 	}
 	if err == nil {
-		return invalidPlan("network became paired after planning")
+		return stalePairPlan(plan.pair.ID, "local network became paired")
 	}
 	if !errors.Is(err, identifier.ErrNotFound) {
 		return err
@@ -455,7 +454,7 @@ func (s PairingService) validateExistingSnapshot(plan Plan) error {
 		return err
 	}
 	if !equalPair(current, plan.before) {
-		return invalidPlan("network pair changed after planning")
+		return stalePairPlan(plan.pair.ID, "saved network pair changed")
 	}
 	return nil
 }
@@ -525,7 +524,19 @@ func equalPair(left, right domain.NetworkPair) bool {
 }
 
 func invalidPlan(reason string) error {
-	return fmt.Errorf("%w: %s", ErrInvalidPlan, reason)
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInternal, Summary: "network pairing plan is invalid",
+		Fields: []diagnostic.Field{{Label: "problem", Value: reason}},
+		Hint:   "create a new network pairing plan before applying it", Cause: ErrInvalidPlan,
+	}
+}
+
+func stalePairPlan(pairID, reason string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "network pair changed after planning",
+		Fields: []diagnostic.Field{{Label: "pair", Value: pairID}, {Label: "change", Value: reason}},
+		Hint:   "inspect the network pair and retry the operation", Cause: ErrInvalidPlan,
+	}
 }
 
 func pairRegistrationCompensationError(pairID string, cause, cleanup error) error {

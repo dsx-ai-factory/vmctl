@@ -170,7 +170,7 @@ func TestFreezeDoesNotHoldStateTransactionDuringRuntimeMutation(t *testing.T) {
 	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
-	service := transitionService{Store: store, Backend: catalogFreezeBackend{fakeBackend: &fakeBackend{}, store: store}}
+	service := MachineService{transitions: transitionService{Store: store, Backend: catalogFreezeBackend{fakeBackend: &fakeBackend{}, store: store}}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := service.Freeze(context.Background(), "node")
@@ -245,11 +245,12 @@ func TestStartCompensatesStateFailureInPlannedOrder(t *testing.T) {
 	}
 	stateErr := errors.New("save failed")
 	var events []string
-	service := transitionService{
+	transitions := transitionService{
 		Store:   failingUpdateStore{MachineStore: store, err: stateErr},
 		Backend: orderedBackend{events: &events},
 		Network: orderedNetwork{events: &events},
 	}
+	service := MachineService{transitions: transitions}
 	_, err := service.Start(context.Background(), "node")
 	if !errors.Is(err, stateErr) {
 		t.Fatalf("Start error = %v, want state failure", err)
@@ -269,11 +270,12 @@ func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
 	stopErr := errors.New("stop failed")
 	releaseErr := errors.New("release failed")
 	var events []string
-	service := transitionService{
+	transitions := transitionService{
 		Store:   failingUpdateStore{MachineStore: store, err: stateErr},
 		Backend: orderedBackend{events: &events, stopErr: stopErr},
 		Network: orderedNetwork{events: &events, releaseErr: releaseErr},
 	}
+	service := MachineService{transitions: transitions}
 	_, err := service.Start(context.Background(), "node")
 	for _, want := range []error{stateErr, stopErr, releaseErr} {
 		if !errors.Is(err, want) {
@@ -290,11 +292,12 @@ func TestStartRetainsNetworkCleanupFailureAfterRuntimeFailure(t *testing.T) {
 	startErr := errors.New("start failed")
 	releaseErr := errors.New("release failed")
 	var events []string
-	service := transitionService{
+	transitions := transitionService{
 		Store:   store,
 		Backend: orderedBackend{events: &events, startErr: startErr},
 		Network: orderedNetwork{events: &events, releaseErr: releaseErr},
 	}
+	service := MachineService{transitions: transitions}
 	_, err := service.Start(context.Background(), "node")
 	for _, want := range []error{startErr, releaseErr} {
 		if !errors.Is(err, want) {
@@ -324,7 +327,7 @@ func TestStopFailureAfterResumingFrozenMachineReportsDisagreement(t *testing.T) 
 	}
 	stopErr := errors.New("stop failed")
 	runtime := stopFailureBackend{fakeBackend: &fakeBackend{}, err: stopErr}
-	_, err := (transitionService{Store: store, Backend: runtime}).Stop(context.Background(), "node")
+	_, err := (MachineService{transitions: transitionService{Store: store, Backend: runtime}}).Stop(context.Background(), "node")
 	if !errors.Is(err, stopErr) {
 		t.Fatalf("Stop error = %v, want stop failure", err)
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/mutation"
 	"github.com/awrenn/vm/internal/state"
@@ -82,11 +83,32 @@ func TestExportPlanIsReadOnlyAndExposesCommonLifecycleView(t *testing.T) {
 	if !reflect.DeepEqual(plan.Steps(), wantSteps) || plan.Reconciliation() != ReconciliationObserveExport {
 		t.Fatalf("steps = %#v, reconciliation = %q", plan.Steps(), plan.Reconciliation())
 	}
+	steps := plan.Steps()
+	steps[0] = StepHideExport
+	compensations := plan.Compensations()
+	compensations[0].Steps[0] = StepHideExport
+	if !reflect.DeepEqual(plan.Steps(), wantSteps) || plan.Compensations()[0].Steps[0] != StepRecordExportReady {
+		t.Fatal("export plan accessors exposed mutable internal slices")
+	}
 	if exports, err := store.ListNetworkExports(); err != nil || len(exports) != 0 {
 		t.Fatalf("exports after planning = %#v, %v", exports, err)
 	}
 	if runtime.publishes != 0 || runtime.observes != 0 {
 		t.Fatalf("runtime calls after planning = publish %d observe %d", runtime.publishes, runtime.observes)
+	}
+}
+
+func TestApplyExportRejectsUninitializedPlanBeforeRuntimeMutation(t *testing.T) {
+	store := state.New(t.TempDir())
+	runtime := &recordingExportRuntime{}
+	service := NewExportService(store, runtime)
+	if _, err := service.Apply(context.Background(), ExportPlan{}); !errors.Is(err, ErrInvalidExportPlan) {
+		t.Fatalf("Apply error = %v, want ErrInvalidExportPlan", err)
+	} else if !diagnostic.IsCode(err, diagnostic.CodeInternal) {
+		t.Fatalf("Apply error code = %v, want internal", err)
+	}
+	if runtime.publishes != 0 || runtime.hides != 0 || runtime.observes != 0 {
+		t.Fatalf("runtime calls after invalid plan = %#v", runtime)
 	}
 }
 
@@ -105,8 +127,18 @@ func TestApplyExportRejectsStalePlanBeforeRuntimeMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := service.Apply(context.Background(), plan); !errors.Is(err, ErrInvalidExportPlan) {
+	_, err = service.Apply(context.Background(), plan)
+	if !errors.Is(err, ErrInvalidExportPlan) {
 		t.Fatalf("Apply error = %v, want ErrInvalidExportPlan", err)
+	} else if !diagnostic.IsCode(err, diagnostic.CodeConflict) {
+		t.Fatalf("Apply error code = %v, want conflict", err)
+	}
+	want := "network export changed after planning\n" +
+		"  network: provisioning\n" +
+		"  change: network export identity changed\n" +
+		"  hint: inspect the network and retry the operation"
+	if err.Error() != want {
+		t.Fatalf("Apply error = %q, want %q", err, want)
 	}
 	if runtime.publishes != 0 {
 		t.Fatalf("publish calls = %d, want 0", runtime.publishes)

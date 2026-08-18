@@ -28,8 +28,8 @@ func TestOfferAcceptCompletePairsNetworksAndPersistsOnlyPrivateKeyPath(t *testin
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-lab", 1300)
 	now := func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) }
-	offerService := Service{Store: offerStore, Now: now}
-	acceptService := Service{Store: acceptStore, Now: now}
+	offerService := PairingService{Store: offerStore, Now: now}
+	acceptService := PairingService{Store: acceptStore, Now: now}
 
 	offerPair, offer, err := offerService.Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
@@ -78,11 +78,11 @@ func TestAdvertisingResponderUsesAdvertisedEndpointPort(t *testing.T) {
 	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "fabric", 1300)
-	_, offer, err := (Service{Store: offerStore}).Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	_, offer, err := (PairingService{Store: offerStore}).Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pair, _, err := (Service{Store: acceptStore}).Accept(acceptNetwork, offer, AcceptOptions{Endpoint: "10.0.0.20:51999"})
+	pair, _, err := (PairingService{Store: acceptStore}).Accept(acceptNetwork, offer, AcceptOptions{Endpoint: "10.0.0.20:51999"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,18 +96,18 @@ func TestAcceptRejectsNetworkMTUMismatch(t *testing.T) {
 	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "lab", 1400)
-	_, offer, err := (Service{Store: offerStore}).Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	_, offer, err := (PairingService{Store: offerStore}).Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := (Service{Store: acceptStore}).Accept(acceptNetwork, offer, AcceptOptions{}); err == nil || !strings.Contains(err.Error(), "network MTUs do not match") {
+	if _, _, err := (PairingService{Store: acceptStore}).Accept(acceptNetwork, offer, AcceptOptions{}); err == nil || !strings.Contains(err.Error(), "network MTUs do not match") {
 		t.Fatalf("Accept error = %v", err)
 	}
 }
 
 func TestCancelAndRemoveDeletePairKeysAndState(t *testing.T) {
 	store := state.New(filepath.Join(t.TempDir(), "state"))
-	service := Service{Store: store}
+	service := PairingService{Store: store}
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	pending, _, err := service.Offer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {

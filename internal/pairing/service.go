@@ -38,10 +38,6 @@ type PairingService struct {
 	Now           func() time.Time
 }
 
-// Service is retained as a source-compatible name for callers that predate
-// the explicit resource-service naming.
-type Service = PairingService
-
 type OfferOptions struct {
 	Endpoint   string
 	ListenPort int

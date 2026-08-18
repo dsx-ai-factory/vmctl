@@ -376,6 +376,9 @@ func (s StackService) ApplyUp(ctx context.Context, plan Plan, request UpRequest)
 			return ApplyResult{}, invalidPlan("stack apply request does not match its plan")
 		}
 	}
+	if err := s.validateUpSnapshot(plan, request); err != nil {
+		return ApplyResult{}, err
+	}
 	result := ApplyResult{}
 	for _, action := range plan.networks {
 		if action.Action != ActionCreate {
@@ -437,6 +440,7 @@ func (s StackService) PlanStop(config Config, selected []string) (Plan, error) {
 		}
 		machine, err := s.Store.Resolve(name)
 		if errors.Is(err, identifier.ErrNotFound) {
+			plan.machines = append(plan.machines, MachineAction{Name: name, Action: ActionRetain})
 			continue
 		}
 		if err != nil {
@@ -446,6 +450,7 @@ func (s StackService) PlanStop(config Config, selected []string) (Plan, error) {
 			return Plan{}, machineOwnershipError(name, config.Name, machine.Stack)
 		}
 		if machine.State == domain.MachineStopped {
+			plan.machines = append(plan.machines, MachineAction{ID: machine.ID, Name: name, Action: ActionRetain, CurrentState: machine.State})
 			continue
 		}
 		plan.machines = append(plan.machines, MachineAction{ID: machine.ID, Name: name, Action: ActionStop, CurrentState: machine.State})
@@ -461,8 +466,14 @@ func (s StackService) ApplyStop(ctx context.Context, plan Plan) (ApplyResult, er
 	if s.Runtime == nil {
 		return ApplyResult{}, invalidPlan("stack runtime is unavailable")
 	}
+	if err := s.validateStopSnapshot(plan); err != nil {
+		return ApplyResult{}, err
+	}
 	result := ApplyResult{}
 	for _, action := range plan.machines {
+		if action.Action != ActionStop {
+			continue
+		}
 		machine, err := s.Runtime.StopMachine(ctx, action.ID)
 		if err != nil {
 			return result, err
@@ -531,6 +542,9 @@ func (s StackService) ApplyDown(ctx context.Context, plan Plan) (ApplyResult, er
 	if s.Runtime == nil {
 		return ApplyResult{}, invalidPlan("stack runtime is unavailable")
 	}
+	if err := s.validateDownSnapshot(plan); err != nil {
+		return ApplyResult{}, err
+	}
 	result := ApplyResult{}
 	for _, action := range plan.machines {
 		if action.CurrentState == domain.MachineStopped {
@@ -562,6 +576,136 @@ func (s StackService) ApplyDown(ctx context.Context, plan Plan) (ApplyResult, er
 		result.ResourceIDs = append(result.ResourceIDs, action.Network.ID)
 	}
 	return result, nil
+}
+
+func (s StackService) validateUpSnapshot(plan Plan, request UpRequest) error {
+	if s.Store == nil {
+		return invalidPlan("stack store is unavailable")
+	}
+	for _, action := range plan.networks {
+		target := action.Network.ID
+		if action.Action == ActionCreate {
+			target = action.Network.Name
+		}
+		current, err := s.Store.ResolveNetwork(target)
+		if action.Action == ActionCreate {
+			if errors.Is(err, identifier.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			return stalePlan("network", action.Network.Name, "the planned identity is no longer absent")
+		}
+		if err != nil {
+			return err
+		}
+		if current != action.Network {
+			return stalePlan("network", action.Network.Name, "saved network configuration changed")
+		}
+	}
+	for _, action := range plan.machines {
+		resolved := request.Machines[action.Name]
+		current, err := s.Store.Resolve(action.Name)
+		if action.Action == ActionCreate {
+			if errors.Is(err, identifier.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			return stalePlan("machine", action.Name, "the planned identity is no longer absent")
+		}
+		if err != nil {
+			return err
+		}
+		if current.ID != action.ID || current.Stack != plan.target.StackName || current.State != action.CurrentState {
+			return stalePlan("machine", action.Name, "saved identity, ownership, or lifecycle state changed")
+		}
+		if _, different := machinespec.FirstMachineDifference(resolved.Spec, current); different {
+			return stalePlan("machine", action.Name, "saved machine configuration changed")
+		}
+	}
+	return nil
+}
+
+func (s StackService) validateStopSnapshot(plan Plan) error {
+	if s.Store == nil {
+		return invalidPlan("stack store is unavailable")
+	}
+	for _, action := range plan.machines {
+		current, err := s.Store.Resolve(action.Name)
+		if action.ID == "" {
+			if errors.Is(err, identifier.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			return stalePlan("machine", action.Name, "a previously absent machine appeared")
+		}
+		if err != nil {
+			return err
+		}
+		if current.ID != action.ID || current.Stack != plan.target.StackName || current.State != action.CurrentState {
+			return stalePlan("machine", action.Name, "saved identity, ownership, or lifecycle state changed")
+		}
+	}
+	return nil
+}
+
+func (s StackService) validateDownSnapshot(plan Plan) error {
+	if s.Store == nil {
+		return invalidPlan("stack store is unavailable")
+	}
+	machines, err := s.Store.List()
+	if err != nil {
+		return err
+	}
+	networks, err := s.Store.ListNetworks()
+	if err != nil {
+		return err
+	}
+	plannedMachines := make(map[string]MachineAction, len(plan.machines))
+	for _, action := range plan.machines {
+		plannedMachines[action.Name] = action
+	}
+	plannedNetworks := make(map[string]NetworkAction, len(plan.networks))
+	for _, action := range plan.networks {
+		plannedNetworks[action.Network.Name] = action
+	}
+	ownedMachines := make(map[string]domain.Machine)
+	for _, machine := range machines {
+		if machine.Stack != plan.target.StackName {
+			continue
+		}
+		action, ok := plannedMachines[machine.Name]
+		if !ok || action.ID != machine.ID || action.CurrentState != machine.State {
+			return stalePlan("machine", machine.Name, "owned machine set or lifecycle state changed")
+		}
+		ownedMachines[machine.Name] = machine
+	}
+	if len(ownedMachines) != len(plannedMachines) {
+		return stalePlan("stack", plan.target.StackName, "an owned machine disappeared")
+	}
+	ownedNetworks := make(map[string]domain.Network)
+	for _, network := range networks {
+		if network.Stack != plan.target.StackName {
+			continue
+		}
+		action, ok := plannedNetworks[network.Name]
+		if !ok || action.Network != network {
+			return stalePlan("network", network.Name, "owned network set or configuration changed")
+		}
+		ownedNetworks[network.Name] = network
+	}
+	if len(ownedNetworks) != len(plannedNetworks) {
+		return stalePlan("stack", plan.target.StackName, "an owned network disappeared")
+	}
+	if err := s.validateNetworkDependencies(ownedMachines, ownedNetworks, machines); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (s StackService) validateNetworkDependencies(ownedMachines map[string]domain.Machine, ownedNetworks map[string]domain.Network, allMachines []domain.Machine) error {
@@ -636,6 +780,14 @@ func validateApply(plan Plan, stackName string, operation Operation) error {
 
 func invalidPlan(problem string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stack lifecycle plan is invalid", Fields: []diagnostic.Field{{Label: "problem", Value: problem}}, Hint: "create a new stack plan before applying it", Cause: ErrInvalidPlan}
+}
+
+func stalePlan(resource, name, problem string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "stack changed after lifecycle planning",
+		Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "change", Value: problem}},
+		Hint:   "inspect the stack and retry the operation", Cause: ErrInvalidPlan,
+	}
 }
 
 func NetworkName(local string, network NetworkConfig) string {

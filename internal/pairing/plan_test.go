@@ -86,6 +86,13 @@ func TestOfferPlanIsReadOnlySecretFreeAndExposesCommonLifecycleView(t *testing.T
 	if plan.Operation() != OperationOffer || !reflect.DeepEqual(plan.Steps(), wantSteps) {
 		t.Fatalf("operation = %q, steps = %#v", plan.Operation(), plan.Steps())
 	}
+	steps := plan.Steps()
+	steps[0] = StepRemovePair
+	compensations := plan.Compensations()
+	compensations[0].Steps[0] = StepRemovePair
+	if !reflect.DeepEqual(plan.Steps(), wantSteps) || plan.Compensations()[0].Steps[0] != StepRemovePrivateKey {
+		t.Fatal("pair plan accessors exposed mutable internal slices")
+	}
 	if pair := plan.Pair(); pair.PrivateKeyPath != "" || pair.PublicKey != "" {
 		t.Fatalf("planned pair contains generated key material: %#v", pair)
 	}
@@ -94,6 +101,20 @@ func TestOfferPlanIsReadOnlySecretFreeAndExposesCommonLifecycleView(t *testing.T
 	}
 	if pairs, err := store.ListNetworkPairs(); err != nil || len(pairs) != 0 {
 		t.Fatalf("pairs after planning = %#v, %v", pairs, err)
+	}
+}
+
+func TestApplyOfferRejectsUninitializedPlanBeforeKeyGeneration(t *testing.T) {
+	store := state.New(t.TempDir())
+	keys := &countingKeys{}
+	service := PairingService{Store: store, Keys: keys}
+	if _, _, err := service.ApplyOffer(Plan{}); !errors.Is(err, ErrInvalidPlan) {
+		t.Fatalf("ApplyOffer error = %v, want ErrInvalidPlan", err)
+	} else if !diagnostic.IsCode(err, diagnostic.CodeInternal) {
+		t.Fatalf("ApplyOffer error code = %v, want internal", err)
+	}
+	if keys.calls != 0 {
+		t.Fatalf("key generation calls = %d, want 0", keys.calls)
 	}
 }
 
@@ -117,8 +138,18 @@ func TestApplyOfferRejectsStalePlanBeforeKeyOrStateMutation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := service.ApplyOffer(plan); !errors.Is(err, ErrInvalidPlan) {
+	_, _, err = service.ApplyOffer(plan)
+	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyOffer error = %v, want ErrInvalidPlan", err)
+	} else if !diagnostic.IsCode(err, diagnostic.CodeConflict) {
+		t.Fatalf("ApplyOffer error code = %v, want conflict", err)
+	}
+	want := "network pair changed after planning\n" +
+		"  pair: bb000000-0000-4000-8000-000000000002\n" +
+		"  change: local network became paired\n" +
+		"  hint: inspect the network pair and retry the operation"
+	if err.Error() != want {
+		t.Fatalf("ApplyOffer error = %q, want %q", err, want)
 	}
 	if keys.calls != 0 {
 		t.Fatalf("key generation calls = %d, want 0", keys.calls)
@@ -184,6 +215,8 @@ func TestCompletePlanRejectsStateChangeBeforePeerMutation(t *testing.T) {
 
 	if _, err := offerService.ApplyComplete(plan); !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyComplete error = %v, want ErrInvalidPlan", err)
+	} else if !diagnostic.IsCode(err, diagnostic.CodeConflict) {
+		t.Fatalf("ApplyComplete error code = %v, want conflict", err)
 	}
 	current, err := offerStore.NetworkPair(changed.ID)
 	if err != nil || current.RemotePublicKey != "" {

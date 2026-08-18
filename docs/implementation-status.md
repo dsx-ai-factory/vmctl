@@ -86,6 +86,11 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   effects, compensation, and reconciliation without generated private keys;
   apply rejects stale snapshots, retains cleanup failures as related causes,
   and keeps export observation failure distinct from committed intent.
+- Completed common mutation-pipeline invariants across machine, stack, network
+  export, and network-pair services. Stack apply now rechecks whole planned
+  resource sets and dependencies before its first effect; package tests cover
+  stale plans, immutable plan views, secret-free planning, compensation
+  failures, retry-preserving removal, and incomplete post-apply observation.
 - Offline, stack-independent `vm network pair` offer/accept/complete exchange
   between two networks selected by local name, with paste-safe v2 tokens,
   fingerprint confirmation, owner-only WireGuard keys, deterministic

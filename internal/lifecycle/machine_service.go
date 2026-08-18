@@ -57,23 +57,43 @@ func (s MachineService) Apply(ctx context.Context, plan Plan) (domain.Machine, e
 }
 
 func (s MachineService) Start(ctx context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
-	return s.transitions.Start(ctx, target, options...)
+	plan, err := s.PlanStart(target, options...)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	return s.Apply(ctx, plan)
 }
 
 func (s MachineService) Stop(ctx context.Context, target string) (domain.Machine, error) {
-	return s.transitions.Stop(ctx, target)
+	plan, err := s.PlanStop(target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	return s.Apply(ctx, plan)
 }
 
 // Kill, Freeze, and Unfreeze are machine-specific lifecycle capabilities. They
 // live on MachineService without expanding a cross-resource service interface.
 func (s MachineService) Kill(ctx context.Context, target string) (domain.Machine, error) {
-	return s.transitions.Kill(ctx, target)
+	plan, err := s.PlanKill(target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	return s.Apply(ctx, plan)
 }
 
 func (s MachineService) Freeze(ctx context.Context, target string) (domain.Machine, error) {
-	return s.transitions.Freeze(ctx, target)
+	plan, err := s.PlanFreeze(target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	return s.Apply(ctx, plan)
 }
 
 func (s MachineService) Unfreeze(ctx context.Context, target string) (domain.Machine, error) {
-	return s.transitions.Unfreeze(ctx, target)
+	plan, err := s.PlanUnfreeze(target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	return s.Apply(ctx, plan)
 }
