@@ -89,6 +89,14 @@ pair reconciliation, and the cross-node guest ping command. It verifies real
 catalog state and typed Packer, `qemu-img`, IP, QEMU, SSH, and WireGuard action
 traces without invoking those host tools.
 
+The same journey has a recovery matrix at semantic external-effect
+boundaries. It proves that an ambiguous second image build creates no stack
+resources, partial machine creation retains the completed dependency, retry
+does not restart machines after a readiness observation failure, a partially
+completed stack teardown resumes safely, and configured pairing converges
+after an injected WireGuard failure. Each case asserts both durable catalog
+state and dry-client actions before and after retry.
+
 ### Process and kernel-bound tests
 
 QEMU, QMP, `qemu-img`, Packer, SSH, host networking, namespaces, WireGuard,

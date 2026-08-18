@@ -152,9 +152,14 @@ implementation details rather than a serialization contract or test target.
    two-host pairing and reconciliation, and guest shell commands. Retain the
    focused machine create/run, network export, retry, and reconciliation
    suites while extending integration coverage to the remaining commands.
-8. Add failure matrices for pre-effect failure, partial effect, ambiguous
-   success, observation failure, cleanup failure, interrupted retry, and
-   multiple simultaneous cleanup failures.
+8. In progress: add failure matrices for pre-effect failure, partial effect,
+   ambiguous success, observation failure, cleanup failure, interrupted retry,
+   and multiple simultaneous cleanup failures. The getting-started integration
+   suite now proves stack convergence after an ambiguous second image build,
+   second-machine overlay, TAP, and QEMU-start failures, readiness-provider
+   failure without unnecessary restart, partial stack-down progress, and a
+   failed WireGuard apply followed by explicit reconciliation. Cleanup and
+   simultaneous-failure matrices remain.
 9. Completed: expose direct resource-service methods, keep resolved operation
    state private, and assert durable state, action traces, diagnostics, retry,
    and reconciliation behavior.
