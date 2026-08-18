@@ -20,9 +20,9 @@ import (
 
 func (c *CLI) networkPair(args []string) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("network pair command", "vm network pair", "vm network pair <offer|accept|complete|decode|endpoints|list|inspect|reconcile|cancel|remove>"))
+		return c.usageFail(requiredInput("network pair command", "vm network pair", "vm network pair <offer|accept|complete|decode|endpoints|list|inspect|hint|reconcile|cancel|remove>"))
 	}
-	return c.usageFail(unknownSubcommand("network pair", args[0], "offer, accept, complete, decode, endpoints, list, inspect, reconcile, cancel, or remove"))
+	return c.usageFail(unknownSubcommand("network pair", args[0], "offer, accept, complete, decode, endpoints, list, inspect, hint, reconcile, cancel, or remove"))
 }
 
 func (c *CLI) pairService() pairing.PairingService {
@@ -229,6 +229,62 @@ func (c *CLI) networkPairInspect(args []string) int {
 		return c.fail(err)
 	}
 	return c.writeJSON(status)
+}
+
+func (c *CLI) networkPairHint(args []string) int {
+	if len(args) != 1 {
+		return c.usageFail(requiredInput("network pair", "vm network pair hint", "vm network pair hint <pair>"))
+	}
+	hint, err := c.pairService().Hint(context.Background(), args[0])
+	if err != nil {
+		return c.fail(err)
+	}
+	c.printPairHint(hint)
+	return 0
+}
+
+func (c *CLI) printPairHint(hint pairing.RepairHint) {
+	pair, observation := hint.Status.Configuration, hint.Status.Runtime
+	stateDir := c.Store.Dir()
+	switch hint.Action {
+	case pairing.HintCompleteExchange:
+		fmt.Fprintf(c.Stdout, "pair %s: identity exchange is incomplete\n", pair.ID)
+		fmt.Fprintln(c.Stdout, "  next: send or regenerate the offer, accept it on the peer, then complete with the response token")
+		fmt.Fprintf(c.Stdout, "  offer command: `vm --state-dir %q network pair offer --advertise %q --listen-port %d --mtu %d %q`\n",
+			stateDir, pair.AdvertisedEndpoint, pair.ListenPort, pair.WireGuardMTU, pair.LocalNetworkName())
+		fmt.Fprintf(c.Stdout, "  complete command: `vm --state-dir %q network pair complete %q TOKEN`\n", stateDir, pair.LocalNetworkName())
+	case pairing.HintRecreatePair:
+		fmt.Fprintf(c.Stdout, "pair %s: saved configuration cannot be repaired in place\n", pair.ID)
+		fmt.Fprintln(c.Stdout, "  next: remove the pair on both hosts, then create a new v2 network-pair exchange")
+		fmt.Fprintf(c.Stdout, "  command: `sudo vm --state-dir %q network pair remove %s`\n", stateDir, pair.ID)
+	case pairing.HintReconcileRuntime:
+		fmt.Fprintf(c.Stdout, "pair %s: local runtime is %s\n", pair.ID, observation.Runtime)
+		if observation.Detail != "" {
+			fmt.Fprintf(c.Stdout, "  detail: %s\n", observation.Detail)
+		}
+		fmt.Fprintln(c.Stdout, "  next: reconcile the saved pair configuration into host runtime")
+		fmt.Fprintf(c.Stdout, "  command: `sudo vm --state-dir %q network pair reconcile %s`\n", stateDir, pair.ID)
+	case pairing.HintInspectRuntime:
+		fmt.Fprintf(c.Stdout, "pair %s: local runtime could not be inspected\n", pair.ID)
+		if observation.Detail != "" {
+			fmt.Fprintf(c.Stdout, "  detail: %s\n", observation.Detail)
+		}
+		fmt.Fprintln(c.Stdout, "  next: inspect again with host-network privileges")
+		fmt.Fprintf(c.Stdout, "  command: `sudo vm --state-dir %q network pair hint %s`\n", stateDir, pair.ID)
+	case pairing.HintRepairPeer:
+		fmt.Fprintf(c.Stdout, "pair %s: local runtime is ready, but no peer handshake has been observed\n", pair.ID)
+		if pair.RemoteEndpoint != "" {
+			fmt.Fprintf(c.Stdout, "  remote endpoint: %s\n", pair.RemoteEndpoint)
+		} else {
+			fmt.Fprintln(c.Stdout, "  detail: the peer must initiate because it did not advertise an endpoint")
+		}
+		fmt.Fprintln(c.Stdout, "  next: reconcile this pair on the peer and verify the WireGuard UDP path")
+		fmt.Fprintf(c.Stdout, "  peer command: `sudo vm --state-dir PEER_STATE_DIR network pair reconcile %s`\n", pair.ID)
+	case pairing.HintNoRepair:
+		fmt.Fprintf(c.Stdout, "pair %s: no local topology repair is indicated\n", pair.ID)
+		fmt.Fprintf(c.Stdout, "  latest handshake: %s\n", formatPairHandshake(observation.LatestHandshake))
+		fmt.Fprintln(c.Stdout, "  next: if guest traffic still fails, inspect the peer and verify traffic from the guests")
+	}
 }
 
 func (c *CLI) networkPairReconcile(args []string) int {

@@ -144,6 +144,8 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   offers are removed without nonexistent runtime teardown; configured removal
   refuses to discard state when runtime cleanup is unavailable. Retried
   exchange steps must match the saved endpoint and transport settings exactly.
+  Read-only `network pair hint` classifies exchange, legacy, runtime, and
+  handshake state and prints the corresponding operator repair command.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,

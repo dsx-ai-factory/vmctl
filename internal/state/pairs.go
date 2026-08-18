@@ -26,18 +26,18 @@ func (s *Store) NetworkPair(target string) (domain.NetworkPair, error) {
 	}
 	candidates := make([]identifier.Candidate, 0, len(pairs))
 	for _, pair := range pairs {
-		candidates = append(candidates, identifier.Candidate{ID: pair.ID})
+		candidates = append(candidates, identifier.Candidate{ID: pair.ID, Name: pair.LocalNetworkName()})
 	}
 	candidate, err := identifier.Resolve(target, candidates)
 	if err != nil {
-		return domain.NetworkPair{}, err
+		return domain.NetworkPair{}, resourceLookupError("network pair", target, "ID", "network pair list", err)
 	}
 	for _, pair := range pairs {
 		if pair.ID == candidate.ID {
 			return pair, nil
 		}
 	}
-	return domain.NetworkPair{}, identifier.ErrNotFound
+	return domain.NetworkPair{}, resourceLookupError("network pair", target, "ID", "network pair list", identifier.ErrNotFound)
 }
 
 func (s *Store) NetworkPairForNetwork(networkID string) (domain.NetworkPair, error) {

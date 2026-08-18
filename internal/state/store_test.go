@@ -338,6 +338,10 @@ func TestNetworkPairRoundTrip(t *testing.T) {
 	if err != nil || updated.RemotePublicKey != "remote" || updated.ExchangeState != domain.PairConfigured {
 		t.Fatalf("updated pair = %#v, %v", updated, err)
 	}
+	byNetworkName, err := store.NetworkPair("lab")
+	if err != nil || byNetworkName.ID != pair.ID {
+		t.Fatalf("pair by local network name = %#v, %v", byNetworkName, err)
+	}
 }
 
 func TestNetworkPairListDiagnosesInvalidSavedRow(t *testing.T) {

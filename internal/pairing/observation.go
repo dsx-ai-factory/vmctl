@@ -18,6 +18,22 @@ type PairStatus struct {
 	Runtime       domain.PairObservation `json:"runtime"`
 }
 
+type HintAction string
+
+const (
+	HintCompleteExchange HintAction = "complete-exchange"
+	HintRecreatePair     HintAction = "recreate-pair"
+	HintReconcileRuntime HintAction = "reconcile-runtime"
+	HintInspectRuntime   HintAction = "inspect-runtime"
+	HintRepairPeer       HintAction = "repair-peer"
+	HintNoRepair         HintAction = "no-repair"
+)
+
+type RepairHint struct {
+	Status PairStatus
+	Action HintAction
+}
+
 func (s PairingService) List(ctx context.Context) ([]PairStatus, error) {
 	if err := s.validateObservationStore(); err != nil {
 		return nil, err
@@ -55,6 +71,32 @@ func (s PairingService) Inspect(ctx context.Context, target string) (PairStatus,
 		return PairStatus{}, err
 	}
 	return s.Observe(ctx, pair)
+}
+
+func (s PairingService) Hint(ctx context.Context, target string) (RepairHint, error) {
+	status, err := s.Inspect(ctx, target)
+	if err != nil {
+		return RepairHint{}, err
+	}
+	pair, observation := status.Configuration, status.Runtime
+	action := HintInspectRuntime
+	switch {
+	case pair.ProtocolVersion != 2 || len(pair.Segments) != 1 || pair.LocalNetworkID == "":
+		action = HintRecreatePair
+	case pair.ExchangeState == domain.PairOfferPending:
+		action = HintCompleteExchange
+	case pair.ExchangeState != domain.PairConfigured:
+		action = HintRecreatePair
+	case observation.Runtime == domain.PairRuntimeAbsent || observation.Runtime == domain.PairRuntimePartial:
+		action = HintReconcileRuntime
+	case observation.Runtime == domain.PairRuntimeUnknown:
+		action = HintInspectRuntime
+	case observation.Runtime == domain.PairRuntimeReady && observation.LatestHandshake.IsZero():
+		action = HintRepairPeer
+	case observation.Runtime == domain.PairRuntimeReady:
+		action = HintNoRepair
+	}
+	return RepairHint{Status: status, Action: action}, nil
 }
 
 func (s PairingService) Observe(ctx context.Context, pair domain.NetworkPair) (PairStatus, error) {

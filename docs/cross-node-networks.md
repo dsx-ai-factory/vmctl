@@ -139,7 +139,12 @@ Use:
 ```sh
 vm network pair list
 vm network pair inspect PAIR_ID
+vm network pair hint PAIR_ID
 ```
+
+Where a command accepts `PAIR_ID`, it also accepts an unambiguous ID prefix or
+the exact local network name. For example, a pair whose local network is
+`fabric` can be inspected, reconciled, cancelled, or removed with `fabric`.
 
 `list` shows exchange state, observed runtime, and last handshake in separate
 columns. `inspect` returns the durable configuration and a fresh runtime
@@ -149,6 +154,13 @@ traffic works. Inspection does not send a probe packet.
 
 An observation can be `unknown` when the current user cannot enter the retained
 namespace. Reconciliation remains the explicit privileged repair path.
+
+`network pair hint` is read-only. It turns the saved exchange state and fresh
+runtime observation into the next operator action: regenerate and complete a
+pending exchange, replace legacy state, reconcile absent or partial local
+runtime, retry inspection with privileges, repair the peer when local topology
+is ready but no handshake exists, or report that no local topology repair is
+indicated. The command prints repair commands but never applies them.
 
 ## Verify guest traffic
 
