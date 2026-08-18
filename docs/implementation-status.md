@@ -44,12 +44,20 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Atomic local `vm image export`/`import` through strict gzip-compressed `.vmi`
   streams, including stdin/stdout operation, source provenance, local import
   timestamps, idempotency, explicit `--replace`, and complete digest and
-  metadata verification before publication.
+  metadata verification before publication. Typed `ImageService` transfer
+  methods own path/stream handling, temporary storage, identity allocation,
+  atomic export, publication, cleanup, and diagnostics; registry pull composes
+  the same verified artifact-import boundary.
 - Native `vm image login`/`logout` and OCI Distribution `push`/`pull`, using an
   exact `.vmi` stream as one standard OCI gzip-tar layer, explicit mutable-tag
   replacement, digest-pinned pulls, owner-only user-scoped credentials with
   Docker/Podman helper fallback, and layered OCI plus `.vmi` verification before
-  atomic local publication.
+  atomic local publication. Typed `ociregistry.TransferService` operations own
+  the timeout, credential-backed remote client, owner-only workspace,
+  image-service composition, cleanup, progress phases, and remote diagnostic
+  classification; command adapters only parse references and render progress or
+  results. `ociregistry.CredentialService` owns bounded secret ingestion and
+  credential-store save/delete with secret-safe diagnostics.
 - Exact name/UUID lookup, unique UUID prefix matching, and unique image-hash
   prefix matching, including useful ambiguity output.
 - Machine create, list, independent-disk clone, bulk destroy with optional

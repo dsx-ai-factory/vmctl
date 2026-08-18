@@ -2,9 +2,9 @@
 
 Status: in progress; machine creation, clone, lifecycle, publication, and
 destruction, whole-stack orchestration, network creation/destruction/export,
-network pairing, and image build/deletion/pruning now use resource-oriented
-service boundaries; embedded profile build-context staging also lives outside
-the CLI
+network pairing, image build, local and registry transfer, image deletion and
+pruning, plus registry credentials now use resource-oriented service boundaries;
+embedded profile build-context staging also lives outside the CLI
 
 Priority: HIGH
 
@@ -91,9 +91,12 @@ boundary exists.
    conditional on demonstrating a simpler boundary.
 6. Apply the boundary to image transfer, registry, network, pairing, and host
    workflows only where it removes orchestration from command adapters.
-   Network lifecycle/export/pairing, image build/publication, image
-   deletion/pruning, and profile build-context staging are complete; image
-   transfer/registry, host, and observation workflows remain candidates.
+   Network lifecycle/export/pairing, image build/publication, local image
+   import/export, image deletion/pruning, and profile build-context staging are
+   complete; OCI registry push/pull now use a typed transfer service that
+   composes the shared image artifact boundary, and registry login/logout use a
+   credential service with bounded secret input. Host and observation workflows
+   remain candidates.
 7. Remove obsolete CLI helpers and update durable organization guidance.
 
 ## Verification strategy

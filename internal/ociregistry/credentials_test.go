@@ -1,8 +1,11 @@
 package ociregistry
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,4 +44,79 @@ func TestCredentialStoreRejectsInsecureFile(t *testing.T) {
 	if _, _, err := (CredentialStore{Path: path}).Load("registry.example.com"); err == nil {
 		t.Fatal("insecure credential file was accepted")
 	}
+}
+
+func TestCredentialServiceLoginAndLogout(t *testing.T) {
+	store := &recordingCredentialWriter{removed: true}
+	service := CredentialService{newStore: func() (CredentialWriter, error) { return store, nil }}
+	registry, err := service.Login(context.Background(), LoginRequest{
+		Registry: "registry.example.com", Username: "alice", Secret: strings.NewReader("sensitive-token\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registry != "registry.example.com" || store.registry != registry ||
+		store.credential != (Credential{Username: "alice", Secret: "sensitive-token"}) {
+		t.Fatalf("login result/store = %q / %q %#v", registry, store.registry, store.credential)
+	}
+	loggedOut, err := service.Logout(context.Background(), registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loggedOut != registry || store.deleted != registry {
+		t.Fatalf("logout result/store = %q / %q", loggedOut, store.deleted)
+	}
+}
+
+func TestCredentialServiceReportsMultilineSecretExactly(t *testing.T) {
+	service := CredentialService{newStore: func() (CredentialWriter, error) {
+		t.Fatal("credential store opened for invalid secret")
+		return nil, nil
+	}}
+	_, err := service.Login(context.Background(), LoginRequest{
+		Registry: "registry.example.com", Username: "alice", Secret: strings.NewReader("first\nsecond\n"),
+	})
+	const want = "registry secret could not be read\n  registry: registry.example.com\n  hint: provide one non-empty token or password through standard input"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Login() error = %q, want %q", err, want)
+	}
+}
+
+func TestCredentialServiceReportsMissingLoginExactly(t *testing.T) {
+	store := &recordingCredentialWriter{}
+	service := CredentialService{newStore: func() (CredentialWriter, error) { return store, nil }}
+	_, err := service.Logout(context.Background(), "registry.example.com")
+	const want = "registry login was not found\n  registry: registry.example.com\n  hint: run 'vm image login' before accessing a private registry"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Logout() error = %q, want %q", err, want)
+	}
+}
+
+func TestCredentialServiceHonorsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	service := NewCredentialService()
+	_, err := service.Login(ctx, LoginRequest{
+		Registry: "registry.example.com", Username: "alice", Secret: strings.NewReader("secret\n"),
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Login() error = %v", err)
+	}
+}
+
+type recordingCredentialWriter struct {
+	registry   string
+	credential Credential
+	deleted    string
+	removed    bool
+}
+
+func (s *recordingCredentialWriter) Save(registry string, credential Credential) error {
+	s.registry, s.credential = registry, credential
+	return nil
+}
+
+func (s *recordingCredentialWriter) Delete(registry string) (bool, error) {
+	s.deleted = registry
+	return s.removed, nil
 }

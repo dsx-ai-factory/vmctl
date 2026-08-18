@@ -157,6 +157,10 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	if !strings.HasPrefix(strings.TrimSpace(pushOut.String()), "sha256:") {
 		t.Fatalf("push output = %q", pushOut.String())
 	}
+	wantPushProgress := "Exporting " + want.Tag + " for " + reference + "\nPushing " + reference + "\n"
+	if pushErr.String() != wantPushProgress {
+		t.Fatalf("push progress = %q, want %q", pushErr.String(), wantPushProgress)
+	}
 
 	var pullOut, pullErr bytes.Buffer
 	puller := New(&pullOut, &pullErr)
@@ -166,6 +170,10 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 	if strings.TrimSpace(pullOut.String()) != want.Hash {
 		t.Fatalf("pull output = %q, want %q", pullOut.String(), want.Hash)
+	}
+	wantPullProgress := "Pulling " + reference + "\n"
+	if pullErr.String() != wantPullProgress {
+		t.Fatalf("pull progress = %q, want %q", pullErr.String(), wantPullProgress)
 	}
 	destinationStore := state.New(destinationDirectory)
 	got, err := destinationStore.ResolveImage("copied/worker")

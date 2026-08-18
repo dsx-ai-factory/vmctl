@@ -29,7 +29,10 @@ type Store interface {
 	Dir() string
 	CheckImageBuild(string) error
 	PublishImage(domain.Image) (domain.Image, error)
+	PublishImportedImage(domain.Image, bool) (domain.Image, error)
 	ListImages() ([]domain.Image, error)
+	ResolveImage(string) (domain.Image, error)
+	VerifyImage(domain.Image) error
 	InspectImageRemoval(string) ([]domain.Image, []identifier.Candidate, error)
 	RemoveImageIf(string, func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error)
 	InspectImagePrune() ([]domain.Image, error)
