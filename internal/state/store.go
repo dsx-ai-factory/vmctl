@@ -315,6 +315,17 @@ func (s *Store) Add(machine domain.Machine) error {
 	})
 }
 
+// ValidateMachineRegistration checks every catalog constraint that is knowable
+// before machine storage is prepared. Add repeats the same check inside its
+// write transaction so a concurrent registration cannot race this preflight.
+func (s *Store) ValidateMachineRegistration(machine domain.Machine) error {
+	machines, err := s.List()
+	if err != nil {
+		return err
+	}
+	return checkMachineConflicts(machine, machines, "")
+}
+
 func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, error) {
 	var result domain.Machine
 	err := s.write(func(conn *sql.Conn) error {

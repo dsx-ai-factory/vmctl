@@ -1,6 +1,6 @@
 # Common mutation pipeline and lifecycle semantics
 
-Status: in progress; phases 1 and 2 complete, phase 3 lifecycle work underway
+Status: in progress; phases 1 and 2 complete, phase 3 machine work underway
 
 Priority: HIGH
 
@@ -8,8 +8,9 @@ The current workflow inventory and accepted pipeline and failure contract are
 now durable in [docs/mutation-pipeline.md](../docs/mutation-pipeline.md), with
 the corresponding design and testing rules linked from `docs/design.md` and
 `docs/testing.md`. Phase 3 now has typed plans for machine lifecycle
-transitions. Canonical machine creation planning remains pending and is not
-claimed complete merely because existing creation behavior was inventoried.
+transitions and for applying an already-resolved machine registration.
+Canonical machine input resolution and the broader application boundary remain
+pending, so the phase is not yet complete.
 
 ## Motivation
 
@@ -76,8 +77,12 @@ observed runtime status rather than overwriting desired configuration.
 3. In progress: model and test typed plans for machine creation and lifecycle
    using the canonical machine specification and application boundaries.
    Lifecycle transitions now plan canonical identity, state prerequisites,
-   ordered effects, compensation, and reconciliation before applying; machine
-   creation remains pending.
+   ordered effects, compensation, and reconciliation before applying. Create
+   and run now plan the resolved machine/image identities, catalog and image
+   prerequisites, storage and registration effects, nested start effects, and
+   compensation before applying; the secret-bearing resolved request remains
+   separate from the plan. Moving CLI and stack input resolution to the
+   canonical specification remains pending.
 4. Apply the same conventions to stack up/down without breaking whole-stack
    ownership, dependency order, and rollback.
 5. Evaluate network export and pairing against the model, extracting shared

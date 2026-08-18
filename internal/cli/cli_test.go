@@ -747,6 +747,31 @@ func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
 	}
 }
 
+func TestRunValidatesMachineBeforePreparingDisk(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
+	cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
+	c.Disk = cloner
+	c.Backend = &fakeVMBackend{}
+	c.Network, c.Reconciler = nil, nil
+	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+		t.Fatalf("build = %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"run", "--name", "node", "--mac", "not-a-mac", "demo/base"}); code != 1 {
+		t.Fatalf("run = %d, stderr = %q", code, stderr.String())
+	}
+	if len(cloner.images) != 0 {
+		t.Fatalf("invalid run prepared %d disks, want none", len(cloner.images))
+	}
+	if machines, err := c.Store.List(); err != nil || len(machines) != 0 {
+		t.Fatalf("invalid run machines = %#v, err = %v", machines, err)
+	}
+}
+
 func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	health := &domain.ProbeSpec{Provider: "http", Transport: "vsock", Port: 8080, Path: "/healthz", Method: "GET", SuccessStatuses: []int{200}, Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1}

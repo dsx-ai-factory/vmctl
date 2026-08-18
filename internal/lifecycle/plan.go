@@ -14,6 +14,8 @@ type MachineStore interface {
 type Operation string
 
 const (
+	OperationCreate   Operation = "create"
+	OperationRun      Operation = "run"
 	OperationStart    Operation = "start"
 	OperationStop     Operation = "stop"
 	OperationKill     Operation = "kill"
@@ -24,23 +26,31 @@ const (
 type Prerequisite string
 
 const (
-	PrerequisiteMachineState        Prerequisite = "machine-state"
-	PrerequisiteBackingImageHealthy Prerequisite = "backing-image-healthy"
+	PrerequisiteMachineConfigurationValid Prerequisite = "machine-configuration-valid"
+	PrerequisiteCatalogConflictsAbsent    Prerequisite = "catalog-conflicts-absent"
+	PrerequisiteImageResolved             Prerequisite = "image-resolved"
+	PrerequisiteMachineState              Prerequisite = "machine-state"
+	PrerequisiteBackingImageHealthy       Prerequisite = "backing-image-healthy"
 )
 
 type Step string
 
 const (
-	StepPrepareNetwork   Step = "prepare-network"
-	StepStartRuntime     Step = "start-runtime"
-	StepResumeRuntime    Step = "resume-runtime"
-	StepStopRuntime      Step = "stop-runtime"
-	StepKillRuntime      Step = "kill-runtime"
-	StepFreezeRuntime    Step = "freeze-runtime"
-	StepReleaseNetwork   Step = "release-network"
-	StepSaveRunningState Step = "save-running-state"
-	StepSaveFrozenState  Step = "save-frozen-state"
-	StepSaveStoppedState Step = "save-stopped-state"
+	StepPrepareMachineDisk        Step = "prepare-machine-disk"
+	StepPrepareConfigDrive        Step = "prepare-config-drive"
+	StepRegisterMachine           Step = "register-machine"
+	StepRemoveMachineRegistration Step = "remove-machine-registration"
+	StepRemoveMachineStorage      Step = "remove-machine-storage"
+	StepPrepareNetwork            Step = "prepare-network"
+	StepStartRuntime              Step = "start-runtime"
+	StepResumeRuntime             Step = "resume-runtime"
+	StepStopRuntime               Step = "stop-runtime"
+	StepKillRuntime               Step = "kill-runtime"
+	StepFreezeRuntime             Step = "freeze-runtime"
+	StepReleaseNetwork            Step = "release-network"
+	StepSaveRunningState          Step = "save-running-state"
+	StepSaveFrozenState           Step = "save-frozen-state"
+	StepSaveStoppedState          Step = "save-stopped-state"
 )
 
 type ReconciliationPolicy string
@@ -112,6 +122,10 @@ func (s Service) PlanStart(target string, options ...backend.StartOptions) (Plan
 	if err := s.Store.VerifyMachineImage(machine); err != nil {
 		return Plan{}, err
 	}
+	return s.planStart(machine, options...), nil
+}
+
+func (s Service) planStart(machine domain.Machine, options ...backend.StartOptions) Plan {
 	plan := newPlan(OperationStart, machine, domain.MachineRunning)
 	plan.prerequisites = append(plan.prerequisites, PrerequisiteBackingImageHealthy)
 	if len(options) != 0 {
@@ -131,7 +145,7 @@ func (s Service) PlanStart(target string, options ...backend.StartOptions) (Plan
 			Compensation{FailureStep: StepSaveRunningState, Steps: []Step{StepStopRuntime}},
 		)
 	}
-	return plan, nil
+	return plan
 }
 
 func (s Service) PlanStop(target string) (Plan, error) {

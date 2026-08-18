@@ -73,7 +73,7 @@ deterministic logic.
 | --- | --- | --- |
 | State durability and migrations | `internal/state` | CLI restart and live flows |
 | Image identity, versions, import, deletion | `internal/imageartifact`, `internal/state`, `internal/cli` | transferred-image live boot |
-| Machine lifecycle and QMP control | `internal/lifecycle`, `internal/backend/qemu` | rootless QEMU acceptance |
+| Machine creation, lifecycle, and QMP control | `internal/lifecycle`, `internal/state`, `internal/backend/qemu`, `internal/cli` | rootless QEMU acceptance |
 | Network attachment and cleanup | `internal/network`, `internal/reconcile`, `internal/cli` | disposable namespaces and live stacks |
 | Pair tokens, keys, lifecycle, and cross-node state | `internal/pairing`, `internal/state`, `internal/cli` | two-host DHCP acceptance |
 | Stack schema and orchestration | `internal/stack`, `internal/cli` | checked-in example acceptance |

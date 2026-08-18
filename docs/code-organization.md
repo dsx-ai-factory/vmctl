@@ -21,6 +21,13 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   operations directly with the same typed option structures for compound
   workflows such as stack builds, without fabricating command lines or
   recursively entering the public command parser.
+- `internal/lifecycle` owns typed machine creation and power-transition plans
+  plus their application and compensation ordering. `internal/cli/machine.go`
+  still resolves imperative inputs, but delegates storage preparation,
+  registration, and optional start orchestration through that boundary.
+- `internal/state` exposes read-only machine-registration preflight for
+  knowable catalog conflicts and repeats the same constraints inside `Add`'s
+  write transaction to close races.
 
 The 2026-08-15 review made these structural changes without changing package
 APIs or user-visible behavior:
@@ -53,7 +60,7 @@ Every file above 500 lines after the review has an explicit decision:
 | `internal/cli/cli.go` | Keep dependency defaults, shared operation helpers, and output rendering together. Public parsing and dispatch belong in `harness.go`; command implementations belong in family files. |
 | `internal/state/store_test.go` | Keep generic store lifecycle, schema, migration, machine, network, and transaction tests together; resource-specific image tests are separate. |
 | `internal/cli/stack.go` | Keep stack orchestration together because validation, dependency ordering, reconciliation, rollback, and down are one ownership transaction. |
-| `internal/cli/machine.go` | Keep imperative machine creation, inspection, health, shell, and lifecycle commands together around one machine workflow. |
+| `internal/cli/machine.go` | Keep imperative machine input resolution, inspection, health, shell, and lifecycle command adaptation together; multi-effect creation and runtime application belong to `internal/lifecycle`. |
 | `internal/stack/config.go` | Keep strict YAML decoding, normalization, reference validation, and dependency validation visible as one configuration contract. |
 | `internal/state/images.go` | Keep image catalog transactions and immutable artifact publication together so identity and deletion invariants remain reviewable in one resource domain. |
 | `internal/state/codec.go` | Keep persisted row codecs centralized so the SQLite schema-to-domain mapping can be audited without crossing resource files. |

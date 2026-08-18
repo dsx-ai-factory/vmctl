@@ -12,8 +12,9 @@ import (
 )
 
 var (
-	ErrInvalidPlan  = errors.New("invalid lifecycle plan")
-	ErrInvalidState = errors.New("invalid machine state")
+	ErrInvalidPlan              = errors.New("invalid lifecycle plan")
+	ErrInvalidState             = errors.New("invalid machine state")
+	ErrRuntimeStateDisagreement = errors.New("machine runtime and saved state may disagree")
 )
 
 type Service struct {
@@ -268,6 +269,7 @@ func invalidPlan(plan Plan) error {
 }
 
 func runtimeDisagreement(machine, operation, saved, possible string, primary error, related ...error) error {
+	related = append(related, ErrRuntimeStateDisagreement)
 	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine runtime and saved state may disagree", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "operation", Value: operation}, {Label: "saved state", Value: saved}, {Label: "possible runtime state", Value: possible}}, Hint: fmt.Sprintf("run 'vm inspect %s' before retrying", machine), Cause: primary, Related: related}
 }
 

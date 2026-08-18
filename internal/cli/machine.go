@@ -19,7 +19,6 @@ import (
 	vmbackend "github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
@@ -86,36 +85,27 @@ func (c *CLI) run(args []string, options runOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	diskPath, err := c.Disk.Clone(ctx, image, machineDir)
-	if err != nil {
-		return c.fail(err)
-	}
 	nics, err := buildMachineNICs(c.Store, id, options.name, options.networks, options.ips, options.macs)
 	if err != nil {
-		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
 	if definition != nil && len(definition.NICs) != 0 && !profileNICCountValid(*definition, len(nics)) {
-		_ = os.RemoveAll(machineDir)
 		return c.fail(profileNICCountError(*definition, len(nics)))
 	}
 	parsedPublications, err := parseRunPublications(options.publications)
 	if err != nil {
-		_ = os.RemoveAll(machineDir)
 		return c.fail(err)
 	}
 	effectiveAllowEgress := options.allowEgress || (definition != nil && definition.AllowEgress)
 	if len(parsedPublications) != 0 && !effectiveAllowEgress {
-		_ = os.RemoveAll(machineDir)
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "port publishing requires an egress NIC", Fields: []diagnostic.Field{{Label: "machine", Value: options.name}}, Hint: "add '--allow-egress' when creating or running the machine"})
 	}
 	machine := domain.Machine{
 		ID: id, Name: options.name, Image: image.Tag, BackingImageID: image.ID,
-		BackingImageHash: image.Hash, DiskPath: diskPath,
-		Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
+		BackingImageHash: image.Hash,
+		Arch:             image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
 		NICs:        nics,
 		AllowEgress: effectiveAllowEgress, Publications: parsedPublications, BootOnceNetwork: image.BootOnceNetwork,
 		VsockCID: vsock.CIDForID(id), SSHUser: image.SSHUser,
@@ -134,28 +124,20 @@ func (c *CLI) run(args []string, options runOptions) int {
 		machine.MemoryMiB = options.memory
 	}
 	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
-		_ = os.RemoveAll(machineDir)
 		return c.fail(machineResourcesError(machine))
 	}
-	machine.ConfigDrivePath, err = guestenv.CreateConfigDrive(machineDir, machine.ID, machine.Env)
-	if err != nil {
-		_ = os.RemoveAll(machineDir)
-		return c.fail(err)
-	}
-	if err := c.Store.Add(machine); err != nil {
-		_ = os.RemoveAll(machineDir)
-		return c.fail(err)
-	}
 	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
-	startOptions := vmbackend.StartOptions{WaitForCloudInit: options.waitReady}
-	running, err := service.Start(ctx, machine.ID, startOptions)
+	creator := lifecycle.NewCreationService(c.Store, c.Disk, service)
+	request := lifecycle.CreationRequest{
+		Machine: machine, Image: &image, Start: true,
+		StartOptions: vmbackend.StartOptions{WaitForCloudInit: options.waitReady},
+	}
+	plan, err := creator.PlanCreation(request)
 	if err != nil {
-		_, _ = c.Store.Update(machine.ID, func(current *domain.Machine) error {
-			current.Publications = nil
-			return nil
-		})
-		_, _ = c.Store.Remove(machine.ID)
-		_ = os.RemoveAll(machineDir)
+		return c.fail(err)
+	}
+	running, err := creator.ApplyCreation(ctx, plan, request)
+	if err != nil {
 		return c.fail(err)
 	}
 	if options.waitReady {
@@ -467,30 +449,18 @@ func (c *CLI) create(args []string, options createOptions) int {
 	if machine.CPUs < 1 || machine.MemoryMiB < 1 {
 		return c.usageFail(machineResourcesError(machine))
 	}
-	var machineDir string
-	if registeredImage != nil {
-		machineDir = filepath.Join(c.Store.Dir(), "machines", id)
-		diskPath, cloneErr := c.Disk.Clone(ctx, *registeredImage, machineDir)
-		if cloneErr != nil {
-			_ = os.RemoveAll(machineDir)
-			return c.fail(cloneErr)
-		}
-		machine.DiskPath = diskPath
-	}
-	if machineDir != "" {
-		machine.ConfigDrivePath, err = guestenv.CreateConfigDrive(machineDir, machine.ID, machine.Env)
-		if err != nil {
-			_ = os.RemoveAll(machineDir)
-			return c.fail(err)
-		}
-	}
-	if err := c.Store.Add(machine); err != nil {
-		if machineDir != "" {
-			_ = os.RemoveAll(machineDir)
-		}
+	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
+	creator := lifecycle.NewCreationService(c.Store, c.Disk, service)
+	request := lifecycle.CreationRequest{Machine: machine, Image: registeredImage}
+	plan, err := creator.PlanCreation(request)
+	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, machine.ID)
+	created, err := creator.ApplyCreation(ctx, plan, request)
+	if err != nil {
+		return c.fail(err)
+	}
+	fmt.Fprintln(c.Stdout, created.ID)
 	return 0
 }
 
