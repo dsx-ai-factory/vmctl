@@ -160,6 +160,19 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestHarnessDispatchesVersionOnce(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := New(&stdout, &stderr).Run([]string{"version"}); code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
+	}
+	if want := "vm " + version + "\n"; stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
 func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 	for _, test := range []struct {
 		name string
