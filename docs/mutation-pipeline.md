@@ -141,12 +141,19 @@ published.
 | Workflow | Current stage and mutation order | Rollback, retry, and observation |
 | --- | --- | --- |
 | `stack build` | Validate stack configuration, then invoke image or profile builds sequentially. | Successful earlier image versions remain published if a later build fails. A retry advances only the builds it invokes again. |
-| `stack up` | Resolve guest environment and directly referenced networks; optionally build missing images; resolve profiles; create owned networks in sorted order; create or start machines in dependency order; wait for readiness where requested; finally observe export drift. | Existing owned resources are matched and reused, making partial progress retryable. There is no whole-stack transaction or rollback. Some ownership and drift validation occurs only when each network or machine is reached, after earlier images or networks may already have changed; this is a migration gap. |
-| `stack stop` | Resolve selected names; stop owned machines in reverse dependency order. | Already-stopped or absent machines are skipped. Earlier stops remain on failure and retry resumes the remainder. |
-| `stack down` | Stop or kill owned machines; remove their publications, rows, and storage; then delete owned networks in deterministic reverse-name order. External and merely referenced networks are retained. | Progress is intentionally partial and retryable. Network runtime deletion failure restores its row when possible. Machine storage deletion after row removal can leave an orphan. No composite typed plan exists yet. |
+| `stack up` | Resolve guest environment, canonical network and machine identities, references, and ownership; optionally perform independent image builds; resolve profiles, images, and every desired machine specification; then construct a typed whole-stack plan that validates all machine drift before applying. Apply creates planned networks, creates or starts machines in dependency order, waits for readiness where requested, and finally observes export drift. | Existing owned resources are planned as retain or start actions, making partial progress retryable. There is no whole-stack transaction or rollback. Image builds remain independent preparatory mutations because their resulting immutable image identities are required to finish the up plan; no stack-owned network or machine changes before that final plan succeeds. |
+| `stack stop` | Resolve every selected machine and validate all ownership into a typed plan, then stop planned machines in reverse dependency order. | Already-stopped or absent machines are omitted. A validation failure changes no machine. Earlier planned stops remain on apply failure and retry resumes from newly observed state. |
+| `stack down` | Snapshot owned resources; preflight network-pair and non-owned machine dependencies; construct a typed plan; stop or kill owned machines in reverse dependency order; remove their publications, rows, and storage; then delete owned networks in deterministic reverse-name order. External and merely referenced networks are retained. | Progress is intentionally partial and retryable after application starts. A dependency failure changes no runtime. Network runtime deletion failure restores its row when possible. Machine storage deletion after row removal can leave an orphan. |
 
 Stack ownership is the durable retry boundary. It is not evidence that all
 stack resources committed atomically.
+
+Stack plans contain canonical resource identities, actions, ordering,
+readiness policy, and post-apply observation requirements. Resolved machine
+specifications remain in a separate apply request because guest environment
+values may contain secrets. Applying a stack plan composes the machine and
+network resource capabilities through `StackService`; it does not make those
+services implement a shared executor interface.
 
 ### Networks and exports
 
@@ -184,6 +191,10 @@ The following differences are intentional:
 
 - Stack operations and multi-target deletion retain successful partial
   progress; retries converge by ownership and canonical identity.
+- Image and profile builds invoked by `stack up` are independent preparatory
+  mutations. The final stack plan is constructed after those builds produce
+  immutable image identities and before any stack-owned network or machine
+  mutation.
 - Readiness, health, and post-apply inspection do not roll back an otherwise
   successful runtime mutation.
 - Immutable artifacts are written before their catalog row because they remain
@@ -193,8 +204,6 @@ The following differences are intentional:
 
 The following current behavior still needs migration under the common model:
 
-- `stack up` does not finish every knowable ownership and drift check before
-  its first image or network mutation;
 - some best-effort rollback writes discard cleanup errors instead of retaining
   them as related diagnostic causes; and
 - successful apply followed by failed observation is not classified

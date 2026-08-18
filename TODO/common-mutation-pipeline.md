@@ -1,6 +1,6 @@
 # Common mutation pipeline and lifecycle semantics
 
-Status: in progress; phases 1 through 3 complete, phase 4 stack work next
+Status: in progress; phases 1 through 4 complete, phase 5 network work next
 
 Priority: HIGH
 
@@ -11,7 +11,10 @@ the corresponding design and testing rules linked from `docs/design.md` and
 transitions, canonical machine input resolution, and one `MachineService`
 application boundary used by imperative and stack callers. Machine plans also
 implement the small common read-only plan contract without sharing an executor
-or forcing other resources into the machine method set.
+or forcing other resources into the machine method set. Phase 4 added the
+corresponding `StackService` and secret-free typed plans for `up`, `stop`, and
+`down`, with whole-stack ownership, drift, dependency, and order validation
+before stack-owned resources are mutated.
 
 ## Motivation
 
@@ -87,9 +90,18 @@ observed runtime status rather than overwriting desired configuration.
    desired state with the durable registration. A single resource service now
    exposes both core lifecycle and machine-specific operations to the CLI while
    private creation and transition executors preserve their focused behavior.
-   Whole-stack preflight and planning remain phase 4 work.
-4. Apply the same conventions to stack up/down without breaking whole-stack
-   ownership, dependency order, and rollback.
+4. Completed 2026-08-17: apply the same conventions to stack up, stop, and down
+   without breaking whole-stack ownership, dependency order, or partial retry
+   behavior. Stack target resolution now assigns canonical IDs and validates
+   references and ownership before image preparation. A typed, secret-free
+   plan validates every resolved machine specification before creating a
+   network, then applies resource actions in dependency order through composed
+   machine and network capabilities. Stop validates all selected ownership
+   before applying in reverse dependency order. Down preflights pair and
+   external-consumer dependencies before stopping anything, then destroys
+   machines in reverse dependency order and networks in reverse name order.
+   Resolved machine specifications remain in a separate apply request because
+   they can contain guest environment values.
 5. Evaluate network export and pairing against the model, extracting shared
    utilities only for proven identical mechanics.
 6. Add invariant tests and remove obsolete control-flow helpers after all

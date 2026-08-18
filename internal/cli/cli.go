@@ -53,7 +53,6 @@ type CLI struct {
 	PairEndpoints     pairing.EndpointDiscoverer
 	PairEndpointCheck pairing.EndpointAvailabilityChecker
 	HostSetup         HostSetupManager
-	stackOwner        string
 }
 
 type ImageBuilder interface {
@@ -209,7 +208,7 @@ func (c *CLI) networkCreate(args []string, mtu int) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	network := domain.Network{ID: id, Name: args[0], Bridge: linuxInterfaceName("vmb", id), MTU: mtu, CreatedAt: time.Now().UTC(), Stack: c.stackOwner}
+	network := domain.Network{ID: id, Name: args[0], Bridge: vmnetwork.BridgeNameForID(id), MTU: mtu, CreatedAt: time.Now().UTC()}
 	if err := c.Store.AddNetwork(network); err != nil {
 		return c.fail(err)
 	}
@@ -297,17 +296,8 @@ func (c *CLI) ensureDefaultNetwork() (domain.Network, error) {
 	if err != nil {
 		return domain.Network{}, err
 	}
-	network := domain.Network{ID: id, Name: "default", Bridge: linuxInterfaceName("vmb", id), MTU: 1500, CreatedAt: time.Now().UTC()}
+	network := domain.Network{ID: id, Name: "default", Bridge: vmnetwork.BridgeNameForID(id), MTU: 1500, CreatedAt: time.Now().UTC()}
 	return c.Store.EnsureDefaultNetwork(network)
-}
-
-func linuxInterfaceName(prefix, id string) string {
-	compact := strings.ReplaceAll(id, "-", "")
-	remaining := 15 - len(prefix)
-	if len(compact) > remaining {
-		compact = compact[:remaining]
-	}
-	return prefix + compact
 }
 
 func (c *CLI) list(args []string, quiet bool) int {
