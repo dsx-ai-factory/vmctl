@@ -1,8 +1,8 @@
 package network
 
 import (
-	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,7 +12,17 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/subprocess"
+	ipdry "github.com/awrenn/vm/internal/tool/ip/dryrun"
+	toolwireguard "github.com/awrenn/vm/internal/tool/wireguard"
+	wgdry "github.com/awrenn/vm/internal/tool/wireguard/dryrun"
 )
+
+func dryPairRuntime(store *state.Store, client *ipdry.Client) (*PairRuntime, *wgdry.Client) {
+	wireguard := wgdry.New()
+	services := NewRuntimeServicesWithClients(store, client, wireguard)
+	services.Pairs.EffectiveUID = func() int { return 0 }
+	return services.Pairs, wireguard
+}
 
 func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 	store := state.New(t.TempDir())
@@ -39,31 +49,28 @@ func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	runner := &recordingRunner{}
-	processes := &fakeProcesses{next: 4242}
-	manager := &LinuxManager{
-		Store: store, Runner: runner, EffectiveUID: func() int { return 0 },
-		Processes: processes,
-	}
+	client := ipdry.New()
+	manager, wireguard := dryPairRuntime(store, client)
 	if err := manager.Reconcile(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	commands := strings.Join(runner.commands, "\n")
-	for _, wanted := range []string{"type wireguard", "netns", "wg set", "fd6d::1/128", "203.0.113.20:51820", "persistent-keepalive", "type vxlan", "id \"$6\"", "vmbcc000000", "vmx9a8f5d987f8"} {
-		if !strings.Contains(commands, wanted) {
-			t.Fatalf("runtime command missing %q:\n%s", wanted, commands)
-		}
+	runtime := wireguard.Runtimes()[pair.ID]
+	if runtime.Request.NamespacePID != 4242 || runtime.Request.Interface.Name != pair.InterfaceName ||
+		runtime.Request.Interface.PrivateKeyPath != keyPath || runtime.Request.Peer.AllowedIP != "fd6d::1/128" ||
+		runtime.Request.Peer.Endpoint != "203.0.113.20:51820" || len(runtime.Request.Segments) != 1 ||
+		runtime.Request.Segments[0].Name != "vmx9a8f5d987f8" || runtime.Request.Segments[0].Bridge != "vmbcc000000" {
+		t.Fatalf("WireGuard request = %#v", runtime.Request)
 	}
-	if strings.Contains(commands, privateMaterial) {
-		t.Fatal("private key material appeared in command arguments")
+	if strings.Contains(fmt.Sprintf("%#v", runtime.Request), privateMaterial) {
+		t.Fatal("private key material appeared in typed request")
 	}
 	updated, err := store.NetworkPair(t.Context(), pair.ID)
 	if err != nil || updated.ApplyState != domain.PairApplied || updated.NamespacePID != 4242 {
 		t.Fatalf("updated pair = %#v, %v", updated, err)
 	}
 	updatedNetwork, err := store.ResolveNetwork(t.Context(), network.ID)
-	if err != nil || updatedNetwork.NamespacePID != 4242 || len(processes.startedOwners) != 1 || processes.startedOwners[0] != network.ID {
-		t.Fatalf("network namespace = %#v, owners=%#v, err=%v", updatedNetwork, processes.startedOwners, err)
+	if err != nil || updatedNetwork.NamespacePID != 4242 || client.Namespaces()[4242].Owner != network.ID {
+		t.Fatalf("network namespace = %#v, namespaces=%#v, err=%v", updatedNetwork, client.Namespaces(), err)
 	}
 }
 
@@ -90,11 +97,9 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	processes := &fakeProcesses{next: 4343}
-	manager := &LinuxManager{
-		Store: store, Runner: &recordingRunner{}, EffectiveUID: func() int { return 0 },
-		Processes: processes,
-	}
+	client := ipdry.New()
+	client.SetNextPID(4343)
+	manager, _ := dryPairRuntime(store, client)
 	if err := manager.Reconcile(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
@@ -102,13 +107,14 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(processes.startedOwners) != 1 || processes.startedOwners[0] != network.ID || updated.NamespacePID != 4343 || updated.ApplyState != domain.PairApplied || updated.ListenPort != 0 {
-		t.Fatalf("pair namespace was not retained: owners=%#v pair=%#v", processes.startedOwners, updated)
+	if client.Namespaces()[4343].Owner != network.ID || updated.NamespacePID != 4343 || updated.ApplyState != domain.PairApplied || updated.ListenPort != 0 {
+		t.Fatalf("pair namespace was not retained: namespaces=%#v pair=%#v", client.Namespaces(), updated)
 	}
 }
 
 func TestPairReconcileRequiresExplicitHostPrivilege(t *testing.T) {
-	manager := &LinuxManager{EffectiveUID: func() int { return 1000 }}
+	manager, _ := dryPairRuntime(state.New(t.TempDir()), ipdry.New())
+	manager.EffectiveUID = func() int { return 1000 }
 	err := manager.Reconcile(t.Context(), domain.NetworkPair{ExchangeState: domain.PairConfigured, RemotePublicKey: "peer"})
 	if err == nil || !strings.Contains(err.Error(), "sudo") {
 		t.Fatalf("Reconcile error = %v", err)
@@ -129,18 +135,13 @@ func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 		Segments: []domain.PairSegment{{PairID: "bb000000-0000-4000-8000-000000000022", NetworkID: network.ID,
 			NetworkName: "lab", SegmentID: "bb000000-0000-4000-8000-000000000022", VNI: 7700, Port: 4789, MTU: 1300}},
 	}
-	manager := &LinuxManager{
-		Store:              store,
-		Processes:          &fakeProcesses{alive: map[int]bool{4242: true}},
-		PairProcessAlive:   func(int) bool { return true },
-		NetworkAnchorOwned: func(int, string) bool { return true },
-		PairOutput: func(_ context.Context, name string, args ...string) ([]byte, error) {
-			if name != "nsenter" || !strings.Contains(strings.Join(args, " "), network.Bridge) {
-				t.Fatalf("observation command = %s %v", name, args)
-			}
-			return []byte("ready\t\t10.0.0.20:51820\t1786982400\t1234\t5678\n"), nil
-		},
-	}
+	client := ipdry.New()
+	client.AddNamespace(4242, network.ID)
+	manager, wireguard := dryPairRuntime(store, client)
+	wireguard.SetObservation(pair.ID, toolwireguard.Observation{
+		Runtime: toolwireguard.RuntimeReady, ObservedEndpoint: "10.0.0.20:51820",
+		LatestHandshake: time.Unix(1786982400, 0).UTC(), ReceivedBytes: 1234, TransmittedBytes: 5678,
+	})
 	observation := manager.ObservePair(t.Context(), pair)
 	if observation.Runtime != domain.PairRuntimeReady || observation.LatestHandshake.IsZero() ||
 		observation.ReceivedBytes != 1234 || observation.TransmittedBytes != 5678 ||
@@ -155,7 +156,7 @@ func TestPairObservationDoesNotTreatSavedApplyAsRuntime(t *testing.T) {
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	manager := &LinuxManager{Store: store, Processes: &fakeProcesses{}, PairProcessAlive: func(int) bool { return false }}
+	manager, _ := dryPairRuntime(store, ipdry.New())
 	observation := manager.ObservePair(t.Context(), domain.NetworkPair{
 		ID: "bb000000-0000-4000-8000-000000000023", ProtocolVersion: 2, LocalNetworkID: "network-id",
 		ExchangeState: domain.PairConfigured, ApplyState: domain.PairApplied, NamespacePID: 4242,
@@ -178,17 +179,15 @@ func TestPairRemovalRetainsNamespaceUsedByMachine(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
-	manager := &LinuxManager{
-		Store: store, Runner: &recordingRunner{}, Processes: processes, EffectiveUID: func() int { return 0 },
-		NetworkAnchorOwned: func(int, string) bool { return true },
-	}
+	client := ipdry.New()
+	client.AddNamespace(4242, network.ID)
+	manager, _ := dryPairRuntime(store, client)
 	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
 	if err := manager.Remove(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	if len(processes.stopped) != 0 {
-		t.Fatalf("pair removal stopped machine namespace: %#v", processes.stopped)
+	if !client.Namespaces()[4242].Alive {
+		t.Fatalf("pair removal stopped machine namespace: %#v", client.Namespaces())
 	}
 	got, err := store.ResolveNetwork(t.Context(), network.ID)
 	if err != nil || got.NamespacePID != 4242 {
@@ -202,17 +201,15 @@ func TestPairRemovalStopsUnusedNetworkNamespace(t *testing.T) {
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
-	manager := &LinuxManager{
-		Store: store, Runner: &recordingRunner{}, Processes: processes, EffectiveUID: func() int { return 0 },
-		NetworkAnchorOwned: func(int, string) bool { return true },
-	}
+	client := ipdry.New()
+	client.AddNamespace(4242, network.ID)
+	manager, _ := dryPairRuntime(store, client)
 	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
 	if err := manager.Remove(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	if len(processes.stopped) != 1 || processes.stopped[0] != 4242 {
-		t.Fatalf("stopped namespace PIDs = %#v", processes.stopped)
+	if client.Namespaces()[4242].Alive {
+		t.Fatalf("namespace was not stopped: %#v", client.Namespaces())
 	}
 	got, err := store.ResolveNetwork(t.Context(), network.ID)
 	if err != nil || got.NamespacePID != 0 {
@@ -226,24 +223,20 @@ func TestPairRemovalDoesNotEnterReusedNamespacePID(t *testing.T) {
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
-	runner := &recordingRunner{}
-	manager := &LinuxManager{
-		Store: store, Runner: runner, Processes: processes, EffectiveUID: func() int { return 0 },
-		NetworkAnchorOwned: func(int, string) bool { return false },
-	}
+	client := ipdry.New()
+	client.AddNamespace(4242, "foreign-owner")
+	manager, wireguard := dryPairRuntime(store, client)
 	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
 	if err := manager.Remove(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	commands := strings.Join(runner.commands, "\n")
-	if strings.Contains(commands, "sh 4242") || len(processes.stopped) != 0 {
-		t.Fatalf("foreign PID was targeted: commands=%q stopped=%#v", commands, processes.stopped)
+	if !client.Namespaces()[4242].Alive || len(wireguard.Actions()) != 1 || wireguard.Actions()[0].Operation != toolwireguard.OperationRemove {
+		t.Fatalf("foreign PID handling: actions=%#v namespaces=%#v", wireguard.Actions(), client.Namespaces())
 	}
 }
 
 func TestPairRemovalErrorHidesRawCommandAndProvidesAction(t *testing.T) {
-	manager := &LinuxManager{Store: state.New("/var/lib/vm-test")}
+	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.New("/var/lib/vm-test")}}
 	err := manager.pairRemovalError(domain.NetworkPair{
 		ID: "627be640-aea0-4b29-a94a-bc536e93a385", InterfaceName: "vmp627be640",
 	}, errors.New("sh -eu -c leaked implementation details"))
@@ -260,7 +253,7 @@ func TestPairRemovalErrorHidesRawCommandAndProvidesAction(t *testing.T) {
 }
 
 func TestPairReconcilePortCollisionHidesRawCommandAndProvidesAction(t *testing.T) {
-	manager := &LinuxManager{Store: state.New("/var/lib/vm-test")}
+	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.New("/var/lib/vm-test")}}
 	pair := domain.NetworkPair{
 		ID: "df09da05-1673-4605-b416-a33c2d78f2c5", InterfaceName: "vmpdf09da05", ListenPort: 51820,
 	}
@@ -281,7 +274,7 @@ func TestPairReconcilePortCollisionHidesRawCommandAndProvidesAction(t *testing.T
 }
 
 func TestPairReconcileRetryRetainsRequiredPrivilege(t *testing.T) {
-	manager := &LinuxManager{Store: state.New("/var/lib/vm-test")}
+	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.New("/var/lib/vm-test")}}
 	pair := domain.NetworkPair{
 		ID: "df09da05-1673-4605-b416-a33c2d78f2c5", InterfaceName: "vmpdf09da05", ListenPort: 51821,
 	}

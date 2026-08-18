@@ -3,153 +3,59 @@ package network
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/macaddr"
 	"github.com/awrenn/vm/internal/state"
-	"github.com/awrenn/vm/internal/subprocess"
+	toolip "github.com/awrenn/vm/internal/tool/ip"
+	toolwireguard "github.com/awrenn/vm/internal/tool/wireguard"
 )
 
-type CommandRunner interface {
-	Run(context.Context, string, ...string) error
+type namespaceRuntime struct {
+	Store *state.Store
+	IP    toolip.Client
 }
 
-type ExecRunner struct{}
-
-func (ExecRunner) Run(ctx context.Context, name string, args ...string) error {
-	return subprocess.Run(ctx, subprocess.Spec{Operation: "network command", Executable: name, Arguments: args})
+type AttachmentService struct {
+	*namespaceRuntime
 }
 
-type NamespaceProcesses interface {
-	Start(context.Context, string) (int, error)
-	Stop(int) error
-	Alive(int) bool
+type RuntimeServices struct {
+	Attachments *AttachmentService
+	Exports     *ExportRuntime
+	Pairs       *PairRuntime
 }
 
-type ExecNamespaceProcesses struct{}
-
-func (ExecNamespaceProcesses) Start(ctx context.Context, owner string) (int, error) {
-	hostNamespace, err := os.Readlink("/proc/self/ns/net")
-	if err != nil {
-		return 0, fmt.Errorf("inspect host network namespace: %w", err)
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return 0, fmt.Errorf("resolve vm executable for network namespace: %w", err)
-	}
-	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", executable, "_network-anchor", owner)
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if credential, ok := invokingUserCredential(); ok {
-		command.SysProcAttr.Credential = credential
-	}
-	return startNamespaceProcess(ctx, command, func(targetNamespace string) bool {
-		return targetNamespace != hostNamespace
-	})
+func NewRuntimeServices(store *state.Store) RuntimeServices {
+	client := toolip.NewLive()
+	return NewRuntimeServicesWithClients(store, client, toolwireguard.NewLive(client))
 }
 
-func invokingUserCredential() (*syscall.Credential, bool) {
-	if os.Geteuid() != 0 {
-		return nil, false
-	}
-	uid, uidErr := strconv.Atoi(os.Getenv("SUDO_UID"))
-	gid, gidErr := strconv.Atoi(os.Getenv("SUDO_GID"))
-	if uidErr != nil || gidErr != nil || uid <= 0 || gid < 0 {
-		return nil, false
-	}
-	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, true
-}
-
-func startNamespaceProcess(ctx context.Context, command *exec.Cmd, ready func(string) bool) (int, error) {
-	if err := command.Start(); err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return 0, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a required networking tool is not installed", Fields: []diagnostic.Field{{Label: "required executable", Value: command.Args[0]}, {Label: "provided by", Value: networkingPackage(command.Args[0])}}, Hint: "install " + networkingPackage(command.Args[0]) + " and retry", Cause: err}
-		}
-		return 0, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "rootless network namespace could not start", Fields: []diagnostic.Field{{Label: "executable", Value: command.Args[0]}}, Hint: "run 'vm doctor' to inspect host networking support", Cause: err}
-	}
-	pid := command.Process.Pid
-	go func() { _ = command.Wait() }()
-
-	ticker := time.NewTicker(10 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if !processAlive(pid) {
-			return 0, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "rootless network namespace could not start", Fields: []diagnostic.Field{{Label: "executable", Value: command.Args[0]}, {Label: "reason", Value: "blocked by host security policy"}}, Hint: "run 'just setup-dev' to authorize the repository-built vm executable"}
-		}
-		targetNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
-		if readErr == nil && ready(targetNamespace) {
-			return pid, nil
-		}
-		select {
-		case <-ctx.Done():
-			_ = syscall.Kill(pid, syscall.SIGTERM)
-			return 0, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "rootless network namespace did not become ready", Fields: []diagnostic.Field{{Label: "timeout", Value: "15s"}}, Hint: "run 'vm doctor' to inspect host networking support", Cause: ctx.Err()}
-		case <-ticker.C:
-		}
+func NewRuntimeServicesWithClients(store *state.Store, client toolip.Client, wireguard toolwireguard.Client) RuntimeServices {
+	runtime := &namespaceRuntime{Store: store, IP: client}
+	return RuntimeServices{
+		Attachments: &AttachmentService{namespaceRuntime: runtime},
+		Exports:     &ExportRuntime{namespaceRuntime: runtime},
+		Pairs:       &PairRuntime{namespaceRuntime: runtime, WireGuard: wireguard},
 	}
 }
 
-func networkingPackage(executable string) string {
-	switch filepath.Base(executable) {
-	case "unshare", "nsenter":
-		return "util-linux"
-	case "ip":
-		return "iproute2"
-	default:
-		return filepath.Base(executable)
+func (m *namespaceRuntime) ipClient() toolip.Client {
+	if m.IP == nil {
+		m.IP = toolip.NewLive()
 	}
+	return m.IP
 }
 
-func (ExecNamespaceProcesses) Stop(pid int) error {
-	if pid < 1 {
-		return nil
-	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
-		return err
-	}
-	return nil
-}
-
-func (ExecNamespaceProcesses) Alive(pid int) bool { return processAlive(pid) }
-
-type LinuxManager struct {
-	Store                 *state.Store
-	Runner                CommandRunner
-	Processes             NamespaceProcesses
-	RuntimeDir            string
-	OpenTap               func(context.Context, int, string) (*os.File, error)
-	LookupHostLink        func(string) (HostLink, bool, error)
-	LookupExportNamespace func(domain.Network) (ExportNamespace, bool)
-	EnterExportNamespace  func(context.Context, ExportNamespace) (int, func(), error)
-	PairOutput            func(context.Context, string, ...string) ([]byte, error)
-	PairProcessAlive      func(int) bool
-	NetworkAnchorOwned    func(int, string) bool
-	EffectiveUID          func() int
-}
-
-func NewLinuxManager(store *state.Store, runtimeDir string) *LinuxManager {
-	return &LinuxManager{
-		Store: store, Runner: ExecRunner{}, Processes: ExecNamespaceProcesses{}, RuntimeDir: runtimeDir,
-	}
-}
-
-func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (domain.NetworkAttachment, error) {
+func (m *AttachmentService) Prepare(ctx context.Context, machine domain.Machine) (domain.NetworkAttachment, error) {
 	attachment := domain.NetworkAttachment{AllowEgress: machine.AllowEgress}
-	openTap := m.OpenTap
-	if openTap == nil {
-		openTap = openTapFile
-	}
 	for index, nic := range machine.NICs {
 		network, err := m.resolve(ctx, nic.NetworkName)
 		if err != nil {
@@ -170,7 +76,7 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 			m.cleanupPrepared(ctx, append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, NamespacePID: anchor, NamespaceHolderPID: holder}))
 			return domain.NetworkAttachment{}, networkPreparationError(machine, "attach TAP interface to bridge", network.Name, tap, err)
 		}
-		tapFile, openErr := openTap(ctx, anchor, tap)
+		tapFile, openErr := m.ipClient().OpenTap(ctx, anchor, tap)
 		if openErr != nil {
 			_ = m.releaseTap(ctx, anchor, tap)
 			m.cleanupPrepared(ctx, append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, NamespacePID: anchor, NamespaceHolderPID: holder}))
@@ -200,7 +106,7 @@ func networkPreparationError(machine domain.Machine, stage, network, iface strin
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine network preparation failed", Fields: fields, Hint: "run 'vm doctor' to inspect host networking support", Cause: cause}
 }
 
-func (m *LinuxManager) cleanupPrepared(ctx context.Context, nics []domain.NICAttachment) {
+func (m *AttachmentService) cleanupPrepared(ctx context.Context, nics []domain.NICAttachment) {
 	stopped := make(map[int]string)
 	for _, nic := range nics {
 		if nic.TapFile != nil {
@@ -214,62 +120,12 @@ func (m *LinuxManager) cleanupPrepared(ctx context.Context, nics []domain.NICAtt
 		}
 	}
 	for pid, networkID := range stopped {
-		_ = m.Processes.Stop(pid)
+		_ = m.ipClient().StopNamespace(pid)
 		_ = m.Store.ClearNetworkNamespacePID(context.WithoutCancel(ctx), networkID, pid)
 	}
 }
 
-func openTapFile(ctx context.Context, namespacePID int, tap string) (*os.File, error) {
-	sockets, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM, 0)
-	if err != nil {
-		return nil, err
-	}
-	parent := os.NewFile(uintptr(sockets[0]), "tap-fd-parent")
-	child := os.NewFile(uintptr(sockets[1]), "tap-fd-child")
-	defer parent.Close()
-	defer child.Close()
-	executable, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	arguments := []string{"--target", strconv.Itoa(namespacePID), "--user", "--preserve-credentials", "--net", "--", executable, "_tap-open", tap, "3"}
-	if _, err := subprocess.Output(ctx, subprocess.Spec{Operation: "tap helper", Executable: "nsenter", Arguments: arguments, ExtraFiles: []*os.File{child}}); err != nil {
-		return nil, fmt.Errorf("open TAP helper: %w", err)
-	}
-	message := make([]byte, 1)
-	control := make([]byte, syscall.CmsgSpace(4))
-	_, controlBytes, _, _, err := syscall.Recvmsg(sockets[0], message, control, 0)
-	if err != nil {
-		return nil, err
-	}
-	messages, err := syscall.ParseSocketControlMessage(control[:controlBytes])
-	if err != nil || len(messages) != 1 {
-		return nil, fmt.Errorf("TAP helper returned no file descriptor")
-	}
-	fds, err := syscall.ParseUnixRights(&messages[0])
-	if err != nil || len(fds) != 1 {
-		return nil, fmt.Errorf("TAP helper returned invalid file descriptor")
-	}
-	return os.NewFile(uintptr(fds[0]), tap), nil
-}
-
-func SendTapFile(tap string, socketFD int) error {
-	file, err := os.OpenFile("/dev/net/tun", os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	request := make([]byte, 40)
-	copy(request[:16], tap)
-	*(*uint16)(unsafe.Pointer(&request[16])) = 0x0002 | 0x1000 // IFF_TAP | IFF_NO_PI
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), 0x400454ca, uintptr(unsafe.Pointer(&request[0])))
-	if errno != 0 {
-		return errno
-	}
-	return syscall.Sendmsg(socketFD, []byte{1}, syscall.UnixRights(int(file.Fd())), nil, 0)
-}
-
-func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAttachment) error {
+func (m *AttachmentService) Release(ctx context.Context, attachment domain.NetworkAttachment) error {
 	if len(attachment.NICs) == 0 {
 		return nil
 	}
@@ -280,13 +136,14 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 			anchor = attachment.NamespacePID
 			legacyTaps[nic.Tap] = struct{}{}
 		}
-		if nic.NamespacePID > 0 && anchor > 0 && (!m.Processes.Alive(anchor) || !m.networkAnchorOwned(anchor, nic.NetworkID)) {
+		observation := m.ipClient().ObserveNamespace(anchor, nic.NetworkID)
+		if nic.NamespacePID > 0 && anchor > 0 && (!observation.Alive || !observation.Owned) {
 			if err := m.Store.ClearNetworkNamespacePID(ctx, nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
 				return err
 			}
 			continue
 		}
-		if anchor > 0 && m.Processes.Alive(anchor) && nic.Tap != "" {
+		if anchor > 0 && observation.Alive && nic.Tap != "" {
 			_ = m.releaseTap(ctx, anchor, nic.Tap)
 		}
 		if nic.NamespacePID == 0 {
@@ -297,7 +154,7 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 			return err
 		}
 		if !retain && anchor > 0 {
-			_ = m.Processes.Stop(anchor)
+			_ = m.ipClient().StopNamespace(anchor)
 			if err := m.Store.ClearNetworkNamespacePID(ctx, nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
 				return err
 			}
@@ -309,13 +166,13 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 			return err
 		}
 		if !retain {
-			_ = m.Processes.Stop(attachment.NamespacePID)
+			_ = m.ipClient().StopNamespace(attachment.NamespacePID)
 		}
 	}
 	return nil
 }
 
-func (m *LinuxManager) legacyNamespaceInUse(ctx context.Context, namespacePID int, excludedTaps map[string]struct{}) (bool, error) {
+func (m *AttachmentService) legacyNamespaceInUse(ctx context.Context, namespacePID int, excludedTaps map[string]struct{}) (bool, error) {
 	machines, err := m.Store.List(ctx)
 	if err != nil {
 		return false, err
@@ -333,35 +190,32 @@ func (m *LinuxManager) legacyNamespaceInUse(ctx context.Context, namespacePID in
 	return false, nil
 }
 
-func (m *LinuxManager) Destroy(ctx context.Context, network domain.Network) error {
+func (m *AttachmentService) Destroy(ctx context.Context, network domain.Network) error {
 	if network.Bridge == "" || network.NamespacePID == 0 {
 		return nil
 	}
 	anchor := network.NamespacePID
-	if !m.Processes.Alive(anchor) || !m.networkAnchorOwned(anchor, network.ID) {
+	observation := m.ipClient().ObserveNamespace(anchor, network.ID)
+	if !observation.Alive || !observation.Owned {
 		return nil
 	}
-	script := `
-if ip link show dev "$1" >/dev/null 2>&1; then
-    ip link delete "$1"
-fi
-`
-	if err := m.inNamespace(ctx, anchor, "sh", "-eu", "-c", script, "sh", network.Bridge); err != nil {
+	if err := m.ipClient().DeleteBridge(ctx, anchor, network.Bridge); err != nil {
 		if isPermissionError(err) {
 			return &HostPrivilegeError{Network: network.Name, Operation: "delete managed bridge", Capability: "CAP_SYS_ADMIN", Err: syscall.EPERM}
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network runtime cleanup failed", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stage", Value: "delete bridge"}}, Hint: "inspect the network namespace before retrying", Cause: err}
 	}
-	_ = m.Processes.Stop(anchor)
+	_ = m.ipClient().StopNamespace(anchor)
 	return nil
 }
 
-func (m *LinuxManager) networkNamespace(ctx context.Context, network domain.Network) (anchor, holder int, err error) {
+func (m *namespaceRuntime) networkNamespace(ctx context.Context, network domain.Network) (anchor, holder int, err error) {
 	current, err := m.Store.ResolveNetwork(ctx, network.ID)
 	if err != nil {
 		return 0, 0, err
 	}
-	if current.NamespacePID > 0 && m.Processes.Alive(current.NamespacePID) && m.networkAnchorOwned(current.NamespacePID, current.ID) {
+	observation := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
+	if current.NamespacePID > 0 && observation.Alive && observation.Owned {
 		return current.NamespacePID, 0, nil
 	}
 	if current.NamespacePID > 0 {
@@ -380,25 +234,25 @@ func (m *LinuxManager) networkNamespace(ctx context.Context, network domain.Netw
 			Hint:   "stop the listed machines, then retry so the network can start in its isolated namespace",
 		}
 	}
-	holder, err = m.Processes.Start(ctx, current.ID)
+	holder, err = m.ipClient().StartNamespace(ctx, current.ID)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, namespaceStartError(err)
 	}
 	if err := m.Store.UpdateNetworkNamespacePID(ctx, current.ID, holder); err != nil {
-		_ = m.Processes.Stop(holder)
+		_ = m.ipClient().StopNamespace(holder)
 		return 0, 0, err
 	}
 	return holder, holder, nil
 }
 
-func (m *LinuxManager) legacyNetworkConsumers(ctx context.Context, networkID string) ([]string, error) {
+func (m *namespaceRuntime) legacyNetworkConsumers(ctx context.Context, networkID string) ([]string, error) {
 	machines, err := m.Store.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var consumers []string
 	for _, machine := range machines {
-		if machine.State == domain.MachineStopped || machine.Runtime == nil || machine.Runtime.NamespacePID < 1 || !m.Processes.Alive(machine.Runtime.NamespacePID) {
+		if machine.State == domain.MachineStopped || machine.Runtime == nil || machine.Runtime.NamespacePID < 1 || !m.ipClient().ObserveNamespace(machine.Runtime.NamespacePID, "").Alive {
 			continue
 		}
 		for _, nic := range machine.Runtime.NICs {
@@ -412,7 +266,7 @@ func (m *LinuxManager) legacyNetworkConsumers(ctx context.Context, networkID str
 	return consumers, nil
 }
 
-func (m *LinuxManager) networkRuntimeInUse(ctx context.Context, networkID, excludedTap, excludedPair, excludedExport string) (bool, error) {
+func (m *namespaceRuntime) networkRuntimeInUse(ctx context.Context, networkID, excludedTap, excludedPair, excludedExport string) (bool, error) {
 	machines, err := m.Store.List(ctx)
 	if err != nil {
 		return false, err
@@ -432,7 +286,7 @@ func (m *LinuxManager) networkRuntimeInUse(ctx context.Context, networkID, exclu
 		return false, err
 	}
 	for _, pair := range pairs {
-		if pair.ID != excludedPair && pair.LocalNetworkID == networkID && pair.NamespacePID > 0 && m.Processes.Alive(pair.NamespacePID) {
+		if pair.ID != excludedPair && pair.LocalNetworkID == networkID && pair.NamespacePID > 0 && m.ipClient().ObserveNamespace(pair.NamespacePID, "").Alive {
 			return true, nil
 		}
 	}
@@ -448,72 +302,43 @@ func (m *LinuxManager) networkRuntimeInUse(ctx context.Context, networkID, exclu
 	return false, nil
 }
 
-func (m *LinuxManager) networkAnchorOwned(pid int, networkID string) bool {
-	if m.NetworkAnchorOwned != nil {
-		return m.NetworkAnchorOwned(pid, networkID)
+func (m *namespaceRuntime) networkAnchorOwned(pid int, networkID string) bool {
+	return m.ipClient().ObserveNamespace(pid, networkID).Owned
+}
+
+func (m *namespaceRuntime) ensureBridge(ctx context.Context, anchor int, network domain.Network) error {
+	return m.ipClient().EnsureBridge(ctx, anchor, toolip.Bridge{Name: network.Bridge, MTU: network.MTU})
+}
+
+func (m *AttachmentService) prepareTap(ctx context.Context, anchor int, network domain.Network, tap string) error {
+	return m.ipClient().EnsureTap(ctx, anchor, toolip.Tap{Name: tap, Bridge: network.Bridge, MTU: network.MTU})
+}
+
+func (m *AttachmentService) releaseTap(ctx context.Context, anchor int, tap string) error {
+	return m.ipClient().DeleteTap(ctx, anchor, tap)
+}
+
+func namespaceStartError(err error) error {
+	var start *toolip.StartError
+	if !errors.As(err, &start) {
+		return err
 	}
-	return ownedNetworkAnchor(pid, networkID)
-}
-
-func ownedNetworkAnchor(pid int, networkID string) bool {
-	if pid < 1 {
-		return false
+	if start.Missing {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a required networking tool is not installed", Fields: []diagnostic.Field{{Label: "required executable", Value: start.Executable}, {Label: "provided by", Value: "util-linux"}}, Hint: "install util-linux and retry", Cause: err}
 	}
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-	if err != nil {
-		return false
+	if start.Policy {
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "rootless network namespace could not start", Fields: []diagnostic.Field{{Label: "executable", Value: start.Executable}, {Label: "reason", Value: "blocked by host security policy"}}, Hint: "run 'just setup-dev' to authorize the repository-built vm executable", Cause: err}
 	}
-	command := strings.ReplaceAll(string(data), "\x00", " ")
-	return strings.Contains(command, "_network-anchor "+networkID)
-}
-
-func (m *LinuxManager) ensureBridge(ctx context.Context, anchor int, network domain.Network) error {
-	script := `
-if ! ip link show dev "$1" >/dev/null 2>&1; then
-    ip link add "$1" type bridge
-fi
-ip link set dev "$1" mtu "$2" up
-`
-	return m.inNamespace(ctx, anchor, "sh", "-eu", "-c", script, "sh", network.Bridge, strconv.Itoa(network.MTU))
-}
-
-func (m *LinuxManager) prepareTap(ctx context.Context, anchor int, network domain.Network, tap string) error {
-	script := `
-if ! ip link show dev "$2" >/dev/null 2>&1; then
-    ip tuntap add dev "$2" mode tap
-fi
-ip link set dev "$2" mtu "$3" master "$1" up
-`
-	return m.inNamespace(ctx, anchor, "sh", "-eu", "-c", script, "sh", network.Bridge, tap, strconv.Itoa(network.MTU))
-}
-
-func (m *LinuxManager) releaseTap(ctx context.Context, anchor int, tap string) error {
-	script := `
-if ip link show dev "$1" >/dev/null 2>&1; then
-    ip link delete "$1"
-fi
-`
-	return m.inNamespace(ctx, anchor, "sh", "-eu", "-c", script, "sh", tap)
-}
-
-func (m *LinuxManager) inNamespace(ctx context.Context, anchor int, command string, args ...string) error {
-	nsenterArgs := []string{"--target", strconv.Itoa(anchor)}
-	if os.Geteuid() != 0 {
-		nsenterArgs = append(nsenterArgs, "--user", "--preserve-credentials")
+	code := diagnostic.CodeUnavailable
+	fields := []diagnostic.Field{{Label: "executable", Value: start.Executable}}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		code = diagnostic.CodeTimeout
+		fields = []diagnostic.Field{{Label: "timeout", Value: "15s"}}
 	}
-	nsenterArgs = append(nsenterArgs, "--net", "--", command)
-	return m.Runner.Run(ctx, "nsenter", append(nsenterArgs, args...)...)
+	return &diagnostic.Error{Code: code, Summary: "rootless network namespace could not start", Fields: fields, Hint: "run 'vm doctor' to inspect host networking support", Cause: err}
 }
 
-func processAlive(pid int) bool {
-	if pid < 1 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
-}
-
-func (m *LinuxManager) resolve(ctx context.Context, name string) (domain.Network, error) {
+func (m *AttachmentService) resolve(ctx context.Context, name string) (domain.Network, error) {
 	return Resolve(ctx, m.Store, name)
 }
 

@@ -67,6 +67,15 @@ the simulator's internal implementation as the behavior under test. Dry tool
 implementations are test infrastructure and do not define a public CLI dry-run
 mode.
 
+The QEMU dry client drives machine lifecycle integration. The IP dry client
+drives namespace, bridge, TAP, and network-export lifecycle integration,
+including rollback after injected pre-effect publication failure. Both suites
+use real temporary SQLite state; live adapter tests retain exact command and
+descriptor-boundary construction inside the owning tool package.
+The WireGuard dry client drives pair reconciliation, observation, and removal
+against real pair and network records, while its live-package tests own exact
+`wg` construction, typed peer-stat parsing, and IP-link composition.
+
 ### Process and kernel-bound tests
 
 QEMU, QMP, `qemu-img`, Packer, SSH, host networking, namespaces, WireGuard,
@@ -91,7 +100,7 @@ deterministic logic.
 | State durability and migrations | `internal/state` | CLI restart and live flows |
 | Image identity, versions, import, deletion | `internal/imageartifact`, `internal/state`, `internal/cli` | transferred-image live boot |
 | Machine specification, creation, lifecycle, and QMP control | `internal/machinespec`, `internal/lifecycle`, `internal/state`, `internal/tool/qemu`, `internal/backend/qemu`, `internal/cli` | rootless QEMU acceptance |
-| Network attachment and cleanup | `internal/network`, `internal/reconcile`, `internal/cli` | disposable namespaces and live stacks |
+| Network attachment, export, and cleanup | `internal/tool/ip`, `internal/network`, `internal/reconcile`, `internal/cli` | disposable namespaces and live stacks |
 | Pair tokens, keys, lifecycle, and cross-node state | `internal/pairing`, `internal/state`, `internal/cli` | two-host DHCP acceptance |
 | Stack schema and orchestration | `internal/stack`, `internal/cli` | checked-in example acceptance |
 | Guest environment and config drives | `internal/guestenv`, `internal/cli` | live cloud-init environment boot |

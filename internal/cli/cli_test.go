@@ -337,7 +337,7 @@ func TestStateDirOverride(t *testing.T) {
 	if c.Store.Dir() != dir {
 		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), dir)
 	}
-	manager, ok := c.Network.(*vmnetwork.LinuxManager)
+	manager, ok := c.Network.(*vmnetwork.AttachmentService)
 	if !ok {
 		t.Fatalf("network manager type = %T", c.Network)
 	}

@@ -1,0 +1,74 @@
+package dryrun
+
+import (
+	"errors"
+	"testing"
+
+	toolip "github.com/awrenn/vm/internal/tool/ip"
+)
+
+func TestClientModelsNamespaceLinkAndExportLifecycle(t *testing.T) {
+	client := New()
+	pid, err := client.StartNamespace(t.Context(), "network-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EnsureBridge(t.Context(), pid, toolip.Bridge{Name: "vmbtest", MTU: 1500}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EnsureTap(t.Context(), pid, toolip.Tap{Name: "vmttest", Bridge: "vmbtest", MTU: 1500}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := client.OpenTap(t.Context(), pid, "vmttest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = file.Close()
+	export := toolip.Export{HostInterface: "vmxhost", NetworkInterface: "vmxpeer", HostMAC: "02:00:00:00:00:01", Bridge: "vmbtest", Alias: "vm-export:test", MTU: 1500}
+	if err := client.PublishExport(t.Context(), pid, export); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := client.ObserveExport(t.Context(), pid, export)
+	if err != nil || observed.State != toolip.ExportPresent {
+		t.Fatalf("ObserveExport = %#v, %v", observed, err)
+	}
+	client.AttachExport(export.HostInterface)
+	observed, err = client.ObserveExport(t.Context(), pid, export)
+	if err != nil || observed.State != toolip.ExportAttached {
+		t.Fatalf("attached ObserveExport = %#v, %v", observed, err)
+	}
+	if err := client.StopNamespace(pid); err != nil {
+		t.Fatal(err)
+	}
+	if observation := client.ObserveNamespace(pid, "network-id"); observation.Alive || observation.Owned {
+		t.Fatalf("stopped namespace = %#v", observation)
+	}
+}
+
+func TestBeforeEffectFaultLeavesNamespaceStateUnchanged(t *testing.T) {
+	client := New()
+	cause := errors.New("namespace launch failed")
+	client.AddFault(Fault{Operation: toolip.OperationStartNamespace, Point: BeforeEffect, Err: cause})
+	if _, err := client.StartNamespace(t.Context(), "network-id"); !errors.Is(err, cause) {
+		t.Fatalf("StartNamespace error = %v", err)
+	}
+	if len(client.Namespaces()) != 0 {
+		t.Fatalf("namespaces after before-effect fault = %#v", client.Namespaces())
+	}
+}
+
+func TestAfterEffectFaultPreservesAppliedStateForRecoveryTests(t *testing.T) {
+	client := New()
+	pid, err := client.StartNamespace(t.Context(), "network-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.AddFault(Fault{Operation: toolip.OperationEnsureBridge, Point: AfterEffect, Err: errors.New("acknowledgement lost")})
+	bridge := toolip.Bridge{Name: "vmbtest", MTU: 9000}
+	if err := client.EnsureBridge(t.Context(), pid, bridge); err == nil {
+		t.Fatal("EnsureBridge unexpectedly succeeded")
+	}
+	if got := client.Namespaces()[pid].Bridges[bridge.Name]; got != bridge {
+		t.Fatalf("bridge after after-effect fault = %#v", got)
+	}
+}

@@ -1,0 +1,379 @@
+package ip
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/awrenn/vm/internal/subprocess"
+)
+
+type commandRunner interface {
+	Run(context.Context, subprocess.Spec) error
+	Output(context.Context, subprocess.Spec) ([]byte, error)
+}
+
+type liveRunner struct{}
+
+func (liveRunner) Run(ctx context.Context, spec subprocess.Spec) error {
+	return subprocess.Run(ctx, spec)
+}
+func (liveRunner) Output(ctx context.Context, spec subprocess.Spec) ([]byte, error) {
+	return subprocess.Output(ctx, spec)
+}
+
+type Live struct {
+	runner commandRunner
+	enter  func(context.Context, int) (int, func(), error)
+}
+
+var _ Client = (*Live)(nil)
+
+func NewLive() *Live { return &Live{runner: liveRunner{}} }
+
+func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
+	hostNamespace, err := os.Readlink("/proc/self/ns/net")
+	if err != nil {
+		return 0, fmt.Errorf("inspect host network namespace: %w", err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return 0, fmt.Errorf("resolve vm executable for network namespace: %w", err)
+	}
+	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", executable, "_network-anchor", owner)
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if credential, ok := invokingUserCredential(); ok {
+		command.SysProcAttr.Credential = credential
+	}
+	if err := command.Start(); err != nil {
+		return 0, &StartError{
+			Executable: command.Args[0],
+			Missing:    errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist),
+			Cause:      err,
+		}
+	}
+	pid := command.Process.Pid
+	go func() { _ = command.Wait() }()
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if !processAlive(pid) {
+			return 0, &StartError{Executable: command.Args[0], Policy: true, Cause: errors.New("blocked by host security policy")}
+		}
+		targetNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
+		if readErr == nil && targetNamespace != hostNamespace {
+			return pid, nil
+		}
+		select {
+		case <-ctx.Done():
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+			return 0, &StartError{Executable: command.Args[0], Cause: ctx.Err()}
+		case <-ticker.C:
+		}
+	}
+}
+
+func invokingUserCredential() (*syscall.Credential, bool) {
+	if os.Geteuid() != 0 {
+		return nil, false
+	}
+	uid, uidErr := strconv.Atoi(os.Getenv("SUDO_UID"))
+	gid, gidErr := strconv.Atoi(os.Getenv("SUDO_GID"))
+	if uidErr != nil || gidErr != nil || uid <= 0 || gid < 0 {
+		return nil, false
+	}
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, true
+}
+
+func (c *Live) StopNamespace(pid int) error {
+	if pid < 1 {
+		return nil
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+		return err
+	}
+	return nil
+}
+
+func (c *Live) ObserveNamespace(pid int, owner string) NamespaceObservation {
+	alive := processAlive(pid)
+	observation := NamespaceObservation{Alive: alive, Owned: alive && owner == ""}
+	if !alive || owner == "" {
+		return observation
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return observation
+	}
+	command := strings.ReplaceAll(string(data), "\x00", " ")
+	observation.Owned = strings.Contains(command, "_network-anchor "+owner)
+	return observation
+}
+
+func processAlive(pid int) bool {
+	if pid < 1 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
+}
+
+func (c *Live) EnsureBridge(ctx context.Context, pid int, bridge Bridge) error {
+	const script = `
+if ! ip link show dev "$1" >/dev/null 2>&1; then
+    ip link add "$1" type bridge
+fi
+ip link set dev "$1" mtu "$2" up
+`
+	return c.inNamespace(ctx, pid, "configure network bridge", "sh", "-eu", "-c", script, "sh", bridge.Name, strconv.Itoa(bridge.MTU))
+}
+
+func (c *Live) DeleteBridge(ctx context.Context, pid int, name string) error {
+	return c.deleteNamespaceLink(ctx, pid, name, "delete network bridge")
+}
+
+func (c *Live) EnsureTap(ctx context.Context, pid int, tap Tap) error {
+	const script = `
+if ! ip link show dev "$2" >/dev/null 2>&1; then
+    ip tuntap add dev "$2" mode tap
+fi
+ip link set dev "$2" mtu "$3" master "$1" up
+`
+	return c.inNamespace(ctx, pid, "configure TAP interface", "sh", "-eu", "-c", script, "sh", tap.Bridge, tap.Name, strconv.Itoa(tap.MTU))
+}
+
+func (c *Live) DeleteTap(ctx context.Context, pid int, name string) error {
+	return c.deleteNamespaceLink(ctx, pid, name, "delete TAP interface")
+}
+
+func (c *Live) deleteNamespaceLink(ctx context.Context, pid int, name, operation string) error {
+	const script = `
+if ip link show dev "$1" >/dev/null 2>&1; then
+    ip link delete "$1"
+fi
+`
+	return c.inNamespace(ctx, pid, operation, "sh", "-eu", "-c", script, "sh", name)
+}
+
+func (c *Live) inNamespace(ctx context.Context, pid int, operation, command string, args ...string) error {
+	arguments := []string{"--target", strconv.Itoa(pid)}
+	if os.Geteuid() != 0 {
+		arguments = append(arguments, "--user", "--preserve-credentials")
+	}
+	arguments = append(arguments, "--net", "--", command)
+	arguments = append(arguments, args...)
+	return c.commandRunner().Run(ctx, subprocess.Spec{Operation: operation, Executable: "nsenter", Arguments: arguments})
+}
+
+func (c *Live) ObserveExport(ctx context.Context, pid int, export Export) (ExportObservation, error) {
+	host, hostExists, err := hostLink(export.HostInterface)
+	if err != nil {
+		return ExportObservation{}, fmt.Errorf("inspect host veth %q: %w", export.HostInterface, err)
+	}
+	if hostExists && (!strings.EqualFold(host.mac, export.HostMAC) || host.mtu != export.MTU || host.alias != export.Alias) {
+		return ExportObservation{State: ExportConflict}, nil
+	}
+	networkExists, identityMatches := false, false
+	if observation := c.ObserveNamespace(pid, ""); observation.Alive {
+		networkExists, identityMatches, err = c.namespaceLinkState(ctx, pid, export.NetworkInterface, export.Alias)
+		if err != nil {
+			if os.Geteuid() != 0 && isPermissionError(err) {
+				if hostExists {
+					return ExportObservation{State: ExportPresent, InspectionLimited: true}, nil
+				}
+				return ExportObservation{State: ExportAbsent, InspectionLimited: true}, nil
+			}
+			return ExportObservation{}, fmt.Errorf("inspect VM-side veth %q: %w", export.NetworkInterface, err)
+		}
+		if networkExists && !identityMatches {
+			return ExportObservation{State: ExportConflict}, nil
+		}
+	}
+	switch {
+	case hostExists && networkExists:
+		return ExportObservation{State: ExportPresent}, nil
+	case !hostExists && networkExists:
+		return ExportObservation{State: ExportAttached}, nil
+	case !hostExists && !networkExists:
+		return ExportObservation{State: ExportAbsent}, nil
+	default:
+		return ExportObservation{State: ExportPartial}, nil
+	}
+}
+
+type linkState struct {
+	mac   string
+	mtu   int
+	alias string
+}
+
+func hostLink(name string) (linkState, bool, error) {
+	link, err := net.InterfaceByName(name)
+	if err != nil {
+		var opErr *net.OpError
+		if errors.As(err, &opErr) || strings.Contains(strings.ToLower(err.Error()), "no such") {
+			return linkState{}, false, nil
+		}
+		return linkState{}, false, err
+	}
+	alias, err := os.ReadFile(filepath.Join("/sys/class/net", name, "ifalias"))
+	if err != nil {
+		return linkState{}, false, err
+	}
+	return linkState{mac: link.HardwareAddr.String(), mtu: link.MTU, alias: strings.TrimSpace(string(alias))}, true, nil
+}
+
+func (c *Live) namespaceLinkState(ctx context.Context, pid int, name, alias string) (bool, bool, error) {
+	const script = `
+if ! ip link show dev "$1" >/dev/null 2>&1; then
+    exit 3
+fi
+details="$(ip -details link show dev "$1")"
+case "$details" in
+    *"alias $2"*) exit 0 ;;
+    *) exit 4 ;;
+esac
+`
+	arguments := []string{"--target", strconv.Itoa(pid)}
+	if os.Geteuid() != 0 {
+		arguments = append(arguments, "--user", "--preserve-credentials")
+	}
+	arguments = append(arguments, "--net", "--", "sh", "-c", script, "sh", name, alias)
+	err := c.commandRunner().Run(ctx, subprocess.Spec{Operation: "inspect network export", Executable: "nsenter", Arguments: arguments})
+	if err == nil {
+		return true, true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		switch exit.ExitCode() {
+		case 3:
+			return false, false, nil
+		case 4:
+			return true, false, nil
+		}
+	}
+	// subprocess.Failure preserves the ExitError as its wrapped cause.
+	if strings.Contains(err.Error(), "exit status 3") {
+		return false, false, nil
+	}
+	if strings.Contains(err.Error(), "exit status 4") {
+		return true, false, nil
+	}
+	return false, false, err
+}
+
+func (c *Live) PublishExport(ctx context.Context, pid int, export Export) error {
+	runner := c.commandRunner()
+	if err := runner.Run(ctx, subprocess.Spec{Operation: "create network export", Executable: "ip", Arguments: []string{
+		"link", "add", "name", export.HostInterface, "address", export.HostMAC, "mtu", strconv.Itoa(export.MTU),
+		"type", "veth", "peer", "name", export.NetworkInterface,
+	}}); err != nil {
+		return err
+	}
+	rollback := true
+	defer func() {
+		if rollback {
+			_ = runner.Run(context.WithoutCancel(ctx), subprocess.Spec{Operation: "rollback network export", Executable: "ip", Arguments: []string{"link", "delete", export.HostInterface}})
+		}
+	}()
+	enter := c.enter
+	if enter == nil {
+		enter = enterNamespace
+	}
+	entryPID, cleanup, err := enter(ctx, pid)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	commands := []subprocess.Spec{
+		{Operation: "identify host network export", Executable: "ip", Arguments: []string{"link", "set", "dev", export.HostInterface, "alias", export.Alias}},
+		{Operation: "move network export peer", Executable: "ip", Arguments: []string{"link", "set", "dev", export.NetworkInterface, "netns", strconv.Itoa(entryPID)}},
+	}
+	for _, command := range commands {
+		if err := runner.Run(ctx, command); err != nil {
+			return err
+		}
+	}
+	if err := c.inNamespace(ctx, entryPID, "identify network export peer", "ip", "link", "set", "dev", export.NetworkInterface, "alias", export.Alias); err != nil {
+		return err
+	}
+	if err := c.inNamespace(ctx, entryPID, "attach network export peer", "ip", "link", "set", "dev", export.NetworkInterface, "mtu", strconv.Itoa(export.MTU), "master", export.Bridge, "up"); err != nil {
+		return err
+	}
+	if err := runner.Run(ctx, subprocess.Spec{Operation: "enable host network export", Executable: "ip", Arguments: []string{"link", "set", "dev", export.HostInterface, "up"}}); err != nil {
+		return err
+	}
+	rollback = false
+	return nil
+}
+
+func enterNamespace(ctx context.Context, pid int) (int, func(), error) {
+	networkPath := fmt.Sprintf("/proc/%d/ns/net", pid)
+	target, err := os.Readlink(networkPath)
+	if err != nil {
+		return 0, nil, fmt.Errorf("inspect retained network namespace: %w", err)
+	}
+	command := exec.CommandContext(ctx, "nsenter", "--net="+networkPath, "--", "sleep", "infinity")
+	if err := command.Start(); err != nil {
+		return 0, nil, err
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = command.Wait()
+		close(done)
+	}()
+	cleanup := func() {
+		_ = command.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			_ = command.Process.Kill()
+		}
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		current, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", command.Process.Pid))
+		if readErr == nil && current == target {
+			return command.Process.Pid, cleanup, nil
+		}
+		select {
+		case <-ctx.Done():
+			cleanup()
+			return 0, nil, ctx.Err()
+		case <-done:
+			return 0, nil, errors.New("namespace entry process exited")
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *Live) HideExport(ctx context.Context, hostInterface string) error {
+	return c.commandRunner().Run(ctx, subprocess.Spec{Operation: "delete network export", Executable: "ip", Arguments: []string{"link", "delete", hostInterface}})
+}
+
+func (c *Live) commandRunner() commandRunner {
+	if c.runner == nil {
+		return liveRunner{}
+	}
+	return c.runner
+}
+
+func isPermissionError(err error) bool {
+	detail := err.Error()
+	var captured interface{ DebugOutput() string }
+	if errors.As(err, &captured) {
+		detail += "\n" + captured.DebugOutput()
+	}
+	lower := strings.ToLower(detail)
+	return errors.Is(err, syscall.EPERM) || strings.Contains(lower, "operation not permitted") || strings.Contains(lower, "permission denied")
+}

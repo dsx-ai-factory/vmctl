@@ -29,6 +29,7 @@ import (
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
+	toolip "github.com/awrenn/vm/internal/tool/ip"
 	"github.com/awrenn/vm/internal/vsock"
 )
 
@@ -40,6 +41,7 @@ type CLI struct {
 	Store             *state.Store
 	Backend           backend.VM
 	Network           vmnetwork.Manager
+	NetworkExports    vmnetwork.ExportManager
 	Builder           vmimage.Builder
 	Disk              disk.Cloner
 	Dialer            readiness.Dialer
@@ -53,6 +55,7 @@ type CLI struct {
 	PairEndpointCheck pairing.EndpointAvailabilityChecker
 	HostSetup         HostSetupManager
 	HostReadiness     HostReadinessInspector
+	networkRuntimes   *vmnetwork.RuntimeServices
 }
 
 type ReadyWaiter interface {
@@ -80,17 +83,18 @@ func New(stdout, stderr io.Writer) *CLI {
 	runtimeDir := filepath.Join(os.TempDir(), fmt.Sprintf("vm-%d", os.Getuid()))
 	store := state.New(dir)
 	dialer := vsock.Dialer{}
-	networkManager := vmnetwork.NewLinuxManager(store, runtimeDir)
+	networkRuntimes := vmnetwork.NewRuntimeServices(store)
 	c := &CLI{
 		Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, Store: store,
 		Backend: qemubackend.New(runtimeDir),
-		Network: networkManager,
+		Network: networkRuntimes.Attachments, NetworkExports: networkRuntimes.Exports,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewQEMUImg(),
 		Dialer: dialer, ShellRunner: vmshell.ExecRunner{},
 		PairEndpoints:     pairing.HostEndpointDiscoverer{},
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
+		networkRuntimes:   &networkRuntimes,
 	}
-	c.PairRuntime = networkManager
+	c.PairRuntime = networkRuntimes.Pairs
 	c.HostSetup = host.NewSetupManager(stdout, stderr)
 	c.HostReadiness = host.NewReadinessService()
 	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
@@ -140,8 +144,19 @@ func (c *CLI) useStateDir(dir string) {
 	_ = c.Store.Close()
 	store := state.New(dir)
 	c.Store = store
-	if manager, ok := c.Network.(*vmnetwork.LinuxManager); ok {
-		manager.Store = store
+	if c.networkRuntimes != nil {
+		previous := c.networkRuntimes
+		runtimes := vmnetwork.NewRuntimeServices(store)
+		c.networkRuntimes = &runtimes
+		if c.Network == previous.Attachments {
+			c.Network = runtimes.Attachments
+		}
+		if c.NetworkExports == previous.Exports {
+			c.NetworkExports = runtimes.Exports
+		}
+		if c.PairRuntime == previous.Pairs {
+			c.PairRuntime = runtimes.Pairs
+		}
 	}
 	switch runner := c.Probes.(type) {
 	case vmprobe.Runner:
@@ -169,7 +184,7 @@ func (c *CLI) tapOpen(_ context.Context, args []string) int {
 	if err != nil || fd < 3 {
 		return 2
 	}
-	if err := vmnetwork.SendTapFile(args[0], fd); err != nil {
+	if err := toolip.SendTapFile(args[0], fd); err != nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "TAP device cannot be opened", Fields: []diagnostic.Field{{Label: "expected path", Value: "/dev/net/tun"}}, Hint: "run 'vm doctor' to inspect host permissions", Cause: err})
 	}
 	return 0

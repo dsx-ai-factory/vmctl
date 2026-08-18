@@ -29,7 +29,12 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   resolves imperative create/run inputs, while clone and lifecycle adapters
   pass already-parsed requests to the service.
 - `internal/network` owns the `NetworkService` creation and destruction plans
-  in addition to its export and observation services and Linux runtime adapter.
+  in addition to its export and observation services. Linux runtime policy is
+  split across `AttachmentService`, `ExportRuntime`, and `PairRuntime`; there
+  is no all-purpose Linux manager. A small unexported namespace coordinator
+  shares persistence and consumer checks without implementing a public runtime
+  interface. These services delegate namespace and link effects to
+  `internal/tool/ip` and peer effects to `internal/tool/wireguard`.
   The observation service owns runtime reconciliation, default-network
   materialization, catalog/export joins, resource lookup, bounded runtime
   observation, and diagnostic classification for network list, inspect, and
@@ -77,6 +82,18 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   maintains runtime state, records typed actions, and injects failures for
   integration tests. `internal/backend/qemu` maps VM domain values into that
   contract and maps typed tool failures into product diagnostics.
+- `internal/tool/ip` is the semantic third-party boundary for Linux namespace
+  anchors, bridge and TAP lifecycle, TAP descriptor passing, and network-export
+  veth state. It alone constructs `ip`, `nsenter`, and `unshare` arguments or
+  inspects process namespace identity. Its deterministic `dryrun`
+  implementation maintains namespaces and links, records typed actions, and
+  injects before-effect and after-effect failures. `internal/network` maps
+  those effects into persisted ownership, cleanup, and product diagnostics.
+- `internal/tool/wireguard` is the semantic boundary for peer configuration,
+  peer-stat parsing, and paired VXLAN runtime operations. Its live adapter
+  composes typed IP link methods instead of constructing IP commands above the
+  tool layer. Its stateful `dryrun` implementation records typed actions and
+  supports before-effect and after-effect failures for pair-runtime tests.
 - New production shell-outs belong under `internal/tool`. An acceptance source
   test rejects new `os/exec` and `internal/subprocess` imports elsewhere and
   tracks the explicit legacy files still awaiting extraction.
@@ -118,7 +135,6 @@ Every file above 500 lines after the review has an explicit decision:
 | `internal/image/service.go` | Keep shared image service dependencies plus deletion/prune planning and cross-boundary application together; image build planning lives in `internal/image/build.go`, local artifact transfer lives in `internal/image/transfer.go`, catalog transactions remain in `internal/state`, and machine destruction remains in `internal/lifecycle`. |
 | `internal/state/codec.go` | Keep persisted row codecs centralized so the SQLite schema-to-domain mapping can be audited without crossing resource files. |
 | `internal/state/store.go` | Keep shared machine/network transaction behavior and store-wide constraints together; new resource-specific persistence should use a resource file. |
-| `internal/network/linux.go` | Keep the Linux namespace, bridge, TAP, and link realization adapter together because it owns one kernel boundary and shared rollback rules. Network catalog creation/destruction planning belongs in `internal/network/service.go`; export planning remains in its dedicated service file. |
 
 No large shell script or other non-generated source file crossed the 500-line
 review signal. Generated output, `.state`, vendored dependencies, and build

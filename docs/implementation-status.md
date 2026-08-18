@@ -18,6 +18,20 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   typed action traces plus before-effect, after-effect, and observation failure
   injection. CLI lifecycle integration runs against that implementation with
   real temporary SQLite state.
+- Linux namespace anchors, bridge/TAP realization, TAP descriptor passing, and
+  network-export veth operations now share a thin semantic IP tool package.
+  It alone constructs `ip`, `nsenter`, and `unshare` commands and inspects
+  namespace ownership. Its deterministic stateful implementation supports
+  typed action traces plus before-effect and after-effect failures; CLI export
+  and hide integration runs against it with real temporary SQLite state and
+  proves failed publication releases the transient namespace and intent.
+- WireGuard peer configuration and observation now use a semantic tool package
+  that composes typed IP link operations for the paired VXLAN. Peer dump
+  parsing, command construction, and link cleanup no longer live in network
+  orchestration. A deterministic stateful implementation supports typed action
+  traces and before-effect and after-effect failures. The former all-purpose
+  Linux manager was removed; attachment, export, and pair runtime are separate
+  services sharing only an unexported namespace coordinator.
 - Owner-only SQLite state with WAL, full synchronous durability, embedded
   transactional Goose migrations, concurrent read snapshots, and serialized
   mutations. Existing version-1 state is adopted and upgraded in place.

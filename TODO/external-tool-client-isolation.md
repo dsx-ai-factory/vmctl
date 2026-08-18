@@ -1,8 +1,8 @@
 # External-tool client isolation and simulated integration
 
-Status: in progress; design and shell-out guard complete, QEMU/QMP/process
-observation extracted with a deterministic dry implementation, Linux
-networking is the next slice
+Status: in progress; design and shell-out guard complete, QEMU/QMP/process,
+Linux IP/namespace, and WireGuard/VXLAN behavior extracted with deterministic
+dry implementations; `qemu-img`, Packer, and SSH are the next slices
 
 Priority: HIGH
 
@@ -135,11 +135,14 @@ a common interface, serialization contract, or test target.
 2. Completed: extract QEMU as the reference slice. Combine launch, QMP, process
    observation, and forwarding behind one semantic interface; add a stateful
    dry implementation, typed trace, fault injection, and contract tests.
-3. Extract Linux `ip` and namespace operations. Replace shell fragments with
-   typed link and namespace methods while preserving descriptor passing,
-   ownership checks, and rollback.
-4. Extract WireGuard configuration and observation. Remove `sh`, `grep`, and
-   `awk` parsing from pair orchestration and make peer/runtime state typed.
+3. Completed: extract Linux `ip` and namespace operations. Replace shell
+   fragments with typed link and namespace methods while preserving descriptor
+   passing, ownership checks, and rollback. The stateful dry implementation
+   drives attachment and export workflows against real temporary SQLite state.
+4. Completed: extract WireGuard configuration and observation. Remove `sh`,
+   `grep`, and `awk` parsing from pair orchestration and make peer/runtime state
+   typed. Split the former all-purpose Linux manager into separate attachment,
+   export, and pair-runtime services.
 5. Extract `qemu-img`, Packer, and SSH. Consolidate interactive shell and SSH
    probe execution on one adapter. Keep Packer manifest semantics in the
    Packer package and map its artifact result to VM image state above the tool

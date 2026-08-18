@@ -32,7 +32,7 @@ func (c *CLI) networkExport(ctx context.Context, args []string, format string) i
 	if err != nil {
 		return c.fail(err)
 	}
-	manager, _ := c.Network.(vmnetwork.ExportManager)
+	manager := c.networkExportManager()
 	service := vmnetwork.NewExportService(c.Store, manager)
 	plan, err := service.PlanExport(ctx, network)
 	if err != nil {
@@ -58,7 +58,7 @@ func (c *CLI) networkHide(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	manager, _ := c.Network.(vmnetwork.ExportManager)
+	manager := c.networkExportManager()
 	service := vmnetwork.NewExportService(c.Store, manager)
 	plan, err := service.PlanUnexport(ctx, network)
 	if err != nil {
@@ -116,8 +116,15 @@ func (c *CLI) networkReconcile(ctx context.Context, args []string) int {
 }
 
 func (c *CLI) networkObservationService() vmnetwork.ObservationService {
-	manager, _ := c.Network.(vmnetwork.ExportManager)
+	manager := c.networkExportManager()
 	return vmnetwork.NewObservationService(c.Store, manager, c.Reconciler)
+}
+
+func (c *CLI) networkExportManager() vmnetwork.ExportManager {
+	if manager, ok := c.Network.(vmnetwork.ExportManager); ok {
+		return manager
+	}
+	return c.NetworkExports
 }
 
 func (c *CLI) printNetworkExport(network domain.Network, export domain.NetworkExport, observed domain.ExportRuntimeState, format string) int {

@@ -14,7 +14,6 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
-	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
@@ -204,8 +203,8 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 }
 
 func (c *CLI) warnStackExportDrift(ctx context.Context, config vmstack.Config) error {
-	manager, ok := c.Network.(vmnetwork.ExportManager)
-	if !ok {
+	manager := c.networkExportManager()
+	if manager == nil {
 		return nil
 	}
 	networks, err := c.Store.ListNetworks(ctx)
