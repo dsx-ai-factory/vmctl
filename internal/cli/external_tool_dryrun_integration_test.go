@@ -13,6 +13,7 @@ import (
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
 	vmnetwork "github.com/awrenn/vm/internal/network"
+	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/tool/ip/dryrun"
 	toolpacker "github.com/awrenn/vm/internal/tool/packer"
@@ -27,16 +28,18 @@ import (
 )
 
 type dryToolFixture struct {
-	cli      *CLI
-	store    *state.Store
-	stdout   *bytes.Buffer
-	stderr   *bytes.Buffer
-	packer   *packerdry.Client
-	image    *qemuimgdry.Client
-	qemu     *qemudry.Client
-	ip       *dryrun.Client
-	ssh      *sshdry.Client
-	buildDir string
+	cli       *CLI
+	store     *state.Store
+	stdout    *bytes.Buffer
+	stderr    *bytes.Buffer
+	packer    *packerdry.Client
+	image     *qemuimgdry.Client
+	qemu      *qemudry.Client
+	ip        *dryrun.Client
+	ssh       *sshdry.Client
+	wireguard *wgdry.Client
+	pairs     *vmnetwork.PairRuntime
+	buildDir  string
 }
 
 func newDryToolFixture(t *testing.T) dryToolFixture {
@@ -54,13 +57,15 @@ func newDryToolFixture(t *testing.T) dryToolFixture {
 	packer := packerdry.New(toolpacker.Artifact{
 		Source: filepath.Join(buildDir, toolpacker.ManifestName), DiskPath: artifactPath,
 		Format: "qcow2", Architecture: "x86_64", CPUs: 2, MemoryMiB: 1024,
-		SSHUser: "ubuntu",
+		SSHUser: "vm", HasProbes: true,
+		ProbeRegistration: `{"version":1,"readiness":{"provider":"ssh","user":"vm","command":["true"]}}`,
 	})
 	image := qemuimgdry.New()
 	qemu := qemudry.New(filepath.Join(stateDir, "runtime"))
 	ip := dryrun.New()
 	ssh := sshdry.New()
-	services := vmnetwork.NewRuntimeServicesWithClients(store, ip, wgdry.New())
+	wireguard := wgdry.New()
+	services := vmnetwork.NewRuntimeServicesWithClients(store, ip, wireguard)
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 	c := New(stdout, stderr)
 	c.Store = store
@@ -70,17 +75,31 @@ func newDryToolFixture(t *testing.T) dryToolFixture {
 	c.Network, c.NetworkExports = services.Attachments, services.Exports
 	c.PairRuntime = services.Pairs
 	c.ShellSSH = ssh
+	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
+		"ssh": vmprobe.SSHProvider{StateDir: store.Dir(), SSH: ssh},
+	}}
 	c.Reconciler = nil
-	return dryToolFixture{cli: c, store: store, stdout: stdout, stderr: stderr, packer: packer, image: image, qemu: qemu, ip: ip, ssh: ssh, buildDir: buildDir}
+	return dryToolFixture{
+		cli: c, store: store, stdout: stdout, stderr: stderr,
+		packer: packer, image: image, qemu: qemu, ip: ip, ssh: ssh,
+		wireguard: wireguard, pairs: services.Pairs, buildDir: buildDir,
+	}
 }
 
 func (f dryToolFixture) run(t *testing.T, arguments ...string) {
 	t.Helper()
+	stdout, stderr, code := f.invoke(t, arguments...)
+	if code != 0 || stderr != "" {
+		t.Fatalf("vm %v = code %d, stdout %q, stderr %q", arguments, code, stdout, stderr)
+	}
+}
+
+func (f dryToolFixture) invoke(t *testing.T, arguments ...string) (string, string, int) {
+	t.Helper()
 	f.stdout.Reset()
 	f.stderr.Reset()
-	if code := f.cli.Run(t.Context(), arguments); code != 0 || f.stderr.Len() != 0 {
-		t.Fatalf("vm %v = code %d, stdout %q, stderr %q", arguments, code, f.stdout.String(), f.stderr.String())
-	}
+	code := f.cli.Run(t.Context(), arguments)
+	return f.stdout.String(), f.stderr.String(), code
 }
 
 func TestCLIDryToolSuiteBuildsRunsAndShellsThroughRealState(t *testing.T) {

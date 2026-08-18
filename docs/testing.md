@@ -80,6 +80,15 @@ proves retry convergence after an ambiguous Packer result and a pre-effect
 overlay failure. Host setup tests compose the apt, AppArmor, udev, module, and
 ACL dry clients and assert typed effects and stop boundaries.
 
+The getting-started simulated integration suite executes the documented CLI
+journey against checked-in stack files. It covers host readiness output,
+validation and normalized configuration, stack and per-machine lifecycle,
+guest shell commands, port publication, imperative networks, adding a second
+node, two independent host state directories exchanging pair tokens, explicit
+pair reconciliation, and the cross-node guest ping command. It verifies real
+catalog state and typed Packer, `qemu-img`, IP, QEMU, SSH, and WireGuard action
+traces without invoking those host tools.
+
 ### Process and kernel-bound tests
 
 QEMU, QMP, `qemu-img`, Packer, SSH, host networking, namespaces, WireGuard,

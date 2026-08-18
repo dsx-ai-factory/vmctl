@@ -145,10 +145,13 @@ implementation details rather than a serialization contract or test target.
    boundary.
 6. Completed: extract apt, AppArmor, udev, module-loading, and ACL operations used by host
    setup. Use small fakes where stateful simulation is unnecessary.
-7. Build integration fixtures that use real temporary SQLite and filesystem
-   state with the dry tool suite. Cover machine create/run/lifecycle,
-   publication, stack up/down, network export, pairing, image build, retry,
-   and reconciliation.
+7. In progress: build integration fixtures that use real temporary SQLite and
+   filesystem state with the dry tool suite. The complete `GETTING_STARTED.md`
+   command journey now covers image build, stack up/stop/down, machine
+   lifecycle, publication, imperative networks, the second-node expansion,
+   two-host pairing and reconciliation, and guest shell commands. Retain the
+   focused machine create/run, network export, retry, and reconciliation
+   suites while extending integration coverage to the remaining commands.
 8. Add failure matrices for pre-effect failure, partial effect, ambiguous
    success, observation failure, cleanup failure, interrupted retry, and
    multiple simultaneous cleanup failures.
