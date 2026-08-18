@@ -29,9 +29,13 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   resolves imperative create/run inputs, while clone and lifecycle adapters
   pass already-parsed requests to the service.
 - `internal/network` owns the `NetworkService` creation and destruction plans
-  in addition to its export service and Linux runtime adapter. Direct CLI and
-  stack workflows pass explicit ownership policy through that boundary; stack
-  adapters retain only stack-specific error guidance.
+  in addition to its export and observation services and Linux runtime adapter.
+  The observation service owns runtime reconciliation, default-network
+  materialization, catalog/export joins, resource lookup, bounded runtime
+  observation, and diagnostic classification for network list, inspect, and
+  reconcile. Direct CLI and stack workflows pass explicit ownership policy
+  through the mutation boundaries; adapters retain rendering and stack-specific
+  error guidance.
 - `internal/image` owns typed image build, local import/export, deletion, and
   pruning capabilities. Build owns managed SSH identity preparation, builder
   invocation, profile metadata validation, and immutable publication. Transfer

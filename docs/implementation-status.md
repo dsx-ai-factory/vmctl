@@ -88,7 +88,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   explicit `network export`/`unexport` (`hide` compatibility alias),
   desired-versus-observed drift reporting, concise host `CAP_NET_ADMIN`
   guidance, and post-reboot stack-up repair warnings. Stock Multus host-device
-  consumption requires no custom adapter.
+  consumption requires no custom adapter. A typed network observation service
+  owns runtime reconciliation, default-network materialization, saved
+  network/export joins, lookup, bounded runtime inspection, and diagnostics for
+  list, inspect, and reconcile; command adapters only render its results.
 - Typed, resource-specific mutation plans for network export/unexport and the
   complete network-pair lifecycle. Plans expose canonical identities, ordered
   effects, compensation, and reconciliation without generated private keys;

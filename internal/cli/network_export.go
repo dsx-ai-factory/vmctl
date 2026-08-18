@@ -12,7 +12,6 @@ import (
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 )
 
@@ -78,78 +77,47 @@ func (c *CLI) networkInspect(args []string, format string) int {
 	if len(args) != 1 || (format != "text" && format != "json") {
 		return c.usageFail(requiredInput("network", "vm network inspect", "vm network inspect [--format text|json] <network>"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
-		return c.fail(err)
-	}
-	network, err := c.resolveNetwork(args[0])
+	observation, err := c.networkObservationService().Inspect(context.Background(), args[0])
 	if err != nil {
 		return c.fail(err)
 	}
-	export, err := c.Store.NetworkExport(network.ID)
-	if errors.Is(err, identifier.ErrNotFound) {
+	if observation.Export == nil {
 		if format == "json" {
 			return c.writeJSON(struct {
 				Network domain.Network `json:"network"`
-			}{Network: network})
+			}{Network: observation.Network})
 		}
 		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+		network := observation.Network
 		fmt.Fprintf(w, "ID\t%s\nNAME\t%s\nBRIDGE\t%s\nMTU\t%d\nEXPORT\tnone\n", network.ID, network.Name, network.Bridge, network.MTU)
 		if err := w.Flush(); err != nil {
 			return c.fail(err)
 		}
 		return 0
 	}
-	if err != nil {
-		return c.fail(err)
-	}
-	observed, err := c.observeExport(network, export)
-	if err != nil {
-		return c.fail(err)
-	}
-	return c.printNetworkExport(network, export, observed, format)
+	return c.printNetworkExport(observation.Network, *observation.Export, observation.Runtime, format)
 }
 
 func (c *CLI) networkReconcile(args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network reconcile", args, "vm network reconcile"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
-		return c.fail(err)
-	}
-	networks, err := c.Store.ListNetworks()
+	observations, err := c.networkObservationService().Reconcile(context.Background())
 	if err != nil {
 		return c.fail(err)
 	}
-	exports, err := c.Store.ListNetworkExports()
-	if err != nil {
-		return c.fail(err)
-	}
-	byID := make(map[string]domain.Network, len(networks))
-	for _, network := range networks {
-		byID[network.ID] = network
-	}
-	for _, export := range exports {
-		network, ok := byID[export.NetworkID]
-		if !ok {
+	for _, observation := range observations {
+		if observation.Export == nil {
 			continue
 		}
-		observed, observeErr := c.observeExport(network, export)
-		if observeErr != nil {
-			return c.fail(observeErr)
-		}
-		fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", network.Name, export.DesiredState, observed)
+		fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", observation.Network.Name, observation.Export.DesiredState, observation.Runtime)
 	}
 	return 0
 }
 
-func (c *CLI) observeExport(network domain.Network, export domain.NetworkExport) (domain.ExportRuntimeState, error) {
-	manager, ok := c.Network.(vmnetwork.ExportManager)
-	if !ok {
-		return domain.ExportRuntimeAbsent, nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return manager.Observe(ctx, network, export)
+func (c *CLI) networkObservationService() vmnetwork.ObservationService {
+	manager, _ := c.Network.(vmnetwork.ExportManager)
+	return vmnetwork.NewObservationService(c.Store, manager, c.Reconciler)
 }
 
 func (c *CLI) printNetworkExport(network domain.Network, export domain.NetworkExport, observed domain.ExportRuntimeState, format string) int {

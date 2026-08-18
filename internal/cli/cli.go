@@ -217,38 +217,21 @@ func (c *CLI) networkList(args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network list", args, "vm network list"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
-		return c.fail(err)
-	}
-	if _, err := c.ensureDefaultNetwork(); err != nil {
-		return c.fail(err)
-	}
-	networks, err := c.Store.ListNetworks()
+	observations, err := c.networkObservationService().List(context.Background())
 	if err != nil {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	exports, err := c.Store.ListNetworkExports()
-	if err != nil {
-		return c.fail(err)
-	}
-	exportsByNetwork := make(map[string]domain.NetworkExport, len(exports))
-	for _, export := range exports {
-		exportsByNetwork[export.NetworkID] = export
-	}
 	fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
-	for _, network := range networks {
-		export, ok := exportsByNetwork[network.ID]
-		if !ok {
+	for _, observation := range observations {
+		network := observation.Network
+		if observation.Export == nil {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
 			continue
 		}
-		observed, observeErr := c.observeExport(network, export)
-		if observeErr != nil {
-			return c.fail(observeErr)
-		}
+		export := *observation.Export
 		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
-			network.Bridge, network.MTU, export.DesiredState, observed, export.HostInterface, export.HostMAC)
+			network.Bridge, network.MTU, export.DesiredState, observation.Runtime, export.HostInterface, export.HostMAC)
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)

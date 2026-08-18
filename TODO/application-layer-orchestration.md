@@ -1,11 +1,11 @@
 # Application-layer orchestration boundaries
 
 Status: in progress; machine creation, clone, lifecycle, publication, and
-destruction, whole-stack orchestration, network creation/destruction/export,
-network pairing, image build, local and registry transfer, image deletion and
-pruning, registry credentials, and host setup/readiness now use resource-oriented
-service boundaries; embedded profile build-context staging also lives outside
-the CLI
+destruction, whole-stack orchestration, network creation/destruction/export and
+observation, network pairing, image build, local and registry transfer, image
+deletion and pruning, registry credentials, and host setup/readiness now use
+resource-oriented service boundaries; embedded profile build-context staging
+also lives outside the CLI
 
 Priority: HIGH
 
@@ -98,8 +98,11 @@ boundary exists.
    composes the shared image artifact boundary, and registry login/logout use a
    credential service with bounded secret input. Host dependency/setup workflows
    already use `SetupManager`, and host readiness now uses a typed inspection
-   service that owns readiness classification and diagnostics. Remaining
-   observation workflows are candidates.
+   service that owns readiness classification and diagnostics. Network list,
+   inspect, and reconcile now use a typed observation service that owns runtime
+   reconciliation, default-network materialization, catalog/export joins,
+   observation timeouts, and diagnostics. Remaining machine, profile, pair, and
+   stack observation workflows are candidates.
 7. Remove obsolete CLI helpers and update durable organization guidance.
 
 ## Verification strategy
