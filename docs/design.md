@@ -187,3 +187,31 @@
   Wi-Fi, VPN, DNS, and route changes without selecting a host interface.
 - On Ubuntu, the root-owned installed `vm` executable has a narrowly scoped
   AppArmor `userns,` exemption. Normal lifecycle commands never use `sudo`.
+
+## Mutation boundaries
+
+Non-trivial mutations use the common `resolve -> validate -> plan -> apply ->
+reconcile` vocabulary. Validation finishes before mutation when inputs permit
+it, SQLite transactions remain focused and exclude external I/O, and every
+external effect is idempotent, compensable, or durably visible for
+reconciliation. Plans are typed per resource and initially ephemeral; they do
+not contain raw credentials or guest environment values.
+
+Domain resources remain passive saved or observed data. Named resource
+services such as `MachineService`, `StackService`, `ExportService`, and
+`PairingService` own their resource-specific plan and apply methods; they share
+the read-only plan view but do not implement one universal lifecycle executor.
+The CLI composes these capabilities statically, and generated private keys or
+resolved guest environment values remain outside inspectable plans.
+
+Saved configuration remains authoritative intent while process, kernel, peer,
+and probe observations are independently derived. Multi-resource stack and
+multi-target commands may retain successful partial progress, but retries must
+converge through canonical identity and ownership. The complete contract,
+current workflow inventory, justified exceptions, and migration gaps are in
+[mutation-pipeline.md](mutation-pipeline.md).
+
+Machine creation resolves image metadata, profile defaults, and stack or
+command overrides through the canonical desired-state model described in
+[machine-specification.md](machine-specification.md). Runtime and observation
+fields remain outside that specification.

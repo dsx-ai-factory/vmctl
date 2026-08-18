@@ -338,6 +338,10 @@ func TestNetworkPairRoundTrip(t *testing.T) {
 	if err != nil || updated.RemotePublicKey != "remote" || updated.ExchangeState != domain.PairConfigured {
 		t.Fatalf("updated pair = %#v, %v", updated, err)
 	}
+	byNetworkName, err := store.NetworkPair("lab")
+	if err != nil || byNetworkName.ID != pair.ID {
+		t.Fatalf("pair by local network name = %#v, %v", byNetworkName, err)
+	}
 }
 
 func TestNetworkPairListDiagnosesInvalidSavedRow(t *testing.T) {
@@ -663,8 +667,10 @@ boot_once_network, vsock_cid, ssh_user, state, created_at, stack, config_drive_p
 	if machine.BackingImageID != image.ID || machine.BackingImageHash != image.Hash {
 		t.Fatalf("migrated machine backing = %#v", machine)
 	}
-	if err := store.CheckImageBuild("base"); err == nil || !strings.Contains(err.Error(), "destroy the machine") {
-		t.Fatalf("legacy rebuild guard error = %v", err)
+	guardErr := store.CheckImageBuild("base")
+	const wantGuard = "image cannot be built while a machine uses a legacy image\n  requested image: base\n  dependent machine: node\n  legacy image: base\n  legacy version: 1\n  legacy artifact: /legacy/base.qcow2\n  hint: destroy the machine before building the image"
+	if guardErr == nil || guardErr.Error() != wantGuard {
+		t.Fatalf("legacy rebuild guard error = %q, want %q", guardErr, wantGuard)
 	}
 }
 
@@ -1017,6 +1023,26 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	}
 	if clone.ConfigDrivePath != "/machines/copy/config-drive.img" || clone.Env["ROLE"] != "worker" {
 		t.Fatalf("clone guest environment = %#v, drive = %q", clone.Env, clone.ConfigDrivePath)
+	}
+}
+
+func TestCloneClearsSourceConfigDriveWhenGuestEnvironmentIsEmpty(t *testing.T) {
+	store := New(t.TempDir())
+	source := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "source",
+		ConfigDrivePath: "/machines/source/config-drive.img", State: domain.MachineStopped,
+	}
+	if err := store.Add(source); err != nil {
+		t.Fatal(err)
+	}
+	clone, err := store.Clone(source.ID, domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "copy", CreatedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clone.ConfigDrivePath != "" {
+		t.Fatalf("clone config drive = %q, want empty", clone.ConfigDrivePath)
 	}
 }
 

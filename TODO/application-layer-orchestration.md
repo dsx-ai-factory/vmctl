@@ -1,6 +1,12 @@
 # Application-layer orchestration boundaries
 
-Status: planned
+Status: in progress; machine creation, clone, lifecycle, publication, and
+destruction, whole-stack orchestration, network creation/destruction/export and
+observation, network pairing and pair observation, image build, local and
+registry transfer, image deletion and pruning, registry credentials, and host
+setup/readiness now use resource-oriented service boundaries; profile catalog
+observation, reusable profile/image selection, and embedded build-context
+staging also live outside the CLI
 
 Priority: HIGH
 
@@ -22,14 +28,19 @@ and testing, not more layers for their own sake.
   command methods.
 - Keep flag parsing, help, text or structured rendering, and exit-code mapping
   at the command boundary.
+- Keep resource lookup, validation, filesystem preparation, state/runtime
+  mutation, compensation, and reconciliation out of command adapters. The CLI
+  boundary is a protocol adapter, not an application-workflow owner.
 - Pass typed requests to use cases and return typed results or structured
   diagnostic errors.
 - Define narrow interfaces only at actual process, kernel, filesystem, registry,
   QEMU/QMP, and persistence boundaries needed by a use case.
 - Preserve state transaction, rollback, diagnostic, and reconciliation
   semantics during extraction.
-- Migrate incrementally by workflow, starting with canonical machine creation
-  and then stack orchestration.
+- Continue migrating incrementally by workflow. Machine and stack orchestration
+  establish the current pattern; remaining extraction should target image,
+  registry, host, and observation workflows only where it removes coordination
+  from command adapters.
 
 ## Non-goals
 
@@ -50,6 +61,12 @@ CLI parse -> application use case -> domain/state/runtime boundaries
           <- typed result or diagnostic error <-
 ```
 
+Application services live with the resource-oriented package that owns their
+invariants; there is no universal application service or lifecycle executor.
+Domain objects remain passive data. Services expose a consistent
+resolve/validate/plan/apply vocabulary plus resource-specific methods such as
+machine clone and network export.
+
 Application request types contain already parsed operator intent, not flag-set
 objects or writers. Result types contain resource identities and presentation-
 neutral facts, not formatted tables. The canonical resolved machine
@@ -67,13 +84,29 @@ boundary exists.
 2. Define boundary rules and a small package layout in
    `docs/code-organization.md` before moving code.
 3. Extract machine create/run as the first typed use case after canonical
-   machine resolution exists.
-4. Extract machine lifecycle operations while retaining the existing
-   `internal/lifecycle` service and diagnostic behavior.
+   machine resolution exists. Completed.
+4. Extract machine lifecycle, clone, publication, and destruction operations
+   through `MachineService` while retaining diagnostic behavior. Completed.
 5. Extract stack validate, build, up, down, and health workflows without
-   breaking their ownership transaction.
+   breaking their ownership transaction. The typed stack plan and apply
+   boundary are complete; independent build and observation extraction remains
+   conditional on demonstrating a simpler boundary.
 6. Apply the boundary to image transfer, registry, network, pairing, and host
    workflows only where it removes orchestration from command adapters.
+   Network lifecycle/export/pairing, image build/publication, local image
+   import/export, image deletion/pruning, and profile build-context staging are
+   complete; OCI registry push/pull now use a typed transfer service that
+   composes the shared image artifact boundary, and registry login/logout use a
+   credential service with bounded secret input. Host dependency/setup workflows
+   already use `SetupManager`, and host readiness now uses a typed inspection
+   service that owns readiness classification and diagnostics. Network list,
+   inspect, and reconcile now use a typed observation service that owns runtime
+   reconciliation, default-network materialization, catalog/export joins,
+   observation timeouts, and diagnostics. Profile list/inspect and the shared
+   profile/image selection used by machine and stack planning now use a typed
+   catalog service. Pair list, inspect, and reconcile now use `PairingService`
+   for saved-state lookup, bounded observation, and post-apply status. Remaining
+   machine and stack observation workflows are candidates.
 7. Remove obsolete CLI helpers and update durable organization guidance.
 
 ## Verification strategy
@@ -92,7 +125,7 @@ boundary exists.
 ## Acceptance criteria
 
 - CLI command adapters parse, invoke, and render; they do not coordinate
-  multi-step state or runtime workflows.
+  resource resolution, validation, filesystem, state, or runtime workflows.
 - Machine and stack workflows can be tested directly without constructing flag
   sets or capturing CLI writers.
 - Structured diagnostic errors are still classified at semantic boundaries and
@@ -114,10 +147,6 @@ boundary exists.
 
 ## Unresolved decisions
 
-- Whether application use cases belong in one `internal/app` package or in
-  resource-oriented packages with explicit dependency rules.
-- Which existing lifecycle and reconciliation services already represent the
-  right application boundary and should remain unchanged?
 - Should state interfaces be grouped per use case or remain concrete until an
   alternative implementation is required?
 - What dependency metric should guard against orchestration returning to the

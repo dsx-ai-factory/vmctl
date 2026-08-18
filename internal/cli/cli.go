@@ -18,9 +18,9 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
+	vmimage "github.com/awrenn/vm/internal/image"
 	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
@@ -36,31 +36,25 @@ import (
 const version = "0.0.0-dev"
 
 type CLI struct {
-	Stdout             io.Writer
-	Stderr             io.Writer
-	Store              *state.Store
-	Backend            backend.VM
-	Network            vmnetwork.Manager
-	Builder            ImageBuilder
-	Disk               disk.Cloner
-	Dialer             readiness.Dialer
-	Ready              ReadyWaiter
-	Probes             ProbeRunner
-	ShellRunner        vmshell.Runner
-	Stdin              io.Reader
-	Profiles           vmprofile.Resolver
-	Reconciler         RuntimeReconciler
-	PairRuntime        pairing.Runtime
-	PairEndpoints      pairing.EndpointDiscoverer
-	PairEndpointCheck  pairing.EndpointAvailabilityChecker
-	HostSetup          HostSetupManager
-	stackOwner         string
-	stackProbeOverride *domain.ProbeOverride
-	stackEnv           map[string]string
-}
-
-type ImageBuilder interface {
-	Build(context.Context, string, map[string]string) (domain.Image, error)
+	Stdout            io.Writer
+	Stderr            io.Writer
+	Store             *state.Store
+	Backend           backend.VM
+	Network           vmnetwork.Manager
+	Builder           vmimage.Builder
+	Disk              disk.Cloner
+	Dialer            readiness.Dialer
+	Ready             ReadyWaiter
+	Probes            ProbeRunner
+	ShellRunner       vmshell.Runner
+	Stdin             io.Reader
+	Profiles          vmprofile.Resolver
+	Reconciler        RuntimeReconciler
+	PairRuntime       pairing.Runtime
+	PairEndpoints     pairing.EndpointDiscoverer
+	PairEndpointCheck pairing.EndpointAvailabilityChecker
+	HostSetup         HostSetupManager
+	HostReadiness     HostReadinessInspector
 }
 
 type ReadyWaiter interface {
@@ -101,6 +95,7 @@ func New(stdout, stderr io.Writer) *CLI {
 	}
 	c.PairRuntime = networkManager
 	c.HostSetup = host.NewSetupManager(stdout, stderr)
+	c.HostReadiness = host.NewReadinessService()
 	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
 		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: store.Dir()},
 		"guest-agent": vmprobe.GuestAgentProvider{},
@@ -208,12 +203,10 @@ func (c *CLI) networkCreate(args []string, mtu int) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	id, err := identifier.New()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	network, err := c.networkService().Create(ctx, vmnetwork.CreationRequest{Name: args[0], MTU: mtu})
 	if err != nil {
-		return c.fail(err)
-	}
-	network := domain.Network{ID: id, Name: args[0], Bridge: linuxInterfaceName("vmb", id), MTU: mtu, CreatedAt: time.Now().UTC(), Stack: c.stackOwner}
-	if err := c.Store.AddNetwork(network); err != nil {
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, network.ID)
@@ -224,38 +217,21 @@ func (c *CLI) networkList(args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network list", args, "vm network list"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
-		return c.fail(err)
-	}
-	if _, err := c.ensureDefaultNetwork(); err != nil {
-		return c.fail(err)
-	}
-	networks, err := c.Store.ListNetworks()
+	observations, err := c.networkObservationService().List(context.Background())
 	if err != nil {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	exports, err := c.Store.ListNetworkExports()
-	if err != nil {
-		return c.fail(err)
-	}
-	exportsByNetwork := make(map[string]domain.NetworkExport, len(exports))
-	for _, export := range exports {
-		exportsByNetwork[export.NetworkID] = export
-	}
 	fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
-	for _, network := range networks {
-		export, ok := exportsByNetwork[network.ID]
-		if !ok {
+	for _, observation := range observations {
+		network := observation.Network
+		if observation.Export == nil {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
 			continue
 		}
-		observed, observeErr := c.observeExport(network, export)
-		if observeErr != nil {
-			return c.fail(observeErr)
-		}
+		export := *observation.Export
 		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
-			network.Bridge, network.MTU, export.DesiredState, observed, export.HostInterface, export.HostMAC)
+			network.Bridge, network.MTU, export.DesiredState, observation.Runtime, export.HostInterface, export.HostMAC)
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
@@ -270,26 +246,11 @@ func (c *CLI) networkDestroy(args []string) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	owned, err := c.Store.ResolveNetwork(args[0])
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	network, err := c.networkService().Destroy(ctx, vmnetwork.DestructionRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
-	}
-	if owned.Stack != "" {
-		return c.fail(stackOwnedError("network", owned.Name, owned.Stack))
-	}
-	network, err := c.Store.RemoveNetwork(args[0])
-	if err != nil {
-		return c.fail(err)
-	}
-	if c.Network != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if err := c.Network.Destroy(ctx, network); err != nil {
-			if rollbackErr := c.Store.AddNetwork(network); rollbackErr != nil {
-				return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network runtime cleanup failed and its saved state could not be restored", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "possible saved state", Value: "deleted"}, {Label: "possible runtime state", Value: "present"}}, Hint: "inspect the state database and network namespace before retrying", Cause: err, Related: []error{rollbackErr}})
-			}
-			return c.fail(err)
-		}
 	}
 	fmt.Fprintln(c.Stdout, network.ID)
 	return 0
@@ -300,17 +261,12 @@ func (c *CLI) ensureDefaultNetwork() (domain.Network, error) {
 	if err != nil {
 		return domain.Network{}, err
 	}
-	network := domain.Network{ID: id, Name: "default", Bridge: linuxInterfaceName("vmb", id), MTU: 1500, CreatedAt: time.Now().UTC()}
+	network := domain.Network{ID: id, Name: "default", Bridge: vmnetwork.BridgeNameForID(id), MTU: 1500, CreatedAt: time.Now().UTC()}
 	return c.Store.EnsureDefaultNetwork(network)
 }
 
-func linuxInterfaceName(prefix, id string) string {
-	compact := strings.ReplaceAll(id, "-", "")
-	remaining := 15 - len(prefix)
-	if len(compact) > remaining {
-		compact = compact[:remaining]
-	}
-	return prefix + compact
+func (c *CLI) networkService() vmnetwork.NetworkService {
+	return vmnetwork.NewNetworkService(c.Store, c.Network)
 }
 
 func (c *CLI) list(args []string, quiet bool) int {
@@ -372,40 +328,10 @@ func (c *CLI) clone(args []string, name string) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	id, err := identifier.New()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	clone, err := c.machineService().Clone(ctx, lifecycle.CloneRequest{Source: args[0], Name: name})
 	if err != nil {
-		return c.fail(err)
-	}
-	source, err := c.Store.Resolve(args[0])
-	if err != nil {
-		return c.fail(err)
-	}
-	if source.State != domain.MachineStopped {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine cannot be cloned", Fields: []diagnostic.Field{{Label: "machine", Value: source.Name}, {Label: "current state", Value: string(source.State)}, {Label: "required state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm stop %s' first", source.Name), Cause: state.ErrMachineRunning})
-	}
-	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
-	var diskPath string
-	if source.DiskPath != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-		diskPath, err = c.Disk.Copy(ctx, source.DiskPath, machineDir)
-		if err != nil {
-			return c.fail(err)
-		}
-	}
-	configDrivePath, err := guestenv.CreateConfigDrive(machineDir, id, source.Env)
-	if err != nil {
-		_ = os.RemoveAll(machineDir)
-		return c.fail(err)
-	}
-	clone, err := c.Store.Clone(args[0], domain.Machine{
-		ID: id, Name: name, VsockCID: vsock.CIDForID(id),
-		DiskPath: diskPath, ConfigDrivePath: configDrivePath, CreatedAt: time.Now().UTC(),
-	})
-	if err != nil {
-		if diskPath != "" || configDrivePath != "" {
-			_ = os.RemoveAll(machineDir)
-		}
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, clone.ID)
@@ -419,37 +345,15 @@ func (c *CLI) destroy(args []string, force bool) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
+	service := c.machineService()
 	for _, target := range args {
-		owned, err := c.Store.Resolve(target)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		machine, err := service.Destroy(ctx, lifecycle.DestructionRequest{
+			Target: target, Force: force, RemovePublications: force,
+		})
+		cancel()
 		if err != nil {
 			return c.fail(err)
-		}
-		if owned.Stack != "" {
-			return c.fail(stackOwnedError("machine", owned.Name, owned.Stack))
-		}
-		if force {
-			machine := owned
-			if err := c.clearPublications(machine); err != nil {
-				return c.fail(err)
-			}
-			machine.Publications = nil
-			if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				_, err = service.Kill(ctx, machine.ID)
-				cancel()
-				if err != nil {
-					return c.fail(err)
-				}
-			}
-		}
-		machine, err := c.Store.Remove(target)
-		if err != nil {
-			return c.fail(err)
-		}
-		machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
-		if err := os.RemoveAll(machineDir); err != nil {
-			return c.fail(deletedMachineStorageError(machine, machineDir, err))
 		}
 		fmt.Fprintln(c.Stdout, machine.ID)
 	}
@@ -458,47 +362,6 @@ func (c *CLI) destroy(args []string, force bool) int {
 
 func stackOwnedError(resource, name, stack string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: resource + " is managed by a stack", Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "stack", Value: stack}}, Hint: "use 'vm stack down -f <path>' with the owning stack file"}
-}
-
-func (c *CLI) destroyImageMachines(machines []identifier.Candidate) error {
-	service := lifecycle.Service{Store: c.Store, Backend: c.Backend, Network: c.Network}
-	for _, candidate := range machines {
-		machine, err := c.Store.Resolve(candidate.ID)
-		if err != nil {
-			return err
-		}
-		if err := c.clearPublications(machine); err != nil {
-			return err
-		}
-		if len(machine.Publications) != 0 {
-			if _, err := c.Store.Update(machine.ID, func(current *domain.Machine) error {
-				current.Publications = nil
-				return nil
-			}); err != nil {
-				return err
-			}
-		}
-		if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			_, err = service.Kill(ctx, machine.ID)
-			cancel()
-			if err != nil {
-				return err
-			}
-		}
-		if _, err := c.Store.Remove(machine.ID); err != nil {
-			return err
-		}
-		machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
-		if err := os.RemoveAll(machineDir); err != nil {
-			return deletedMachineStorageError(machine, machineDir, err)
-		}
-	}
-	return nil
-}
-
-func deletedMachineStorageError(machine domain.Machine, path string, cause error) error {
-	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine was deleted but its storage could not be removed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "orphaned path", Value: path}}, Hint: "inspect and remove the orphaned directory manually", Cause: cause}
 }
 
 func (c *CLI) fail(err error) int {
@@ -558,10 +421,6 @@ func flagParseError(command string, err error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "command options are invalid", Fields: []diagnostic.Field{{Label: "command", Value: command}}, Hint: "run 'vm help' for command usage", Cause: err}
 }
 
-func machineResourcesError(machine domain.Machine) error {
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine resources are invalid", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "resolved CPUs", Value: strconv.Itoa(machine.CPUs)}, {Label: "resolved memory", Value: fmt.Sprintf("%d MiB", machine.MemoryMiB)}, {Label: "expected", Value: "CPUs and memory greater than zero"}}}
-}
-
 func (c *CLI) printError(err error) {
 	var structured *diagnostic.Error
 	if errors.As(err, &structured) {
@@ -589,25 +448,6 @@ func valueOrDash(value string) string {
 		return "-"
 	}
 	return value
-}
-
-func (c *CLI) doctor() int {
-	checks := host.NewInspector().Checks()
-	for _, check := range checks {
-		status := "ok"
-		if !check.OK {
-			status = "missing"
-		}
-		requirement := "optional"
-		if check.Required {
-			requirement = "required"
-		}
-		fmt.Fprintf(c.Stdout, "%-10s %-8s %-8s %s\n", check.Name, status, requirement, check.Detail)
-	}
-	if !host.Ready(checks) {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host is not ready", Fields: []diagnostic.Field{{Label: "required components", Value: "one or more checks shown above are missing"}}, Hint: "install the required components and run 'vm doctor' again"})
-	}
-	return 0
 }
 
 func Main() {

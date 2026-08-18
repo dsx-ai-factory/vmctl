@@ -1,0 +1,307 @@
+package image
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/imageartifact"
+)
+
+type ExportRequest struct {
+	Target      string
+	Destination string
+	Output      io.Writer
+}
+
+type ExportResult struct {
+	Image    domain.Image
+	Streamed bool
+}
+
+type ImportRequest struct {
+	SourcePath string
+	Input      io.Reader
+	Tag        string
+	Replace    bool
+}
+
+type ArtifactImportRequest struct {
+	Source       io.Reader
+	SourceLabel  string
+	Tag          string
+	Replace      bool
+	ExpectedHash string
+	ExpectedArch string
+}
+
+func (s ImageService) Export(ctx context.Context, request ExportRequest) (ExportResult, error) {
+	if s.Store == nil {
+		return ExportResult{}, invalidPlan("image store is unavailable")
+	}
+	if request.Target == "" {
+		return ExportResult{}, invalidPlan("image export target is empty")
+	}
+	if request.Destination == "" {
+		return ExportResult{}, invalidPlan("image export destination is empty")
+	}
+	if err := ctx.Err(); err != nil {
+		return ExportResult{}, err
+	}
+	image, err := s.ResolveExport(ctx, request.Target)
+	if err != nil {
+		return ExportResult{}, err
+	}
+	if request.Destination == "-" {
+		if request.Output == nil {
+			return ExportResult{}, invalidPlan("image export stream is unavailable")
+		}
+		if err := s.WriteArtifact(ctx, image, request.Output); err != nil {
+			return ExportResult{}, exportError(request.Target, "standard output", err)
+		}
+		return ExportResult{Image: image, Streamed: true}, nil
+	}
+	if err := writeArtifactFile(request.Destination, func(writer io.Writer) error {
+		return s.WriteArtifact(ctx, image, writer)
+	}); err != nil {
+		return ExportResult{}, exportError(request.Target, request.Destination, err)
+	}
+	return ExportResult{Image: image}, nil
+}
+
+// ExportArtifact writes one verified image envelope to output. Registry
+// transport composes this capability without resolving or validating images in
+// a command adapter.
+func (s ImageService) ExportArtifact(ctx context.Context, target string, output io.Writer) (domain.Image, error) {
+	image, err := s.ResolveExport(ctx, target)
+	if err != nil {
+		return domain.Image{}, err
+	}
+	if err := s.WriteArtifact(ctx, image, output); err != nil {
+		return domain.Image{}, err
+	}
+	return image, nil
+}
+
+func (s ImageService) ResolveExport(ctx context.Context, target string) (domain.Image, error) {
+	if s.Store == nil {
+		return domain.Image{}, invalidPlan("image store is unavailable")
+	}
+	if target == "" {
+		return domain.Image{}, invalidPlan("image export target is empty")
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.Image{}, err
+	}
+	image, err := s.Store.ResolveImage(target)
+	if err != nil {
+		return domain.Image{}, err
+	}
+	if err := s.Store.VerifyImage(image); err != nil {
+		return domain.Image{}, err
+	}
+	return image, nil
+}
+
+func (s ImageService) WriteArtifact(ctx context.Context, image domain.Image, output io.Writer) error {
+	if output == nil {
+		return invalidPlan("image export stream is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return imageartifact.Write(output, image)
+}
+
+func (s ImageService) Import(ctx context.Context, request ImportRequest) (domain.Image, error) {
+	if s.Store == nil {
+		return domain.Image{}, invalidPlan("image store is unavailable")
+	}
+	if request.SourcePath == "" {
+		return domain.Image{}, invalidPlan("image import source is empty")
+	}
+	if request.SourcePath == "-" {
+		return s.ImportArtifact(ctx, ArtifactImportRequest{
+			Source: request.Input, SourceLabel: request.SourcePath,
+			Tag: request.Tag, Replace: request.Replace,
+		})
+	}
+	source, err := os.Open(request.SourcePath)
+	if err != nil {
+		return domain.Image{}, importOpenError(request.SourcePath, err)
+	}
+	info, statErr := source.Stat()
+	if statErr != nil || !info.Mode().IsRegular() {
+		_ = source.Close()
+		return domain.Image{}, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "image artifact must be a regular file",
+			Fields: []diagnostic.Field{{Label: "expected path", Value: request.SourcePath}}, Cause: statErr,
+		}
+	}
+	published, importErr := s.ImportArtifact(ctx, ArtifactImportRequest{
+		Source: source, SourceLabel: request.SourcePath, Tag: request.Tag, Replace: request.Replace,
+	})
+	_ = source.Close()
+	if importErr != nil {
+		return domain.Image{}, importErr
+	}
+	return published, nil
+}
+
+// ImportArtifact verifies and publishes an already-open image envelope. It is
+// shared by local imports and registry pulls so temporary storage, identity,
+// metadata checks, and catalog publication have one owner.
+func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImportRequest) (domain.Image, error) {
+	if s.Store == nil {
+		return domain.Image{}, invalidPlan("image store is unavailable")
+	}
+	if request.Source == nil {
+		return domain.Image{}, invalidPlan("image import stream is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.Image{}, err
+	}
+	if _, err := s.Store.ListImages(); err != nil {
+		return domain.Image{}, err
+	}
+	imageDirectory := filepath.Join(s.Store.Dir(), "images")
+	if err := os.MkdirAll(imageDirectory, 0o700); err != nil {
+		return domain.Image{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "image import storage cannot be created",
+			Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err,
+		}
+	}
+	temporary, err := os.MkdirTemp(imageDirectory, ".import-")
+	if err != nil {
+		return domain.Image{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "temporary image import storage cannot be created",
+			Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err,
+		}
+	}
+	defer os.RemoveAll(temporary)
+	image, provenance, err := imageartifact.Read(request.Source, filepath.Join(temporary, "disk.import"))
+	if err != nil {
+		return domain.Image{}, &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "image artifact is invalid",
+			Fields: []diagnostic.Field{{Label: "source", Value: request.SourceLabel}, {Label: "problem", Value: err.Error()}},
+			Hint:   "obtain a complete artifact exported by a compatible vm version", Cause: err,
+		}
+	}
+	if request.ExpectedHash != "" && image.Hash != request.ExpectedHash {
+		return domain.Image{}, &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "remote image metadata does not match its artifact",
+			Fields: []diagnostic.Field{{Label: "source", Value: request.SourceLabel}, {Label: "config hash", Value: request.ExpectedHash}, {Label: "artifact hash", Value: image.Hash}},
+		}
+	}
+	if request.ExpectedArch != "" && image.Arch != request.ExpectedArch {
+		return domain.Image{}, &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "remote image architecture does not match its artifact",
+			Fields: []diagnostic.Field{{Label: "source", Value: request.SourceLabel}, {Label: "config architecture", Value: request.ExpectedArch}, {Label: "artifact architecture", Value: image.Arch}},
+		}
+	}
+	tag := request.Tag
+	if tag == "" {
+		tag = provenance.Name
+	}
+	if s.newIdentifier == nil || s.now == nil {
+		return domain.Image{}, invalidPlan("image import identity allocation is unavailable")
+	}
+	id, err := s.newIdentifier()
+	if err != nil {
+		return domain.Image{}, err
+	}
+	image.ID, image.Tag, image.CreatedAt = id, tag, s.now().UTC()
+	if err := ctx.Err(); err != nil {
+		return domain.Image{}, err
+	}
+	published, err := s.Store.PublishImportedImage(image, request.Replace)
+	if err != nil {
+		var structured *diagnostic.Error
+		if errors.As(err, &structured) {
+			return domain.Image{}, err
+		}
+		return domain.Image{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "image artifact could not be published",
+			Fields: []diagnostic.Field{{Label: "source", Value: request.SourceLabel}, {Label: "image", Value: tag}}, Cause: err,
+		}
+	}
+	return published, nil
+}
+
+func writeArtifactFile(path string, write func(io.Writer) error) error {
+	directory := filepath.Dir(path)
+	temporary, err := os.CreateTemp(directory, ".vm-image-export-")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if err := temporary.Chmod(0o600); err != nil {
+		_ = temporary.Close()
+		return err
+	}
+	writeErr := write(temporary)
+	if writeErr == nil {
+		writeErr = temporary.Sync()
+	}
+	if closeErr := temporary.Close(); writeErr == nil {
+		writeErr = closeErr
+	}
+	if writeErr != nil {
+		return writeErr
+	}
+	if err := os.Link(temporaryPath, path); err != nil {
+		return err
+	}
+	if err := os.Remove(temporaryPath); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	directoryFile, err := os.Open(directory)
+	if err != nil {
+		return err
+	}
+	syncErr := directoryFile.Sync()
+	closeErr := directoryFile.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
+}
+
+func importOpenError(path string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	summary := "image artifact cannot be opened"
+	hint := "verify the artifact path and its permissions"
+	if errors.Is(cause, os.ErrNotExist) {
+		code, summary = diagnostic.CodeNotFound, "image artifact was not found"
+		hint = "correct the artifact path or use '-' to read from standard input"
+	} else if errors.Is(cause, os.ErrPermission) {
+		code, summary = diagnostic.CodePermission, "image artifact cannot be read"
+	}
+	return &diagnostic.Error{
+		Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Hint: hint, Cause: cause,
+	}
+}
+
+func exportError(target, destination string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	summary := "image artifact could not be exported"
+	hint := "verify the destination directory and available space"
+	if errors.Is(cause, os.ErrExist) {
+		code, summary = diagnostic.CodeConflict, "image artifact destination already exists"
+		hint = "choose a different destination or remove the existing file"
+	} else if errors.Is(cause, os.ErrPermission) {
+		code, summary = diagnostic.CodePermission, "image artifact destination is not writable"
+		hint = "choose a writable destination or correct its permissions"
+	}
+	return &diagnostic.Error{
+		Code: code, Summary: summary,
+		Fields: []diagnostic.Field{{Label: "image", Value: target}, {Label: "destination", Value: destination}},
+		Hint:   hint, Cause: cause,
+	}
+}

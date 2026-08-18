@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
 )
 
 const vxlanIPv6Overhead = 70
@@ -28,11 +28,23 @@ type Store interface {
 	RemoveNetworkPair(string) error
 }
 
-type Service struct {
+type PairingService struct {
 	Store         Store
 	Keys          KeyGenerator
 	EndpointCheck EndpointAvailabilityChecker
+	Runtime       Runtime
+	NewID         func() (string, error)
 	Now           func() time.Time
+
+	ReconcileTimeout time.Duration
+	ObserveTimeout   time.Duration
+}
+
+func NewService(store Store, runtime Runtime) PairingService {
+	return PairingService{
+		Store: store, Runtime: runtime,
+		ReconcileTimeout: defaultPairReconcileTimeout, ObserveTimeout: defaultPairObserveTimeout,
+	}
 }
 
 type OfferOptions struct {
@@ -47,220 +59,67 @@ type AcceptOptions struct {
 	PersistentKeepalive int
 }
 
-func (s Service) Offer(network domain.Network, options OfferOptions) (domain.NetworkPair, Offer, error) {
-	if options.ListenPort == 0 {
-		options.ListenPort = 51820
-	}
-	if options.MTU == 0 {
-		options.MTU = network.MTU + vxlanIPv6Overhead
-	}
-	if options.MTU > 65535 || network.MTU+vxlanIPv6Overhead > options.MTU {
-		return domain.NetworkPair{}, Offer{}, &diagnostic.Error{
-			Code: diagnostic.CodeInvalidInput, Summary: "network MTU is too large for the pair transport",
-			Fields: []diagnostic.Field{
-				{Label: "network", Value: network.Name},
-				{Label: "network MTU", Value: strconv.Itoa(network.MTU)},
-				{Label: "required WireGuard MTU", Value: strconv.Itoa(network.MTU + vxlanIPv6Overhead)},
-			},
-			Hint: "lower the network MTU before pairing it",
-		}
-	}
-	if existing, pairErr := s.Store.NetworkPairForNetwork(network.ID); pairErr == nil {
-		if existing.Role != domain.PairOfferer || existing.ExchangeState != domain.PairOfferPending {
-			return domain.NetworkPair{}, Offer{}, networkAlreadyPaired(network.Name, existing.ID)
-		}
-		offer, err := offerFromPair(existing)
-		if err != nil {
-			return domain.NetworkPair{}, Offer{}, err
-		}
-		if options.Endpoint != "" && options.Endpoint != offer.Endpoint {
-			return domain.NetworkPair{}, Offer{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "pending network pair offer uses a different endpoint", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "saved endpoint", Value: offer.Endpoint}, {Label: "requested endpoint", Value: options.Endpoint}}, Hint: fmt.Sprintf("cancel pair %s before changing endpoints", existing.ID)}
-		}
-		if options.ListenPort != offer.ListenPort || options.MTU != offer.WireGuardMTU {
-			return domain.NetworkPair{}, Offer{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "pending network pair offer uses different transport settings", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Hint: fmt.Sprintf("cancel pair %s before changing its listen port or MTU", existing.ID)}
-		}
-		return existing, offer, nil
-	} else if !errors.Is(pairErr, identifier.ErrNotFound) {
-		return domain.NetworkPair{}, Offer{}, pairErr
-	}
-	if s.EndpointCheck != nil {
-		endpoint, err := netip.ParseAddrPort(options.Endpoint)
-		if err != nil {
-			return domain.NetworkPair{}, Offer{}, &diagnostic.Error{
-				Code: diagnostic.CodeInvalidInput, Summary: "advertised endpoint is invalid",
-				Fields: []diagnostic.Field{{Label: "received endpoint", Value: options.Endpoint}, {Label: "expected format", Value: "<numeric-IP>:<port>"}},
-				Cause:  err,
-			}
-		}
-		if err := s.EndpointCheck.Check(endpoint); err != nil {
-			return domain.NetworkPair{}, Offer{}, endpointAvailabilityError(endpoint, err)
-		}
-	}
-	pairID, err := identifier.New()
+func (s PairingService) Offer(network domain.Network, options OfferOptions) (domain.NetworkPair, Offer, error) {
+	plan, err := s.PlanOffer(network, options)
 	if err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
-	vni := pairVNI(pairID)
-	if err := s.ensureVNIAvailable(pairID, vni); err != nil {
-		return domain.NetworkPair{}, Offer{}, err
+	return s.ApplyOffer(plan)
+}
+
+func (s PairingService) Accept(network domain.Network, offer Offer, options AcceptOptions) (domain.NetworkPair, Response, error) {
+	plan, err := s.PlanAccept(network, offer, options)
+	if err != nil {
+		return domain.NetworkPair{}, Response{}, err
 	}
+	return s.ApplyAccept(plan)
+}
+
+func (s PairingService) materializePair(pair domain.NetworkPair) (domain.NetworkPair, error) {
 	keys := s.Keys
 	if keys == nil {
 		keys = X25519KeyGenerator{}
 	}
 	keyPair, err := keys.Generate()
 	if err != nil {
-		return domain.NetworkPair{}, Offer{}, err
+		return domain.NetworkPair{}, err
 	}
-	local, remote := pairAddresses(pairID, domain.PairOfferer)
-	if err := s.ensureAddressesAvailable(pairID, local, remote); err != nil {
-		return domain.NetworkPair{}, Offer{}, err
-	}
-	keyPath, err := writePrivateKey(s.Store.Dir(), pairID, keyPair.Private)
-	if err != nil {
-		return domain.NetworkPair{}, Offer{}, err
-	}
-	now := s.now()
-	pair := domain.NetworkPair{
-		ID: pairID, ProtocolVersion: 2, LocalNetworkID: network.ID, Role: domain.PairOfferer,
-		PrivateKeyPath: keyPath, PublicKey: keyPair.Public, LocalAddress: local,
-		RemoteAddress: remote, ListenPort: options.ListenPort, AdvertisedEndpoint: options.Endpoint,
-		WireGuardMTU: options.MTU, InterfaceName: interfaceName(pairID),
-		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied,
-		Segments: []domain.PairSegment{{PairID: pairID, NetworkID: network.ID, NetworkName: network.Name,
-			SegmentID: pairID, VNI: vni, Port: 4789, MTU: network.MTU}},
-		CreatedAt: now, UpdatedAt: now,
-	}
-	offer, err := offerFromPair(pair)
-	if err == nil {
-		pair.OfferDigest, err = OfferHash(offer)
-	}
-	if err == nil {
-		err = s.Store.AddNetworkPair(pair)
-	}
-	if err != nil {
-		_ = removePrivateKey(keyPath)
-		return domain.NetworkPair{}, Offer{}, err
-	}
-	return pair, offer, nil
-}
-
-func (s Service) Accept(network domain.Network, offer Offer, options AcceptOptions) (domain.NetworkPair, Response, error) {
-	if network.ID == offer.Network.ID {
-		return domain.NetworkPair{}, Response{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "a network cannot be paired with itself", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "network ID", Value: network.ID}}, Hint: "use independently created networks on the two hosts"}
-	}
-	if network.MTU != offer.Network.MTU {
-		return domain.NetworkPair{}, Response{}, &diagnostic.Error{
-			Code: diagnostic.CodeConflict, Summary: "network MTUs do not match",
-			Fields: []diagnostic.Field{
-				{Label: "local network", Value: network.Name}, {Label: "local MTU", Value: strconv.Itoa(network.MTU)},
-				{Label: "offered network", Value: offer.Network.Name}, {Label: "offered MTU", Value: strconv.Itoa(offer.Network.MTU)},
-			}, Hint: "configure both networks with the same MTU and create a new offer",
-		}
-	}
-	if err := s.ensureVNIAvailable(offer.PairID, offer.Segment.VNI); err != nil {
-		return domain.NetworkPair{}, Response{}, err
-	}
-	digest, err := OfferHash(offer)
-	if err != nil {
-		return domain.NetworkPair{}, Response{}, err
-	}
-	if existing, pairErr := s.Store.NetworkPairForNetwork(network.ID); pairErr == nil {
-		if existing.Role == domain.PairResponder && existing.ID == offer.PairID &&
-			existing.RemoteNetworkID == offer.Network.ID && existing.RemotePublicKey == offer.PublicKey &&
-			existing.OfferDigest == digest {
-			return existing, Response{PairID: existing.ID, OfferHash: digest,
-				Network: networkIdentity(network), PublicKey: existing.PublicKey,
-				Endpoint: existing.AdvertisedEndpoint}, nil
-		}
-		return domain.NetworkPair{}, Response{}, networkAlreadyPaired(network.Name, existing.ID)
-	} else if !errors.Is(pairErr, identifier.ErrNotFound) {
-		return domain.NetworkPair{}, Response{}, pairErr
-	}
-	if options.ListenPort == 0 {
-		if endpoint, parseErr := netip.ParseAddrPort(options.Endpoint); parseErr == nil {
-			options.ListenPort = int(endpoint.Port())
-		}
-	}
-	keys := s.Keys
-	if keys == nil {
-		keys = X25519KeyGenerator{}
-	}
-	keyPair, err := keys.Generate()
-	if err != nil {
-		return domain.NetworkPair{}, Response{}, err
-	}
-	local, remote := pairAddresses(offer.PairID, domain.PairResponder)
-	if err := s.ensureAddressesAvailable(offer.PairID, local, remote); err != nil {
-		return domain.NetworkPair{}, Response{}, err
-	}
-	keyPath, err := writePrivateKey(s.Store.Dir(), offer.PairID, keyPair.Private)
-	if err != nil {
-		return domain.NetworkPair{}, Response{}, err
-	}
-	now := s.now()
-	pair := domain.NetworkPair{
-		ID: offer.PairID, ProtocolVersion: 2, LocalNetworkID: network.ID, RemoteNetworkID: offer.Network.ID,
-		RemoteNetworkName: offer.Network.Name, Role: domain.PairResponder,
-		PrivateKeyPath: keyPath, PublicKey: keyPair.Public, RemotePublicKey: offer.PublicKey,
-		LocalAddress: local, RemoteAddress: remote, ListenPort: options.ListenPort,
-		AdvertisedEndpoint: options.Endpoint, RemoteEndpoint: offer.Endpoint,
-		PersistentKeepalive: options.PersistentKeepalive, WireGuardMTU: offer.WireGuardMTU,
-		InterfaceName: interfaceName(offer.PairID), ExchangeState: domain.PairConfigured,
-		ApplyState: domain.PairNotApplied, OfferDigest: digest,
-		Segments: []domain.PairSegment{{PairID: offer.PairID, NetworkID: network.ID,
-			NetworkName: network.Name, SegmentID: offer.Segment.ID, VNI: offer.Segment.VNI,
-			Port: offer.Segment.Port, MTU: offer.Segment.MTU}}, CreatedAt: now, UpdatedAt: now,
-	}
-	if err := s.Store.AddNetworkPair(pair); err != nil {
-		_ = removePrivateKey(keyPath)
-		return domain.NetworkPair{}, Response{}, err
-	}
-	response := Response{PairID: pair.ID, OfferHash: digest, Network: networkIdentity(network),
-		PublicKey: keyPair.Public, Endpoint: options.Endpoint}
-	return pair, response, nil
-}
-
-func (s Service) Complete(network domain.Network, response Response) (domain.NetworkPair, error) {
-	pair, err := s.Store.NetworkPair(response.PairID)
+	keyPath, err := writePrivateKey(s.Store.Dir(), pair.ID, keyPair.Private)
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}
-	if pair.ProtocolVersion != 2 {
-		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "legacy stack pair cannot accept a network-pair response", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}}, Hint: "remove the legacy pair on both hosts, then create a new network pair"}
-	}
-	if pair.Role != domain.PairOfferer {
-		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair response cannot be completed on this host", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "local role", Value: string(pair.Role)}}, Hint: "complete the response on the host that created the offer"}
-	}
-	if pair.LocalNetworkID != network.ID {
-		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "pair response belongs to a different local network", Fields: []diagnostic.Field{{Label: "requested network", Value: network.Name}, {Label: "pair network", Value: pair.LocalNetworkName()}}, Hint: fmt.Sprintf("retry with network %q", pair.LocalNetworkName())}
-	}
-	if pair.OfferDigest != response.OfferHash {
-		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair response does not match the pending offer", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}}, Hint: "use the response produced from this pair's latest offer"}
-	}
-	if response.Network.MTU != network.MTU {
-		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network MTUs do not match", Fields: []diagnostic.Field{{Label: "local network", Value: network.Name}, {Label: "local MTU", Value: strconv.Itoa(network.MTU)}, {Label: "remote network", Value: response.Network.Name}, {Label: "remote MTU", Value: strconv.Itoa(response.Network.MTU)}}, Hint: "configure both networks with the same MTU and create a new offer"}
-	}
-	if pair.ExchangeState == domain.PairConfigured {
-		if pair.RemoteNetworkID == response.Network.ID && pair.RemotePublicKey == response.PublicKey {
-			return pair, nil
-		}
-		return domain.NetworkPair{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair is already configured with a different peer", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "local network", Value: network.Name}}, Hint: "remove the existing pair on both hosts before creating another one"}
-	}
-	pair.RemoteNetworkID = response.Network.ID
-	pair.RemoteNetworkName = response.Network.Name
-	pair.RemotePublicKey = response.PublicKey
-	pair.RemoteEndpoint = response.Endpoint
-	pair.ExchangeState = domain.PairConfigured
-	pair.ApplyState = domain.PairNotApplied
-	pair.UpdatedAt = s.now()
-	if err := s.Store.UpdateNetworkPair(pair); err != nil {
-		return domain.NetworkPair{}, err
-	}
+	now := s.now()
+	pair.PrivateKeyPath = keyPath
+	pair.PublicKey = keyPair.Public
+	pair.CreatedAt = now
+	pair.UpdatedAt = now
 	return pair, nil
 }
 
-func (s Service) Cancel(pair domain.NetworkPair) error {
+func (s PairingService) cleanupUnregisteredPair(pair domain.NetworkPair, cause error) error {
+	if cleanupErr := removePrivateKey(pair.PrivateKeyPath); cleanupErr != nil {
+		return pairRegistrationCompensationError(pair.ID, cause, cleanupErr)
+	}
+	return cause
+}
+
+func (s PairingService) Complete(network domain.Network, response Response) (domain.NetworkPair, error) {
+	plan, err := s.PlanComplete(network, response)
+	if err != nil {
+		return domain.NetworkPair{}, err
+	}
+	return s.ApplyComplete(plan)
+}
+
+func (s PairingService) Cancel(pair domain.NetworkPair) error {
+	plan, err := s.PlanCancel(pair.ID)
+	if err != nil {
+		return err
+	}
+	return s.ApplyCancel(plan)
+}
+
+func (s PairingService) cancel(pair domain.NetworkPair) error {
 	if pair.ExchangeState != domain.PairOfferPending {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "configured network pair cannot be cancelled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "exchange state", Value: string(pair.ExchangeState)}}, Hint: "use 'sudo vm network pair remove <pair>' to remove a configured pair"}
 	}
@@ -270,21 +129,29 @@ func (s Service) Cancel(pair domain.NetworkPair) error {
 	return s.Store.RemoveNetworkPair(pair.ID)
 }
 
-func (s Service) Remove(pair domain.NetworkPair) error {
+func (s PairingService) Remove(pair domain.NetworkPair) error {
+	plan, err := s.PlanRemove(pair.ID)
+	if err != nil {
+		return err
+	}
+	return s.ApplyRemove(context.Background(), plan)
+}
+
+func (s PairingService) remove(pair domain.NetworkPair) error {
 	if err := removePrivateKey(pair.PrivateKeyPath); err != nil {
 		return err
 	}
 	return s.Store.RemoveNetworkPair(pair.ID)
 }
 
-func (s Service) now() time.Time {
+func (s PairingService) now() time.Time {
 	if s.Now != nil {
 		return s.Now().UTC()
 	}
 	return time.Now().UTC()
 }
 
-func (s Service) ensureAddressesAvailable(pairID, local, remote string) error {
+func (s PairingService) ensureAddressesAvailable(pairID, local, remote string) error {
 	pairs, err := s.Store.ListNetworkPairs()
 	if err != nil {
 		return err
@@ -300,7 +167,7 @@ func (s Service) ensureAddressesAvailable(pairID, local, remote string) error {
 	return nil
 }
 
-func (s Service) ensureVNIAvailable(pairID string, vni int) error {
+func (s PairingService) ensureVNIAvailable(pairID string, vni int) error {
 	pairs, err := s.Store.ListNetworkPairs()
 	if err != nil {
 		return err

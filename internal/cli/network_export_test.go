@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +20,7 @@ type fakeExportManager struct {
 	runtime    domain.ExportRuntimeState
 	publishErr error
 	hideErr    error
+	observeErr error
 	publishes  int
 	hides      int
 }
@@ -44,7 +47,7 @@ func (m *fakeExportManager) Hide(context.Context, domain.Network, domain.Network
 	return nil
 }
 func (m *fakeExportManager) Observe(context.Context, domain.Network, domain.NetworkExport) (domain.ExportRuntimeState, error) {
-	return m.runtime, nil
+	return m.runtime, m.observeErr
 }
 
 func TestNetworkExportAndHidePersistStableIdentity(t *testing.T) {
@@ -177,5 +180,80 @@ func TestStackWarnsOnceWhenVisibleExportIsAbsent(t *testing.T) {
 	}
 	if strings.Count(stderr.String(), "warning:") != 1 {
 		t.Fatalf("warning count = %d", strings.Count(stderr.String(), "warning:"))
+	}
+}
+
+func TestNetworkObservationCommandsPreserveOutput(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	store := state.New(t.TempDir())
+	createdAt := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	defaultNetwork := domain.Network{ID: "default-network-id", Name: "default", Bridge: "vmbdefault", MTU: 1500, CreatedAt: createdAt}
+	provisioning := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 9000, CreatedAt: createdAt.Add(time.Second)}
+	for _, network := range []domain.Network{defaultNetwork, provisioning} {
+		if err := store.AddNetwork(network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	export := vmnetwork.NewExport(provisioning, "export-id", createdAt.Add(2*time.Second))
+	export.DesiredState = domain.ExportVisible
+	export.OperationState = domain.ExportReady
+	if err := store.AddNetworkExport(export); err != nil {
+		t.Fatal(err)
+	}
+	c := New(&stdout, &stderr)
+	c.Store, c.Network, c.Reconciler = store, &fakeExportManager{runtime: domain.ExportRuntimeAttached}, nil
+
+	if code := c.Run([]string{"network", "list"}); code != 0 {
+		t.Fatalf("network list code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"ID", "default-netw", "default", "network-id", "provisioning", "visible", "attached", export.HostInterface, export.HostMAC} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("network list missing %q: %q", want, stdout.String())
+		}
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"network", "inspect", "--format", "json", "provisioning"}); code != 0 {
+		t.Fatalf("network inspect code = %d, stderr = %q", code, stderr.String())
+	}
+	var got networkExportView
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := networkExportView{NetworkExport: export, Network: provisioning.Name, Runtime: domain.ExportRuntimeAttached}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("network inspect JSON = %#v, want %#v", got, want)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"network", "reconcile"}); code != 0 {
+		t.Fatalf("network reconcile code = %d, stderr = %q", code, stderr.String())
+	}
+	if got := stdout.String(); got != "provisioning\tvisible\tattached\n" {
+		t.Fatalf("network reconcile output = %q", got)
+	}
+}
+
+func TestNetworkInspectRendersObservationDiagnosticExactly(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: time.Now().UTC()}
+	if err := store.AddNetwork(network); err != nil {
+		t.Fatal(err)
+	}
+	export := vmnetwork.NewExport(network, "export-id", time.Now().UTC())
+	if err := store.AddNetworkExport(export); err != nil {
+		t.Fatal(err)
+	}
+	c := New(&stdout, &stderr)
+	c.Store, c.Network, c.Reconciler = store, &fakeExportManager{observeErr: errors.New("observe failed")}, nil
+	if code := c.Run([]string{"network", "inspect", network.Name}); code != 1 {
+		t.Fatalf("network inspect code = %d", code)
+	}
+	const want = "vm: network export could not be inspected\n  network: provisioning\n  hint: inspect host network state and retry 'vm network inspect provisioning'\n"
+	if stderr.String() != want || stdout.Len() != 0 {
+		t.Fatalf("network inspect output = %q, stderr = %q, want stderr %q", stdout.String(), stderr.String(), want)
 	}
 }

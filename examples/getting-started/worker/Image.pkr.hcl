@@ -62,13 +62,13 @@ build {
     content     = <<-SCRIPT
       #!/bin/sh
       set -eu
-      trap 'printf "%s\n" "VM-GETTING-STARTED/1 ERROR" >/dev/ttyS0' EXIT
       . /etc/vm/environment
       : "$${DHCP_ROLE:?DHCP_ROLE must be client}"
       [ "$DHCP_ROLE" = client ] || { echo "DHCP_ROLE must be client" >&2; exit 1; }
       interface=$(ip -o link show | awk -F': ' '$2 != "lo" {sub(/@.*/, "", $2); print $2; exit}')
       [ -n "$interface" ] || { echo "no Ethernet interface found" >&2; exit 1; }
       rm -f /etc/netplan/50-cloud-init.yaml
+      umask 077
       cat > /etc/netplan/90-getting-started.yaml <<NETPLAN
       network:
         version: 2
@@ -76,44 +76,25 @@ build {
           $interface:
             dhcp4: true
       NETPLAN
+      umask 022
       netplan apply
       for attempt in $(seq 1 60); do
         ip -4 -o address show dev "$interface" scope global | grep -q . && break
         sleep 1
       done
       ip -4 -o address show dev "$interface" scope global | grep -q .
-      printf "%s\n" "VM-GETTING-STARTED/1 READY client" >/dev/ttyS0
-      trap - EXIT
     SCRIPT
-  }
-
-  provisioner "file" {
-    destination = "/tmp/vm-vsock-ssh.service"
-    content     = <<-UNIT
-      [Unit]
-      Description=Bridge VM vsock to local SSH
-      After=ssh.service
-      Requires=ssh.service
-
-      [Service]
-      ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP:127.0.0.1:22
-      Restart=always
-
-      [Install]
-      WantedBy=multi-user.target
-    UNIT
   }
 
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx socat",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y nginx",
       "echo 'vm getting started reached nginx' | sudo tee /var/www/html/index.html >/dev/null",
       "sudo install -d -m 0755 /usr/local/libexec",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
-      "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
-      "sudo systemctl enable nginx vm-vsock-ssh.service",
+      "sudo systemctl enable nginx",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
       "sudo truncate -s 0 /etc/machine-id"

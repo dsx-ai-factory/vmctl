@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-08-17.
+Updated 2026-08-18.
 
 ## Outcome
 
@@ -44,12 +44,20 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Atomic local `vm image export`/`import` through strict gzip-compressed `.vmi`
   streams, including stdin/stdout operation, source provenance, local import
   timestamps, idempotency, explicit `--replace`, and complete digest and
-  metadata verification before publication.
+  metadata verification before publication. Typed `ImageService` transfer
+  methods own path/stream handling, temporary storage, identity allocation,
+  atomic export, publication, cleanup, and diagnostics; registry pull composes
+  the same verified artifact-import boundary.
 - Native `vm image login`/`logout` and OCI Distribution `push`/`pull`, using an
   exact `.vmi` stream as one standard OCI gzip-tar layer, explicit mutable-tag
   replacement, digest-pinned pulls, owner-only user-scoped credentials with
   Docker/Podman helper fallback, and layered OCI plus `.vmi` verification before
-  atomic local publication.
+  atomic local publication. Typed `ociregistry.TransferService` operations own
+  the timeout, credential-backed remote client, owner-only workspace,
+  image-service composition, cleanup, progress phases, and remote diagnostic
+  classification; command adapters only parse references and render progress or
+  results. `ociregistry.CredentialService` owns bounded secret ingestion and
+  credential-store save/delete with secret-safe diagnostics.
 - Exact name/UUID lookup, unique UUID prefix matching, and unique image-hash
   prefix matching, including useful ambiguity output.
 - Machine create, list, independent-disk clone, bulk destroy with optional
@@ -80,7 +88,48 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   explicit `network export`/`unexport` (`hide` compatibility alias),
   desired-versus-observed drift reporting, concise host `CAP_NET_ADMIN`
   guidance, and post-reboot stack-up repair warnings. Stock Multus host-device
-  consumption requires no custom adapter.
+  consumption requires no custom adapter. A typed network observation service
+  owns runtime reconciliation, default-network materialization, saved
+  network/export joins, lookup, bounded runtime inspection, and diagnostics for
+  list, inspect, and reconcile; command adapters only render its results.
+- Typed, resource-specific mutation plans for network export/unexport and the
+  complete network-pair lifecycle. Plans expose canonical identities, ordered
+  effects, compensation, and reconciliation without generated private keys;
+  apply rejects stale snapshots, retains cleanup failures as related causes,
+  and keeps export observation failure distinct from committed intent. The
+  pair service also owns saved-state lookup, bounded runtime observation, and
+  post-reconcile status for pair list, inspect, and reconcile.
+- Completed common mutation-pipeline invariants across machine lifecycle and
+  port-publication, clone, stack, network lifecycle/export, and network-pair
+  services. Machine publication plans now keep lookup, stale-state validation,
+  QMP application, SQLite updates, rollback, listing, and destruction-time
+  clearing outside the CLI adapter. Machine destruction plans now compose
+  publication cleanup and kill transitions behind explicit force and
+  stack-ownership policy, then own row and storage removal with stale-snapshot
+  and orphan diagnostics. Direct, image-dependent, and stack-driven deletion
+  reuse that service. Machine clone now uses a secret-free source digest,
+  rechecks the definition before storage I/O and inside the registration
+  transaction, and cleans partial disk/config storage while retaining cleanup
+  failures. Network create/destroy now reuse one typed service from both direct
+  CLI and stack paths, with explicit stack ownership policy, stale-plan
+  rejection, and state restoration after runtime cleanup failure. Stack apply
+  now rechecks whole planned
+  resource sets and dependencies before its first effect; package tests cover
+  stale plans, immutable plan views, secret-free planning, compensation
+  failures, retry-preserving removal, and incomplete post-apply observation.
+- Typed image deletion and prune plans now keep version/dependency resolution,
+  forced machine destruction, transactional stale-catalog checks,
+  shared-artifact retention, filesystem deletion safety, and orphan diagnostics
+  behind `ImageService`. Direct and bulk CLI deletion reuse that boundary;
+  package tests cover dependency and catalog races, force policy, immutable
+  plan views, managed-path rejection, and post-catalog artifact failure.
+- Typed image build plans now keep managed-identity preparation, builder
+  invocation, profile architecture/provenance validation, and immutable catalog
+  publication behind `ImageService`. Direct and profile builds share this path;
+  `profile.BuildService` owns bounded, digest-verified profile context staging.
+  Publication repeats the legacy-image dependency guard in its SQLite write
+  transaction and removes a newly created managed artifact when that guard
+  detects drift introduced during the build.
 - Offline, stack-independent `vm network pair` offer/accept/complete exchange
   between two networks selected by local name, with paste-safe v2 tokens,
   fingerprint confirmation, owner-only WireGuard keys, deterministic
@@ -91,7 +140,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   owned VXLAN interface attached to the selected local network per pair.
 - One automatically derived segment identity and VNI per network pair, strict
   local/remote MTU agreement, current runtime and handshake observations,
-  ownership-safe removal, and network-deletion dependency protection.
+  ownership-safe removal, and network-deletion dependency protection. Pending
+  offers are removed without nonexistent runtime teardown; configured removal
+  refuses to discard state when runtime cleanup is unavailable. Retried
+  exchange steps must match the saved endpoint and transport settings exactly.
+  Read-only `network pair hint` classifies exchange, legacy, runtime, and
+  handshake state and prints the corresponding operator repair command.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,
@@ -120,7 +174,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 - Go-authored VM profile suites with strict embedded YAML,
   multiple qualified roles per executable, embedded Packer build contexts,
   explicit profile builds, versioned-image provenance, stale-build preflight,
-  persisted resolved defaults, and owner-only bounded extraction.
+  persisted resolved defaults, and owner-only bounded extraction. A typed
+  `profile.CatalogService` owns definition/image joins, legacy/missing/built/
+  stale classification, inspection diagnostics, and the profile-default versus
+  explicit-image selection reused by `run`, `create`, and `stack up`.
 - A local Level-1 behavioral DPU stack using ordinary private host-link and
   fabric networks, MAC-driven guest interface roles, real OVS forwarding, and
   vsock SSH readiness without claiming PF/VF, representor, or PCIe fidelity.
@@ -284,7 +341,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 
 `vm doctor` confirms Linux, readable and writable KVM/vhost-vsock devices,
 QEMU, SSH, `ip`, `unshare`, and `nsenter`. Packer becomes required when invoking
-`vm build`; egress has no helper-process dependency beyond QEMU.
+`vm build`; egress has no helper-process dependency beyond QEMU. A typed host
+readiness service owns inspection, required/optional classification, and the
+not-ready diagnostic; the CLI renders the returned report.
 
 ## Reproduce the accepted flow
 

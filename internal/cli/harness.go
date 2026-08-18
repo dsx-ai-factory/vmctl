@@ -221,6 +221,7 @@ func (c *CLI) harness() *urfavecli.Command {
 				intOption("port", 51820, "advertised UDP port"), boolOption("json", "print JSON")),
 			withAliases(leaf("list", "list network pairs", "", c.networkPairList), "ls"),
 			leaf("inspect", "inspect a network pair", "<pair>", c.networkPairInspect),
+			leaf("hint", "show how to repair a network pair", "<pair>", c.networkPairHint),
 			leaf("reconcile", "reconcile a network pair", "<pair>", c.networkPairReconcile),
 			leaf("cancel", "cancel an incomplete network pair", "<pair>", c.networkPairCancel),
 			withAliases(leaf("remove", "remove a network pair", "<pair>", c.networkPairRemove), "rm"),

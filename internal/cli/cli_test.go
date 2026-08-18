@@ -160,6 +160,19 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestHarnessDispatchesVersionOnce(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := New(&stdout, &stderr).Run([]string{"version"}); code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
+	}
+	if want := "vm " + version + "\n"; stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
 func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 	for _, test := range []struct {
 		name string
@@ -731,6 +744,31 @@ func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
 	}
 	if backend.started {
 		t.Fatal("backend started without a readiness probe")
+	}
+}
+
+func TestRunValidatesMachineBeforePreparingDisk(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
+	cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
+	c.Disk = cloner
+	c.Backend = &fakeVMBackend{}
+	c.Network, c.Reconciler = nil, nil
+	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+		t.Fatalf("build = %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run([]string{"run", "--name", "node", "--mac", "not-a-mac", "demo/base"}); code != 1 {
+		t.Fatalf("run = %d, stderr = %q", code, stderr.String())
+	}
+	if len(cloner.images) != 0 {
+		t.Fatalf("invalid run prepared %d disks, want none", len(cloner.images))
+	}
+	if machines, err := c.Store.List(); err != nil || len(machines) != 0 {
+		t.Fatalf("invalid run machines = %#v, err = %v", machines, err)
 	}
 }
 

@@ -1,7 +1,8 @@
 # Network pairing hardening
 
-Status: in progress; stack-independent single-network pairing is implemented,
-with clean-host acceptance, reboot recovery, and observation hardening pending
+Status: in progress; stack-independent single-network pairing and typed
+pair-service observation are implemented, with clean-host acceptance, reboot
+recovery, and kernel observation hardening pending
 
 ## Motivation
 
@@ -70,6 +71,7 @@ Operational commands remain pair-oriented:
 ```sh
 vm network pair list
 vm network pair inspect PAIR_ID
+vm network pair hint PAIR_ID
 sudo vm network pair reconcile PAIR_ID
 sudo vm network pair remove PAIR_ID
 ```
@@ -135,7 +137,8 @@ is referenced by a pair and provide the exact pair-removal command.
 - Migration tests from empty, pending, configured, zero-segment, single-segment,
   and multi-segment v1 records.
 - Exact-output CLI tests showing `configured` separately from runtime and
-  handshake state, including absent and unknown observations.
+  handshake state, including absent and unknown observations, plus repair-hint
+  commands for each classification.
 - Runtime command tests for ownership aliases, WireGuard configuration, VXLAN
   attachment, namespace retention, observation parsing, and safe removal.
 - Two-host acceptance proving handshake, DHCP, bidirectional guest traffic,

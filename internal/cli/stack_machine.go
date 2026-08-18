@@ -1,0 +1,89 @@
+package cli
+
+import (
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/machinespec"
+	vmnetwork "github.com/awrenn/vm/internal/network"
+	vmstack "github.com/awrenn/vm/internal/stack"
+	"github.com/awrenn/vm/internal/vsock"
+	profileapi "github.com/awrenn/vm/pkg/profile"
+)
+
+func (c *CLI) resolveStackMachineSpec(
+	config vmstack.Config,
+	name string,
+	vm vmstack.VMConfig,
+	machineID string,
+	image *domain.Image,
+	definition *profileapi.Definition,
+	environment map[string]string,
+	networks map[string]domain.Network,
+) (machinespec.ResolvedMachineSpec, error) {
+	nics, err := c.resolveStackMachineNICs(config, name, vm, machineID, networks)
+	if err != nil {
+		return machinespec.ResolvedMachineSpec{}, err
+	}
+	publications := make([]domain.PortPublication, len(vm.Publish))
+	for index, publication := range vm.Publish {
+		publications[index] = domain.PortPublication{
+			ListenAddress: "127.0.0.1", HostPort: publication.HostPort,
+			GuestPort: publication.GuestPort, Protocol: publication.Protocol,
+		}
+	}
+	var probeOverride *domain.ProbeOverride
+	if vm.Probes != nil {
+		probeOverride = vm.Probes.Override
+	}
+	imageSource := machinespec.SourceStack
+	if vm.Image == "" {
+		imageSource = machinespec.SourceProfile
+	}
+	return machinespec.Resolve(machinespec.Input{
+		ID: machineID, Name: name, Stack: config.Name, Source: machinespec.SourceStack,
+		VsockCID: vsock.CIDForID(machineID),
+		Image:    image, ImageSource: imageSource,
+		Profile: machineProfileDefaults(definition), ProfileSource: machinespec.SourceStack,
+		NICs: nics, Publications: publications,
+		Overrides: machinespec.Overrides{
+			CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, AllowEgress: vm.AllowEgress,
+			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
+		},
+	})
+}
+
+func (c *CLI) resolveStackMachineNICs(config vmstack.Config, machineName string, vm vmstack.VMConfig, machineID string, networks map[string]domain.Network) ([]domain.MachineNIC, error) {
+	nics := make([]domain.MachineNIC, 0, len(vm.NICs))
+	attached := make(map[string]struct{}, len(vm.NICs))
+	for _, requested := range vm.NICs {
+		networkName := vmstack.NICNetworkName(requested.Network, config.Networks)
+		if _, duplicate := attached[networkName]; duplicate {
+			return nil, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machineName}, {Label: "network", Value: networkName}},
+				Hint:   "specify each network only once",
+			}
+		}
+		network, resolved := networks[networkName]
+		if !resolved {
+			var err error
+			network, err = vmnetwork.Resolve(c.Store, networkName)
+			if err != nil {
+				return nil, err
+			}
+		}
+		mac := vmnetwork.MACForAttachment(machineID, network.ID)
+		if requested.MAC != "" {
+			requestedValue, err := requestedMAC(requested.MAC, machineID)
+			if err != nil {
+				return nil, err
+			}
+			mac = requestedValue
+		}
+		nics = append(nics, domain.MachineNIC{
+			NetworkID: network.ID, NetworkName: network.Name, MAC: mac, IP: requested.IP,
+		})
+		attached[networkName] = struct{}{}
+	}
+	return nics, nil
+}

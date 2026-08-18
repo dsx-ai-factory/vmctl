@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/host"
@@ -10,6 +11,10 @@ import (
 type HostSetupManager interface {
 	Dependencies(context.Context, bool, bool) error
 	Setup(context.Context, host.SetupOptions) error
+}
+
+type HostReadinessInspector interface {
+	Inspect(context.Context) (host.ReadinessReport, error)
 }
 
 func (c *CLI) host(args []string) int {
@@ -38,6 +43,28 @@ func (c *CLI) hostSetup(args []string, options host.SetupOptions) int {
 	}
 	if err := c.HostSetup.Setup(context.Background(), options); err != nil {
 		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) doctor() int {
+	if c.HostReadiness == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host readiness inspection is unavailable"})
+	}
+	report, inspectErr := c.HostReadiness.Inspect(context.Background())
+	for _, check := range report.Checks {
+		status := "ok"
+		if !check.OK {
+			status = "missing"
+		}
+		requirement := "optional"
+		if check.Required {
+			requirement = "required"
+		}
+		fmt.Fprintf(c.Stdout, "%-10s %-8s %-8s %s\n", check.Name, status, requirement, check.Detail)
+	}
+	if inspectErr != nil {
+		return c.fail(inspectErr)
 	}
 	return 0
 }

@@ -1,8 +1,18 @@
 # Canonical machine specification and resolution
 
-Status: planned
+Status: in progress; phase 7 cleanup complete, live acceptance blocked on host authorization
 
 Priority: HIGH
+
+The current source, precedence, validation, persistence, and drift inventory is
+now durable in [docs/machine-specification.md](../docs/machine-specification.md).
+`internal/machinespec` owns the pure canonical resolver and source provenance,
+and imperative and stack creation persist its resolved result. Stack creation
+now resolves directly instead of reconstructing `run` arguments, and stack
+drift compares the same canonical desired fields with durable machine state.
+Superseded resolution and validation helpers have been removed. Final live boot
+acceptance requires the development AppArmor authorization for this checkout's
+exact `build/bin/vm` path.
 
 ## Motivation
 
@@ -48,18 +58,20 @@ Existing commands and configuration remain valid and retain their current
 output:
 
 ```text
-vm create [options] <image>
-vm run [options] <image>
+vm create --name <name> [--image <image>] [options]
+vm run --name <name> [options] [image]
 vm stack validate
 vm stack up
 ```
 
-Introduce an internal input model for unresolved references and explicit
-overrides, plus a `ResolvedMachineSpec` containing canonical image identity,
-profile provenance, architecture, machine type, CPU model and count, memory,
-firmware, NICs, egress policy, guest environment, and readiness and health
-configuration. Each value that needs explanation or drift reporting records
-its effective source without storing secrets.
+Introduce an internal input model for canonical image, profile, and attachment
+references plus explicit override layers, and a `ResolvedMachineSpec`
+containing canonical image identity, profile provenance, architecture, machine
+type, CPU model and count, memory, firmware, NICs, egress policy, guest
+environment, and readiness and health configuration. Reference lookup remains
+at the application boundary so resolution itself stays pure. Each value that
+needs explanation or drift reporting records its effective source without
+storing secrets.
 
 `domain.Machine` remains the durable resource and runtime-state model. Creation
 persists the accepted resolved specification, while observation remains a
@@ -67,19 +79,24 @@ separate concern.
 
 ## Implementation phases
 
-1. Inventory every machine-setting source, current default, precedence rule,
-   validator, persisted field, and drift comparison.
-2. Add characterization tests that feed equivalent CLI, stack, and profile
-   declarations through existing behavior and record exact diagnostics.
-3. Define unresolved input and resolved specification types in a dependency-
-   neutral internal package.
-4. Implement one pure resolver with normalization, precedence, provenance, and
-   validation; initially compare its results with existing paths in tests.
-5. Move imperative machine creation to the resolver without changing output or
-   persisted behavior.
-6. Move stack creation and `matchesStackVM` drift checks to the same resolver.
-7. Remove superseded resolution and validation helpers after parity and live
-   acceptance are demonstrated.
+1. Completed 2026-08-17: inventory every machine-setting source, current
+   default, precedence rule, validator, persisted field, and drift comparison.
+2. Completed 2026-08-17: add characterization tests that feed equivalent CLI,
+   stack, and profile declarations through existing behavior and record exact
+   diagnostics.
+3. Completed 2026-08-17: define source-layer input and resolved specification
+   types in the dependency-neutral `internal/machinespec` package.
+4. Completed 2026-08-17: implement one pure resolver with normalization,
+   precedence, secret-safe provenance, copying, and cross-field validation.
+5. Completed 2026-08-17: move imperative machine creation to the resolver
+   without changing output or persisted behavior.
+6. Completed 2026-08-17: move stack creation and persisted-state drift checks
+   to direct canonical resolution, removing reconstructed `run` arguments and
+   hidden stack-to-command handoff fields.
+7. Cleanup completed 2026-08-17: remove superseded resolution and validation
+   helpers after parity. Live acceptance remains pending because the
+   repository-built CLI reports that rootless namespace startup is blocked by
+   host security policy and directs the operator to run `just setup-dev`.
 
 ## Verification strategy
 
@@ -116,12 +133,48 @@ separate concern.
 
 ## Unresolved decisions
 
-- Which package should own the canonical specification without depending on
-  CLI, stack, profile, or state packages?
-- Which fields require durable provenance versus transient diagnostic context?
-- Should absent, inherited, and explicitly selected default values remain
-  distinguishable after resolution?
+- Should explicitly selecting the same built-in profile used by the platform
+  default become distinguishable from accepting that default? The current flag
+  adapter cannot distinguish those cases and records the effective built-in as
+  platform-selected.
 - How should image metadata and profile constraints report a conflict when
   neither source is an operator override?
 - Which normalized specification should future stack plan and lockfile formats
   expose without freezing an internal Go structure?
+
+## Decisions recorded during phases 1 through 5
+
+- `internal/machinespec` owns the canonical input, resolved value, precedence,
+  provenance, and cross-field validation without depending on CLI, stack,
+  profile resolution, lifecycle, or state packages.
+- Provenance is transient. It records effective field sources and environment
+  variable names, never guest environment values.
+- The resolved specification is secret-bearing application input and remains
+  separate from the secret-free creation plan.
+- `domain.Machine` remains the durable registration and observed runtime model;
+  one CLI adapter maps the resolved desired specification into it.
+- Stack drift now compares every canonical persisted desired field. This is
+  intentionally stricter than the former checks: inherited resource values,
+  backing-image identity, generated NIC identity, hardware defaults, and
+  effective probe state can now report drift even when the stack omitted an
+  explicit override.
+
+## Pending live acceptance
+
+On 2026-08-17, isolated acceptance used the repository-built CLI with literal
+`--state-dir .state` and the checked-in `examples/port-publish` stack. The
+image built successfully through the CLI, including its KVM boot and guest SSH
+provisioning. Stack VM startup then stopped at the supported host boundary:
+
+```text
+vm: rootless network namespace could not start
+  executable: unshare
+  reason: blocked by host security policy
+  hint: run 'just setup-dev' to authorize the repository-built vm executable
+```
+
+The failed creation compensated its machine registration, and the disposable
+image, network, state directory, and generated build artifacts were cleaned up.
+Completing acceptance requires explicit authorization to install and reload
+the checkout-specific development AppArmor profile, followed by stack up,
+idempotent stack up, host response verification, and CLI-managed stack down.
