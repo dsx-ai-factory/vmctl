@@ -23,13 +23,13 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   lookup, validation, filesystem preparation, state/runtime mutation,
   compensation, and reconciliation belong to resource services. Remaining
   command-owned workflows are migration gaps, not accepted ownership.
-- `internal/lifecycle` owns the `MachineService` and typed machine creation,
-  clone, power-transition, publication, and destruction plans plus their
-  application and compensation ordering. `internal/cli/machine.go` still
+- `internal/lifecycle` owns the `MachineService` and direct machine creation,
+  clone, power-transition, publication, and destruction operations plus their
+  validation, compensation, and recovery ordering. `internal/cli/machine.go` still
   resolves imperative create/run inputs, while clone and lifecycle adapters
   pass already-parsed requests to the service.
-- `internal/network` owns the `NetworkService` creation and destruction plans
-  in addition to its export and observation services. Linux runtime policy is
+- `internal/network` owns direct network creation and destruction in addition
+  to export and observation services. Linux runtime policy is
   split across `AttachmentService`, `ExportRuntime`, and `PairRuntime`; there
   is no all-purpose Linux manager. A small unexported namespace coordinator
   shares persistence and consumer checks without implementing a public runtime
@@ -41,10 +41,10 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   reconcile. Direct CLI and stack workflows pass explicit ownership policy
   through the mutation boundaries; adapters retain rendering and stack-specific
   error guidance.
-- `internal/pairing` owns pair exchange, mutation planning, runtime repair,
+- `internal/pairing` owns pair exchange, runtime repair,
   removal, and fresh status observation. `PairingService` joins saved pairs to
   bounded runtime observations for list and inspect, and reconcile returns the
-  post-apply status. It also classifies presentation-neutral repair hints from
+  post-reconcile status. It also classifies presentation-neutral repair hints from
   exchange, schema, runtime, and handshake state. Pair command adapters retain
   fingerprint confirmation, token rendering, warnings, tables, command hints,
   and JSON output.
@@ -141,10 +141,10 @@ Every file above 500 lines after the review has an explicit decision:
 | `internal/cli/cli.go` | Keep dependency defaults, shared operation helpers, and output rendering together. Public parsing and dispatch belong in `harness.go`; command implementations belong in family files. |
 | `internal/state/store_test.go` | Keep generic store lifecycle, schema, migration, machine, network, and transaction tests together; resource-specific image tests are separate. |
 | `internal/cli/stack.go` | Keep stack orchestration together because validation, dependency ordering, reconciliation, rollback, and down are one ownership transaction. |
-| `internal/cli/machine.go` | Keep imperative machine input resolution, inspection, health, shell, and lifecycle command adaptation together; multi-effect creation, cloning, runtime application, and destruction belong to `internal/lifecycle`. Port-publication syntax and rendering remain in `internal/cli/publish.go`, while publication lookup, typed planning, QMP/state coordination, and compensation belong to the machine service. Direct CLI destruction, forced image-dependent cleanup, and stack teardown pass explicit policy to the same machine service. |
+| `internal/cli/machine.go` | Keep imperative machine input resolution, inspection, health, shell, and lifecycle command adaptation together; multi-effect creation, cloning, runtime control, and destruction belong to `internal/lifecycle`. Port-publication syntax and rendering remain in `internal/cli/publish.go`, while publication lookup, QMP/state coordination, and compensation belong to the machine service. Direct CLI destruction, forced image-dependent cleanup, and stack teardown pass explicit policy to the same machine service. |
 | `internal/stack/config.go` | Keep strict YAML decoding, normalization, reference validation, and dependency validation visible as one configuration contract. |
 | `internal/state/images.go` | Keep image catalog transactions and immutable artifact publication together so identity and deletion invariants remain reviewable in one resource domain. |
-| `internal/image/service.go` | Keep shared image service dependencies plus deletion/prune planning and cross-boundary application together; image build planning lives in `internal/image/build.go`, local artifact transfer lives in `internal/image/transfer.go`, catalog transactions remain in `internal/state`, and machine destruction remains in `internal/lifecycle`. |
+| `internal/image/service.go` | Keep shared image service dependencies plus direct deletion/prune orchestration together; image build execution lives in `internal/image/build.go`, local artifact transfer lives in `internal/image/transfer.go`, catalog transactions remain in `internal/state`, and machine destruction remains in `internal/lifecycle`. |
 | `internal/state/codec.go` | Keep persisted row codecs centralized so the SQLite schema-to-domain mapping can be audited without crossing resource files. |
 | `internal/state/store.go` | Keep shared machine/network transaction behavior and store-wide constraints together; new resource-specific persistence should use a resource file. |
 

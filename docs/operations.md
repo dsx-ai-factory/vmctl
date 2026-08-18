@@ -1,0 +1,138 @@
+# Resource operations and recovery
+
+VM exposes direct resource-service methods for state-changing work. Command
+adapters resolve user syntax into typed requests and call methods such as
+`MachineService.Create`, `StackService.Up`, `NetworkService.Destroy`,
+`ExportService.Export`, `PairingService.Offer`, and `ImageService.Build`.
+
+## Operation contract
+
+Each service owns the complete behavior of its resource:
+
+1. Resolve canonical identities and validate all knowable prerequisites before
+   the first durable or external effect.
+2. Retain any snapshot needed to detect a concurrent change, as a private
+   implementation value.
+3. Recheck race-sensitive state at the narrowest transactional boundary.
+4. Perform external effects outside SQLite transactions.
+5. Compensate bounded failures when doing so is safe. If compensation is
+   incomplete, retain the primary failure and attach cleanup failures as
+   related causes.
+6. Preserve intentional partial progress when rollback would be unsafe, and
+   provide an inspect, retry, or reconcile path.
+7. Observe runtime independently from saved intent. A failed observation after
+   a successful mutation does not undo that mutation.
+
+Domain values are passive saved or observed data. The named service is the
+application boundary; callers do not execute a second lifecycle protocol.
+
+SQLite transactions remain focused and never include QEMU, QMP, filesystem,
+network, SSH, Packer, or other third-party I/O. Stateful external operations
+must be idempotent, safely compensable, or diagnosably incomplete so retry can
+converge.
+
+## Machine operations
+
+| Operation | Ordering and checks | Failure behavior |
+| --- | --- | --- |
+| create | Validate the complete registration and catalog conflicts; optionally clone the image disk and create a config drive; transactionally add a stopped machine. | Storage is removed after disk, config-drive, or registration failure. Cleanup failures remain related causes. |
+| run | Perform create, verify the pinned image, prepare networking, start QEMU, and transactionally save runtime and running state. Readiness runs afterward. | A conclusively compensated start failure removes registration and storage. Possible runtime disagreement preserves both for inspection. Readiness failure leaves the machine running. |
+| clone | Resolve a stopped source and new identity; recheck the complete source definition before I/O and inside registration; copy disk/config drive; register the stopped clone. | A source change before I/O has no effect. A change during storage preparation prevents registration and cleans partial storage. |
+| start | Require stopped state and a healthy pinned image; prepare networking; start QEMU; transactionally save runtime and running state. | Backend failure releases networking. State failure stops QEMU and releases networking; incomplete cleanup reports possible disagreement. |
+| stop / kill | Require running or frozen state; optionally resume; stop or kill QEMU; release networking; transactionally save stopped state and clear observations. | Runtime mutation is not reversed. Network or state failure reports the possible runtime/saved-state disagreement. |
+| freeze / unfreeze | Recheck the required state, perform QMP control, then transactionally save the result state. | A concurrent state change fails before QMP. A state-write failure after QMP directs runtime inspection. |
+| publish / unpublish | Snapshot machine lifecycle and publications; recheck it; mutate live forwarding when needed; update the saved publication list. | Publish rolls back runtime after a failed save. Unpublish reports disagreement when its save fails after runtime removal. Stopped-machine clearing changes saved state only. |
+| destroy | Snapshot identity, ownership, lifecycle, publications, and storage; validate explicit force/ownership policy; optionally clear publications and kill runtime; remove the row; remove storage. | Concurrent change fails before effects. Later failures can leave safe partial progress. Storage failure diagnoses an orphan after row removal. |
+
+Resolved guest environment values are used only by creation and config-drive
+preparation. They are not stored in diagnostics, action traces, provenance, or
+private operation snapshots.
+
+## Stack operations
+
+`StackService.Up`, `Stop`, and `Down` resolve the complete affected set before
+their first effect and retain only private action lists.
+
+- `Up` validates ownership and desired-machine drift, rechecks every expected
+  present or absent resource, creates networks, creates or starts machines in
+  dependency order, waits when requested, and finally inspects export drift.
+- `Stop` validates every selected machine before stopping machines in reverse
+  dependency order.
+- `Down` snapshots all owned machines and networks, validates pair and
+  attachment dependencies, rechecks the set, stops or kills machines in
+  reverse dependency order, destroys machines, and deletes networks in
+  deterministic reverse-name order.
+
+Stack work is intentionally not one transaction. Completed earlier effects
+remain visible when a later effect fails, and retry resumes from current saved
+state.
+
+## Network and export operations
+
+- Network creation validates name and MTU and transactionally registers the
+  canonical identity. Runtime is created lazily by consumers.
+- Network destruction rejects unauthorized stack ownership, snapshots the
+  record, transactionally rechecks and removes it, and then deletes runtime.
+  Runtime failure restores the row when possible; restoration failure retains
+  both causes and reports disagreement.
+- Export creates or reuses a stable export identity, records an applying
+  marker, publishes the host link idempotently, saves visible/ready intent,
+  and observes runtime. Runtime failure removes a new row or restores the
+  previous ready row.
+- Unexport records applying intent, removes the owned host link, releases an
+  unused namespace, and saves hidden/ready state. Runtime failure restores the
+  previous ready state.
+
+Network observation joins saved networks and exports with fresh bounded
+runtime inspection. Reconciliation never overwrites declared configuration
+from a stale observation.
+
+## Pairing operations
+
+- Offer and accept validate exchange material, endpoint availability, MTU,
+  VNI, addresses, transport settings, and existing identity before generating
+  a private key. Key creation and pair registration are ordered so failed
+  registration removes the key.
+- Complete rechecks the pending exchange, saves peer identity and configured
+  intent, and leaves runtime convergence retryable.
+- Reconcile validates configured v2 state, rechecks the saved pair, converges
+  namespace/WireGuard/VXLAN runtime, reloads saved state, and then observes it.
+- Cancel and removal recheck the saved pair. Pending removal deletes key and
+  row without runtime teardown. Configured removal deletes runtime, then key,
+  then row; runtime failure leaves key and row intact for retry.
+
+Saved exchange and apply markers are not runtime truth. List, inspect, hint,
+and reconcile use fresh bounded observation.
+
+## Image operations
+
+- Build validates catalog safety, prepares the managed SSH identity, invokes
+  the builder, publishes an immutable content-addressed artifact, repeats the
+  dependency guard inside the catalog transaction, and cleans a newly created
+  artifact if publication fails.
+- Import validates its envelope and artifact, copies into temporary managed
+  storage, atomically publishes the file and catalog record, and removes
+  partial storage on failure.
+- Delete resolves selected versions and dependencies, optionally destroys
+  dependent machines, transactionally rechecks the catalog and dependency
+  set, removes records, repairs current tags, and deletes only unreferenced
+  managed artifacts.
+- Prune transactionally rechecks the exact unused non-current set before
+  deleting records and artifacts.
+
+Missing artifacts do not block catalog cleanup. Artifact-removal failure after
+catalog deletion reports the orphaned path. Multi-target and forced operations
+may retain successful partial progress and are safe to reconstruct from the
+remaining state on retry.
+
+## Errors and observation
+
+Product-facing failures use structured diagnostics with a short summary,
+precise labeled context, and an actionable hint when one exists. Lower layers
+return errors; the command boundary renders each error once. Third-party and OS
+failures are classified at their nearest semantic boundary while preserving
+wrapped causes for `errors.Is` and `errors.As`.
+
+Readiness, health, export inspection, pair observation, and other post-mutation
+observations do not roll back a completed state change. Their diagnostics must
+identify the saved outcome and the next inspect or reconcile action.

@@ -11,11 +11,10 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/machinespec"
-	"github.com/awrenn/vm/internal/mutation"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 )
 
-var ErrInvalidPlan = errors.New("invalid stack lifecycle plan")
+var ErrStackChanged = errors.New("stack changed during operation")
 
 type Store interface {
 	Dir() string
@@ -52,87 +51,51 @@ func NewStackService(store Store, runtime Runtime) StackService {
 	return StackService{Store: store, Runtime: runtime, NewID: identifier.New, Now: time.Now}
 }
 
-type Operation = mutation.Operation
+type stackOperation string
 
 const (
-	OperationUp   Operation = "up"
-	OperationStop Operation = "stop"
-	OperationDown Operation = "down"
+	upOperation   stackOperation = "up"
+	stopOperation stackOperation = "stop"
+	downOperation stackOperation = "down"
 )
 
-type Step = mutation.Step
+type action string
 
 const (
-	StepCreateNetwork        Step = "create-network"
-	StepCreateMachine        Step = "create-machine"
-	StepStartMachine         Step = "start-machine"
-	StepWaitMachineReady     Step = "wait-machine-ready"
-	StepStopMachine          Step = "stop-machine"
-	StepKillMachine          Step = "kill-machine"
-	StepDestroyMachine       Step = "destroy-machine"
-	StepDestroyNetwork       Step = "destroy-network"
-	StepInspectNetworkExport Step = "inspect-network-exports"
+	actionRetain  action = "retain"
+	actionCreate  action = "create"
+	actionStart   action = "start"
+	actionStop    action = "stop"
+	actionKill    action = "kill"
+	actionDestroy action = "destroy"
 )
 
-type ReconciliationPolicy = mutation.ReconciliationPolicy
-
-const (
-	ReconciliationNone           ReconciliationPolicy = "none"
-	ReconciliationInspectExports ReconciliationPolicy = "inspect-network-exports"
-)
-
-type Action string
-
-const (
-	ActionRetain  Action = "retain"
-	ActionCreate  Action = "create"
-	ActionStart   Action = "start"
-	ActionStop    Action = "stop"
-	ActionKill    Action = "kill"
-	ActionDestroy Action = "destroy"
-)
-
-type Target struct {
+type stackTarget struct {
 	StackName string
 	Source    string
 }
 
-type NetworkAction struct {
+type networkAction struct {
 	Network domain.Network
-	Action  Action
+	Action  action
 }
 
-type MachineAction struct {
+type machineAction struct {
 	ID           string
 	Name         string
-	Action       Action
+	Action       action
 	CurrentState domain.MachineState
 	WaitReady    bool
 	ReadyTimeout string
 }
 
-type Plan struct {
-	valid          bool
-	operation      Operation
-	target         Target
-	steps          []Step
-	networks       []NetworkAction
-	machines       []MachineAction
-	reconciliation ReconciliationPolicy
-	force          bool
+type stackChange struct {
+	operation stackOperation
+	target    stackTarget
+	networks  []networkAction
+	machines  []machineAction
+	force     bool
 }
-
-func (p Plan) Resource() mutation.ResourceRef {
-	return mutation.ResourceRef{Kind: mutation.ResourceStack, ID: p.target.StackName}
-}
-
-func (p Plan) Operation() Operation                 { return p.operation }
-func (p Plan) Target() Target                       { return p.target }
-func (p Plan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
-func (p Plan) Force() bool                          { return p.force }
-func (p Plan) Steps() []Step                        { return append([]Step(nil), p.steps...) }
-func (p Plan) NetworkActions() []NetworkAction      { return append([]NetworkAction(nil), p.networks...) }
-func (p Plan) MachineActions() []MachineAction      { return append([]MachineAction(nil), p.machines...) }
 
 type UpTargets struct {
 	valid      bool
@@ -181,13 +144,13 @@ type DownOptions struct {
 	Source string
 }
 
-type ApplyResult struct {
+type Result struct {
 	ResourceIDs []string
 }
 
 func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, error) {
 	if s.Store == nil {
-		return UpTargets{}, invalidPlan("stack store is unavailable")
+		return UpTargets{}, invalidStackOperation("stack store is unavailable")
 	}
 	newID := s.NewID
 	if newID == nil {
@@ -282,26 +245,24 @@ func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, 
 	return targets, nil
 }
 
-func (s StackService) PlanUp(config Config, targets UpTargets, request UpRequest) (Plan, error) {
+func (s StackService) resolveUpActions(config Config, targets UpTargets, request UpRequest) (stackChange, error) {
 	if !targets.valid || targets.stackName != config.Name || request.Config.Name != config.Name {
-		return Plan{}, invalidPlan("resolved stack targets do not match the request")
+		return stackChange{}, invalidStackOperation("resolved stack targets do not match the request")
 	}
-	plan := Plan{
-		valid: true, operation: OperationUp, target: Target{StackName: config.Name, Source: config.Source},
-		reconciliation: ReconciliationInspectExports,
+	change := stackChange{
+		operation: upOperation, target: stackTarget{StackName: config.Name, Source: config.Source},
 	}
 	for _, localName := range SortedKeys(config.Networks) {
 		name := NetworkName(localName, config.Networks[localName])
 		network, ok := targets.networks[name]
 		if !ok {
-			return Plan{}, invalidPlan("resolved network targets are incomplete")
+			return stackChange{}, invalidStackOperation("resolved network targets are incomplete")
 		}
-		action := ActionRetain
+		action := actionRetain
 		if targets.networkNew[name] {
-			action = ActionCreate
-			plan.steps = append(plan.steps, StepCreateNetwork)
+			action = actionCreate
 		}
-		plan.networks = append(plan.networks, NetworkAction{Network: network, Action: action})
+		change.networks = append(change.networks, networkAction{Network: network, Action: action})
 	}
 	for _, name := range SortedKeys(targets.networks) {
 		if !targets.networkNew[name] {
@@ -317,71 +278,65 @@ func (s StackService) PlanUp(config Config, targets UpTargets, request UpRequest
 		if declared {
 			continue
 		}
-		plan.networks = append(plan.networks, NetworkAction{Network: targets.networks[name], Action: ActionCreate})
-		plan.steps = append(plan.steps, StepCreateNetwork)
+		change.networks = append(change.networks, networkAction{Network: targets.networks[name], Action: actionCreate})
 	}
 	order, err := config.VMOrder()
 	if err != nil {
-		return Plan{}, err
+		return stackChange{}, err
 	}
 	for _, name := range order {
 		target, ok := targets.machines[name]
 		resolved, resolvedOK := request.Machines[name]
 		if !ok || !resolvedOK || resolved.Spec.ID != target.ID || resolved.Spec.Name != name || resolved.Spec.Stack != config.Name || resolved.Image.ID != resolved.Spec.Image.ID {
-			return Plan{}, invalidPlan("resolved machine targets are incomplete or inconsistent")
+			return stackChange{}, invalidStackOperation("resolved machine targets are incomplete or inconsistent")
 		}
-		action := ActionCreate
+		action := actionCreate
 		state := domain.MachineStopped
 		if target.existing != nil {
 			if field, different := machinespec.FirstMachineDifference(resolved.Spec, *target.existing); different {
-				return Plan{}, machineChanged(target.existing.Name, machineDriftLabel(field))
+				return stackChange{}, machineChanged(target.existing.Name, machineDriftLabel(field))
 			}
 			state = target.existing.State
-			action = ActionRetain
+			action = actionRetain
 			if state == domain.MachineStopped {
-				action = ActionStart
+				action = actionStart
 			}
 		}
-		plan.machines = append(plan.machines, MachineAction{
+		change.machines = append(change.machines, machineAction{
 			ID: target.ID, Name: name, Action: action, CurrentState: state,
 			WaitReady: resolved.WaitReady, ReadyTimeout: resolved.ReadyTimeout,
 		})
-		switch action {
-		case ActionCreate:
-			plan.steps = append(plan.steps, StepCreateMachine)
-		case ActionStart:
-			plan.steps = append(plan.steps, StepStartMachine)
-		}
-		if resolved.WaitReady {
-			plan.steps = append(plan.steps, StepWaitMachineReady)
-		}
 	}
-	plan.steps = append(plan.steps, StepInspectNetworkExport)
-	return plan, nil
+	return change, nil
 }
 
-func (s StackService) ApplyUp(ctx context.Context, plan Plan, request UpRequest) (ApplyResult, error) {
-	if err := validateApply(plan, request.Config.Name, OperationUp); err != nil {
-		return ApplyResult{}, err
+func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, request UpRequest) (Result, error) {
+	change, err := s.resolveUpActions(config, targets, request)
+	if err != nil {
+		return Result{}, err
 	}
+	return s.executeUp(ctx, change, request)
+}
+
+func (s StackService) executeUp(ctx context.Context, change stackChange, request UpRequest) (Result, error) {
 	if s.Runtime == nil {
-		return ApplyResult{}, invalidPlan("stack runtime is unavailable")
+		return Result{}, invalidStackOperation("stack runtime is unavailable")
 	}
-	if len(request.Machines) != len(plan.machines) {
-		return ApplyResult{}, invalidPlan("stack apply request does not match its plan")
+	if len(request.Machines) != len(change.machines) {
+		return Result{}, invalidStackOperation("resolved machine inputs are incomplete")
 	}
-	for _, action := range plan.machines {
+	for _, action := range change.machines {
 		resolved, ok := request.Machines[action.Name]
 		if !ok || resolved.Spec.ID != action.ID || resolved.WaitReady != action.WaitReady || resolved.ReadyTimeout != action.ReadyTimeout {
-			return ApplyResult{}, invalidPlan("stack apply request does not match its plan")
+			return Result{}, invalidStackOperation("resolved machine inputs are inconsistent")
 		}
 	}
-	if err := s.validateUpSnapshot(ctx, plan, request); err != nil {
-		return ApplyResult{}, err
+	if err := s.validateUpSnapshot(ctx, change, request); err != nil {
+		return Result{}, err
 	}
-	result := ApplyResult{}
-	for _, action := range plan.networks {
-		if action.Action != ActionCreate {
+	result := Result{}
+	for _, action := range change.networks {
+		if action.Action != actionCreate {
 			continue
 		}
 		if err := s.Runtime.CreateNetwork(ctx, action.Network); err != nil {
@@ -389,16 +344,16 @@ func (s StackService) ApplyUp(ctx context.Context, plan Plan, request UpRequest)
 		}
 		result.ResourceIDs = append(result.ResourceIDs, action.Network.ID)
 	}
-	for _, action := range plan.machines {
+	for _, action := range change.machines {
 		resolved := request.Machines[action.Name]
 		switch action.Action {
-		case ActionCreate:
+		case actionCreate:
 			machine, err := s.Runtime.CreateMachine(ctx, resolved)
 			if err != nil {
 				return result, err
 			}
 			result.ResourceIDs = append(result.ResourceIDs, machine.ID)
-		case ActionStart:
+		case actionStart:
 			machine, err := s.Runtime.StartMachine(ctx, action.ID, action.WaitReady)
 			if err != nil {
 				return result, err
@@ -417,22 +372,22 @@ func (s StackService) ApplyUp(ctx context.Context, plan Plan, request UpRequest)
 	return result, nil
 }
 
-func (s StackService) PlanStop(ctx context.Context, config Config, selected []string) (Plan, error) {
+func (s StackService) resolveStopActions(ctx context.Context, config Config, selected []string) (stackChange, error) {
 	if s.Store == nil {
-		return Plan{}, invalidPlan("stack store is unavailable")
+		return stackChange{}, invalidStackOperation("stack store is unavailable")
 	}
 	wanted := make(map[string]bool, len(selected))
 	for _, name := range selected {
 		if _, ok := config.VMs[name]; !ok {
-			return Plan{}, stackMachineNotFound(config.Name, name)
+			return stackChange{}, stackMachineNotFound(config.Name, name)
 		}
 		wanted[name] = true
 	}
 	order, err := config.VMOrder()
 	if err != nil {
-		return Plan{}, err
+		return stackChange{}, err
 	}
-	plan := Plan{valid: true, operation: OperationStop, target: Target{StackName: config.Name, Source: config.Source}, reconciliation: ReconciliationNone}
+	change := stackChange{operation: stopOperation, target: stackTarget{StackName: config.Name, Source: config.Source}}
 	for index := len(order) - 1; index >= 0; index-- {
 		name := order[index]
 		if len(wanted) != 0 && !wanted[name] {
@@ -440,38 +395,42 @@ func (s StackService) PlanStop(ctx context.Context, config Config, selected []st
 		}
 		machine, err := s.Store.Resolve(ctx, name)
 		if errors.Is(err, identifier.ErrNotFound) {
-			plan.machines = append(plan.machines, MachineAction{Name: name, Action: ActionRetain})
+			change.machines = append(change.machines, machineAction{Name: name, Action: actionRetain})
 			continue
 		}
 		if err != nil {
-			return Plan{}, err
+			return stackChange{}, err
 		}
 		if machine.Stack != config.Name {
-			return Plan{}, machineOwnershipError(name, config.Name, machine.Stack)
+			return stackChange{}, machineOwnershipError(name, config.Name, machine.Stack)
 		}
 		if machine.State == domain.MachineStopped {
-			plan.machines = append(plan.machines, MachineAction{ID: machine.ID, Name: name, Action: ActionRetain, CurrentState: machine.State})
+			change.machines = append(change.machines, machineAction{ID: machine.ID, Name: name, Action: actionRetain, CurrentState: machine.State})
 			continue
 		}
-		plan.machines = append(plan.machines, MachineAction{ID: machine.ID, Name: name, Action: ActionStop, CurrentState: machine.State})
-		plan.steps = append(plan.steps, StepStopMachine)
+		change.machines = append(change.machines, machineAction{ID: machine.ID, Name: name, Action: actionStop, CurrentState: machine.State})
 	}
-	return plan, nil
+	return change, nil
 }
 
-func (s StackService) ApplyStop(ctx context.Context, plan Plan) (ApplyResult, error) {
-	if err := validateApply(plan, plan.target.StackName, OperationStop); err != nil {
-		return ApplyResult{}, err
+func (s StackService) Stop(ctx context.Context, config Config, selected []string) (Result, error) {
+	change, err := s.resolveStopActions(ctx, config, selected)
+	if err != nil {
+		return Result{}, err
 	}
+	return s.executeStop(ctx, change)
+}
+
+func (s StackService) executeStop(ctx context.Context, change stackChange) (Result, error) {
 	if s.Runtime == nil {
-		return ApplyResult{}, invalidPlan("stack runtime is unavailable")
+		return Result{}, invalidStackOperation("stack runtime is unavailable")
 	}
-	if err := s.validateStopSnapshot(ctx, plan); err != nil {
-		return ApplyResult{}, err
+	if err := s.validateStopSnapshot(ctx, change); err != nil {
+		return Result{}, err
 	}
-	result := ApplyResult{}
-	for _, action := range plan.machines {
-		if action.Action != ActionStop {
+	result := Result{}
+	for _, action := range change.machines {
+		if action.Action != actionStop {
 			continue
 		}
 		machine, err := s.Runtime.StopMachine(ctx, action.ID)
@@ -483,17 +442,17 @@ func (s StackService) ApplyStop(ctx context.Context, plan Plan) (ApplyResult, er
 	return result, nil
 }
 
-func (s StackService) PlanDown(ctx context.Context, config Config, options DownOptions) (Plan, error) {
+func (s StackService) resolveDownActions(ctx context.Context, config Config, options DownOptions) (stackChange, error) {
 	if s.Store == nil {
-		return Plan{}, invalidPlan("stack store is unavailable")
+		return stackChange{}, invalidStackOperation("stack store is unavailable")
 	}
 	machines, err := s.Store.List(ctx)
 	if err != nil {
-		return Plan{}, err
+		return stackChange{}, err
 	}
 	networks, err := s.Store.ListNetworks(ctx)
 	if err != nil {
-		return Plan{}, err
+		return stackChange{}, err
 	}
 	ownedMachines := make(map[string]domain.Machine)
 	for _, machine := range machines {
@@ -508,51 +467,49 @@ func (s StackService) PlanDown(ctx context.Context, config Config, options DownO
 		}
 	}
 	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines); err != nil {
-		return Plan{}, err
+		return stackChange{}, err
 	}
-	plan := Plan{
-		valid: true, operation: OperationDown, target: Target{StackName: config.Name, Source: config.Source},
-		reconciliation: ReconciliationNone, force: options.Force,
+	change := stackChange{
+		operation: downOperation, target: stackTarget{StackName: config.Name, Source: config.Source}, force: options.Force,
 	}
 	for _, machine := range orderedOwnedMachines(config, ownedMachines) {
-		action := ActionStop
-		step := StepStopMachine
+		action := actionStop
 		if options.Force {
-			action, step = ActionKill, StepKillMachine
+			action = actionKill
 		}
-		if machine.State != domain.MachineStopped {
-			plan.steps = append(plan.steps, step)
-		}
-		plan.steps = append(plan.steps, StepDestroyMachine)
-		plan.machines = append(plan.machines, MachineAction{ID: machine.ID, Name: machine.Name, Action: action, CurrentState: machine.State})
+		change.machines = append(change.machines, machineAction{ID: machine.ID, Name: machine.Name, Action: action, CurrentState: machine.State})
 	}
 	networkNames := SortedKeys(ownedNetworks)
 	sort.Sort(sort.Reverse(sort.StringSlice(networkNames)))
 	for _, name := range networkNames {
-		plan.networks = append(plan.networks, NetworkAction{Network: ownedNetworks[name], Action: ActionDestroy})
-		plan.steps = append(plan.steps, StepDestroyNetwork)
+		change.networks = append(change.networks, networkAction{Network: ownedNetworks[name], Action: actionDestroy})
 	}
-	return plan, nil
+	return change, nil
 }
 
-func (s StackService) ApplyDown(ctx context.Context, plan Plan) (ApplyResult, error) {
-	if err := validateApply(plan, plan.target.StackName, OperationDown); err != nil {
-		return ApplyResult{}, err
+func (s StackService) Down(ctx context.Context, config Config, options DownOptions) (Result, error) {
+	change, err := s.resolveDownActions(ctx, config, options)
+	if err != nil {
+		return Result{}, err
 	}
+	return s.executeDown(ctx, change)
+}
+
+func (s StackService) executeDown(ctx context.Context, change stackChange) (Result, error) {
 	if s.Runtime == nil {
-		return ApplyResult{}, invalidPlan("stack runtime is unavailable")
+		return Result{}, invalidStackOperation("stack runtime is unavailable")
 	}
-	if err := s.validateDownSnapshot(ctx, plan); err != nil {
-		return ApplyResult{}, err
+	if err := s.validateDownSnapshot(ctx, change); err != nil {
+		return Result{}, err
 	}
-	result := ApplyResult{}
-	for _, action := range plan.machines {
+	result := Result{}
+	for _, action := range change.machines {
 		if action.CurrentState == domain.MachineStopped {
 			continue
 		}
 		var machine domain.Machine
 		var err error
-		if plan.force {
+		if change.force {
 			machine, err = s.Runtime.KillMachine(ctx, action.ID)
 		} else {
 			machine, err = s.Runtime.StopMachine(ctx, action.ID)
@@ -562,15 +519,15 @@ func (s StackService) ApplyDown(ctx context.Context, plan Plan) (ApplyResult, er
 		}
 		result.ResourceIDs = append(result.ResourceIDs, machine.ID)
 	}
-	for _, action := range plan.machines {
+	for _, action := range change.machines {
 		machine, err := s.Runtime.DestroyMachine(ctx, action.ID)
 		if err != nil {
 			return result, err
 		}
 		result.ResourceIDs = append(result.ResourceIDs, machine.ID)
 	}
-	for _, action := range plan.networks {
-		if err := s.Runtime.DestroyNetwork(ctx, action.Network, DownOptions{Force: plan.force, Source: plan.target.Source}); err != nil {
+	for _, action := range change.networks {
+		if err := s.Runtime.DestroyNetwork(ctx, action.Network, DownOptions{Force: change.force, Source: change.target.Source}); err != nil {
 			return result, err
 		}
 		result.ResourceIDs = append(result.ResourceIDs, action.Network.ID)
@@ -578,62 +535,62 @@ func (s StackService) ApplyDown(ctx context.Context, plan Plan) (ApplyResult, er
 	return result, nil
 }
 
-func (s StackService) validateUpSnapshot(ctx context.Context, plan Plan, request UpRequest) error {
+func (s StackService) validateUpSnapshot(ctx context.Context, change stackChange, request UpRequest) error {
 	if s.Store == nil {
-		return invalidPlan("stack store is unavailable")
+		return invalidStackOperation("stack store is unavailable")
 	}
-	for _, action := range plan.networks {
+	for _, action := range change.networks {
 		target := action.Network.ID
-		if action.Action == ActionCreate {
+		if action.Action == actionCreate {
 			target = action.Network.Name
 		}
 		current, err := s.Store.ResolveNetwork(ctx, target)
-		if action.Action == ActionCreate {
+		if action.Action == actionCreate {
 			if errors.Is(err, identifier.ErrNotFound) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			return stalePlan("network", action.Network.Name, "the planned identity is no longer absent")
+			return staleStack("network", action.Network.Name, "the expected identity is no longer absent")
 		}
 		if err != nil {
 			return err
 		}
 		if current != action.Network {
-			return stalePlan("network", action.Network.Name, "saved network configuration changed")
+			return staleStack("network", action.Network.Name, "saved network configuration changed")
 		}
 	}
-	for _, action := range plan.machines {
+	for _, action := range change.machines {
 		resolved := request.Machines[action.Name]
 		current, err := s.Store.Resolve(ctx, action.Name)
-		if action.Action == ActionCreate {
+		if action.Action == actionCreate {
 			if errors.Is(err, identifier.ErrNotFound) {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			return stalePlan("machine", action.Name, "the planned identity is no longer absent")
+			return staleStack("machine", action.Name, "the expected identity is no longer absent")
 		}
 		if err != nil {
 			return err
 		}
-		if current.ID != action.ID || current.Stack != plan.target.StackName || current.State != action.CurrentState {
-			return stalePlan("machine", action.Name, "saved identity, ownership, or lifecycle state changed")
+		if current.ID != action.ID || current.Stack != change.target.StackName || current.State != action.CurrentState {
+			return staleStack("machine", action.Name, "saved identity, ownership, or lifecycle state changed")
 		}
 		if _, different := machinespec.FirstMachineDifference(resolved.Spec, current); different {
-			return stalePlan("machine", action.Name, "saved machine configuration changed")
+			return staleStack("machine", action.Name, "saved machine configuration changed")
 		}
 	}
 	return nil
 }
 
-func (s StackService) validateStopSnapshot(ctx context.Context, plan Plan) error {
+func (s StackService) validateStopSnapshot(ctx context.Context, change stackChange) error {
 	if s.Store == nil {
-		return invalidPlan("stack store is unavailable")
+		return invalidStackOperation("stack store is unavailable")
 	}
-	for _, action := range plan.machines {
+	for _, action := range change.machines {
 		current, err := s.Store.Resolve(ctx, action.Name)
 		if action.ID == "" {
 			if errors.Is(err, identifier.ErrNotFound) {
@@ -642,21 +599,21 @@ func (s StackService) validateStopSnapshot(ctx context.Context, plan Plan) error
 			if err != nil {
 				return err
 			}
-			return stalePlan("machine", action.Name, "a previously absent machine appeared")
+			return staleStack("machine", action.Name, "a previously absent machine appeared")
 		}
 		if err != nil {
 			return err
 		}
-		if current.ID != action.ID || current.Stack != plan.target.StackName || current.State != action.CurrentState {
-			return stalePlan("machine", action.Name, "saved identity, ownership, or lifecycle state changed")
+		if current.ID != action.ID || current.Stack != change.target.StackName || current.State != action.CurrentState {
+			return staleStack("machine", action.Name, "saved identity, ownership, or lifecycle state changed")
 		}
 	}
 	return nil
 }
 
-func (s StackService) validateDownSnapshot(ctx context.Context, plan Plan) error {
+func (s StackService) validateDownSnapshot(ctx context.Context, change stackChange) error {
 	if s.Store == nil {
-		return invalidPlan("stack store is unavailable")
+		return invalidStackOperation("stack store is unavailable")
 	}
 	machines, err := s.Store.List(ctx)
 	if err != nil {
@@ -666,41 +623,41 @@ func (s StackService) validateDownSnapshot(ctx context.Context, plan Plan) error
 	if err != nil {
 		return err
 	}
-	plannedMachines := make(map[string]MachineAction, len(plan.machines))
-	for _, action := range plan.machines {
-		plannedMachines[action.Name] = action
+	expectedMachines := make(map[string]machineAction, len(change.machines))
+	for _, action := range change.machines {
+		expectedMachines[action.Name] = action
 	}
-	plannedNetworks := make(map[string]NetworkAction, len(plan.networks))
-	for _, action := range plan.networks {
-		plannedNetworks[action.Network.Name] = action
+	expectedNetworks := make(map[string]networkAction, len(change.networks))
+	for _, action := range change.networks {
+		expectedNetworks[action.Network.Name] = action
 	}
 	ownedMachines := make(map[string]domain.Machine)
 	for _, machine := range machines {
-		if machine.Stack != plan.target.StackName {
+		if machine.Stack != change.target.StackName {
 			continue
 		}
-		action, ok := plannedMachines[machine.Name]
+		action, ok := expectedMachines[machine.Name]
 		if !ok || action.ID != machine.ID || action.CurrentState != machine.State {
-			return stalePlan("machine", machine.Name, "owned machine set or lifecycle state changed")
+			return staleStack("machine", machine.Name, "owned machine set or lifecycle state changed")
 		}
 		ownedMachines[machine.Name] = machine
 	}
-	if len(ownedMachines) != len(plannedMachines) {
-		return stalePlan("stack", plan.target.StackName, "an owned machine disappeared")
+	if len(ownedMachines) != len(expectedMachines) {
+		return staleStack("stack", change.target.StackName, "an owned machine disappeared")
 	}
 	ownedNetworks := make(map[string]domain.Network)
 	for _, network := range networks {
-		if network.Stack != plan.target.StackName {
+		if network.Stack != change.target.StackName {
 			continue
 		}
-		action, ok := plannedNetworks[network.Name]
+		action, ok := expectedNetworks[network.Name]
 		if !ok || action.Network != network {
-			return stalePlan("network", network.Name, "owned network set or configuration changed")
+			return staleStack("network", network.Name, "owned network set or configuration changed")
 		}
 		ownedNetworks[network.Name] = network
 	}
-	if len(ownedNetworks) != len(plannedNetworks) {
-		return stalePlan("stack", plan.target.StackName, "an owned network disappeared")
+	if len(ownedNetworks) != len(expectedNetworks) {
+		return staleStack("stack", change.target.StackName, "an owned network disappeared")
 	}
 	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines); err != nil {
 		return err
@@ -771,22 +728,15 @@ func pairUsesNetwork(pair domain.NetworkPair, networkID string) bool {
 	return false
 }
 
-func validateApply(plan Plan, stackName string, operation Operation) error {
-	if !plan.valid || plan.operation != operation || plan.target.StackName == "" || plan.target.StackName != stackName {
-		return invalidPlan("plan does not match the stack operation")
-	}
-	return nil
+func invalidStackOperation(problem string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stack operation is unavailable", Fields: []diagnostic.Field{{Label: "problem", Value: problem}}}
 }
 
-func invalidPlan(problem string) error {
-	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stack lifecycle plan is invalid", Fields: []diagnostic.Field{{Label: "problem", Value: problem}}, Hint: "create a new stack plan before applying it", Cause: ErrInvalidPlan}
-}
-
-func stalePlan(resource, name, problem string) error {
+func staleStack(resource, name, problem string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeConflict, Summary: "stack changed after lifecycle planning",
+		Code: diagnostic.CodeConflict, Summary: "stack changed during the operation",
 		Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "change", Value: problem}},
-		Hint:   "inspect the stack and retry the operation", Cause: ErrInvalidPlan,
+		Hint:   "inspect the stack and retry the operation", Cause: ErrStackChanged,
 	}
 }
 

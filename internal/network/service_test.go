@@ -15,33 +15,14 @@ import (
 
 const testNetworkID = "aa000000-0000-4000-8000-000000000000"
 
-func TestNetworkServicePlansAndAppliesCreation(t *testing.T) {
+func TestNetworkServiceCreatesNetwork(t *testing.T) {
 	store := state.New(t.TempDir())
 	createdAt := time.Date(2026, time.August, 18, 12, 0, 0, 0, time.FixedZone("test", -7*60*60))
 	service := NewNetworkService(store, nil)
 	service.NewID = func() (string, error) { return testNetworkID, nil }
 	service.Now = func() time.Time { return createdAt }
 
-	plan, err := service.PlanCreation(CreationRequest{Name: "private", MTU: 1500})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := plan.Operation(), OperationCreate; got != want {
-		t.Fatalf("operation = %q, want %q", got, want)
-	}
-	if got, want := plan.Resource().ID, testNetworkID; got != want {
-		t.Fatalf("resource ID = %q, want %q", got, want)
-	}
-	if got, want := plan.Steps(), []LifecycleStep{StepRegisterNetwork}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("steps = %#v, want %#v", got, want)
-	}
-	steps := plan.Steps()
-	steps[0] = StepDestroyNetworkRuntime
-	if got := plan.Steps()[0]; got != StepRegisterNetwork {
-		t.Fatalf("mutating returned steps changed plan to %q", got)
-	}
-
-	created, err := service.ApplyCreation(t.Context(), plan)
+	created, err := service.Create(t.Context(), CreationRequest{Name: "private", MTU: 1500})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +40,9 @@ func TestNetworkServicePlansAndAppliesCreation(t *testing.T) {
 
 func TestNetworkServiceRejectsInvalidCreationMTU(t *testing.T) {
 	service := NewNetworkService(state.New(t.TempDir()), nil)
-	_, err := service.PlanCreation(CreationRequest{Name: "private", MTU: 100})
+	_, err := service.Create(t.Context(), CreationRequest{Name: "private", MTU: 100})
 	if err == nil {
-		t.Fatal("PlanCreation() unexpectedly succeeded")
+		t.Fatal("Create() unexpectedly succeeded")
 	}
 	const want = "network MTU is invalid\n  received MTU: 100\n  expected range: 576–65535"
 	if got := err.Error(); got != want {
@@ -71,9 +52,9 @@ func TestNetworkServiceRejectsInvalidCreationMTU(t *testing.T) {
 
 func TestNetworkServiceRejectsEmptyCreationName(t *testing.T) {
 	service := NewNetworkService(state.New(t.TempDir()), nil)
-	_, err := service.PlanCreation(CreationRequest{MTU: 1500})
+	_, err := service.Create(t.Context(), CreationRequest{MTU: 1500})
 	if err == nil {
-		t.Fatal("PlanCreation() unexpectedly succeeded")
+		t.Fatal("Create() unexpectedly succeeded")
 	}
 	const want = "network name is required\n  expected value: a non-empty network name"
 	if got := err.Error(); got != want {
@@ -90,9 +71,9 @@ func TestNetworkServiceRejectsDirectDestructionOfStackNetwork(t *testing.T) {
 	}
 	service := NewNetworkService(store, nil)
 
-	_, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: network.ID})
+	_, err := service.Destroy(t.Context(), DestructionRequest{Target: network.ID})
 	if err == nil {
-		t.Fatal("PlanDestruction() unexpectedly succeeded")
+		t.Fatal("Destroy() unexpectedly succeeded")
 	}
 	const want = "network is managed by a stack\n  network: private\n  stack: examples/demo/vm.yaml\n  hint: use 'vm stack down -f <path>' with the owning stack file"
 	if got := err.Error(); got != want {
@@ -119,20 +100,7 @@ func TestNetworkServiceRemovesStateBeforeRuntimeCleanup(t *testing.T) {
 		return nil
 	}}
 	service := NewNetworkService(store, runtime)
-	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: network.Name})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := plan.Steps(), []LifecycleStep{StepRemoveNetworkRecord, StepDestroyNetworkRuntime}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("steps = %#v, want %#v", got, want)
-	}
-	if got, want := plan.Compensations(), []LifecycleCompensation{{FailureStep: StepDestroyNetworkRuntime, Steps: []LifecycleStep{StepRestoreNetworkRecord}}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("compensations = %#v, want %#v", got, want)
-	}
-	if plan.Reconciliation() != ReconciliationInspectRuntime {
-		t.Fatalf("reconciliation = %q", plan.Reconciliation())
-	}
-	if _, err := service.ApplyDestruction(t.Context(), plan); err != nil {
+	if _, err := service.Destroy(t.Context(), DestructionRequest{Target: network.Name}); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.calls != 1 {
@@ -183,42 +151,6 @@ func TestNetworkServiceReportsRuntimeAndRollbackFailure(t *testing.T) {
 	}
 }
 
-func TestNetworkServiceRejectsStaleDestructionPlan(t *testing.T) {
-	store := state.New(t.TempDir())
-	network := testNetwork()
-	if err := store.AddNetwork(t.Context(), network); err != nil {
-		t.Fatal(err)
-	}
-	runtime := &recordingNetworkDestroyer{}
-	service := NewNetworkService(store, runtime)
-	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: network.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.RemoveNetwork(t.Context(), network.ID); err != nil {
-		t.Fatal(err)
-	}
-	network.MTU = 9000
-	if err := store.AddNetwork(t.Context(), network); err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = service.ApplyDestruction(t.Context(), plan)
-	if err == nil || !errors.Is(err, ErrInvalidLifecyclePlan) {
-		t.Fatalf("ApplyDestruction() error = %v", err)
-	}
-	const want = "network changed after lifecycle planning\n  network: private\n  change: saved network identity, ownership, or runtime locator changed\n  hint: inspect the network and retry the operation"
-	if got := err.Error(); got != want {
-		t.Fatalf("error = %q, want %q", got, want)
-	}
-	if runtime.calls != 0 {
-		t.Fatalf("runtime calls = %d, want 0", runtime.calls)
-	}
-	if _, resolveErr := store.ResolveNetwork(t.Context(), network.ID); resolveErr != nil {
-		t.Fatalf("changed network was removed: %v", resolveErr)
-	}
-}
-
 func TestNetworkServiceRejectsNetworkChangeInsideRemovalTransaction(t *testing.T) {
 	base := state.New(t.TempDir())
 	network := testNetwork()
@@ -228,40 +160,15 @@ func TestNetworkServiceRejectsNetworkChangeInsideRemovalTransaction(t *testing.T
 	store := &racingNetworkStore{Store: base}
 	runtime := &recordingNetworkDestroyer{}
 	service := NewNetworkService(store, runtime)
-	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: network.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = service.ApplyDestruction(t.Context(), plan)
-	if !errors.Is(err, ErrInvalidLifecyclePlan) || !strings.Contains(err.Error(), "changed after lifecycle planning") {
-		t.Fatalf("ApplyDestruction() error = %v", err)
+	_, err := service.Destroy(t.Context(), DestructionRequest{Target: network.ID})
+	if !errors.Is(err, ErrNetworkChanged) || !strings.Contains(err.Error(), "changed during the operation") {
+		t.Fatalf("Destroy() error = %v", err)
 	}
 	if runtime.calls != 0 {
 		t.Fatalf("runtime calls = %d, want 0", runtime.calls)
 	}
 	if current, resolveErr := base.ResolveNetwork(t.Context(), network.ID); resolveErr != nil || current.NamespacePID != 42 {
 		t.Fatalf("changed network = %#v, %v", current, resolveErr)
-	}
-}
-
-func TestNetworkServiceRejectsUninitializedPlans(t *testing.T) {
-	service := NewNetworkService(state.New(t.TempDir()), nil)
-	_, err := service.ApplyCreation(t.Context(), CreationPlan{})
-	if !errors.Is(err, ErrInvalidLifecyclePlan) {
-		t.Fatalf("ApplyCreation() error = %v", err)
-	}
-	const wantCreation = "network lifecycle plan is invalid\n  problem: network creation plan is uninitialized\n  hint: create a new network lifecycle plan before applying it"
-	if got := err.Error(); got != wantCreation {
-		t.Fatalf("creation error = %q, want %q", got, wantCreation)
-	}
-	_, err = service.ApplyDestruction(t.Context(), DestructionPlan{})
-	if !errors.Is(err, ErrInvalidLifecyclePlan) {
-		t.Fatalf("ApplyDestruction() error = %v", err)
-	}
-	const wantDestruction = "network lifecycle plan is invalid\n  problem: network destruction plan is uninitialized\n  hint: create a new network lifecycle plan before applying it"
-	if got := err.Error(); got != wantDestruction {
-		t.Fatalf("destruction error = %q, want %q", got, wantDestruction)
 	}
 }
 

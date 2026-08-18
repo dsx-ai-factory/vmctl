@@ -10,49 +10,16 @@ import (
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/mutation"
 )
 
-var ErrInvalidPublicationPlan = errors.New("invalid port publication plan")
+var ErrPublicationChanged = errors.New("machine changed during port publication")
 
-type PublicationTarget struct {
-	MachineID   string
-	State       domain.MachineState
-	Publication domain.PortPublication
+type publicationChange struct {
+	operation     operation
+	snapshot      publicationSnapshot
+	publication   domain.PortPublication
+	updateRuntime bool
 }
-
-type PublicationPlan struct {
-	valid          bool
-	operation      Operation
-	snapshot       publicationSnapshot
-	publication    domain.PortPublication
-	steps          []Step
-	compensations  []Compensation
-	reconciliation ReconciliationPolicy
-}
-
-func (p PublicationPlan) Resource() mutation.ResourceRef {
-	return mutation.ResourceRef{Kind: mutation.ResourceMachine, ID: p.snapshot.MachineID}
-}
-
-func (p PublicationPlan) Operation() Operation { return p.operation }
-
-func (p PublicationPlan) Target() PublicationTarget {
-	return PublicationTarget{MachineID: p.snapshot.MachineID, State: p.snapshot.State, Publication: p.publication}
-}
-
-func (p PublicationPlan) Steps() []Step { return append([]Step(nil), p.steps...) }
-
-func (p PublicationPlan) Compensations() []Compensation {
-	result := make([]Compensation, len(p.compensations))
-	for index, compensation := range p.compensations {
-		result[index] = compensation
-		result[index].Steps = append([]Step(nil), compensation.Steps...)
-	}
-	return result
-}
-
-func (p PublicationPlan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
 
 type PublicationResult struct {
 	Machine     domain.Machine
@@ -79,23 +46,23 @@ type publicationService struct {
 	Runtime backend.PortPublisher
 }
 
-func (s publicationService) PlanPublish(ctx context.Context, target string, publication domain.PortPublication) (PublicationPlan, error) {
+func (s publicationService) preparePublish(ctx context.Context, target string, publication domain.PortPublication) (publicationChange, error) {
 	if s.Store == nil {
-		return PublicationPlan{}, invalidPublicationPlan("machine store is unavailable")
+		return publicationChange{}, invalidPublicationOperation("machine store is unavailable")
 	}
 	machine, err := s.Store.Resolve(ctx, target)
 	if err != nil {
-		return PublicationPlan{}, err
+		return publicationChange{}, err
 	}
 	if machine.State != domain.MachineRunning {
-		return PublicationPlan{}, &diagnostic.Error{
+		return publicationChange{}, &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "port cannot be published for a stopped machine",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "running"}},
 			Hint:   fmt.Sprintf("start the machine with 'vm start %s' and retry", machine.Name),
 		}
 	}
 	if !machine.AllowEgress {
-		return PublicationPlan{}, &diagnostic.Error{
+		return publicationChange{}, &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "port publishing requires an egress NIC",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
 			Hint:   "add '--allow-egress' when creating or running the machine",
@@ -103,7 +70,7 @@ func (s publicationService) PlanPublish(ctx context.Context, target string, publ
 	}
 	for _, existing := range machine.Publications {
 		if sameHostPort(existing, publication) {
-			return PublicationPlan{}, &diagnostic.Error{
+			return publicationChange{}, &diagnostic.Error{
 				Code: diagnostic.CodeConflict, Summary: "host port is already published",
 				Fields: []diagnostic.Field{{Label: "host endpoint", Value: endpoint(existing)}, {Label: "existing machine", Value: machine.Name}, {Label: "existing guest port", Value: strconv.Itoa(existing.GuestPort)}},
 				Hint:   "choose another host port or remove the existing publication",
@@ -111,101 +78,93 @@ func (s publicationService) PlanPublish(ctx context.Context, target string, publ
 		}
 	}
 	if s.Runtime == nil {
-		return PublicationPlan{}, publicationUnsupported()
+		return publicationChange{}, publicationUnsupported()
 	}
-	return PublicationPlan{
-		valid: true, operation: OperationPublish, snapshot: snapshotPublicationMachine(machine), publication: publication,
-		steps:          []Step{StepPublishPortRuntime, StepSavePortPublication},
-		compensations:  []Compensation{{FailureStep: StepSavePortPublication, Steps: []Step{StepUnpublishPortRuntime}}},
-		reconciliation: ReconciliationInspectRuntime,
+	return publicationChange{
+		operation: operationPublish, snapshot: snapshotPublicationMachine(machine), publication: publication, updateRuntime: true,
 	}, nil
 }
 
-func (s publicationService) PlanUnpublish(ctx context.Context, hostPort int) (PublicationPlan, error) {
+func (s publicationService) prepareUnpublish(ctx context.Context, hostPort int) (publicationChange, error) {
 	if s.Store == nil {
-		return PublicationPlan{}, invalidPublicationPlan("machine store is unavailable")
+		return publicationChange{}, invalidPublicationOperation("machine store is unavailable")
 	}
 	machines, err := s.Store.List(ctx)
 	if err != nil {
-		return PublicationPlan{}, err
+		return publicationChange{}, err
 	}
 	for _, machine := range machines {
 		for _, publication := range machine.Publications {
 			if publication.Protocol == "tcp" && publication.HostPort == hostPort {
-				return s.planUnpublish(machine, publication)
+				return s.prepareUnpublishForMachine(machine, publication)
 			}
 		}
 	}
-	return PublicationPlan{}, publicationNotFound(hostPort)
+	return publicationChange{}, publicationNotFound(hostPort)
 }
 
-func (s publicationService) planUnpublish(machine domain.Machine, publication domain.PortPublication) (PublicationPlan, error) {
-	steps := []Step{}
-	reconciliation := ReconciliationNone
-	if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
+func (s publicationService) prepareUnpublishForMachine(machine domain.Machine, publication domain.PortPublication) (publicationChange, error) {
+	updateRuntime := machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen
+	if updateRuntime {
 		if s.Runtime == nil {
-			return PublicationPlan{}, publicationUnsupported()
+			return publicationChange{}, publicationUnsupported()
 		}
-		steps = append(steps, StepUnpublishPortRuntime)
-		reconciliation = ReconciliationInspectRuntime
 	}
-	steps = append(steps, StepRemovePortPublication)
-	return PublicationPlan{
-		valid: true, operation: OperationUnpublish, snapshot: snapshotPublicationMachine(machine), publication: publication,
-		steps: steps, reconciliation: reconciliation,
+	return publicationChange{
+		operation: operationUnpublish, snapshot: snapshotPublicationMachine(machine), publication: publication, updateRuntime: updateRuntime,
 	}, nil
 }
 
-func (s publicationService) Apply(ctx context.Context, plan PublicationPlan) (PublicationResult, error) {
-	if err := s.validatePlan(plan); err != nil {
+func (s publicationService) execute(ctx context.Context, change publicationChange) (PublicationResult, error) {
+	if err := s.validateChange(change); err != nil {
 		return PublicationResult{}, err
 	}
-	machine, err := s.Store.Resolve(ctx, plan.snapshot.MachineID)
+	machine, err := s.Store.Resolve(ctx, change.snapshot.MachineID)
 	if err != nil {
 		return PublicationResult{}, err
 	}
-	if !publicationSnapshotEqual(machine, plan.snapshot) {
-		return PublicationResult{}, stalePublicationPlan(plan, "saved machine state or publications changed")
+	if !publicationSnapshotEqual(machine, change.snapshot) {
+		return PublicationResult{}, publicationChanged(change, "saved machine state or publications changed")
 	}
 
-	switch plan.operation {
-	case OperationPublish:
-		return s.applyPublish(ctx, plan, machine)
-	case OperationUnpublish:
-		return s.applyUnpublish(ctx, plan, machine)
+	switch change.operation {
+	case operationPublish:
+		return s.executePublish(ctx, change, machine)
+	case operationUnpublish:
+		return s.executeUnpublish(ctx, change, machine)
 	default:
-		return PublicationResult{}, invalidPublicationPlan("port publication operation is unknown")
+		return PublicationResult{}, invalidPublicationOperation("port publication operation is unknown")
 	}
 }
 
-func (s publicationService) applyPublish(ctx context.Context, plan PublicationPlan, machine domain.Machine) (PublicationResult, error) {
+func (s publicationService) executePublish(ctx context.Context, change publicationChange, machine domain.Machine) (PublicationResult, error) {
 	runtime := s.Runtime
-	if err := runtime.Publish(ctx, machine, plan.publication); err != nil {
+	if err := runtime.Publish(ctx, machine, change.publication); err != nil {
 		return PublicationResult{}, err
 	}
 	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		current.Publications = append(current.Publications, plan.publication)
+		current.Publications = append(current.Publications, change.publication)
 		return nil
 	})
 	if err == nil {
-		return PublicationResult{Machine: updated, Publication: plan.publication}, nil
+		return PublicationResult{Machine: updated, Publication: change.publication}, nil
 	}
-	rollbackErr := runtime.Unpublish(ctx, machine, plan.publication)
+	rollbackErr := runtime.Unpublish(ctx, machine, change.publication)
 	if rollbackErr == nil {
 		return PublicationResult{}, &diagnostic.Error{
 			Code: diagnostic.CodeInternal, Summary: "port publication could not be saved",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host endpoint", Value: endpoint(plan.publication)}, {Label: "recovery", Value: "the runtime change was rolled back"}},
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "host endpoint", Value: endpoint(change.publication)}, {Label: "recovery", Value: "the runtime change was rolled back"}},
 			Hint:   "retry the operation", Cause: err,
 		}
 	}
-	return PublicationResult{}, publicationStateDisagreement(machine, plan.publication, "publish port", "port is not published", "port is published", err, rollbackErr)
+	return PublicationResult{}, publicationStateDisagreement(machine, change.publication, "publish port", "port is not published", "port is published", err, rollbackErr)
 }
 
-func (s publicationService) applyUnpublish(ctx context.Context, plan PublicationPlan, machine domain.Machine) (PublicationResult, error) {
+func (s publicationService) executeUnpublish(ctx context.Context, change publicationChange, machine domain.Machine) (PublicationResult, error) {
 	runtimeRemoved := false
-	if plan.hasStep(StepUnpublishPortRuntime) {
+	if change.updateRuntime {
 		runtime := s.Runtime
-		if err := runtime.Unpublish(ctx, machine, plan.publication); err != nil {
+		if err := runtime.Unpublish(ctx, machine, change.publication); err != nil {
 			return PublicationResult{}, err
 		}
 		runtimeRemoved = true
@@ -213,7 +172,7 @@ func (s publicationService) applyUnpublish(ctx context.Context, plan Publication
 	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		kept := current.Publications[:0]
 		for _, candidate := range current.Publications {
-			if !sameHostPort(candidate, plan.publication) {
+			if !sameHostPort(candidate, change.publication) {
 				kept = append(kept, candidate)
 			}
 		}
@@ -221,17 +180,17 @@ func (s publicationService) applyUnpublish(ctx context.Context, plan Publication
 		return nil
 	})
 	if err != nil && runtimeRemoved {
-		return PublicationResult{}, publicationStateDisagreement(machine, plan.publication, "remove port publication", "port is published", "port is not published", err)
+		return PublicationResult{}, publicationStateDisagreement(machine, change.publication, "remove port publication", "port is published", "port is not published", err)
 	}
 	if err != nil {
 		return PublicationResult{}, err
 	}
-	return PublicationResult{Machine: updated, Publication: plan.publication}, nil
+	return PublicationResult{Machine: updated, Publication: change.publication}, nil
 }
 
 func (s publicationService) List(ctx context.Context, target string) ([]PublicationResult, error) {
 	if s.Store == nil {
-		return nil, invalidPublicationPlan("machine store is unavailable")
+		return nil, invalidPublicationOperation("machine store is unavailable")
 	}
 	var machines []domain.Machine
 	if target == "" {
@@ -258,7 +217,7 @@ func (s publicationService) List(ctx context.Context, target string) ([]Publicat
 
 func (s publicationService) Clear(ctx context.Context, target string) (domain.Machine, error) {
 	if s.Store == nil {
-		return domain.Machine{}, invalidPublicationPlan("machine store is unavailable")
+		return domain.Machine{}, invalidPublicationOperation("machine store is unavailable")
 	}
 	for {
 		machine, err := s.Store.Resolve(ctx, target)
@@ -268,53 +227,41 @@ func (s publicationService) Clear(ctx context.Context, target string) (domain.Ma
 		if len(machine.Publications) == 0 {
 			return machine, nil
 		}
-		plan, err := s.planUnpublish(machine, machine.Publications[0])
+		change, err := s.prepareUnpublishForMachine(machine, machine.Publications[0])
 		if err != nil {
 			return domain.Machine{}, err
 		}
-		if _, err := s.Apply(ctx, plan); err != nil {
+		if _, err := s.execute(ctx, change); err != nil {
 			return domain.Machine{}, err
 		}
 	}
 }
 
-func (s publicationService) validatePlan(plan PublicationPlan) error {
+func (s publicationService) validateChange(change publicationChange) error {
 	if s.Store == nil {
-		return invalidPublicationPlan("machine store is unavailable")
+		return invalidPublicationOperation("machine store is unavailable")
 	}
-	if !plan.valid || plan.snapshot.MachineID == "" || plan.publication.Protocol == "" {
-		return invalidPublicationPlan("port publication plan is uninitialized")
+	if change.snapshot.MachineID == "" || change.publication.Protocol == "" {
+		return invalidPublicationOperation("resolved port publication inputs are incomplete")
 	}
-	switch plan.operation {
-	case OperationPublish:
-		if plan.snapshot.State != domain.MachineRunning || !plan.hasStep(StepPublishPortRuntime) || !plan.hasStep(StepSavePortPublication) {
-			return invalidPublicationPlan("publish plan does not describe a running machine mutation")
+	switch change.operation {
+	case operationPublish:
+		if change.snapshot.State != domain.MachineRunning || !change.updateRuntime {
+			return invalidPublicationOperation("publishing requires a running machine")
 		}
 		if s.Runtime == nil {
-			return invalidPublicationPlan("port publication runtime is unavailable")
+			return invalidPublicationOperation("port publication runtime is unavailable")
 		}
-	case OperationUnpublish:
-		if !plan.hasStep(StepRemovePortPublication) {
-			return invalidPublicationPlan("unpublish plan does not remove saved state")
-		}
-		if plan.hasStep(StepUnpublishPortRuntime) {
+	case operationUnpublish:
+		if change.updateRuntime {
 			if s.Runtime == nil {
-				return invalidPublicationPlan("port publication runtime is unavailable")
+				return invalidPublicationOperation("port publication runtime is unavailable")
 			}
 		}
 	default:
-		return invalidPublicationPlan("port publication operation is unknown")
+		return invalidPublicationOperation("port publication operation is unknown")
 	}
 	return nil
-}
-
-func (p PublicationPlan) hasStep(want Step) bool {
-	for _, step := range p.steps {
-		if step == want {
-			return true
-		}
-	}
-	return false
 }
 
 func snapshotPublicationMachine(machine domain.Machine) publicationSnapshot {
@@ -329,10 +276,10 @@ func snapshotPublicationMachine(machine domain.Machine) publicationSnapshot {
 	}
 }
 
-func publicationSnapshotEqual(current domain.Machine, planned publicationSnapshot) bool {
-	return current.ID == planned.MachineID && current.Name == planned.MachineName && current.State == planned.State &&
-		current.AllowEgress == planned.AllowEgress && reflect.DeepEqual(current.Runtime, planned.Runtime) &&
-		reflect.DeepEqual(current.Publications, planned.Publications)
+func publicationSnapshotEqual(current domain.Machine, expected publicationSnapshot) bool {
+	return current.ID == expected.MachineID && current.Name == expected.MachineName && current.State == expected.State &&
+		current.AllowEgress == expected.AllowEgress && reflect.DeepEqual(current.Runtime, expected.Runtime) &&
+		reflect.DeepEqual(current.Publications, expected.Publications)
 }
 
 func sameHostPort(left, right domain.PortPublication) bool {
@@ -355,19 +302,18 @@ func publicationNotFound(hostPort int) error {
 	}
 }
 
-func invalidPublicationPlan(problem string) error {
+func invalidPublicationOperation(problem string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeInternal, Summary: "port publication plan is invalid",
+		Code: diagnostic.CodeInternal, Summary: "port publication operation is unavailable",
 		Fields: []diagnostic.Field{{Label: "problem", Value: problem}},
-		Hint:   "create a new port publication plan before applying it", Cause: ErrInvalidPublicationPlan,
 	}
 }
 
-func stalePublicationPlan(plan PublicationPlan, change string) error {
+func publicationChanged(operation publicationChange, change string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeConflict, Summary: "machine changed after port publication planning",
-		Fields: []diagnostic.Field{{Label: "machine", Value: plan.snapshot.MachineName}, {Label: "operation", Value: string(plan.operation)}, {Label: "change", Value: change}},
-		Hint:   "inspect the machine and retry the operation", Cause: ErrInvalidPublicationPlan,
+		Code: diagnostic.CodeConflict, Summary: "machine changed during port publication",
+		Fields: []diagnostic.Field{{Label: "machine", Value: operation.snapshot.MachineName}, {Label: "operation", Value: string(operation.operation)}, {Label: "change", Value: change}},
+		Hint:   "inspect the machine and retry the operation", Cause: ErrPublicationChanged,
 	}
 }
 

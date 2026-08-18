@@ -12,7 +12,6 @@ import (
 )
 
 var (
-	ErrInvalidPlan              = errors.New("invalid lifecycle plan")
 	ErrInvalidState             = errors.New("invalid machine state")
 	ErrRuntimeStateDisagreement = errors.New("machine runtime and saved state may disagree")
 )
@@ -23,19 +22,19 @@ type transitionService struct {
 	Network network.Manager
 }
 
-func (s transitionService) applyStart(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) executeStart(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
 	var attachment domain.NetworkAttachment
-	if plan.hasStep(StepPrepareNetwork) {
+	if change.prepareNetwork {
 		var err error
 		attachment, err = s.Network.Prepare(ctx, machine)
 		if err != nil {
 			return domain.Machine{}, err
 		}
 	}
-	runtime, err := s.Backend.Start(ctx, machine, attachment, plan.startOptions)
+	runtime, err := s.Backend.Start(ctx, machine, attachment, change.startOptions)
 	if err != nil {
 		var releaseErr error
-		if plan.hasStep(StepPrepareNetwork) {
+		if change.prepareNetwork {
 			releaseErr = s.Network.Release(ctx, attachment)
 		}
 		if releaseErr != nil {
@@ -45,11 +44,11 @@ func (s transitionService) applyStart(ctx context.Context, plan Plan, machine do
 	}
 
 	running, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.State != plan.target.CurrentState {
-			return stateRace("start", current, string(plan.target.CurrentState))
+		if current.State != change.target.CurrentState {
+			return stateRace("start", current, string(change.target.CurrentState))
 		}
 		current.Runtime = runtime
-		current.State = plan.target.ResultState
+		current.State = change.target.ResultState
 		current.ReadinessObservation = nil
 		current.HealthObservation = nil
 		return nil
@@ -59,7 +58,7 @@ func (s transitionService) applyStart(ctx context.Context, plan Plan, machine do
 		machine.State = domain.MachineRunning
 		stopErr := s.Backend.Stop(ctx, machine)
 		var releaseErr error
-		if plan.hasStep(StepPrepareNetwork) {
+		if change.prepareNetwork {
 			releaseErr = s.Network.Release(ctx, attachment)
 		}
 		if stopErr == nil && releaseErr == nil {
@@ -70,9 +69,9 @@ func (s transitionService) applyStart(ctx context.Context, plan Plan, machine do
 	return running, nil
 }
 
-func (s transitionService) applyStop(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) executeStop(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
 	resumed := false
-	if plan.hasStep(StepResumeRuntime) {
+	if change.resumeBeforeStop {
 		if err := s.Backend.Unfreeze(ctx, machine); err != nil {
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine could not be resumed before stopping", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required transition", Value: "frozen to running"}}, Hint: "retry unfreezing the machine before stopping it", Cause: err}
 		}
@@ -84,17 +83,17 @@ func (s transitionService) applyStop(ctx context.Context, plan Plan, machine dom
 		}
 		return domain.Machine{}, err
 	}
-	if plan.hasStep(StepReleaseNetwork) && machine.Runtime != nil {
+	if change.releaseNetwork && machine.Runtime != nil {
 		attachment := runtimeAttachment(machine.Runtime)
 		if err := s.Network.Release(ctx, attachment); err != nil {
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}, {Label: "cleanup failure", Value: "machine networking"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: err}
 		}
 	}
 	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.State != plan.target.CurrentState {
-			return stateRace("stop", current, string(plan.target.CurrentState))
+		if current.State != change.target.CurrentState {
+			return stateRace("stop", current, string(change.target.CurrentState))
 		}
-		current.State = plan.target.ResultState
+		current.State = change.target.ResultState
 		current.Runtime = nil
 		current.ReadinessObservation = nil
 		current.HealthObservation = nil
@@ -106,21 +105,21 @@ func (s transitionService) applyStop(ctx context.Context, plan Plan, machine dom
 	return updated, nil
 }
 
-func (s transitionService) applyKill(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) executeKill(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
 	if err := s.Backend.Kill(ctx, machine); err != nil {
 		return domain.Machine{}, err
 	}
-	if plan.hasStep(StepReleaseNetwork) && machine.Runtime != nil {
+	if change.releaseNetwork && machine.Runtime != nil {
 		attachment := runtimeAttachment(machine.Runtime)
 		if err := s.Network.Release(ctx, attachment); err != nil {
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}, {Label: "cleanup failure", Value: "machine networking"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: err}
 		}
 	}
 	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.State != plan.target.CurrentState {
-			return stateRace("force stop", current, string(plan.target.CurrentState))
+		if current.State != change.target.CurrentState {
+			return stateRace("force stop", current, string(change.target.CurrentState))
 		}
-		current.State = plan.target.ResultState
+		current.State = change.target.ResultState
 		current.Runtime = nil
 		current.ReadinessObservation = nil
 		current.HealthObservation = nil
@@ -140,15 +139,15 @@ func runtimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {
 	return attachment
 }
 
-func (s transitionService) applyFreeze(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) executeFreeze(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
 	if err := s.Backend.Freeze(ctx, machine); err != nil {
 		return domain.Machine{}, err
 	}
 	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.State != plan.target.CurrentState {
-			return stateRace("freeze", current, string(plan.target.CurrentState))
+		if current.State != change.target.CurrentState {
+			return stateRace("freeze", current, string(change.target.CurrentState))
 		}
-		current.State = plan.target.ResultState
+		current.State = change.target.ResultState
 		return nil
 	})
 	if err != nil {
@@ -157,15 +156,15 @@ func (s transitionService) applyFreeze(ctx context.Context, plan Plan, machine d
 	return updated, nil
 }
 
-func (s transitionService) applyUnfreeze(ctx context.Context, plan Plan, machine domain.Machine) (domain.Machine, error) {
+func (s transitionService) executeUnfreeze(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
 	if err := s.Backend.Unfreeze(ctx, machine); err != nil {
 		return domain.Machine{}, err
 	}
 	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
-		if current.State != plan.target.CurrentState {
-			return stateRace("unfreeze", current, string(plan.target.CurrentState))
+		if current.State != change.target.CurrentState {
+			return stateRace("unfreeze", current, string(change.target.CurrentState))
 		}
-		current.State = plan.target.ResultState
+		current.State = change.target.ResultState
 		return nil
 	})
 	if err != nil {
@@ -174,57 +173,57 @@ func (s transitionService) applyUnfreeze(ctx context.Context, plan Plan, machine
 	return updated, nil
 }
 
-func (s transitionService) Apply(ctx context.Context, plan Plan) (domain.Machine, error) {
-	if !validPlan(plan) || (plan.hasStep(StepPrepareNetwork) || plan.hasStep(StepReleaseNetwork)) && s.Network == nil {
-		return domain.Machine{}, invalidPlan(plan)
+func (s transitionService) execute(ctx context.Context, change transitionChange) (domain.Machine, error) {
+	if !validTransition(change) || (change.prepareNetwork || change.releaseNetwork) && s.Network == nil {
+		return domain.Machine{}, invalidMachineOperation(change)
 	}
-	machine, err := s.Store.Resolve(ctx, plan.target.MachineID)
+	machine, err := s.Store.Resolve(ctx, change.target.MachineID)
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	if machine.State != plan.target.CurrentState {
-		return domain.Machine{}, stateRace(operationLabel(plan.operation), &machine, string(plan.target.CurrentState))
+	if machine.State != change.target.CurrentState {
+		return domain.Machine{}, stateRace(operationLabel(change.operation), &machine, string(change.target.CurrentState))
 	}
-	switch plan.operation {
-	case OperationStart:
-		return s.applyStart(ctx, plan, machine)
-	case OperationStop:
-		return s.applyStop(ctx, plan, machine)
-	case OperationKill:
-		return s.applyKill(ctx, plan, machine)
-	case OperationFreeze:
-		return s.applyFreeze(ctx, plan, machine)
-	case OperationUnfreeze:
-		return s.applyUnfreeze(ctx, plan, machine)
+	switch change.operation {
+	case operationStart:
+		return s.executeStart(ctx, change, machine)
+	case operationStop:
+		return s.executeStop(ctx, change, machine)
+	case operationKill:
+		return s.executeKill(ctx, change, machine)
+	case operationFreeze:
+		return s.executeFreeze(ctx, change, machine)
+	case operationUnfreeze:
+		return s.executeUnfreeze(ctx, change, machine)
 	default:
-		return domain.Machine{}, invalidPlan(plan)
+		return domain.Machine{}, invalidMachineOperation(change)
 	}
 }
 
-func validPlan(plan Plan) bool {
-	if !plan.valid || plan.target.MachineID == "" || !stateAllowed(plan.operation, plan.target.CurrentState) {
+func validTransition(change transitionChange) bool {
+	if change.target.MachineID == "" || !stateAllowed(change.operation, change.target.CurrentState) {
 		return false
 	}
-	switch plan.operation {
-	case OperationStart, OperationUnfreeze:
-		return plan.target.ResultState == domain.MachineRunning
-	case OperationStop, OperationKill:
-		return plan.target.ResultState == domain.MachineStopped
-	case OperationFreeze:
-		return plan.target.ResultState == domain.MachineFrozen
+	switch change.operation {
+	case operationStart, operationUnfreeze:
+		return change.target.ResultState == domain.MachineRunning
+	case operationStop, operationKill:
+		return change.target.ResultState == domain.MachineStopped
+	case operationFreeze:
+		return change.target.ResultState == domain.MachineFrozen
 	default:
 		return false
 	}
 }
 
-func invalidPlan(plan Plan) error {
+func invalidMachineOperation(change transitionChange) error {
 	fields := []diagnostic.Field{}
-	if plan.operation != "" {
-		fields = append(fields, diagnostic.Field{Label: "operation", Value: string(plan.operation)})
+	if change.operation != "" {
+		fields = append(fields, diagnostic.Field{Label: "operation", Value: string(change.operation)})
 	}
 	return &diagnostic.Error{
-		Code: diagnostic.CodeInternal, Summary: "machine lifecycle plan is invalid",
-		Fields: fields, Hint: "create a new lifecycle plan before applying it", Cause: ErrInvalidPlan,
+		Code: diagnostic.CodeInternal, Summary: "machine lifecycle operation is unavailable",
+		Fields: fields,
 	}
 }
 

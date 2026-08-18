@@ -188,11 +188,7 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 			Spec: spec, Image: image, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
 		}
 	}
-	plan, err := service.PlanUp(config, targets, request)
-	if err != nil {
-		return c.fail(err)
-	}
-	result, err := service.ApplyUp(ctx, plan, request)
+	result, err := service.Up(ctx, config, targets, request)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -404,11 +400,7 @@ func oneLine(value string) string {
 
 func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []string) int {
 	service := c.stackService()
-	plan, err := service.PlanStop(ctx, config, selected)
-	if err != nil {
-		return c.fail(err)
-	}
-	result, err := service.ApplyStop(ctx, plan)
+	result, err := service.Stop(ctx, config, selected)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -420,11 +412,7 @@ func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []s
 
 func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force bool) int {
 	service := c.stackService()
-	plan, err := service.PlanDown(ctx, config, vmstack.DownOptions{Force: force, Source: config.Source})
-	if err != nil {
-		return c.fail(err)
-	}
-	result, err := service.ApplyDown(ctx, plan)
+	result, err := service.Down(ctx, config, vmstack.DownOptions{Force: force, Source: config.Source})
 	if err != nil {
 		return c.fail(err)
 	}

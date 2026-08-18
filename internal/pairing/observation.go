@@ -120,12 +120,12 @@ func (s PairingService) Reconcile(ctx context.Context, target string) (PairStatu
 	if err := ctx.Err(); err != nil {
 		return PairStatus{}, err
 	}
-	plan, err := s.PlanReconcile(ctx, target)
+	change, err := s.prepareReconcile(ctx, target)
 	if err != nil {
 		return PairStatus{}, err
 	}
 	reconcileContext, cancel := pairContext(ctx, s.ReconcileTimeout, defaultPairReconcileTimeout)
-	pair, err := s.ApplyReconcile(reconcileContext, plan)
+	pair, err := s.executeReconcile(reconcileContext, change)
 	cancel()
 	if err != nil {
 		return PairStatus{}, err

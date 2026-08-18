@@ -159,12 +159,12 @@ func TestPairingServiceRejectsInvalidEndpoints(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
 	service := PairingService{Store: store}
-	_, err := service.PlanOffer(t.Context(), network, OfferOptions{Endpoint: "fabric.example:51820"})
+	_, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "fabric.example:51820"})
 	want := "advertised endpoint is invalid\n" +
 		"  received endpoint: fabric.example:51820\n" +
 		"  expected format: <numeric-IP>:<port>"
 	if err == nil || err.Error() != want {
-		t.Fatalf("PlanOffer error = %q, want %q", err, want)
+		t.Fatalf("Offer error = %q, want %q", err, want)
 	}
 }
 

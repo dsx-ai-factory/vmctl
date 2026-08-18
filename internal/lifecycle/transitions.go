@@ -1,0 +1,157 @@
+package lifecycle
+
+import (
+	"context"
+
+	"github.com/awrenn/vm/internal/backend"
+	"github.com/awrenn/vm/internal/domain"
+)
+
+type MachineStore interface {
+	Resolve(context.Context, string) (domain.Machine, error)
+	VerifyMachineImage(context.Context, domain.Machine) error
+	Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error)
+}
+
+type operation string
+
+const (
+	operationCreate    operation = "create"
+	operationClone     operation = "clone"
+	operationStart     operation = "start"
+	operationStop      operation = "stop"
+	operationKill      operation = "kill"
+	operationFreeze    operation = "freeze"
+	operationUnfreeze  operation = "unfreeze"
+	operationPublish   operation = "publish"
+	operationUnpublish operation = "unpublish"
+	operationDestroy   operation = "destroy"
+)
+
+type transitionTarget struct {
+	MachineID    string
+	CurrentState domain.MachineState
+	ResultState  domain.MachineState
+}
+
+type transitionChange struct {
+	operation        operation
+	target           transitionTarget
+	prepareNetwork   bool
+	releaseNetwork   bool
+	resumeBeforeStop bool
+	startOptions     backend.StartOptions
+}
+
+func (s transitionService) prepareStart(ctx context.Context, target string, options ...backend.StartOptions) (transitionChange, error) {
+	machine, err := s.resolveTransition(ctx, target, operationStart)
+	if err != nil {
+		return transitionChange{}, err
+	}
+	if err := s.Store.VerifyMachineImage(ctx, machine); err != nil {
+		return transitionChange{}, err
+	}
+	return s.startChange(machine, options...), nil
+}
+
+func (s transitionService) startChange(machine domain.Machine, options ...backend.StartOptions) transitionChange {
+	change := newTransition(operationStart, machine, domain.MachineRunning)
+	if len(options) != 0 {
+		change.startOptions = options[0]
+	}
+	change.prepareNetwork = s.Network != nil
+	return change
+}
+
+func (s transitionService) prepareStop(ctx context.Context, target string) (transitionChange, error) {
+	machine, err := s.resolveTransition(ctx, target, operationStop)
+	if err != nil {
+		return transitionChange{}, err
+	}
+	change := newTransition(operationStop, machine, domain.MachineStopped)
+	change.resumeBeforeStop = machine.State == domain.MachineFrozen
+	change.releaseNetwork = s.Network != nil
+	return change, nil
+}
+
+func (s transitionService) prepareKill(ctx context.Context, target string) (transitionChange, error) {
+	machine, err := s.resolveTransition(ctx, target, operationKill)
+	if err != nil {
+		return transitionChange{}, err
+	}
+	change := newTransition(operationKill, machine, domain.MachineStopped)
+	change.releaseNetwork = s.Network != nil
+	return change, nil
+}
+
+func (s transitionService) prepareFreeze(ctx context.Context, target string) (transitionChange, error) {
+	machine, err := s.resolveTransition(ctx, target, operationFreeze)
+	if err != nil {
+		return transitionChange{}, err
+	}
+	return newTransition(operationFreeze, machine, domain.MachineFrozen), nil
+}
+
+func (s transitionService) prepareUnfreeze(ctx context.Context, target string) (transitionChange, error) {
+	machine, err := s.resolveTransition(ctx, target, operationUnfreeze)
+	if err != nil {
+		return transitionChange{}, err
+	}
+	return newTransition(operationUnfreeze, machine, domain.MachineRunning), nil
+}
+
+func newTransition(operation operation, machine domain.Machine, result domain.MachineState) transitionChange {
+	return transitionChange{
+		operation: operation,
+		target:    transitionTarget{MachineID: machine.ID, CurrentState: machine.State, ResultState: result},
+	}
+}
+
+func (s transitionService) resolveTransition(ctx context.Context, target string, operation operation) (domain.Machine, error) {
+	machine, err := s.Store.Resolve(ctx, target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	want := requiredState(operation)
+	if !stateAllowed(operation, machine.State) {
+		return domain.Machine{}, invalid(operationLabel(operation), &machine, want)
+	}
+	return machine, nil
+}
+
+func stateAllowed(operation operation, current domain.MachineState) bool {
+	switch operation {
+	case operationStart:
+		return current == domain.MachineStopped
+	case operationStop, operationKill:
+		return current == domain.MachineRunning || current == domain.MachineFrozen
+	case operationFreeze:
+		return current == domain.MachineRunning
+	case operationUnfreeze:
+		return current == domain.MachineFrozen
+	default:
+		return false
+	}
+}
+
+func requiredState(operation operation) string {
+	switch operation {
+	case operationStart:
+		return "stopped"
+	case operationStop, operationKill:
+		return "running or frozen"
+	case operationFreeze:
+		return "running"
+	case operationUnfreeze:
+		return "frozen"
+	default:
+		return "known"
+	}
+}
+
+func operationLabel(operation operation) string {
+	if operation == operationKill {
+		return "force stop"
+	}
+	return string(operation)
+}

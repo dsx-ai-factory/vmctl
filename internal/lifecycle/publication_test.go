@@ -3,13 +3,9 @@ package lifecycle
 import (
 	"context"
 	"errors"
-	"fmt"
-	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/mutation"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -33,7 +29,7 @@ func (s failingPublicationStore) Update(context.Context, string, func(*domain.Ma
 	return domain.Machine{}, s.err
 }
 
-func TestMachineServicePublishesAndUnpublishesWithTypedPlans(t *testing.T) {
+func TestMachineServicePublishesAndUnpublishes(t *testing.T) {
 	store := state.New(t.TempDir())
 	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
@@ -42,20 +38,7 @@ func TestMachineServicePublishesAndUnpublishesWithTypedPlans(t *testing.T) {
 	service := NewMachineService(store, nil, runtime, nil)
 	publication := testPublication(8080, 80)
 
-	publish, err := service.PlanPublish(t.Context(), "node", publication)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if publish.Resource() != (mutation.ResourceRef{Kind: mutation.ResourceMachine, ID: "machine-id"}) {
-		t.Fatalf("publish resource = %#v", publish.Resource())
-	}
-	if publish.Operation() != OperationPublish || !reflect.DeepEqual(publish.Steps(), []Step{StepPublishPortRuntime, StepSavePortPublication}) {
-		t.Fatalf("publish plan = operation %q, steps %#v", publish.Operation(), publish.Steps())
-	}
-	if !reflect.DeepEqual(publish.Compensations(), []Compensation{{FailureStep: StepSavePortPublication, Steps: []Step{StepUnpublishPortRuntime}}}) {
-		t.Fatalf("publish compensation = %#v", publish.Compensations())
-	}
-	result, err := service.ApplyPublication(t.Context(), publish)
+	result, err := service.Publish(t.Context(), "node", publication)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +50,7 @@ func TestMachineServicePublishesAndUnpublishesWithTypedPlans(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].Publication != publication {
 		t.Fatalf("listed publications = %#v, %v", listed, err)
 	}
-	unpublish, err := service.PlanUnpublish(t.Context(), publication.HostPort)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if unpublish.Operation() != OperationUnpublish || !reflect.DeepEqual(unpublish.Steps(), []Step{StepUnpublishPortRuntime, StepRemovePortPublication}) {
-		t.Fatalf("unpublish plan = operation %q, steps %#v", unpublish.Operation(), unpublish.Steps())
-	}
-	result, err = service.ApplyPublication(t.Context(), unpublish)
+	result, err = service.Unpublish(t.Context(), publication.HostPort)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,24 +59,6 @@ func TestMachineServicePublishesAndUnpublishesWithTypedPlans(t *testing.T) {
 	}
 	if got, want := join(runtime.commands), "publish,unpublish"; got != want {
 		t.Fatalf("runtime calls = %q, want %q", got, want)
-	}
-}
-
-func TestMachineServicePublicationPlanDoesNotCaptureGuestEnvironment(t *testing.T) {
-	store := state.New(t.TempDir())
-	machine := runningPublicationMachine()
-	machine.Env = map[string]string{"TOKEN": "publication-plan-secret"}
-	if err := store.Add(t.Context(), machine); err != nil {
-		t.Fatal(err)
-	}
-	service := NewMachineService(store, nil, &fakeBackend{}, nil)
-
-	plan, err := service.PlanPublish(t.Context(), "node", testPublication(8080, 80))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rendered := fmt.Sprintf("%#v", plan); strings.Contains(rendered, "publication-plan-secret") {
-		t.Fatalf("publication plan captured guest environment: %s", rendered)
 	}
 }
 
@@ -191,14 +149,14 @@ func TestMachineServiceUnpublishSaveFailureReportsDisagreement(t *testing.T) {
 	}
 }
 
-func TestMachineServiceRejectsStalePublicationPlanBeforeRuntime(t *testing.T) {
+func TestMachineServiceRejectsConcurrentPublicationChangeBeforeRuntime(t *testing.T) {
 	store := state.New(t.TempDir())
 	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &fakeBackend{}
 	service := NewMachineService(store, nil, runtime, nil)
-	plan, err := service.PlanPublish(t.Context(), "node", testPublication(8080, 80))
+	change, err := service.publications.preparePublish(t.Context(), "node", testPublication(8080, 80))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,20 +167,20 @@ func TestMachineServiceRejectsStalePublicationPlanBeforeRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyPublication(t.Context(), plan)
-	want := "machine changed after port publication planning\n" +
+	_, err = service.publications.execute(t.Context(), change)
+	want := "machine changed during port publication\n" +
 		"  machine: node\n" +
 		"  operation: publish\n" +
 		"  change: saved machine state or publications changed\n" +
 		"  hint: inspect the machine and retry the operation"
 	if err == nil || err.Error() != want {
-		t.Fatalf("ApplyPublication error = %q, want %q", err, want)
+		t.Fatalf("publication error = %q, want %q", err, want)
 	}
-	if !errors.Is(err, ErrInvalidPublicationPlan) {
-		t.Fatal("stale publication plan does not retain ErrInvalidPublicationPlan")
+	if !errors.Is(err, ErrPublicationChanged) {
+		t.Fatal("publication change does not retain ErrPublicationChanged")
 	}
 	if len(runtime.commands) != 0 {
-		t.Fatalf("stale plan mutated runtime: %#v", runtime.commands)
+		t.Fatalf("concurrent publication change mutated runtime: %#v", runtime.commands)
 	}
 }
 
@@ -259,29 +217,13 @@ func TestMachineServicePublicationValidationKeepsDiagnosticContract(t *testing.T
 	}
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 
-	_, err := service.PlanPublish(t.Context(), "node", testPublication(8080, 80))
+	_, err := service.Publish(t.Context(), "node", testPublication(8080, 80))
 	want := "port cannot be published for a stopped machine\n" +
 		"  machine: node\n" +
 		"  current state: stopped\n" +
 		"  required state: running\n" +
 		"  hint: start the machine with 'vm start node' and retry"
 	if err == nil || err.Error() != want {
-		t.Fatalf("PlanPublish error = %q, want %q", err, want)
-	}
-}
-
-func TestMachineServiceRejectsUninitializedPublicationPlan(t *testing.T) {
-	store := state.New(t.TempDir())
-	service := MachineService{publications: publicationService{Store: store, Runtime: &fakeBackend{}}}
-
-	_, err := service.ApplyPublication(t.Context(), PublicationPlan{})
-	want := "port publication plan is invalid\n" +
-		"  problem: port publication plan is uninitialized\n" +
-		"  hint: create a new port publication plan before applying it"
-	if err == nil || err.Error() != want {
-		t.Fatalf("ApplyPublication error = %q, want %q", err, want)
-	}
-	if !errors.Is(err, ErrInvalidPublicationPlan) {
-		t.Fatal("invalid publication plan does not retain ErrInvalidPublicationPlan")
+		t.Fatalf("Publish error = %q, want %q", err, want)
 	}
 }

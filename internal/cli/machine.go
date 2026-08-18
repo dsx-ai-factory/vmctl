@@ -104,11 +104,7 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 		Machine: machine, Image: &image, Start: true,
 		StartOptions: vmbackend.StartOptions{WaitForCloudInit: options.waitReady},
 	}
-	plan, err := service.PlanCreation(ctx, request)
-	if err != nil {
-		return c.fail(err)
-	}
-	running, err := service.ApplyCreation(ctx, plan, request)
+	running, err := service.Create(ctx, request)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -412,11 +408,7 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 	machine := machineFromResolvedSpec(resolved, time.Now().UTC())
 	service := c.machineService()
 	request := lifecycle.CreationRequest{Machine: machine, Image: registeredImage}
-	plan, err := service.PlanCreation(ctx, request)
-	if err != nil {
-		return c.fail(err)
-	}
-	created, err := service.ApplyCreation(ctx, plan, request)
+	created, err := service.Create(ctx, request)
 	if err != nil {
 		return c.fail(err)
 	}

@@ -187,26 +187,25 @@
 
 ## Mutation boundaries
 
-Non-trivial mutations use the common `resolve -> validate -> plan -> apply ->
-reconcile` vocabulary. Validation finishes before mutation when inputs permit
-it, SQLite transactions remain focused and exclude external I/O, and every
-external effect is idempotent, compensable, or durably visible for
-reconciliation. Plans are typed per resource and initially ephemeral; they do
-not contain raw credentials or guest environment values.
+Non-trivial mutations validate all knowable prerequisites before effects,
+recheck race-sensitive state at focused transaction boundaries, and reconcile
+saved intent with independently observed runtime. SQLite transactions exclude
+external I/O, and every external effect is idempotent, compensable, or durably
+visible for recovery.
 
 Domain resources remain passive saved or observed data. Named resource
 services such as `MachineService`, `StackService`, `ExportService`, and
-`PairingService` own their resource-specific plan and apply methods; they share
-the read-only plan view but do not implement one universal lifecycle executor.
-The CLI composes these capabilities statically, and generated private keys or
-resolved guest environment values remain outside inspectable plans.
+`PairingService` expose direct semantic methods and own their validation,
+effect ordering, compensation, and observation. The CLI composes these
+capabilities statically. Generated private keys and resolved guest environment
+values stay outside diagnostics, traces, provenance, and private snapshots.
 
 Saved configuration remains authoritative intent while process, kernel, peer,
 and probe observations are independently derived. Multi-resource stack and
 multi-target commands may retain successful partial progress, but retries must
 converge through canonical identity and ownership. The complete contract,
-current workflow inventory, justified exceptions, and migration gaps are in
-[mutation-pipeline.md](mutation-pipeline.md).
+current workflow inventory, failure behavior, and recovery guarantees are in
+[operations.md](operations.md).
 
 Machine creation resolves image metadata and stack or command overrides
 through the canonical desired-state model described in

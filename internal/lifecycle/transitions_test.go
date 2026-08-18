@@ -3,9 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,115 +12,14 @@ import (
 	"github.com/awrenn/vm/internal/state"
 )
 
-func TestStartPlanDescribesOrderedMutationWithoutMachineConfiguration(t *testing.T) {
-	store := state.New(t.TempDir())
-	machine := domain.Machine{
-		ID: "machine-id", Name: "node", State: domain.MachineStopped,
-		Env: map[string]string{"TOKEN": "sensitive-plan-test-value"},
-	}
-	if err := store.Add(t.Context(), machine); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := (transitionService{Store: store, Network: fakeNetwork{}}).PlanStart(t.Context(),
-		"node", backend.StartOptions{WaitForCloudInit: true})
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.Operation() != OperationStart {
-		t.Fatalf("operation = %q, want %q", plan.Operation(), OperationStart)
-	}
-	wantTarget := Target{MachineID: machine.ID, CurrentState: domain.MachineStopped, ResultState: domain.MachineRunning}
-	if plan.Target() != wantTarget {
-		t.Fatalf("target = %#v, want %#v", plan.Target(), wantTarget)
-	}
-	wantPrerequisites := []Prerequisite{PrerequisiteMachineState, PrerequisiteBackingImageHealthy}
-	if !reflect.DeepEqual(plan.Prerequisites(), wantPrerequisites) {
-		t.Fatalf("prerequisites = %#v, want %#v", plan.Prerequisites(), wantPrerequisites)
-	}
-	wantSteps := []Step{StepPrepareNetwork, StepStartRuntime, StepSaveRunningState}
-	if !reflect.DeepEqual(plan.Steps(), wantSteps) {
-		t.Fatalf("steps = %#v, want %#v", plan.Steps(), wantSteps)
-	}
-	wantCompensations := []Compensation{
-		{FailureStep: StepStartRuntime, Steps: []Step{StepReleaseNetwork}},
-		{FailureStep: StepSaveRunningState, Steps: []Step{StepStopRuntime, StepReleaseNetwork}},
-	}
-	if !reflect.DeepEqual(plan.Compensations(), wantCompensations) {
-		t.Fatalf("compensations = %#v, want %#v", plan.Compensations(), wantCompensations)
-	}
-	if plan.Reconciliation() != ReconciliationInspectRuntime {
-		t.Fatalf("reconciliation = %q, want %q", plan.Reconciliation(), ReconciliationInspectRuntime)
-	}
-	if !plan.StartOptions().WaitForCloudInit {
-		t.Fatal("start plan did not retain WaitForCloudInit")
-	}
-	if strings.Contains(fmt.Sprintf("%#v", plan), "sensitive-plan-test-value") {
-		t.Fatal("plan retained a guest environment value")
-	}
-
-	steps := plan.Steps()
-	steps[0] = StepKillRuntime
-	compensations := plan.Compensations()
-	compensations[0].Steps[0] = StepKillRuntime
-	if !reflect.DeepEqual(plan.Steps(), wantSteps) || !reflect.DeepEqual(plan.Compensations(), wantCompensations) {
-		t.Fatal("plan accessors exposed mutable internal slices")
-	}
-}
-
-func TestLifecyclePlansDescribeEachTransition(t *testing.T) {
-	tests := []struct {
-		name      string
-		state     domain.MachineState
-		operation Operation
-		plan      func(transitionService) (Plan, error)
-		steps     []Step
-		result    domain.MachineState
-	}{
-		{name: "stop running", state: domain.MachineRunning, operation: OperationStop,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanStop(t.Context(), "node") },
-			steps: []Step{StepStopRuntime, StepReleaseNetwork, StepSaveStoppedState}, result: domain.MachineStopped},
-		{name: "stop frozen", state: domain.MachineFrozen, operation: OperationStop,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanStop(t.Context(), "node") },
-			steps: []Step{StepResumeRuntime, StepStopRuntime, StepReleaseNetwork, StepSaveStoppedState}, result: domain.MachineStopped},
-		{name: "kill frozen", state: domain.MachineFrozen, operation: OperationKill,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanKill(t.Context(), "node") },
-			steps: []Step{StepKillRuntime, StepReleaseNetwork, StepSaveStoppedState}, result: domain.MachineStopped},
-		{name: "freeze", state: domain.MachineRunning, operation: OperationFreeze,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanFreeze(t.Context(), "node") },
-			steps: []Step{StepFreezeRuntime, StepSaveFrozenState}, result: domain.MachineFrozen},
-		{name: "unfreeze", state: domain.MachineFrozen, operation: OperationUnfreeze,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanUnfreeze(t.Context(), "node") },
-			steps: []Step{StepResumeRuntime, StepSaveRunningState}, result: domain.MachineRunning},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			store := state.New(t.TempDir())
-			if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: test.state}); err != nil {
-				t.Fatal(err)
-			}
-			plan, err := test.plan(transitionService{Store: store, Network: fakeNetwork{}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if plan.Operation() != test.operation || plan.Target().CurrentState != test.state || plan.Target().ResultState != test.result {
-				t.Fatalf("plan = operation %q, target %#v", plan.Operation(), plan.Target())
-			}
-			if !reflect.DeepEqual(plan.Steps(), test.steps) {
-				t.Fatalf("steps = %#v, want %#v", plan.Steps(), test.steps)
-			}
-		})
-	}
-}
-
-func TestApplyRejectsStalePlanBeforeRuntimeMutation(t *testing.T) {
+func TestTransitionRejectsStateChangeBeforeRuntimeMutation(t *testing.T) {
 	store := state.New(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &fakeBackend{}
 	service := transitionService{Store: store, Backend: runtime}
-	plan, err := service.PlanFreeze(t.Context(), "node")
+	change, err := service.prepareFreeze(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,21 +29,9 @@ func TestApplyRejectsStalePlanBeforeRuntimeMutation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.Apply(t.Context(), plan)
+	_, err = service.execute(t.Context(), change)
 	if !errors.Is(err, ErrInvalidState) {
-		t.Fatalf("Apply error = %v, want ErrInvalidState", err)
-	}
-	if len(runtime.commands) != 0 {
-		t.Fatalf("runtime commands = %#v, want none", runtime.commands)
-	}
-}
-
-func TestApplyRejectsUninitializedPlan(t *testing.T) {
-	store := state.New(t.TempDir())
-	runtime := &fakeBackend{}
-	_, err := (transitionService{Store: store, Backend: runtime}).Apply(t.Context(), Plan{})
-	if !errors.Is(err, ErrInvalidPlan) {
-		t.Fatalf("Apply error = %v, want ErrInvalidPlan", err)
+		t.Fatalf("execute error = %v, want ErrInvalidState", err)
 	}
 	if len(runtime.commands) != 0 {
 		t.Fatalf("runtime commands = %#v, want none", runtime.commands)
@@ -238,7 +123,7 @@ func (n orderedNetwork) Release(context.Context, domain.NetworkAttachment) error
 }
 func (orderedNetwork) Destroy(context.Context, domain.Network) error { return nil }
 
-func TestStartCompensatesStateFailureInPlannedOrder(t *testing.T) {
+func TestStartCompensatesStateFailureInExecutionOrder(t *testing.T) {
 	store := state.New(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)

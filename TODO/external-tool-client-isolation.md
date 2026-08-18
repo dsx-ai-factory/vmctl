@@ -3,8 +3,8 @@
 Status: in progress; design and shell-out guard complete; QEMU/QMP/process,
 Linux IP/namespace, WireGuard/VXLAN, `qemu-img`, Packer, SSH, host
 administration, and executable-readiness behavior are extracted behind live
-and deterministic dry implementations; broader failure matrices and Plan/Apply
-retirement remain
+and deterministic dry implementations; broader integration failure matrices
+remain
 
 Priority: HIGH
 
@@ -15,11 +15,6 @@ third-party output parsing, process inspection, kernel mutation, and
 tool-specific failure handling. The largest examples are QEMU/QMP lifecycle,
 Linux network namespaces and `ip`, WireGuard pairing, `qemu-img`, Packer, SSH,
 and host setup tools.
-
-The resource-specific Plan/Apply model added a large white-box API without
-controlling external effects. Most callers construct a plan and immediately
-apply it; compensation still executes manually; and tests often assert step
-lists instead of exercising the actual orchestration and recovery behavior.
 
 VM needs thin, semantic packages around every third-party executable and
 protocol. Deterministic dry implementations of those packages should let the
@@ -59,8 +54,8 @@ retry, and reconciliation.
 - Run application and CLI integration tests against real temporary SQLite
   state and temporary filesystem roots plus dry tool implementations.
 - Preserve preflight validation, transaction-local race checks,
-  compensation, retry, and reconciliation guarantees while retiring exported
-  Plan/Apply APIs and the common mutation-plan abstraction.
+  compensation, retry, and reconciliation guarantees through direct resource
+  service methods.
 
 ## Non-goals
 
@@ -73,8 +68,8 @@ retry, and reconciliation.
 - Making simulated QEMU, networking, WireGuard, Packer, or SSH behavior a
   substitute for focused live acceptance.
 - Exposing raw command arguments as a public tool-package API.
-- Removing validation, stale-state detection, compensation, or reconciliation
-  merely because their current implementation is represented by a Plan type.
+- Removing validation, concurrent-state detection, compensation, or
+  reconciliation while changing orchestration boundaries.
 - Moving example scripts or guest-side commands into host tool packages.
 
 ## Proposed CLI and data model
@@ -124,10 +119,9 @@ effect point. It may optionally apply the simulated effect before returning an
 error so tests can represent ambiguous external outcomes. Error injection must
 be deterministic and must not rely on randomized synthetic response fields.
 
-Plans cease to be a public application feature. Services may retain unexported
-resolved inputs, snapshots, or ordered action lists when they clarify a
-multi-resource algorithm. Those values are implementation details rather than
-a common interface, serialization contract, or test target.
+Services may retain unexported resolved inputs, snapshots, or ordered action
+lists when they clarify a multi-resource algorithm. Those values are
+implementation details rather than a serialization contract or test target.
 
 ## Implementation phases
 
@@ -158,9 +152,9 @@ a common interface, serialization contract, or test target.
 8. Add failure matrices for pre-effect failure, partial effect, ambiguous
    success, observation failure, cleanup failure, interrupted retry, and
    multiple simultaneous cleanup failures.
-9. Collapse exported resource Plan/Apply pairs behind direct service methods,
-   remove `internal/mutation`, and replace step-list assertions with durable
-   state, action-trace, diagnostic, retry, and reconciliation assertions.
+9. Completed: expose direct resource-service methods, keep resolved operation
+   state private, and assert durable state, action traces, diagnostics, retry,
+   and reconciliation behavior.
 10. Update durable organization and testing documentation, record live
     acceptance evidence, and remove this TODO when all acceptance criteria are
     met.
@@ -205,8 +199,8 @@ a common interface, serialization contract, or test target.
 - Whole-workflow tests use real temporary SQLite and filesystem state and prove
   mutation order, rollback, retry, reconciliation, exact diagnostics, and exit
   status.
-- Application behavior no longer depends on exported Plan/Apply pairs or the
-  common mutation Plan interface.
+- Application behavior is exposed through direct semantic resource-service
+  methods.
 - Existing supported commands and live behavior remain unchanged.
 
 ## Risks
@@ -237,5 +231,3 @@ a common interface, serialization contract, or test target.
   process adapter.
 - Whether live client conformance tests should run under an explicit build tag
   or through the existing acceptance environment.
-- Which Plan/Apply family should be retired first after the QEMU and networking
-  integration suites establish coverage.

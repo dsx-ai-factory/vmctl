@@ -113,42 +113,34 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   owns runtime reconciliation, default-network materialization, saved
   network/export joins, lookup, bounded runtime inspection, and diagnostics for
   list, inspect, and reconcile; command adapters only render its results.
-- Typed, resource-specific mutation plans for network export/unexport and the
-  complete network-pair lifecycle. Plans expose canonical identities, ordered
-  effects, compensation, and reconciliation without generated private keys;
-  apply rejects stale snapshots, retains cleanup failures as related causes,
-  and keeps export observation failure distinct from committed intent. The
-  pair service also owns saved-state lookup, bounded runtime observation, and
-  post-reconcile status for pair list, inspect, and reconcile.
-- Completed common mutation-pipeline invariants across machine lifecycle and
-  port-publication, clone, stack, network lifecycle/export, and network-pair
-  services. Machine publication plans now keep lookup, stale-state validation,
-  QMP application, SQLite updates, rollback, listing, and destruction-time
-  clearing outside the CLI adapter. Machine destruction plans now compose
-  publication cleanup and kill transitions behind explicit force and
-  stack-ownership policy, then own row and storage removal with stale-snapshot
-  and orphan diagnostics. Direct, image-dependent, and stack-driven deletion
-  reuse that service. Machine clone now uses a secret-free source digest,
-  rechecks the definition before storage I/O and inside the registration
-  transaction, and cleans partial disk/config storage while retaining cleanup
-  failures. Network create/destroy now reuse one typed service from both direct
-  CLI and stack paths, with explicit stack ownership policy, stale-plan
-  rejection, and state restoration after runtime cleanup failure. Stack apply
-  now rechecks whole planned
-  resource sets and dependencies before its first effect; package tests cover
-  stale plans, immutable plan views, secret-free planning, compensation
-  failures, retry-preserving removal, and incomplete post-apply observation.
-- Typed image deletion and prune plans now keep version/dependency resolution,
-  forced machine destruction, transactional stale-catalog checks,
-  shared-artifact retention, filesystem deletion safety, and orphan diagnostics
-  behind `ImageService`. Direct and bulk CLI deletion reuse that boundary;
-  package tests cover dependency and catalog races, force policy, immutable
-  plan views, managed-path rejection, and post-catalog artifact failure.
-- Typed image build plans now keep managed-identity preparation, builder
-  invocation, and immutable catalog publication behind `ImageService`.
-  Publication repeats the legacy-image dependency guard in its SQLite write
-  transaction and removes a newly created managed artifact when that guard
-  detects drift introduced during the build.
+- Direct network export/unexport and network-pair operations own canonical
+  identity, ordered effects, compensation, retry, and reconciliation without
+  retaining generated private keys in intermediate state. Concurrent changes
+  are rejected before external effects, cleanup failures remain related
+  causes, and post-mutation observation remains distinct from committed intent.
+- Direct machine lifecycle, publication, clone, stack, network, pairing, and
+  image methods own their complete resource behavior. Machine publication
+  keeps lookup, concurrent-state validation, QMP changes, SQLite updates,
+  rollback, listing, and destruction-time clearing outside the CLI adapter.
+  Machine destruction composes publication cleanup and kill transitions behind
+  explicit force and stack-ownership policy, then owns row and storage removal
+  with conflict and orphan diagnostics. Machine clone uses a secret-free source
+  digest, rechecks the definition before storage I/O and inside registration,
+  and cleans partial disk/config storage while retaining cleanup failures.
+  Network create/destroy share one service across direct CLI and stack paths,
+  with explicit ownership policy and row restoration after runtime cleanup
+  failure. Stack methods recheck whole resource sets and dependencies before
+  their first effect; package tests cover conflicts, compensation failures,
+  retry-preserving removal, and incomplete post-mutation observation.
+- Direct image deletion and prune own version/dependency resolution, forced
+  machine destruction, transactional catalog checks, shared-artifact
+  retention, filesystem deletion safety, and orphan diagnostics. Direct and
+  bulk CLI deletion reuse that boundary; package tests cover dependency and
+  catalog races, force policy, managed-path rejection, and artifact failure.
+- Direct image build owns managed-identity preparation, builder invocation,
+  and immutable catalog publication. Publication repeats the legacy-image
+  dependency guard in its SQLite write transaction and removes a newly created
+  managed artifact when that guard detects drift introduced during the build.
 - Machine configuration is image-driven. `vm run` requires one image argument,
   stack VMs require `image`, and `vm create` retains image-less platform
   defaults of x86_64, two CPUs, and 2048 MiB. The former VM-profile commands,

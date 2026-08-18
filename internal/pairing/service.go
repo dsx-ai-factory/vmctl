@@ -60,19 +60,19 @@ type AcceptOptions struct {
 }
 
 func (s PairingService) Offer(ctx context.Context, network domain.Network, options OfferOptions) (domain.NetworkPair, Offer, error) {
-	plan, err := s.PlanOffer(ctx, network, options)
+	change, err := s.prepareOffer(ctx, network, options)
 	if err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
-	return s.ApplyOffer(ctx, plan)
+	return s.executeOffer(ctx, change)
 }
 
 func (s PairingService) Accept(ctx context.Context, network domain.Network, offer Offer, options AcceptOptions) (domain.NetworkPair, Response, error) {
-	plan, err := s.PlanAccept(ctx, network, offer, options)
+	change, err := s.prepareAccept(ctx, network, offer, options)
 	if err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
-	return s.ApplyAccept(ctx, plan)
+	return s.executeAccept(ctx, change)
 }
 
 func (s PairingService) materializePair(pair domain.NetworkPair) (domain.NetworkPair, error) {
@@ -104,19 +104,19 @@ func (s PairingService) cleanupUnregisteredPair(pair domain.NetworkPair, cause e
 }
 
 func (s PairingService) Complete(ctx context.Context, network domain.Network, response Response) (domain.NetworkPair, error) {
-	plan, err := s.PlanComplete(ctx, network, response)
+	change, err := s.prepareComplete(ctx, network, response)
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}
-	return s.ApplyComplete(ctx, plan)
+	return s.executeComplete(ctx, change)
 }
 
 func (s PairingService) Cancel(ctx context.Context, pair domain.NetworkPair) error {
-	plan, err := s.PlanCancel(ctx, pair.ID)
+	change, err := s.prepareCancel(ctx, pair.ID)
 	if err != nil {
 		return err
 	}
-	return s.ApplyCancel(ctx, plan)
+	return s.executeCancel(ctx, change)
 }
 
 func (s PairingService) cancel(ctx context.Context, pair domain.NetworkPair) error {
@@ -130,11 +130,11 @@ func (s PairingService) cancel(ctx context.Context, pair domain.NetworkPair) err
 }
 
 func (s PairingService) Remove(ctx context.Context, pair domain.NetworkPair) error {
-	plan, err := s.PlanRemove(ctx, pair.ID)
+	change, err := s.prepareRemove(ctx, pair.ID)
 	if err != nil {
 		return err
 	}
-	return s.ApplyRemove(ctx, plan)
+	return s.executeRemove(ctx, change)
 }
 
 func (s PairingService) remove(ctx context.Context, pair domain.NetworkPair) error {

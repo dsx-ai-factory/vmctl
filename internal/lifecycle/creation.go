@@ -10,7 +10,6 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/guestenv"
-	"github.com/awrenn/vm/internal/mutation"
 )
 
 type CreationStore interface {
@@ -32,56 +31,11 @@ type CreationRequest struct {
 	StartOptions backend.StartOptions
 }
 
-type CreationTarget struct {
-	MachineID   string
-	ImageID     string
-	ResultState domain.MachineState
-}
-
-type CreationPlan struct {
-	valid          bool
-	operation      Operation
-	target         CreationTarget
-	prerequisites  []Prerequisite
-	steps          []Step
-	compensations  []Compensation
-	reconciliation ReconciliationPolicy
-	startPlan      Plan
-}
-
-func (p CreationPlan) Operation() Operation   { return p.operation }
-func (p CreationPlan) Target() CreationTarget { return p.target }
-
-func (p CreationPlan) Resource() mutation.ResourceRef {
-	return mutation.ResourceRef{Kind: mutation.ResourceMachine, ID: p.target.MachineID}
-}
-
-func (p CreationPlan) Prerequisites() []Prerequisite {
-	return append([]Prerequisite(nil), p.prerequisites...)
-}
-
-func (p CreationPlan) Steps() []Step {
-	return append([]Step(nil), p.steps...)
-}
-
-func (p CreationPlan) Compensations() []Compensation {
-	result := make([]Compensation, len(p.compensations))
-	for index, compensation := range p.compensations {
-		result[index] = compensation
-		result[index].Steps = append([]Step(nil), compensation.Steps...)
-	}
-	return result
-}
-
-func (p CreationPlan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
-
-func (p CreationPlan) hasStep(want Step) bool {
-	for _, step := range p.steps {
-		if step == want {
-			return true
-		}
-	}
-	return false
+type creationChange struct {
+	prepareDisk        bool
+	prepareConfigDrive bool
+	start              bool
+	startChange        transitionChange
 }
 
 type creationService struct {
@@ -102,73 +56,32 @@ func newCreationService(store CreationStore, disk DiskPreparer, runtime transiti
 	}
 }
 
-func (s creationService) PlanCreation(ctx context.Context, request CreationRequest) (CreationPlan, error) {
+func (s creationService) prepare(ctx context.Context, request CreationRequest) (creationChange, error) {
 	if err := s.validateRequest(request); err != nil {
-		return CreationPlan{}, err
+		return creationChange{}, err
 	}
 	if err := s.store.ValidateMachineRegistration(ctx, request.Machine); err != nil {
-		return CreationPlan{}, err
+		return creationChange{}, err
 	}
-
-	operation := OperationCreate
-	resultState := domain.MachineStopped
-	if request.Start {
-		operation = OperationRun
-		resultState = domain.MachineRunning
-	}
-	plan := CreationPlan{
-		valid:     true,
-		operation: operation,
-		target: CreationTarget{
-			MachineID: request.Machine.ID, ResultState: resultState,
-		},
-		prerequisites: []Prerequisite{
-			PrerequisiteMachineConfigurationValid,
-			PrerequisiteCatalogConflictsAbsent,
-		},
-		reconciliation: ReconciliationNone,
-	}
-	if request.Image != nil {
-		plan.target.ImageID = request.Image.ID
-		plan.prerequisites = append(plan.prerequisites, PrerequisiteImageResolved)
-		plan.steps = append(plan.steps, StepPrepareMachineDisk)
-		plan.compensations = append(plan.compensations, Compensation{
-			FailureStep: StepPrepareMachineDisk,
-			Steps:       []Step{StepRemoveMachineStorage},
-		})
-		if len(request.Machine.Env) != 0 {
-			plan.steps = append(plan.steps, StepPrepareConfigDrive)
-			plan.compensations = append(plan.compensations, Compensation{
-				FailureStep: StepPrepareConfigDrive,
-				Steps:       []Step{StepRemoveMachineStorage},
-			})
-		}
-	}
-	plan.steps = append(plan.steps, StepRegisterMachine)
-	if request.Image != nil {
-		plan.compensations = append(plan.compensations, Compensation{
-			FailureStep: StepRegisterMachine,
-			Steps:       []Step{StepRemoveMachineStorage},
-		})
+	change := creationChange{
+		prepareDisk:        request.Image != nil,
+		prepareConfigDrive: request.Image != nil && len(request.Machine.Env) != 0,
+		start:              request.Start,
 	}
 	if request.Start {
 		if err := s.store.VerifyMachineImage(ctx, request.Machine); err != nil {
-			return CreationPlan{}, err
+			return creationChange{}, err
 		}
-		plan.prerequisites = append(plan.prerequisites, PrerequisiteBackingImageHealthy)
-		plan.startPlan = s.lifecycle.planStart(request.Machine, request.StartOptions)
-		plan.steps = append(plan.steps, plan.startPlan.steps...)
-		plan.compensations = append(plan.compensations, creationStartCompensations(plan.startPlan)...)
-		plan.reconciliation = plan.startPlan.reconciliation
+		change.startChange = s.lifecycle.startChange(request.Machine, request.StartOptions)
 	}
-	return plan, nil
+	return change, nil
 }
 
-func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, request CreationRequest) (domain.Machine, error) {
+func (s creationService) execute(ctx context.Context, change creationChange, request CreationRequest) (domain.Machine, error) {
 	if err := s.validateRequest(request); err != nil {
 		return domain.Machine{}, err
 	}
-	if err := validateCreationPlan(plan, request); err != nil {
+	if err := validateCreationChange(change, request); err != nil {
 		return domain.Machine{}, err
 	}
 	if err := s.store.ValidateMachineRegistration(ctx, request.Machine); err != nil {
@@ -177,7 +90,7 @@ func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 
 	machine := request.Machine
 	machineDir := ""
-	if plan.hasStep(StepPrepareMachineDisk) {
+	if change.prepareDisk {
 		machineDir = filepath.Join(s.store.Dir(), "machines", machine.ID)
 		diskPath, err := s.disk.Clone(ctx, *request.Image, machineDir)
 		if err != nil {
@@ -185,7 +98,7 @@ func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 		}
 		machine.DiskPath = diskPath
 	}
-	if plan.hasStep(StepPrepareConfigDrive) {
+	if change.prepareConfigDrive {
 		configDrivePath, err := s.createConfigDrive(machineDir, machine.ID, machine.Env)
 		if err != nil {
 			return domain.Machine{}, s.withStorageCleanup(machine, machineDir, "prepare config drive", err)
@@ -202,7 +115,7 @@ func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 		return machine, nil
 	}
 
-	running, err := s.lifecycle.Apply(ctx, plan.startPlan)
+	running, err := s.lifecycle.execute(ctx, change.startChange)
 	if err == nil {
 		return running, nil
 	}
@@ -218,42 +131,42 @@ func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 
 func (s creationService) validateRequest(request CreationRequest) error {
 	if s.store == nil {
-		return invalidCreationPlan("machine store is unavailable")
+		return invalidCreationOperation("machine store is unavailable")
 	}
 	if request.Machine.ID == "" {
-		return invalidCreationPlan("machine ID is empty")
+		return invalidCreationOperation("machine ID is empty")
 	}
 	if request.Machine.Name == "" {
-		return invalidCreationPlan("machine name is empty")
+		return invalidCreationOperation("machine name is empty")
 	}
 	if request.Machine.State != domain.MachineStopped || request.Machine.Runtime != nil {
-		return invalidCreationPlan("machine does not describe a stopped registration")
+		return invalidCreationOperation("machine does not describe a stopped registration")
 	}
 	if request.Machine.DiskPath != "" || request.Machine.ConfigDrivePath != "" {
-		return invalidCreationPlan("prepared storage paths are already populated")
+		return invalidCreationOperation("prepared storage paths are already populated")
 	}
 	if request.Image == nil && request.Machine.BackingImageID != "" {
-		return invalidCreationPlan("machine backing image is unresolved")
+		return invalidCreationOperation("machine backing image is unresolved")
 	}
 	if request.Image != nil && (request.Machine.Image != request.Image.Tag ||
 		request.Machine.BackingImageID != request.Image.ID ||
 		request.Machine.BackingImageHash != request.Image.Hash) {
-		return invalidCreationPlan("resolved image does not match the machine registration")
+		return invalidCreationOperation("resolved image does not match the machine registration")
 	}
 	if request.Image != nil && s.disk == nil {
-		return invalidCreationPlan("disk preparer is unavailable")
+		return invalidCreationOperation("disk preparer is unavailable")
 	}
 	if request.Image != nil && s.removeStorage == nil {
-		return invalidCreationPlan("machine storage cleanup is unavailable")
+		return invalidCreationOperation("machine storage cleanup is unavailable")
 	}
 	if request.Image != nil && len(request.Machine.Env) != 0 && s.createConfigDrive == nil {
-		return invalidCreationPlan("config drive preparer is unavailable")
+		return invalidCreationOperation("config drive preparer is unavailable")
 	}
 	if request.Start && request.Image == nil {
-		return invalidCreationPlan("run requires a resolved image")
+		return invalidCreationOperation("run requires a resolved image")
 	}
 	if request.Start && s.lifecycle.Backend == nil {
-		return invalidCreationPlan("machine runtime is unavailable")
+		return invalidCreationOperation("machine runtime is unavailable")
 	}
 	if err := guestenv.Validate(request.Machine.Env); err != nil {
 		return err
@@ -261,46 +174,18 @@ func (s creationService) validateRequest(request CreationRequest) error {
 	return nil
 }
 
-func validateCreationPlan(plan CreationPlan, request CreationRequest) error {
-	operation := OperationCreate
-	resultState := domain.MachineStopped
-	if request.Start {
-		operation = OperationRun
-		resultState = domain.MachineRunning
+func validateCreationChange(change creationChange, request CreationRequest) error {
+	if change.prepareDisk != (request.Image != nil) ||
+		change.prepareConfigDrive != (request.Image != nil && len(request.Machine.Env) != 0) ||
+		change.start != request.Start {
+		return invalidCreationOperation("resolved creation inputs are inconsistent")
 	}
-	imageID := ""
-	if request.Image != nil {
-		imageID = request.Image.ID
-	}
-	if !plan.valid || plan.operation != operation || plan.target.MachineID != request.Machine.ID ||
-		plan.target.ImageID != imageID || plan.target.ResultState != resultState ||
-		plan.hasStep(StepPrepareMachineDisk) != (request.Image != nil) ||
-		plan.hasStep(StepPrepareConfigDrive) != (request.Image != nil && len(request.Machine.Env) != 0) ||
-		request.Start != plan.startPlan.valid {
-		return invalidCreationPlan("plan does not match the resolved creation request")
-	}
-	if request.Start && (plan.startPlan.operation != OperationStart ||
-		plan.startPlan.target != (Target{MachineID: request.Machine.ID, CurrentState: domain.MachineStopped, ResultState: domain.MachineRunning}) ||
-		plan.startPlan.startOptions != request.StartOptions) {
-		return invalidCreationPlan("start plan does not match the resolved creation request")
+	if request.Start && (change.startChange.operation != operationStart ||
+		change.startChange.target != (transitionTarget{MachineID: request.Machine.ID, CurrentState: domain.MachineStopped, ResultState: domain.MachineRunning}) ||
+		change.startChange.startOptions != request.StartOptions) {
+		return invalidCreationOperation("resolved start inputs are inconsistent")
 	}
 	return nil
-}
-
-func creationStartCompensations(startPlan Plan) []Compensation {
-	cleanup := []Step{StepRemoveMachineRegistration, StepRemoveMachineStorage}
-	result := make([]Compensation, 0, len(startPlan.steps))
-	for _, failureStep := range startPlan.steps {
-		steps := make([]Step, 0, len(cleanup)+2)
-		for _, compensation := range startPlan.compensations {
-			if compensation.FailureStep == failureStep {
-				steps = append(steps, compensation.Steps...)
-			}
-		}
-		steps = append(steps, cleanup...)
-		result = append(result, Compensation{FailureStep: failureStep, Steps: steps})
-	}
-	return result
 }
 
 func (s creationService) withStorageCleanup(machine domain.Machine, machineDir, stage string, primary error) error {
@@ -360,10 +245,10 @@ func creationCleanupError(machine domain.Machine, stage string, primary error, c
 	}
 }
 
-func invalidCreationPlan(problem string) error {
+func invalidCreationOperation(problem string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeInternal, Summary: "machine creation plan is invalid",
+		Code: diagnostic.CodeInternal, Summary: "machine creation operation is unavailable",
 		Fields: []diagnostic.Field{{Label: "problem", Value: problem}},
-		Hint:   "retry the operation", Cause: ErrInvalidPlan,
+		Hint:   "retry the operation",
 	}
 }

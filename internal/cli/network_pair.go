@@ -57,13 +57,9 @@ func (c *CLI) networkPairOffer(ctx context.Context, args []string, options pairO
 		return c.fail(err)
 	}
 	service := c.pairService()
-	plan, err := service.PlanOffer(ctx, network, pairing.OfferOptions{
+	pair, offer, err := service.Offer(ctx, network, pairing.OfferOptions{
 		Endpoint: options.advertise, ListenPort: options.listenPort, MTU: options.mtu,
 	})
-	if err != nil {
-		return c.fail(err)
-	}
-	pair, offer, err := service.ApplyOffer(ctx, plan)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -109,13 +105,9 @@ func (c *CLI) networkPairAccept(ctx context.Context, args []string, options pair
 		return c.fail(err)
 	}
 	service := c.pairService()
-	plan, err := service.PlanAccept(ctx, network, offer, pairing.AcceptOptions{
+	pair, response, err := service.Accept(ctx, network, offer, pairing.AcceptOptions{
 		Endpoint: options.advertise, ListenPort: options.listenPort, PersistentKeepalive: int(options.keepalive.Seconds()),
 	})
-	if err != nil {
-		return c.fail(err)
-	}
-	pair, response, err := service.ApplyAccept(ctx, plan)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -154,11 +146,7 @@ func (c *CLI) networkPairComplete(ctx context.Context, args []string, yes bool) 
 		return c.fail(err)
 	}
 	service := c.pairService()
-	plan, err := service.PlanComplete(ctx, network, response)
-	if err != nil {
-		return c.fail(err)
-	}
-	pair, err := service.ApplyComplete(ctx, plan)
+	pair, err := service.Complete(ctx, network, response)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -306,14 +294,14 @@ func (c *CLI) networkPairCancel(ctx context.Context, args []string) int {
 		return c.usageFail(requiredInput("network pair", "vm network pair cancel", "vm network pair cancel <pair>"))
 	}
 	service := c.pairService()
-	plan, err := service.PlanCancel(ctx, args[0])
+	pair, err := c.Store.NetworkPair(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := service.ApplyCancel(ctx, plan); err != nil {
+	if err := service.Cancel(ctx, pair); err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintf(c.Stdout, "cancelled %s\n", plan.Pair().ID)
+	fmt.Fprintf(c.Stdout, "cancelled %s\n", pair.ID)
 	return 0
 }
 
@@ -322,16 +310,16 @@ func (c *CLI) networkPairRemove(ctx context.Context, args []string) int {
 		return c.usageFail(requiredInput("network pair", "vm network pair remove", "vm network pair remove <pair>"))
 	}
 	service := c.pairService()
-	plan, err := service.PlanRemove(ctx, args[0])
+	pair, err := c.Store.NetworkPair(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := service.ApplyRemove(ctx, plan); err != nil {
+	if err := service.Remove(ctx, pair); err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintf(c.Stdout, "removed %s\n", plan.Pair().ID)
+	fmt.Fprintf(c.Stdout, "removed %s\n", pair.ID)
 	return 0
 }
 

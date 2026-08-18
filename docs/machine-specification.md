@@ -1,9 +1,9 @@
 # Canonical machine specification
 
 Machine creation resolves all effective desired configuration into one
-`ResolvedMachineSpec` before it constructs a durable `domain.Machine` or a
-creation plan. The specification is an ephemeral application value, not a
-second state record and not a public API.
+`ResolvedMachineSpec` before it constructs a durable `domain.Machine`. The
+specification is an ephemeral application value, not a second state record and
+not a public API.
 
 The resolver is pure: callers resolve image and network references
 before invoking it. It applies defaults and precedence, validates cross-field
@@ -27,7 +27,7 @@ does not erase a lower value unless stated otherwise.
 | CPU count and memory | platform 2 CPUs and 2048 MiB; image metadata; non-zero stack/CLI override | both resolved values must be greater than zero; a negative explicit value reaches the same resolved-resource diagnostic | `CPUs`, `MemoryMiB`; stack drift compares effective values whether inherited or explicitly overridden |
 | NIC attachments | CLI or normalized stack NIC order after every network reference is canonicalized | CIDRs and MACs normalize at the adapter; networks cannot repeat; catalog registration rechecks MAC conflicts | ordered `NICs`; stack drift compares canonical network identity, name, IP, and explicit or deterministically generated MAC |
 | egress and publications | platform disabled; stack/CLI can enable egress; publications come from stack/CLI | publications require effective egress; the current stack schema additionally requires explicit `allow_egress: true` when `publish` is declared; publication endpoints and catalog conflicts are validated before registration and transactionally rechecked | `AllowEgress`, `Publications`; stack drift compares effective egress and ordered normalized publications |
-| guest environment | stack values | names, values, count, and encoded size are validated; values stay out of plan and provenance data | `Env`; stack drift compares effective values but diagnostics reveal only that the environment changed |
+| guest environment | stack values | names, values, count, and encoded size are validated; values stay out of diagnostics, traces, provenance, and private operation snapshots | `Env`; stack drift compares effective values but diagnostics reveal only that the environment changed |
 | readiness and health | image registration; stack or `--probes-file` override | probe files and image metadata normalize before resolution; the canonical resolver composes the effective registration; waiting for a disabled readiness probe fails before creation | `ImageProbes`, `ProbeOverride`, `Probes`; stack drift compares defaults, overrides, and effective probes |
 | boot-once-network and SSH user | platform `vm` SSH user when no image exists; image metadata replaces it and supplies boot-once-network | no later command override currently exists | `BootOnceNetwork`, `SSHUser`; stack drift compares both resolved values |
 | vsock CID | deterministic derivation from the generated machine UUID | catalog registration rechecks uniqueness | `VsockCID`; stack drift compares the deterministic value |
@@ -47,6 +47,6 @@ packages.
 
 The imperative and stack adapters each resolve their surface-specific
 references and network attachments, then invoke the same resolver. One mapper converts the result into the
-durable machine registration consumed by the typed creation plan. Stack drift
+durable machine registration consumed by `MachineService.Create`. Stack drift
 re-resolves desired intent with the existing machine identity and compares all
 canonical persisted fields; runtime and probe observations remain excluded.

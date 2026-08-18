@@ -34,13 +34,9 @@ func (c *CLI) networkExport(ctx context.Context, args []string, format string) i
 	}
 	manager := c.networkExportManager()
 	service := vmnetwork.NewExportService(c.Store, manager)
-	plan, err := service.PlanExport(ctx, network)
-	if err != nil {
-		return c.fail(err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	result, err := service.Apply(ctx, plan)
+	result, err := service.Export(ctx, network)
 	if err != nil {
 		return c.exportFailure(err, network.Name, "export")
 	}
@@ -60,13 +56,9 @@ func (c *CLI) networkHide(ctx context.Context, args []string) int {
 	}
 	manager := c.networkExportManager()
 	service := vmnetwork.NewExportService(c.Store, manager)
-	plan, err := service.PlanUnexport(ctx, network)
-	if err != nil {
-		return c.fail(err)
-	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if _, err := service.Apply(ctx, plan); err != nil {
+	if _, err := service.Unexport(ctx, network); err != nil {
 		return c.exportFailure(err, network.Name, "unexport")
 	}
 	fmt.Fprintln(c.Stdout, network.Name)

@@ -41,13 +41,13 @@ type ArtifactImportRequest struct {
 
 func (s ImageService) Export(ctx context.Context, request ExportRequest) (ExportResult, error) {
 	if s.Store == nil {
-		return ExportResult{}, invalidPlan("image store is unavailable")
+		return ExportResult{}, invalidOperation("image store is unavailable")
 	}
 	if request.Target == "" {
-		return ExportResult{}, invalidPlan("image export target is empty")
+		return ExportResult{}, invalidOperation("image export target is empty")
 	}
 	if request.Destination == "" {
-		return ExportResult{}, invalidPlan("image export destination is empty")
+		return ExportResult{}, invalidOperation("image export destination is empty")
 	}
 	if err := ctx.Err(); err != nil {
 		return ExportResult{}, err
@@ -58,7 +58,7 @@ func (s ImageService) Export(ctx context.Context, request ExportRequest) (Export
 	}
 	if request.Destination == "-" {
 		if request.Output == nil {
-			return ExportResult{}, invalidPlan("image export stream is unavailable")
+			return ExportResult{}, invalidOperation("image export stream is unavailable")
 		}
 		if err := s.WriteArtifact(ctx, image, request.Output); err != nil {
 			return ExportResult{}, exportError(request.Target, "standard output", err)
@@ -89,10 +89,10 @@ func (s ImageService) ExportArtifact(ctx context.Context, target string, output 
 
 func (s ImageService) ResolveExport(ctx context.Context, target string) (domain.Image, error) {
 	if s.Store == nil {
-		return domain.Image{}, invalidPlan("image store is unavailable")
+		return domain.Image{}, invalidOperation("image store is unavailable")
 	}
 	if target == "" {
-		return domain.Image{}, invalidPlan("image export target is empty")
+		return domain.Image{}, invalidOperation("image export target is empty")
 	}
 	if err := ctx.Err(); err != nil {
 		return domain.Image{}, err
@@ -109,7 +109,7 @@ func (s ImageService) ResolveExport(ctx context.Context, target string) (domain.
 
 func (s ImageService) WriteArtifact(ctx context.Context, image domain.Image, output io.Writer) error {
 	if output == nil {
-		return invalidPlan("image export stream is unavailable")
+		return invalidOperation("image export stream is unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -119,10 +119,10 @@ func (s ImageService) WriteArtifact(ctx context.Context, image domain.Image, out
 
 func (s ImageService) Import(ctx context.Context, request ImportRequest) (domain.Image, error) {
 	if s.Store == nil {
-		return domain.Image{}, invalidPlan("image store is unavailable")
+		return domain.Image{}, invalidOperation("image store is unavailable")
 	}
 	if request.SourcePath == "" {
-		return domain.Image{}, invalidPlan("image import source is empty")
+		return domain.Image{}, invalidOperation("image import source is empty")
 	}
 	if request.SourcePath == "-" {
 		return s.ImportArtifact(ctx, ArtifactImportRequest{
@@ -157,10 +157,10 @@ func (s ImageService) Import(ctx context.Context, request ImportRequest) (domain
 // metadata checks, and catalog publication have one owner.
 func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImportRequest) (domain.Image, error) {
 	if s.Store == nil {
-		return domain.Image{}, invalidPlan("image store is unavailable")
+		return domain.Image{}, invalidOperation("image store is unavailable")
 	}
 	if request.Source == nil {
-		return domain.Image{}, invalidPlan("image import stream is unavailable")
+		return domain.Image{}, invalidOperation("image import stream is unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return domain.Image{}, err
@@ -208,7 +208,7 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 		tag = provenance.Name
 	}
 	if s.newIdentifier == nil || s.now == nil {
-		return domain.Image{}, invalidPlan("image import identity allocation is unavailable")
+		return domain.Image{}, invalidOperation("image import identity allocation is unavailable")
 	}
 	id, err := s.newIdentifier()
 	if err != nil {

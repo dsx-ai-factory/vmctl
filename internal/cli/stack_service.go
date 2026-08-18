@@ -39,13 +39,9 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 		StartOptions: vmbackend.StartOptions{WaitForCloudInit: resolved.WaitReady},
 	}
 	service := r.cli.machineService()
-	plan, err := service.PlanCreation(ctx, request)
-	if err != nil {
-		return domain.Machine{}, err
-	}
 	opCtx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(2*time.Minute, cancel)
-	running, err := service.ApplyCreation(opCtx, plan, request)
+	running, err := service.Create(opCtx, request)
 	timer.Stop()
 	if err != nil {
 		cancel()

@@ -15,37 +15,27 @@ import (
 
 func (s PairingService) validateStore(network domain.Network) error {
 	if s.Store == nil {
-		return invalidPlan("network pair store is unavailable")
+		return invalidPairOperation("network pair store is unavailable")
 	}
 	if network.ID == "" || network.Name == "" {
-		return invalidPlan("local network identity is incomplete")
+		return invalidPairOperation("local network identity is incomplete")
 	}
 	return nil
 }
 
-func (s PairingService) validatePlan(plan Plan, operation Operation) error {
-	if s.Store == nil {
-		return invalidPlan("network pair store is unavailable")
-	}
-	if !plan.valid || plan.operation != operation || plan.pair.ID == "" {
-		return invalidPlan("network pairing plan is uninitialized or has the wrong operation")
-	}
-	return nil
-}
-
-func (s PairingService) validatePairSnapshot(ctx context.Context, plan Plan) error {
-	current, err := s.Store.NetworkPairForNetwork(ctx, plan.network.ID)
-	if plan.reuse {
+func (s PairingService) validatePairSnapshot(ctx context.Context, change pairingChange) error {
+	current, err := s.Store.NetworkPairForNetwork(ctx, change.network.ID)
+	if change.reuse {
 		if err != nil {
 			return err
 		}
-		if !equalPair(current, plan.before) {
-			return stalePairPlan(plan.pair.ID, "saved network pair changed")
+		if !equalPair(current, change.before) {
+			return pairChanged(change.pair.ID, "saved network pair changed")
 		}
 		return nil
 	}
 	if err == nil {
-		return stalePairPlan(plan.pair.ID, "local network became paired")
+		return pairChanged(change.pair.ID, "local network became paired")
 	}
 	if !errors.Is(err, identifier.ErrNotFound) {
 		return err
@@ -53,13 +43,13 @@ func (s PairingService) validatePairSnapshot(ctx context.Context, plan Plan) err
 	return nil
 }
 
-func (s PairingService) validateExistingSnapshot(ctx context.Context, plan Plan) error {
-	current, err := s.Store.NetworkPair(ctx, plan.before.ID)
+func (s PairingService) validateExistingSnapshot(ctx context.Context, change pairingChange) error {
+	current, err := s.Store.NetworkPair(ctx, change.before.ID)
 	if err != nil {
 		return err
 	}
-	if !equalPair(current, plan.before) {
-		return stalePairPlan(plan.pair.ID, "saved network pair changed")
+	if !equalPair(current, change.before) {
+		return pairChanged(change.pair.ID, "saved network pair changed")
 	}
 	return nil
 }
@@ -190,19 +180,18 @@ func equalPair(left, right domain.NetworkPair) bool {
 	return reflect.DeepEqual(left, right)
 }
 
-func invalidPlan(reason string) error {
+func invalidPairOperation(reason string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeInternal, Summary: "network pairing plan is invalid",
+		Code: diagnostic.CodeInternal, Summary: "network pairing operation is unavailable",
 		Fields: []diagnostic.Field{{Label: "problem", Value: reason}},
-		Hint:   "create a new network pairing plan before applying it", Cause: ErrInvalidPlan,
 	}
 }
 
-func stalePairPlan(pairID, reason string) error {
+func pairChanged(pairID, reason string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeConflict, Summary: "network pair changed after planning",
+		Code: diagnostic.CodeConflict, Summary: "network pair changed during the operation",
 		Fields: []diagnostic.Field{{Label: "pair", Value: pairID}, {Label: "change", Value: reason}},
-		Hint:   "inspect the network pair and retry the operation", Cause: ErrInvalidPlan,
+		Hint:   "inspect the network pair and retry the operation", Cause: ErrPairChanged,
 	}
 }
 

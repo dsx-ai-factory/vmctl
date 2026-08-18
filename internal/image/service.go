@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -17,12 +16,11 @@ import (
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
-	"github.com/awrenn/vm/internal/mutation"
 )
 
 var (
-	ErrInvalidPlan = errors.New("invalid image mutation plan")
-	ErrImageInUse  = errors.New("image is in use")
+	ErrImageInUse   = errors.New("image is in use")
+	ErrImageChanged = errors.New("image catalog changed during operation")
 )
 
 type Store interface {
@@ -68,42 +66,9 @@ func NewImageService(store Store, machines MachineDestroyer, builder Builder) Im
 	}
 }
 
-type Operation = mutation.Operation
-
-const (
-	OperationBuild  Operation = "build"
-	OperationDelete Operation = "delete"
-	OperationPrune  Operation = "prune"
-)
-
-type Step = mutation.Step
-
-const (
-	StepEnsureSSHIdentity        Step = "ensure-ssh-identity"
-	StepBuildImageArtifact       Step = "build-image-artifact"
-	StepPublishImage             Step = "publish-image"
-	StepDestroyDependentMachines Step = "destroy-dependent-machines"
-	StepRemoveImageRecords       Step = "remove-image-records"
-	StepRemoveImageArtifacts     Step = "remove-image-artifacts"
-)
-
-type ReconciliationPolicy = mutation.ReconciliationPolicy
-
-const (
-	ReconciliationNone           ReconciliationPolicy = "none"
-	ReconciliationInspectRuntime ReconciliationPolicy = "inspect-machine-runtime"
-)
-
 type DeletionRequest struct {
 	Target string
 	Force  bool
-}
-
-type DeletionTarget struct {
-	RequestedTarget string
-	ResourceID      string
-	Versions        int
-	Dependents      int
 }
 
 type imageSnapshot struct {
@@ -116,90 +81,28 @@ type imageSnapshot struct {
 	Managed  bool
 }
 
-type DeletionPlan struct {
-	valid          bool
-	operation      Operation
-	target         string
-	resourceID     string
-	force          bool
-	images         []domain.Image
-	snapshot       []imageSnapshot
-	dependents     []identifier.Candidate
-	steps          []Step
-	reconciliation ReconciliationPolicy
-}
-
-func (p DeletionPlan) Resource() mutation.ResourceRef {
-	return mutation.ResourceRef{Kind: mutation.ResourceImage, ID: p.resourceID}
-}
-
-func (p DeletionPlan) Operation() Operation { return p.operation }
-
-func (p DeletionPlan) Target() DeletionTarget {
-	return DeletionTarget{
-		RequestedTarget: p.target, ResourceID: p.resourceID,
-		Versions: len(p.snapshot), Dependents: len(p.dependents),
-	}
-}
-
-func (p DeletionPlan) Force() bool { return p.force }
-
-func (p DeletionPlan) Images() []domain.Image {
-	return append([]domain.Image(nil), p.images...)
-}
-
-func (p DeletionPlan) Dependents() []identifier.Candidate {
-	return append([]identifier.Candidate(nil), p.dependents...)
-}
-
-func (p DeletionPlan) Steps() []Step { return append([]Step(nil), p.steps...) }
-
-func (p DeletionPlan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
-
-func (s ImageService) PlanDeletion(ctx context.Context, request DeletionRequest) (DeletionPlan, error) {
+func (s ImageService) Delete(ctx context.Context, request DeletionRequest) ([]domain.Image, error) {
 	if s.Store == nil {
-		return DeletionPlan{}, invalidPlan("image store is unavailable")
+		return nil, invalidOperation("image store is unavailable")
 	}
 	if request.Target == "" {
-		return DeletionPlan{}, invalidPlan("image deletion target is empty")
+		return nil, invalidOperation("image deletion target is empty")
+	}
+	if s.remove == nil || s.removeAll == nil {
+		return nil, invalidOperation("image artifact cleanup is unavailable")
 	}
 	images, dependents, err := s.Store.InspectImageRemoval(ctx, request.Target)
 	if err != nil {
-		return DeletionPlan{}, err
+		return nil, err
 	}
 	if len(dependents) != 0 && !request.Force {
-		return DeletionPlan{}, imageInUseError(request.Target, dependents)
+		return nil, imageInUseError(request.Target, dependents)
 	}
 	if len(dependents) != 0 && s.Machines == nil {
-		return DeletionPlan{}, invalidPlan("dependent machine destruction is unavailable")
+		return nil, invalidOperation("dependent machine destruction is unavailable")
 	}
-	plan := DeletionPlan{
-		valid: true, operation: OperationDelete, target: request.Target,
-		resourceID: canonicalResourceID(request.Target, images), force: request.Force,
-		images: append([]domain.Image(nil), images...), snapshot: snapshotImages(images),
-		dependents:     append([]identifier.Candidate(nil), dependents...),
-		steps:          []Step{StepRemoveImageRecords, StepRemoveImageArtifacts},
-		reconciliation: ReconciliationNone,
-	}
-	if len(dependents) != 0 {
-		plan.steps = append([]Step{StepDestroyDependentMachines}, plan.steps...)
-		plan.reconciliation = ReconciliationInspectRuntime
-	}
-	return plan, nil
-}
-
-func (s ImageService) ApplyDeletion(ctx context.Context, plan DeletionPlan) ([]domain.Image, error) {
-	if err := s.validateDeletionPlan(plan); err != nil {
-		return nil, err
-	}
-	images, dependents, err := s.Store.InspectImageRemoval(ctx, plan.target)
-	if err != nil {
-		return nil, err
-	}
-	if !reflect.DeepEqual(snapshotImages(images), plan.snapshot) || !reflect.DeepEqual(dependents, plan.dependents) {
-		return nil, stalePlan(plan.target, "image versions or dependent machines changed")
-	}
-	for _, dependent := range plan.dependents {
+	snapshot := snapshotImages(images)
+	for _, dependent := range dependents {
 		operationContext := ctx
 		cancel := func() {}
 		if s.MachineTimeout > 0 {
@@ -213,12 +116,12 @@ func (s ImageService) ApplyDeletion(ctx context.Context, plan DeletionPlan) ([]d
 			return nil, destroyErr
 		}
 	}
-	removed, err := s.Store.RemoveImageIf(ctx, plan.target, func(current []domain.Image, blockers []identifier.Candidate) error {
-		if !reflect.DeepEqual(snapshotImages(current), plan.snapshot) {
-			return stalePlan(plan.target, "image versions changed during dependent cleanup")
+	removed, err := s.Store.RemoveImageIf(ctx, request.Target, func(current []domain.Image, blockers []identifier.Candidate) error {
+		if !reflect.DeepEqual(snapshotImages(current), snapshot) {
+			return staleOperation(request.Target, "image versions changed during dependent cleanup")
 		}
 		if len(blockers) != 0 {
-			return stalePlan(plan.target, "dependent machines changed during deletion")
+			return staleOperation(request.Target, "dependent machines changed during deletion")
 		}
 		return nil
 	})
@@ -231,57 +134,21 @@ func (s ImageService) ApplyDeletion(ctx context.Context, plan DeletionPlan) ([]d
 	return removed, nil
 }
 
-func (s ImageService) Delete(ctx context.Context, request DeletionRequest) ([]domain.Image, error) {
-	plan, err := s.PlanDeletion(ctx, request)
-	if err != nil {
-		return nil, err
-	}
-	return s.ApplyDeletion(ctx, plan)
-}
-
-type PrunePlan struct {
-	valid          bool
-	operation      Operation
-	images         []domain.Image
-	snapshot       []imageSnapshot
-	steps          []Step
-	reconciliation ReconciliationPolicy
-}
-
-func (p PrunePlan) Resource() mutation.ResourceRef {
-	return mutation.ResourceRef{Kind: mutation.ResourceImage, ID: "unused-versions"}
-}
-
-func (p PrunePlan) Operation() Operation { return p.operation }
-func (p PrunePlan) Images() []domain.Image {
-	return append([]domain.Image(nil), p.images...)
-}
-func (p PrunePlan) Steps() []Step                        { return append([]Step(nil), p.steps...) }
-func (p PrunePlan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
-
-func (s ImageService) PlanPrune(ctx context.Context) (PrunePlan, error) {
+func (s ImageService) Prune(ctx context.Context) ([]domain.Image, error) {
 	if s.Store == nil {
-		return PrunePlan{}, invalidPlan("image store is unavailable")
+		return nil, invalidOperation("image store is unavailable")
+	}
+	if s.remove == nil || s.removeAll == nil {
+		return nil, invalidOperation("image artifact cleanup is unavailable")
 	}
 	images, err := s.Store.InspectImagePrune(ctx)
 	if err != nil {
-		return PrunePlan{}, err
-	}
-	return PrunePlan{
-		valid: true, operation: OperationPrune,
-		images: append([]domain.Image(nil), images...), snapshot: snapshotImages(images),
-		steps:          []Step{StepRemoveImageRecords, StepRemoveImageArtifacts},
-		reconciliation: ReconciliationNone,
-	}, nil
-}
-
-func (s ImageService) ApplyPrune(ctx context.Context, plan PrunePlan) ([]domain.Image, error) {
-	if err := s.validatePrunePlan(plan); err != nil {
 		return nil, err
 	}
+	snapshot := snapshotImages(images)
 	removed, err := s.Store.PruneImagesIf(ctx, func(current []domain.Image) error {
-		if !reflect.DeepEqual(snapshotImages(current), plan.snapshot) {
-			return stalePlan("unused versions", "prunable image versions changed")
+		if !reflect.DeepEqual(snapshotImages(current), snapshot) {
+			return staleOperation("unused versions", "prunable image versions changed")
 		}
 		return nil
 	})
@@ -292,57 +159,6 @@ func (s ImageService) ApplyPrune(ctx context.Context, plan PrunePlan) ([]domain.
 		return nil, err
 	}
 	return removed, nil
-}
-
-func (s ImageService) Prune(ctx context.Context) ([]domain.Image, error) {
-	plan, err := s.PlanPrune(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.ApplyPrune(ctx, plan)
-}
-
-func (s ImageService) validateDeletionPlan(plan DeletionPlan) error {
-	if s.Store == nil {
-		return invalidPlan("image store is unavailable")
-	}
-	if !plan.valid || plan.operation != OperationDelete || plan.target == "" ||
-		plan.resourceID == "" || len(plan.snapshot) == 0 || len(plan.images) != len(plan.snapshot) {
-		return invalidPlan("image deletion plan is uninitialized")
-	}
-	wantSteps := []Step{StepRemoveImageRecords, StepRemoveImageArtifacts}
-	if len(plan.dependents) != 0 {
-		if !plan.force {
-			return invalidPlan("dependent machine destruction was not authorized")
-		}
-		if s.Machines == nil {
-			return invalidPlan("dependent machine destruction is unavailable")
-		}
-		wantSteps = append([]Step{StepDestroyDependentMachines}, wantSteps...)
-	}
-	if !reflect.DeepEqual(plan.steps, wantSteps) {
-		return invalidPlan("image deletion effects are invalid")
-	}
-	if s.remove == nil || s.removeAll == nil {
-		return invalidPlan("image artifact cleanup is unavailable")
-	}
-	return nil
-}
-
-func (s ImageService) validatePrunePlan(plan PrunePlan) error {
-	if s.Store == nil {
-		return invalidPlan("image store is unavailable")
-	}
-	if !plan.valid || plan.operation != OperationPrune || len(plan.images) != len(plan.snapshot) {
-		return invalidPlan("image prune plan is uninitialized")
-	}
-	if !reflect.DeepEqual(plan.steps, []Step{StepRemoveImageRecords, StepRemoveImageArtifacts}) {
-		return invalidPlan("image prune effects are invalid")
-	}
-	if s.remove == nil || s.removeAll == nil {
-		return invalidPlan("image artifact cleanup is unavailable")
-	}
-	return nil
 }
 
 func (s ImageService) removeArtifacts(ctx context.Context, images []domain.Image, pruned bool) error {
@@ -412,19 +228,18 @@ func imageInUseError(target string, blockers []identifier.Candidate) error {
 	}
 }
 
-func invalidPlan(problem string) error {
+func invalidOperation(problem string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeInternal, Summary: "image mutation plan is invalid",
+		Code: diagnostic.CodeInternal, Summary: "image operation is unavailable",
 		Fields: []diagnostic.Field{{Label: "problem", Value: problem}},
-		Hint:   "create a new image mutation plan before applying it", Cause: ErrInvalidPlan,
 	}
 }
 
-func stalePlan(target, change string) error {
+func staleOperation(target, change string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeConflict, Summary: "image catalog changed after mutation planning",
+		Code: diagnostic.CodeConflict, Summary: "image catalog changed during the operation",
 		Fields: []diagnostic.Field{{Label: "image", Value: target}, {Label: "change", Value: change}},
-		Hint:   "inspect the image catalog and retry the operation", Cause: ErrInvalidPlan,
+		Hint:   "inspect the image catalog and retry the operation", Cause: ErrImageChanged,
 	}
 }
 
@@ -452,23 +267,6 @@ func snapshotImages(images []domain.Image) []imageSnapshot {
 		}
 	}
 	return result
-}
-
-func canonicalResourceID(target string, images []domain.Image) string {
-	for _, image := range images {
-		if image.Tag == target {
-			return "name:" + target
-		}
-	}
-	hashes := make([]string, 0, len(images))
-	for _, image := range images {
-		hashes = append(hashes, image.Hash)
-	}
-	sort.Strings(hashes)
-	if len(hashes) != 0 {
-		return "hash:" + hashes[0]
-	}
-	return ""
 }
 
 func shortReference(id string) string {
