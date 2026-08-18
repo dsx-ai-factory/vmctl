@@ -2,20 +2,16 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/identity"
-	"github.com/awrenn/vm/internal/state"
+	vmimage "github.com/awrenn/vm/internal/image"
 )
 
 func (c *CLI) build(args []string, tag string) int {
@@ -96,22 +92,10 @@ func (c *CLI) imagesDelete(args []string, force bool) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
+	service := c.imageService()
 	for _, target := range args {
-		images, err := c.Store.RemoveImage(target)
-		if force && errors.Is(err, state.ErrImageInUse) {
-			var inUse *state.ImageInUseError
-			if !errors.As(err, &inUse) {
-				return c.fail(err)
-			}
-			if err := c.destroyImageMachines(inUse.Machines); err != nil {
-				return c.fail(err)
-			}
-			images, err = c.Store.RemoveImage(target)
-		}
+		images, err := service.Delete(context.Background(), vmimage.DeletionRequest{Target: target, Force: force})
 		if err != nil {
-			return c.fail(err)
-		}
-		if err := c.removeImageArtifacts(images, false); err != nil {
 			return c.fail(err)
 		}
 		for _, image := range images {
@@ -128,11 +112,8 @@ func (c *CLI) imagesPrune(args []string) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	images, err := c.Store.PruneImages()
+	images, err := c.imageService().Prune()
 	if err != nil {
-		return c.fail(err)
-	}
-	if err := c.removeImageArtifacts(images, true); err != nil {
 		return c.fail(err)
 	}
 	for _, image := range images {
@@ -141,49 +122,6 @@ func (c *CLI) imagesPrune(args []string) int {
 	return 0
 }
 
-func (c *CLI) removeImageArtifacts(images []domain.Image, pruned bool) error {
-	remaining, err := c.Store.ListImages()
-	if err != nil {
-		return err
-	}
-	retainedPaths := make(map[string]struct{}, len(remaining))
-	for _, image := range remaining {
-		if image.DiskPath != "" {
-			retainedPaths[image.DiskPath] = struct{}{}
-		}
-	}
-	removedPaths := make(map[string]struct{}, len(images))
-	for _, image := range images {
-		path := image.DiskPath
-		if path == "" {
-			continue
-		}
-		if _, retained := retainedPaths[path]; retained {
-			continue
-		}
-		if _, removed := removedPaths[path]; removed {
-			continue
-		}
-		if image.Managed {
-			expected := filepath.Join(c.Store.Dir(), "images", strings.TrimPrefix(image.Hash, "sha256:"))
-			if filepath.Clean(filepath.Dir(path)) != filepath.Clean(expected) || !strings.HasPrefix(filepath.Base(path), "disk.") {
-				return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "managed image artifact failed deletion safety validation", Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "hash", Value: image.Hash}, {Label: "recorded path", Value: path}, {Label: "expected directory", Value: expected}}, Hint: "inspect the state database and image storage; no artifact was removed"}
-			}
-			if err := os.RemoveAll(expected); err != nil {
-				return deletedImageArtifactError(image, expected, pruned, err)
-			}
-		} else if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return deletedImageArtifactError(image, path, pruned, err)
-		}
-		removedPaths[path] = struct{}{}
-	}
-	return nil
-}
-
-func deletedImageArtifactError(image domain.Image, path string, pruned bool, cause error) error {
-	summary := "image was deleted but its artifact could not be removed"
-	if pruned {
-		summary = "image version was pruned but its artifact could not be removed"
-	}
-	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{{Label: "image", Value: image.Tag}, {Label: "version", Value: strconv.FormatInt(image.Version, 10)}, {Label: "hash", Value: image.Hash}, {Label: "orphaned path", Value: path}}, Hint: "inspect and remove the orphaned directory manually", Cause: cause}
+func (c *CLI) imageService() vmimage.ImageService {
+	return vmimage.NewImageService(c.Store, c.machineService())
 }

@@ -104,6 +104,12 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   resource sets and dependencies before its first effect; package tests cover
   stale plans, immutable plan views, secret-free planning, compensation
   failures, retry-preserving removal, and incomplete post-apply observation.
+- Typed image deletion and prune plans now keep version/dependency resolution,
+  forced machine destruction, transactional stale-catalog checks,
+  shared-artifact retention, filesystem deletion safety, and orphan diagnostics
+  behind `ImageService`. Direct and bulk CLI deletion reuse that boundary;
+  package tests cover dependency and catalog races, force policy, immutable
+  plan views, managed-path rejection, and post-catalog artifact failure.
 - Offline, stack-independent `vm network pair` offer/accept/complete exchange
   between two networks selected by local name, with paste-safe v2 tokens,
   fingerprint confirmation, owner-only WireGuard keys, deterministic

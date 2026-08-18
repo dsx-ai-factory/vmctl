@@ -362,52 +362,67 @@ func (s *Store) CheckImageBuild(name string) error {
 }
 
 func (s *Store) RemoveImage(target string) ([]domain.Image, error) {
+	return s.RemoveImageIf(target, nil)
+}
+
+// InspectImageRemoval resolves the exact image versions and dependent machines
+// that removal would affect without mutating the catalog.
+func (s *Store) InspectImageRemoval(target string) ([]domain.Image, []identifier.Candidate, error) {
+	db, err := s.database()
+	if err != nil {
+		return nil, nil, err
+	}
+	type result struct {
+		images   []domain.Image
+		blockers []identifier.Candidate
+	}
+	inspected, err := withRead(db, func(runner sqlRunner) (result, error) {
+		images, err := listImages(runner)
+		if err != nil {
+			return result{}, err
+		}
+		machines, err := listMachines(runner)
+		if err != nil {
+			return result{}, err
+		}
+		removed, _, err := resolveImageRemoval(target, images)
+		if err != nil {
+			return result{}, err
+		}
+		return result{images: removed, blockers: imageRemovalBlockers(removed, machines)}, nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return inspected.images, inspected.blockers, nil
+}
+
+// RemoveImageIf repeats resolution and dependency inspection inside the write
+// transaction, then invokes check before deleting any catalog record.
+func (s *Store) RemoveImageIf(target string, check func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error) {
 	var removed []domain.Image
 	err := s.write(func(conn *sql.Conn) error {
 		images, err := listImages(conn)
 		if err != nil {
 			return err
 		}
-		deletingByName := false
-		for _, image := range images {
-			if image.Tag == target {
-				deletingByName = true
-				removed = append(removed, image)
-			}
-		}
-		if len(removed) == 0 {
-			candidate, resolveErr := resolveImageVersionCandidate(target, images)
-			if resolveErr != nil {
-				return resolveErr
-			}
-			for _, image := range images {
-				if strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:") == candidate.ID {
-					removed = append(removed, image)
-				}
-			}
+		var deletingByName bool
+		removed, deletingByName, err = resolveImageRemoval(target, images)
+		if err != nil {
+			return err
 		}
 		machines, err := listMachines(conn)
 		if err != nil {
 			return err
 		}
-		ids := make(map[string]struct{}, len(removed))
-		for _, image := range removed {
-			ids[image.ID] = struct{}{}
-		}
-		var blockers []identifier.Candidate
-		for _, machine := range machines {
-			if _, used := ids[machine.BackingImageID]; used {
-				blockers = append(blockers, identifier.Candidate{ID: machine.ID, Name: machine.Name})
+		blockers := imageRemovalBlockers(removed, machines)
+		if check != nil {
+			if err := check(removed, blockers); err != nil {
+				return err
 			}
 		}
 		if len(blockers) != 0 {
-			sort.Slice(blockers, func(i, j int) bool { return blockers[i].Name < blockers[j].Name })
-			cause := &ImageInUseError{Target: target, Machines: blockers}
-			lines := make([]string, 0, len(blockers))
-			for _, blocker := range blockers {
-				lines = append(lines, fmt.Sprintf("%s  %s", shortReference(blocker.ID), blocker.Name))
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "image cannot be deleted while machines use it", Fields: []diagnostic.Field{{Label: "requested image", Value: target}, {Label: "dependent machines", Lines: lines}}, Hint: fmt.Sprintf("destroy the machines first, or use 'vm image delete --force %s'", target), Cause: cause}
+			return imageInUseDiagnostic(target, blockers)
 		}
 		if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_tags
 WHERE version_id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
@@ -439,6 +454,32 @@ SELECT name, id, created_at FROM image_versions WHERE name = ? ORDER BY version 
 }
 
 func (s *Store) PruneImages() ([]domain.Image, error) {
+	return s.PruneImagesIf(nil)
+}
+
+// InspectImagePrune returns the exact unused non-current versions a prune
+// would remove without mutating the catalog.
+func (s *Store) InspectImagePrune() ([]domain.Image, error) {
+	db, err := s.database()
+	if err != nil {
+		return nil, err
+	}
+	return withRead(db, func(runner sqlRunner) ([]domain.Image, error) {
+		images, err := listImages(runner)
+		if err != nil {
+			return nil, err
+		}
+		machines, err := listMachines(runner)
+		if err != nil {
+			return nil, err
+		}
+		return prunableImages(images, machines), nil
+	})
+}
+
+// PruneImagesIf repeats candidate inspection inside the write transaction and
+// invokes check before deleting any version.
+func (s *Store) PruneImagesIf(check func([]domain.Image) error) ([]domain.Image, error) {
 	var removed []domain.Image
 	err := s.write(func(conn *sql.Conn) error {
 		images, err := listImages(conn)
@@ -449,23 +490,16 @@ func (s *Store) PruneImages() ([]domain.Image, error) {
 		if err != nil {
 			return err
 		}
-		usedVersions := make(map[string]struct{}, len(machines))
-		for _, machine := range machines {
-			if machine.BackingImageID != "" {
-				usedVersions[machine.BackingImageID] = struct{}{}
+		removed = prunableImages(images, machines)
+		if check != nil {
+			if err := check(removed); err != nil {
+				return err
 			}
 		}
-		for _, image := range images {
-			if image.Current {
-				continue
-			}
-			if _, used := usedVersions[image.ID]; used {
-				continue
-			}
+		for _, image := range removed {
 			if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_versions WHERE id = ?`, image.ID); err != nil {
 				return fmt.Errorf("prune image %q: %w", image.Tag, err)
 			}
-			removed = append(removed, image)
 		}
 		if err := removeUnreferencedImageArtifacts(conn, removed); err != nil {
 			return err
@@ -473,6 +507,72 @@ func (s *Store) PruneImages() ([]domain.Image, error) {
 		return nil
 	})
 	return removed, err
+}
+
+func resolveImageRemoval(target string, images []domain.Image) ([]domain.Image, bool, error) {
+	var removed []domain.Image
+	for _, image := range images {
+		if image.Tag == target {
+			removed = append(removed, image)
+		}
+	}
+	if len(removed) != 0 {
+		return removed, true, nil
+	}
+	candidate, err := resolveImageVersionCandidate(target, images)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, image := range images {
+		if strings.TrimPrefix(strings.ToLower(image.Hash), "sha256:") == candidate.ID {
+			removed = append(removed, image)
+		}
+	}
+	return removed, false, nil
+}
+
+func imageRemovalBlockers(images []domain.Image, machines []domain.Machine) []identifier.Candidate {
+	ids := make(map[string]struct{}, len(images))
+	for _, image := range images {
+		ids[image.ID] = struct{}{}
+	}
+	var blockers []identifier.Candidate
+	for _, machine := range machines {
+		if _, used := ids[machine.BackingImageID]; used {
+			blockers = append(blockers, identifier.Candidate{ID: machine.ID, Name: machine.Name})
+		}
+	}
+	sort.Slice(blockers, func(i, j int) bool { return blockers[i].Name < blockers[j].Name })
+	return blockers
+}
+
+func imageInUseDiagnostic(target string, blockers []identifier.Candidate) error {
+	cause := &ImageInUseError{Target: target, Machines: blockers}
+	lines := make([]string, 0, len(blockers))
+	for _, blocker := range blockers {
+		lines = append(lines, fmt.Sprintf("%s  %s", shortReference(blocker.ID), blocker.Name))
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "image cannot be deleted while machines use it", Fields: []diagnostic.Field{{Label: "requested image", Value: target}, {Label: "dependent machines", Lines: lines}}, Hint: fmt.Sprintf("destroy the machines first, or use 'vm image delete --force %s'", target), Cause: cause}
+}
+
+func prunableImages(images []domain.Image, machines []domain.Machine) []domain.Image {
+	usedVersions := make(map[string]struct{}, len(machines))
+	for _, machine := range machines {
+		if machine.BackingImageID != "" {
+			usedVersions[machine.BackingImageID] = struct{}{}
+		}
+	}
+	var result []domain.Image
+	for _, image := range images {
+		if image.Current {
+			continue
+		}
+		if _, used := usedVersions[image.ID]; used {
+			continue
+		}
+		result = append(result, image)
+	}
+	return result
 }
 
 func resolveImageVersionCandidate(target string, images []domain.Image) (identifier.Candidate, error) {

@@ -219,9 +219,19 @@ rejection, state/runtime ordering, and restoration after runtime failure.
 | --- | --- | --- |
 | build / profile build | Preflight legacy-image safety; run the external builder; validate output; copy and fsync an immutable content-addressed artifact; rename it into state-owned storage; publish the version and current tag in one state transaction. | A newly created artifact is removed if catalog publication fails. Identical content reuses an already verified artifact while still allowing a new local build version. |
 | import / pull | Receive into owner-only temporary storage; strictly validate manifest, metadata, size, and digest; publish through the same immutable artifact and catalog boundary. | Temporary input is removed on every exit. Importing the same hash under the already-selected name is idempotent; moving a name to different content requires explicit replacement. |
-| delete / prune | Resolve references and dependencies; delete versions and repair current tags in one state transaction; then remove unreferenced artifact files. Forced delete first destroys dependent machines sequentially. | Missing artifacts do not block catalog cleanup. Artifact-removal failure reports an orphan after catalog deletion. Force and multi-target operations can leave successful partial progress. |
+| delete / prune | Construct a typed `ImageService` plan that snapshots selected versions and dependent machine identities; apply rechecks the complete snapshot before effects. Forced delete invokes machine destruction plans sequentially, then transactionally rechecks the versions and now-empty dependency set, deletes records, repairs current tags, and removes unreferenced artifacts. Prune transactionally rechecks the exact unused non-current set before deleting records and artifacts. | A stale plan changes nothing. Missing artifacts do not block catalog cleanup. Artifact-removal failure reports an orphan after catalog deletion. Force and multi-target operations can leave successful partial progress; retry reconstructs the plan from remaining dependencies and versions. Shared artifact paths remain until their final registration is removed. |
 | export / push | Resolve and verify immutable local bytes; atomically create a new local export file or upload a generated artifact to the selected registry reference. | Local export never overwrites its destination. Registry upload has no cross-system rollback; retry relies on registry content identity and the explicit remote replacement policy. Local state is unchanged. |
 | registry credentials | Login and logout mutate the platform credential store outside VM's SQLite state. | These are bounded credential-store operations and must remain secret-safe. They are adjacent to, but not part of, image catalog lifecycle plans. |
+
+Image deletion and pruning are typed `ImageService` capabilities. Their plans
+contain canonical name or hash identity, selected version metadata, ordered
+catalog/filesystem effects, and only dependent machine identities. Forced
+deletion composes `MachineService` through its typed destruction request rather
+than duplicating machine cleanup. The state layer repeats candidate and
+dependency inspection inside the write transaction; filesystem cleanup begins
+only after catalog deletion commits and retains the orphan path on failure.
+Build, import/export, and registry transport remain separate image capabilities
+because their publication and cross-system retry semantics differ.
 
 ## Accepted exceptions and migration gaps
 

@@ -382,21 +382,6 @@ func stackOwnedError(resource, name, stack string) error {
 	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: resource + " is managed by a stack", Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "stack", Value: stack}}, Hint: "use 'vm stack down -f <path>' with the owning stack file"}
 }
 
-func (c *CLI) destroyImageMachines(machines []identifier.Candidate) error {
-	service := c.machineService()
-	for _, candidate := range machines {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		_, err := service.Destroy(ctx, lifecycle.DestructionRequest{
-			Target: candidate.ID, Force: true, RemovePublications: true, AllowStackManaged: true,
-		})
-		cancel()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (c *CLI) fail(err error) int {
 	c.printError(err)
 	return 1

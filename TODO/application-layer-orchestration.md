@@ -2,7 +2,8 @@
 
 Status: in progress; machine creation, clone, lifecycle, publication, and
 destruction, whole-stack orchestration, network creation/destruction/export,
-and network pairing now use resource-oriented service boundaries
+network pairing, and image deletion/pruning now use resource-oriented service
+boundaries
 
 Priority: HIGH
 
@@ -86,6 +87,8 @@ boundary exists.
    conditional on demonstrating a simpler boundary.
 6. Apply the boundary to image transfer, registry, network, pairing, and host
    workflows only where it removes orchestration from command adapters.
+   Network lifecycle/export/pairing and image deletion/pruning are complete;
+   image publication/transport and host workflows remain candidates.
 7. Remove obsolete CLI helpers and update durable organization guidance.
 
 ## Verification strategy
