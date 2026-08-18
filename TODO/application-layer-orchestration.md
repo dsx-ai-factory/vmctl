@@ -1,6 +1,8 @@
 # Application-layer orchestration boundaries
 
-Status: in progress
+Status: in progress; machine creation, clone, lifecycle, publication, and
+destruction, whole-stack orchestration, network creation/destruction/export,
+and network pairing now use resource-oriented service boundaries
 
 Priority: HIGH
 
@@ -28,8 +30,10 @@ and testing, not more layers for their own sake.
   QEMU/QMP, and persistence boundaries needed by a use case.
 - Preserve state transaction, rollback, diagnostic, and reconciliation
   semantics during extraction.
-- Migrate incrementally by workflow, starting with canonical machine creation
-  and then stack orchestration.
+- Continue migrating incrementally by workflow. Machine and stack orchestration
+  establish the current pattern; remaining extraction should target image,
+  registry, host, and observation workflows only where it removes coordination
+  from command adapters.
 
 ## Non-goals
 
@@ -50,6 +54,12 @@ CLI parse -> application use case -> domain/state/runtime boundaries
           <- typed result or diagnostic error <-
 ```
 
+Application services live with the resource-oriented package that owns their
+invariants; there is no universal application service or lifecycle executor.
+Domain objects remain passive data. Services expose a consistent
+resolve/validate/plan/apply vocabulary plus resource-specific methods such as
+machine clone and network export.
+
 Application request types contain already parsed operator intent, not flag-set
 objects or writers. Result types contain resource identities and presentation-
 neutral facts, not formatted tables. The canonical resolved machine
@@ -67,11 +77,13 @@ boundary exists.
 2. Define boundary rules and a small package layout in
    `docs/code-organization.md` before moving code.
 3. Extract machine create/run as the first typed use case after canonical
-   machine resolution exists.
-4. Extract machine lifecycle operations while retaining the existing
-   `internal/lifecycle` service and diagnostic behavior.
+   machine resolution exists. Completed.
+4. Extract machine lifecycle, clone, publication, and destruction operations
+   through `MachineService` while retaining diagnostic behavior. Completed.
 5. Extract stack validate, build, up, down, and health workflows without
-   breaking their ownership transaction.
+   breaking their ownership transaction. The typed stack plan and apply
+   boundary are complete; independent build and observation extraction remains
+   conditional on demonstrating a simpler boundary.
 6. Apply the boundary to image transfer, registry, network, pairing, and host
    workflows only where it removes orchestration from command adapters.
 7. Remove obsolete CLI helpers and update durable organization guidance.
@@ -114,10 +126,6 @@ boundary exists.
 
 ## Unresolved decisions
 
-- Whether application use cases belong in one `internal/app` package or in
-  resource-oriented packages with explicit dependency rules.
-- Which existing lifecycle and reconciliation services already represent the
-  right application boundary and should remain unchanged?
 - Should state interfaces be grouped per use case or remain concrete until an
   alternative implementation is required?
 - What dependency metric should guard against orchestration returning to the

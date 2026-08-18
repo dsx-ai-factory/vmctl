@@ -13,18 +13,24 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   aliases, typed public options, generated help, project/global option setup,
   and conversion of parser failures into structured diagnostics.
 - `internal/cli/cli.go` owns dependency assembly, shared operation helpers,
-  diagnostic rendering, and machine/network operations that have not yet
-  earned a family file. Raw user options do not reach these operations; the
-  harness passes positional arguments and typed option values after urfave/cli
-  parsing and validation, without serializing and reparsing flags.
+  diagnostic rendering, and lightweight machine/network command adaptation
+  that has not yet earned a family file. Raw user options do not reach these
+  operations; the harness passes positional arguments and typed option values
+  after urfave/cli parsing and validation, without serializing and reparsing
+  flags.
 - Command-family files continue to own business workflows. They may invoke
   operations directly with the same typed option structures for compound
   workflows such as stack builds, without fabricating command lines or
   recursively entering the public command parser.
-- `internal/lifecycle` owns typed machine creation and power-transition plans
-  plus their application and compensation ordering. `internal/cli/machine.go`
-  still resolves imperative inputs, but delegates storage preparation,
-  registration, and optional start orchestration through that boundary.
+- `internal/lifecycle` owns the `MachineService` and typed machine creation,
+  clone, power-transition, publication, and destruction plans plus their
+  application and compensation ordering. `internal/cli/machine.go` still
+  resolves imperative create/run inputs, while clone and lifecycle adapters
+  pass already-parsed requests to the service.
+- `internal/network` owns the `NetworkService` creation and destruction plans
+  in addition to its export service and Linux runtime adapter. Direct CLI and
+  stack workflows pass explicit ownership policy through that boundary; stack
+  adapters retain only stack-specific error guidance.
 - `internal/state` exposes read-only machine-registration preflight for
   knowable catalog conflicts and repeats the same constraints inside `Add`'s
   write transaction to close races.
@@ -65,12 +71,12 @@ Every file above 500 lines after the review has an explicit decision:
 | `internal/cli/cli.go` | Keep dependency defaults, shared operation helpers, and output rendering together. Public parsing and dispatch belong in `harness.go`; command implementations belong in family files. |
 | `internal/state/store_test.go` | Keep generic store lifecycle, schema, migration, machine, network, and transaction tests together; resource-specific image tests are separate. |
 | `internal/cli/stack.go` | Keep stack orchestration together because validation, dependency ordering, reconciliation, rollback, and down are one ownership transaction. |
-| `internal/cli/machine.go` | Keep imperative machine input resolution, inspection, health, shell, and lifecycle command adaptation together; multi-effect creation, runtime application, and destruction belong to `internal/lifecycle`. Port-publication syntax and rendering remain in `internal/cli/publish.go`, while publication lookup, typed planning, QMP/state coordination, and compensation belong to the machine service. Direct CLI destruction, forced image-dependent cleanup, and stack teardown pass explicit policy to the same machine service. |
+| `internal/cli/machine.go` | Keep imperative machine input resolution, inspection, health, shell, and lifecycle command adaptation together; multi-effect creation, cloning, runtime application, and destruction belong to `internal/lifecycle`. Port-publication syntax and rendering remain in `internal/cli/publish.go`, while publication lookup, typed planning, QMP/state coordination, and compensation belong to the machine service. Direct CLI destruction, forced image-dependent cleanup, and stack teardown pass explicit policy to the same machine service. |
 | `internal/stack/config.go` | Keep strict YAML decoding, normalization, reference validation, and dependency validation visible as one configuration contract. |
 | `internal/state/images.go` | Keep image catalog transactions and immutable artifact publication together so identity and deletion invariants remain reviewable in one resource domain. |
 | `internal/state/codec.go` | Keep persisted row codecs centralized so the SQLite schema-to-domain mapping can be audited without crossing resource files. |
 | `internal/state/store.go` | Keep shared machine/network transaction behavior and store-wide constraints together; new resource-specific persistence should use a resource file. |
-| `internal/network/linux.go` | Keep the Linux namespace, bridge, TAP, and link realization adapter together because it owns one kernel boundary and shared rollback rules. |
+| `internal/network/linux.go` | Keep the Linux namespace, bridge, TAP, and link realization adapter together because it owns one kernel boundary and shared rollback rules. Network catalog creation/destruction planning belongs in `internal/network/service.go`; export planning remains in its dedicated service file. |
 | `TODO/kubernetes-vm-operator.md` | Keep as one planned project: its phases share a single operator API and acceptance contract. TODO length is reviewed for independently deliverable scope, not subjected to Go-file splits. |
 
 No large shell script or other non-generated source file crossed the 500-line

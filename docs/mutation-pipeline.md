@@ -120,7 +120,7 @@ arrow describes externally observable order, not one cross-system transaction.
 | --- | --- | --- |
 | `create` | Resolve profile and optional image; reconcile runtime; construct and validate NIC, resource, and probe inputs; construct a typed creation plan; preflight catalog conflicts; clone a disk and create a config drive when planned; transactionally recheck conflicts and add the stopped machine. | Prepared storage is removed after disk, config-drive, or registration failure. Cleanup failures retain the apply failure as their primary cause. A name conflict is detected before storage preparation and makes retry non-idempotent until the caller selects the existing machine or another name. |
 | `run` | Resolve profile and image; reconcile runtime; validate the complete machine registration; construct a typed creation plan containing the nested lifecycle-start effects; preflight catalog and backing-image health; prepare storage; add stopped state; prepare networking; start QEMU; then update state to running. Optional readiness runs after the lifecycle mutation. | Disk and config-drive failures remove partial storage. A conclusively compensated start failure removes the machine row and storage in planned order. Possible runtime disagreement preserves the registration and storage for inspection; a failed row removal likewise preserves storage. Cleanup failures are retained as related causes. Readiness failure deliberately leaves the machine running. |
-| `clone` | Reconcile; resolve and require a stopped source; copy disk and config drive; clone the saved machine in one state transaction. | Prepared storage is removed if config-drive creation or registration fails. There is no durable in-progress marker. |
+| `clone` | Reconcile; construct a typed, secret-free clone plan from a stopped source definition and a new canonical identity; apply re-resolves and rechecks the complete source definition before I/O; copy the disk and prepare a config drive; then transactionally recheck the source snapshot and register the clone. | Disk, config-drive, or registration failure removes partial clone storage. Cleanup failures retain the apply failure as their primary cause. A source change before I/O has no effect; a change during storage preparation prevents registration and cleans storage. There is no durable in-progress marker. |
 | `start` | Reconcile; construct a typed plan that requires stopped state and a healthy pinned image; apply re-resolves and rechecks the source state; prepare network runtime; start QEMU; update runtime and running state in one state transaction. | Backend-start failure releases prepared networking. State failure stops QEMU and releases networking in planned order; cleanup failure remains a related cause and reports possible runtime disagreement. Retrying after complete compensation starts normally. |
 | `stop` / `kill` | Reconcile; construct a typed plan from running or frozen state; apply re-resolves and rechecks the exact source state; optionally unfreeze; stop or kill QEMU; release networking; update stopped state and clear runtime and observations. | Runtime mutation is not reversed. Network-release or state failure reports a stopped runtime with stale saved state and directs inspection/reconciliation. Stop failure after resuming a frozen VM reports the possible running/frozen disagreement. |
 | `freeze` / `unfreeze` | Construct a typed plan from the resolved UUID and required transition; apply re-resolves and rechecks the source state; perform QMP control outside SQLite; then transactionally recheck and save the result state. | A stale plan fails before QMP. A failed state transaction after QMP succeeds reports possible runtime disagreement and directs inspection. |
@@ -135,6 +135,13 @@ contain guest environment values; those values are never copied into the plan.
 `run` embeds the lifecycle start plan before any storage, catalog, network, or
 runtime effect and applies that same plan after the stopped registration is
 published.
+
+Machine clone is another typed `MachineService` capability. Its plan contains
+only canonical identities, a source-definition digest, ordered effects, and
+compensation; guest environment values remain in the resolved source and are
+never copied into the plan. The store repeats the stopped-state and exact
+source-snapshot checks inside the clone transaction so storage prepared from
+one definition cannot be registered against a concurrently changed source.
 
 Port publications are machine-specific service capabilities rather than a
 cross-resource lifecycle method. Their plans expose machine identity, operation,
@@ -177,9 +184,9 @@ the relevant resource services; there is no persisted hierarchy of subplans.
 
 | Workflow | Current stage and mutation order | Rollback, retry, and observation |
 | --- | --- | --- |
-| network create | Validate name and MTU; add the network in one state transaction. Runtime is created lazily by a consumer. | Uniqueness is transactional. Repeating the command reports the existing-name conflict rather than silently adopting it. |
+| network create | Construct a typed network creation plan from validated name and MTU plus a canonical identity; apply registers the network in one state transaction. Runtime is created lazily by a consumer. Direct CLI and stack creation use the same service with explicit stack ownership in the request. | Uniqueness is transactional. Repeating the command reports the existing-name conflict rather than silently adopting it. |
 | network attachment | Resolve each network; create or recover its namespace and bridge; persist a namespace PID; create and open TAPs; pass them to machine start. | Preparation cleans earlier TAPs and newly started namespace holders on failure. Release is idempotent and retains a namespace while another machine, pair, or visible export consumes it. |
-| network destroy | Reconcile; validate ownership and dependencies; remove the row transactionally; delete owned bridge/namespace runtime. | Runtime failure attempts to restore the network row. Restore failure reports state/runtime disagreement. The runtime delete is otherwise safe to repeat. |
+| network destroy | Reconcile; construct a typed destruction plan that snapshots identity, ownership, and the runtime locator; apply rechecks that snapshot and dependencies, removes the row transactionally, then deletes owned bridge/namespace runtime. Direct CLI teardown rejects stack ownership; stack teardown passes explicit authorization through the same service. | A stale plan changes nothing. Runtime failure attempts to restore the network row. Restore failure retains both causes and reports state/runtime disagreement. The runtime delete is otherwise safe to repeat. |
 | export | Resolve the network and backend; construct a typed plan containing the stable export identity, applying marker, runtime publish, ready intent, compensation, and observation; recheck the planned state; add or update `applying`; publish the host veth idempotently; save visible/ready; observe and render. | A stale plan fails before mutation. Runtime failure removes a new row or restores the previous ready row. Compensation failure retains both causes and reports possible state/runtime disagreement. Final state failure reports exported runtime with stale hidden state. Post-commit observation failure preserves visible/ready intent and directs inspection. |
 | unexport | Resolve the durable identity into a typed plan; recheck it; save `applying`; remove the owned host veth and release an unused namespace; save hidden/ready. | A stale plan fails before mutation. Runtime failure restores the prior ready row; compensation failure retains both causes. Final state failure reports hidden runtime with stale visible state. |
 | export reconciliation | `network inspect`, list, and stack drift checks observe runtime independently from desired state. `network reconcile` currently reports every desired/observed pair but does not apply repairs. | Repeating export or unexport performs the available convergence. A dedicated apply-style reconcile remains a migration decision. |
@@ -199,6 +206,12 @@ declarative intent around idempotent kernel state, offer and accept clean an
 unpublished unique key artifact, and pair removal preserves partial destructive
 progress for retry. There is therefore no common executor or callback-based
 compensation utility.
+
+Network creation and destruction likewise remain typed capabilities of
+`NetworkService`; they do not enlarge a universal lifecycle interface. The
+stack runtime adapter preserves stack-specific privilege and retry guidance,
+while the network service owns lookup, ownership policy, stale-snapshot
+rejection, state/runtime ordering, and restoration after runtime failure.
 
 ### Images and registry operations
 

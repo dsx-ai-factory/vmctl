@@ -16,6 +16,7 @@ type Operation = mutation.Operation
 
 const (
 	OperationCreate    Operation = "create"
+	OperationClone     Operation = "clone"
 	OperationRun       Operation = "run"
 	OperationStart     Operation = "start"
 	OperationStop      Operation = "stop"
@@ -41,6 +42,7 @@ type Step = mutation.Step
 
 const (
 	StepPrepareMachineDisk        Step = "prepare-machine-disk"
+	StepCopyMachineDisk           Step = "copy-machine-disk"
 	StepPrepareConfigDrive        Step = "prepare-config-drive"
 	StepRegisterMachine           Step = "register-machine"
 	StepRemoveMachineRegistration Step = "remove-machine-registration"

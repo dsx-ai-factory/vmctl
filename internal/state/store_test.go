@@ -1020,6 +1020,26 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	}
 }
 
+func TestCloneClearsSourceConfigDriveWhenGuestEnvironmentIsEmpty(t *testing.T) {
+	store := New(t.TempDir())
+	source := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "source",
+		ConfigDrivePath: "/machines/source/config-drive.img", State: domain.MachineStopped,
+	}
+	if err := store.Add(source); err != nil {
+		t.Fatal(err)
+	}
+	clone, err := store.Clone(source.ID, domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "copy", CreatedAt: time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if clone.ConfigDrivePath != "" {
+		t.Fatalf("clone config drive = %q, want empty", clone.ConfigDrivePath)
+	}
+}
+
 func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
 	store := New(t.TempDir())
 	network := domain.Network{ID: "aa000000-0000-4000-8000-000000000000", Name: "cluster", Bridge: "vmbaa", MTU: 9000}

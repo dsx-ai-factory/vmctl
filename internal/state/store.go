@@ -210,6 +210,12 @@ func (s *Store) RemoveNetworkExport(id string) error {
 }
 
 func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
+	return s.RemoveNetworkIf(target, nil)
+}
+
+// RemoveNetworkIf removes a network only when check still accepts the resolved
+// snapshot inside the catalog write transaction.
+func (s *Store) RemoveNetworkIf(target string, check func(domain.Network) error) (domain.Network, error) {
 	var removed domain.Network
 	err := s.write(func(conn *sql.Conn) error {
 		networks, err := listNetworks(conn)
@@ -223,6 +229,11 @@ func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
 		for _, network := range networks {
 			if network.ID != candidate.ID {
 				continue
+			}
+			if check != nil {
+				if err := check(network); err != nil {
+					return err
+				}
 			}
 			machines, err := listMachines(conn)
 			if err != nil {
@@ -326,7 +337,32 @@ func (s *Store) ValidateMachineRegistration(machine domain.Machine) error {
 	return checkMachineConflicts(machine, machines, "")
 }
 
+// ValidateMachineClone applies the source-state precondition enforced again by
+// Clone's write transaction. Keeping the diagnostic here lets every command
+// adapter use the same catalog contract.
+func (*Store) ValidateMachineClone(machine domain.Machine) error {
+	if machine.State == domain.MachineStopped {
+		return nil
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "machine cannot be cloned",
+		Fields: []diagnostic.Field{
+			{Label: "machine", Value: machine.Name},
+			{Label: "current state", Value: string(machine.State)},
+			{Label: "required state", Value: "stopped"},
+		},
+		Hint: fmt.Sprintf("run 'vm stop %s' first", machine.Name), Cause: ErrMachineRunning,
+	}
+}
+
 func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, error) {
+	return s.CloneIf(target, clone, nil)
+}
+
+// CloneIf clones a source only when check still accepts the source snapshot
+// inside the catalog write transaction. Application services use this to keep
+// storage prepared from one definition from being registered against another.
+func (s *Store) CloneIf(target string, clone domain.Machine, check func(domain.Machine) error) (domain.Machine, error) {
 	var result domain.Machine
 	err := s.write(func(conn *sql.Conn) error {
 		machines, err := listMachines(conn)
@@ -344,8 +380,13 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 			if source.ID != candidate.ID {
 				continue
 			}
-			if source.State != domain.MachineStopped {
-				return fmt.Errorf("%w: %q is %s", ErrMachineRunning, source.Name, source.State)
+			if err := s.ValidateMachineClone(source); err != nil {
+				return err
+			}
+			if check != nil {
+				if err := check(source); err != nil {
+					return err
+				}
 			}
 			result = source
 			result.NICs = append([]domain.MachineNIC(nil), source.NICs...)
@@ -360,12 +401,8 @@ func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, erro
 				result.NICs[index].MAC = macaddr.ForAttachment(clone.ID, identity)
 			}
 			result.VsockCID = clone.VsockCID
-			if clone.DiskPath != "" {
-				result.DiskPath = clone.DiskPath
-			}
-			if clone.ConfigDrivePath != "" {
-				result.ConfigDrivePath = clone.ConfigDrivePath
-			}
+			result.DiskPath = clone.DiskPath
+			result.ConfigDrivePath = clone.ConfigDrivePath
 			result.State = domain.MachineStopped
 			result.Runtime = nil
 			result.Publications = nil

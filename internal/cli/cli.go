@@ -18,7 +18,6 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/lifecycle"
@@ -205,12 +204,10 @@ func (c *CLI) networkCreate(args []string, mtu int) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	id, err := identifier.New()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	network, err := c.networkService().Create(ctx, vmnetwork.CreationRequest{Name: args[0], MTU: mtu})
 	if err != nil {
-		return c.fail(err)
-	}
-	network := domain.Network{ID: id, Name: args[0], Bridge: vmnetwork.BridgeNameForID(id), MTU: mtu, CreatedAt: time.Now().UTC()}
-	if err := c.Store.AddNetwork(network); err != nil {
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, network.ID)
@@ -267,26 +264,11 @@ func (c *CLI) networkDestroy(args []string) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	owned, err := c.Store.ResolveNetwork(args[0])
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	network, err := c.networkService().Destroy(ctx, vmnetwork.DestructionRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
-	}
-	if owned.Stack != "" {
-		return c.fail(stackOwnedError("network", owned.Name, owned.Stack))
-	}
-	network, err := c.Store.RemoveNetwork(args[0])
-	if err != nil {
-		return c.fail(err)
-	}
-	if c.Network != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if err := c.Network.Destroy(ctx, network); err != nil {
-			if rollbackErr := c.Store.AddNetwork(network); rollbackErr != nil {
-				return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network runtime cleanup failed and its saved state could not be restored", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "possible saved state", Value: "deleted"}, {Label: "possible runtime state", Value: "present"}}, Hint: "inspect the state database and network namespace before retrying", Cause: err, Related: []error{rollbackErr}})
-			}
-			return c.fail(err)
-		}
 	}
 	fmt.Fprintln(c.Stdout, network.ID)
 	return 0
@@ -299,6 +281,10 @@ func (c *CLI) ensureDefaultNetwork() (domain.Network, error) {
 	}
 	network := domain.Network{ID: id, Name: "default", Bridge: vmnetwork.BridgeNameForID(id), MTU: 1500, CreatedAt: time.Now().UTC()}
 	return c.Store.EnsureDefaultNetwork(network)
+}
+
+func (c *CLI) networkService() vmnetwork.NetworkService {
+	return vmnetwork.NewNetworkService(c.Store, c.Network)
 }
 
 func (c *CLI) list(args []string, quiet bool) int {
@@ -360,40 +346,10 @@ func (c *CLI) clone(args []string, name string) int {
 	if err := c.reconcileRuntimeState(); err != nil {
 		return c.fail(err)
 	}
-	id, err := identifier.New()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	clone, err := c.machineService().Clone(ctx, lifecycle.CloneRequest{Source: args[0], Name: name})
 	if err != nil {
-		return c.fail(err)
-	}
-	source, err := c.Store.Resolve(args[0])
-	if err != nil {
-		return c.fail(err)
-	}
-	if source.State != domain.MachineStopped {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine cannot be cloned", Fields: []diagnostic.Field{{Label: "machine", Value: source.Name}, {Label: "current state", Value: string(source.State)}, {Label: "required state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm stop %s' first", source.Name), Cause: state.ErrMachineRunning})
-	}
-	machineDir := filepath.Join(c.Store.Dir(), "machines", id)
-	var diskPath string
-	if source.DiskPath != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		defer cancel()
-		diskPath, err = c.Disk.Copy(ctx, source.DiskPath, machineDir)
-		if err != nil {
-			return c.fail(err)
-		}
-	}
-	configDrivePath, err := guestenv.CreateConfigDrive(machineDir, id, source.Env)
-	if err != nil {
-		_ = os.RemoveAll(machineDir)
-		return c.fail(err)
-	}
-	clone, err := c.Store.Clone(args[0], domain.Machine{
-		ID: id, Name: name, VsockCID: vsock.CIDForID(id),
-		DiskPath: diskPath, ConfigDrivePath: configDrivePath, CreatedAt: time.Now().UTC(),
-	})
-	if err != nil {
-		if diskPath != "" || configDrivePath != "" {
-			_ = os.RemoveAll(machineDir)
-		}
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, clone.ID)

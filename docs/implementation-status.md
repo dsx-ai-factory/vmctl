@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-08-17.
+Updated 2026-08-18.
 
 ## Outcome
 
@@ -87,13 +87,19 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   apply rejects stale snapshots, retains cleanup failures as related causes,
   and keeps export observation failure distinct from committed intent.
 - Completed common mutation-pipeline invariants across machine lifecycle and
-  port-publication, stack, network-export, and network-pair services. Machine
-  publication plans now keep lookup, stale-state validation, QMP application,
-  SQLite updates, rollback, listing, and destruction-time clearing outside the
-  CLI adapter. Machine destruction plans now compose publication cleanup and
-  kill transitions behind explicit force and stack-ownership policy, then own
-  row and storage removal with stale-snapshot and orphan diagnostics. Direct,
-  image-dependent, and stack-driven deletion reuse that service. Stack apply
+  port-publication, clone, stack, network lifecycle/export, and network-pair
+  services. Machine publication plans now keep lookup, stale-state validation,
+  QMP application, SQLite updates, rollback, listing, and destruction-time
+  clearing outside the CLI adapter. Machine destruction plans now compose
+  publication cleanup and kill transitions behind explicit force and
+  stack-ownership policy, then own row and storage removal with stale-snapshot
+  and orphan diagnostics. Direct, image-dependent, and stack-driven deletion
+  reuse that service. Machine clone now uses a secret-free source digest,
+  rechecks the definition before storage I/O and inside the registration
+  transaction, and cleans partial disk/config storage while retaining cleanup
+  failures. Network create/destroy now reuse one typed service from both direct
+  CLI and stack paths, with explicit stack ownership policy, stale-plan
+  rejection, and state restoration after runtime cleanup failure. Stack apply
   now rechecks whole planned
   resource sets and dependencies before its first effect; package tests cover
   stale plans, immutable plan views, secret-free planning, compensation

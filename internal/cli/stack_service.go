@@ -23,8 +23,12 @@ func (c *CLI) stackService() vmstack.StackService {
 	return vmstack.NewStackService(c.Store, &stackRuntime{cli: c, pendingStarts: make(map[string]context.CancelFunc)})
 }
 
-func (r *stackRuntime) CreateNetwork(_ context.Context, network domain.Network) error {
-	return r.cli.Store.AddNetwork(network)
+func (r *stackRuntime) CreateNetwork(ctx context.Context, network domain.Network) error {
+	_, err := r.cli.networkService().Create(ctx, vmnetwork.CreationRequest{
+		ID: network.ID, Name: network.Name, Bridge: network.Bridge, MTU: network.MTU,
+		Stack: network.Stack, CreatedAt: network.CreatedAt,
+	})
+	return err
 }
 
 func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.ResolvedMachine) (domain.Machine, error) {
@@ -108,21 +112,17 @@ func (r *stackRuntime) DestroyMachine(ctx context.Context, target string) (domai
 }
 
 func (r *stackRuntime) DestroyNetwork(ctx context.Context, network domain.Network, options vmstack.DownOptions) error {
-	removed, err := r.cli.Store.RemoveNetwork(network.ID)
-	if err != nil {
-		return err
-	}
-	if r.cli.Network == nil {
-		return nil
-	}
 	opCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	err = r.cli.Network.Destroy(opCtx, removed)
+	_, err := r.cli.networkService().Destroy(opCtx, vmnetwork.DestructionRequest{
+		Target: network.ID, AllowStackManaged: true,
+	})
 	cancel()
 	if err == nil {
 		return nil
 	}
-	if rollbackErr := r.cli.Store.AddNetwork(removed); rollbackErr != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "network runtime and saved state may disagree", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "operation", Value: "delete"}, {Label: "saved state", Value: "network may be absent"}, {Label: "possible runtime state", Value: "network may still exist"}}, Hint: "inspect the network runtime and state database before retrying", Cause: err, Related: []error{rollbackErr}}
+	var cleanup *vmnetwork.RuntimeCleanupError
+	if !errors.As(err, &cleanup) {
+		return err
 	}
 	var privilege *vmnetwork.HostPrivilegeError
 	if errors.As(err, &privilege) {
@@ -132,9 +132,9 @@ func (r *stackRuntime) DestroyNetwork(ctx context.Context, network domain.Networ
 		}
 		arguments = append(arguments, "-f", options.Source)
 		retry, executableErr := r.cli.privilegedVMCommand(arguments...)
-		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to delete the stack network", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "required capability", Value: privilege.RequiredCapability()}, {Label: "recovery", Value: "the network record was restored"}}, Hint: fmt.Sprintf("retry stack destruction with '%s'", retry), Cause: err, Related: []error{executableErr}}
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to delete the stack network", Fields: []diagnostic.Field{{Label: "network", Value: cleanup.Network.Name}, {Label: "required capability", Value: privilege.RequiredCapability()}, {Label: "recovery", Value: "the network record was restored"}}, Hint: fmt.Sprintf("retry stack destruction with '%s'", retry), Cause: err, Related: []error{executableErr}}
 	}
-	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network could not be deleted", Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "stage", Value: "remove network runtime"}, {Label: "recovery", Value: "the network record was restored"}}, Hint: "inspect the network runtime before retrying", Cause: err}
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network could not be deleted", Fields: []diagnostic.Field{{Label: "network", Value: cleanup.Network.Name}, {Label: "stage", Value: "remove network runtime"}, {Label: "recovery", Value: "the network record was restored"}}, Hint: "inspect the network runtime before retrying", Cause: err}
 }
 
 func (r *stackRuntime) InspectNetworkExports(_ context.Context, config vmstack.Config) error {

@@ -13,6 +13,7 @@ import (
 // application, compensation, and resource-specific lifecycle operations.
 type MachineService struct {
 	creation     creationService
+	cloning      cloneService
 	transitions  transitionService
 	publications publicationService
 	destruction  destructionService
@@ -20,22 +21,40 @@ type MachineService struct {
 
 type MachineServiceStore interface {
 	CreationStore
+	CloneStore
 	PublicationStore
 	DestructionStore
 }
 
-func NewMachineService(store MachineServiceStore, disk DiskPreparer, runtime backend.VM, networks network.Manager) MachineService {
+func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager) MachineService {
 	transitions := transitionService{Store: store, Backend: runtime, Network: networks}
 	publisher, _ := runtime.(backend.PortPublisher)
 	publications := publicationService{Store: store, Runtime: publisher}
 	return MachineService{
 		creation:     newCreationService(store, disk, transitions),
+		cloning:      newCloneService(store, disk),
 		transitions:  transitions,
 		publications: publications,
 		destruction: destructionService{
 			Store: store, Transitions: transitions, Publications: publications,
 		},
 	}
+}
+
+func (s MachineService) PlanClone(request CloneRequest) (ClonePlan, error) {
+	return s.cloning.Plan(request)
+}
+
+func (s MachineService) ApplyClone(ctx context.Context, plan ClonePlan) (domain.Machine, error) {
+	return s.cloning.Apply(ctx, plan)
+}
+
+func (s MachineService) Clone(ctx context.Context, request CloneRequest) (domain.Machine, error) {
+	plan, err := s.PlanClone(request)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	return s.ApplyClone(ctx, plan)
 }
 
 func (s MachineService) PlanCreation(request CreationRequest) (CreationPlan, error) {
