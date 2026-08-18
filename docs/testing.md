@@ -30,6 +30,26 @@ idempotency, dependency closure, standard streams, exit status, and structured
 diagnostics. A fake should model an external boundary, not reimplement the
 production algorithm under test.
 
+Mutation-pipeline tests inspect typed resource plans before application and
+inject failures at each boundary named by the plan. For every migrated
+workflow, tests prove:
+
+- resolve, validation, and planning failures leave SQLite, files, runtime, and
+  remote systems unchanged;
+- race-sensitive prerequisites are rechecked in the applying state
+  transaction;
+- every ordered external effect either converges on retry, is compensated in
+  reverse order, or leaves durable incomplete state for reconciliation;
+- the primary classified cause survives compensation failure, with cleanup
+  failures retained as related causes;
+- a post-apply observation failure preserves the successful mutation and
+  reports the required inspect or reconcile action; and
+- reconciliation cannot overwrite declared configuration from stale runtime
+  observations.
+
+The cross-resource stage contract and current exceptions are recorded in
+[mutation-pipeline.md](mutation-pipeline.md).
+
 ### Process and kernel-bound tests
 
 QEMU, QMP, `qemu-img`, Packer, SSH, host networking, namespaces, WireGuard,

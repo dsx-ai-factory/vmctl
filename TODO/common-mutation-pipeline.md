@@ -1,8 +1,14 @@
 # Common mutation pipeline and lifecycle semantics
 
-Status: planned
+Status: in progress; phases 1 and 2 completed 2026-08-17
 
 Priority: HIGH
+
+The current workflow inventory and accepted pipeline and failure contract are
+now durable in [docs/mutation-pipeline.md](../docs/mutation-pipeline.md), with
+the corresponding design and testing rules linked from `docs/design.md` and
+`docs/testing.md`. Phase 3 is next; no runtime workflow is yet claimed as
+migrated merely because its existing behavior has been inventoried.
 
 ## Motivation
 
@@ -60,10 +66,12 @@ observed runtime status rather than overwriting desired configuration.
 
 ## Implementation phases
 
-1. Inventory mutating workflows and record their current stage ordering,
-   transactions, rollback, idempotency, and reconciliation behavior.
-2. Write the accepted pipeline and failure guarantees into design and testing
-   documentation, explicitly recording justified exceptions.
+1. Completed 2026-08-17: inventory mutating workflows and record their current
+   stage ordering, transactions, rollback, idempotency, and reconciliation
+   behavior in `docs/mutation-pipeline.md`.
+2. Completed 2026-08-17: write the accepted pipeline and failure guarantees
+   into design and testing documentation, explicitly recording justified
+   exceptions and current migration gaps.
 3. Model and test typed plans for machine creation and lifecycle using the
    canonical machine specification and application boundaries.
 4. Apply the same conventions to stack up/down without breaking whole-stack
@@ -108,12 +116,16 @@ observed runtime status rather than overwriting desired configuration.
 
 ## Unresolved decisions
 
-- Which plans remain ephemeral and which, if any, require durable identity for
-  safe retry?
-- How should apply and reconciliation report a successful mutation followed by
-  an observation failure?
-- Which compensation failures should change the primary diagnostic versus
-  appear as bounded context?
 - Whether stack reconciliation should consume individual resource plans or one
   stack-owned composite plan.
 - Which two workflows justify the first shared execution utility?
+
+## Decisions recorded during phases 1 and 2
+
+- Plans remain ephemeral initially. Durable plan identity requires a separate
+  demonstrated retry or coordination need.
+- A successful mutation followed by failed observation remains successful and
+  reports incomplete observation with an inspect or reconcile action.
+- The apply failure remains the primary wrapped cause. Compensation failures
+  are related causes and change the summary only when saved and external state
+  may disagree.

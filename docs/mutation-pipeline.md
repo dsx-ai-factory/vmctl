@@ -1,0 +1,180 @@
+# Mutation pipeline and lifecycle semantics
+
+This document defines the common model for non-trivial mutations and records
+the behavior that exists while resource families migrate to it. It applies to
+machine, stack, network, pairing, and image workflows. Public command syntax
+does not depend on the internal stage boundaries.
+
+## Pipeline contract
+
+The common vocabulary is `resolve -> validate -> plan -> apply -> reconcile`.
+A simple mutation may implement adjacent stages in one function, but it must
+preserve their guarantees.
+
+| Stage | Responsibility | Mutation allowed |
+| --- | --- | --- |
+| Resolve | Parse already-adapted operator intent and replace names or prefixes with canonical resource identities and immutable inputs. | No |
+| Validate | Check permissions, prerequisites, conflicts, ownership, state transitions, and all other constraints knowable before application. Read-only runtime observation is allowed. | No |
+| Plan | Produce a typed, resource-specific description of prerequisites, intended durable changes, ordered external effects, compensation, and required observation. | No |
+| Apply | Recheck race-sensitive prerequisites and perform the planned durable, filesystem, runtime, or remote effects in their declared order. | Yes |
+| Reconcile | Observe independently from saved intent, repair disposable runtime where authorized, and update only observed state or runtime locators. | Yes, within the declared desired configuration |
+
+Plans are initially ephemeral. They are reconstructed for each command attempt
+and are not a second durable state model. A plan contains canonical identities
+and presentation-neutral facts, but not raw credentials, guest environment
+values, formatted diagnostics, writers, or command flag objects. Durable plan
+identity requires a separate demonstrated retry or coordination need.
+
+## Failure guarantees
+
+### Validation and transaction boundaries
+
+- Resolve, validate, and plan complete before the first durable or external
+  mutation whenever the required information is available in advance.
+- Race-sensitive state checks are repeated inside the focused SQLite write
+  transaction that records the mutation. A prior read is not a lock.
+- Filesystem, process, kernel, QMP, registry, and peer I/O do not run while a
+  SQLite write transaction is open. A transaction records one consistent state
+  change; it does not provide atomicity with an external system.
+- State-owned immutable artifacts may be prepared before their catalog
+  transaction when they are unreachable from durable state, uniquely named,
+  durably written, and removed if publication fails.
+- A declarative resource records durable intent, including an applying marker
+  when interruption must be visible, before realizing disposable runtime.
+  Imperative machine lifecycle may act on runtime first because saved
+  `Machine.State` is the last known runtime state rather than a desired-power
+  declaration.
+
+### External effects and compensation
+
+Every external effect must have at least one of these properties:
+
+- it is idempotent for the canonical resource identity and intended state;
+- a bounded compensation restores the pre-apply state; or
+- durable state exposes incomplete application and reconciliation can safely
+  resume it.
+
+Compensation is attempted in reverse effect order. The error that caused apply
+to fail remains the primary wrapped cause. Cleanup failures are retained as
+related causes and change the summary only when saved and external state may
+now disagree. Compensation is never reported as successful unless every
+required cleanup completed.
+
+Multi-resource commands may retain successful earlier resources when a later
+resource fails. That partial progress is an explicit resumability contract,
+not transaction rollback. A retry must recognize already-converged resources
+by canonical identity and declared ownership.
+
+### Observation and reconciliation
+
+- Desired configuration and observed runtime are separate. Reconciliation may
+  replace stale PIDs, interfaces, cached probe results, and last-known runtime
+  state; it does not rewrite machine specifications, stack ownership, peer
+  identity, export intent, or image identity to match accidental runtime.
+- A successful mutation followed by an observation failure remains a
+  successful mutation with incomplete observation. The returned diagnostic
+  states the committed or realized state and gives an inspect or reconcile
+  action; it does not compensate a valid mutation merely because inspection
+  failed.
+- Reconciliation is safe to repeat after interruption. It compares the
+  observation token used to make a decision, such as a QEMU PID file, before
+  clearing or replacing saved runtime state.
+- Readiness and health are post-apply observations. Their failure does not stop
+  or delete a successfully started machine.
+
+### Error ownership
+
+The nearest semantic boundary classifies an OS or third-party failure and
+wraps its cause. Lower layers return errors; the command boundary renders each
+error once. A failed stage is named in structured context when the summary
+alone does not make it clear. Plans never contain diagnostic presentation.
+
+## Current workflow inventory
+
+The inventory below describes the implementation as of 2026-08-17. “State
+transaction” means one serialized SQLite `BEGIN IMMEDIATE` transaction. An
+arrow describes externally observable order, not one cross-system transaction.
+
+### Machines
+
+| Workflow | Current stage and mutation order | Rollback, retry, and observation |
+| --- | --- | --- |
+| `create` | Resolve profile and optional image; reconcile runtime; construct and validate NIC, resource, and probe inputs; clone a disk and create a config drive when needed; transactionally recheck catalog conflicts and add the stopped machine. | Unregistered machine storage is removed after preparation or registration failure. A name conflict makes retry non-idempotent until the caller selects the existing machine or another name. No typed plan exists yet. |
+| `run` | Resolve profile and image; reconcile runtime; clone an overlay; validate the remaining machine inputs; add stopped state; prepare networking; start QEMU; then update state to running. Optional readiness runs after the lifecycle mutation. | Start failure removes publications, the machine row, and machine storage on a best-effort basis. Lifecycle start compensates a failed state update by stopping QEMU and releasing networking. Readiness failure deliberately leaves the machine running. |
+| `clone` | Reconcile; resolve and require a stopped source; copy disk and config drive; clone the saved machine in one state transaction. | Prepared storage is removed if config-drive creation or registration fails. There is no durable in-progress marker. |
+| `start` | Reconcile; resolve; require stopped state and verify the pinned image; prepare network runtime; start QEMU; update runtime and running state in one state transaction. | Backend-start failure releases prepared networking. State failure stops QEMU and releases networking; cleanup failure reports possible runtime disagreement. Retrying after complete compensation starts normally. |
+| `stop` / `kill` | Reconcile; resolve and validate running or frozen state; optionally unfreeze; stop or kill QEMU; release networking; update stopped state and clear runtime and observations. | Runtime mutation is not reversed. Network-release or state failure reports a stopped runtime with stale saved state and directs inspection/reconciliation. |
+| `freeze` / `unfreeze` | Resolve and validate inside `Store.Update`; perform QMP control inside that same state transaction; then replace the saved state. | A failed transaction after QMP succeeds reports possible runtime disagreement. External I/O inside the write transaction is a migration gap and is not the accepted target boundary. |
+| `publish` / `unpublish` | Reconcile and validate; mutate the live QEMU forwarding table; then update the machine publication list in one state transaction. | Publish compensates a failed state update by unpublishing. Unpublish has no inverse compensation; a failed state update reports possible disagreement. |
+| `destroy` and forced image-dependent destruction | Reconcile and validate ownership; optionally remove publications and kill; remove the machine row in one state transaction; remove its storage. Multiple targets run left to right. | Earlier targets remain deleted on later failure. Storage failure leaves a diagnosed orphan after state deletion. Forced image deletion can partially destroy dependent machines before a later failure. |
+| runtime and probe reconciliation | Snapshot machines; observe QEMU; release networking for dead runtimes; atomically clear only rows whose PID-file token still matches. Probe saves compare boot IDs before replacing a cached observation. | Runtime cleanup may precede the state transaction. A release failure stops the pass; a state failure reports runtime already cleaned. Token comparison prevents an old pass from clearing a restarted VM. |
+
+### Stacks
+
+| Workflow | Current stage and mutation order | Rollback, retry, and observation |
+| --- | --- | --- |
+| `stack build` | Validate stack configuration, then invoke image or profile builds sequentially. | Successful earlier image versions remain published if a later build fails. A retry advances only the builds it invokes again. |
+| `stack up` | Resolve guest environment and directly referenced networks; optionally build missing images; resolve profiles; create owned networks in sorted order; create or start machines in dependency order; wait for readiness where requested; finally observe export drift. | Existing owned resources are matched and reused, making partial progress retryable. There is no whole-stack transaction or rollback. Some ownership and drift validation occurs only when each network or machine is reached, after earlier images or networks may already have changed; this is a migration gap. |
+| `stack stop` | Resolve selected names; stop owned machines in reverse dependency order. | Already-stopped or absent machines are skipped. Earlier stops remain on failure and retry resumes the remainder. |
+| `stack down` | Stop or kill owned machines; remove their publications, rows, and storage; then delete owned networks in deterministic reverse-name order. External and merely referenced networks are retained. | Progress is intentionally partial and retryable. Network runtime deletion failure restores its row when possible. Machine storage deletion after row removal can leave an orphan. No composite typed plan exists yet. |
+
+Stack ownership is the durable retry boundary. It is not evidence that all
+stack resources committed atomically.
+
+### Networks and exports
+
+| Workflow | Current stage and mutation order | Rollback, retry, and observation |
+| --- | --- | --- |
+| network create | Validate name and MTU; add the network in one state transaction. Runtime is created lazily by a consumer. | Uniqueness is transactional. Repeating the command reports the existing-name conflict rather than silently adopting it. |
+| network attachment | Resolve each network; create or recover its namespace and bridge; persist a namespace PID; create and open TAPs; pass them to machine start. | Preparation cleans earlier TAPs and newly started namespace holders on failure. Release is idempotent and retains a namespace while another machine, pair, or visible export consumes it. |
+| network destroy | Reconcile; validate ownership and dependencies; remove the row transactionally; delete owned bridge/namespace runtime. | Runtime failure attempts to restore the network row. Restore failure reports state/runtime disagreement. The runtime delete is otherwise safe to repeat. |
+| export | Resolve and validate backend support; create or update a durable export with `applying`; publish the host veth idempotently; save visible/ready; observe and render. | Runtime failure removes a new row or restores the previous ready row on a best-effort basis. Final state failure reports exported runtime with stale hidden state. Post-commit observation is not yet consistently classified as incomplete observation. |
+| unexport | Save `applying`; remove the owned host veth and release an unused namespace; save hidden/ready. | Runtime failure best-effort restores the prior ready row. Final state failure reports hidden runtime with stale visible state. |
+| export reconciliation | `network inspect`, list, and stack drift checks observe runtime independently from desired state. `network reconcile` currently reports every desired/observed pair but does not apply repairs. | Repeating export or unexport performs the available convergence. A dedicated apply-style reconcile remains a migration decision. |
+
+### Network pairs
+
+| Workflow | Current stage and mutation order | Rollback, retry, and observation |
+| --- | --- | --- |
+| offer / accept | Validate network, endpoint, MTU, VNI, addresses, and existing pair; generate a key; durably write the private key; add the pair and segment in one state transaction. | State failure removes the private key. An identical pending offer or accepted offer returns the existing identity and token; conflicting inputs require cancel/removal. |
+| complete | Validate the response against the pending offer; update peer identity and configured/not-applied state transactionally; attempt runtime reconciliation from the CLI. | Repeating an identical response is idempotent. Runtime failure emits a warning and retains configured intent for explicit reconciliation. |
+| reconcile | Save `applying`; create or converge the network namespace, WireGuard interface, and VXLAN segment; save namespace PID as it becomes known; then save `applied`. | Kernel operations are ownership-checked and mostly convergent. Failure leaves visible `applying` state for retry, although the exact failed effect is not durably identified. Runtime observation remains separate. |
+| cancel / remove | Cancel deletes a pending key then its row. Configured removal deletes kernel runtime, then the key, then the state row. | Runtime and key deletion are repeatable. A late state failure may leave a row whose runtime and key are already absent; retry can finish removal. Multi-host removal is operator-coordinated, not atomic. |
+
+### Images and registry operations
+
+| Workflow | Current stage and mutation order | Rollback, retry, and observation |
+| --- | --- | --- |
+| build / profile build | Preflight legacy-image safety; run the external builder; validate output; copy and fsync an immutable content-addressed artifact; rename it into state-owned storage; publish the version and current tag in one state transaction. | A newly created artifact is removed if catalog publication fails. Identical content reuses an already verified artifact while still allowing a new local build version. |
+| import / pull | Receive into owner-only temporary storage; strictly validate manifest, metadata, size, and digest; publish through the same immutable artifact and catalog boundary. | Temporary input is removed on every exit. Importing the same hash under the already-selected name is idempotent; moving a name to different content requires explicit replacement. |
+| delete / prune | Resolve references and dependencies; delete versions and repair current tags in one state transaction; then remove unreferenced artifact files. Forced delete first destroys dependent machines sequentially. | Missing artifacts do not block catalog cleanup. Artifact-removal failure reports an orphan after catalog deletion. Force and multi-target operations can leave successful partial progress. |
+| export / push | Resolve and verify immutable local bytes; atomically create a new local export file or upload a generated artifact to the selected registry reference. | Local export never overwrites its destination. Registry upload has no cross-system rollback; retry relies on registry content identity and the explicit remote replacement policy. Local state is unchanged. |
+| registry credentials | Login and logout mutate the platform credential store outside VM's SQLite state. | These are bounded credential-store operations and must remain secret-safe. They are adjacent to, but not part of, image catalog lifecycle plans. |
+
+## Accepted exceptions and migration gaps
+
+The following differences are intentional:
+
+- Stack operations and multi-target deletion retain successful partial
+  progress; retries converge by ownership and canonical identity.
+- Readiness, health, and post-apply inspection do not roll back an otherwise
+  successful runtime mutation.
+- Immutable artifacts are written before their catalog row because they remain
+  unreachable and compensable until the atomic publication transaction.
+- Registry and peer operations cannot share a transaction with local SQLite;
+  their contracts use identity, explicit replacement, and reconciliation.
+
+The following current behavior still needs migration under the common model:
+
+- machine creation and lifecycle do not construct inspectable typed plans;
+- `freeze` and `unfreeze` perform QMP I/O inside a SQLite write transaction;
+- `stack up` does not finish every knowable ownership and drift check before
+  its first image or network mutation;
+- some best-effort rollback writes discard cleanup errors instead of retaining
+  them as related diagnostic causes; and
+- successful apply followed by failed observation is not classified
+  consistently across resource families.
+
+Shared execution or compensation helpers must wait until at least two migrated
+resource workflows have identical ordering and failure semantics. The stage
+vocabulary is shared now; the workflows remain resource-specific.

@@ -187,3 +187,19 @@
   Wi-Fi, VPN, DNS, and route changes without selecting a host interface.
 - On Ubuntu, the root-owned installed `vm` executable has a narrowly scoped
   AppArmor `userns,` exemption. Normal lifecycle commands never use `sudo`.
+
+## Mutation boundaries
+
+Non-trivial mutations use the common `resolve -> validate -> plan -> apply ->
+reconcile` vocabulary. Validation finishes before mutation when inputs permit
+it, SQLite transactions remain focused and exclude external I/O, and every
+external effect is idempotent, compensable, or durably visible for
+reconciliation. Plans are typed per resource and initially ephemeral; they do
+not contain raw credentials or guest environment values.
+
+Saved configuration remains authoritative intent while process, kernel, peer,
+and probe observations are independently derived. Multi-resource stack and
+multi-target commands may retain successful partial progress, but retries must
+converge through canonical identity and ownership. The complete contract,
+current workflow inventory, justified exceptions, and migration gaps are in
+[mutation-pipeline.md](mutation-pipeline.md).
