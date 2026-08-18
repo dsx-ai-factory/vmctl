@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -59,28 +60,29 @@ func (m *AttachmentService) Prepare(ctx context.Context, machine domain.Machine)
 	for index, nic := range machine.NICs {
 		network, err := m.resolve(ctx, nic.NetworkName)
 		if err != nil {
-			m.cleanupPrepared(ctx, attachment.NICs)
-			return domain.NetworkAttachment{}, err
+			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, err, m.cleanupPrepared(ctx, attachment.NICs))
 		}
 		anchor, holder, err := m.networkNamespace(ctx, network)
 		if err != nil {
-			m.cleanupPrepared(ctx, attachment.NICs)
-			return domain.NetworkAttachment{}, networkPreparationError(machine, "create or recover isolated network namespace", network.Name, "", err)
+			primary := networkPreparationError(machine, "create or recover isolated network namespace", network.Name, "", err)
+			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, primary, m.cleanupPrepared(ctx, attachment.NICs))
 		}
 		if err := m.ensureBridge(ctx, anchor, network); err != nil {
-			m.cleanupPrepared(ctx, append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, NamespacePID: anchor, NamespaceHolderPID: holder}))
-			return domain.NetworkAttachment{}, networkPreparationError(machine, "prepare network bridge", network.Name, "", err)
+			prepared := append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, NamespacePID: anchor, NamespaceHolderPID: holder})
+			primary := networkPreparationError(machine, "prepare network bridge", network.Name, "", err)
+			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, primary, m.cleanupPrepared(ctx, prepared))
 		}
 		tap := tapName(machine.ID, network.ID, index)
 		if err := m.prepareTap(ctx, anchor, network, tap); err != nil {
-			m.cleanupPrepared(ctx, append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, NamespacePID: anchor, NamespaceHolderPID: holder}))
-			return domain.NetworkAttachment{}, networkPreparationError(machine, "attach TAP interface to bridge", network.Name, tap, err)
+			prepared := append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, Tap: tap, NamespacePID: anchor, NamespaceHolderPID: holder})
+			primary := networkPreparationError(machine, "attach TAP interface to bridge", network.Name, tap, err)
+			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, primary, m.cleanupPrepared(ctx, prepared))
 		}
 		tapFile, openErr := m.ipClient().OpenTap(ctx, anchor, tap)
 		if openErr != nil {
-			_ = m.releaseTap(ctx, anchor, tap)
-			m.cleanupPrepared(ctx, append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, NamespacePID: anchor, NamespaceHolderPID: holder}))
-			return domain.NetworkAttachment{}, networkPreparationError(machine, "open TAP interface", network.Name, tap, openErr)
+			prepared := append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, Tap: tap, NamespacePID: anchor, NamespaceHolderPID: holder})
+			primary := networkPreparationError(machine, "open TAP interface", network.Name, tap, openErr)
+			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, primary, m.cleanupPrepared(ctx, prepared))
 		}
 		attachment.NICs = append(attachment.NICs, domain.NICAttachment{
 			NetworkID: network.ID, Bridge: network.Bridge, Tap: tap, MTU: network.MTU,
@@ -106,29 +108,137 @@ func networkPreparationError(machine domain.Machine, stage, network, iface strin
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine network preparation failed", Fields: fields, Hint: "run 'vm doctor' to inspect host networking support", Cause: cause}
 }
 
-func (m *AttachmentService) cleanupPrepared(ctx context.Context, nics []domain.NICAttachment) {
-	stopped := make(map[int]string)
+func networkPreparationCleanupError(machine domain.Machine, primary, cleanup error) error {
+	if cleanup == nil {
+		return primary
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInternal, Summary: "machine network preparation failed and cleanup was incomplete",
+		Fields: []diagnostic.Field{
+			{Label: "machine", Value: machine.Name},
+			{Label: "recovery", Value: "network namespace or TAP state was preserved for inspection"},
+		},
+		Hint: "inspect saved machine state and its network namespaces before retrying", Cause: primary, Related: []error{cleanup},
+	}
+}
+
+type attachmentCleanupFailure struct {
+	operation string
+	cause     error
+}
+
+func attachmentCleanupError(failures []attachmentCleanupFailure) error {
+	if len(failures) == 0 {
+		return nil
+	}
+	operations := make([]string, 0, len(failures))
+	related := make([]error, 0, len(failures)-1)
+	for index, failure := range failures {
+		operations = append(operations, failure.operation)
+		if index > 0 {
+			related = append(related, failure.cause)
+		}
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "machine network cleanup failed",
+		Fields: []diagnostic.Field{{Label: "failed operations", Lines: operations}},
+		Hint:   "inspect the machine network namespace before retrying",
+		Cause:  failures[0].cause, Related: related,
+	}
+}
+
+func tapCleanupFailure(nic domain.NICAttachment, cause error) attachmentCleanupFailure {
+	return attachmentCleanupFailure{
+		operation: fmt.Sprintf("delete TAP interface %q in namespace %d for network ID %q", nic.Tap, nic.NamespacePID, nic.NetworkID),
+		cause:     cause,
+	}
+}
+
+func stopNamespaceCleanupFailure(pid int, networkID string, cause error) attachmentCleanupFailure {
+	return attachmentCleanupFailure{
+		operation: fmt.Sprintf("stop namespace %d for network ID %q", pid, networkID),
+		cause:     cause,
+	}
+}
+
+func clearNamespaceCleanupFailure(pid int, networkID string, cause error) attachmentCleanupFailure {
+	return attachmentCleanupFailure{
+		operation: fmt.Sprintf("clear saved namespace %d for network ID %q", pid, networkID),
+		cause:     cause,
+	}
+}
+
+func consumerInspectionCleanupFailure(networkID string, cause error) attachmentCleanupFailure {
+	return attachmentCleanupFailure{
+		operation: fmt.Sprintf("inspect namespace consumers for network ID %q", networkID),
+		cause:     cause,
+	}
+}
+
+func (m *AttachmentService) stopOwnedNamespace(pid int, networkID string) (bool, error) {
+	err := m.ipClient().StopNamespace(pid)
+	if err == nil {
+		return true, nil
+	}
+	observation := m.ipClient().ObserveNamespace(pid, networkID)
+	if !observation.Alive || !observation.Owned {
+		return true, nil
+	}
+	return false, err
+}
+
+func (m *AttachmentService) cleanupPrepared(ctx context.Context, nics []domain.NICAttachment) error {
+	cleanupCtx := context.WithoutCancel(ctx)
+	holders := make(map[int]string)
 	for _, nic := range nics {
 		if nic.TapFile != nil {
 			_ = nic.TapFile.Close()
 		}
-		if nic.NamespacePID > 0 && nic.Tap != "" {
-			_ = m.releaseTap(ctx, nic.NamespacePID, nic.Tap)
-		}
 		if nic.NamespaceHolderPID > 0 {
-			stopped[nic.NamespaceHolderPID] = nic.NetworkID
+			holders[nic.NamespaceHolderPID] = nic.NetworkID
 		}
 	}
-	for pid, networkID := range stopped {
-		_ = m.ipClient().StopNamespace(pid)
-		_ = m.Store.ClearNetworkNamespacePID(context.WithoutCancel(ctx), networkID, pid)
+
+	failures := make([]attachmentCleanupFailure, 0)
+	pendingTapFailures := make(map[int][]attachmentCleanupFailure)
+	for _, nic := range nics {
+		if nic.NamespacePID > 0 && nic.Tap != "" {
+			if err := m.releaseTap(cleanupCtx, nic.NamespacePID, nic.Tap); err != nil {
+				failure := tapCleanupFailure(nic, err)
+				if _, owned := holders[nic.NamespacePID]; owned {
+					pendingTapFailures[nic.NamespacePID] = append(pendingTapFailures[nic.NamespacePID], failure)
+				} else {
+					failures = append(failures, failure)
+				}
+			}
+		}
 	}
+
+	holderPIDs := make([]int, 0, len(holders))
+	for pid := range holders {
+		holderPIDs = append(holderPIDs, pid)
+	}
+	sort.Ints(holderPIDs)
+	for _, pid := range holderPIDs {
+		networkID := holders[pid]
+		stopped, err := m.stopOwnedNamespace(pid, networkID)
+		if !stopped {
+			failures = append(failures, pendingTapFailures[pid]...)
+			failures = append(failures, stopNamespaceCleanupFailure(pid, networkID, err))
+			continue
+		}
+		if err := m.Store.ClearNetworkNamespacePID(cleanupCtx, networkID, pid); err != nil && !errors.Is(err, identifier.ErrNotFound) {
+			failures = append(failures, clearNamespaceCleanupFailure(pid, networkID, err))
+		}
+	}
+	return attachmentCleanupError(failures)
 }
 
 func (m *AttachmentService) Release(ctx context.Context, attachment domain.NetworkAttachment) error {
 	if len(attachment.NICs) == 0 {
 		return nil
 	}
+	failures := make([]attachmentCleanupFailure, 0)
 	legacyTaps := make(map[string]struct{})
 	for _, nic := range attachment.NICs {
 		anchor := nic.NamespacePID
@@ -139,37 +249,65 @@ func (m *AttachmentService) Release(ctx context.Context, attachment domain.Netwo
 		observation := m.ipClient().ObserveNamespace(anchor, nic.NetworkID)
 		if nic.NamespacePID > 0 && anchor > 0 && (!observation.Alive || !observation.Owned) {
 			if err := m.Store.ClearNetworkNamespacePID(ctx, nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
-				return err
+				failures = append(failures, clearNamespaceCleanupFailure(anchor, nic.NetworkID, err))
 			}
 			continue
 		}
+		var tapFailure *attachmentCleanupFailure
 		if anchor > 0 && observation.Alive && nic.Tap != "" {
-			_ = m.releaseTap(ctx, anchor, nic.Tap)
+			if err := m.releaseTap(ctx, anchor, nic.Tap); err != nil {
+				failure := tapCleanupFailure(nic, err)
+				tapFailure = &failure
+			}
 		}
 		if nic.NamespacePID == 0 {
+			if tapFailure != nil {
+				failures = append(failures, *tapFailure)
+			}
 			continue
 		}
 		retain, err := m.networkRuntimeInUse(ctx, nic.NetworkID, nic.Tap, "", "")
 		if err != nil {
-			return err
+			if tapFailure != nil {
+				failures = append(failures, *tapFailure)
+			}
+			failures = append(failures, consumerInspectionCleanupFailure(nic.NetworkID, err))
+			continue
 		}
-		if !retain && anchor > 0 {
-			_ = m.ipClient().StopNamespace(anchor)
+		if retain {
+			if tapFailure != nil {
+				failures = append(failures, *tapFailure)
+			}
+			continue
+		}
+		if anchor > 0 {
+			stopped, stopErr := m.stopOwnedNamespace(anchor, nic.NetworkID)
+			if !stopped {
+				if tapFailure != nil {
+					failures = append(failures, *tapFailure)
+				}
+				failures = append(failures, stopNamespaceCleanupFailure(anchor, nic.NetworkID, stopErr))
+				continue
+			}
 			if err := m.Store.ClearNetworkNamespacePID(ctx, nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
-				return err
+				failures = append(failures, clearNamespaceCleanupFailure(anchor, nic.NetworkID, err))
 			}
 		}
 	}
 	if attachment.NamespacePID > 0 && len(legacyTaps) != 0 {
 		retain, err := m.legacyNamespaceInUse(ctx, attachment.NamespacePID, legacyTaps)
 		if err != nil {
-			return err
+			failures = append(failures, consumerInspectionCleanupFailure("", err))
+			return attachmentCleanupError(failures)
 		}
 		if !retain {
-			_ = m.ipClient().StopNamespace(attachment.NamespacePID)
+			stopped, stopErr := m.stopOwnedNamespace(attachment.NamespacePID, "")
+			if !stopped {
+				failures = append(failures, stopNamespaceCleanupFailure(attachment.NamespacePID, "", stopErr))
+			}
 		}
 	}
-	return nil
+	return attachmentCleanupError(failures)
 }
 
 func (m *AttachmentService) legacyNamespaceInUse(ctx context.Context, namespacePID int, excludedTaps map[string]struct{}) (bool, error) {

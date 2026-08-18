@@ -168,6 +168,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,
   reconciliation, and forced destruction idempotent when kernel state is gone.
+  Cleanup continues after individual TAP or namespace failures, retains every
+  cause in deterministic order, preserves a live saved namespace anchor for
+  inspection, and converges on retry. Preparation cleanup follows the same
+  contract when a later NIC fails.
 - Managed Ed25519 identity, virtio-vsock SSH, known hosts, interactive
   `vm shell`, and quoted inline command execution with standard-stream and exit-
   status passthrough.

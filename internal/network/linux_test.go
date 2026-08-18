@@ -181,6 +181,157 @@ func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
 	}
 }
 
+func TestReleaseReportsTapCleanupFailureWhenSharedNamespaceMustRemain(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), domain.Machine{
+		ID: "retained-machine", Name: "retained", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{NICs: []domain.RuntimeNIC{{NetworkID: network.ID, Tap: "vmtretained", NamespacePID: 4242}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	services, client := dryServices(store)
+	manager := services.Attachments
+	client.AddNamespace(4242, network.ID)
+	for _, tap := range []string{"vmttarget", "vmtretained"} {
+		if err := client.EnsureTap(t.Context(), 4242, toolip.Tap{Name: tap, Bridge: network.Bridge, MTU: network.MTU}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cleanupErr := errors.New("delete shared TAP")
+	client.AddFault(ipdry.Fault{Operation: toolip.OperationDeleteTap, Err: cleanupErr})
+	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: network.ID, Tap: "vmttarget", NamespacePID: 4242}}}
+
+	err := manager.Release(t.Context(), attachment)
+	if !errors.Is(err, cleanupErr) {
+		t.Fatalf("Release error = %v, want TAP cleanup failure", err)
+	}
+	want := "machine network cleanup failed\n" +
+		"  failed operations:\n" +
+		"    delete TAP interface \"vmttarget\" in namespace 4242 for network ID \"network-id\"\n" +
+		"  hint: inspect the machine network namespace before retrying"
+	if err.Error() != want {
+		t.Fatalf("Release error = %q, want %q", err, want)
+	}
+	if _, exists := client.Namespaces()[4242].Taps["vmttarget"]; !exists {
+		t.Fatal("failed TAP cleanup did not preserve the ambiguous interface")
+	}
+
+	if err := manager.Release(t.Context(), attachment); err != nil {
+		t.Fatalf("Release retry = %v", err)
+	}
+	if _, exists := client.Namespaces()[4242].Taps["vmttarget"]; exists {
+		t.Fatal("Release retry did not remove the target TAP")
+	}
+	if !client.Namespaces()[4242].Alive {
+		t.Fatal("Release retry stopped a shared network namespace")
+	}
+}
+
+func TestReleaseRetainsAllCleanupFailuresAndConvergesOnRetry(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	services, client := dryServices(store)
+	manager := services.Attachments
+	client.AddNamespace(4242, network.ID)
+	if err := client.EnsureTap(t.Context(), 4242, toolip.Tap{Name: "vmttarget", Bridge: network.Bridge, MTU: network.MTU}); err != nil {
+		t.Fatal(err)
+	}
+	deleteErr := errors.New("delete TAP")
+	stopErr := errors.New("stop namespace")
+	client.AddFault(ipdry.Fault{Operation: toolip.OperationDeleteTap, Err: deleteErr})
+	client.AddFault(ipdry.Fault{Operation: toolip.OperationStopNamespace, Err: stopErr})
+	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: network.ID, Tap: "vmttarget", NamespacePID: 4242}}}
+
+	err := manager.Release(t.Context(), attachment)
+	if !errors.Is(err, deleteErr) || !errors.Is(err, stopErr) {
+		t.Fatalf("Release error = %v, want TAP and namespace cleanup failures", err)
+	}
+	want := "machine network cleanup failed\n" +
+		"  failed operations:\n" +
+		"    delete TAP interface \"vmttarget\" in namespace 4242 for network ID \"network-id\"\n" +
+		"    stop namespace 4242 for network ID \"network-id\"\n" +
+		"  hint: inspect the machine network namespace before retrying"
+	if err.Error() != want {
+		t.Fatalf("Release error = %q, want %q", err, want)
+	}
+	if saved, resolveErr := store.ResolveNetwork(t.Context(), network.ID); resolveErr != nil || saved.NamespacePID != 4242 {
+		t.Fatalf("saved network after cleanup failures = %#v, %v", saved, resolveErr)
+	}
+	if namespace := client.Namespaces()[4242]; !namespace.Alive || len(namespace.Taps) != 1 {
+		t.Fatalf("dry namespace after cleanup failures = %#v", namespace)
+	}
+
+	if err := manager.Release(t.Context(), attachment); err != nil {
+		t.Fatalf("Release retry = %v", err)
+	}
+	if saved, resolveErr := store.ResolveNetwork(t.Context(), network.ID); resolveErr != nil || saved.NamespacePID != 0 {
+		t.Fatalf("saved network after retry = %#v, %v", saved, resolveErr)
+	}
+	if client.Namespaces()[4242].Alive {
+		t.Fatalf("dry namespace remained alive after retry: %#v", client.Namespaces()[4242])
+	}
+}
+
+func TestPrepareRetainsPrimaryAndMultipleCleanupFailures(t *testing.T) {
+	store := state.New(t.TempDir())
+	for _, network := range []domain.Network{
+		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500},
+		{ID: "data-id", Name: "data", Bridge: "vmbdata", MTU: 1500},
+	} {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	services, client := dryServices(store)
+	manager := services.Attachments
+	primaryErr := errors.New("prepare data TAP")
+	deleteErr := errors.New("delete admin TAP")
+	stopErr := errors.New("stop admin namespace")
+	client.AddFault(ipdry.Fault{Operation: toolip.OperationEnsureTap, Occurrence: 2, Err: primaryErr})
+	client.AddFault(ipdry.Fault{Operation: toolip.OperationDeleteTap, Occurrence: 1, Err: deleteErr})
+	client.AddFault(ipdry.Fault{Operation: toolip.OperationStopNamespace, Occurrence: 1, Err: stopErr})
+	machine := domain.Machine{
+		ID: "abcdef00-0000-4000-8000-000000000000", Name: "node",
+		NICs: []domain.MachineNIC{{NetworkName: "admin"}, {NetworkName: "data"}},
+	}
+
+	_, err := manager.Prepare(t.Context(), machine)
+	if !errors.Is(err, primaryErr) || !errors.Is(err, deleteErr) || !errors.Is(err, stopErr) {
+		t.Fatalf("Prepare error = %v, want primary and both cleanup failures", err)
+	}
+	want := "machine network preparation failed and cleanup was incomplete\n" +
+		"  machine: node\n" +
+		"  recovery: network namespace or TAP state was preserved for inspection\n" +
+		"  hint: inspect saved machine state and its network namespaces before retrying"
+	if err.Error() != want {
+		t.Fatalf("Prepare error = %q, want %q", err, want)
+	}
+	admin, adminErr := store.ResolveNetwork(t.Context(), "admin")
+	data, dataErr := store.ResolveNetwork(t.Context(), "data")
+	if adminErr != nil || admin.NamespacePID != 4242 || dataErr != nil || data.NamespacePID != 0 {
+		t.Fatalf("saved networks after cleanup failure: admin=%#v, %v data=%#v, %v", admin, adminErr, data, dataErr)
+	}
+	if !client.Namespaces()[4242].Alive || client.Namespaces()[4243].Alive {
+		t.Fatalf("dry namespaces after cleanup failure = %#v", client.Namespaces())
+	}
+
+	attachment, err := manager.Prepare(t.Context(), machine)
+	if err != nil {
+		t.Fatalf("Prepare retry = %v", err)
+	}
+	defer closeTapFiles(attachment)
+	if len(attachment.NICs) != 2 {
+		t.Fatalf("Prepare retry attachment = %#v", attachment)
+	}
+}
+
 func TestReleaseStopsOnlyTheUnusedNetworkNamespace(t *testing.T) {
 	store := state.New(t.TempDir())
 	for _, network := range []domain.Network{

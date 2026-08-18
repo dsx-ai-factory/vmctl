@@ -94,8 +94,12 @@ boundaries. It proves that an ambiguous second image build creates no stack
 resources, partial machine creation retains the completed dependency, retry
 does not restart machines after a readiness observation failure, a partially
 completed stack teardown resumes safely, and configured pairing converges
-after an injected WireGuard failure. Each case asserts both durable catalog
-state and dry-client actions before and after retry.
+after an injected WireGuard failure. Cleanup cases combine a primary QEMU
+start failure with a TAP deletion failure, then with simultaneous TAP and
+namespace-stop failures. They assert exact CLI diagnostics, every attempted
+cleanup action, preserved namespace anchors and runtime state, deterministic
+multi-cause retention, and convergence on retry. Each case asserts both
+durable catalog state and dry-client actions before and after retry.
 
 ### Process and kernel-bound tests
 

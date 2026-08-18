@@ -3,8 +3,9 @@
 Status: in progress; design and shell-out guard complete; QEMU/QMP/process,
 Linux IP/namespace, WireGuard/VXLAN, `qemu-img`, Packer, SSH, host
 administration, and executable-readiness behavior are extracted behind live
-and deterministic dry implementations; broader integration failure matrices
-remain
+and deterministic dry implementations; the getting-started success and
+failure matrices are complete, while broader command integration and live
+acceptance remain
 
 Priority: HIGH
 
@@ -152,14 +153,17 @@ implementation details rather than a serialization contract or test target.
    two-host pairing and reconciliation, and guest shell commands. Retain the
    focused machine create/run, network export, retry, and reconciliation
    suites while extending integration coverage to the remaining commands.
-8. In progress: add failure matrices for pre-effect failure, partial effect,
+8. Completed: add failure matrices for pre-effect failure, partial effect,
    ambiguous success, observation failure, cleanup failure, interrupted retry,
    and multiple simultaneous cleanup failures. The getting-started integration
    suite now proves stack convergence after an ambiguous second image build,
    second-machine overlay, TAP, and QEMU-start failures, readiness-provider
    failure without unnecessary restart, partial stack-down progress, and a
-   failed WireGuard apply followed by explicit reconciliation. Cleanup and
-   simultaneous-failure matrices remain.
+   failed WireGuard apply followed by explicit reconciliation. It also proves
+   that a primary QEMU-start failure plus a TAP cleanup failure preserves
+   inspectable state, that simultaneous TAP and namespace cleanup failures are
+   attempted and retained in deterministic order, and that retry converges
+   without changing the saved namespace anchor.
 9. Completed: expose direct resource-service methods, keep resolved operation
    state private, and assert durable state, action traces, diagnostics, retry,
    and reconciliation behavior.

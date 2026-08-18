@@ -109,6 +109,120 @@ func TestGettingStartedStackUpRetriesAfterSecondQEMUStartFailure(t *testing.T) {
 	}
 }
 
+func TestGettingStartedStackUpReportsCleanupFailureAndRetries(t *testing.T) {
+	fixture := newDryToolFixture(t)
+	defer fixture.store.Close()
+	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	fixture.qemu.AddFault(qemudry.Fault{
+		Operation:  toolqemu.OperationStart,
+		Occurrence: 2,
+		Point:      qemudry.BeforeEffect,
+		Err:        errors.New("simulated worker QEMU start failure"),
+	})
+	fixture.ip.AddFault(ipdry.Fault{
+		Operation:  toolip.OperationDeleteTap,
+		Occurrence: 1,
+		Point:      ipdry.BeforeEffect,
+		Err:        errors.New("simulated worker TAP cleanup failure"),
+	})
+
+	_, stderr, code := fixture.invoke(t, "stack", "up", "-f", stackPath)
+	want := "vm: machine runtime and saved state may disagree\n" +
+		"  machine: ubuntu\n" +
+		"  operation: start\n" +
+		"  saved state: stopped\n" +
+		"  possible runtime state: partially started\n" +
+		"  hint: run 'vm inspect ubuntu' before retrying\n"
+	if code != 1 || stderr != want {
+		t.Fatalf("stack up with cleanup failure = code %d, stderr %q; want code 1, stderr %q", code, stderr, want)
+	}
+	assertGettingStartedMachineState(t, fixture, "network", domain.MachineRunning)
+	assertGettingStartedMachineState(t, fixture, "ubuntu", domain.MachineStopped)
+	if machines := fixture.qemu.Machines(); len(machines) != 1 {
+		t.Fatalf("dry QEMU machines after start and cleanup failure = %#v", machines)
+	}
+	if namespaces := fixture.ip.Namespaces(); len(namespaces) != 1 {
+		t.Fatalf("dry namespaces after start and cleanup failure = %#v", namespaces)
+	} else {
+		for _, namespace := range namespaces {
+			if !namespace.Alive || len(namespace.Taps) != 2 {
+				t.Fatalf("shared namespace after TAP cleanup failure = %#v", namespace)
+			}
+		}
+	}
+
+	fixture.run(t, "stack", "up", "-f", stackPath)
+	assertGettingStartedStack(t, fixture, domain.MachineRunning, "network", "ubuntu")
+	if starts := countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationStart); starts != 3 {
+		t.Fatalf("QEMU start attempts after cleanup retry = %d, actions = %#v", starts, fixture.qemu.Actions())
+	}
+	if deletes := countIPActions(fixture.ip.Actions(), toolip.OperationDeleteTap); deletes != 1 {
+		t.Fatalf("TAP cleanup attempts after retry = %d, actions = %#v", deletes, fixture.ip.Actions())
+	}
+}
+
+func TestGettingStartedStackUpRetainsSimultaneousCleanupFailuresAndRetries(t *testing.T) {
+	fixture := newDryToolFixture(t)
+	defer fixture.store.Close()
+	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	fixture.qemu.AddFault(qemudry.Fault{
+		Operation:  toolqemu.OperationStart,
+		Occurrence: 1,
+		Point:      qemudry.BeforeEffect,
+		Err:        errors.New("simulated gateway QEMU start failure"),
+	})
+	fixture.ip.AddFault(ipdry.Fault{
+		Operation:  toolip.OperationDeleteTap,
+		Occurrence: 1,
+		Point:      ipdry.BeforeEffect,
+		Err:        errors.New("simulated gateway TAP cleanup failure"),
+	})
+	fixture.ip.AddFault(ipdry.Fault{
+		Operation:  toolip.OperationStopNamespace,
+		Occurrence: 1,
+		Point:      ipdry.BeforeEffect,
+		Err:        errors.New("simulated gateway namespace cleanup failure"),
+	})
+
+	_, stderr, code := fixture.invoke(t, "stack", "up", "-f", stackPath)
+	want := "vm: machine runtime and saved state may disagree\n" +
+		"  machine: network\n" +
+		"  operation: start\n" +
+		"  saved state: stopped\n" +
+		"  possible runtime state: partially started\n" +
+		"  hint: run 'vm inspect network' before retrying\n"
+	if code != 1 || stderr != want {
+		t.Fatalf("stack up with simultaneous cleanup failures = code %d, stderr %q; want code 1, stderr %q", code, stderr, want)
+	}
+	assertGettingStartedMachineState(t, fixture, "network", domain.MachineStopped)
+	if _, err := fixture.store.Resolve(t.Context(), "ubuntu"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("Ubuntu lookup after gateway cleanup failures = %v", err)
+	}
+	lab, err := fixture.store.ResolveNetwork(t.Context(), "lab")
+	if err != nil || lab.NamespacePID == 0 {
+		t.Fatalf("saved lab network after namespace cleanup failure = %#v, %v", lab, err)
+	}
+	namespace := fixture.ip.Namespaces()[lab.NamespacePID]
+	if !namespace.Alive || len(namespace.Taps) != 1 {
+		t.Fatalf("dry namespace after simultaneous cleanup failures = %#v", namespace)
+	}
+	if deletes := countIPActions(fixture.ip.Actions(), toolip.OperationDeleteTap); deletes != 1 {
+		t.Fatalf("TAP cleanup attempts = %d, actions = %#v", deletes, fixture.ip.Actions())
+	}
+	if stops := countIPActions(fixture.ip.Actions(), toolip.OperationStopNamespace); stops != 1 {
+		t.Fatalf("namespace cleanup attempts = %d, actions = %#v", stops, fixture.ip.Actions())
+	}
+
+	fixture.run(t, "stack", "up", "-f", stackPath)
+	assertGettingStartedStack(t, fixture, domain.MachineRunning, "network", "ubuntu")
+	if starts := countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationStart); starts != 3 {
+		t.Fatalf("QEMU start attempts after simultaneous cleanup retry = %d, actions = %#v", starts, fixture.qemu.Actions())
+	}
+	if current, resolveErr := fixture.store.ResolveNetwork(t.Context(), "lab"); resolveErr != nil || current.NamespacePID != lab.NamespacePID {
+		t.Fatalf("lab namespace anchor changed across retry = %#v, %v; want PID %d", current, resolveErr, lab.NamespacePID)
+	}
+}
+
 func TestGettingStartedStackUpRetriesAfterSecondTapFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer fixture.store.Close()
