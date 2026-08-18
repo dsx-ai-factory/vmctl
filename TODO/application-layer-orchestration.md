@@ -3,8 +3,9 @@
 Status: in progress; machine creation, clone, lifecycle, publication, and
 destruction, whole-stack orchestration, network creation/destruction/export,
 network pairing, image build, local and registry transfer, image deletion and
-pruning, plus registry credentials now use resource-oriented service boundaries;
-embedded profile build-context staging also lives outside the CLI
+pruning, registry credentials, and host setup/readiness now use resource-oriented
+service boundaries; embedded profile build-context staging also lives outside
+the CLI
 
 Priority: HIGH
 
@@ -95,8 +96,10 @@ boundary exists.
    import/export, image deletion/pruning, and profile build-context staging are
    complete; OCI registry push/pull now use a typed transfer service that
    composes the shared image artifact boundary, and registry login/logout use a
-   credential service with bounded secret input. Host and observation workflows
-   remain candidates.
+   credential service with bounded secret input. Host dependency/setup workflows
+   already use `SetupManager`, and host readiness now uses a typed inspection
+   service that owns readiness classification and diagnostics. Remaining
+   observation workflows are candidates.
 7. Remove obsolete CLI helpers and update durable organization guidance.
 
 ## Verification strategy

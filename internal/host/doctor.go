@@ -1,11 +1,14 @@
 package host
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
 	"syscall"
+
+	"github.com/awrenn/vm/internal/diagnostic"
 )
 
 const readWriteAccess = 6 // R_OK | W_OK for access(2).
@@ -22,6 +25,41 @@ type Inspector struct {
 	Stat     func(string) (os.FileInfo, error)
 	Access   func(string, uint32) error
 	GOOS     string
+}
+
+type ReadinessReport struct {
+	Checks []Check
+	Ready  bool
+}
+
+type ReadinessService struct {
+	Inspector Inspector
+}
+
+func NewReadinessService() ReadinessService {
+	return ReadinessService{Inspector: NewInspector()}
+}
+
+func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) {
+	if err := ctx.Err(); err != nil {
+		return ReadinessReport{}, err
+	}
+	if s.Inspector.LookPath == nil || s.Inspector.Stat == nil {
+		return ReadinessReport{}, &diagnostic.Error{
+			Code: diagnostic.CodeInternal, Summary: "host readiness inspection is unavailable",
+			Fields: []diagnostic.Field{{Label: "problem", Value: "inspector dependencies are incomplete"}},
+		}
+	}
+	checks := s.Inspector.Checks()
+	report := ReadinessReport{Checks: append([]Check(nil), checks...), Ready: Ready(checks)}
+	if !report.Ready {
+		return report, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "host is not ready",
+			Fields: []diagnostic.Field{{Label: "required components", Value: "one or more checks shown above are missing"}},
+			Hint:   "install the required components and run 'vm doctor' again",
+		}
+	}
+	return report, nil
 }
 
 func NewInspector() Inspector {

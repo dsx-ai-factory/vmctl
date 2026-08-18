@@ -52,6 +52,10 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   emits presentation-neutral progress phases for CLI rendering. Its credential
   service owns bounded secret ingestion plus credential-store save/delete and
   diagnostic classification; the CLI retains credential option validation.
+- `internal/host` owns host dependency/setup effects and readiness inspection.
+  Its typed readiness service produces checks, classifies required-component
+  failures, and returns the product diagnostic; the doctor adapter only renders
+  the returned checks and exit status.
 - `internal/state` exposes read-only machine-registration preflight for
   knowable catalog conflicts and repeats the same constraints inside `Add`'s
   write transaction to close races.

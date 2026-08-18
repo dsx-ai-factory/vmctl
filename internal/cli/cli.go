@@ -54,6 +54,7 @@ type CLI struct {
 	PairEndpoints     pairing.EndpointDiscoverer
 	PairEndpointCheck pairing.EndpointAvailabilityChecker
 	HostSetup         HostSetupManager
+	HostReadiness     HostReadinessInspector
 }
 
 type ReadyWaiter interface {
@@ -94,6 +95,7 @@ func New(stdout, stderr io.Writer) *CLI {
 	}
 	c.PairRuntime = networkManager
 	c.HostSetup = host.NewSetupManager(stdout, stderr)
+	c.HostReadiness = host.NewReadinessService()
 	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
 		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: store.Dir()},
 		"guest-agent": vmprobe.GuestAgentProvider{},
@@ -463,25 +465,6 @@ func valueOrDash(value string) string {
 		return "-"
 	}
 	return value
-}
-
-func (c *CLI) doctor() int {
-	checks := host.NewInspector().Checks()
-	for _, check := range checks {
-		status := "ok"
-		if !check.OK {
-			status = "missing"
-		}
-		requirement := "optional"
-		if check.Required {
-			requirement = "required"
-		}
-		fmt.Fprintf(c.Stdout, "%-10s %-8s %-8s %s\n", check.Name, status, requirement, check.Detail)
-	}
-	if !host.Ready(checks) {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host is not ready", Fields: []diagnostic.Field{{Label: "required components", Value: "one or more checks shown above are missing"}}, Hint: "install the required components and run 'vm doctor' again"})
-	}
-	return 0
 }
 
 func Main() {

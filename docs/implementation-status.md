@@ -328,7 +328,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
 
 `vm doctor` confirms Linux, readable and writable KVM/vhost-vsock devices,
 QEMU, SSH, `ip`, `unshare`, and `nsenter`. Packer becomes required when invoking
-`vm build`; egress has no helper-process dependency beyond QEMU.
+`vm build`; egress has no helper-process dependency beyond QEMU. A typed host
+readiness service owns inspection, required/optional classification, and the
+not-ready diagnostic; the CLI renders the returned report.
 
 ## Reproduce the accepted flow
 
