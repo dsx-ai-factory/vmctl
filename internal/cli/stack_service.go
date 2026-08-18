@@ -39,7 +39,7 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 		StartOptions: vmbackend.StartOptions{WaitForCloudInit: resolved.WaitReady},
 	}
 	service := r.cli.machineService()
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(ctx, request)
 	if err != nil {
 		return domain.Machine{}, err
 	}
@@ -137,6 +137,6 @@ func (r *stackRuntime) DestroyNetwork(ctx context.Context, network domain.Networ
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network could not be deleted", Fields: []diagnostic.Field{{Label: "network", Value: cleanup.Network.Name}, {Label: "stage", Value: "remove network runtime"}, {Label: "recovery", Value: "the network record was restored"}}, Hint: "inspect the network runtime before retrying", Cause: err}
 }
 
-func (r *stackRuntime) InspectNetworkExports(_ context.Context, config vmstack.Config) error {
-	return r.cli.warnStackExportDrift(config)
+func (r *stackRuntime) InspectNetworkExports(ctx context.Context, config vmstack.Config) error {
+	return r.cli.warnStackExportDrift(ctx, config)
 }

@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -32,8 +33,8 @@ func (s PairingService) validatePlan(plan Plan, operation Operation) error {
 	return nil
 }
 
-func (s PairingService) validatePairSnapshot(plan Plan) error {
-	current, err := s.Store.NetworkPairForNetwork(plan.network.ID)
+func (s PairingService) validatePairSnapshot(ctx context.Context, plan Plan) error {
+	current, err := s.Store.NetworkPairForNetwork(ctx, plan.network.ID)
 	if plan.reuse {
 		if err != nil {
 			return err
@@ -52,8 +53,8 @@ func (s PairingService) validatePairSnapshot(plan Plan) error {
 	return nil
 }
 
-func (s PairingService) validateExistingSnapshot(plan Plan) error {
-	current, err := s.Store.NetworkPair(plan.before.ID)
+func (s PairingService) validateExistingSnapshot(ctx context.Context, plan Plan) error {
+	current, err := s.Store.NetworkPair(ctx, plan.before.ID)
 	if err != nil {
 		return err
 	}

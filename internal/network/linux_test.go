@@ -78,7 +78,7 @@ func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
 func TestManagedNetworkCommandFailureWritesConfiguredDebugLog(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
-	err := (ExecRunner{}).Run(context.Background(), filepath.Join(t.TempDir(), "missing-network-tool"), "arg")
+	err := (ExecRunner{}).Run(t.Context(), filepath.Join(t.TempDir(), "missing-network-tool"), "arg")
 	var failure *subprocess.Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" {
 		t.Fatalf("network command error = %v, failure = %#v", err, failure)
@@ -96,7 +96,7 @@ func TestAllowEgressUsesHostRoutedBackend(t *testing.T) {
 		Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, RuntimeDir: t.TempDir(),
 	}
 	fakeNetworkFiles(t, manager)
-	attachment, err := manager.Prepare(context.Background(), domain.Machine{
+	attachment, err := manager.Prepare(t.Context(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", NICs: []domain.MachineNIC{{NetworkName: "default"}}, AllowEgress: true,
 	})
 	if err != nil {
@@ -112,7 +112,7 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 	runner := &recordingRunner{}
 	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}}
 	fakeNetworkFiles(t, manager)
-	attachment, err := manager.Prepare(context.Background(), domain.Machine{ID: "abcdef00-0000-4000-8000-000000000000", NICs: []domain.MachineNIC{{NetworkName: "default"}}})
+	attachment, err := manager.Prepare(t.Context(), domain.Machine{ID: "abcdef00-0000-4000-8000-000000000000", NICs: []domain.MachineNIC{{NetworkName: "default"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,14 +135,14 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 func TestDestroyReportsNamespacePrivilegeRequirement(t *testing.T) {
 	runner := &recordingRunner{err: errors.New("nsenter: permission denied")}
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
 		t.Fatal(err)
 	}
 	manager := &LinuxManager{
 		Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242},
 		NetworkAnchorOwned: func(int, string) bool { return true },
 	}
-	err := manager.Destroy(context.Background(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", NamespacePID: 4242})
+	err := manager.Destroy(t.Context(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", NamespacePID: 4242})
 	var privilege *HostPrivilegeError
 	if !errors.As(err, &privilege) || privilege.RequiredCapability() != "CAP_SYS_ADMIN" {
 		t.Fatalf("Destroy error = %v, want CAP_SYS_ADMIN HostPrivilegeError", err)
@@ -155,14 +155,14 @@ func TestDestroyRecognizesPermissionFailureInCapturedCommandOutput(t *testing.T)
 		output: "nsenter: cannot open /proc/4242/ns/user: Permission denied\n",
 	}}
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
 		t.Fatal(err)
 	}
 	manager := &LinuxManager{
 		Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242},
 		NetworkAnchorOwned: func(int, string) bool { return true },
 	}
-	err := manager.Destroy(context.Background(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", NamespacePID: 4242})
+	err := manager.Destroy(t.Context(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", NamespacePID: 4242})
 	var privilege *HostPrivilegeError
 	if !errors.As(err, &privilege) || privilege.RequiredCapability() != "CAP_SYS_ADMIN" {
 		t.Fatalf("Destroy error = %v, want captured-output CAP_SYS_ADMIN HostPrivilegeError", err)
@@ -184,7 +184,7 @@ func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500},
 		{ID: "data-id", Name: "data", Bridge: "vmbdata", MTU: 1400},
 	} {
-		if err := store.AddNetwork(network); err != nil {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -192,7 +192,7 @@ func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
 	processes := &fakeProcesses{next: 4242}
 	manager := &LinuxManager{Store: store, Runner: runner, Processes: processes}
 	fakeNetworkFiles(t, manager)
-	attachment, err := manager.Prepare(context.Background(), domain.Machine{
+	attachment, err := manager.Prepare(t.Context(), domain.Machine{
 		ID:   "abcdef00-0000-4000-8000-000000000000",
 		NICs: []domain.MachineNIC{{NetworkName: "admin"}, {NetworkName: "data"}},
 	})
@@ -219,10 +219,10 @@ func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
 func TestPrepareRejectsRunningLegacySharedNamespace(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{
+	if err := store.Add(t.Context(), domain.Machine{
 		ID: "running-machine", Name: "running", State: domain.MachineRunning,
 		Runtime: &domain.Runtime{NamespacePID: 111, NICs: []domain.RuntimeNIC{{NetworkID: network.ID, Tap: "vmtlegacy"}}},
 	}); err != nil {
@@ -232,7 +232,7 @@ func TestPrepareRejectsRunningLegacySharedNamespace(t *testing.T) {
 	runner := &recordingRunner{}
 	manager := &LinuxManager{Store: store, Runner: runner, Processes: processes}
 	fakeNetworkFiles(t, manager)
-	_, err := manager.Prepare(context.Background(), domain.Machine{
+	_, err := manager.Prepare(t.Context(), domain.Machine{
 		ID: "new-machine", NICs: []domain.MachineNIC{{NetworkName: network.Name}},
 	})
 	if err == nil || !strings.Contains(err.Error(), "network runtime requires namespace migration") || !strings.Contains(err.Error(), "running") {
@@ -249,7 +249,7 @@ func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
 	if err := os.WriteFile(pidFile, []byte("4242\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{
+	if err := store.Add(t.Context(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Name: "node", State: domain.MachineRunning,
 		Runtime: &domain.Runtime{PIDFile: pidFile, NICs: []domain.RuntimeNIC{{NetworkID: "network-id", Tap: "vmttest", NamespacePID: 4242}}, NamespacePID: 4242},
 	}); err != nil {
@@ -257,7 +257,7 @@ func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
 	}
 	runner := &recordingRunner{err: syscall.EINVAL}
 	manager := &LinuxManager{Store: store, Runner: runner, Processes: &fakeProcesses{next: 4242}, NetworkAnchorOwned: func(int, string) bool { return true }}
-	if err := manager.Release(context.Background(), domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: "network-id", Tap: "vmttest", NamespacePID: 4242}}}); err != nil {
+	if err := manager.Release(t.Context(), domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: "network-id", Tap: "vmttest", NamespacePID: 4242}}}); err != nil {
 		t.Fatalf("Release returned an error after namespace teardown: %v", err)
 	}
 	if len(runner.commands) != 1 {
@@ -271,11 +271,11 @@ func TestReleaseStopsOnlyTheUnusedNetworkNamespace(t *testing.T) {
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500, NamespacePID: 4242},
 		{ID: "data-id", Name: "data", Bridge: "vmbdata", MTU: 1500, NamespacePID: 4343},
 	} {
-		if err := store.AddNetwork(network); err != nil {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := store.Add(domain.Machine{
+	if err := store.Add(t.Context(), domain.Machine{
 		ID: "data-machine", Name: "data-node", State: domain.MachineRunning,
 		Runtime: &domain.Runtime{NICs: []domain.RuntimeNIC{{NetworkID: "data-id", Tap: "vmtdata", NamespacePID: 4343}}},
 	}); err != nil {
@@ -283,13 +283,13 @@ func TestReleaseStopsOnlyTheUnusedNetworkNamespace(t *testing.T) {
 	}
 	processes := &fakeProcesses{alive: map[int]bool{4242: true, 4343: true}}
 	manager := &LinuxManager{Store: store, Runner: &recordingRunner{}, Processes: processes, NetworkAnchorOwned: func(int, string) bool { return true }}
-	if err := manager.Release(context.Background(), domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: "admin-id", Tap: "vmtadmin", NamespacePID: 4242}}}); err != nil {
+	if err := manager.Release(t.Context(), domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: "admin-id", Tap: "vmtadmin", NamespacePID: 4242}}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(processes.stopped) != 1 || processes.stopped[0] != 4242 {
 		t.Fatalf("stopped namespace PIDs = %#v, want only admin network", processes.stopped)
 	}
-	data, err := store.ResolveNetwork("data")
+	data, err := store.ResolveNetwork(t.Context(), "data")
 	if err != nil || data.NamespacePID != 4343 {
 		t.Fatalf("data network = %#v, %v", data, err)
 	}
@@ -298,19 +298,19 @@ func TestReleaseStopsOnlyTheUnusedNetworkNamespace(t *testing.T) {
 func TestReleaseDoesNotEnterOrStopReusedNamespacePID(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
 	runner := &recordingRunner{}
 	manager := &LinuxManager{Store: store, Runner: runner, Processes: processes, NetworkAnchorOwned: func(int, string) bool { return false }}
-	if err := manager.Release(context.Background(), domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: network.ID, Tap: "vmttest", NamespacePID: 4242}}}); err != nil {
+	if err := manager.Release(t.Context(), domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: network.ID, Tap: "vmttest", NamespacePID: 4242}}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.commands) != 0 || len(processes.stopped) != 0 {
 		t.Fatalf("foreign PID was mutated: commands=%#v stopped=%#v", runner.commands, processes.stopped)
 	}
-	got, err := store.ResolveNetwork(network.ID)
+	got, err := store.ResolveNetwork(t.Context(), network.ID)
 	if err != nil || got.NamespacePID != 0 {
 		t.Fatalf("stale network PID was not cleared: %#v, %v", got, err)
 	}
@@ -336,10 +336,10 @@ func TestNewExportHasStableLinuxIdentity(t *testing.T) {
 func TestPublishCreatesHostVethAndAttachesPeerLive(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
 		t.Fatal(err)
 	}
 	runner := &recordingRunner{run: func(command string) error {
@@ -354,7 +354,7 @@ func TestPublishCreatesHostVethAndAttachesPeerLive(t *testing.T) {
 		return ExportNamespace{Network: "/proc/fake/fd/7", User: "/proc/fake/fd/8"}, true
 	}, EnterExportNamespace: func(context.Context, ExportNamespace) (int, func(), error) { return 4242, func() {}, nil }}
 	export := NewExport(network, "aaaaaaaa-0000-4000-8000-000000000000", time.Now())
-	if err := manager.Publish(context.Background(), network, export); err != nil {
+	if err := manager.Publish(t.Context(), network, export); err != nil {
 		t.Fatal(err)
 	}
 	joined := strings.Join(runner.commands, "\n")
@@ -373,7 +373,7 @@ func TestPublishCreatesHostVethAndAttachesPeerLive(t *testing.T) {
 func TestPublishEmptyNetworkStartsItsIsolatedBridge(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "isolated", Bridge: "vmbnetwork", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	processes := &fakeProcesses{next: 4242}
@@ -395,7 +395,7 @@ func TestPublishEmptyNetworkStartsItsIsolatedBridge(t *testing.T) {
 		EnterExportNamespace: func(context.Context, ExportNamespace) (int, func(), error) { return 4242, func() {}, nil },
 	}
 	export := NewExport(network, "export-id", time.Now())
-	if err := manager.Publish(context.Background(), network, export); err != nil {
+	if err := manager.Publish(t.Context(), network, export); err != nil {
 		t.Fatal(err)
 	}
 	if len(processes.startedOwners) != 1 || processes.startedOwners[0] != network.ID {
@@ -411,7 +411,7 @@ func TestPublishEmptyNetworkStartsItsIsolatedBridge(t *testing.T) {
 
 func TestPublishReportsHostNetworkPrivilegeAndRollsBack(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
 		t.Fatal(err)
 	}
 	runner := &recordingRunner{run: func(command string) error {
@@ -429,7 +429,7 @@ func TestPublishReportsHostNetworkPrivilegeAndRollsBack(t *testing.T) {
 		return ExportNamespace{Network: "/proc/fake/fd/7", User: "/proc/fake/fd/8"}, true
 	}}
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
-	err := manager.Publish(context.Background(), network, NewExport(network, "export-id", time.Now()))
+	err := manager.Publish(t.Context(), network, NewExport(network, "export-id", time.Now()))
 	var privilege *HostPrivilegeError
 	if !errors.As(err, &privilege) || privilege.Operation != "publish host veth" {
 		t.Fatalf("Publish error = %T %v, want host privilege error", err, err)
@@ -438,7 +438,7 @@ func TestPublishReportsHostNetworkPrivilegeAndRollsBack(t *testing.T) {
 
 func TestObserveRecognizesPeerMovedToConsumer(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{NamespacePID: 4242}}); err != nil {
 		t.Fatal(err)
 	}
 	runner := &recordingRunner{}
@@ -448,7 +448,7 @@ func TestObserveRecognizesPeerMovedToConsumer(t *testing.T) {
 		return ExportNamespace{Network: "/proc/fake/fd/7", User: "/proc/fake/fd/8"}, true
 	}}
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
-	observed, err := manager.Observe(context.Background(), network, NewExport(network, "export-id", time.Now()))
+	observed, err := manager.Observe(t.Context(), network, NewExport(network, "export-id", time.Now()))
 	if err != nil || observed != domain.ExportRuntimeAttached {
 		t.Fatalf("Observe = %q, %v, want attached", observed, err)
 	}

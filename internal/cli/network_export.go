@@ -21,24 +21,24 @@ type networkExportView struct {
 	Runtime domain.ExportRuntimeState `json:"runtime"`
 }
 
-func (c *CLI) networkExport(args []string, format string) int {
+func (c *CLI) networkExport(ctx context.Context, args []string, format string) int {
 	if len(args) != 1 || (format != "text" && format != "json") {
 		return c.usageFail(requiredInput("network", "vm network export", "vm network export [--format text|json] <network>"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	network, err := c.resolveNetwork(args[0])
+	network, err := c.resolveNetwork(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
 	manager, _ := c.Network.(vmnetwork.ExportManager)
 	service := vmnetwork.NewExportService(c.Store, manager)
-	plan, err := service.PlanExport(network)
+	plan, err := service.PlanExport(ctx, network)
 	if err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	result, err := service.Apply(ctx, plan)
 	if err != nil {
@@ -47,24 +47,24 @@ func (c *CLI) networkExport(args []string, format string) int {
 	return c.printNetworkExport(result.Network, result.Export, result.Observed, format)
 }
 
-func (c *CLI) networkHide(args []string) int {
+func (c *CLI) networkHide(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network", "vm network unexport", "vm network unexport <network>"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	network, err := c.resolveNetwork(args[0])
+	network, err := c.resolveNetwork(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
 	manager, _ := c.Network.(vmnetwork.ExportManager)
 	service := vmnetwork.NewExportService(c.Store, manager)
-	plan, err := service.PlanUnexport(network)
+	plan, err := service.PlanUnexport(ctx, network)
 	if err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if _, err := service.Apply(ctx, plan); err != nil {
 		return c.exportFailure(err, network.Name, "unexport")
@@ -73,11 +73,11 @@ func (c *CLI) networkHide(args []string) int {
 	return 0
 }
 
-func (c *CLI) networkInspect(args []string, format string) int {
+func (c *CLI) networkInspect(ctx context.Context, args []string, format string) int {
 	if len(args) != 1 || (format != "text" && format != "json") {
 		return c.usageFail(requiredInput("network", "vm network inspect", "vm network inspect [--format text|json] <network>"))
 	}
-	observation, err := c.networkObservationService().Inspect(context.Background(), args[0])
+	observation, err := c.networkObservationService().Inspect(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -98,11 +98,11 @@ func (c *CLI) networkInspect(args []string, format string) int {
 	return c.printNetworkExport(observation.Network, *observation.Export, observation.Runtime, format)
 }
 
-func (c *CLI) networkReconcile(args []string) int {
+func (c *CLI) networkReconcile(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network reconcile", args, "vm network reconcile"))
 	}
-	observations, err := c.networkObservationService().Reconcile(context.Background())
+	observations, err := c.networkObservationService().Reconcile(ctx)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -167,9 +167,9 @@ func shellArgument(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
-func (c *CLI) resolveNetwork(target string) (domain.Network, error) {
+func (c *CLI) resolveNetwork(ctx context.Context, target string) (domain.Network, error) {
 	if target == "default" {
-		return c.ensureDefaultNetwork()
+		return c.ensureDefaultNetwork(ctx)
 	}
-	return c.Store.ResolveNetwork(target)
+	return c.Store.ResolveNetwork(ctx, target)
 }

@@ -1,7 +1,6 @@
 package lifecycle
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -24,7 +23,7 @@ func TestMachineServiceDestroysStoppedMachineWithTypedPlan(t *testing.T) {
 	store := state.New(t.TempDir())
 	machine := stoppedDestructionMachine()
 	machine.Env = map[string]string{"TOKEN": "destruction-plan-secret"}
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	machineDir := filepath.Join(store.Dir(), "machines", machine.ID)
@@ -36,7 +35,7 @@ func TestMachineServiceDestroysStoppedMachineWithTypedPlan(t *testing.T) {
 	}
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 
-	plan, err := service.PlanDestruction(DestructionRequest{Target: "node"})
+	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: "node"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,14 +53,14 @@ func TestMachineServiceDestroysStoppedMachineWithTypedPlan(t *testing.T) {
 		t.Fatalf("destruction plan captured guest environment: %s", rendered)
 	}
 
-	removed, err := service.ApplyDestruction(context.Background(), plan)
+	removed, err := service.ApplyDestruction(t.Context(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if removed.ID != machine.ID {
 		t.Fatalf("removed machine = %#v", removed)
 	}
-	if _, err := store.Resolve(machine.ID); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := store.Resolve(t.Context(), machine.ID); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("removed machine resolve error = %v", err)
 	}
 	if _, err := os.Stat(machineDir); !errors.Is(err, os.ErrNotExist) {
@@ -73,15 +72,16 @@ func TestMachineServiceForceDestructionClearsPublicationsThenKills(t *testing.T)
 	store := state.New(t.TempDir())
 	publication := testPublication(8080, 80)
 	machine := runningPublicationMachine(publication)
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &fakeBackend{}
 	service := NewMachineService(store, nil, runtime, nil)
 
-	plan, err := service.PlanDestruction(DestructionRequest{
+	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{
 		Target: "node", Force: true, RemovePublications: true,
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,13 +96,13 @@ func TestMachineServiceForceDestructionClearsPublicationsThenKills(t *testing.T)
 		t.Fatalf("force destruction policy = force %t, publications %t, reconcile %q", plan.Force(), plan.RemovesPublications(), plan.Reconciliation())
 	}
 
-	if _, err := service.ApplyDestruction(context.Background(), plan); err != nil {
+	if _, err := service.ApplyDestruction(t.Context(), plan); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := join(runtime.commands), "unpublish,kill"; got != want {
 		t.Fatalf("runtime calls = %q, want %q", got, want)
 	}
-	if _, err := store.Resolve(machine.ID); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := store.Resolve(t.Context(), machine.ID); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("force-destroyed machine resolve error = %v", err)
 	}
 }
@@ -141,11 +141,11 @@ func TestMachineServiceDestructionPreservesRemovalDiagnostics(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := state.New(t.TempDir())
-			if err := store.Add(test.machine); err != nil {
+			if err := store.Add(t.Context(), test.machine); err != nil {
 				t.Fatal(err)
 			}
 			service := NewMachineService(store, nil, &fakeBackend{}, nil)
-			_, err := service.PlanDestruction(DestructionRequest{Target: "node"})
+			_, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: "node"})
 			if err == nil || err.Error() != test.want {
 				t.Fatalf("PlanDestruction error = %q, want %q", err, test.want)
 			}
@@ -160,12 +160,12 @@ func TestMachineServiceDestructionRequiresExplicitStackPolicy(t *testing.T) {
 	store := state.New(t.TempDir())
 	machine := stoppedDestructionMachine()
 	machine.Stack = "lab"
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 
-	_, err := service.PlanDestruction(DestructionRequest{Target: "node"})
+	_, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: "node"})
 	want := "machine is managed by a stack\n" +
 		"  machine: node\n" +
 		"  stack: lab\n" +
@@ -173,7 +173,7 @@ func TestMachineServiceDestructionRequiresExplicitStackPolicy(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Fatalf("PlanDestruction error = %q, want %q", err, want)
 	}
-	plan, err := service.PlanDestruction(DestructionRequest{Target: "node", AllowStackManaged: true})
+	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: "node", AllowStackManaged: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,23 +185,23 @@ func TestMachineServiceDestructionRequiresExplicitStackPolicy(t *testing.T) {
 func TestMachineServiceRejectsStaleDestructionPlanBeforeEffects(t *testing.T) {
 	store := state.New(t.TempDir())
 	machine := stoppedDestructionMachine()
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &fakeBackend{}
 	service := NewMachineService(store, nil, runtime, nil)
-	plan, err := service.PlanDestruction(DestructionRequest{Target: "node"})
+	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: "node"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Update(machine.ID, func(current *domain.Machine) error {
+	if _, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
 		current.Publications = append(current.Publications, testPublication(8080, 80))
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyDestruction(context.Background(), plan)
+	_, err = service.ApplyDestruction(t.Context(), plan)
 	want := "machine changed after destruction planning\n" +
 		"  machine: node\n" +
 		"  change: saved lifecycle, ownership, or publication state changed\n" +
@@ -215,7 +215,7 @@ func TestMachineServiceRejectsStaleDestructionPlanBeforeEffects(t *testing.T) {
 	if len(runtime.commands) != 0 {
 		t.Fatalf("stale destruction plan mutated runtime: %#v", runtime.commands)
 	}
-	if _, err := store.Resolve(machine.ID); err != nil {
+	if _, err := store.Resolve(t.Context(), machine.ID); err != nil {
 		t.Fatalf("stale destruction plan removed machine: %v", err)
 	}
 }
@@ -223,18 +223,18 @@ func TestMachineServiceRejectsStaleDestructionPlanBeforeEffects(t *testing.T) {
 func TestMachineServiceReportsOrphanedStorageAfterRemoval(t *testing.T) {
 	store := state.New(t.TempDir())
 	machine := stoppedDestructionMachine()
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	storageErr := errors.New("permission denied")
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 	service.destruction.removeStorage = func(string) error { return storageErr }
-	plan, err := service.PlanDestruction(DestructionRequest{Target: "node"})
+	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: "node"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyDestruction(context.Background(), plan)
+	_, err = service.ApplyDestruction(t.Context(), plan)
 	want := "machine was deleted but its storage could not be removed\n" +
 		"  machine: node\n" +
 		"  orphaned path: " + filepath.Join(store.Dir(), "machines", machine.ID) + "\n" +
@@ -245,7 +245,7 @@ func TestMachineServiceReportsOrphanedStorageAfterRemoval(t *testing.T) {
 	if !errors.Is(err, storageErr) {
 		t.Fatal("storage diagnostic does not retain filesystem failure")
 	}
-	if _, err := store.Resolve(machine.ID); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := store.Resolve(t.Context(), machine.ID); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("storage failure retained removed machine: %v", err)
 	}
 }
@@ -254,7 +254,7 @@ func TestMachineServiceRejectsUninitializedDestructionPlan(t *testing.T) {
 	store := state.New(t.TempDir())
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 
-	_, err := service.ApplyDestruction(context.Background(), DestructionPlan{})
+	_, err := service.ApplyDestruction(t.Context(), DestructionPlan{})
 	want := "machine destruction plan is invalid\n" +
 		"  problem: machine destruction plan is uninitialized\n" +
 		"  hint: create a new machine destruction plan before applying it"

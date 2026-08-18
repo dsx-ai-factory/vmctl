@@ -47,7 +47,7 @@ func (m *LinuxManager) Observe(ctx context.Context, network domain.Network, expo
 	if hostExists && (!strings.EqualFold(host.MAC, export.HostMAC) || host.MTU != export.MTU || host.Alias != alias) {
 		return domain.ExportRuntimeConflict, nil
 	}
-	namespace, namespaceExists := m.exportNamespace(network)
+	namespace, namespaceExists := m.exportNamespace(ctx, network)
 	networkExists := false
 	if namespaceExists {
 		var identityMatches bool
@@ -91,7 +91,7 @@ func (m *LinuxManager) Publish(ctx context.Context, network domain.Network, expo
 	case domain.ExportRuntimePartial:
 		return partialExport(network, export)
 	}
-	namespace, ok := m.exportNamespace(network)
+	namespace, ok := m.exportNamespace(ctx, network)
 	if !ok {
 		anchor, holder, namespaceErr := m.networkNamespace(ctx, network)
 		if namespaceErr != nil {
@@ -102,13 +102,13 @@ func (m *LinuxManager) Publish(ctx context.Context, network domain.Network, expo
 				if published {
 					return
 				}
-				_ = m.releaseUnusedNetworkNamespace(network.ID, export.ID)
+				_ = m.releaseUnusedNetworkNamespace(context.WithoutCancel(ctx), network.ID, export.ID)
 			}()
 		}
 		if err := m.ensureBridge(ctx, anchor, network); err != nil {
 			return publishError(network.Name, "prepare network bridge", err)
 		}
-		namespace, ok = m.exportNamespace(network)
+		namespace, ok = m.exportNamespace(ctx, network)
 		if !ok {
 			return publishError(network.Name, "locate isolated network namespace", errors.New("network namespace is unavailable"))
 		}
@@ -121,7 +121,7 @@ func (m *LinuxManager) Publish(ctx context.Context, network domain.Network, expo
 	rollback := true
 	defer func() {
 		if rollback {
-			_ = m.Runner.Run(context.Background(), "ip", "link", "delete", export.HostInterface)
+			_ = m.Runner.Run(context.WithoutCancel(ctx), "ip", "link", "delete", export.HostInterface)
 		}
 	}()
 	anchor, cleanup, err := m.enterExportNamespace(ctx, namespace)
@@ -161,13 +161,13 @@ func (m *LinuxManager) Hide(ctx context.Context, network domain.Network, export 
 		return err
 	}
 	if observed == domain.ExportRuntimeAbsent && os.Geteuid() != 0 {
-		if _, namespaceExists := m.exportNamespace(network); namespaceExists {
+		if _, namespaceExists := m.exportNamespace(ctx, network); namespaceExists {
 			return &HostPrivilegeError{Network: network.Name, Operation: "inspect VM-side veth", Capability: "CAP_SYS_ADMIN", Err: syscall.EPERM}
 		}
 	}
 	switch observed {
 	case domain.ExportRuntimeAbsent:
-		return m.releaseUnusedNetworkNamespace(network.ID, export.ID)
+		return m.releaseUnusedNetworkNamespace(ctx, network.ID, export.ID)
 	case domain.ExportRuntimeAttached:
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network export is still in use", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "consumer interface", Value: export.NetworkInterface}}, Hint: "detach the live consumer before hiding the network"}
 	case domain.ExportRuntimeConflict:
@@ -178,7 +178,7 @@ func (m *LinuxManager) Hide(ctx context.Context, network domain.Network, export 
 	if err := m.Runner.Run(ctx, "ip", "link", "delete", export.HostInterface); err != nil {
 		return publishError(network.Name, "withdraw host veth", err)
 	}
-	return m.releaseUnusedNetworkNamespace(network.ID, export.ID)
+	return m.releaseUnusedNetworkNamespace(ctx, network.ID, export.ID)
 }
 
 func (m *LinuxManager) hostLink(name string) (HostLink, bool, error) {
@@ -231,11 +231,11 @@ esac
 
 func exportAlias(id string) string { return "vm-export:" + id }
 
-func (m *LinuxManager) exportNamespace(network domain.Network) (ExportNamespace, bool) {
+func (m *LinuxManager) exportNamespace(ctx context.Context, network domain.Network) (ExportNamespace, bool) {
 	if m.LookupExportNamespace != nil {
 		return m.LookupExportNamespace(network)
 	}
-	current, err := m.Store.ResolveNetwork(network.ID)
+	current, err := m.Store.ResolveNetwork(ctx, network.ID)
 	if err != nil || current.NamespacePID < 1 || !m.Processes.Alive(current.NamespacePID) || !m.networkAnchorOwned(current.NamespacePID, current.ID) {
 		return ExportNamespace{}, false
 	}
@@ -260,12 +260,12 @@ func (m *LinuxManager) exportNamespace(network domain.Network) (ExportNamespace,
 	return ExportNamespace{Network: networkPath, User: userPath}, true
 }
 
-func (m *LinuxManager) releaseUnusedNetworkNamespace(networkID, excludedExport string) error {
-	retain, err := m.networkRuntimeInUse(networkID, "", "", excludedExport)
+func (m *LinuxManager) releaseUnusedNetworkNamespace(ctx context.Context, networkID, excludedExport string) error {
+	retain, err := m.networkRuntimeInUse(ctx, networkID, "", "", excludedExport)
 	if err != nil || retain {
 		return err
 	}
-	network, err := m.Store.ResolveNetwork(networkID)
+	network, err := m.Store.ResolveNetwork(ctx, networkID)
 	if err != nil {
 		return err
 	}
@@ -275,7 +275,7 @@ func (m *LinuxManager) releaseUnusedNetworkNamespace(networkID, excludedExport s
 	if err := m.Processes.Stop(network.NamespacePID); err != nil {
 		return err
 	}
-	return m.Store.ClearNetworkNamespacePID(network.ID, network.NamespacePID)
+	return m.Store.ClearNetworkNamespacePID(ctx, network.ID, network.NamespacePID)
 }
 
 func (m *LinuxManager) inExportNamespace(ctx context.Context, namespace ExportNamespace, command string, args ...string) error {

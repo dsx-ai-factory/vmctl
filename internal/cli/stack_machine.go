@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/machinespec"
@@ -11,6 +13,7 @@ import (
 )
 
 func (c *CLI) resolveStackMachineSpec(
+	ctx context.Context,
 	config vmstack.Config,
 	name string,
 	vm vmstack.VMConfig,
@@ -20,7 +23,7 @@ func (c *CLI) resolveStackMachineSpec(
 	environment map[string]string,
 	networks map[string]domain.Network,
 ) (machinespec.ResolvedMachineSpec, error) {
-	nics, err := c.resolveStackMachineNICs(config, name, vm, machineID, networks)
+	nics, err := c.resolveStackMachineNICs(ctx, config, name, vm, machineID, networks)
 	if err != nil {
 		return machinespec.ResolvedMachineSpec{}, err
 	}
@@ -52,7 +55,7 @@ func (c *CLI) resolveStackMachineSpec(
 	})
 }
 
-func (c *CLI) resolveStackMachineNICs(config vmstack.Config, machineName string, vm vmstack.VMConfig, machineID string, networks map[string]domain.Network) ([]domain.MachineNIC, error) {
+func (c *CLI) resolveStackMachineNICs(ctx context.Context, config vmstack.Config, machineName string, vm vmstack.VMConfig, machineID string, networks map[string]domain.Network) ([]domain.MachineNIC, error) {
 	nics := make([]domain.MachineNIC, 0, len(vm.NICs))
 	attached := make(map[string]struct{}, len(vm.NICs))
 	for _, requested := range vm.NICs {
@@ -67,7 +70,7 @@ func (c *CLI) resolveStackMachineNICs(config vmstack.Config, machineName string,
 		network, resolved := networks[networkName]
 		if !resolved {
 			var err error
-			network, err = vmnetwork.Resolve(c.Store, networkName)
+			network, err = vmnetwork.Resolve(ctx, c.Store, networkName)
 			if err != nil {
 				return nil, err
 			}

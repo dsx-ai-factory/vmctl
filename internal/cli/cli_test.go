@@ -55,9 +55,9 @@ type countingImageBuilder struct {
 	count int
 }
 
-func (b *countingImageBuilder) Build(context.Context, string, map[string]string) (domain.Image, error) {
+func (b *countingImageBuilder) Build(ctx context.Context, _ string, _ map[string]string) (domain.Image, error) {
 	b.count++
-	return fakeImageBuilder{image: b.image}.Build(context.Background(), "", nil)
+	return fakeImageBuilder{image: b.image}.Build(ctx, "", nil)
 }
 
 type fakeDiskCloner struct{ path string }
@@ -143,9 +143,28 @@ func (r *fakeProbeRunner) Wait(ctx context.Context, machine domain.Machine, kind
 	return r.Check(ctx, machine, kind), nil
 }
 
+func TestRunPropagatesCanceledContext(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	var observed error
+	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
+		observed = ctx.Err()
+		return observed
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if code := c.Run(ctx, []string{"--state-dir", t.TempDir(), "list"}); code != 1 {
+		t.Fatalf("Run() code = %d, want 1; stderr = %q", code, stderr.String())
+	}
+	if !errors.Is(observed, context.Canceled) {
+		t.Fatalf("reconciler context error = %v, want context cancellation", observed)
+	}
+}
+
 func TestHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := New(&stdout, &stderr).Run([]string{"help"})
+	code := New(&stdout, &stderr).Run(t.Context(), []string{"help"})
 	if code != 0 {
 		t.Fatalf("code = %d, want 0", code)
 	}
@@ -162,7 +181,7 @@ func TestHelp(t *testing.T) {
 
 func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run([]string{"version"}); code != 0 {
+	if code := New(&stdout, &stderr).Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
 	if want := "vm " + version + "\n"; stdout.String() != want {
@@ -185,7 +204,7 @@ func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			if code := New(&stdout, &stderr).Run(test.args); code != 0 {
+			if code := New(&stdout, &stderr).Run(t.Context(), test.args); code != 0 {
 				t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 			}
 			for _, want := range test.want {
@@ -206,13 +225,13 @@ func TestHarnessAcceptsGlobalOptionAfterCommand(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Reconciler = nil
 
-	if code := c.Run([]string{"create", "--name", "node", "--state-dir", dir}); code != 0 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--state-dir", dir}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	if c.Store.Dir() != dir {
 		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), dir)
 	}
-	if _, err := state.New(dir).Resolve("node"); err != nil {
+	if _, err := state.New(dir).Resolve(t.Context(), "node"); err != nil {
 		t.Fatalf("resolve node from overridden state: %v", err)
 	}
 }
@@ -227,7 +246,7 @@ func TestHarnessDispatchesCommandOnce(t *testing.T) {
 	c.Builder = builder
 	c.Reconciler = nil
 
-	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+	if code := c.Run(t.Context(), []string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
 	}
 	if builder.count != 1 {
@@ -237,7 +256,7 @@ func TestHarnessDispatchesCommandOnce(t *testing.T) {
 
 func TestEmptyStateDirOptionIsStructured(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run([]string{"--state-dir=", "--help"}); code != 2 {
+	if code := New(&stdout, &stderr).Run(t.Context(), []string{"--state-dir=", "--help"}); code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
 	want := "vm: state directory path is required\n" +
@@ -255,14 +274,14 @@ func TestShellRunsInlineCommand(t *testing.T) {
 	c.Store = state.New(t.TempDir())
 	c.ShellRunner = runner
 	c.Reconciler = nil
-	if err := c.Store.Add(domain.Machine{
+	if err := c.Store.Add(t.Context(), domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "node",
 		State: domain.MachineRunning, VsockCID: 42, SSHUser: "ubuntu",
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if code := c.Run([]string{"shell", "node", "--", "cat", "/proc/1/status"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"shell", "node", "--", "cat", "/proc/1/status"}); code != 0 {
 		t.Fatalf("shell code = %d, stderr = %q", code, stderr.String())
 	}
 	if runner.name != "ssh" {
@@ -274,7 +293,7 @@ func TestShellRunsInlineCommand(t *testing.T) {
 
 	runner.name, runner.args = "", nil
 	stderr.Reset()
-	if code := c.Run([]string{"shell", "node", "cat", "/proc/1/status"}); code != 2 {
+	if code := c.Run(t.Context(), []string{"shell", "node", "cat", "/proc/1/status"}); code != 2 {
 		t.Fatalf("shell without separator code = %d, want 2", code)
 	}
 	if runner.name != "" {
@@ -294,14 +313,14 @@ func TestShellReturnsRemoteCommandExitCode(t *testing.T) {
 	c.Store = state.New(t.TempDir())
 	c.ShellRunner = runner
 	c.Reconciler = nil
-	if err := c.Store.Add(domain.Machine{
+	if err := c.Store.Add(t.Context(), domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "node",
 		State: domain.MachineRunning, VsockCID: 42, SSHUser: "ubuntu",
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if code := c.Run([]string{"shell", "node", "--", "false"}); code != 23 {
+	if code := c.Run(t.Context(), []string{"shell", "node", "--", "false"}); code != 23 {
 		t.Fatalf("shell code = %d, want 23", code)
 	}
 }
@@ -312,7 +331,7 @@ func TestStateDirOverride(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Reconciler = nil
 
-	if code := c.Run([]string{"--state-dir", dir, "create", "--name", "node"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"--state-dir", dir, "create", "--name", "node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	if c.Store.Dir() != dir {
@@ -336,14 +355,14 @@ func TestStateDirOverride(t *testing.T) {
 	if sshProvider.StateDir != dir {
 		t.Fatalf("SSH probe state dir = %q, want %q", sshProvider.StateDir, dir)
 	}
-	if _, err := state.New(dir).Resolve("node"); err != nil {
+	if _, err := state.New(dir).Resolve(t.Context(), "node"); err != nil {
 		t.Fatalf("resolve node from overridden state: %v", err)
 	}
 }
 
 func TestStateDirOverrideRequiresPath(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run([]string{"--state-dir"}); code != 2 {
+	if code := New(&stdout, &stderr).Run(t.Context(), []string{"--state-dir"}); code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
 	want := "vm: state directory path is required\n" +
@@ -356,7 +375,7 @@ func TestStateDirOverrideRequiresPath(t *testing.T) {
 
 func TestCommandIsRequired(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run(nil); code != 2 {
+	if code := New(&stdout, &stderr).Run(t.Context(), nil); code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
 	want := "vm: command required\n" +
@@ -373,7 +392,7 @@ func TestRelativeStateDirIsCanonicalized(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Reconciler = nil
-	if code := c.Run([]string{"--state-dir", ".state", "create", "--name", "node"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"--state-dir", ".state", "create", "--name", "node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	want := filepath.Join(root, ".state")
@@ -401,14 +420,14 @@ func TestProjectConfigStateDir(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Reconciler = nil
-	if code := c.Run([]string{"create", "--name", "project-node"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "project-node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	want := filepath.Join(project, ".state")
 	if c.Store.Dir() != want {
 		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), want)
 	}
-	if _, err := state.New(want).Resolve("project-node"); err != nil {
+	if _, err := state.New(want).Resolve(t.Context(), "project-node"); err != nil {
 		t.Fatalf("resolve node from project state: %v", err)
 	}
 }
@@ -424,7 +443,7 @@ func TestStateDirFlagOverridesProjectConfig(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Reconciler = nil
-	if code := c.Run([]string{"--state-dir", override, "create", "--name", "flag-node"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"--state-dir", override, "create", "--name", "flag-node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	if c.Store.Dir() != override {
@@ -440,7 +459,7 @@ func TestMachineCatalogCommands(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 
-	if code := c.Run([]string{"create", "--name", "node", "--cpus", "4"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--cpus", "4"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	id := strings.TrimSpace(stdout.String())
@@ -456,12 +475,12 @@ func TestMachineCatalogCommands(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run([]string{"clone", id[:8], "--name", "copy"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"clone", id[:8], "--name", "copy"}); code != 0 {
 		t.Fatalf("clone code = %d, stderr = %q", code, stderr.String())
 	}
 
 	stdout.Reset()
-	if code := c.Run([]string{"list"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"list"}); code != 0 {
 		t.Fatalf("list code = %d, stderr = %q", code, stderr.String())
 	}
 	if output := stdout.String(); !strings.Contains(output, "node") || !strings.Contains(output, "copy") {
@@ -469,11 +488,11 @@ func TestMachineCatalogCommands(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run([]string{"destroy", "copy"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"destroy", "copy"}); code != 0 {
 		t.Fatalf("destroy code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"destroy", "node"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"destroy", "node"}); code != 0 {
 		t.Fatalf("destroy source code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := os.Stat(machineDir); !os.IsNotExist(err) {
@@ -490,16 +509,16 @@ func TestCreateFromRegisteredImageClonesWritableDisk(t *testing.T) {
 		ID: "11111111-1111-4111-8111-111111111111", Tag: "ubuntu",
 		DiskPath: "/images/ubuntu.qcow2", Format: "qcow2", BootOnceNetwork: true,
 	}
-	if err := c.Store.AddImage(image); err != nil {
+	if err := c.Store.AddImage(t.Context(), image); err != nil {
 		t.Fatal(err)
 	}
 	cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Disk = cloner
 
-	if code := c.Run([]string{"create", "--name", "node", "--image", image.Tag}); code != 0 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--image", image.Tag}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
-	machine, err := c.Store.Resolve("node")
+	machine, err := c.Store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,13 +539,13 @@ func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 	for _, name := range []string{"one", "two", "three"} {
-		if code := c.Run([]string{"create", "--name", name}); code != 0 {
+		if code := c.Run(t.Context(), []string{"create", "--name", name}); code != 0 {
 			t.Fatalf("create %s code = %d, stderr = %q", name, code, stderr.String())
 		}
 	}
 
 	stdout.Reset()
-	if code := c.Run([]string{"ls", "-q"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"ls", "-q"}); code != 0 {
 		t.Fatalf("ls -q code = %d, stderr = %q", code, stderr.String())
 	}
 	ids := strings.Fields(stdout.String())
@@ -541,10 +560,10 @@ func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 
 	stdout.Reset()
 	destroyArgs := append([]string{"destroy"}, ids...)
-	if code := c.Run(destroyArgs); code != 0 {
+	if code := c.Run(t.Context(), destroyArgs); code != 0 {
 		t.Fatalf("destroy $(vm ls -q) code = %d, stderr = %q", code, stderr.String())
 	}
-	machines, err := c.Store.List()
+	machines, err := c.Store.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,17 +585,17 @@ func TestForceDestroyKillsRunningAndFrozenMachines(t *testing.T) {
 		{ID: "bb000000-0000-4000-8000-000000000000", Name: "frozen", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/frozen"}},
 		{ID: "cc000000-0000-4000-8000-000000000000", Name: "stopped", State: domain.MachineStopped},
 	} {
-		if err := c.Store.Add(machine); err != nil {
+		if err := c.Store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run([]string{"destroy", "-f", "running", "frozen", "stopped"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"destroy", "-f", "running", "frozen", "stopped"}); code != 0 {
 		t.Fatalf("destroy -f code = %d, stderr = %q", code, stderr.String())
 	}
 	if got, want := strings.Join(backend.killed, ","), "aa000000-0000-4000-8000-000000000000,bb000000-0000-4000-8000-000000000000"; got != want {
 		t.Fatalf("killed IDs = %q, want %q", got, want)
 	}
-	machines, err := c.Store.List()
+	machines, err := c.Store.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,11 +621,11 @@ func TestKillForceStopsMachineWithoutDestroyingIt(t *testing.T) {
 		Runtime:           &domain.Runtime{QMPPath: "/qmp"},
 		HealthObservation: &domain.ProbeObservation{Status: domain.ProbeHealthy},
 	}
-	if err := c.Store.Add(machine); err != nil {
+	if err := c.Store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 
-	if code := c.Run([]string{"kill", "node"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"kill", "node"}); code != 0 {
 		t.Fatalf("kill code = %d, stderr = %q", code, stderr.String())
 	}
 	if got, want := stdout.String(), machine.ID+"\n"; got != want {
@@ -616,7 +635,7 @@ func TestKillForceStopsMachineWithoutDestroyingIt(t *testing.T) {
 		t.Fatalf("killed IDs = %q, want %q", got, want)
 	}
 
-	updated, err := c.Store.Resolve("node")
+	updated, err := c.Store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -639,10 +658,10 @@ func TestDestroyWithoutForceRefusesRunningMachine(t *testing.T) {
 	c.Backend = backend
 	c.Network = nil
 	c.Reconciler = nil
-	if err := c.Store.Add(domain.Machine{ID: "id", Name: "running", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
+	if err := c.Store.Add(t.Context(), domain.Machine{ID: "id", Name: "running", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run([]string{"destroy", "running"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"destroy", "running"}); code != 1 {
 		t.Fatalf("destroy code = %d, want 1", code)
 	}
 	if len(backend.killed) != 0 {
@@ -662,24 +681,24 @@ func TestPublishListUnpublishAndForceDestroy(t *testing.T) {
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "web", AllowEgress: true,
 		State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"},
 	}
-	if err := c.Store.Add(machine); err != nil {
+	if err := c.Store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run([]string{"publish", "8888:web:80"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"publish", "8888:web:80"}); code != 0 {
 		t.Fatalf("publish code = %d, stderr = %q", code, stderr.String())
 	}
-	stored, err := c.Store.Resolve("web")
+	stored, err := c.Store.Resolve(t.Context(), "web")
 	if err != nil || len(stored.Publications) != 1 || stored.Publications[0].ListenAddress != "127.0.0.1" {
 		t.Fatalf("stored publication = %#v, %v", stored.Publications, err)
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"publish", "list", "web"}); code != 0 || !strings.Contains(stdout.String(), "127.0.0.1:8888") {
+	if code := c.Run(t.Context(), []string{"publish", "list", "web"}); code != 0 || !strings.Contains(stdout.String(), "127.0.0.1:8888") {
 		t.Fatalf("publish list code/output = %d %q", code, stdout.String())
 	}
-	if code := c.Run([]string{"destroy", "web"}); code != 1 || !strings.Contains(stderr.String(), "published ports") {
+	if code := c.Run(t.Context(), []string{"destroy", "web"}); code != 1 || !strings.Contains(stderr.String(), "published ports") {
 		t.Fatalf("ordinary destroy code/stderr = %d %q", code, stderr.String())
 	}
-	if code := c.Run([]string{"destroy", "-f", "web"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"destroy", "-f", "web"}); code != 0 {
 		t.Fatalf("destroy -f code = %d, stderr = %q", code, stderr.String())
 	}
 	if len(vmBackend.published) != 1 || len(vmBackend.unpublished) != 1 || len(vmBackend.killed) != 1 {
@@ -695,11 +714,11 @@ func TestAmbiguousTargetListsMatches(t *testing.T) {
 		{ID: "aa000000-0000-4000-8000-000000000000", Name: "one"},
 		{ID: "ab000000-0000-4000-8000-000000000000", Name: "two"},
 	} {
-		if err := c.Store.Add(machine); err != nil {
+		if err := c.Store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run([]string{"destroy", "a"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"destroy", "a"}); code != 1 {
 		t.Fatalf("destroy code = %d, want 1", code)
 	}
 	for _, want := range []string{"aa000000", "one", "ab000000", "two"} {
@@ -714,11 +733,11 @@ func TestNetworkCatalogCommands(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 
-	if code := c.Run([]string{"network", "create", "--mtu", "9000", "cluster"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "create", "--mtu", "9000", "cluster"}); code != 0 {
 		t.Fatalf("network create code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"network", "list"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "list"}); code != 0 {
 		t.Fatalf("network list code = %d, stderr = %q", code, stderr.String())
 	}
 	for _, want := range []string{"default", "1500", "cluster", "9000"} {
@@ -735,11 +754,11 @@ func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
 	backend := &fakeVMBackend{}
 	c.Backend, c.Network, c.Reconciler = backend, nil, nil
-	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+	if code := c.Run(t.Context(), []string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build = %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 1 {
 		t.Fatalf("run = %d, stderr = %q", code, stderr.String())
 	}
 	if backend.started {
@@ -756,18 +775,18 @@ func TestRunValidatesMachineBeforePreparingDisk(t *testing.T) {
 	c.Disk = cloner
 	c.Backend = &fakeVMBackend{}
 	c.Network, c.Reconciler = nil, nil
-	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+	if code := c.Run(t.Context(), []string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build = %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"run", "--name", "node", "--mac", "not-a-mac", "demo/base"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--mac", "not-a-mac", "demo/base"}); code != 1 {
 		t.Fatalf("run = %d, stderr = %q", code, stderr.String())
 	}
 	if len(cloner.images) != 0 {
 		t.Fatalf("invalid run prepared %d disks, want none", len(cloner.images))
 	}
-	if machines, err := c.Store.List(); err != nil || len(machines) != 0 {
+	if machines, err := c.Store.List(t.Context()); err != nil || len(machines) != 0 {
 		t.Fatalf("invalid run machines = %#v, err = %v", machines, err)
 	}
 }
@@ -784,21 +803,21 @@ func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
 	c.Backend, c.Network, c.Reconciler = backend, nil, nil
 	probes := &fakeProbeRunner{observation: domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "HTTP 200"}}
 	c.Probes = probes
-	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+	if code := c.Run(t.Context(), []string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build = %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 0 {
 		t.Fatalf("run = %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"health", "-q", "node"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"health", "-q", "node"}); code != 0 {
 		t.Fatalf("health = %d: %s", code, stderr.String())
 	}
 	if stdout.String() != "node\thealthy\n" {
 		t.Fatalf("quiet health = %q", stdout.String())
 	}
-	machine, err := c.Store.Resolve("node")
+	machine, err := c.Store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -809,7 +828,7 @@ func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
 		t.Fatalf("runner waits/checks = %d/%d", probes.waits, probes.checks)
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"inspect", "node"}); code != 0 || !strings.Contains(stdout.String(), `"health_observation"`) {
+	if code := c.Run(t.Context(), []string{"inspect", "node"}); code != 0 || !strings.Contains(stdout.String(), `"health_observation"`) {
 		t.Fatalf("inspect = %d, %q", code, stdout.String())
 	}
 }
@@ -823,11 +842,11 @@ func TestHealthDistinguishesStoppedAndUnknown(t *testing.T) {
 		{ID: "stopped", Name: "stopped", State: domain.MachineStopped},
 		{ID: "unknown", Name: "unknown", State: domain.MachineRunning, Runtime: &domain.Runtime{}},
 	} {
-		if err := c.Store.Add(machine); err != nil {
+		if err := c.Store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run([]string{"health", "-q", "stopped", "unknown"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"health", "-q", "stopped", "unknown"}); code != 1 {
 		t.Fatalf("health = %d", code)
 	}
 	if output := stdout.String(); !strings.Contains(output, "stopped\tstopped") || !strings.Contains(output, "unknown\tunknown") {
@@ -843,14 +862,14 @@ func TestRunAcceptsDeterministicMAC(t *testing.T) {
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend = &fakeVMBackend{}
 	c.Network = nil
-	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+	if code := c.Run(t.Context(), []string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"run", "--name", "node", "--mac", "02-00-00-00-00-21", "demo/base"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--mac", "02-00-00-00-00-21", "demo/base"}); code != 0 {
 		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
 	}
-	machine, err := c.Store.Resolve("node")
+	machine, err := c.Store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -863,14 +882,14 @@ func TestCreateRejectsInvalidOrDuplicateMAC(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
-	if code := c.Run([]string{"create", "--name", "bad", "--mac", "not-a-mac"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "bad", "--mac", "not-a-mac"}); code != 1 {
 		t.Fatalf("invalid MAC code = %d, want 1", code)
 	}
 	stderr.Reset()
-	if code := c.Run([]string{"create", "--name", "one", "--mac", "02:00:00:00:00:21"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "one", "--mac", "02:00:00:00:00:21"}); code != 0 {
 		t.Fatalf("first create code = %d, stderr = %q", code, stderr.String())
 	}
-	if code := c.Run([]string{"create", "--name", "two", "--mac", "02:00:00:00:00:21"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "two", "--mac", "02:00:00:00:00:21"}); code != 1 {
 		t.Fatalf("duplicate MAC code = %d, want 1", code)
 	}
 }
@@ -883,21 +902,22 @@ func TestCreatePersistsOrderedNICsWithOptionalMACs(t *testing.T) {
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500},
 		{ID: "data-id", Name: "data", Bridge: "vmbdata", MTU: 1400},
 	} {
-		if err := c.Store.AddNetwork(network); err != nil {
+		if err := c.Store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
 		}
 	}
-	code := c.Run([]string{
+	code := c.Run(t.Context(), []string{
 		"create", "--name", "node",
 		"--ip", "data:10.81.0.11/24",
 		"--network", "admin",
 		"--mac", "admin:02-00-00-00-80-11",
 		"--network", "data",
 	})
+
 	if code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
-	machine, err := c.Store.Resolve("node")
+	machine, err := c.Store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -917,11 +937,11 @@ func TestCreateRejectsUnqualifiedMultiNICIntent(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 	for _, network := range []domain.Network{{ID: "one-id", Name: "one"}, {ID: "two-id", Name: "two"}} {
-		if err := c.Store.AddNetwork(network); err != nil {
+		if err := c.Store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run([]string{"create", "--name", "node", "--network", "one", "--network", "two", "--ip", "10.0.0.2/24"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--network", "one", "--network", "two", "--ip", "10.0.0.2/24"}); code != 1 {
 		t.Fatalf("create code = %d, want 1", code)
 	}
 	if !strings.Contains(stderr.String(), "IP address does not identify a network") {
@@ -938,11 +958,11 @@ func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 		{ID: "ab000000-0000-4000-8000-000000000000", Name: "two", State: domain.MachineStopped},
 		{ID: "bb000000-0000-4000-8000-000000000000", Name: "three", State: domain.MachineStopped},
 	} {
-		if err := c.Store.Add(machine); err != nil {
+		if err := c.Store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run([]string{"__complete", "kill", "a"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"__complete", "kill", "a"}); code != 0 {
 		t.Fatalf("completion code = %d", code)
 	}
 	output := stdout.String()
@@ -954,7 +974,7 @@ func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 func TestShellCompletionOffersCommandSeparatorAfterMachine(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	if code := c.Run([]string{"__complete", "shell", "node", ""}); code != 0 {
+	if code := c.Run(t.Context(), []string{"__complete", "shell", "node", ""}); code != 0 {
 		t.Fatalf("completion code = %d, stderr = %q", code, stderr.String())
 	}
 	if got, want := stdout.String(), "--\n"; got != want {
@@ -967,14 +987,14 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 	c.Reconciler = nil
-	if err := c.Store.AddNetwork(domain.Network{ID: "network-id", Name: "provisioning"}); err != nil {
+	if err := c.Store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning"}); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run([]string{"__complete", "network", "e"}); code != 0 || !strings.Contains(stdout.String(), "export") {
+	if code := c.Run(t.Context(), []string{"__complete", "network", "e"}); code != 0 || !strings.Contains(stdout.String(), "export") {
 		t.Fatalf("network command completion = %d, %q", code, stdout.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"__complete", "network", "export", "pro"}); code != 0 || stdout.String() != "provisioning\n" {
+	if code := c.Run(t.Context(), []string{"__complete", "network", "export", "pro"}); code != 0 || stdout.String() != "provisioning\n" {
 		t.Fatalf("network name completion = %d, %q", code, stdout.String())
 	}
 }
@@ -982,7 +1002,7 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 func TestCompletionScripts(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		var stdout, stderr bytes.Buffer
-		if code := New(&stdout, &stderr).Run([]string{"completion", shell}); code != 0 || !strings.Contains(stdout.String(), "__complete") {
+		if code := New(&stdout, &stderr).Run(t.Context(), []string{"completion", shell}); code != 0 || !strings.Contains(stdout.String(), "__complete") {
 			t.Fatalf("completion %s = %d, %q, %q", shell, code, stdout.String(), stderr.String())
 		}
 	}
@@ -992,7 +1012,7 @@ func TestProfilesListsBuiltinAarch64Profile(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
-	if code := c.Run([]string{"profiles"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profiles"}); code != 0 {
 		t.Fatalf("profiles code = %d, stderr = %q", code, stderr.String())
 	}
 	if output := stdout.String(); !strings.Contains(output, "aarch64-nic") || !strings.Contains(output, "legacy") {
@@ -1002,7 +1022,7 @@ func TestProfilesListsBuiltinAarch64Profile(t *testing.T) {
 
 func TestUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := New(&stdout, &stderr).Run([]string{"wat"})
+	code := New(&stdout, &stderr).Run(t.Context(), []string{"wat"})
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
@@ -1022,7 +1042,7 @@ func TestUnsupportedOptionIsStructured(t *testing.T) {
 		reconciled = true
 		return nil
 	})
-	code := c.Run([]string{"run", "--memroy", "2048"})
+	code := c.Run(t.Context(), []string{"run", "--memroy", "2048"})
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
@@ -1042,7 +1062,7 @@ func TestInvalidDurationOptionIsStructured(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Reconciler = nil
-	code := c.Run([]string{"health", "--timeout", "soon", "node"})
+	code := c.Run(t.Context(), []string{"health", "--timeout", "soon", "node"})
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}

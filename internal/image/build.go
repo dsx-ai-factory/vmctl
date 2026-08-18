@@ -61,7 +61,7 @@ func (p BuildPlan) Steps() []Step { return append([]Step(nil), p.steps...) }
 
 func (p BuildPlan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
 
-func (s ImageService) PlanBuild(request BuildRequest) (BuildPlan, error) {
+func (s ImageService) PlanBuild(ctx context.Context, request BuildRequest) (BuildPlan, error) {
 	if s.Store == nil {
 		return BuildPlan{}, invalidPlan("image store is unavailable")
 	}
@@ -74,7 +74,7 @@ func (s ImageService) PlanBuild(request BuildRequest) (BuildPlan, error) {
 	if request.Directory == "" {
 		return BuildPlan{}, invalidPlan("image build directory is empty")
 	}
-	if err := s.Store.CheckImageBuild(request.Tag); err != nil {
+	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
 		return BuildPlan{}, err
 	}
 	if s.newIdentifier == nil || s.now == nil {
@@ -102,7 +102,7 @@ func (s ImageService) ApplyBuild(ctx context.Context, plan BuildPlan) (domain.Im
 	}
 	// Revalidate immediately before the first filesystem or builder effect. The
 	// store repeats this guard transactionally when publication reaches SQLite.
-	if err := s.Store.CheckImageBuild(plan.target.Tag); err != nil {
+	if err := s.Store.CheckImageBuild(ctx, plan.target.Tag); err != nil {
 		return domain.Image{}, err
 	}
 	sshIdentity, err := s.ensureIdentity(filepath.Join(s.Store.Dir(), "ssh"))
@@ -133,11 +133,11 @@ func (s ImageService) ApplyBuild(ctx context.Context, plan BuildPlan) (domain.Im
 		image.ProfileProtocol = profile.Protocol
 		image.ProfileDefinitionDigest, image.ProfileBuildDigest = profile.DefinitionDigest, profile.BuildDigest
 	}
-	return s.Store.PublishImage(image)
+	return s.Store.PublishImage(ctx, image)
 }
 
 func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.Image, error) {
-	plan, err := s.PlanBuild(request)
+	plan, err := s.PlanBuild(ctx, request)
 	if err != nil {
 		return domain.Image{}, err
 	}

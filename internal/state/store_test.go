@@ -17,22 +17,32 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+func TestStoreListHonorsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := New(t.TempDir()).List(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("List() error = %v, want context cancellation", err)
+	}
+}
+
 func TestStoreLifecycleAndPersistence(t *testing.T) {
 	dir := t.TempDir()
 	store := New(dir)
 	machine := domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineStopped, CreatedAt: time.Now()}
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	got, err := New(dir).Resolve("b")
+	got, err := New(dir).Resolve(t.Context(), "b")
 	if err != nil || got.Name != "node" {
 		t.Fatalf("Resolve(b) = %#v, %v", got, err)
 	}
-	removed, err := store.Remove("node")
+	removed, err := store.Remove(t.Context(), "node")
 	if err != nil || removed.ID != machine.ID {
 		t.Fatalf("Remove(node) = %#v, %v", removed, err)
 	}
-	if machines, err := store.List(); err != nil || len(machines) != 0 {
+	if machines, err := store.List(t.Context()); err != nil || len(machines) != 0 {
 		t.Fatalf("List() = %#v, %v", machines, err)
 	}
 }
@@ -46,10 +56,10 @@ func TestGuestEnvironmentPersists(t *testing.T) {
 		Env:             map[string]string{"DHCP_CIDR": "10.0.0.0/8", "EMPTY": ""},
 		State:           domain.MachineStopped, CreatedAt: time.Now(),
 	}
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	got, err := New(dir).Resolve("dhcp")
+	got, err := New(dir).Resolve(t.Context(), "dhcp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,18 +73,18 @@ func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
 	store := New(dir)
 	publication := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}
 	first := domain.Machine{ID: "aa000000-0000-4000-8000-000000000000", Name: "web", AllowEgress: true, Publications: []domain.PortPublication{publication}, State: domain.MachineStopped, CreatedAt: time.Now()}
-	if err := store.Add(first); err != nil {
+	if err := store.Add(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
-	got, err := New(dir).Resolve("web")
+	got, err := New(dir).Resolve(t.Context(), "web")
 	if err != nil || len(got.Publications) != 1 || got.Publications[0] != publication {
 		t.Fatalf("persisted publications = %#v, %v", got.Publications, err)
 	}
 	second := domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "other", AllowEgress: true, Publications: []domain.PortPublication{publication}, State: domain.MachineStopped, CreatedAt: time.Now()}
-	if err := store.Add(second); err == nil || !strings.Contains(err.Error(), "already published") {
+	if err := store.Add(t.Context(), second); err == nil || !strings.Contains(err.Error(), "already published") {
 		t.Fatalf("duplicate host port error = %v", err)
 	}
-	if _, err := store.Remove("web"); err == nil || !strings.Contains(err.Error(), "destroy --force web") {
+	if _, err := store.Remove(t.Context(), "web"); err == nil || !strings.Contains(err.Error(), "destroy --force web") {
 		t.Fatalf("remove published machine error = %v", err)
 	}
 }
@@ -82,7 +92,7 @@ func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
 func TestFreshStoreCreatesSecureSQLiteState(t *testing.T) {
 	dir := t.TempDir()
 	store := New(dir)
-	if machines, err := store.List(); err != nil || len(machines) != 0 {
+	if machines, err := store.List(t.Context()); err != nil || len(machines) != 0 {
 		t.Fatalf("List() = %#v, %v", machines, err)
 	}
 	if err := store.Close(); err != nil {
@@ -117,7 +127,7 @@ func TestStoreRejectsSymlinkedStateFilesBeforeUsingTargets(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, err := New(dir).List()
+			_, err := New(dir).List(t.Context())
 			want := "state file has an unsafe type\n" +
 				"  expected path: " + filepath.Join(dir, name) + "\n" +
 				"  expected type: regular file\n" +
@@ -143,7 +153,7 @@ func TestStoreRejectsSymlinkedStateDirectory(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	_, err := New(link).List()
+	_, err := New(link).List(t.Context())
 	want := "state directory has an unsafe type\n" +
 		"  expected path: " + link + "\n" +
 		"  expected type: directory\n" +
@@ -159,7 +169,7 @@ func TestStoreRejectsSymlinkedStateDirectory(t *testing.T) {
 
 func TestDatabasePragmas(t *testing.T) {
 	store := New(t.TempDir())
-	db, err := store.database()
+	db, err := store.database(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,34 +225,34 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, CreatedAt: now, Stack: "demo"}
 	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, ProfileSuite: "smart", ProfileName: "node", ProfileProtocol: 1, ProfileDefinitionDigest: "sha256:definition", ProfileBuildDigest: "sha256:build", CreatedAt: now}
 	store := New(dir)
-	if err := store.AddNetwork(wantNetwork); err != nil {
+	if err := store.AddNetwork(t.Context(), wantNetwork); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddImage(wantImage); err != nil {
+	if err := store.AddImage(t.Context(), wantImage); err != nil {
 		t.Fatal(err)
 	}
-	wantImage, err := store.ResolveImage(wantImage.Tag)
+	wantImage, err := store.ResolveImage(t.Context(), wantImage.Tag)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantMachine.BackingImageID = wantImage.ID
 	wantMachine.BackingImageHash = wantImage.Hash
-	if err := store.Add(wantMachine); err != nil {
+	if err := store.Add(t.Context(), wantMachine); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	store = New(dir)
-	gotMachine, err := store.Resolve("node")
+	gotMachine, err := store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotNetwork, err := store.ResolveNetwork("lab")
+	gotNetwork, err := store.ResolveNetwork(t.Context(), "lab")
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotImage, err := store.ResolveImage("demo/base")
+	gotImage, err := store.ResolveImage(t.Context(), "demo/base")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,13 +264,13 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	dir := t.TempDir()
 	store := New(dir)
-	if _, err := store.List(); err != nil {
+	if _, err := store.List(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,14 +284,14 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(dir).List(); err == nil {
+	if _, err := New(dir).List(t.Context()); err == nil {
 		t.Fatal("List() accepted a future database schema")
 	}
 }
 
 func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	store := New(t.TempDir())
-	db, err := store.database()
+	db, err := store.database(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +322,7 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 
 func TestGooseUpgradesVersionEightImagesWithEmptyProfileProvenance(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +334,7 @@ func TestGooseUpgradesVersionEightImagesWithEmptyProfileProvenance(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), 8); err != nil {
+	if _, err := provider.UpTo(t.Context(), 8); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO image_artifacts (
@@ -347,7 +357,7 @@ created_at, artifact_hash
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	image, err := New(dir).ResolveImage("base")
+	image, err := New(dir).ResolveImage(t.Context(), "base")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,7 +370,7 @@ func TestNetworkPairRoundTrip(t *testing.T) {
 	store := New(t.TempDir())
 	now := time.Now().UTC().Truncate(time.Second)
 	network := domain.Network{ID: "bb000000-0000-4000-8000-000000000001", Name: "lab", Bridge: "vmbbb000000", MTU: 1300, CreatedAt: now}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	pair := domain.NetworkPair{
@@ -372,10 +382,10 @@ func TestNetworkPairRoundTrip(t *testing.T) {
 		Segments:  []domain.PairSegment{{NetworkID: network.ID, NetworkName: "lab", SegmentID: "bb000000-0000-4000-8000-000000000003", VNI: 7700, Port: 4789, MTU: 1300}},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := store.AddNetworkPair(pair); err != nil {
+	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.NetworkPairForNetwork(network.ID)
+	got, err := store.NetworkPairForNetwork(t.Context(), network.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,14 +396,14 @@ func TestNetworkPairRoundTrip(t *testing.T) {
 	got.RemoteNetworkName = "remote-lab"
 	got.RemotePublicKey = "remote"
 	got.ExchangeState = domain.PairConfigured
-	if err := store.UpdateNetworkPair(got); err != nil {
+	if err := store.UpdateNetworkPair(t.Context(), got); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := store.NetworkPair(pair.ID[:8])
+	updated, err := store.NetworkPair(t.Context(), pair.ID[:8])
 	if err != nil || updated.RemotePublicKey != "remote" || updated.ExchangeState != domain.PairConfigured {
 		t.Fatalf("updated pair = %#v, %v", updated, err)
 	}
-	byNetworkName, err := store.NetworkPair("lab")
+	byNetworkName, err := store.NetworkPair(t.Context(), "lab")
 	if err != nil || byNetworkName.ID != pair.ID {
 		t.Fatalf("pair by local network name = %#v, %v", byNetworkName, err)
 	}
@@ -410,17 +420,17 @@ func TestNetworkPairListDiagnosesInvalidSavedRow(t *testing.T) {
 		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied,
 		OfferDigest: "digest", CreatedAt: now, UpdatedAt: now,
 	}
-	if err := store.AddNetworkPair(pair); err != nil {
+	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.database()
+	db, err := store.database(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`UPDATE network_pairs SET created_at = 'not-a-time' WHERE id = ?`, pair.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.ListNetworkPairs()
+	_, err = store.ListNetworkPairs(t.Context())
 	want := "saved state is invalid\n" +
 		"  invalid field: database row\n" +
 		"  hint: restore the state database from a valid backup"
@@ -431,7 +441,7 @@ func TestNetworkPairListDiagnosesInvalidSavedRow(t *testing.T) {
 
 func TestGooseMigratesSingleSegmentStackPairToNetworkPair(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +453,7 @@ func TestGooseMigratesSingleSegmentStackPairToNetworkPair(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), 9); err != nil {
+	if _, err := provider.UpTo(t.Context(), 9); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO networks (id, name, bridge, mtu, created_at, stack)
@@ -474,7 +484,7 @@ VALUES ('bb000000-0000-4000-8000-000000000033', 'fabric',
 		t.Fatal(err)
 	}
 
-	pairs, err := New(dir).ListNetworkPairs()
+	pairs, err := New(dir).ListNetworkPairs(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,7 +497,7 @@ VALUES ('bb000000-0000-4000-8000-000000000033', 'fabric',
 
 func TestGooseRepairsDraftVersionTenNetworkPairState(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +509,7 @@ func TestGooseRepairsDraftVersionTenNetworkPairState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), 10); err != nil {
+	if _, err := provider.UpTo(t.Context(), 10); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`ALTER TABLE network_pairs DROP COLUMN protocol_version`); err != nil {
@@ -540,14 +550,14 @@ VALUES ('bb000000-0000-4000-8000-000000000043',
 		t.Fatal(err)
 	}
 
-	pairs, err := New(dir).ListNetworkPairs()
+	pairs, err := New(dir).ListNetworkPairs(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(pairs) != 2 || pairs[0].ProtocolVersion != 1 || pairs[1].ProtocolVersion != 2 {
 		t.Fatalf("repaired network pair protocols = %#v", pairs)
 	}
-	db, err = openDatabase(filepath.Join(dir, databaseName))
+	db, err = openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -563,7 +573,7 @@ VALUES ('bb000000-0000-4000-8000-000000000043',
 
 func TestGooseUpgradesVersionElevenWithoutAdoptingSharedNamespace(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +586,7 @@ func TestGooseUpgradesVersionElevenWithoutAdoptingSharedNamespace(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), networkPairProtocolMigrationVersion); err != nil {
+	if _, err := provider.UpTo(t.Context(), networkPairProtocolMigrationVersion); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO networks
@@ -584,7 +594,7 @@ func TestGooseUpgradesVersionElevenWithoutAdoptingSharedNamespace(t *testing.T) 
 VALUES ('network-id', 'lab', 'vmblab', 1500, '2026-08-17T00:00:00Z', '')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.Up(context.Background()); err != nil {
+	if _, err := provider.Up(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	var namespacePID int
@@ -605,7 +615,7 @@ VALUES ('network-id', 'lab', 'vmblab', 1500, '2026-08-17T00:00:00Z', '')`); err 
 
 func TestGooseUpgradesVersionTwoStateWithEmptyExports(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,7 +627,7 @@ func TestGooseUpgradesVersionTwoStateWithEmptyExports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), 2); err != nil {
+	if _, err := provider.UpTo(t.Context(), 2); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO networks VALUES ('network-id', 'lab', 'vmbr0', 1500, '2026-08-14T00:00:00Z', '')`); err != nil {
@@ -627,21 +637,21 @@ func TestGooseUpgradesVersionTwoStateWithEmptyExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := New(dir)
-	exports, err := store.ListNetworkExports()
+	exports, err := store.ListNetworkExports(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(exports) != 0 {
 		t.Fatalf("exports after version 2 upgrade = %#v", exports)
 	}
-	if network, err := store.ResolveNetwork("lab"); err != nil || network.ID != "network-id" {
+	if network, err := store.ResolveNetwork(t.Context(), "lab"); err != nil || network.ID != "network-id" {
 		t.Fatalf("network after version 2 upgrade = %#v, %v", network, err)
 	}
 }
 
 func TestGooseUpgradesVersionFourStateWithEmptyEnvironment(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,7 +663,7 @@ func TestGooseUpgradesVersionFourStateWithEmptyEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), 4); err != nil {
+	if _, err := provider.UpTo(t.Context(), 4); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO machines VALUES (
@@ -664,7 +674,7 @@ func TestGooseUpgradesVersionFourStateWithEmptyEnvironment(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	machine, err := New(dir).Resolve("node")
+	machine, err := New(dir).Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -675,7 +685,7 @@ func TestGooseUpgradesVersionFourStateWithEmptyEnvironment(t *testing.T) {
 
 func TestGooseUpgradesVersionFiveImagesAndPinsMachines(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -687,7 +697,7 @@ func TestGooseUpgradesVersionFiveImagesAndPinsMachines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), 5); err != nil {
+	if _, err := provider.UpTo(t.Context(), 5); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO images (
@@ -708,11 +718,11 @@ boot_once_network, vsock_cid, ssh_user, state, created_at, stack, config_drive_p
 		t.Fatal(err)
 	}
 	store := New(dir)
-	image, err := store.ResolveImage("base")
+	image, err := store.ResolveImage(t.Context(), "base")
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine, err := store.Resolve("node")
+	machine, err := store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -722,7 +732,7 @@ boot_once_network, vsock_cid, ssh_user, state, created_at, stack, config_drive_p
 	if machine.BackingImageID != image.ID || machine.BackingImageHash != image.Hash {
 		t.Fatalf("migrated machine backing = %#v", machine)
 	}
-	guardErr := store.CheckImageBuild("base")
+	guardErr := store.CheckImageBuild(t.Context(), "base")
 	const wantGuard = "image cannot be built while a machine uses a legacy image\n  requested image: base\n  dependent machine: node\n  legacy image: base\n  legacy version: 1\n  legacy artifact: /legacy/base.qcow2\n  hint: destroy the machine before building the image"
 	if guardErr == nil || guardErr.Error() != wantGuard {
 		t.Fatalf("legacy rebuild guard error = %q, want %q", guardErr, wantGuard)
@@ -731,7 +741,7 @@ boot_once_network, vsock_cid, ssh_user, state, created_at, stack, config_drive_p
 
 func TestGooseUpgradesVersionSevenImagesToArtifacts(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -743,7 +753,7 @@ func TestGooseUpgradesVersionSevenImagesToArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := provider.UpTo(context.Background(), 7); err != nil {
+	if _, err := provider.UpTo(t.Context(), 7); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO image_versions (
@@ -761,7 +771,7 @@ boot_once_network, ssh_user, size_bytes, content_digest, managed, created_at
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	image, err := New(dir).ResolveImage("base")
+	image, err := New(dir).ResolveImage(t.Context(), "base")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,7 +784,7 @@ func TestNetworkExportLifecycleAndPersistence(t *testing.T) {
 	store := New(t.TempDir())
 	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: now}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	want := domain.NetworkExport{
@@ -783,24 +793,24 @@ func TestNetworkExportLifecycleAndPersistence(t *testing.T) {
 		DesiredState: domain.ExportHidden, OperationState: domain.ExportApplying,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := store.AddNetworkExport(want); err != nil {
+	if err := store.AddNetworkExport(t.Context(), want); err != nil {
 		t.Fatal(err)
 	}
 	want.DesiredState = domain.ExportVisible
 	want.OperationState = domain.ExportReady
 	want.UpdatedAt = now.Add(time.Second)
-	if err := store.UpdateNetworkExport(want); err != nil {
+	if err := store.UpdateNetworkExport(t.Context(), want); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.NetworkExport(network.ID)
+	got, err := store.NetworkExport(t.Context(), network.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertJSONEqual(t, got, want)
-	if err := store.RemoveNetworkExport(want.ID); err != nil {
+	if err := store.RemoveNetworkExport(t.Context(), want.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.NetworkExport(network.ID); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := store.NetworkExport(t.Context(), network.ID); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("NetworkExport after removal error = %v, want not found", err)
 	}
 }
@@ -808,22 +818,22 @@ func TestNetworkExportLifecycleAndPersistence(t *testing.T) {
 func TestNetworkExportIsUniquePerNetworkAndCascadesOnDestroy(t *testing.T) {
 	store := New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	first := domain.NetworkExport{ID: "one", NetworkID: network.ID, HostInterface: "vmxone", NetworkInterface: "vmeone", HostMAC: "02:00:00:00:00:01", MTU: 1500, DesiredState: domain.ExportHidden, OperationState: domain.ExportReady}
-	if err := store.AddNetworkExport(first); err != nil {
+	if err := store.AddNetworkExport(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
 	second := first
 	second.ID, second.HostInterface, second.NetworkInterface, second.HostMAC = "two", "vmxtwo", "vmetwo", "02:00:00:00:00:02"
-	if err := store.AddNetworkExport(second); err == nil {
+	if err := store.AddNetworkExport(t.Context(), second); err == nil {
 		t.Fatal("second export for one network succeeded")
 	}
-	if _, err := store.RemoveNetwork(network.Name); err != nil {
+	if _, err := store.RemoveNetwork(t.Context(), network.Name); err != nil {
 		t.Fatal(err)
 	}
-	if exports, err := store.ListNetworkExports(); err != nil || len(exports) != 0 {
+	if exports, err := store.ListNetworkExports(t.Context()); err != nil || len(exports) != 0 {
 		t.Fatalf("exports after network destroy = %#v, %v", exports, err)
 	}
 }
@@ -831,14 +841,14 @@ func TestNetworkExportIsUniquePerNetworkAndCascadesOnDestroy(t *testing.T) {
 func TestVisibleNetworkExportBlocksNetworkDestroy(t *testing.T) {
 	store := New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	export := domain.NetworkExport{ID: "export-id", NetworkID: network.ID, HostInterface: "vmxexport", NetworkInterface: "vmeexport", HostMAC: "02:00:00:00:00:01", MTU: 1500, DesiredState: domain.ExportVisible, OperationState: domain.ExportReady}
-	if err := store.AddNetworkExport(export); err != nil {
+	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RemoveNetwork(network.Name); !errors.Is(err, ErrNetworkInUse) ||
+	if _, err := store.RemoveNetwork(t.Context(), network.Name); !errors.Is(err, ErrNetworkInUse) ||
 		!strings.Contains(err.Error(), "sudo vm --state-dir") ||
 		!strings.Contains(err.Error(), "network unexport provisioning") ||
 		!strings.Contains(err.Error(), "then retry destruction") {
@@ -848,7 +858,7 @@ func TestVisibleNetworkExportBlocksNetworkDestroy(t *testing.T) {
 
 func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	dir := t.TempDir()
-	db, err := openDatabase(filepath.Join(dir, databaseName))
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -886,7 +896,7 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 'machine-id', '/pid', '/qmp', '/log', 'tap0', 'boot', '', '', 123)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := initializeSchema(db); err != nil {
+	if err := initializeSchema(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
 	var networkID, mac string
@@ -911,7 +921,7 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	if defaultNetworkID == "" {
 		t.Fatal("legacy default NIC did not receive a canonical network ID")
 	}
-	networks, err := listNetworks(db)
+	networks, err := listNetworks(t.Context(), db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -935,7 +945,7 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 func TestMachineConstraintsRetainSentinelErrors(t *testing.T) {
 	store := New(t.TempDir())
 	first := domain.Machine{ID: "one", Name: "one", NICs: []domain.MachineNIC{{NetworkName: "lab", MAC: "02:00:00:00:00:01"}}, VsockCID: 42, State: domain.MachineStopped}
-	if err := store.Add(first); err != nil {
+	if err := store.Add(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -949,7 +959,7 @@ func TestMachineConstraintsRetainSentinelErrors(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if err := store.Add(test.machine); !errors.Is(err, test.want) {
+			if err := store.Add(t.Context(), test.machine); !errors.Is(err, test.want) {
 				t.Fatalf("Add() error = %v, want %v", err, test.want)
 			}
 		})
@@ -969,7 +979,7 @@ func TestConcurrentStoresSerializeDuplicateMachineNames(t *testing.T) {
 			<-start
 			store := New(dir)
 			defer store.Close()
-			errorsByWriter <- store.Add(domain.Machine{ID: string(rune('a' + index)), Name: "node", State: domain.MachineStopped})
+			errorsByWriter <- store.Add(t.Context(), domain.Machine{ID: string(rune('a' + index)), Name: "node", State: domain.MachineStopped})
 		}(index)
 	}
 	ready.Wait()
@@ -1010,10 +1020,10 @@ func TestLoadInvalidatesObservationFromPriorBoot(t *testing.T) {
 	store := New(t.TempDir())
 	observation := &domain.ProbeObservation{Kind: "health", Status: domain.ProbeHealthy, BootID: "old"}
 	machine := domain.Machine{ID: "id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{BootID: "new"}, HealthObservation: observation}
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := store.Resolve("node")
+	loaded, err := store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1024,10 +1034,10 @@ func TestLoadInvalidatesObservationFromPriorBoot(t *testing.T) {
 
 func TestStoreRejectsDuplicateNames(t *testing.T) {
 	store := New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "1", Name: "node"}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "1", Name: "node"}); err != nil {
 		t.Fatal(err)
 	}
-	err := store.Add(domain.Machine{ID: "2", Name: "node"})
+	err := store.Add(t.Context(), domain.Machine{ID: "2", Name: "node"})
 	if !errors.Is(err, ErrNameExists) {
 		t.Fatalf("Add duplicate error = %v", err)
 	}
@@ -1039,11 +1049,11 @@ func TestStorePreservesAmbiguousMatches(t *testing.T) {
 		{ID: "aa000000-0000-4000-8000-000000000000", Name: "one"},
 		{ID: "ab000000-0000-4000-8000-000000000000", Name: "two"},
 	} {
-		if err := store.Add(machine); err != nil {
+		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
-	_, err := store.Resolve("a")
+	_, err := store.Resolve(t.Context(), "a")
 	var ambiguous *identifier.AmbiguousError
 	if !errors.As(err, &ambiguous) || len(ambiguous.Matches) != 2 {
 		t.Fatalf("Resolve(a) error = %#v", err)
@@ -1060,13 +1070,14 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:12", IP: "10.1.0.2/24"},
 		},
 	}
-	if err := store.Add(source); err != nil {
+	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
-	clone, err := store.Clone("aa", domain.Machine{
+	clone, err := store.Clone(t.Context(), "aa", domain.Machine{
 		ID: "bb000000-0000-4000-8000-000000000000", Name: "copy",
 		ConfigDrivePath: "/machines/copy/config-drive.img", CreatedAt: time.Now(),
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1087,12 +1098,13 @@ func TestCloneClearsSourceConfigDriveWhenGuestEnvironmentIsEmpty(t *testing.T) {
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "source",
 		ConfigDrivePath: "/machines/source/config-drive.img", State: domain.MachineStopped,
 	}
-	if err := store.Add(source); err != nil {
+	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
-	clone, err := store.Clone(source.ID, domain.Machine{
+	clone, err := store.Clone(t.Context(), source.ID, domain.Machine{
 		ID: "bb000000-0000-4000-8000-000000000000", Name: "copy", CreatedAt: time.Now(),
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1104,13 +1116,13 @@ func TestCloneClearsSourceConfigDriveWhenGuestEnvironmentIsEmpty(t *testing.T) {
 func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
 	store := New(t.TempDir())
 	network := domain.Network{ID: "aa000000-0000-4000-8000-000000000000", Name: "cluster", Bridge: "vmbaa", MTU: 9000}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{ID: "machine", Name: "node", NICs: []domain.MachineNIC{{NetworkID: network.ID, NetworkName: "cluster"}}, State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine", Name: "node", NICs: []domain.MachineNIC{{NetworkID: network.ID, NetworkName: "cluster"}}, State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RemoveNetwork("aa"); !errors.Is(err, ErrNetworkInUse) {
+	if _, err := store.RemoveNetwork(t.Context(), "aa"); !errors.Is(err, ErrNetworkInUse) {
 		t.Fatalf("RemoveNetwork error = %v, want ErrNetworkInUse", err)
 	}
 }
@@ -1121,24 +1133,25 @@ func TestReconcileRuntimesOnlyClearsMatchingSnapshot(t *testing.T) {
 		{ID: "stale", Name: "stale", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/stale.pid"}},
 		{ID: "restarted", Name: "restarted", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/new.pid"}},
 	} {
-		if err := store.Add(machine); err != nil {
+		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
-	reconciled, err := store.ReconcileRuntimes(map[string]string{
+	reconciled, err := store.ReconcileRuntimes(t.Context(), map[string]string{
 		"stale": "/run/stale.pid", "restarted": "/run/old.pid",
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(reconciled) != 1 || reconciled[0].ID != "stale" {
 		t.Fatalf("reconciled = %#v", reconciled)
 	}
-	stale, err := store.Resolve("stale")
+	stale, err := store.Resolve(t.Context(), "stale")
 	if err != nil || stale.State != domain.MachineStopped || stale.Runtime != nil {
 		t.Fatalf("stale machine = %#v, %v", stale, err)
 	}
-	restarted, err := store.Resolve("restarted")
+	restarted, err := store.Resolve(t.Context(), "restarted")
 	if err != nil || restarted.State != domain.MachineRunning || restarted.Runtime == nil {
 		t.Fatalf("restarted machine = %#v, %v", restarted, err)
 	}

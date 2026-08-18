@@ -14,7 +14,7 @@ var commands = []string{
 	"health", "host", "image", "images", "inspect", "kill", "list", "network", "profile", "profiles", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
 }
 
-func (c *CLI) completion(args []string) int {
+func (c *CLI) completion(_ context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "completion shell is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm completion <bash|zsh|fish>"}}})
 	}
@@ -46,7 +46,7 @@ compdef __vm_complete vm
 	return 0
 }
 
-func (c *CLI) complete(args []string) int {
+func (c *CLI) complete(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		for _, command := range commands {
 			fmt.Fprintln(c.Stdout, command)
@@ -73,7 +73,7 @@ func (c *CLI) complete(args []string) int {
 		}
 	}
 	if args[len(args)-2] == "--network" {
-		networks, err := c.Store.ListNetworks()
+		networks, err := c.Store.ListNetworks(ctx)
 		if err != nil {
 			return 0
 		}
@@ -85,7 +85,7 @@ func (c *CLI) complete(args []string) int {
 		return 0
 	}
 	if args[len(args)-2] == "--ip" {
-		networks, err := c.Store.ListNetworks()
+		networks, err := c.Store.ListNetworks(ctx)
 		if err != nil {
 			return 0
 		}
@@ -98,7 +98,7 @@ func (c *CLI) complete(args []string) int {
 		return 0
 	}
 	if args[len(args)-2] == "--profile" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
 		definitions, err := c.Profiles.List(ctx)
 		if err != nil {
@@ -123,7 +123,7 @@ func (c *CLI) complete(args []string) int {
 			return 0
 		}
 		if len(args) == 3 && (args[1] == "build" || args[1] == "inspect") {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			defer cancel()
 			definitions, err := c.Profiles.List(ctx)
 			if err != nil {
@@ -136,7 +136,7 @@ func (c *CLI) complete(args []string) int {
 			}
 		}
 	case "start", "stop", "kill", "freeze", "unfreeze", "destroy", "clone", "shell", "health", "inspect":
-		machines, err := c.Store.List()
+		machines, err := c.Store.List(ctx)
 		if err != nil {
 			return 0
 		}
@@ -155,7 +155,7 @@ func (c *CLI) complete(args []string) int {
 			return 0
 		}
 		if len(args) == 3 && (args[1] == "list" || args[1] == "ls") {
-			machines, err := c.Store.List()
+			machines, err := c.Store.List(ctx)
 			if err != nil {
 				return 0
 			}
@@ -166,7 +166,7 @@ func (c *CLI) complete(args []string) int {
 			}
 		}
 	case "unpublish":
-		machines, err := c.Store.List()
+		machines, err := c.Store.List(ctx)
 		if err != nil {
 			return 0
 		}
@@ -179,7 +179,7 @@ func (c *CLI) complete(args []string) int {
 			}
 		}
 	case "run":
-		images, err := c.Store.ListImages()
+		images, err := c.Store.ListImages(ctx)
 		if err != nil {
 			return 0
 		}
@@ -198,7 +198,7 @@ func (c *CLI) complete(args []string) int {
 			return 0
 		}
 		if args[1] == "delete" || args[1] == "rm" || args[1] == "export" || args[1] == "push" {
-			images, err := c.Store.ListImages()
+			images, err := c.Store.ListImages(ctx)
 			if err != nil {
 				return 0
 			}
@@ -229,7 +229,7 @@ func (c *CLI) complete(args []string) int {
 			return 0
 		}
 		if len(args) == 4 && args[1] == "pair" && (args[2] == "offer" || args[2] == "accept" || args[2] == "complete") {
-			networks, err := c.Store.ListNetworks()
+			networks, err := c.Store.ListNetworks(ctx)
 			if err != nil {
 				return 0
 			}
@@ -241,7 +241,7 @@ func (c *CLI) complete(args []string) int {
 			return 0
 		}
 		if len(args) == 3 && (args[1] == "destroy" || args[1] == "export" || args[1] == "unexport" || args[1] == "hide" || args[1] == "inspect") {
-			networks, err := c.Store.ListNetworks()
+			networks, err := c.Store.ListNetworks(ctx)
 			if err != nil {
 				return 0
 			}

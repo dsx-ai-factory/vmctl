@@ -23,26 +23,26 @@ func TestImageRemovalAndPruning(t *testing.T) {
 		{ID: "cc000000-0000-4000-8000-000000000000", Tag: "delete-me", DiskPath: "/images/delete.qcow2", CreatedAt: now.Add(2 * time.Second)},
 	}
 	for _, image := range images {
-		if err := store.AddImage(image); err != nil {
+		if err := store.AddImage(t.Context(), image); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", Image: "used", State: domain.MachineStopped, CreatedAt: now}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", Image: "used", State: domain.MachineStopped, CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 
-	removed, err := store.RemoveImage("delete-me")
+	removed, err := store.RemoveImage(t.Context(), "delete-me")
 	if err != nil || len(removed) != 1 || removed[0].Tag != "delete-me" {
 		t.Fatalf("RemoveImage(cc) = %#v, %v", removed, err)
 	}
-	pruned, err := store.PruneImages()
+	pruned, err := store.PruneImages(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(pruned) != 0 {
 		t.Fatalf("PruneImages() = %#v, want no dangling versions", pruned)
 	}
-	remaining, err := store.ListImages()
+	remaining, err := store.ListImages(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,11 +57,11 @@ func TestRemoveImageReportsAmbiguousPrefix(t *testing.T) {
 		{ID: "aa000000-0000-4000-8000-000000000000", Hash: "aa000000", Tag: "one"},
 		{ID: "ab000000-0000-4000-8000-000000000000", Hash: "ab000000", Tag: "two"},
 	} {
-		if err := store.AddImage(image); err != nil {
+		if err := store.AddImage(t.Context(), image); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.RemoveImage("a"); err == nil {
+	if _, err := store.RemoveImage(t.Context(), "a"); err == nil {
 		t.Fatal("RemoveImage(a) succeeded, want ambiguous error")
 	} else {
 		var ambiguous *identifier.AmbiguousError
@@ -73,20 +73,20 @@ func TestRemoveImageReportsAmbiguousPrefix(t *testing.T) {
 
 func TestImageTagCanBeRebuiltAndResolved(t *testing.T) {
 	store := New(t.TempDir())
-	if err := store.AddImage(domain.Image{ID: "old", Tag: "demo/base", DiskPath: "/old"}); err != nil {
+	if err := store.AddImage(t.Context(), domain.Image{ID: "old", Tag: "demo/base", DiskPath: "/old"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddImage(domain.Image{ID: "new", Tag: "demo/base", DiskPath: "/new"}); err != nil {
+	if err := store.AddImage(t.Context(), domain.Image{ID: "new", Tag: "demo/base", DiskPath: "/new"}); err != nil {
 		t.Fatal(err)
 	}
-	image, err := store.ResolveImage("demo/base")
+	image, err := store.ResolveImage(t.Context(), "demo/base")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if image.ID != "new" || image.DiskPath != "/new" {
 		t.Fatalf("resolved stale image: %#v", image)
 	}
-	images, err := store.ListImages()
+	images, err := store.ListImages(t.Context())
 	if err != nil || len(images) != 2 || images[0].Version != 1 || images[1].Version != 2 {
 		t.Fatalf("ListImages = %#v, %v", images, err)
 	}
@@ -99,23 +99,25 @@ func TestPublishedImageVersionsAreImmutableAndMachinesStayPinned(t *testing.T) {
 	if err := os.WriteFile(source, []byte("version one"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.PublishImage(domain.Image{
+	first, err := store.PublishImage(t.Context(), domain.Image{
 		ID: "11111111-1111-4111-8111-111111111111", Tag: "demo/base",
 		DiskPath: source, Format: "qcow2", CreatedAt: time.Now().UTC(),
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", Image: "demo/base", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", Image: "demo/base", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(source, []byte("version two"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	second, err := store.PublishImage(domain.Image{
+	second, err := store.PublishImage(t.Context(), domain.Image{
 		ID: "22222222-2222-4222-8222-222222222222", Tag: "demo/base",
 		DiskPath: source, Format: "qcow2", CreatedAt: time.Now().UTC().Add(time.Second),
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,26 +128,26 @@ func TestPublishedImageVersionsAreImmutableAndMachinesStayPinned(t *testing.T) {
 	if err != nil || string(data) != "version one" {
 		t.Fatalf("first immutable artifact = %q, %v", data, err)
 	}
-	machine, err := store.Resolve("node")
+	machine, err := store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if machine.BackingImageID != first.ID || machine.BackingImageHash != first.Hash {
 		t.Fatalf("machine backing version changed: %#v", machine)
 	}
-	latest, err := store.ResolveImage("demo/base")
+	latest, err := store.ResolveImage(t.Context(), "demo/base")
 	if err != nil || latest.ID != second.ID {
 		t.Fatalf("latest image = %#v, %v", latest, err)
 	}
-	removed, err := store.RemoveImage(second.Hash)
+	removed, err := store.RemoveImage(t.Context(), second.Hash)
 	if err != nil || len(removed) != 1 || removed[0].ID != second.ID {
 		t.Fatalf("remove latest by hash = %#v, %v", removed, err)
 	}
-	latest, err = store.ResolveImage("demo/base")
+	latest, err = store.ResolveImage(t.Context(), "demo/base")
 	if err != nil || latest.ID != first.ID {
 		t.Fatalf("retagged latest image = %#v, %v", latest, err)
 	}
-	if _, err := store.RemoveImage("demo/base"); !errors.Is(err, ErrImageInUse) {
+	if _, err := store.RemoveImage(t.Context(), "demo/base"); !errors.Is(err, ErrImageInUse) {
 		t.Fatalf("remove referenced name error = %v, want ErrImageInUse", err)
 	}
 }
@@ -160,13 +162,13 @@ func TestIdenticalPublishedVersionsShareContentAddressedArtifact(t *testing.T) {
 	metadata := domain.Image{Tag: "demo/base", DiskPath: source, Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048}
 	first := metadata
 	first.ID, first.CreatedAt = "first-version", time.Now().UTC()
-	first, err := store.PublishImage(first)
+	first, err := store.PublishImage(t.Context(), first)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second := metadata
 	second.ID, second.CreatedAt = "second-version", time.Now().UTC().Add(time.Second)
-	second, err = store.PublishImage(second)
+	second, err = store.PublishImage(t.Context(), second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,11 +178,11 @@ func TestIdenticalPublishedVersionsShareContentAddressedArtifact(t *testing.T) {
 	if first.Version != 1 || second.Version != 2 {
 		t.Fatalf("versions = %d, %d", first.Version, second.Version)
 	}
-	removed, err := store.RemoveImage(first.Hash)
+	removed, err := store.RemoveImage(t.Context(), first.Hash)
 	if err != nil || len(removed) != 2 {
 		t.Fatalf("RemoveImage(hash) = %#v, %v", removed, err)
 	}
-	if images, err := store.ListImages(); err != nil || len(images) != 0 {
+	if images, err := store.ListImages(t.Context()); err != nil || len(images) != 0 {
 		t.Fatalf("remaining images = %#v, %v", images, err)
 	}
 }
@@ -191,22 +193,22 @@ func TestHashDeletionRemovesEveryNameVersionSharingArtifact(t *testing.T) {
 	if err := os.WriteFile(source, []byte("shared"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.PublishImage(domain.Image{ID: "first", Tag: "one", DiskPath: source, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	first, err := store.PublishImage(t.Context(), domain.Image{ID: "first", Tag: "one", DiskPath: source, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := store.PublishImage(domain.Image{ID: "second", Tag: "two", DiskPath: source, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	second, err := store.PublishImage(t.Context(), domain.Image{ID: "second", Tag: "two", DiskPath: source, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Hash != second.Hash {
 		t.Fatalf("shared artifact hashes = %q, %q", first.Hash, second.Hash)
 	}
-	removed, err := store.RemoveImage(first.Hash)
+	removed, err := store.RemoveImage(t.Context(), first.Hash)
 	if err != nil || len(removed) != 2 {
 		t.Fatalf("RemoveImage(hash) = %#v, %v", removed, err)
 	}
-	if images, err := store.ListImages(); err != nil || len(images) != 0 {
+	if images, err := store.ListImages(t.Context()); err != nil || len(images) != 0 {
 		t.Fatalf("remaining images = %#v, %v", images, err)
 	}
 }
@@ -221,30 +223,30 @@ func TestImportedImagePolicyIsAtomicAndIdempotent(t *testing.T) {
 	if err := os.WriteFile(secondPath, []byte("second"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.PublishImage(domain.Image{ID: "first", Tag: "base", DiskPath: firstPath, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	first, err := store.PublishImage(t.Context(), domain.Image{ID: "first", Tag: "base", DiskPath: firstPath, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	idempotent := first
 	idempotent.ID, idempotent.DiskPath, idempotent.CreatedAt = "idempotent", firstPath, time.Now().UTC().Add(time.Second)
-	idempotent, err = store.PublishImportedImage(idempotent, false)
+	idempotent, err = store.PublishImportedImage(t.Context(), idempotent, false)
 	if err != nil || idempotent.ID != first.ID {
 		t.Fatalf("idempotent import = %#v, %v", idempotent, err)
 	}
 	secondSource := New(t.TempDir())
-	second, err := secondSource.PublishImage(domain.Image{ID: "second", Tag: "source", DiskPath: secondPath, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	second, err := secondSource.PublishImage(t.Context(), domain.Image{ID: "second", Tag: "source", DiskPath: secondPath, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	second.ID, second.Tag, second.Version, second.DiskPath, second.CreatedAt = "imported-second", "base", 0, secondPath, time.Now().UTC().Add(2*time.Second)
-	if _, err := store.PublishImportedImage(second, false); err == nil || !strings.Contains(err.Error(), "already points") {
+	if _, err := store.PublishImportedImage(t.Context(), second, false); err == nil || !strings.Contains(err.Error(), "already points") {
 		t.Fatalf("non-replacing import error = %v", err)
 	}
-	images, err := store.ListImages()
+	images, err := store.ListImages(t.Context())
 	if err != nil || len(images) != 1 || images[0].Hash != first.Hash {
 		t.Fatalf("failed import mutated versions: %#v, %v", images, err)
 	}
-	replaced, err := store.PublishImportedImage(second, true)
+	replaced, err := store.PublishImportedImage(t.Context(), second, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,22 +261,22 @@ func TestVerifyMachineImageCoversMissingAndCorruptBacking(t *testing.T) {
 	if err := os.WriteFile(source, []byte("original"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	image, err := store.PublishImage(domain.Image{ID: "image", Tag: "base", DiskPath: source, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	image, err := store.PublishImage(t.Context(), domain.Image{ID: "image", Tag: "base", DiskPath: source, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	machine := domain.Machine{Name: "node", BackingImageID: image.ID, BackingImageHash: image.Hash}
-	if err := store.VerifyMachineImage(machine); err != nil {
+	if err := store.VerifyMachineImage(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(image.DiskPath, []byte("changed"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.VerifyMachineImage(machine); err == nil || !strings.Contains(err.Error(), "integrity verification") {
+	if err := store.VerifyMachineImage(t.Context(), machine); err == nil || !strings.Contains(err.Error(), "integrity verification") {
 		t.Fatalf("corrupt backing error = %v", err)
 	}
 	machine.BackingImageID = "missing"
-	if err := store.VerifyMachineImage(machine); err == nil || !strings.Contains(err.Error(), "record is missing") {
+	if err := store.VerifyMachineImage(t.Context(), machine); err == nil || !strings.Contains(err.Error(), "record is missing") {
 		t.Fatalf("missing backing error = %v", err)
 	}
 }
@@ -285,10 +287,11 @@ func TestManagedImageDriftIsDetected(t *testing.T) {
 	if err := os.WriteFile(source, []byte("original"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	image, err := store.PublishImage(domain.Image{
+	image, err := store.PublishImage(t.Context(), domain.Image{
 		ID: "33333333-3333-4333-8333-333333333333", Tag: "base",
 		DiskPath: source, Format: "raw", CreatedAt: time.Now().UTC(),
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,10 +311,10 @@ func TestConcurrentMachineRegistrationAndImageDeletionPreserveReferences(t *test
 			Hash: fmt.Sprintf("hash-%d", iteration), DiskPath: "/base.qcow2",
 			CreatedAt: time.Now().UTC(),
 		}
-		if err := store.AddImage(image); err != nil {
+		if err := store.AddImage(t.Context(), image); err != nil {
 			t.Fatal(err)
 		}
-		resolved, err := store.ResolveImage("base")
+		resolved, err := store.ResolveImage(t.Context(), "base")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,16 +325,17 @@ func TestConcurrentMachineRegistrationAndImageDeletionPreserveReferences(t *test
 		go func() {
 			defer wait.Done()
 			<-start
-			addErr = store.Add(domain.Machine{
+			addErr = store.Add(t.Context(), domain.Machine{
 				ID: fmt.Sprintf("machine-%d", iteration), Name: "node", Image: "base",
 				BackingImageID: resolved.ID, BackingImageHash: resolved.Hash,
 				State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 			})
+
 		}()
 		go func() {
 			defer wait.Done()
 			<-start
-			_, removeErr = store.RemoveImage("base")
+			_, removeErr = store.RemoveImage(t.Context(), "base")
 		}()
 		close(start)
 		wait.Wait()
@@ -340,14 +344,14 @@ func TestConcurrentMachineRegistrationAndImageDeletionPreserveReferences(t *test
 			if !errors.Is(removeErr, ErrImageInUse) {
 				t.Fatalf("iteration %d: registered machine with delete error %v", iteration, removeErr)
 			}
-			if _, err := store.ResolveImage("base"); err != nil {
+			if _, err := store.ResolveImage(t.Context(), "base"); err != nil {
 				t.Fatalf("iteration %d: registered machine lost image: %v", iteration, err)
 			}
 		} else {
 			if removeErr != nil {
 				t.Fatalf("iteration %d: add error %v and delete error %v", iteration, addErr, removeErr)
 			}
-			if machines, err := store.List(); err != nil || len(machines) != 0 {
+			if machines, err := store.List(t.Context()); err != nil || len(machines) != 0 {
 				t.Fatalf("iteration %d: failed registration persisted machine %#v, %v", iteration, machines, err)
 			}
 		}

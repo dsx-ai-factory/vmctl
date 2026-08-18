@@ -20,7 +20,7 @@ func TestImageServiceExportsAndImportsFile(t *testing.T) {
 	if err := os.WriteFile(sourceDisk, []byte("portable image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sourceImage, err := sourceStore.PublishImage(domain.Image{
+	sourceImage, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "source-version", Tag: "demo/base", DiskPath: sourceDisk, Format: "qcow2",
 		Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, CreatedAt: time.Now().UTC().Add(-time.Hour),
 	})
@@ -29,7 +29,7 @@ func TestImageServiceExportsAndImportsFile(t *testing.T) {
 	}
 	artifactPath := filepath.Join(t.TempDir(), "base.vmi")
 	exporter := NewImageService(sourceStore, nil, nil)
-	result, err := exporter.Export(context.Background(), ExportRequest{Target: sourceImage.Tag, Destination: artifactPath})
+	result, err := exporter.Export(t.Context(), ExportRequest{Target: sourceImage.Tag, Destination: artifactPath})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestImageServiceExportsAndImportsFile(t *testing.T) {
 	importer.newIdentifier = func() (string, error) { return "imported-version", nil }
 	importedAt := time.Date(2026, 8, 18, 19, 30, 0, 0, time.FixedZone("test", -7*60*60))
 	importer.now = func() time.Time { return importedAt }
-	imported, err := importer.Import(context.Background(), ImportRequest{SourcePath: artifactPath, Tag: "copied/base"})
+	imported, err := importer.Import(t.Context(), ImportRequest{SourcePath: artifactPath, Tag: "copied/base"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestImageServiceStreamsExportAndImport(t *testing.T) {
 	if err := os.WriteFile(sourceDisk, []byte("streamed image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sourceImage, err := sourceStore.PublishImage(domain.Image{
+	sourceImage, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "source-version", Tag: "stream/base", DiskPath: sourceDisk,
 		Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC(),
 	})
@@ -83,7 +83,7 @@ func TestImageServiceStreamsExportAndImport(t *testing.T) {
 	}
 	var stream bytes.Buffer
 	service := NewImageService(sourceStore, nil, nil)
-	result, err := service.Export(context.Background(), ExportRequest{Target: sourceImage.Tag, Destination: "-", Output: &stream})
+	result, err := service.Export(t.Context(), ExportRequest{Target: sourceImage.Tag, Destination: "-", Output: &stream})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestImageServiceStreamsExportAndImport(t *testing.T) {
 	destinationStore := state.New(t.TempDir())
 	importer := NewImageService(destinationStore, nil, nil)
 	importer.newIdentifier = func() (string, error) { return "stream-import", nil }
-	imported, err := importer.Import(context.Background(), ImportRequest{SourcePath: "-", Input: bytes.NewReader(stream.Bytes())})
+	imported, err := importer.Import(t.Context(), ImportRequest{SourcePath: "-", Input: bytes.NewReader(stream.Bytes())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestImageServiceStreamsExportAndImport(t *testing.T) {
 func TestImageServiceImportReportsMissingFile(t *testing.T) {
 	service := NewImageService(state.New(t.TempDir()), nil, nil)
 	missing := filepath.Join(t.TempDir(), "missing.vmi")
-	_, err := service.Import(context.Background(), ImportRequest{SourcePath: missing})
+	_, err := service.Import(t.Context(), ImportRequest{SourcePath: missing})
 	want := "image artifact was not found\n  expected path: " + missing + "\n  hint: correct the artifact path or use '-' to read from standard input"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Import() error = %q, want %q", err, want)
@@ -119,10 +119,11 @@ func TestImageServiceExportRefusesExistingDestination(t *testing.T) {
 	if err := os.WriteFile(disk, []byte("image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	image, err := store.PublishImage(domain.Image{
+	image, err := store.PublishImage(t.Context(), domain.Image{
 		ID: "source-version", Tag: "base", DiskPath: disk,
 		Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC(),
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +132,7 @@ func TestImageServiceExportRefusesExistingDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := NewImageService(store, nil, nil)
-	_, err = service.Export(context.Background(), ExportRequest{Target: image.Tag, Destination: destination})
+	_, err = service.Export(t.Context(), ExportRequest{Target: image.Tag, Destination: destination})
 	want := "image artifact destination already exists\n  image: base\n  destination: " + destination + "\n  hint: choose a different destination or remove the existing file"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Export() error = %q, want %q", err, want)
@@ -148,23 +149,24 @@ func TestImageServiceImportArtifactRejectsRemoteMetadataMismatch(t *testing.T) {
 	if err := os.WriteFile(disk, []byte("image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	image, err := store.PublishImage(domain.Image{
+	image, err := store.PublishImage(t.Context(), domain.Image{
 		ID: "source-version", Tag: "base", DiskPath: disk,
 		Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC(),
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
 	var artifact bytes.Buffer
 	service := NewImageService(store, nil, nil)
-	if _, err := service.ExportArtifact(context.Background(), image.Tag, &artifact); err != nil {
+	if _, err := service.ExportArtifact(t.Context(), image.Tag, &artifact); err != nil {
 		t.Fatal(err)
 	}
 
 	destination := state.New(t.TempDir())
 	importer := NewImageService(destination, nil, nil)
 	wantHash := "sha256:" + strings.Repeat("0", 64)
-	_, err = importer.ImportArtifact(context.Background(), ArtifactImportRequest{
+	_, err = importer.ImportArtifact(t.Context(), ArtifactImportRequest{
 		Source: bytes.NewReader(artifact.Bytes()), SourceLabel: "registry.example/team/base:v1",
 		ExpectedHash: wantHash,
 	})
@@ -172,7 +174,7 @@ func TestImageServiceImportArtifactRejectsRemoteMetadataMismatch(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Fatalf("ImportArtifact() error = %q, want %q", err, want)
 	}
-	images, listErr := destination.ListImages()
+	images, listErr := destination.ListImages(t.Context())
 	if listErr != nil || len(images) != 0 {
 		t.Fatalf("metadata mismatch published images = %#v, %v", images, listErr)
 	}
@@ -186,7 +188,7 @@ func TestImageServiceImportArtifactRejectsRemoteMetadataMismatch(t *testing.T) {
 }
 
 func TestImageServiceTransferHonorsCanceledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	service := NewImageService(state.New(t.TempDir()), nil, nil)
 	_, err := service.Import(ctx, ImportRequest{SourcePath: "-", Input: bytes.NewReader(nil)})

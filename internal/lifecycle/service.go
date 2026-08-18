@@ -44,7 +44,7 @@ func (s transitionService) applyStart(ctx context.Context, plan Plan, machine do
 		return domain.Machine{}, err
 	}
 
-	running, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+	running, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.State != plan.target.CurrentState {
 			return stateRace("start", current, string(plan.target.CurrentState))
 		}
@@ -90,7 +90,7 @@ func (s transitionService) applyStop(ctx context.Context, plan Plan, machine dom
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}, {Label: "cleanup failure", Value: "machine networking"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: err}
 		}
 	}
-	updated, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.State != plan.target.CurrentState {
 			return stateRace("stop", current, string(plan.target.CurrentState))
 		}
@@ -116,7 +116,7 @@ func (s transitionService) applyKill(ctx context.Context, plan Plan, machine dom
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}, {Label: "cleanup failure", Value: "machine networking"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: err}
 		}
 	}
-	updated, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.State != plan.target.CurrentState {
 			return stateRace("force stop", current, string(plan.target.CurrentState))
 		}
@@ -144,7 +144,7 @@ func (s transitionService) applyFreeze(ctx context.Context, plan Plan, machine d
 	if err := s.Backend.Freeze(ctx, machine); err != nil {
 		return domain.Machine{}, err
 	}
-	updated, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.State != plan.target.CurrentState {
 			return stateRace("freeze", current, string(plan.target.CurrentState))
 		}
@@ -161,7 +161,7 @@ func (s transitionService) applyUnfreeze(ctx context.Context, plan Plan, machine
 	if err := s.Backend.Unfreeze(ctx, machine); err != nil {
 		return domain.Machine{}, err
 	}
-	updated, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.State != plan.target.CurrentState {
 			return stateRace("unfreeze", current, string(plan.target.CurrentState))
 		}
@@ -178,7 +178,7 @@ func (s transitionService) Apply(ctx context.Context, plan Plan) (domain.Machine
 	if !validPlan(plan) || (plan.hasStep(StepPrepareNetwork) || plan.hasStep(StepReleaseNetwork)) && s.Network == nil {
 		return domain.Machine{}, invalidPlan(plan)
 	}
-	machine, err := s.Store.Resolve(plan.target.MachineID)
+	machine, err := s.Store.Resolve(ctx, plan.target.MachineID)
 	if err != nil {
 		return domain.Machine{}, err
 	}

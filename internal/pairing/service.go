@@ -20,12 +20,12 @@ const vxlanIPv6Overhead = 70
 
 type Store interface {
 	Dir() string
-	NetworkPairForNetwork(string) (domain.NetworkPair, error)
-	NetworkPair(string) (domain.NetworkPair, error)
-	ListNetworkPairs() ([]domain.NetworkPair, error)
-	AddNetworkPair(domain.NetworkPair) error
-	UpdateNetworkPair(domain.NetworkPair) error
-	RemoveNetworkPair(string) error
+	NetworkPairForNetwork(context.Context, string) (domain.NetworkPair, error)
+	NetworkPair(context.Context, string) (domain.NetworkPair, error)
+	ListNetworkPairs(context.Context) ([]domain.NetworkPair, error)
+	AddNetworkPair(context.Context, domain.NetworkPair) error
+	UpdateNetworkPair(context.Context, domain.NetworkPair) error
+	RemoveNetworkPair(context.Context, string) error
 }
 
 type PairingService struct {
@@ -59,20 +59,20 @@ type AcceptOptions struct {
 	PersistentKeepalive int
 }
 
-func (s PairingService) Offer(network domain.Network, options OfferOptions) (domain.NetworkPair, Offer, error) {
-	plan, err := s.PlanOffer(network, options)
+func (s PairingService) Offer(ctx context.Context, network domain.Network, options OfferOptions) (domain.NetworkPair, Offer, error) {
+	plan, err := s.PlanOffer(ctx, network, options)
 	if err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
-	return s.ApplyOffer(plan)
+	return s.ApplyOffer(ctx, plan)
 }
 
-func (s PairingService) Accept(network domain.Network, offer Offer, options AcceptOptions) (domain.NetworkPair, Response, error) {
-	plan, err := s.PlanAccept(network, offer, options)
+func (s PairingService) Accept(ctx context.Context, network domain.Network, offer Offer, options AcceptOptions) (domain.NetworkPair, Response, error) {
+	plan, err := s.PlanAccept(ctx, network, offer, options)
 	if err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
-	return s.ApplyAccept(plan)
+	return s.ApplyAccept(ctx, plan)
 }
 
 func (s PairingService) materializePair(pair domain.NetworkPair) (domain.NetworkPair, error) {
@@ -103,45 +103,45 @@ func (s PairingService) cleanupUnregisteredPair(pair domain.NetworkPair, cause e
 	return cause
 }
 
-func (s PairingService) Complete(network domain.Network, response Response) (domain.NetworkPair, error) {
-	plan, err := s.PlanComplete(network, response)
+func (s PairingService) Complete(ctx context.Context, network domain.Network, response Response) (domain.NetworkPair, error) {
+	plan, err := s.PlanComplete(ctx, network, response)
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}
-	return s.ApplyComplete(plan)
+	return s.ApplyComplete(ctx, plan)
 }
 
-func (s PairingService) Cancel(pair domain.NetworkPair) error {
-	plan, err := s.PlanCancel(pair.ID)
+func (s PairingService) Cancel(ctx context.Context, pair domain.NetworkPair) error {
+	plan, err := s.PlanCancel(ctx, pair.ID)
 	if err != nil {
 		return err
 	}
-	return s.ApplyCancel(plan)
+	return s.ApplyCancel(ctx, plan)
 }
 
-func (s PairingService) cancel(pair domain.NetworkPair) error {
+func (s PairingService) cancel(ctx context.Context, pair domain.NetworkPair) error {
 	if pair.ExchangeState != domain.PairOfferPending {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "configured network pair cannot be cancelled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "exchange state", Value: string(pair.ExchangeState)}}, Hint: "use 'sudo vm network pair remove <pair>' to remove a configured pair"}
 	}
 	if err := removePrivateKey(pair.PrivateKeyPath); err != nil {
 		return err
 	}
-	return s.Store.RemoveNetworkPair(pair.ID)
+	return s.Store.RemoveNetworkPair(ctx, pair.ID)
 }
 
-func (s PairingService) Remove(pair domain.NetworkPair) error {
-	plan, err := s.PlanRemove(pair.ID)
+func (s PairingService) Remove(ctx context.Context, pair domain.NetworkPair) error {
+	plan, err := s.PlanRemove(ctx, pair.ID)
 	if err != nil {
 		return err
 	}
-	return s.ApplyRemove(context.Background(), plan)
+	return s.ApplyRemove(ctx, plan)
 }
 
-func (s PairingService) remove(pair domain.NetworkPair) error {
+func (s PairingService) remove(ctx context.Context, pair domain.NetworkPair) error {
 	if err := removePrivateKey(pair.PrivateKeyPath); err != nil {
 		return err
 	}
-	return s.Store.RemoveNetworkPair(pair.ID)
+	return s.Store.RemoveNetworkPair(ctx, pair.ID)
 }
 
 func (s PairingService) now() time.Time {
@@ -151,8 +151,8 @@ func (s PairingService) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (s PairingService) ensureAddressesAvailable(pairID, local, remote string) error {
-	pairs, err := s.Store.ListNetworkPairs()
+func (s PairingService) ensureAddressesAvailable(ctx context.Context, pairID, local, remote string) error {
+	pairs, err := s.Store.ListNetworkPairs(ctx)
 	if err != nil {
 		return err
 	}
@@ -167,8 +167,8 @@ func (s PairingService) ensureAddressesAvailable(pairID, local, remote string) e
 	return nil
 }
 
-func (s PairingService) ensureVNIAvailable(pairID string, vni int) error {
-	pairs, err := s.Store.ListNetworkPairs()
+func (s PairingService) ensureVNIAvailable(ctx context.Context, pairID string, vni int) error {
+	pairs, err := s.Store.ListNetworkPairs(ctx)
 	if err != nil {
 		return err
 	}

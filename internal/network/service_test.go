@@ -41,14 +41,14 @@ func TestNetworkServicePlansAndAppliesCreation(t *testing.T) {
 		t.Fatalf("mutating returned steps changed plan to %q", got)
 	}
 
-	created, err := service.ApplyCreation(context.Background(), plan)
+	created, err := service.ApplyCreation(t.Context(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if created.ID != testNetworkID || created.Bridge != BridgeNameForID(testNetworkID) || !created.CreatedAt.Equal(createdAt.UTC()) {
 		t.Fatalf("created network = %#v", created)
 	}
-	stored, err := store.ResolveNetwork(testNetworkID)
+	stored, err := store.ResolveNetwork(t.Context(), testNetworkID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,12 +85,12 @@ func TestNetworkServiceRejectsDirectDestructionOfStackNetwork(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := testNetwork()
 	network.Stack = "examples/demo/vm.yaml"
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	service := NewNetworkService(store, nil)
 
-	_, err := service.PlanDestruction(DestructionRequest{Target: network.ID})
+	_, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: network.ID})
 	if err == nil {
 		t.Fatal("PlanDestruction() unexpectedly succeeded")
 	}
@@ -98,7 +98,7 @@ func TestNetworkServiceRejectsDirectDestructionOfStackNetwork(t *testing.T) {
 	if got := err.Error(); got != want {
 		t.Fatalf("error = %q, want %q", got, want)
 	}
-	if _, err := service.Destroy(context.Background(), DestructionRequest{Target: network.ID, AllowStackManaged: true}); err != nil {
+	if _, err := service.Destroy(t.Context(), DestructionRequest{Target: network.ID, AllowStackManaged: true}); err != nil {
 		t.Fatalf("Destroy(AllowStackManaged) error = %v", err)
 	}
 }
@@ -106,20 +106,20 @@ func TestNetworkServiceRejectsDirectDestructionOfStackNetwork(t *testing.T) {
 func TestNetworkServiceRemovesStateBeforeRuntimeCleanup(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := testNetwork()
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &recordingNetworkDestroyer{destroy: func(_ context.Context, got domain.Network) error {
 		if got.ID != network.ID {
 			t.Fatalf("runtime network = %#v, want %#v", got, network)
 		}
-		if _, err := store.ResolveNetwork(network.ID); !errors.Is(err, identifier.ErrNotFound) {
+		if _, err := store.ResolveNetwork(t.Context(), network.ID); !errors.Is(err, identifier.ErrNotFound) {
 			t.Fatalf("network remained registered during runtime cleanup: %v", err)
 		}
 		return nil
 	}}
 	service := NewNetworkService(store, runtime)
-	plan, err := service.PlanDestruction(DestructionRequest{Target: network.Name})
+	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: network.Name})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestNetworkServiceRemovesStateBeforeRuntimeCleanup(t *testing.T) {
 	if plan.Reconciliation() != ReconciliationInspectRuntime {
 		t.Fatalf("reconciliation = %q", plan.Reconciliation())
 	}
-	if _, err := service.ApplyDestruction(context.Background(), plan); err != nil {
+	if _, err := service.ApplyDestruction(t.Context(), plan); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.calls != 1 {
@@ -143,13 +143,13 @@ func TestNetworkServiceRemovesStateBeforeRuntimeCleanup(t *testing.T) {
 func TestNetworkServiceRestoresStateAfterRuntimeCleanupFailure(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := testNetwork()
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	runtimeErr := errors.New("remove namespace")
 	service := NewNetworkService(store, &recordingNetworkDestroyer{destroy: func(context.Context, domain.Network) error { return runtimeErr }})
 
-	_, err := service.Destroy(context.Background(), DestructionRequest{Target: network.ID})
+	_, err := service.Destroy(t.Context(), DestructionRequest{Target: network.ID})
 	var cleanup *RuntimeCleanupError
 	if !errors.As(err, &cleanup) || !errors.Is(err, runtimeErr) {
 		t.Fatalf("Destroy() error = %T %v", err, err)
@@ -157,7 +157,7 @@ func TestNetworkServiceRestoresStateAfterRuntimeCleanupFailure(t *testing.T) {
 	if cleanup.Network.ID != network.ID {
 		t.Fatalf("cleanup network = %#v", cleanup.Network)
 	}
-	if restored, resolveErr := store.ResolveNetwork(network.ID); resolveErr != nil || !reflect.DeepEqual(restored, network) {
+	if restored, resolveErr := store.ResolveNetwork(t.Context(), network.ID); resolveErr != nil || !reflect.DeepEqual(restored, network) {
 		t.Fatalf("restored network = %#v, %v", restored, resolveErr)
 	}
 }
@@ -165,7 +165,7 @@ func TestNetworkServiceRestoresStateAfterRuntimeCleanupFailure(t *testing.T) {
 func TestNetworkServiceReportsRuntimeAndRollbackFailure(t *testing.T) {
 	base := state.New(t.TempDir())
 	network := testNetwork()
-	if err := base.AddNetwork(network); err != nil {
+	if err := base.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	runtimeErr := errors.New("remove namespace")
@@ -173,7 +173,7 @@ func TestNetworkServiceReportsRuntimeAndRollbackFailure(t *testing.T) {
 	store := &failingNetworkRestoreStore{LifecycleStore: base, err: rollbackErr}
 	service := NewNetworkService(store, &recordingNetworkDestroyer{destroy: func(context.Context, domain.Network) error { return runtimeErr }})
 
-	_, err := service.Destroy(context.Background(), DestructionRequest{Target: network.ID})
+	_, err := service.Destroy(t.Context(), DestructionRequest{Target: network.ID})
 	if !errors.Is(err, runtimeErr) || !errors.Is(err, rollbackErr) || !errors.Is(err, ErrRuntimeStateDisagreement) {
 		t.Fatalf("Destroy() error = %v", err)
 	}
@@ -186,24 +186,24 @@ func TestNetworkServiceReportsRuntimeAndRollbackFailure(t *testing.T) {
 func TestNetworkServiceRejectsStaleDestructionPlan(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := testNetwork()
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &recordingNetworkDestroyer{}
 	service := NewNetworkService(store, runtime)
-	plan, err := service.PlanDestruction(DestructionRequest{Target: network.ID})
+	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: network.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.RemoveNetwork(network.ID); err != nil {
+	if _, err := store.RemoveNetwork(t.Context(), network.ID); err != nil {
 		t.Fatal(err)
 	}
 	network.MTU = 9000
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyDestruction(context.Background(), plan)
+	_, err = service.ApplyDestruction(t.Context(), plan)
 	if err == nil || !errors.Is(err, ErrInvalidLifecyclePlan) {
 		t.Fatalf("ApplyDestruction() error = %v", err)
 	}
@@ -214,7 +214,7 @@ func TestNetworkServiceRejectsStaleDestructionPlan(t *testing.T) {
 	if runtime.calls != 0 {
 		t.Fatalf("runtime calls = %d, want 0", runtime.calls)
 	}
-	if _, resolveErr := store.ResolveNetwork(network.ID); resolveErr != nil {
+	if _, resolveErr := store.ResolveNetwork(t.Context(), network.ID); resolveErr != nil {
 		t.Fatalf("changed network was removed: %v", resolveErr)
 	}
 }
@@ -222,32 +222,32 @@ func TestNetworkServiceRejectsStaleDestructionPlan(t *testing.T) {
 func TestNetworkServiceRejectsNetworkChangeInsideRemovalTransaction(t *testing.T) {
 	base := state.New(t.TempDir())
 	network := testNetwork()
-	if err := base.AddNetwork(network); err != nil {
+	if err := base.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	store := &racingNetworkStore{Store: base}
 	runtime := &recordingNetworkDestroyer{}
 	service := NewNetworkService(store, runtime)
-	plan, err := service.PlanDestruction(DestructionRequest{Target: network.ID})
+	plan, err := service.PlanDestruction(t.Context(), DestructionRequest{Target: network.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyDestruction(context.Background(), plan)
+	_, err = service.ApplyDestruction(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidLifecyclePlan) || !strings.Contains(err.Error(), "changed after lifecycle planning") {
 		t.Fatalf("ApplyDestruction() error = %v", err)
 	}
 	if runtime.calls != 0 {
 		t.Fatalf("runtime calls = %d, want 0", runtime.calls)
 	}
-	if current, resolveErr := base.ResolveNetwork(network.ID); resolveErr != nil || current.NamespacePID != 42 {
+	if current, resolveErr := base.ResolveNetwork(t.Context(), network.ID); resolveErr != nil || current.NamespacePID != 42 {
 		t.Fatalf("changed network = %#v, %v", current, resolveErr)
 	}
 }
 
 func TestNetworkServiceRejectsUninitializedPlans(t *testing.T) {
 	service := NewNetworkService(state.New(t.TempDir()), nil)
-	_, err := service.ApplyCreation(context.Background(), CreationPlan{})
+	_, err := service.ApplyCreation(t.Context(), CreationPlan{})
 	if !errors.Is(err, ErrInvalidLifecyclePlan) {
 		t.Fatalf("ApplyCreation() error = %v", err)
 	}
@@ -255,7 +255,7 @@ func TestNetworkServiceRejectsUninitializedPlans(t *testing.T) {
 	if got := err.Error(); got != wantCreation {
 		t.Fatalf("creation error = %q, want %q", got, wantCreation)
 	}
-	_, err = service.ApplyDestruction(context.Background(), DestructionPlan{})
+	_, err = service.ApplyDestruction(t.Context(), DestructionPlan{})
 	if !errors.Is(err, ErrInvalidLifecyclePlan) {
 		t.Fatalf("ApplyDestruction() error = %v", err)
 	}
@@ -283,21 +283,21 @@ type failingNetworkRestoreStore struct {
 	err error
 }
 
-func (s *failingNetworkRestoreStore) AddNetwork(domain.Network) error { return s.err }
+func (s *failingNetworkRestoreStore) AddNetwork(context.Context, domain.Network) error { return s.err }
 
 type racingNetworkStore struct {
 	*state.Store
 }
 
-func (s *racingNetworkStore) RemoveNetworkIf(target string, check func(domain.Network) error) (domain.Network, error) {
-	network, err := s.ResolveNetwork(target)
+func (s *racingNetworkStore) RemoveNetworkIf(ctx context.Context, target string, check func(domain.Network) error) (domain.Network, error) {
+	network, err := s.ResolveNetwork(ctx, target)
 	if err != nil {
 		return domain.Network{}, err
 	}
-	if err := s.UpdateNetworkNamespacePID(network.ID, 42); err != nil {
+	if err := s.UpdateNetworkNamespacePID(ctx, network.ID, 42); err != nil {
 		return domain.Network{}, err
 	}
-	return s.Store.RemoveNetworkIf(target, check)
+	return s.Store.RemoveNetworkIf(ctx, target, check)
 }
 
 func testNetwork() domain.Network {

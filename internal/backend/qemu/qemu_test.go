@@ -45,7 +45,7 @@ func TestQEMUStartFailureWritesConfiguredDebugLog(t *testing.T) {
 	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
 	t.Setenv("PATH", t.TempDir())
 	backend := New(t.TempDir())
-	_, err := backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	var failure *subprocess.Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
 		t.Fatalf("start error = %v, failure = %#v", err, failure)
@@ -104,7 +104,7 @@ func TestWaitForExitAcceptsExitedProcess(t *testing.T) {
 	if err := os.WriteFile(pidFile, []byte("4194303\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitForExit(context.Background(), pidFile); err != nil {
+	if err := waitForExit(t.Context(), pidFile); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -114,7 +114,7 @@ func TestWaitForExitTreatsUnrelatedLivePIDAsExited(t *testing.T) {
 	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if err := waitForExit(ctx, pidFile); err != nil {
 		t.Fatalf("waitForExit() = %v, want unrelated process treated as exited", err)
@@ -138,7 +138,7 @@ func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
 	cause := errors.New("launch failed")
 	runner := &staleRuntimeFailureRunner{cause: cause}
 	backend := &Backend{RuntimeDir: runtimeDir, Runner: runner, QMP: &recordingQMP{}}
-	_, err = backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	_, err = backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err == nil || !errors.Is(err, cause) {
 		t.Fatalf("Start() error = %v, want launch failure", err)
 	}
@@ -150,7 +150,7 @@ func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
 func TestStartFailureRejectsUnrelatedLivePID(t *testing.T) {
 	cause := errors.New("launch failed")
 	backend := &Backend{RuntimeDir: t.TempDir(), Runner: unrelatedPIDFailureRunner{cause: cause}, QMP: &recordingQMP{}}
-	_, err := backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err == nil || !errors.Is(err, cause) {
 		t.Fatalf("Start() error = %v, want launch failure", err)
 	}
@@ -166,7 +166,7 @@ func TestStartDiagnosesStaleRuntimePathRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := &Backend{RuntimeDir: runtimeDir, Runner: &recordingRunner{}, QMP: &recordingQMP{}}
-	_, err := backend.Start(context.Background(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	want := "stale machine runtime path cannot be removed\n" +
 		"  machine: node\n" +
 		"  runtime artifact: QMP socket\n" +
@@ -204,7 +204,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	backend := &Backend{RuntimeDir: t.TempDir(), Runner: runner, QMP: &recordingQMP{}}
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", ConfigDrivePath: "/machines/id/config-drive.img", BootOnceNetwork: true, VsockCID: 42}
 	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmtabcdef"}}, AllowEgress: true}
-	runtime, err := backend.Start(context.Background(), machine, attachment, vmbackend.StartOptions{})
+	runtime, err := backend.Start(t.Context(), machine, attachment, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestStartReappliesPortPublicationsToEgress(t *testing.T) {
 		ID: "id", Name: "web", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true,
 		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}},
 	}
-	if _, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{}); err != nil {
+	if _, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{AllowEgress: true}, vmbackend.StartOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if joined := strings.Join(runner.args, " "); !strings.Contains(joined, "user,id=egress,hostfwd=tcp:127.0.0.1:8888-:80") {
@@ -240,14 +240,14 @@ func TestPublishAndUnpublishUseEgressHMPCommands(t *testing.T) {
 	machine := domain.Machine{Name: "web", Runtime: &domain.Runtime{QMPPath: "/qmp"}}
 	publication := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}
 	q.output = ""
-	if err := backend.Publish(context.Background(), machine, publication); err != nil {
+	if err := backend.Publish(t.Context(), machine, publication); err != nil {
 		t.Fatal(err)
 	}
 	if q.command != "hostfwd_add egress tcp:127.0.0.1:8888-:80" {
 		t.Fatalf("publish command = %q", q.command)
 	}
 	q.output = "host forwarding rule for tcp:127.0.0.1:8888 removed\r\n"
-	if err := backend.Unpublish(context.Background(), machine, publication); err != nil {
+	if err := backend.Unpublish(t.Context(), machine, publication); err != nil {
 		t.Fatal(err)
 	}
 	if q.command != "hostfwd_remove egress tcp:127.0.0.1:8888" {
@@ -263,7 +263,7 @@ func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: "network-id", Tap: "vmttest", NamespacePID: 4242, TapFile: tap}}}, vmbackend.StartOptions{})
+	runtime, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: "network-id", Tap: "vmttest", NamespacePID: 4242, TapFile: tap}}}, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 		},
 		AllowEgress: true,
 	}
-	runtime, err := backend.Start(context.Background(), machine, attachment, vmbackend.StartOptions{})
+	runtime, err := backend.Start(t.Context(), machine, attachment, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,13 +328,13 @@ func TestLifecycleUsesQMP(t *testing.T) {
 	q := &recordingQMP{}
 	backend := &Backend{QMP: q}
 	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "/run/qmp.sock"}}
-	if err := backend.Freeze(context.Background(), machine); err != nil {
+	if err := backend.Freeze(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	if q.socket != "/run/qmp.sock" || q.command != "stop" {
 		t.Fatalf("QMP call = %q %q", q.socket, q.command)
 	}
-	if err := backend.Unfreeze(context.Background(), machine); err != nil {
+	if err := backend.Unfreeze(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	if q.command != "cont" {
@@ -345,7 +345,7 @@ func TestLifecycleUsesQMP(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine.Runtime.PIDFile = pidFile
-	if err := backend.Stop(context.Background(), machine); err != nil {
+	if err := backend.Stop(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	if q.command != "system_powerdown" {
@@ -368,14 +368,14 @@ func TestLifecycleQMPFailuresAreStructured(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			backend := &Backend{QMP: &recordingQMP{err: test.err}}
 			machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "/state/qmp.sock"}}
-			err := backend.Unfreeze(context.Background(), machine)
+			err := backend.Unfreeze(t.Context(), machine)
 			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, test.err) {
 				t.Fatalf("Unfreeze error = %v", err)
 			}
 		})
 	}
 	backend := &Backend{QMP: &recordingQMP{}}
-	if err := backend.Unfreeze(context.Background(), domain.Machine{Name: "node"}); err == nil || !strings.Contains(err.Error(), "runtime information is incomplete") {
+	if err := backend.Unfreeze(t.Context(), domain.Machine{Name: "node"}); err == nil || !strings.Contains(err.Error(), "runtime information is incomplete") {
 		t.Fatalf("missing runtime error = %v", err)
 	}
 }
@@ -388,7 +388,7 @@ func TestKillImmediatelyQuitsQEMU(t *testing.T) {
 	q := &recordingQMP{}
 	backend := &Backend{QMP: q}
 	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{PIDFile: pidFile, QMPPath: "/run/qmp.sock"}}
-	if err := backend.Kill(context.Background(), machine); err != nil {
+	if err := backend.Kill(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	if q.socket != "/run/qmp.sock" || q.command != "quit" {
@@ -430,7 +430,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{
 		Readiness: &domain.ProbeSpec{Provider: "cloud-init"}, Health: &domain.ProbeSpec{Provider: "guest-agent"},
 	}}
-	runtime, err := backend.Start(context.Background(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	runtime, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

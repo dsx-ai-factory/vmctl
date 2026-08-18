@@ -31,7 +31,7 @@ func TestRunnerAttemptsAndBootScopedObservation(t *testing.T) {
 	provider := &fakeProvider{statuses: []domain.ProbeStatus{domain.ProbeUnhealthy, domain.ProbeHealthy}}
 	runner := Runner{Providers: map[string]Provider{"fake": provider}, Now: func() time.Time { return time.Unix(10, 0) }}
 	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{BootID: "boot-2"}, Probes: &domain.ProbeRegistration{Health: &domain.ProbeSpec{Provider: "fake", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 2}}}
-	observation := runner.Check(context.Background(), machine, "health")
+	observation := runner.Check(t.Context(), machine, "health")
 	if observation.Status != domain.ProbeHealthy || observation.BootID != "boot-2" || provider.calls != 2 {
 		t.Fatalf("observation = %#v, calls = %d", observation, provider.calls)
 	}
@@ -48,7 +48,7 @@ func TestSSHReadinessWaitSupportsMultipleReboots(t *testing.T) {
 		Provider: "ssh", Reboots: 2, Timeout: domain.ProbeDuration(time.Second),
 		Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1,
 	}}}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	observation, err := runner.Wait(ctx, machine, "readiness")
 	if err != nil || observation.Status != domain.ProbeHealthy || provider.calls != 5 {
@@ -74,7 +74,7 @@ func TestHTTPProviderUsesVsockDialerAndRejectsRedirect(t *testing.T) {
 		return client, nil
 	}}}
 	spec := domain.ProbeSpec{Provider: "http", Method: "GET", Port: 8080, Path: "/healthz", SuccessStatuses: []int{200}}
-	observation := provider.Check(context.Background(), domain.Machine{VsockCID: 42}, spec)
+	observation := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, spec)
 	if observation.Status != domain.ProbeUnhealthy || !strings.Contains(observation.Detail, "302") ||
 		!strings.Contains(observation.Detail, "deployment failed at agent enrollment") {
 		t.Fatalf("observation = %#v", observation)
@@ -87,7 +87,7 @@ func TestSSHBannerProvider(t *testing.T) {
 		go func() { defer server.Close(); _, _ = server.Write([]byte("SSH-2.0-test\r\n")) }()
 		return client, nil
 	}}}
-	observation := provider.Check(context.Background(), domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
+	observation := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
 	if observation.Status != domain.ProbeHealthy {
 		t.Fatalf("observation = %#v", observation)
 	}
@@ -111,7 +111,7 @@ func TestCloudInitProviderReadsFragmentedCurrentStream(t *testing.T) {
 	}()
 	machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: path}}
 	spec := domain.ProbeSpec{SuccessMarker: "VM-CLOUD-INIT/1 READY", FailureMarker: "VM-CLOUD-INIT/1 ERROR"}
-	observation := (CloudInitProvider{}).Check(context.Background(), machine, spec)
+	observation := (CloudInitProvider{}).Check(t.Context(), machine, spec)
 	if observation.Status != domain.ProbeHealthy {
 		t.Fatalf("observation = %#v", observation)
 	}
@@ -128,7 +128,7 @@ func TestGuestAgentExecReportsCappedNonzeroOutput(t *testing.T) {
 	provider := GuestAgentProvider{PollInterval: time.Millisecond}
 	machine := domain.Machine{Runtime: &domain.Runtime{GuestAgentPath: path}}
 	spec := domain.ProbeSpec{Command: []string{"/bin/false"}}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	observation := provider.Check(ctx, machine, spec)
 	if observation.Status != domain.ProbeUnhealthy || observation.ExitCode == nil || *observation.ExitCode != 7 || len(observation.Detail) > maxDetail {
@@ -162,14 +162,14 @@ func serveFakeAgent(listener net.Listener, output string) {
 
 func TestHTTPTransportFailureIsUnhealthy(t *testing.T) {
 	provider := HTTPProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) { return nil, errors.New("refused") }}}
-	observation := provider.Check(context.Background(), domain.Machine{}, domain.ProbeSpec{Method: "GET", Path: "/", Port: 80})
+	observation := provider.Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Method: "GET", Path: "/", Port: 80})
 	if observation.Status != domain.ProbeUnhealthy {
 		t.Fatalf("observation = %#v", observation)
 	}
 }
 
 func TestCloudInitWithoutCurrentRuntimeIsUnavailable(t *testing.T) {
-	observation := (CloudInitProvider{}).Check(context.Background(), domain.Machine{}, domain.ProbeSpec{})
+	observation := (CloudInitProvider{}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{})
 	if observation.Status != domain.ProbeUnavailable {
 		t.Fatalf("observation = %#v", observation)
 	}

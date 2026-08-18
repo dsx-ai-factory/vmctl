@@ -51,10 +51,10 @@ func TestProfileBuildPublishesVersionAndRunUsesProfileImage(t *testing.T) {
 	c.Reconciler = nil
 	c.Profiles = resolver
 	c.Builder = fakeImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
-	if code := c.Run([]string{"profile", "build", resolver.definition.Name}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profile", "build", resolver.definition.Name}); code != 0 {
 		t.Fatalf("profile build code = %d, stderr = %q", code, stderr.String())
 	}
-	image, err := c.Store.ResolveImage(resolver.definition.Image.Name)
+	image, err := c.Store.ResolveImage(t.Context(), resolver.definition.Image.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,10 +63,10 @@ func TestProfileBuildPublishesVersionAndRunUsesProfileImage(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"profile", "build", resolver.definition.Name}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profile", "build", resolver.definition.Name}); code != 0 {
 		t.Fatalf("profile rebuild code = %d, stderr = %q", code, stderr.String())
 	}
-	image, err = c.Store.ResolveImage(resolver.definition.Image.Name)
+	image, err = c.Store.ResolveImage(t.Context(), resolver.definition.Image.Name)
 	if err != nil || image.Version != 2 {
 		t.Fatalf("rebuilt profile image = %#v, %v", image, err)
 	}
@@ -75,10 +75,10 @@ func TestProfileBuildPublishesVersionAndRunUsesProfileImage(t *testing.T) {
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	backend := &fakeVMBackend{}
 	c.Backend, c.Network = backend, nil
-	if code := c.Run([]string{"run", "--name", "node", "--profile", resolver.definition.Name}); code != 0 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--profile", resolver.definition.Name}); code != 0 {
 		t.Fatalf("profile run code = %d, stderr = %q", code, stderr.String())
 	}
-	machine, err := c.Store.Resolve("node")
+	machine, err := c.Store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,10 +87,10 @@ func TestProfileBuildPublishesVersionAndRunUsesProfileImage(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"create", "--name", "staged", "--profile", resolver.definition.Name}); code != 0 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "staged", "--profile", resolver.definition.Name}); code != 0 {
 		t.Fatalf("profile create code = %d, stderr = %q", code, stderr.String())
 	}
-	staged, err := c.Store.Resolve("staged")
+	staged, err := c.Store.Resolve(t.Context(), "staged")
 	if err != nil || staged.Image != resolver.definition.Image.Name || staged.BackingImageHash != image.Hash || staged.Env["ROLE"] != "worker" || staged.ConfigDrivePath == "" {
 		t.Fatalf("created profile machine = %#v, err = %v", staged, err)
 	}
@@ -105,7 +105,7 @@ func TestProfileRunRejectsMissingAndStaleBuildBeforeBackendMutation(t *testing.T
 	c.Profiles = resolver
 	backend := &fakeVMBackend{}
 	c.Backend = backend
-	if code := c.Run([]string{"run", "--name", "missing", "--profile", resolver.definition.Name}); code != 1 || !bytes.Contains(stderr.Bytes(), []byte("vm profile build test/node")) {
+	if code := c.Run(t.Context(), []string{"run", "--name", "missing", "--profile", resolver.definition.Name}); code != 1 || !bytes.Contains(stderr.Bytes(), []byte("vm profile build test/node")) {
 		t.Fatalf("missing build code/stderr = %d %q", code, stderr.String())
 	}
 	if backend.started {
@@ -113,12 +113,12 @@ func TestProfileRunRejectsMissingAndStaleBuildBeforeBackendMutation(t *testing.T
 	}
 	c.Builder = fakeImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
 	stderr.Reset()
-	if code := c.Run([]string{"profile", "build", resolver.definition.Name}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profile", "build", resolver.definition.Name}); code != 0 {
 		t.Fatalf("profile build code = %d, stderr = %q", code, stderr.String())
 	}
 	resolver.definition.DefinitionDigest = "sha256:changed"
 	stderr.Reset()
-	if code := c.Run([]string{"run", "--name", "stale", "--profile", resolver.definition.Name}); code != 1 || !bytes.Contains(stderr.Bytes(), []byte("profile image build is stale")) {
+	if code := c.Run(t.Context(), []string{"run", "--name", "stale", "--profile", resolver.definition.Name}); code != 1 || !bytes.Contains(stderr.Bytes(), []byte("profile image build is stale")) {
 		t.Fatalf("stale build code/stderr = %d %q", code, stderr.String())
 	}
 	if backend.started {
@@ -132,7 +132,7 @@ func TestProfileListReportsMissingBuiltAndStaleCatalogStatus(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 	c.Profiles = resolver
-	if code := c.Run([]string{"profile", "list"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profile", "list"}); code != 0 {
 		t.Fatalf("missing profile list code = %d, stderr = %q", code, stderr.String())
 	}
 	if output := stdout.String(); !strings.Contains(output, resolver.definition.Image.Name) || !strings.Contains(output, "missing") {
@@ -144,18 +144,19 @@ func TestProfileListReportsMissingBuiltAndStaleCatalogStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	definition := resolver.definition
-	image, err := c.Store.PublishImage(domain.Image{
+	image, err := c.Store.PublishImage(t.Context(), domain.Image{
 		ID: "profile-version", Tag: definition.Image.Name, DiskPath: disk, Format: "raw", Arch: definition.Arch,
 		CreatedAt: time.Now().UTC(), ProfileSuite: definition.Suite, ProfileName: definition.LocalName,
 		ProfileProtocol: definition.ProtocolVersion, ProfileDefinitionDigest: definition.DefinitionDigest,
 		ProfileBuildDigest: definition.BuildDigest,
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"profile", "list"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profile", "list"}); code != 0 {
 		t.Fatalf("built profile list code = %d, stderr = %q", code, stderr.String())
 	}
 	if output := stdout.String(); !strings.Contains(output, "v1") || !strings.Contains(output, "built") {
@@ -165,7 +166,7 @@ func TestProfileListReportsMissingBuiltAndStaleCatalogStatus(t *testing.T) {
 	resolver.definition.DefinitionDigest = "sha256:changed"
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"profile", "list"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profile", "list"}); code != 0 {
 		t.Fatalf("stale profile list code = %d, stderr = %q", code, stderr.String())
 	}
 	if output := stdout.String(); !strings.Contains(output, "v1") || !strings.Contains(output, "stale") {
@@ -189,28 +190,28 @@ func TestStackBuildAndUpUseProfileWithoutImageField(t *testing.T) {
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	backend := &fakeVMBackend{}
 	c.Backend = backend
-	if code := c.Run([]string{"stack", "validate", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "validate", "-f", configPath}); code != 0 {
 		t.Fatalf("stack validate code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 || !bytes.Contains(stderr.Bytes(), []byte("vm profile build test/node")) {
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 || !bytes.Contains(stderr.Bytes(), []byte("vm profile build test/node")) {
 		t.Fatalf("stack up without build = %d, %q", code, stderr.String())
 	}
-	if machines, err := c.Store.List(); err != nil || len(machines) != 0 {
+	if machines, err := c.Store.List(t.Context()); err != nil || len(machines) != 0 {
 		t.Fatalf("missing build machines = %#v, %v", machines, err)
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "build", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "build", "-f", configPath}); code != 0 {
 		t.Fatalf("stack build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
 		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
 	}
-	machine, err := c.Store.Resolve("node")
+	machine, err := c.Store.Resolve(t.Context(), "node")
 	if err != nil || !backend.started || machine.Stack != "profile-stack" || machine.Image != resolver.definition.Image.Name || machine.Env["ROLE"] != "worker" {
 		t.Fatalf("stack profile machine = %#v, backend = %v, err = %v", machine, backend.started, err)
 	}

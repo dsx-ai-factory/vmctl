@@ -20,12 +20,12 @@ func TestStartPlanDescribesOrderedMutationWithoutMachineConfiguration(t *testing
 		ID: "machine-id", Name: "node", State: domain.MachineStopped,
 		Env: map[string]string{"TOKEN": "sensitive-plan-test-value"},
 	}
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := (transitionService{Store: store, Network: fakeNetwork{}}).PlanStart(
-		"node", backend.StartOptions{WaitForCloudInit: true},
-	)
+	plan, err := (transitionService{Store: store, Network: fakeNetwork{}}).PlanStart(t.Context(),
+		"node", backend.StartOptions{WaitForCloudInit: true})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,25 +80,25 @@ func TestLifecyclePlansDescribeEachTransition(t *testing.T) {
 		result    domain.MachineState
 	}{
 		{name: "stop running", state: domain.MachineRunning, operation: OperationStop,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanStop("node") },
+			plan:  func(service transitionService) (Plan, error) { return service.PlanStop(t.Context(), "node") },
 			steps: []Step{StepStopRuntime, StepReleaseNetwork, StepSaveStoppedState}, result: domain.MachineStopped},
 		{name: "stop frozen", state: domain.MachineFrozen, operation: OperationStop,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanStop("node") },
+			plan:  func(service transitionService) (Plan, error) { return service.PlanStop(t.Context(), "node") },
 			steps: []Step{StepResumeRuntime, StepStopRuntime, StepReleaseNetwork, StepSaveStoppedState}, result: domain.MachineStopped},
 		{name: "kill frozen", state: domain.MachineFrozen, operation: OperationKill,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanKill("node") },
+			plan:  func(service transitionService) (Plan, error) { return service.PlanKill(t.Context(), "node") },
 			steps: []Step{StepKillRuntime, StepReleaseNetwork, StepSaveStoppedState}, result: domain.MachineStopped},
 		{name: "freeze", state: domain.MachineRunning, operation: OperationFreeze,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanFreeze("node") },
+			plan:  func(service transitionService) (Plan, error) { return service.PlanFreeze(t.Context(), "node") },
 			steps: []Step{StepFreezeRuntime, StepSaveFrozenState}, result: domain.MachineFrozen},
 		{name: "unfreeze", state: domain.MachineFrozen, operation: OperationUnfreeze,
-			plan:  func(service transitionService) (Plan, error) { return service.PlanUnfreeze("node") },
+			plan:  func(service transitionService) (Plan, error) { return service.PlanUnfreeze(t.Context(), "node") },
 			steps: []Step{StepResumeRuntime, StepSaveRunningState}, result: domain.MachineRunning},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := state.New(t.TempDir())
-			if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: test.state}); err != nil {
+			if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: test.state}); err != nil {
 				t.Fatal(err)
 			}
 			plan, err := test.plan(transitionService{Store: store, Network: fakeNetwork{}})
@@ -117,22 +117,22 @@ func TestLifecyclePlansDescribeEachTransition(t *testing.T) {
 
 func TestApplyRejectsStalePlanBeforeRuntimeMutation(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &fakeBackend{}
 	service := transitionService{Store: store, Backend: runtime}
-	plan, err := service.PlanFreeze("node")
+	plan, err := service.PlanFreeze(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Update("node", func(machine *domain.Machine) error {
+	if _, err := store.Update(t.Context(), "node", func(machine *domain.Machine) error {
 		machine.State = domain.MachineFrozen
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.Apply(context.Background(), plan)
+	_, err = service.Apply(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("Apply error = %v, want ErrInvalidState", err)
 	}
@@ -144,7 +144,7 @@ func TestApplyRejectsStalePlanBeforeRuntimeMutation(t *testing.T) {
 func TestApplyRejectsUninitializedPlan(t *testing.T) {
 	store := state.New(t.TempDir())
 	runtime := &fakeBackend{}
-	_, err := (transitionService{Store: store, Backend: runtime}).Apply(context.Background(), Plan{})
+	_, err := (transitionService{Store: store, Backend: runtime}).Apply(t.Context(), Plan{})
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("Apply error = %v, want ErrInvalidPlan", err)
 	}
@@ -159,7 +159,7 @@ type catalogFreezeBackend struct {
 }
 
 func (b catalogFreezeBackend) Freeze(ctx context.Context, machine domain.Machine) error {
-	if _, err := b.store.List(); err != nil {
+	if _, err := b.store.List(ctx); err != nil {
 		return err
 	}
 	return b.fakeBackend.Freeze(ctx, machine)
@@ -167,13 +167,13 @@ func (b catalogFreezeBackend) Freeze(ctx context.Context, machine domain.Machine
 
 func TestFreezeDoesNotHoldStateTransactionDuringRuntimeMutation(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
 	service := MachineService{transitions: transitionService{Store: store, Backend: catalogFreezeBackend{fakeBackend: &fakeBackend{}, store: store}}}
 	done := make(chan error, 1)
 	go func() {
-		_, err := service.Freeze(context.Background(), "node")
+		_, err := service.Freeze(t.Context(), "node")
 		done <- err
 	}()
 	select {
@@ -191,7 +191,7 @@ type failingUpdateStore struct {
 	err error
 }
 
-func (s failingUpdateStore) Update(string, func(*domain.Machine) error) (domain.Machine, error) {
+func (s failingUpdateStore) Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error) {
 	return domain.Machine{}, s.err
 }
 
@@ -240,7 +240,7 @@ func (orderedNetwork) Destroy(context.Context, domain.Network) error { return ni
 
 func TestStartCompensatesStateFailureInPlannedOrder(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	stateErr := errors.New("save failed")
@@ -251,7 +251,7 @@ func TestStartCompensatesStateFailureInPlannedOrder(t *testing.T) {
 		Network: orderedNetwork{events: &events},
 	}
 	service := MachineService{transitions: transitions}
-	_, err := service.Start(context.Background(), "node")
+	_, err := service.Start(t.Context(), "node")
 	if !errors.Is(err, stateErr) {
 		t.Fatalf("Start error = %v, want state failure", err)
 	}
@@ -263,7 +263,7 @@ func TestStartCompensatesStateFailureInPlannedOrder(t *testing.T) {
 
 func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	stateErr := errors.New("save failed")
@@ -276,7 +276,7 @@ func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
 		Network: orderedNetwork{events: &events, releaseErr: releaseErr},
 	}
 	service := MachineService{transitions: transitions}
-	_, err := service.Start(context.Background(), "node")
+	_, err := service.Start(t.Context(), "node")
 	for _, want := range []error{stateErr, stopErr, releaseErr} {
 		if !errors.Is(err, want) {
 			t.Fatalf("Start error does not retain %q: %v", want, err)
@@ -286,7 +286,7 @@ func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
 
 func TestStartRetainsNetworkCleanupFailureAfterRuntimeFailure(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	startErr := errors.New("start failed")
@@ -298,7 +298,7 @@ func TestStartRetainsNetworkCleanupFailureAfterRuntimeFailure(t *testing.T) {
 		Network: orderedNetwork{events: &events, releaseErr: releaseErr},
 	}
 	service := MachineService{transitions: transitions}
-	_, err := service.Start(context.Background(), "node")
+	_, err := service.Start(t.Context(), "node")
 	for _, want := range []error{startErr, releaseErr} {
 		if !errors.Is(err, want) {
 			t.Fatalf("Start error does not retain %q: %v", want, err)
@@ -322,12 +322,12 @@ func (b stopFailureBackend) Stop(context.Context, domain.Machine) error {
 
 func TestStopFailureAfterResumingFrozenMachineReportsDisagreement(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineFrozen}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineFrozen}); err != nil {
 		t.Fatal(err)
 	}
 	stopErr := errors.New("stop failed")
 	runtime := stopFailureBackend{fakeBackend: &fakeBackend{}, err: stopErr}
-	_, err := (MachineService{transitions: transitionService{Store: store, Backend: runtime}}).Stop(context.Background(), "node")
+	_, err := (MachineService{transitions: transitionService{Store: store, Backend: runtime}}).Stop(t.Context(), "node")
 	if !errors.Is(err, stopErr) {
 		t.Fatalf("Stop error = %v, want stop failure", err)
 	}

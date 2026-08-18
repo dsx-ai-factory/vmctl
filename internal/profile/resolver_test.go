@@ -12,7 +12,7 @@ import (
 )
 
 func TestResolveBuiltin(t *testing.T) {
-	definition, err := NewResolver().Resolve(context.Background(), "aarch64-nic")
+	definition, err := NewResolver().Resolve(t.Context(), "aarch64-nic")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestResolveQualifiedSuiteProfile(t *testing.T) {
 			return []byte(`{"protocol_version":1,"suite":"network","local_name":"dhcp","name":"network/dhcp","arch":"x86_64","cpus":2,"memory_mib":1024,"image":{"name":"services/dhcp","build":"image"},"definition_digest":"sha256:def","build_digest":"sha256:build"}`), nil
 		},
 	}
-	definition, err := resolver.Resolve(context.Background(), "network/dhcp")
+	definition, err := resolver.Resolve(t.Context(), "network/dhcp")
 	if err != nil || definition.Image.Name != "services/dhcp" {
 		t.Fatalf("Resolve = %#v, %v", definition, err)
 	}
@@ -49,7 +49,7 @@ func TestResolveQualifiedSuiteProfileRejectsTrailingJSON(t *testing.T) {
 			return []byte(`{"protocol_version":1,"suite":"network","local_name":"dhcp","name":"network/dhcp","arch":"x86_64","cpus":2,"memory_mib":1024}{}`), nil
 		},
 	}
-	if _, err := resolver.Resolve(context.Background(), "network/dhcp"); err == nil || !strings.Contains(err.Error(), "multiple JSON values") {
+	if _, err := resolver.Resolve(t.Context(), "network/dhcp"); err == nil || !strings.Contains(err.Error(), "multiple JSON values") {
 		t.Fatalf("Resolve error = %v", err)
 	}
 }
@@ -68,7 +68,7 @@ func TestListDiscoversExecutableSuiteCatalog(t *testing.T) {
 		}
 		return []byte(`{"protocol_version":1,"suite":"network","profiles":[{"protocol_version":1,"suite":"network","local_name":"dhcp","name":"network/dhcp","arch":"x86_64","cpus":2,"memory_mib":1024,"image":{"name":"services/dhcp","build":"image"},"definition_digest":"sha256:def","build_digest":"sha256:build"}]}`), nil
 	}
-	definitions, err := resolver.List(context.Background())
+	definitions, err := resolver.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestListRejectsDuplicateSuiteProfiles(t *testing.T) {
 		definition := `{"protocol_version":1,"suite":"network","local_name":"dhcp","name":"network/dhcp","arch":"x86_64","cpus":2,"memory_mib":1024}`
 		return []byte(`{"protocol_version":1,"suite":"network","profiles":[` + definition + `,` + definition + `]}`), nil
 	}
-	if _, err := resolver.List(context.Background()); err == nil || !strings.Contains(err.Error(), "repeated profile") {
+	if _, err := resolver.List(t.Context()); err == nil || !strings.Contains(err.Error(), "repeated profile") {
 		t.Fatalf("List error = %v", err)
 	}
 }
@@ -108,7 +108,7 @@ func TestListRetainsLegacySingleProfileExecutable(t *testing.T) {
 		}
 		return []byte(`{"name":"smartnic","arch":"aarch64","cpus":4,"memory_mib":4096}`), nil
 	}
-	definitions, err := resolver.List(context.Background())
+	definitions, err := resolver.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestResolveExecutableProfile(t *testing.T) {
 			return []byte(`{"name":"smartnic","arch":"aarch64","nic_model":"virtio-net-pci"}`), nil
 		},
 	}
-	definition, err := resolver.Resolve(context.Background(), "smartnic")
+	definition, err := resolver.Resolve(t.Context(), "smartnic")
 	if err != nil || definition.Arch != "aarch64" {
 		t.Fatalf("Resolve = %#v, %v", definition, err)
 	}
@@ -137,7 +137,7 @@ func TestResolveExecutableProfile(t *testing.T) {
 
 func TestMissingProfile(t *testing.T) {
 	resolver := ExecutableResolver{LookPath: func(string) (string, error) { return "", errors.New("missing") }}
-	if _, err := resolver.Resolve(context.Background(), "missing"); !errors.Is(err, ErrNotFound) {
+	if _, err := resolver.Resolve(t.Context(), "missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -147,7 +147,7 @@ func TestExecutableProfileFailureWritesConfiguredDebugLog(t *testing.T) {
 	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
 	resolver := NewResolver()
 	resolver.LookPath = func(string) (string, error) { return "sh", nil }
-	_, err := resolver.Resolve(context.Background(), "external")
+	_, err := resolver.Resolve(t.Context(), "external")
 	var failure *subprocess.Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" {
 		t.Fatalf("profile error = %v, failure = %#v", err, failure)

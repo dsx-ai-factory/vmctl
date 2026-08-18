@@ -29,20 +29,20 @@ type failingPublicationStore struct {
 	err error
 }
 
-func (s failingPublicationStore) Update(string, func(*domain.Machine) error) (domain.Machine, error) {
+func (s failingPublicationStore) Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error) {
 	return domain.Machine{}, s.err
 }
 
 func TestMachineServicePublishesAndUnpublishesWithTypedPlans(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(runningPublicationMachine()); err != nil {
+	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &fakeBackend{}
 	service := NewMachineService(store, nil, runtime, nil)
 	publication := testPublication(8080, 80)
 
-	publish, err := service.PlanPublish("node", publication)
+	publish, err := service.PlanPublish(t.Context(), "node", publication)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestMachineServicePublishesAndUnpublishesWithTypedPlans(t *testing.T) {
 	if !reflect.DeepEqual(publish.Compensations(), []Compensation{{FailureStep: StepSavePortPublication, Steps: []Step{StepUnpublishPortRuntime}}}) {
 		t.Fatalf("publish compensation = %#v", publish.Compensations())
 	}
-	result, err := service.ApplyPublication(context.Background(), publish)
+	result, err := service.ApplyPublication(t.Context(), publish)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,18 +63,18 @@ func TestMachineServicePublishesAndUnpublishesWithTypedPlans(t *testing.T) {
 		t.Fatalf("publish result = %#v", result)
 	}
 
-	listed, err := service.ListPublications("node")
+	listed, err := service.ListPublications(t.Context(), "node")
 	if err != nil || len(listed) != 1 || listed[0].Publication != publication {
 		t.Fatalf("listed publications = %#v, %v", listed, err)
 	}
-	unpublish, err := service.PlanUnpublish(publication.HostPort)
+	unpublish, err := service.PlanUnpublish(t.Context(), publication.HostPort)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if unpublish.Operation() != OperationUnpublish || !reflect.DeepEqual(unpublish.Steps(), []Step{StepUnpublishPortRuntime, StepRemovePortPublication}) {
 		t.Fatalf("unpublish plan = operation %q, steps %#v", unpublish.Operation(), unpublish.Steps())
 	}
-	result, err = service.ApplyPublication(context.Background(), unpublish)
+	result, err = service.ApplyPublication(t.Context(), unpublish)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +90,12 @@ func TestMachineServicePublicationPlanDoesNotCaptureGuestEnvironment(t *testing.
 	store := state.New(t.TempDir())
 	machine := runningPublicationMachine()
 	machine.Env = map[string]string{"TOKEN": "publication-plan-secret"}
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 
-	plan, err := service.PlanPublish("node", testPublication(8080, 80))
+	plan, err := service.PlanPublish(t.Context(), "node", testPublication(8080, 80))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestMachineServicePublicationPlanDoesNotCaptureGuestEnvironment(t *testing.
 
 func TestMachineServicePublicationSaveFailureRollsBackRuntime(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(runningPublicationMachine()); err != nil {
+	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
 	stateErr := errors.New("state unavailable")
@@ -115,7 +115,7 @@ func TestMachineServicePublicationSaveFailureRollsBackRuntime(t *testing.T) {
 		Store: failingPublicationStore{PublicationStore: store, err: stateErr}, Runtime: runtime,
 	}}
 
-	_, err := service.Publish(context.Background(), "node", testPublication(8080, 80))
+	_, err := service.Publish(t.Context(), "node", testPublication(8080, 80))
 	want := "port publication could not be saved\n" +
 		"  machine: node\n" +
 		"  host endpoint: 127.0.0.1:8080\n" +
@@ -134,7 +134,7 @@ func TestMachineServicePublicationSaveFailureRollsBackRuntime(t *testing.T) {
 
 func TestMachineServicePublicationRollbackFailureReportsDisagreement(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(runningPublicationMachine()); err != nil {
+	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
 	stateErr := errors.New("state unavailable")
@@ -144,7 +144,7 @@ func TestMachineServicePublicationRollbackFailureReportsDisagreement(t *testing.
 		Store: failingPublicationStore{PublicationStore: store, err: stateErr}, Runtime: runtime,
 	}}
 
-	_, err := service.Publish(context.Background(), "node", testPublication(8080, 80))
+	_, err := service.Publish(t.Context(), "node", testPublication(8080, 80))
 	want := "machine runtime and saved state may disagree\n" +
 		"  machine: node\n" +
 		"  operation: publish port\n" +
@@ -163,7 +163,7 @@ func TestMachineServicePublicationRollbackFailureReportsDisagreement(t *testing.
 func TestMachineServiceUnpublishSaveFailureReportsDisagreement(t *testing.T) {
 	publication := testPublication(8080, 80)
 	store := state.New(t.TempDir())
-	if err := store.Add(runningPublicationMachine(publication)); err != nil {
+	if err := store.Add(t.Context(), runningPublicationMachine(publication)); err != nil {
 		t.Fatal(err)
 	}
 	stateErr := errors.New("state unavailable")
@@ -172,7 +172,7 @@ func TestMachineServiceUnpublishSaveFailureReportsDisagreement(t *testing.T) {
 		Store: failingPublicationStore{PublicationStore: store, err: stateErr}, Runtime: runtime,
 	}}
 
-	_, err := service.Unpublish(context.Background(), publication.HostPort)
+	_, err := service.Unpublish(t.Context(), publication.HostPort)
 	want := "machine runtime and saved state may disagree\n" +
 		"  machine: node\n" +
 		"  operation: remove port publication\n" +
@@ -193,23 +193,23 @@ func TestMachineServiceUnpublishSaveFailureReportsDisagreement(t *testing.T) {
 
 func TestMachineServiceRejectsStalePublicationPlanBeforeRuntime(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(runningPublicationMachine()); err != nil {
+	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &fakeBackend{}
 	service := NewMachineService(store, nil, runtime, nil)
-	plan, err := service.PlanPublish("node", testPublication(8080, 80))
+	plan, err := service.PlanPublish(t.Context(), "node", testPublication(8080, 80))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Update("machine-id", func(machine *domain.Machine) error {
+	if _, err := store.Update(t.Context(), "machine-id", func(machine *domain.Machine) error {
 		machine.Publications = append(machine.Publications, testPublication(9090, 90))
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyPublication(context.Background(), plan)
+	_, err = service.ApplyPublication(t.Context(), plan)
 	want := "machine changed after port publication planning\n" +
 		"  machine: node\n" +
 		"  operation: publish\n" +
@@ -231,13 +231,13 @@ func TestMachineServiceClearsStoppedPublicationsWithoutRuntime(t *testing.T) {
 	machine := runningPublicationMachine(testPublication(8080, 80), testPublication(9090, 90))
 	machine.State = domain.MachineStopped
 	machine.Runtime = nil
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &fakeBackend{}
 	service := NewMachineService(store, nil, runtime, nil)
 
-	cleared, err := service.ClearPublications(context.Background(), "node")
+	cleared, err := service.ClearPublications(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,12 +254,12 @@ func TestMachineServicePublicationValidationKeepsDiagnosticContract(t *testing.T
 	machine := runningPublicationMachine()
 	machine.State = domain.MachineStopped
 	machine.Runtime = nil
-	if err := store.Add(machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 
-	_, err := service.PlanPublish("node", testPublication(8080, 80))
+	_, err := service.PlanPublish(t.Context(), "node", testPublication(8080, 80))
 	want := "port cannot be published for a stopped machine\n" +
 		"  machine: node\n" +
 		"  current state: stopped\n" +
@@ -274,7 +274,7 @@ func TestMachineServiceRejectsUninitializedPublicationPlan(t *testing.T) {
 	store := state.New(t.TempDir())
 	service := MachineService{publications: publicationService{Store: store, Runtime: &fakeBackend{}}}
 
-	_, err := service.ApplyPublication(context.Background(), PublicationPlan{})
+	_, err := service.ApplyPublication(t.Context(), PublicationPlan{})
 	want := "port publication plan is invalid\n" +
 		"  problem: port publication plan is uninitialized\n" +
 		"  hint: create a new port publication plan before applying it"

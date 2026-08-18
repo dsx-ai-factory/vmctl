@@ -69,9 +69,9 @@ type publicationSnapshot struct {
 }
 
 type PublicationStore interface {
-	Resolve(string) (domain.Machine, error)
-	List() ([]domain.Machine, error)
-	Update(string, func(*domain.Machine) error) (domain.Machine, error)
+	Resolve(context.Context, string) (domain.Machine, error)
+	List(context.Context) ([]domain.Machine, error)
+	Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error)
 }
 
 type publicationService struct {
@@ -79,11 +79,11 @@ type publicationService struct {
 	Runtime backend.PortPublisher
 }
 
-func (s publicationService) PlanPublish(target string, publication domain.PortPublication) (PublicationPlan, error) {
+func (s publicationService) PlanPublish(ctx context.Context, target string, publication domain.PortPublication) (PublicationPlan, error) {
 	if s.Store == nil {
 		return PublicationPlan{}, invalidPublicationPlan("machine store is unavailable")
 	}
-	machine, err := s.Store.Resolve(target)
+	machine, err := s.Store.Resolve(ctx, target)
 	if err != nil {
 		return PublicationPlan{}, err
 	}
@@ -121,11 +121,11 @@ func (s publicationService) PlanPublish(target string, publication domain.PortPu
 	}, nil
 }
 
-func (s publicationService) PlanUnpublish(hostPort int) (PublicationPlan, error) {
+func (s publicationService) PlanUnpublish(ctx context.Context, hostPort int) (PublicationPlan, error) {
 	if s.Store == nil {
 		return PublicationPlan{}, invalidPublicationPlan("machine store is unavailable")
 	}
-	machines, err := s.Store.List()
+	machines, err := s.Store.List(ctx)
 	if err != nil {
 		return PublicationPlan{}, err
 	}
@@ -160,7 +160,7 @@ func (s publicationService) Apply(ctx context.Context, plan PublicationPlan) (Pu
 	if err := s.validatePlan(plan); err != nil {
 		return PublicationResult{}, err
 	}
-	machine, err := s.Store.Resolve(plan.snapshot.MachineID)
+	machine, err := s.Store.Resolve(ctx, plan.snapshot.MachineID)
 	if err != nil {
 		return PublicationResult{}, err
 	}
@@ -183,7 +183,7 @@ func (s publicationService) applyPublish(ctx context.Context, plan PublicationPl
 	if err := runtime.Publish(ctx, machine, plan.publication); err != nil {
 		return PublicationResult{}, err
 	}
-	updated, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		current.Publications = append(current.Publications, plan.publication)
 		return nil
 	})
@@ -210,7 +210,7 @@ func (s publicationService) applyUnpublish(ctx context.Context, plan Publication
 		}
 		runtimeRemoved = true
 	}
-	updated, err := s.Store.Update(machine.ID, func(current *domain.Machine) error {
+	updated, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		kept := current.Publications[:0]
 		for _, candidate := range current.Publications {
 			if !sameHostPort(candidate, plan.publication) {
@@ -229,19 +229,19 @@ func (s publicationService) applyUnpublish(ctx context.Context, plan Publication
 	return PublicationResult{Machine: updated, Publication: plan.publication}, nil
 }
 
-func (s publicationService) List(target string) ([]PublicationResult, error) {
+func (s publicationService) List(ctx context.Context, target string) ([]PublicationResult, error) {
 	if s.Store == nil {
 		return nil, invalidPublicationPlan("machine store is unavailable")
 	}
 	var machines []domain.Machine
 	if target == "" {
-		listed, err := s.Store.List()
+		listed, err := s.Store.List(ctx)
 		if err != nil {
 			return nil, err
 		}
 		machines = listed
 	} else {
-		machine, err := s.Store.Resolve(target)
+		machine, err := s.Store.Resolve(ctx, target)
 		if err != nil {
 			return nil, err
 		}
@@ -261,7 +261,7 @@ func (s publicationService) Clear(ctx context.Context, target string) (domain.Ma
 		return domain.Machine{}, invalidPublicationPlan("machine store is unavailable")
 	}
 	for {
-		machine, err := s.Store.Resolve(target)
+		machine, err := s.Store.Resolve(ctx, target)
 		if err != nil {
 			return domain.Machine{}, err
 		}

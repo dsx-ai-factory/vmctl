@@ -87,7 +87,7 @@ vms:
 	c.Ready = ready
 	c.Reconciler = nil
 
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
 		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
 	}
 	if !ready.waited {
@@ -148,11 +148,11 @@ vms:
 	c.Network = nil
 	c.Ready = ready
 	c.Reconciler = nil
-	if err := c.Store.Add(domain.Machine{ID: "unrelated", Name: "unrelated", State: domain.MachineStopped}); err != nil {
+	if err := c.Store.Add(t.Context(), domain.Machine{ID: "unrelated", Name: "unrelated", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+		if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
 			t.Fatalf("stack up attempt %d code = %d, stderr = %q", attempt+1, code, stderr.String())
 		}
 	}
@@ -168,7 +168,7 @@ vms:
 		}
 	}
 	for _, name := range []string{"first", "second"} {
-		machine, err := c.Store.Resolve(name)
+		machine, err := c.Store.Resolve(t.Context(), name)
 		if err != nil || machine.Stack != "demo" || machine.State != domain.MachineRunning {
 			t.Fatalf("machine %s = %#v, %v", name, machine, err)
 		}
@@ -184,25 +184,25 @@ vms:
 		t.Fatal(err)
 	}
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 || !strings.Contains(stderr.String(), "changed field: environment") {
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 || !strings.Contains(stderr.String(), "changed field: environment") {
 		t.Fatalf("changed environment code/stderr = %d %q", code, stderr.String())
 	}
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run([]string{"destroy", "first"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"destroy", "first"}); code != 1 {
 		t.Fatalf("imperative destroy of stack VM code = %d, want 1", code)
 	}
-	if code := c.Run([]string{"network", "destroy", "lab"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"network", "destroy", "lab"}); code != 1 {
 		t.Fatalf("imperative destroy of stack network code = %d, want 1", code)
 	}
-	if code := c.Run([]string{"stack", "down", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "down", "-f", configPath}); code != 0 {
 		t.Fatalf("stack down code = %d, stderr = %q", code, stderr.String())
 	}
-	if _, err := c.Store.Resolve("unrelated"); err != nil {
+	if _, err := c.Store.Resolve(t.Context(), "unrelated"); err != nil {
 		t.Fatalf("stack down removed unrelated machine: %v", err)
 	}
-	if _, err := c.Store.Resolve("first"); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := c.Store.Resolve(t.Context(), "first"); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("stack machine remains: %v", err)
 	}
 	if len(vmBackend.unpublished) != 0 {
@@ -236,7 +236,7 @@ vms:
 		t.Fatal(err)
 	}
 	store := state.New(filepath.Join(dir, "state"))
-	if err := store.AddNetwork(domain.Network{ID: "shared-network-id", Name: "shared", Bridge: "vmbshared", MTU: 1500, Stack: "provider"}); err != nil {
+	if err := store.AddNetwork(t.Context(), domain.Network{ID: "shared-network-id", Name: "shared", Bridge: "vmbshared", MTU: 1500, Stack: "provider"}); err != nil {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
@@ -249,36 +249,36 @@ vms:
 	c.Reconciler = nil
 
 	for attempt := 0; attempt < 2; attempt++ {
-		if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+		if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
 			t.Fatalf("stack up attempt %d code = %d, stderr = %q", attempt+1, code, stderr.String())
 		}
 	}
 	if builder.count != 1 {
 		t.Fatalf("build count = %d, want 1", builder.count)
 	}
-	machine, err := store.Resolve("node")
+	machine, err := store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(machine.NICs) != 2 || machine.NICs[0].NetworkName != "shared" || machine.NICs[1].NetworkName != "private" {
 		t.Fatalf("machine NICs = %#v", machine.NICs)
 	}
-	shared, err := store.ResolveNetwork("shared")
+	shared, err := store.ResolveNetwork(t.Context(), "shared")
 	if err != nil || shared.Stack != "provider" {
 		t.Fatalf("shared network = %#v, %v", shared, err)
 	}
-	private, err := store.ResolveNetwork("private")
+	private, err := store.ResolveNetwork(t.Context(), "private")
 	if err != nil || private.Stack != "consumer" {
 		t.Fatalf("private network = %#v, %v", private, err)
 	}
 
-	if code := c.Run([]string{"stack", "down", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "down", "-f", configPath}); code != 0 {
 		t.Fatalf("stack down code = %d, stderr = %q", code, stderr.String())
 	}
-	if _, err := store.ResolveNetwork("shared"); err != nil {
+	if _, err := store.ResolveNetwork(t.Context(), "shared"); err != nil {
 		t.Fatalf("stack down removed referenced network: %v", err)
 	}
-	if _, err := store.ResolveNetwork("private"); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := store.ResolveNetwork(t.Context(), "private"); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("owned network remains after stack down: %v", err)
 	}
 }
@@ -302,12 +302,12 @@ vms:
 	c.Store = state.New(filepath.Join(dir, "state"))
 	c.Reconciler = nil
 
-	if code := c.Run([]string{"stack", "validate", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "validate", "-f", configPath}); code != 0 {
 		t.Fatalf("stack validate code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 {
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 {
 		t.Fatalf("stack up code = %d, want 1", code)
 	}
 	want := "vm: referenced network not found\n" +
@@ -318,10 +318,10 @@ vms:
 	if stderr.String() != want {
 		t.Fatalf("stack up error = %q, want %q", stderr.String(), want)
 	}
-	if networks, err := c.Store.ListNetworks(); err != nil || len(networks) != 0 {
+	if networks, err := c.Store.ListNetworks(t.Context()); err != nil || len(networks) != 0 {
 		t.Fatalf("networks after failed preflight = %#v, %v", networks, err)
 	}
-	if machines, err := c.Store.List(); err != nil || len(machines) != 0 {
+	if machines, err := c.Store.List(t.Context()); err != nil || len(machines) != 0 {
 		t.Fatalf("machines after failed preflight = %#v, %v", machines, err)
 	}
 }
@@ -334,12 +334,12 @@ func TestStackDownReportsExactPrivilegedRetryForRetainedNamespace(t *testing.T) 
 		t.Fatal(err)
 	}
 	store := state.New(filepath.Join(dir, "state"))
-	if err := store.AddNetwork(domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, Stack: "demo"}); err != nil {
+	if err := store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, Stack: "demo"}); err != nil {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, privilegeFailingNetwork{}, nil
-	if code := c.Run([]string{"stack", "down", "--force", "-f", configPath}); code != 1 {
+	if code := c.Run(t.Context(), []string{"stack", "down", "--force", "-f", configPath}); code != 1 {
 		t.Fatalf("stack down code = %d, want 1", code)
 	}
 	for _, want := range []string{
@@ -354,7 +354,7 @@ func TestStackDownReportsExactPrivilegedRetryForRetainedNamespace(t *testing.T) 
 			t.Fatalf("stderr missing %q: %q", want, stderr.String())
 		}
 	}
-	if _, err := store.ResolveNetwork("provisioning"); err != nil {
+	if _, err := store.ResolveNetwork(t.Context(), "provisioning"); err != nil {
 		t.Fatalf("network record was not restored: %v", err)
 	}
 }
@@ -369,7 +369,7 @@ func TestStackDownReportsNetworkPairDependency(t *testing.T) {
 	store := state.New(filepath.Join(dir, "state"))
 	now := time.Now().UTC()
 	network := domain.Network{ID: "bb000000-0000-4000-8000-000000000001", Name: "fabric", Bridge: "vmbbb000000", MTU: 1300, Stack: "demo", CreatedAt: now}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	pair := domain.NetworkPair{
@@ -381,12 +381,12 @@ func TestStackDownReportsNetworkPairDependency(t *testing.T) {
 		Segments:  []domain.PairSegment{{NetworkID: network.ID, NetworkName: "fabric", SegmentID: "bb000000-0000-4000-8000-000000000002", VNI: 7700, Port: 4789, MTU: 1300}},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := store.AddNetworkPair(pair); err != nil {
+	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
 	c.Store, c.Reconciler = store, nil
-	if code := c.Run([]string{"stack", "down", "-f", configPath}); code != 1 {
+	if code := c.Run(t.Context(), []string{"stack", "down", "-f", configPath}); code != 1 {
 		t.Fatalf("stack down code = %d, want 1", code)
 	}
 	for _, want := range []string{
@@ -428,19 +428,19 @@ vms:
 	c := New(&stdout, &stderr)
 	c.Store = state.New(filepath.Join(dir, "state"))
 	c.Reconciler = nil
-	if code := c.Run([]string{"stack", "validate", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "validate", "-f", configPath}); code != 0 {
 		t.Fatalf("validate code = %d, stderr = %q", code, stderr.String())
 	}
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 ||
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 ||
 		!strings.Contains(stderr.String(), "required environment variable is not set") ||
 		!strings.Contains(stderr.String(), "expected host variable: VM_TEST_STACK_MISSING_INPUT") {
 		t.Fatalf("stack up code/stderr = %d %q", code, stderr.String())
 	}
-	if networks, err := c.Store.ListNetworks(); err != nil || len(networks) != 0 {
+	if networks, err := c.Store.ListNetworks(t.Context()); err != nil || len(networks) != 0 {
 		t.Fatalf("networks after missing input = %#v, %v", networks, err)
 	}
-	if machines, err := c.Store.List(); err != nil || len(machines) != 0 {
+	if machines, err := c.Store.List(t.Context()); err != nil || len(machines) != 0 {
 		t.Fatalf("machines after missing input = %#v, %v", machines, err)
 	}
 }
@@ -458,7 +458,7 @@ func TestStackValidateDoesNotReconcileRuntimeState(t *testing.T) {
 		reconciled = true
 		return nil
 	})
-	if code := c.Run([]string{"stack", "validate", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "validate", "-f", configPath}); code != 0 {
 		t.Fatalf("validate code = %d, stderr = %q", code, stderr.String())
 	}
 	if reconciled {
@@ -476,11 +476,11 @@ func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(filepath.Join(dir, "state"))
 	c.Reconciler = nil
-	if err := c.Store.Add(domain.Machine{ID: "node-id", Name: "node", Image: "demo/base", Stack: "demo", State: domain.MachineStopped}); err != nil {
+	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", Image: "demo/base", Stack: "demo", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 
-	if code := c.Run([]string{"stack", "ls", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "ls", "-f", configPath}); code != 0 {
 		t.Fatalf("stack ls code = %d, stderr = %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "NAME") || !strings.Contains(stdout.String(), "node") {
@@ -490,7 +490,7 @@ func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	missing := filepath.Join(dir, "missing.yaml")
-	if code := c.Run([]string{"stack", "frobnicate", "-f", missing}); code != 2 {
+	if code := c.Run(t.Context(), []string{"stack", "frobnicate", "-f", missing}); code != 2 {
 		t.Fatalf("unknown stack command code = %d, stderr = %q", code, stderr.String())
 	}
 	want := "vm: unknown stack command \"frobnicate\"\n" +

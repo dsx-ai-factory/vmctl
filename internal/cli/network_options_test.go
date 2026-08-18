@@ -19,18 +19,19 @@ func TestCreatePersistsOrderedMultiNICConfiguration(t *testing.T) {
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500, CreatedAt: time.Now()},
 		{ID: "data-id", Name: "dataplane", Bridge: "vmbdata", MTU: 1400, CreatedAt: time.Now()},
 	} {
-		if err := c.Store.AddNetwork(network); err != nil {
+		if err := c.Store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
 		}
 	}
-	code := c.Run([]string{
+	code := c.Run(t.Context(), []string{
 		"create", "--name", "node", "--ip", "dataplane:10.81.0.11/24",
 		"--network", "admin", "--ip", "admin:10.80.0.11/24", "--network", "dataplane",
 	})
+
 	if code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	machine, err := state.New(stateDir).Resolve("node")
+	machine, err := state.New(stateDir).Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}

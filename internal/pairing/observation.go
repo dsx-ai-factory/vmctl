@@ -41,7 +41,7 @@ func (s PairingService) List(ctx context.Context) ([]PairStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	pairs, err := s.Store.ListNetworkPairs()
+	pairs, err := s.Store.ListNetworkPairs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (s PairingService) Inspect(ctx context.Context, target string) (PairStatus,
 	if err := ctx.Err(); err != nil {
 		return PairStatus{}, err
 	}
-	pair, err := s.Store.NetworkPair(target)
+	pair, err := s.Store.NetworkPair(ctx, target)
 	if err != nil {
 		return PairStatus{}, err
 	}
@@ -120,7 +120,7 @@ func (s PairingService) Reconcile(ctx context.Context, target string) (PairStatu
 	if err := ctx.Err(); err != nil {
 		return PairStatus{}, err
 	}
-	plan, err := s.PlanReconcile(target)
+	plan, err := s.PlanReconcile(ctx, target)
 	if err != nil {
 		return PairStatus{}, err
 	}

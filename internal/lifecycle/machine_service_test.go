@@ -11,18 +11,19 @@ import (
 
 func TestMachineServicePlansExposeSharedMutationView(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 
-	start, err := service.PlanStart("node")
+	start, err := service.PlanStart(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	create, err := service.PlanCreation(CreationRequest{
+	create, err := service.PlanCreation(t.Context(), CreationRequest{
 		Machine: domain.Machine{ID: "new-machine-id", Name: "new-node", State: domain.MachineStopped},
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,12 +63,12 @@ func TestMachineServicePlansExposeSharedMutationView(t *testing.T) {
 
 func TestMachineServiceExposesMachineSpecificTransitions(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
 	service := NewMachineService(store, nil, &fakeBackend{}, nil)
 
-	freeze, err := service.PlanFreeze("node")
+	freeze, err := service.PlanFreeze(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}

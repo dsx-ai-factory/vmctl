@@ -48,9 +48,10 @@ func TestImageServicePlansAndAppliesBuild(t *testing.T) {
 		DefinitionDigest: "sha256:definition", BuildDigest: "sha256:build",
 	}
 
-	plan, err := service.PlanBuild(BuildRequest{
+	plan, err := service.PlanBuild(t.Context(), BuildRequest{
 		Tag: "profiles/test-node", Directory: "/build/context", ExpectedArch: "x86_64", Profile: profile,
 	})
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestImageServicePlansAndAppliesBuild(t *testing.T) {
 		t.Fatalf("build plan contains SSH identity material: %s", formattedPlan)
 	}
 
-	published, err := service.ApplyBuild(context.Background(), plan)
+	published, err := service.ApplyBuild(t.Context(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestImageServiceRejectsProfileArchitectureMismatch(t *testing.T) {
 	service.newIdentifier = func() (string, error) { return testImageID, nil }
 	service.now = func() time.Time { return time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC) }
 
-	_, err := service.Build(context.Background(), BuildRequest{
+	_, err := service.Build(t.Context(), BuildRequest{
 		Tag: "profiles/test-node", Directory: "/build/context", ExpectedArch: "x86_64",
 		Profile: &BuildProfile{DisplayName: "test/node"},
 	})
@@ -118,7 +119,7 @@ func TestImageServiceRejectsProfileArchitectureMismatch(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Fatalf("Build() error = %q, want %q", err, want)
 	}
-	if images, listErr := store.ListImages(); listErr != nil || len(images) != 0 {
+	if images, listErr := store.ListImages(t.Context()); listErr != nil || len(images) != 0 {
 		t.Fatalf("images after rejected build = %#v, %v", images, listErr)
 	}
 }
@@ -131,7 +132,7 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 		t.Fatal(err)
 	}
 	builder := imageBuilderFunc(func(context.Context, string, map[string]string) (domain.Image, error) {
-		if err := store.Add(domain.Machine{
+		if err := store.Add(t.Context(), domain.Machine{
 			ID: testMachineID, Name: "late-node", Image: legacy.Tag,
 			BackingImageID: legacy.ID, BackingImageHash: legacy.Hash,
 			State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
@@ -145,12 +146,12 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 	service.newIdentifier = func() (string, error) { return testImageID, nil }
 	service.now = func() time.Time { return time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC) }
 
-	_, err := service.Build(context.Background(), BuildRequest{Tag: "new/base", Directory: "/build/context"})
+	_, err := service.Build(t.Context(), BuildRequest{Tag: "new/base", Directory: "/build/context"})
 	want := fmt.Sprintf("image cannot be built while a machine uses a legacy image\n  requested image: new/base\n  dependent machine: late-node\n  legacy image: legacy/base\n  legacy version: %d\n  legacy artifact: %s\n  hint: destroy the machine before building the image", legacy.Version, legacy.DiskPath)
 	if err == nil || err.Error() != want {
 		t.Fatalf("Build() error = %q, want %q", err, want)
 	}
-	images, listErr := store.ListImages()
+	images, listErr := store.ListImages(t.Context())
 	if listErr != nil {
 		t.Fatal(listErr)
 	}
@@ -171,7 +172,7 @@ func TestImageServicePlansAndAppliesDeletion(t *testing.T) {
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	service := NewImageService(store, nil, nil)
 
-	plan, err := service.PlanDeletion(DeletionRequest{Target: image.Tag})
+	plan, err := service.PlanDeletion(t.Context(), DeletionRequest{Target: image.Tag})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,14 +196,14 @@ func TestImageServicePlansAndAppliesDeletion(t *testing.T) {
 		t.Fatal("mutating returned images changed deletion plan")
 	}
 
-	removed, err := service.ApplyDeletion(context.Background(), plan)
+	removed, err := service.ApplyDeletion(t.Context(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(removed) != 1 || removed[0].ID != image.ID {
 		t.Fatalf("removed images = %#v", removed)
 	}
-	if _, err := store.ResolveImage(image.Tag); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := store.ResolveImage(t.Context(), image.Tag); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("ResolveImage() error = %v", err)
 	}
 	if _, err := os.Stat(image.DiskPath); !errors.Is(err, os.ErrNotExist) {
@@ -213,7 +214,7 @@ func TestImageServicePlansAndAppliesDeletion(t *testing.T) {
 func TestImageServiceRejectsDeletionWithDependents(t *testing.T) {
 	store := state.New(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
-	if err := store.Add(domain.Machine{
+	if err := store.Add(t.Context(), domain.Machine{
 		ID: testMachineID, Name: "node", Image: image.Tag,
 		BackingImageID: image.ID, BackingImageHash: image.Hash,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
@@ -222,7 +223,7 @@ func TestImageServiceRejectsDeletionWithDependents(t *testing.T) {
 	}
 	service := NewImageService(store, nil, nil)
 
-	_, err := service.PlanDeletion(DeletionRequest{Target: image.Tag})
+	_, err := service.PlanDeletion(t.Context(), DeletionRequest{Target: image.Tag})
 	if !errors.Is(err, ErrImageInUse) {
 		t.Fatalf("PlanDeletion() error = %v", err)
 	}
@@ -242,7 +243,7 @@ func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(machineDirectory, "disk.qcow2"), []byte("overlay"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{
+	if err := store.Add(t.Context(), domain.Machine{
 		ID: testMachineID, Name: "node", Image: image.Tag,
 		BackingImageID: image.ID, BackingImageHash: image.Hash,
 		DiskPath: filepath.Join(machineDirectory, "disk.qcow2"),
@@ -253,7 +254,7 @@ func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
 	destroyer := &recordingMachineDestroyer{MachineDestroyer: lifecycle.NewMachineService(store, nil, nil, nil)}
 	service := NewImageService(store, destroyer, nil)
 
-	plan, err := service.PlanDeletion(DeletionRequest{Target: image.Tag, Force: true})
+	plan, err := service.PlanDeletion(t.Context(), DeletionRequest{Target: image.Tag, Force: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,13 +264,13 @@ func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
 	if !plan.Force() || plan.Reconciliation() != ReconciliationInspectRuntime {
 		t.Fatalf("force/reconciliation = %t, %q", plan.Force(), plan.Reconciliation())
 	}
-	if _, err := service.ApplyDeletion(context.Background(), plan); err != nil {
+	if _, err := service.ApplyDeletion(t.Context(), plan); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(destroyer.targets, []string{testMachineID}) {
 		t.Fatalf("destroyed machines = %#v", destroyer.targets)
 	}
-	if _, err := store.Resolve(testMachineID); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := store.Resolve(t.Context(), testMachineID); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("machine remains: %v", err)
 	}
 	if _, err := os.Stat(machineDirectory); !errors.Is(err, os.ErrNotExist) {
@@ -281,13 +282,13 @@ func TestImageServiceRejectsStaleDeletionBeforeEffects(t *testing.T) {
 	store := state.New(t.TempDir())
 	first := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "first.qcow2"))
 	service := NewImageService(store, nil, nil)
-	plan, err := service.PlanDeletion(DeletionRequest{Target: first.Tag})
+	plan, err := service.PlanDeletion(t.Context(), DeletionRequest{Target: first.Tag})
 	if err != nil {
 		t.Fatal(err)
 	}
 	addLegacyImage(t, store, "cc000000-0000-4000-8000-000000000000", first.Tag, filepath.Join(t.TempDir(), "second.qcow2"))
 
-	_, err = service.ApplyDeletion(context.Background(), plan)
+	_, err = service.ApplyDeletion(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyDeletion() error = %v", err)
 	}
@@ -305,16 +306,16 @@ func TestImageServiceRejectsDependencyRaceInsideDeletionTransaction(t *testing.T
 	image := addLegacyImage(t, base, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	store := &racingImageStore{Store: base, image: image}
 	service := NewImageService(store, nil, nil)
-	plan, err := service.PlanDeletion(DeletionRequest{Target: image.Tag})
+	plan, err := service.PlanDeletion(t.Context(), DeletionRequest{Target: image.Tag})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyDeletion(context.Background(), plan)
+	_, err = service.ApplyDeletion(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidPlan) || !strings.Contains(err.Error(), "dependent machines changed during deletion") {
 		t.Fatalf("ApplyDeletion() error = %v", err)
 	}
-	if _, resolveErr := base.ResolveImage(image.Tag); resolveErr != nil {
+	if _, resolveErr := base.ResolveImage(t.Context(), image.Tag); resolveErr != nil {
 		t.Fatalf("raced image was removed: %v", resolveErr)
 	}
 	if _, statErr := os.Stat(image.DiskPath); statErr != nil {
@@ -328,12 +329,12 @@ func TestImageServiceReportsDeletedArtifactCleanupFailure(t *testing.T) {
 	removeErr := errors.New("remove artifact")
 	service := NewImageService(store, nil, nil)
 	service.remove = func(string) error { return removeErr }
-	plan, err := service.PlanDeletion(DeletionRequest{Target: image.Tag})
+	plan, err := service.PlanDeletion(t.Context(), DeletionRequest{Target: image.Tag})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyDeletion(context.Background(), plan)
+	_, err = service.ApplyDeletion(t.Context(), plan)
 	if !errors.Is(err, removeErr) {
 		t.Fatalf("ApplyDeletion() error = %v", err)
 	}
@@ -341,7 +342,7 @@ func TestImageServiceReportsDeletedArtifactCleanupFailure(t *testing.T) {
 	if got := err.Error(); got != want {
 		t.Fatalf("error = %q, want %q", got, want)
 	}
-	if _, resolveErr := store.ResolveImage(image.Tag); !errors.Is(resolveErr, identifier.ErrNotFound) {
+	if _, resolveErr := store.ResolveImage(t.Context(), image.Tag); !errors.Is(resolveErr, identifier.ErrNotFound) {
 		t.Fatalf("deleted image record remains: %v", resolveErr)
 	}
 }
@@ -355,16 +356,16 @@ func TestImageServiceRejectsUnsafeManagedArtifactPath(t *testing.T) {
 	if err := os.WriteFile(image.DiskPath, []byte("disk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddImage(image); err != nil {
+	if err := store.AddImage(t.Context(), image); err != nil {
 		t.Fatal(err)
 	}
-	image, err := store.ResolveImage(image.Tag)
+	image, err := store.ResolveImage(t.Context(), image.Tag)
 	if err != nil {
 		t.Fatal(err)
 	}
 	service := NewImageService(store, nil, nil)
 
-	_, err = service.Delete(context.Background(), DeletionRequest{Target: image.Tag})
+	_, err = service.Delete(t.Context(), DeletionRequest{Target: image.Tag})
 	if err == nil {
 		t.Fatal("Delete() unexpectedly succeeded")
 	}
@@ -384,7 +385,7 @@ func TestImageServicePlansAndAppliesPrune(t *testing.T) {
 	second := addLegacyImage(t, store, "cc000000-0000-4000-8000-000000000000", "base", filepath.Join(t.TempDir(), "second.qcow2"))
 	service := NewImageService(store, nil, nil)
 
-	plan, err := service.PlanPrune()
+	plan, err := service.PlanPrune(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +395,7 @@ func TestImageServicePlansAndAppliesPrune(t *testing.T) {
 	if got := plan.Images(); len(got) != 1 || got[0].ID != first.ID {
 		t.Fatalf("prunable images = %#v", got)
 	}
-	removed, err := service.ApplyPrune(plan)
+	removed, err := service.ApplyPrune(t.Context(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,14 +405,14 @@ func TestImageServicePlansAndAppliesPrune(t *testing.T) {
 	if _, err := os.Stat(first.DiskPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("pruned artifact remains: %v", err)
 	}
-	if current, err := store.ResolveImage(second.Tag); err != nil || current.ID != second.ID {
+	if current, err := store.ResolveImage(t.Context(), second.Tag); err != nil || current.ID != second.ID {
 		t.Fatalf("current image = %#v, %v", current, err)
 	}
 }
 
 func TestImageServiceRejectsUninitializedPlans(t *testing.T) {
 	service := NewImageService(state.New(t.TempDir()), nil, nil)
-	_, err := service.ApplyDeletion(context.Background(), DeletionPlan{})
+	_, err := service.ApplyDeletion(t.Context(), DeletionPlan{})
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyDeletion() error = %v", err)
 	}
@@ -419,7 +420,7 @@ func TestImageServiceRejectsUninitializedPlans(t *testing.T) {
 	if got := err.Error(); got != wantDeletion {
 		t.Fatalf("deletion error = %q, want %q", got, wantDeletion)
 	}
-	_, err = service.ApplyPrune(PrunePlan{})
+	_, err = service.ApplyPrune(t.Context(), PrunePlan{})
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyPrune() error = %v", err)
 	}
@@ -430,7 +431,7 @@ func TestImageServiceRejectsUninitializedPlans(t *testing.T) {
 	service.Builder = imageBuilderFunc(func(context.Context, string, map[string]string) (domain.Image, error) {
 		return domain.Image{}, nil
 	})
-	_, err = service.ApplyBuild(context.Background(), BuildPlan{})
+	_, err = service.ApplyBuild(t.Context(), BuildPlan{})
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyBuild() error = %v", err)
 	}
@@ -461,15 +462,15 @@ type racingImageStore struct {
 	image domain.Image
 }
 
-func (s *racingImageStore) RemoveImageIf(target string, check func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error) {
-	if err := s.Add(domain.Machine{
+func (s *racingImageStore) RemoveImageIf(ctx context.Context, target string, check func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error) {
+	if err := s.Add(ctx, domain.Machine{
 		ID: testMachineID, Name: "late-node", Image: s.image.Tag,
 		BackingImageID: s.image.ID, BackingImageHash: s.image.Hash,
 		State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		return nil, err
 	}
-	return s.Store.RemoveImageIf(target, check)
+	return s.Store.RemoveImageIf(ctx, target, check)
 }
 
 func addLegacyImage(t *testing.T, store *state.Store, id, tag, path string) domain.Image {
@@ -477,12 +478,12 @@ func addLegacyImage(t *testing.T, store *state.Store, id, tag, path string) doma
 	if err := os.WriteFile(path, []byte(id), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddImage(domain.Image{
+	if err := store.AddImage(t.Context(), domain.Image{
 		ID: id, Tag: tag, DiskPath: path, Format: "qcow2", CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	image, err := store.ResolveImage(tag)
+	image, err := store.ResolveImage(t.Context(), tag)
 	if err != nil {
 		t.Fatal(err)
 	}

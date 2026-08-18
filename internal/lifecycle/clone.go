@@ -21,10 +21,10 @@ var ErrInvalidClonePlan = errors.New("invalid machine clone plan")
 
 type CloneStore interface {
 	Dir() string
-	Resolve(string) (domain.Machine, error)
+	Resolve(context.Context, string) (domain.Machine, error)
 	ValidateMachineClone(domain.Machine) error
-	ValidateMachineRegistration(domain.Machine) error
-	CloneIf(string, domain.Machine, func(domain.Machine) error) (domain.Machine, error)
+	ValidateMachineRegistration(context.Context, domain.Machine) error
+	CloneIf(context.Context, string, domain.Machine, func(domain.Machine) error) (domain.Machine, error)
 }
 
 type DiskCopier interface {
@@ -128,7 +128,7 @@ func newCloneService(store CloneStore, disk DiskCopier) cloneService {
 	}
 }
 
-func (s cloneService) Plan(request CloneRequest) (ClonePlan, error) {
+func (s cloneService) Plan(ctx context.Context, request CloneRequest) (ClonePlan, error) {
 	if s.store == nil {
 		return ClonePlan{}, invalidClonePlan("machine store is unavailable")
 	}
@@ -138,7 +138,7 @@ func (s cloneService) Plan(request CloneRequest) (ClonePlan, error) {
 	if request.Name == "" {
 		return ClonePlan{}, invalidClonePlan("clone name is empty")
 	}
-	source, err := s.store.Resolve(request.Source)
+	source, err := s.store.Resolve(ctx, request.Source)
 	if err != nil {
 		return ClonePlan{}, err
 	}
@@ -170,7 +170,7 @@ func (s cloneService) Plan(request CloneRequest) (ClonePlan, error) {
 		ID: id, Name: request.Name, VsockCID: vsock.CIDForID(id),
 		State: domain.MachineStopped, CreatedAt: now().UTC(),
 	}
-	if err := s.store.ValidateMachineRegistration(target); err != nil {
+	if err := s.store.ValidateMachineRegistration(ctx, target); err != nil {
 		return ClonePlan{}, err
 	}
 	storagePath, err := destructionStoragePath(s.store.Dir(), id)
@@ -211,7 +211,7 @@ func (s cloneService) Apply(ctx context.Context, plan ClonePlan) (domain.Machine
 	if err := s.validatePlan(plan); err != nil {
 		return domain.Machine{}, err
 	}
-	source, err := s.store.Resolve(plan.snapshot.SourceID)
+	source, err := s.store.Resolve(ctx, plan.snapshot.SourceID)
 	if err != nil {
 		return domain.Machine{}, err
 	}
@@ -225,7 +225,7 @@ func (s cloneService) Apply(ctx context.Context, plan ClonePlan) (domain.Machine
 	if err := s.store.ValidateMachineClone(source); err != nil {
 		return domain.Machine{}, err
 	}
-	if err := s.store.ValidateMachineRegistration(plan.target); err != nil {
+	if err := s.store.ValidateMachineRegistration(ctx, plan.target); err != nil {
 		return domain.Machine{}, err
 	}
 
@@ -242,7 +242,7 @@ func (s cloneService) Apply(ctx context.Context, plan ClonePlan) (domain.Machine
 			return domain.Machine{}, s.withStorageCleanup(plan, "prepare config drive", err)
 		}
 	}
-	clone, err := s.store.CloneIf(source.ID, target, func(current domain.Machine) error {
+	clone, err := s.store.CloneIf(ctx, source.ID, target, func(current domain.Machine) error {
 		currentDigest, digestErr := cloneDefinitionDigest(current)
 		if digestErr != nil {
 			return digestErr

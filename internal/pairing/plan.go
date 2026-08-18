@@ -94,7 +94,7 @@ func (p Plan) Compensations() []Compensation {
 }
 func (p Plan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
 
-func (s PairingService) PlanOffer(network domain.Network, options OfferOptions) (Plan, error) {
+func (s PairingService) PlanOffer(ctx context.Context, network domain.Network, options OfferOptions) (Plan, error) {
 	if err := s.validateStore(network); err != nil {
 		return Plan{}, err
 	}
@@ -110,7 +110,7 @@ func (s PairingService) PlanOffer(network domain.Network, options OfferOptions) 
 	if _, err := parseAdvertisedEndpoint(options.Endpoint); err != nil {
 		return Plan{}, err
 	}
-	if existing, err := s.Store.NetworkPairForNetwork(network.ID); err == nil {
+	if existing, err := s.Store.NetworkPairForNetwork(ctx, network.ID); err == nil {
 		offer, err := validateExistingOffer(network, existing, options)
 		if err != nil {
 			return Plan{}, err
@@ -134,11 +134,11 @@ func (s PairingService) PlanOffer(network domain.Network, options OfferOptions) 
 		return Plan{}, err
 	}
 	vni := pairVNI(pairID)
-	if err := s.ensureVNIAvailable(pairID, vni); err != nil {
+	if err := s.ensureVNIAvailable(ctx, pairID, vni); err != nil {
 		return Plan{}, err
 	}
 	local, remote := pairAddresses(pairID, domain.PairOfferer)
-	if err := s.ensureAddressesAvailable(pairID, local, remote); err != nil {
+	if err := s.ensureAddressesAvailable(ctx, pairID, local, remote); err != nil {
 		return Plan{}, err
 	}
 	pair := domain.NetworkPair{
@@ -158,11 +158,11 @@ func (s PairingService) PlanOffer(network domain.Network, options OfferOptions) 
 	}, nil
 }
 
-func (s PairingService) ApplyOffer(plan Plan) (domain.NetworkPair, Offer, error) {
+func (s PairingService) ApplyOffer(ctx context.Context, plan Plan) (domain.NetworkPair, Offer, error) {
 	if err := s.validatePlan(plan, OperationOffer); err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
-	if err := s.validatePairSnapshot(plan); err != nil {
+	if err := s.validatePairSnapshot(ctx, plan); err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
 	if plan.reuse {
@@ -172,10 +172,10 @@ func (s PairingService) ApplyOffer(plan Plan) (domain.NetworkPair, Offer, error)
 		return domain.NetworkPair{}, Offer{}, err
 	}
 	segment := plan.pair.Segments[0]
-	if err := s.ensureVNIAvailable(plan.pair.ID, segment.VNI); err != nil {
+	if err := s.ensureVNIAvailable(ctx, plan.pair.ID, segment.VNI); err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
-	if err := s.ensureAddressesAvailable(plan.pair.ID, plan.pair.LocalAddress, plan.pair.RemoteAddress); err != nil {
+	if err := s.ensureAddressesAvailable(ctx, plan.pair.ID, plan.pair.LocalAddress, plan.pair.RemoteAddress); err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
 	pair, err := s.materializePair(plan.pair)
@@ -187,7 +187,7 @@ func (s PairingService) ApplyOffer(plan Plan) (domain.NetworkPair, Offer, error)
 		pair.OfferDigest, err = OfferHash(offer)
 	}
 	if err == nil {
-		err = s.Store.AddNetworkPair(pair)
+		err = s.Store.AddNetworkPair(ctx, pair)
 	}
 	if err != nil {
 		return domain.NetworkPair{}, Offer{}, s.cleanupUnregisteredPair(pair, err)
@@ -195,7 +195,7 @@ func (s PairingService) ApplyOffer(plan Plan) (domain.NetworkPair, Offer, error)
 	return pair, offer, nil
 }
 
-func (s PairingService) PlanAccept(network domain.Network, offer Offer, options AcceptOptions) (Plan, error) {
+func (s PairingService) PlanAccept(ctx context.Context, network domain.Network, offer Offer, options AcceptOptions) (Plan, error) {
 	if err := s.validateStore(network); err != nil {
 		return Plan{}, err
 	}
@@ -219,14 +219,14 @@ func (s PairingService) PlanAccept(network domain.Network, offer Offer, options 
 			}, Hint: "configure both networks with the same MTU and create a new offer",
 		}
 	}
-	if err := s.ensureVNIAvailable(offer.PairID, offer.Segment.VNI); err != nil {
+	if err := s.ensureVNIAvailable(ctx, offer.PairID, offer.Segment.VNI); err != nil {
 		return Plan{}, err
 	}
 	digest, err := OfferHash(offer)
 	if err != nil {
 		return Plan{}, err
 	}
-	if existing, err := s.Store.NetworkPairForNetwork(network.ID); err == nil {
+	if existing, err := s.Store.NetworkPairForNetwork(ctx, network.ID); err == nil {
 		if existing.Role == domain.PairResponder && existing.ID == offer.PairID &&
 			existing.RemoteNetworkID == offer.Network.ID && existing.RemotePublicKey == offer.PublicKey &&
 			existing.OfferDigest == digest {
@@ -248,7 +248,7 @@ func (s PairingService) PlanAccept(network domain.Network, offer Offer, options 
 		}
 	}
 	local, remote := pairAddresses(offer.PairID, domain.PairResponder)
-	if err := s.ensureAddressesAvailable(offer.PairID, local, remote); err != nil {
+	if err := s.ensureAddressesAvailable(ctx, offer.PairID, local, remote); err != nil {
 		return Plan{}, err
 	}
 	pair := domain.NetworkPair{
@@ -272,11 +272,11 @@ func (s PairingService) PlanAccept(network domain.Network, offer Offer, options 
 	}, nil
 }
 
-func (s PairingService) ApplyAccept(plan Plan) (domain.NetworkPair, Response, error) {
+func (s PairingService) ApplyAccept(ctx context.Context, plan Plan) (domain.NetworkPair, Response, error) {
 	if err := s.validatePlan(plan, OperationAccept); err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
-	if err := s.validatePairSnapshot(plan); err != nil {
+	if err := s.validatePairSnapshot(ctx, plan); err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
 	if plan.reuse {
@@ -292,17 +292,17 @@ func (s PairingService) ApplyAccept(plan Plan) (domain.NetworkPair, Response, er
 		}
 	}
 	segment := plan.pair.Segments[0]
-	if err := s.ensureVNIAvailable(plan.pair.ID, segment.VNI); err != nil {
+	if err := s.ensureVNIAvailable(ctx, plan.pair.ID, segment.VNI); err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
-	if err := s.ensureAddressesAvailable(plan.pair.ID, plan.pair.LocalAddress, plan.pair.RemoteAddress); err != nil {
+	if err := s.ensureAddressesAvailable(ctx, plan.pair.ID, plan.pair.LocalAddress, plan.pair.RemoteAddress); err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
 	pair, err := s.materializePair(plan.pair)
 	if err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
-	if err := s.Store.AddNetworkPair(pair); err != nil {
+	if err := s.Store.AddNetworkPair(ctx, pair); err != nil {
 		return domain.NetworkPair{}, Response{}, s.cleanupUnregisteredPair(pair, err)
 	}
 	return pair, Response{
@@ -311,14 +311,14 @@ func (s PairingService) ApplyAccept(plan Plan) (domain.NetworkPair, Response, er
 	}, nil
 }
 
-func (s PairingService) PlanComplete(network domain.Network, response Response) (Plan, error) {
+func (s PairingService) PlanComplete(ctx context.Context, network domain.Network, response Response) (Plan, error) {
 	if err := s.validateStore(network); err != nil {
 		return Plan{}, err
 	}
 	if err := ValidateResponse(response); err != nil {
 		return Plan{}, invalidExchangeMaterial("response", err)
 	}
-	pair, err := s.Store.NetworkPair(response.PairID)
+	pair, err := s.Store.NetworkPair(ctx, response.PairID)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -360,11 +360,11 @@ func (s PairingService) PlanComplete(network domain.Network, response Response) 
 	return plan, nil
 }
 
-func (s PairingService) ApplyComplete(plan Plan) (domain.NetworkPair, error) {
+func (s PairingService) ApplyComplete(ctx context.Context, plan Plan) (domain.NetworkPair, error) {
 	if err := s.validatePlan(plan, OperationComplete); err != nil {
 		return domain.NetworkPair{}, err
 	}
-	if err := s.validateExistingSnapshot(plan); err != nil {
+	if err := s.validateExistingSnapshot(ctx, plan); err != nil {
 		return domain.NetworkPair{}, err
 	}
 	if plan.reuse {
@@ -372,17 +372,17 @@ func (s PairingService) ApplyComplete(plan Plan) (domain.NetworkPair, error) {
 	}
 	pair := plan.pair
 	pair.UpdatedAt = s.now()
-	if err := s.Store.UpdateNetworkPair(pair); err != nil {
+	if err := s.Store.UpdateNetworkPair(ctx, pair); err != nil {
 		return domain.NetworkPair{}, err
 	}
 	return pair, nil
 }
 
-func (s PairingService) PlanReconcile(target string) (Plan, error) {
+func (s PairingService) PlanReconcile(ctx context.Context, target string) (Plan, error) {
 	if s.Store == nil {
 		return Plan{}, invalidPlan("network pair store is unavailable")
 	}
-	pair, err := s.Store.NetworkPair(target)
+	pair, err := s.Store.NetworkPair(ctx, target)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -406,24 +406,24 @@ func (s PairingService) ApplyReconcile(ctx context.Context, plan Plan) (domain.N
 	if s.Runtime == nil {
 		return domain.NetworkPair{}, invalidPlan("network pair runtime is unavailable")
 	}
-	if err := s.validateExistingSnapshot(plan); err != nil {
+	if err := s.validateExistingSnapshot(ctx, plan); err != nil {
 		return domain.NetworkPair{}, err
 	}
 	if err := s.Runtime.Reconcile(ctx, plan.pair); err != nil {
 		return domain.NetworkPair{}, err
 	}
-	current, err := s.Store.NetworkPair(plan.pair.ID)
+	current, err := s.Store.NetworkPair(ctx, plan.pair.ID)
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}
 	return current, nil
 }
 
-func (s PairingService) PlanCancel(target string) (Plan, error) {
+func (s PairingService) PlanCancel(ctx context.Context, target string) (Plan, error) {
 	if s.Store == nil {
 		return Plan{}, invalidPlan("network pair store is unavailable")
 	}
-	pair, err := s.Store.NetworkPair(target)
+	pair, err := s.Store.NetworkPair(ctx, target)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -436,21 +436,21 @@ func (s PairingService) PlanCancel(target string) (Plan, error) {
 	}, nil
 }
 
-func (s PairingService) ApplyCancel(plan Plan) error {
+func (s PairingService) ApplyCancel(ctx context.Context, plan Plan) error {
 	if err := s.validatePlan(plan, OperationCancel); err != nil {
 		return err
 	}
-	if err := s.validateExistingSnapshot(plan); err != nil {
+	if err := s.validateExistingSnapshot(ctx, plan); err != nil {
 		return err
 	}
-	return s.cancel(plan.pair)
+	return s.cancel(ctx, plan.pair)
 }
 
-func (s PairingService) PlanRemove(target string) (Plan, error) {
+func (s PairingService) PlanRemove(ctx context.Context, target string) (Plan, error) {
 	if s.Store == nil {
 		return Plan{}, invalidPlan("network pair store is unavailable")
 	}
-	pair, err := s.Store.NetworkPair(target)
+	pair, err := s.Store.NetworkPair(ctx, target)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -476,7 +476,7 @@ func (s PairingService) ApplyRemove(ctx context.Context, plan Plan) error {
 	if err := s.validatePlan(plan, OperationRemove); err != nil {
 		return err
 	}
-	if err := s.validateExistingSnapshot(plan); err != nil {
+	if err := s.validateExistingSnapshot(ctx, plan); err != nil {
 		return err
 	}
 	if plan.pair.ExchangeState != domain.PairOfferPending {
@@ -487,5 +487,5 @@ func (s PairingService) ApplyRemove(ctx context.Context, plan Plan) error {
 			return err
 		}
 	}
-	return s.remove(plan.pair)
+	return s.remove(ctx, plan.pair)
 }

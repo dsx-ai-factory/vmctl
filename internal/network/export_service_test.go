@@ -22,10 +22,14 @@ type recordingExportRuntime struct {
 	hideErr    error
 	observeErr error
 	observed   domain.ExportRuntimeState
+	cancel     context.CancelFunc
 }
 
 func (r *recordingExportRuntime) Publish(context.Context, domain.Network, domain.NetworkExport) error {
 	r.publishes++
+	if r.cancel != nil {
+		r.cancel()
+	}
 	return r.publishErr
 }
 
@@ -44,17 +48,17 @@ type failingExportStore struct {
 	removeErr error
 }
 
-func (s *failingExportStore) RemoveNetworkExport(id string) error {
+func (s *failingExportStore) RemoveNetworkExport(ctx context.Context, id string) error {
 	if s.removeErr != nil {
 		return s.removeErr
 	}
-	return s.Store.RemoveNetworkExport(id)
+	return s.Store.RemoveNetworkExport(ctx, id)
 }
 
 func exportTestNetwork(t *testing.T, store *state.Store) domain.Network {
 	t.Helper()
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	return network
@@ -68,7 +72,7 @@ func TestExportPlanIsReadOnlyAndExposesCommonLifecycleView(t *testing.T) {
 	service.NewID = func() (string, error) { return "export-id", nil }
 	service.Now = func() time.Time { return time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC) }
 
-	plan, err := service.PlanExport(network)
+	plan, err := service.PlanExport(t.Context(), network)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +94,7 @@ func TestExportPlanIsReadOnlyAndExposesCommonLifecycleView(t *testing.T) {
 	if !reflect.DeepEqual(plan.Steps(), wantSteps) || plan.Compensations()[0].Steps[0] != StepRecordExportReady {
 		t.Fatal("export plan accessors exposed mutable internal slices")
 	}
-	if exports, err := store.ListNetworkExports(); err != nil || len(exports) != 0 {
+	if exports, err := store.ListNetworkExports(t.Context()); err != nil || len(exports) != 0 {
 		t.Fatalf("exports after planning = %#v, %v", exports, err)
 	}
 	if runtime.publishes != 0 || runtime.observes != 0 {
@@ -98,11 +102,35 @@ func TestExportPlanIsReadOnlyAndExposesCommonLifecycleView(t *testing.T) {
 	}
 }
 
+func TestApplyExportRollsBackAfterRequestCancellation(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := exportTestNetwork(t, store)
+	runtimeErr := errors.New("publish failed")
+	ctx, cancel := context.WithCancel(t.Context())
+	service := NewExportService(store, &recordingExportRuntime{publishErr: runtimeErr, cancel: cancel})
+	service.NewID = func() (string, error) { return "export-id", nil }
+	plan, err := service.PlanExport(ctx, network)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := service.Apply(ctx, plan); !errors.Is(err, runtimeErr) {
+		t.Fatalf("Apply() error = %v, want runtime failure", err)
+	}
+	exports, err := store.ListNetworkExports(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(exports) != 0 {
+		t.Fatalf("exports after canceled apply = %#v, want rollback", exports)
+	}
+}
+
 func TestApplyExportRejectsUninitializedPlanBeforeRuntimeMutation(t *testing.T) {
 	store := state.New(t.TempDir())
 	runtime := &recordingExportRuntime{}
 	service := NewExportService(store, runtime)
-	if _, err := service.Apply(context.Background(), ExportPlan{}); !errors.Is(err, ErrInvalidExportPlan) {
+	if _, err := service.Apply(t.Context(), ExportPlan{}); !errors.Is(err, ErrInvalidExportPlan) {
 		t.Fatalf("Apply error = %v, want ErrInvalidExportPlan", err)
 	} else if !diagnostic.IsCode(err, diagnostic.CodeInternal) {
 		t.Fatalf("Apply error code = %v, want internal", err)
@@ -118,16 +146,16 @@ func TestApplyExportRejectsStalePlanBeforeRuntimeMutation(t *testing.T) {
 	runtime := &recordingExportRuntime{}
 	service := NewExportService(store, runtime)
 	service.NewID = func() (string, error) { return "planned-export", nil }
-	plan, err := service.PlanExport(network)
+	plan, err := service.PlanExport(t.Context(), network)
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := NewExport(network, "other-export", time.Now())
-	if err := store.AddNetworkExport(other); err != nil {
+	if err := store.AddNetworkExport(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.Apply(context.Background(), plan)
+	_, err = service.Apply(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidExportPlan) {
 		t.Fatalf("Apply error = %v, want ErrInvalidExportPlan", err)
 	} else if !diagnostic.IsCode(err, diagnostic.CodeConflict) {
@@ -154,19 +182,19 @@ func TestApplyExportRetainsRuntimeAndCompensationFailures(t *testing.T) {
 	runtime := &recordingExportRuntime{publishErr: applyErr}
 	service := NewExportService(store, runtime)
 	service.NewID = func() (string, error) { return "export-id", nil }
-	plan, err := service.PlanExport(network)
+	plan, err := service.PlanExport(t.Context(), network)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.Apply(context.Background(), plan)
+	_, err = service.Apply(t.Context(), plan)
 	if !errors.Is(err, applyErr) || !errors.Is(err, rollbackErr) {
 		t.Fatalf("Apply error = %v, want primary and rollback causes", err)
 	}
 	if !strings.Contains(err.Error(), "saved state could not be restored") {
 		t.Fatalf("Apply error = %q", err)
 	}
-	saved, lookupErr := base.NetworkExport(network.ID)
+	saved, lookupErr := base.NetworkExport(t.Context(), network.ID)
 	if lookupErr != nil || saved.OperationState != domain.ExportApplying {
 		t.Fatalf("saved export = %#v, %v", saved, lookupErr)
 	}
@@ -179,16 +207,16 @@ func TestApplyExportClassifiesPostCommitObservationFailure(t *testing.T) {
 	runtime := &recordingExportRuntime{observeErr: observeErr}
 	service := NewExportService(store, runtime)
 	service.NewID = func() (string, error) { return "export-id", nil }
-	plan, err := service.PlanExport(network)
+	plan, err := service.PlanExport(t.Context(), network)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	result, err := service.Apply(context.Background(), plan)
+	result, err := service.Apply(t.Context(), plan)
 	if !errors.Is(err, observeErr) || result.Export.ID != "export-id" {
 		t.Fatalf("result = %#v, error = %v", result, err)
 	}
-	saved, lookupErr := store.NetworkExport(network.ID)
+	saved, lookupErr := store.NetworkExport(t.Context(), network.ID)
 	if lookupErr != nil || saved.DesiredState != domain.ExportVisible || saved.OperationState != domain.ExportReady {
 		t.Fatalf("saved export = %#v, %v", saved, lookupErr)
 	}

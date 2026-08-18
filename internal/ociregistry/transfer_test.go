@@ -30,7 +30,7 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 	if err := os.WriteFile(disk, []byte("registry image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sourceImage, err := sourceStore.PublishImage(domain.Image{
+	sourceImage, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "source-version", Tag: "demo/worker", DiskPath: disk,
 		Format: "raw", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, CreatedAt: time.Now().UTC(),
 	})
@@ -41,7 +41,7 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 	service := NewTransferService(sourceDir, imageService)
 	service.newTransport = func() (Transport, error) { return Service{}, nil }
 	var pushProgress []TransferProgress
-	metadata, err := service.Push(context.Background(), PushRequest{
+	metadata, err := service.Push(t.Context(), PushRequest{
 		Target: sourceImage.Tag, Reference: reference,
 		Progress: func(progress TransferProgress) { pushProgress = append(pushProgress, progress) },
 	})
@@ -70,7 +70,7 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 	puller := NewTransferService(destinationDir, destinationImages)
 	puller.newTransport = func() (Transport, error) { return Service{}, nil }
 	var pullProgress []TransferProgress
-	result, err := puller.Pull(context.Background(), PullRequest{
+	result, err := puller.Pull(t.Context(), PullRequest{
 		Reference: pullReference,
 		Progress:  func(progress TransferProgress) { pullProgress = append(pullProgress, progress) },
 	})
@@ -98,7 +98,7 @@ func TestTransferServiceClassifiesPushConflictAndCleansWorkspace(t *testing.T) {
 	service := NewTransferService(stateDir, images)
 	service.newTransport = func() (Transport, error) { return transport, nil }
 
-	_, err = service.Push(context.Background(), PushRequest{Target: "base", Reference: reference})
+	_, err = service.Push(t.Context(), PushRequest{Target: "base", Reference: reference})
 	const want = "image could not be pushed\n  remote reference: registry.example.com/team/worker:v1\n  existing manifest: sha256:existing\n  requested manifest: sha256:wanted\n  hint: retry with '--replace' to move the existing remote tag"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Push() error = %q, want %q", err, want)
@@ -117,7 +117,7 @@ func TestTransferServicePullUsesRemoteMetadataAndDefaultName(t *testing.T) {
 	service := NewTransferService(stateDir, images)
 	service.newTransport = func() (Transport, error) { return transport, nil }
 
-	result, err := service.Pull(context.Background(), PullRequest{Reference: reference, Replace: true})
+	result, err := service.Pull(t.Context(), PullRequest{Reference: reference, Replace: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestTransferServiceRejectsUninitializedDependency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = (TransferService{}).Push(context.Background(), PushRequest{Target: "base", Reference: reference})
+	_, err = (TransferService{}).Push(t.Context(), PushRequest{Target: "base", Reference: reference})
 	const want = "registry transfer service is unavailable\n  problem: state directory is unavailable"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Push() error = %q, want %q", err, want)

@@ -50,7 +50,7 @@ func TestProfileBuildServiceStagesValidatedContextAndDelegatesImageBuild(t *test
 	})
 	service := NewBuildService(resolver, images, t.TempDir())
 
-	image, err := service.Build(context.Background(), definition.Name)
+	image, err := service.Build(t.Context(), definition.Name)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,11 +41,11 @@ func (m *LinuxManager) Reconcile(ctx context.Context, pair domain.NetworkPair) e
 		pair.ListenPort = 0
 	}
 	pair.UpdatedAt = time.Now().UTC()
-	if err := m.Store.UpdateNetworkPair(pair); err != nil {
+	if err := m.Store.UpdateNetworkPair(ctx, pair); err != nil {
 		return err
 	}
 
-	network, err := m.Store.ResolveNetwork(pair.LocalNetworkID)
+	network, err := m.Store.ResolveNetwork(ctx, pair.LocalNetworkID)
 	if err != nil {
 		return fmt.Errorf("resolve local pair network: %w", err)
 	}
@@ -55,7 +55,7 @@ func (m *LinuxManager) Reconcile(ctx context.Context, pair domain.NetworkPair) e
 	}
 	pair.NamespacePID = anchor
 	pair.UpdatedAt = time.Now().UTC()
-	if err := m.Store.UpdateNetworkPair(pair); err != nil {
+	if err := m.Store.UpdateNetworkPair(ctx, pair); err != nil {
 		return err
 	}
 	remotePrefix, err := netip.ParsePrefix(pair.RemoteAddress)
@@ -100,7 +100,7 @@ fi
 	}
 	pair.ApplyState = domain.PairApplied
 	pair.UpdatedAt = time.Now().UTC()
-	return m.Store.UpdateNetworkPair(pair)
+	return m.Store.UpdateNetworkPair(ctx, pair)
 }
 
 // Observe reports kernel state independently from the saved exchange and apply
@@ -117,7 +117,7 @@ func (m *LinuxManager) ObservePair(ctx context.Context, pair domain.NetworkPair)
 		observation.Detail = "legacy pair does not identify exactly one local network"
 		return observation
 	}
-	network, err := m.Store.ResolveNetwork(pair.LocalNetworkID)
+	network, err := m.Store.ResolveNetwork(ctx, pair.LocalNetworkID)
 	if err != nil {
 		observation.Runtime = domain.PairRuntimePartial
 		observation.Detail = "local network record is unavailable"
@@ -288,7 +288,7 @@ func (m *LinuxManager) Remove(ctx context.Context, pair domain.NetworkPair) erro
 	anchor := 0
 	pairOwned := processAlive(pair.NamespacePID) && ownedPairAnchor(pair.NamespacePID, pair.ID)
 	canonicalAnchor := 0
-	if network, err := m.Store.ResolveNetwork(pair.LocalNetworkID); err == nil {
+	if network, err := m.Store.ResolveNetwork(ctx, pair.LocalNetworkID); err == nil {
 		if network.NamespacePID > 0 && m.Processes.Alive(network.NamespacePID) && m.networkAnchorOwned(network.NamespacePID, network.ID) {
 			canonicalAnchor = network.NamespacePID
 		}
@@ -322,13 +322,13 @@ fi
 	if pairOwned {
 		_ = syscall.Kill(anchor, syscall.SIGTERM)
 	}
-	retain, err := m.networkRuntimeInUse(pair.LocalNetworkID, "", pair.ID, "")
+	retain, err := m.networkRuntimeInUse(ctx, pair.LocalNetworkID, "", pair.ID, "")
 	if err != nil {
 		return m.pairRemovalError(pair, fmt.Errorf("inspect network namespace consumers: %w", err))
 	}
 	if !retain && canonicalAnchor > 0 {
 		_ = m.Processes.Stop(canonicalAnchor)
-		if err := m.Store.ClearNetworkNamespacePID(pair.LocalNetworkID, canonicalAnchor); err != nil {
+		if err := m.Store.ClearNetworkNamespacePID(ctx, pair.LocalNetworkID, canonicalAnchor); err != nil {
 			return m.pairRemovalError(pair, fmt.Errorf("clear network namespace anchor: %w", err))
 		}
 	}
@@ -349,7 +349,7 @@ func (m *LinuxManager) reconcilePairSegments(ctx context.Context, pair domain.Ne
 		if segment.MTU+vxlanIPv6Overhead > pair.WireGuardMTU {
 			return fmt.Errorf("network %q MTU %d exceeds WireGuard VXLAN payload limit %d", segment.NetworkName, segment.MTU, pair.WireGuardMTU-vxlanIPv6Overhead)
 		}
-		network, err := m.Store.ResolveNetwork(segment.NetworkID)
+		network, err := m.Store.ResolveNetwork(ctx, segment.NetworkID)
 		if err != nil {
 			return fmt.Errorf("resolve cross-node network %q: %w", segment.NetworkName, err)
 		}
@@ -446,14 +446,14 @@ func (m *LinuxManager) effectiveUID() int {
 }
 
 func (m *LinuxManager) pairNamespace(ctx context.Context, pair domain.NetworkPair, network domain.Network) (int, error) {
-	current, err := m.Store.ResolveNetwork(network.ID)
+	current, err := m.Store.ResolveNetwork(ctx, network.ID)
 	if err != nil {
 		return 0, err
 	}
 	if current.NamespacePID > 0 && pair.NamespacePID == current.NamespacePID && m.Processes.Alive(current.NamespacePID) && m.networkAnchorOwned(current.NamespacePID, current.ID) {
 		return current.NamespacePID, nil
 	}
-	legacy, err := m.legacyNetworkConsumers(current.ID)
+	legacy, err := m.legacyNetworkConsumers(ctx, current.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -479,7 +479,7 @@ func (m *LinuxManager) pairNamespace(ctx context.Context, pair domain.NetworkPai
 			_ = syscall.Kill(pair.NamespacePID, syscall.SIGTERM)
 		} else {
 			_ = m.Processes.Stop(pair.NamespacePID)
-			_ = m.Store.ClearNetworkNamespacePID(current.ID, pair.NamespacePID)
+			_ = m.Store.ClearNetworkNamespacePID(context.WithoutCancel(ctx), current.ID, pair.NamespacePID)
 		}
 	}
 	anchor, _, err := m.networkNamespace(ctx, current)

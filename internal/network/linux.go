@@ -151,7 +151,7 @@ func (m *LinuxManager) Prepare(ctx context.Context, machine domain.Machine) (dom
 		openTap = openTapFile
 	}
 	for index, nic := range machine.NICs {
-		network, err := m.resolve(nic.NetworkName)
+		network, err := m.resolve(ctx, nic.NetworkName)
 		if err != nil {
 			m.cleanupPrepared(ctx, attachment.NICs)
 			return domain.NetworkAttachment{}, err
@@ -215,7 +215,7 @@ func (m *LinuxManager) cleanupPrepared(ctx context.Context, nics []domain.NICAtt
 	}
 	for pid, networkID := range stopped {
 		_ = m.Processes.Stop(pid)
-		_ = m.Store.ClearNetworkNamespacePID(networkID, pid)
+		_ = m.Store.ClearNetworkNamespacePID(context.WithoutCancel(ctx), networkID, pid)
 	}
 }
 
@@ -281,7 +281,7 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 			legacyTaps[nic.Tap] = struct{}{}
 		}
 		if nic.NamespacePID > 0 && anchor > 0 && (!m.Processes.Alive(anchor) || !m.networkAnchorOwned(anchor, nic.NetworkID)) {
-			if err := m.Store.ClearNetworkNamespacePID(nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
+			if err := m.Store.ClearNetworkNamespacePID(ctx, nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
 				return err
 			}
 			continue
@@ -292,19 +292,19 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 		if nic.NamespacePID == 0 {
 			continue
 		}
-		retain, err := m.networkRuntimeInUse(nic.NetworkID, nic.Tap, "", "")
+		retain, err := m.networkRuntimeInUse(ctx, nic.NetworkID, nic.Tap, "", "")
 		if err != nil {
 			return err
 		}
 		if !retain && anchor > 0 {
 			_ = m.Processes.Stop(anchor)
-			if err := m.Store.ClearNetworkNamespacePID(nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
+			if err := m.Store.ClearNetworkNamespacePID(ctx, nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
 				return err
 			}
 		}
 	}
 	if attachment.NamespacePID > 0 && len(legacyTaps) != 0 {
-		retain, err := m.legacyNamespaceInUse(attachment.NamespacePID, legacyTaps)
+		retain, err := m.legacyNamespaceInUse(ctx, attachment.NamespacePID, legacyTaps)
 		if err != nil {
 			return err
 		}
@@ -315,8 +315,8 @@ func (m *LinuxManager) Release(ctx context.Context, attachment domain.NetworkAtt
 	return nil
 }
 
-func (m *LinuxManager) legacyNamespaceInUse(namespacePID int, excludedTaps map[string]struct{}) (bool, error) {
-	machines, err := m.Store.List()
+func (m *LinuxManager) legacyNamespaceInUse(ctx context.Context, namespacePID int, excludedTaps map[string]struct{}) (bool, error) {
+	machines, err := m.Store.List(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -357,7 +357,7 @@ fi
 }
 
 func (m *LinuxManager) networkNamespace(ctx context.Context, network domain.Network) (anchor, holder int, err error) {
-	current, err := m.Store.ResolveNetwork(network.ID)
+	current, err := m.Store.ResolveNetwork(ctx, network.ID)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -365,11 +365,11 @@ func (m *LinuxManager) networkNamespace(ctx context.Context, network domain.Netw
 		return current.NamespacePID, 0, nil
 	}
 	if current.NamespacePID > 0 {
-		if err := m.Store.ClearNetworkNamespacePID(current.ID, current.NamespacePID); err != nil {
+		if err := m.Store.ClearNetworkNamespacePID(ctx, current.ID, current.NamespacePID); err != nil {
 			return 0, 0, err
 		}
 	}
-	legacy, err := m.legacyNetworkConsumers(current.ID)
+	legacy, err := m.legacyNetworkConsumers(ctx, current.ID)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -384,15 +384,15 @@ func (m *LinuxManager) networkNamespace(ctx context.Context, network domain.Netw
 	if err != nil {
 		return 0, 0, err
 	}
-	if err := m.Store.UpdateNetworkNamespacePID(current.ID, holder); err != nil {
+	if err := m.Store.UpdateNetworkNamespacePID(ctx, current.ID, holder); err != nil {
 		_ = m.Processes.Stop(holder)
 		return 0, 0, err
 	}
 	return holder, holder, nil
 }
 
-func (m *LinuxManager) legacyNetworkConsumers(networkID string) ([]string, error) {
-	machines, err := m.Store.List()
+func (m *LinuxManager) legacyNetworkConsumers(ctx context.Context, networkID string) ([]string, error) {
+	machines, err := m.Store.List(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -412,8 +412,8 @@ func (m *LinuxManager) legacyNetworkConsumers(networkID string) ([]string, error
 	return consumers, nil
 }
 
-func (m *LinuxManager) networkRuntimeInUse(networkID, excludedTap, excludedPair, excludedExport string) (bool, error) {
-	machines, err := m.Store.List()
+func (m *LinuxManager) networkRuntimeInUse(ctx context.Context, networkID, excludedTap, excludedPair, excludedExport string) (bool, error) {
+	machines, err := m.Store.List(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -427,7 +427,7 @@ func (m *LinuxManager) networkRuntimeInUse(networkID, excludedTap, excludedPair,
 			}
 		}
 	}
-	pairs, err := m.Store.ListNetworkPairs()
+	pairs, err := m.Store.ListNetworkPairs(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -436,7 +436,7 @@ func (m *LinuxManager) networkRuntimeInUse(networkID, excludedTap, excludedPair,
 			return true, nil
 		}
 	}
-	exports, err := m.Store.ListNetworkExports()
+	exports, err := m.Store.ListNetworkExports(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -513,23 +513,23 @@ func processAlive(pid int) bool {
 	return err == nil || err == syscall.EPERM
 }
 
-func (m *LinuxManager) resolve(name string) (domain.Network, error) {
-	return Resolve(m.Store, name)
+func (m *LinuxManager) resolve(ctx context.Context, name string) (domain.Network, error) {
+	return Resolve(ctx, m.Store, name)
 }
 
-func Resolve(store *state.Store, name string) (domain.Network, error) {
+func Resolve(ctx context.Context, store *state.Store, name string) (domain.Network, error) {
 	if name == "" {
 		name = "default"
 	}
 	if name != "default" {
-		return store.ResolveNetwork(name)
+		return store.ResolveNetwork(ctx, name)
 	}
 	id, err := identifier.New()
 	if err != nil {
 		return domain.Network{}, err
 	}
 	network := domain.Network{ID: id, Name: "default", Bridge: interfaceName("vmb", id), MTU: 1500, CreatedAt: time.Now().UTC()}
-	return store.EnsureDefaultNetwork(network)
+	return store.EnsureDefaultNetwork(ctx, network)
 }
 
 func interfaceName(prefix, id string) string {

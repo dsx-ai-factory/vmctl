@@ -49,12 +49,12 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 	if vmiPath != "" || pushReference != "" {
 		timeout = 20 * time.Minute
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	containerID := dockerOutput(t, ctx, docker, "start test registry",
 		"run", "--detach", "--rm", "--publish", "127.0.0.1::5000", "registry:2")
 	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cleanupCancel()
 		_ = subprocess.Run(cleanupCtx, subprocess.Spec{
 			Operation: "remove test registry", Executable: docker,
@@ -122,7 +122,7 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 
 	reference := registryAddress + "/" + repository + ":fixture"
 	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cleanupCancel()
 		_ = subprocess.Run(cleanupCtx, subprocess.Spec{
 			Operation: "remove pulled test image", Executable: docker,
@@ -154,7 +154,7 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 		}
 		dockerOutput(t, ctx, docker, "tag external test image", "image", "tag", reference, pushReference)
 		t.Cleanup(func() {
-			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cleanupCancel()
 			_ = subprocess.Run(cleanupCtx, subprocess.Spec{
 				Operation: "remove external test image tag", Executable: docker,

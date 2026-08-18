@@ -12,11 +12,11 @@ import (
 )
 
 type ObservationStore interface {
-	EnsureDefaultNetwork(domain.Network) (domain.Network, error)
-	ResolveNetwork(string) (domain.Network, error)
-	ListNetworks() ([]domain.Network, error)
-	ListNetworkExports() ([]domain.NetworkExport, error)
-	NetworkExport(string) (domain.NetworkExport, error)
+	EnsureDefaultNetwork(context.Context, domain.Network) (domain.Network, error)
+	ResolveNetwork(context.Context, string) (domain.Network, error)
+	ListNetworks(context.Context) ([]domain.Network, error)
+	ListNetworkExports(context.Context) ([]domain.NetworkExport, error)
+	NetworkExport(context.Context, string) (domain.NetworkExport, error)
 }
 
 type ExportObserver interface {
@@ -101,7 +101,7 @@ func (s ObservationService) Inspect(ctx context.Context, target string) (Observa
 	if err != nil {
 		return Observation{}, err
 	}
-	export, err := s.Store.NetworkExport(network.ID)
+	export, err := s.Store.NetworkExport(ctx, network.ID)
 	if errors.Is(err, identifier.ErrNotFound) {
 		return Observation{Network: network}, nil
 	}
@@ -150,11 +150,11 @@ func (s ObservationService) catalog(ctx context.Context) ([]domain.Network, []do
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	networks, err := s.Store.ListNetworks()
+	networks, err := s.Store.ListNetworks(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	exports, err := s.Store.ListNetworkExports()
+	exports, err := s.Store.ListNetworkExports(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -168,7 +168,7 @@ func (s ObservationService) resolve(ctx context.Context, target string) (domain.
 	if err := ctx.Err(); err != nil {
 		return domain.Network{}, err
 	}
-	return s.Store.ResolveNetwork(target)
+	return s.Store.ResolveNetwork(ctx, target)
 }
 
 func (s ObservationService) ensureDefault(ctx context.Context) (domain.Network, error) {
@@ -183,7 +183,7 @@ func (s ObservationService) ensureDefault(ctx context.Context) (domain.Network, 
 		ID: id, Name: "default", Bridge: BridgeNameForID(id), MTU: 1500,
 		CreatedAt: s.Now().UTC(),
 	}
-	return s.Store.EnsureDefaultNetwork(network)
+	return s.Store.EnsureDefaultNetwork(ctx, network)
 }
 
 func (s ObservationService) reconcileRuntime(ctx context.Context) error {

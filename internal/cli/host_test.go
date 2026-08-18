@@ -45,13 +45,13 @@ func TestHostDepsAndSetupDispatch(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.HostSetup = backend
 	c.Reconciler = nil
-	if code := c.Run([]string{"host", "deps", "--install", "--build-tools"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"host", "deps", "--install", "--build-tools"}); code != 0 {
 		t.Fatalf("host deps code = %d, stderr = %q", code, stderr.String())
 	}
 	if backend.depsCalls != 1 || !backend.installed || !backend.buildTools {
 		t.Fatalf("dependency calls = %d, installed = %t, build tools = %t", backend.depsCalls, backend.installed, backend.buildTools)
 	}
-	if code := c.Run([]string{"host", "setup", "--apply", "--development", "--skip-deps", "--user-id", "1234"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"host", "setup", "--apply", "--development", "--skip-deps", "--user-id", "1234"}); code != 0 {
 		t.Fatalf("host setup code = %d, stderr = %q", code, stderr.String())
 	}
 	if backend.setups != 1 || !backend.setup.Apply || !backend.setup.Development || !backend.setup.SkipDeps || backend.setup.UserID != 1234 {
@@ -73,7 +73,7 @@ func TestDoctorRendersServiceReportAndDiagnostic(t *testing.T) {
 			Hint:   "install the required components and run 'vm doctor' again",
 		},
 	}
-	if code := c.Run([]string{"doctor"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"doctor"}); code != 1 {
 		t.Fatalf("doctor code = %d", code)
 	}
 	wantOutput := "linux      ok       required host operating system is linux\npacker     missing  optional packer not found on PATH\n"
@@ -93,7 +93,7 @@ func TestDoctorDelegatesSuccessfulInspection(t *testing.T) {
 		Ready:  true,
 		Checks: []host.Check{{Name: "linux", Required: true, OK: true, Detail: "host operating system is linux"}},
 	}}
-	if code := c.Run([]string{"doctor"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"doctor"}); code != 0 {
 		t.Fatalf("doctor code = %d, stderr = %q", code, stderr.String())
 	}
 	if stdout.String() != "linux      ok       required host operating system is linux\n" || stderr.Len() != 0 {

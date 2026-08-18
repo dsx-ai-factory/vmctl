@@ -23,7 +23,7 @@ const (
 func TestMachineServicePlansAndAppliesClone(t *testing.T) {
 	store := state.New(t.TempDir())
 	source := cloneSource()
-	if err := store.Add(source); err != nil {
+	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
 	disk := &cloneDisk{path: filepath.Join(store.Dir(), "machines", cloneTargetID, "disk.qcow2")}
@@ -41,7 +41,7 @@ func TestMachineServicePlansAndAppliesClone(t *testing.T) {
 		return filepath.Join(machineDir, "config-drive.img"), nil
 	}
 
-	plan, err := service.PlanClone(CloneRequest{Source: source.Name, Name: "copy"})
+	plan, err := service.PlanClone(t.Context(), CloneRequest{Source: source.Name, Name: "copy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestMachineServicePlansAndAppliesClone(t *testing.T) {
 		t.Fatal("mutating returned compensations changed clone plan")
 	}
 
-	clone, err := service.ApplyClone(context.Background(), plan)
+	clone, err := service.ApplyClone(t.Context(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,12 +88,12 @@ func TestMachineServiceCloneRequiresStoppedSource(t *testing.T) {
 	source := cloneSource()
 	source.State = domain.MachineRunning
 	source.Runtime = &domain.Runtime{QMPPath: "/run/source.qmp"}
-	if err := store.Add(source); err != nil {
+	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
 	service := NewMachineService(store, &cloneDisk{}, nil, nil)
 
-	_, err := service.PlanClone(CloneRequest{Source: source.ID, Name: "copy"})
+	_, err := service.PlanClone(t.Context(), CloneRequest{Source: source.ID, Name: "copy"})
 	if !errors.Is(err, state.ErrMachineRunning) {
 		t.Fatalf("PlanClone() error = %v", err)
 	}
@@ -106,24 +106,24 @@ func TestMachineServiceCloneRequiresStoppedSource(t *testing.T) {
 func TestMachineServiceRejectsStaleCloneBeforeStorageIO(t *testing.T) {
 	store := state.New(t.TempDir())
 	source := cloneSource()
-	if err := store.Add(source); err != nil {
+	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
 	disk := &cloneDisk{}
 	service := NewMachineService(store, disk, nil, nil)
 	service.cloning.newID = func() (string, error) { return cloneTargetID, nil }
-	plan, err := service.PlanClone(CloneRequest{Source: source.ID, Name: "copy"})
+	plan, err := service.PlanClone(t.Context(), CloneRequest{Source: source.ID, Name: "copy"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Update(source.ID, func(machine *domain.Machine) error {
+	if _, err := store.Update(t.Context(), source.ID, func(machine *domain.Machine) error {
 		machine.CPUs++
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyClone(context.Background(), plan)
+	_, err = service.ApplyClone(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidClonePlan) {
 		t.Fatalf("ApplyClone() error = %v", err)
 	}
@@ -139,7 +139,7 @@ func TestMachineServiceRejectsStaleCloneBeforeStorageIO(t *testing.T) {
 func TestMachineServiceRejectsSourceChangeDuringCloneStoragePreparation(t *testing.T) {
 	base := state.New(t.TempDir())
 	source := cloneSource()
-	if err := base.Add(source); err != nil {
+	if err := base.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
 	store := &racingCloneStore{Store: base}
@@ -149,19 +149,19 @@ func TestMachineServiceRejectsSourceChangeDuringCloneStoragePreparation(t *testi
 	service.cloning.createConfigDrive = func(machineDir, _ string, _ map[string]string) (string, error) {
 		return filepath.Join(machineDir, "config-drive.img"), nil
 	}
-	plan, err := service.PlanClone(CloneRequest{Source: source.ID, Name: "copy"})
+	plan, err := service.PlanClone(t.Context(), CloneRequest{Source: source.ID, Name: "copy"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyClone(context.Background(), plan)
+	_, err = service.ApplyClone(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidClonePlan) || !strings.Contains(err.Error(), "changed during storage preparation") {
 		t.Fatalf("ApplyClone() error = %v", err)
 	}
 	if disk.calls != 1 {
 		t.Fatalf("disk copy calls = %d, want 1", disk.calls)
 	}
-	if _, resolveErr := base.Resolve("copy"); resolveErr == nil {
+	if _, resolveErr := base.Resolve(t.Context(), "copy"); resolveErr == nil {
 		t.Fatal("stale clone was registered")
 	}
 }
@@ -169,7 +169,7 @@ func TestMachineServiceRejectsSourceChangeDuringCloneStoragePreparation(t *testi
 func TestMachineServiceCleansPartialStorageAfterCloneDiskFailure(t *testing.T) {
 	store := state.New(t.TempDir())
 	source := cloneSource()
-	if err := store.Add(source); err != nil {
+	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
 	diskErr := errors.New("copy disk")
@@ -184,12 +184,12 @@ func TestMachineServiceCleansPartialStorageAfterCloneDiskFailure(t *testing.T) {
 	}}
 	service := NewMachineService(store, disk, nil, nil)
 	service.cloning.newID = func() (string, error) { return cloneTargetID, nil }
-	plan, err := service.PlanClone(CloneRequest{Source: source.ID, Name: "copy"})
+	plan, err := service.PlanClone(t.Context(), CloneRequest{Source: source.ID, Name: "copy"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyClone(context.Background(), plan)
+	_, err = service.ApplyClone(t.Context(), plan)
 	if !errors.Is(err, diskErr) {
 		t.Fatalf("ApplyClone() error = %v", err)
 	}
@@ -201,7 +201,7 @@ func TestMachineServiceCleansPartialStorageAfterCloneDiskFailure(t *testing.T) {
 func TestMachineServiceReportsCloneAndCleanupFailure(t *testing.T) {
 	store := state.New(t.TempDir())
 	source := cloneSource()
-	if err := store.Add(source); err != nil {
+	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
 	}
 	diskErr := errors.New("copy disk")
@@ -209,12 +209,12 @@ func TestMachineServiceReportsCloneAndCleanupFailure(t *testing.T) {
 	service := NewMachineService(store, &cloneDisk{err: diskErr}, nil, nil)
 	service.cloning.newID = func() (string, error) { return cloneTargetID, nil }
 	service.cloning.removeStorage = func(string) error { return cleanupErr }
-	plan, err := service.PlanClone(CloneRequest{Source: source.ID, Name: "copy"})
+	plan, err := service.PlanClone(t.Context(), CloneRequest{Source: source.ID, Name: "copy"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyClone(context.Background(), plan)
+	_, err = service.ApplyClone(t.Context(), plan)
 	if !errors.Is(err, diskErr) || !errors.Is(err, cleanupErr) {
 		t.Fatalf("ApplyClone() error = %v", err)
 	}
@@ -226,7 +226,7 @@ func TestMachineServiceReportsCloneAndCleanupFailure(t *testing.T) {
 
 func TestMachineServiceRejectsUninitializedClonePlan(t *testing.T) {
 	service := NewMachineService(state.New(t.TempDir()), nil, nil, nil)
-	_, err := service.ApplyClone(context.Background(), ClonePlan{})
+	_, err := service.ApplyClone(t.Context(), ClonePlan{})
 	if !errors.Is(err, ErrInvalidClonePlan) {
 		t.Fatalf("ApplyClone() error = %v", err)
 	}
@@ -249,14 +249,14 @@ type racingCloneStore struct {
 	*state.Store
 }
 
-func (s *racingCloneStore) CloneIf(target string, clone domain.Machine, check func(domain.Machine) error) (domain.Machine, error) {
-	if _, err := s.Update(target, func(source *domain.Machine) error {
+func (s *racingCloneStore) CloneIf(ctx context.Context, target string, clone domain.Machine, check func(domain.Machine) error) (domain.Machine, error) {
+	if _, err := s.Update(ctx, target, func(source *domain.Machine) error {
 		source.MemoryMiB++
 		return nil
 	}); err != nil {
 		return domain.Machine{}, err
 	}
-	return s.Store.CloneIf(target, clone, check)
+	return s.Store.CloneIf(ctx, target, clone, check)
 }
 
 func (*cloneDisk) Clone(context.Context, domain.Image, string) (string, error) {

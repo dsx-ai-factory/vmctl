@@ -23,7 +23,7 @@ func New(store *state.Store, manager network.Manager) Reconciler {
 }
 
 func (r Reconciler) Reconcile(ctx context.Context) error {
-	machines, err := r.Store.List()
+	machines, err := r.Store.List(ctx)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 	if len(stale) == 0 {
 		return nil
 	}
-	reconciled, err := r.Store.ReconcileRuntimes(stale)
+	reconciled, err := r.Store.ReconcileRuntimes(ctx, stale)
 	if err == nil {
 		return nil
 	}

@@ -16,9 +16,9 @@ import (
 type CreationStore interface {
 	MachineStore
 	Dir() string
-	ValidateMachineRegistration(domain.Machine) error
-	Add(domain.Machine) error
-	Remove(string) (domain.Machine, error)
+	ValidateMachineRegistration(context.Context, domain.Machine) error
+	Add(context.Context, domain.Machine) error
+	Remove(context.Context, string) (domain.Machine, error)
 }
 
 type DiskPreparer interface {
@@ -102,11 +102,11 @@ func newCreationService(store CreationStore, disk DiskPreparer, runtime transiti
 	}
 }
 
-func (s creationService) PlanCreation(request CreationRequest) (CreationPlan, error) {
+func (s creationService) PlanCreation(ctx context.Context, request CreationRequest) (CreationPlan, error) {
 	if err := s.validateRequest(request); err != nil {
 		return CreationPlan{}, err
 	}
-	if err := s.store.ValidateMachineRegistration(request.Machine); err != nil {
+	if err := s.store.ValidateMachineRegistration(ctx, request.Machine); err != nil {
 		return CreationPlan{}, err
 	}
 
@@ -152,7 +152,7 @@ func (s creationService) PlanCreation(request CreationRequest) (CreationPlan, er
 		})
 	}
 	if request.Start {
-		if err := s.store.VerifyMachineImage(request.Machine); err != nil {
+		if err := s.store.VerifyMachineImage(ctx, request.Machine); err != nil {
 			return CreationPlan{}, err
 		}
 		plan.prerequisites = append(plan.prerequisites, PrerequisiteBackingImageHealthy)
@@ -171,7 +171,7 @@ func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 	if err := validateCreationPlan(plan, request); err != nil {
 		return domain.Machine{}, err
 	}
-	if err := s.store.ValidateMachineRegistration(request.Machine); err != nil {
+	if err := s.store.ValidateMachineRegistration(ctx, request.Machine); err != nil {
 		return domain.Machine{}, err
 	}
 
@@ -192,7 +192,7 @@ func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 		}
 		machine.ConfigDrivePath = configDrivePath
 	}
-	if err := s.store.Add(machine); err != nil {
+	if err := s.store.Add(ctx, machine); err != nil {
 		if machineDir == "" {
 			return domain.Machine{}, err
 		}
@@ -209,7 +209,7 @@ func (s creationService) ApplyCreation(ctx context.Context, plan CreationPlan, r
 	if errors.Is(err, ErrRuntimeStateDisagreement) {
 		return domain.Machine{}, err
 	}
-	registrationRemoved, cleanupErrs := s.removeRegistration(machine)
+	registrationRemoved, cleanupErrs := s.removeRegistration(context.WithoutCancel(ctx), machine)
 	if registrationRemoved && machineDir != "" {
 		cleanupErrs = append(cleanupErrs, s.removeMachineStorage(machine.ID, machineDir))
 	}
@@ -321,17 +321,17 @@ func (s creationService) removeMachineStorage(machineID, machineDir string) erro
 	return nil
 }
 
-func (s creationService) removeRegistration(machine domain.Machine) (bool, []error) {
+func (s creationService) removeRegistration(ctx context.Context, machine domain.Machine) (bool, []error) {
 	var cleanupErrs []error
 	if len(machine.Publications) != 0 {
-		if _, err := s.store.Update(machine.ID, func(current *domain.Machine) error {
+		if _, err := s.store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 			current.Publications = nil
 			return nil
 		}); err != nil {
 			cleanupErrs = append(cleanupErrs, err)
 		}
 	}
-	if _, err := s.store.Remove(machine.ID); err != nil {
+	if _, err := s.store.Remove(ctx, machine.ID); err != nil {
 		cleanupErrs = append(cleanupErrs, err)
 		return false, cleanupErrs
 	}

@@ -37,7 +37,7 @@ func addObservedPair(t *testing.T, store *state.Store, id, networkID, networkNam
 func addObservedPairVersion(t *testing.T, store *state.Store, id, networkID, networkName string, exchange domain.PairExchangeState, version int) domain.NetworkPair {
 	t.Helper()
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
-	if err := store.AddNetwork(domain.Network{ID: networkID, Name: networkName, Bridge: "vmbfabric", MTU: 1300, CreatedAt: now}); err != nil {
+	if err := store.AddNetwork(t.Context(), domain.Network{ID: networkID, Name: networkName, Bridge: "vmbfabric", MTU: 1300, CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	pair := domain.NetworkPair{
@@ -45,7 +45,7 @@ func addObservedPairVersion(t *testing.T, store *state.Store, id, networkID, net
 		ExchangeState: exchange, ApplyState: domain.PairNotApplied, CreatedAt: now, UpdatedAt: now,
 		Segments: []domain.PairSegment{{PairID: id, NetworkID: networkID, NetworkName: networkName, SegmentID: id, VNI: 7700, Port: 4789, MTU: 1300}},
 	}
-	if err := store.AddNetworkPair(pair); err != nil {
+	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	return pair
@@ -60,14 +60,14 @@ func TestPairingServiceListsAndInspectsFreshRuntime(t *testing.T) {
 	}}
 	service := NewService(store, runtime)
 
-	statuses, err := service.List(context.Background())
+	statuses, err := service.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(statuses) != 1 || !reflect.DeepEqual(statuses[0], PairStatus{Configuration: pair, Runtime: runtime.result}) {
 		t.Fatalf("List() = %#v", statuses)
 	}
-	status, err := service.Inspect(context.Background(), pair.ID[:8])
+	status, err := service.Inspect(t.Context(), pair.ID[:8])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +83,7 @@ func TestPairingServiceReportsUnavailableObservation(t *testing.T) {
 	service := NewService(store, nil)
 	service.Now = func() time.Time { return now }
 
-	status, err := service.Inspect(context.Background(), pair.ID)
+	status, err := service.Inspect(t.Context(), pair.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestPairingServiceReconcilesAndReturnsObservation(t *testing.T) {
 	runtime := &observingPairRuntime{result: domain.PairObservation{Runtime: domain.PairRuntimeReady, ObservedAt: time.Now().UTC()}}
 	service := NewService(store, runtime)
 
-	status, err := service.Reconcile(context.Background(), pair.ID)
+	status, err := service.Reconcile(t.Context(), pair.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestPairingServiceClassifiesRepairHints(t *testing.T) {
 			store := state.New(t.TempDir())
 			pair := addObservedPairVersion(t, store, "bb000000-0000-4000-8000-000000000002", "network-id", "fabric", test.exchange, test.version)
 			service := NewService(store, &observingPairRuntime{result: test.observation})
-			hint, err := service.Hint(context.Background(), pair.ID)
+			hint, err := service.Hint(t.Context(), pair.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

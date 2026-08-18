@@ -19,7 +19,7 @@ func TestFailureWritesOwnerOnlyDebugLog(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(DebugDirectoryEnvironment, directory)
 	secret := "VM_DEBUG_CANARY=do-not-log"
-	err := Run(context.Background(), Spec{
+	err := Run(t.Context(), Spec{
 		Operation: "test failure", Executable: "sh", Arguments: []string{"-c", "printf stdout; printf stderr >&2; exit 7"},
 		Environment: []string{secret},
 	})
@@ -59,7 +59,7 @@ func TestDebugPermissionsIgnoreCallerUmask(t *testing.T) {
 	t.Setenv(DebugDirectoryEnvironment, directory)
 	previous := syscall.Umask(0o777)
 	defer syscall.Umask(previous)
-	err := Run(context.Background(), Spec{Operation: "umask failure", Executable: "sh", Arguments: []string{"-c", "exit 1"}})
+	err := Run(t.Context(), Spec{Operation: "umask failure", Executable: "sh", Arguments: []string{"-c", "exit 1"}})
 	var failure *Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestDebugPermissionsIgnoreCallerUmask(t *testing.T) {
 func TestUnsetAndSuccessfulCommandsCreateNoLogs(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(DebugDirectoryEnvironment, "")
-	err := Run(context.Background(), Spec{Operation: "test failure", Executable: "sh", Arguments: []string{"-c", "exit 1"}})
+	err := Run(t.Context(), Spec{Operation: "test failure", Executable: "sh", Arguments: []string{"-c", "exit 1"}})
 	var failure *Failure
 	if !errors.As(err, &failure) || failure.LogPath != "" || failure.LogProblem != "" {
 		t.Fatalf("failure = %#v", failure)
@@ -90,7 +90,7 @@ func TestUnsetAndSuccessfulCommandsCreateNoLogs(t *testing.T) {
 	}
 
 	t.Setenv(DebugDirectoryEnvironment, directory)
-	if err := Run(context.Background(), Spec{Operation: "test success", Executable: "sh", Arguments: []string{"-c", "exit 0"}}); err != nil {
+	if err := Run(t.Context(), Spec{Operation: "test success", Executable: "sh", Arguments: []string{"-c", "exit 0"}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
@@ -109,7 +109,7 @@ func TestUnsafeDebugDirectoryDoesNotReplaceCommandFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(DebugDirectoryEnvironment, link)
-	err := Run(context.Background(), Spec{Operation: "test failure", Executable: "sh", Arguments: []string{"-c", "exit 9"}})
+	err := Run(t.Context(), Spec{Operation: "test failure", Executable: "sh", Arguments: []string{"-c", "exit 9"}})
 	var failure *Failure
 	if !errors.As(err, &failure) || failure.LogPath != "" || failure.LogProblem != "debug directory path contains a symbolic link" {
 		t.Fatalf("failure = %#v, err = %v", failure, err)
@@ -137,7 +137,7 @@ func TestDebugDirectoryRejectsWrongTypeAndPermissions(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv(DebugDirectoryEnvironment, path)
-			err := Run(context.Background(), Spec{Operation: "test failure", Executable: "sh", Arguments: []string{"-c", "exit 4"}})
+			err := Run(t.Context(), Spec{Operation: "test failure", Executable: "sh", Arguments: []string{"-c", "exit 4"}})
 			var failure *Failure
 			if !errors.As(err, &failure) || failure.LogProblem != test.problem || failure.LogPath != "" {
 				t.Fatalf("failure = %#v", failure)
@@ -158,7 +158,7 @@ func TestRelativeDebugDirectoryProducesRelativeArtifactPath(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	t.Setenv(DebugDirectoryEnvironment, filepath.Join(".state", "debug"))
-	err := Run(context.Background(), Spec{Operation: "relative failure", Executable: "sh", Arguments: []string{"-c", "exit 2"}})
+	err := Run(t.Context(), Spec{Operation: "relative failure", Executable: "sh", Arguments: []string{"-c", "exit 2"}})
 	var failure *Failure
 	if !errors.As(err, &failure) || filepath.IsAbs(failure.LogPath) || !strings.HasPrefix(failure.LogPath, filepath.Join(".state", "debug")) {
 		t.Fatalf("relative failure = %#v", failure)
@@ -172,7 +172,7 @@ func TestMissingExecutableAndTimeoutAreLogged(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(DebugDirectoryEnvironment, directory)
 
-	err := Run(context.Background(), Spec{Operation: "missing command", Executable: filepath.Join(t.TempDir(), "absent")})
+	err := Run(t.Context(), Spec{Operation: "missing command", Executable: filepath.Join(t.TempDir(), "absent")})
 	var missing *Failure
 	if !errors.As(err, &missing) || missing.LogPath == "" || !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing failure = %#v, %v", missing, err)
@@ -182,7 +182,7 @@ func TestMissingExecutableAndTimeoutAreLogged(t *testing.T) {
 		t.Fatalf("missing log = %q, %v", data, err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	err = Run(ctx, Spec{Operation: "timeout command", Executable: "sleep", Arguments: []string{"5"}})
 	var timedOut *Failure
@@ -199,7 +199,7 @@ func TestFailureCapturePreservesStreaming(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(DebugDirectoryEnvironment, directory)
 	var stdout, stderr bytes.Buffer
-	err := Run(context.Background(), Spec{
+	err := Run(t.Context(), Spec{
 		Operation: "stream failure", Executable: "sh", Arguments: []string{"-c", "printf out; printf err >&2; exit 1"},
 		Stdout: &stdout, Stderr: &stderr,
 	})
@@ -219,7 +219,7 @@ func TestFailureCapturePreservesStreaming(t *testing.T) {
 func TestInvalidUTF8OutputIsBase64Encoded(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(DebugDirectoryEnvironment, directory)
-	err := Run(context.Background(), Spec{Operation: "binary failure", Executable: "sh", Arguments: []string{"-c", "printf '\\377'; exit 1"}})
+	err := Run(t.Context(), Spec{Operation: "binary failure", Executable: "sh", Arguments: []string{"-c", "printf '\\377'; exit 1"}})
 	var failure *Failure
 	if !errors.As(err, &failure) {
 		t.Fatal(err)
@@ -236,7 +236,7 @@ func TestInvalidUTF8OutputIsBase64Encoded(t *testing.T) {
 func TestInvalidUTF8ArgumentIsRecoverablyEncoded(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(DebugDirectoryEnvironment, directory)
-	err := Run(context.Background(), Spec{Operation: "binary argument", Executable: "sh", Arguments: []string{"-c", "exit 1", string([]byte{0xff})}})
+	err := Run(t.Context(), Spec{Operation: "binary argument", Executable: "sh", Arguments: []string{"-c", "exit 1", string([]byte{0xff})}})
 	var failure *Failure
 	if !errors.As(err, &failure) {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestConcurrentFailuresAllocateUniqueLogs(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			err := Run(context.Background(), Spec{Operation: "parallel failure", Executable: "sh", Arguments: []string{"-c", "exit 1"}})
+			err := Run(t.Context(), Spec{Operation: "parallel failure", Executable: "sh", Arguments: []string{"-c", "exit 1"}})
 			var failure *Failure
 			if !errors.As(err, &failure) || failure.LogPath == "" {
 				errorsByRun <- err
@@ -284,7 +284,7 @@ func TestConcurrentFailuresAllocateUniqueLogs(t *testing.T) {
 
 func TestOutputReturnsSuccessfulStdout(t *testing.T) {
 	t.Setenv(DebugDirectoryEnvironment, "")
-	data, err := Output(context.Background(), Spec{Operation: "test output", Executable: "sh", Arguments: []string{"-c", "printf result"}})
+	data, err := Output(t.Context(), Spec{Operation: "test output", Executable: "sh", Arguments: []string{"-c", "printf result"}})
 	if err != nil || string(data) != "result" {
 		t.Fatalf("Output = %q, %v", data, err)
 	}

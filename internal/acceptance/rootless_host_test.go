@@ -22,13 +22,13 @@ func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 	if os.Getenv("VM_ROOTLESS_INTEGRATION") != "1" {
 		t.Skip("set VM_ROOTLESS_INTEGRATION=1 under the installed vm AppArmor profile")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	store := state.New(t.TempDir())
 	runtimeDir := t.TempDir()
 	network := vmnetwork.NewLinuxManager(store, runtimeDir)
 	backend := qemubackend.New(runtimeDir)
-	if err := store.AddNetwork(domain.Network{ID: "data-network", Name: "data", Bridge: "vmbdata", MTU: 1400, CreatedAt: time.Now()}); err != nil {
+	if err := store.AddNetwork(t.Context(), domain.Network{ID: "data-network", Name: "data", Bridge: "vmbdata", MTU: 1400, CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -37,7 +37,7 @@ func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 			ID: id, Name: name, Arch: "x86_64", CPUs: 1, MemoryMiB: 128,
 			NICs: nics, State: domain.MachineStopped, CreatedAt: time.Now(),
 		}
-		if err := store.Add(machine); err != nil {
+		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 		attachment, err := network.Prepare(ctx, machine)
@@ -51,7 +51,7 @@ func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 		}
 		machine.Runtime = runtime
 		machine.State = domain.MachineRunning
-		if _, err := store.Update(machine.ID, func(current *domain.Machine) error {
+		if _, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
 			*current = machine
 			return nil
 		}); err != nil {
@@ -62,16 +62,17 @@ func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 			if err == nil {
 				_ = syscall.Kill(pid, syscall.SIGKILL)
 			}
-			_, _ = store.Update(machine.ID, func(current *domain.Machine) error {
+			_, _ = store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
 				current.State = domain.MachineStopped
 				current.Runtime = nil
 				return nil
 			})
+
 			attachment := domain.NetworkAttachment{NamespacePID: runtime.NamespacePID}
 			for _, nic := range runtime.NICs {
 				attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
 			}
-			_ = network.Release(context.Background(), attachment)
+			_ = network.Release(t.Context(), attachment)
 		})
 		return machine
 	}

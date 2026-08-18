@@ -49,9 +49,9 @@ func (exit *commandExit) Error() string {
 	return exit.cause.Error()
 }
 
-func actionFor(operation func([]string) int) urfavecli.ActionFunc {
-	return func(_ context.Context, command *urfavecli.Command) error {
-		code := operation(command.Args().Slice())
+func actionFor(operation func(context.Context, []string) int) urfavecli.ActionFunc {
+	return func(ctx context.Context, command *urfavecli.Command) error {
+		code := operation(ctx, command.Args().Slice())
 		if code == 0 {
 			return nil
 		}
@@ -59,9 +59,9 @@ func actionFor(operation func([]string) int) urfavecli.ActionFunc {
 	}
 }
 
-func commandActionFor(operation func(*urfavecli.Command) int) urfavecli.ActionFunc {
-	return func(_ context.Context, command *urfavecli.Command) error {
-		code := operation(command)
+func commandActionFor(operation func(context.Context, *urfavecli.Command) int) urfavecli.ActionFunc {
+	return func(ctx context.Context, command *urfavecli.Command) error {
+		code := operation(ctx, command)
 		if code == 0 {
 			return nil
 		}
@@ -69,7 +69,7 @@ func commandActionFor(operation func(*urfavecli.Command) int) urfavecli.ActionFu
 	}
 }
 
-func leaf(name, usage, argsUsage string, operation func([]string) int, options ...urfavecli.Flag) *urfavecli.Command {
+func leaf(name, usage, argsUsage string, operation func(context.Context, []string) int, options ...urfavecli.Flag) *urfavecli.Command {
 	return &urfavecli.Command{
 		Name:         name,
 		Usage:        usage,
@@ -80,7 +80,7 @@ func leaf(name, usage, argsUsage string, operation func([]string) int, options .
 	}
 }
 
-func commandLeaf(name, usage, argsUsage string, operation func(*urfavecli.Command) int, options ...urfavecli.Flag) *urfavecli.Command {
+func commandLeaf(name, usage, argsUsage string, operation func(context.Context, *urfavecli.Command) int, options ...urfavecli.Flag) *urfavecli.Command {
 	return &urfavecli.Command{
 		Name:         name,
 		Usage:        usage,
@@ -147,11 +147,11 @@ func (c *CLI) harness() *urfavecli.Command {
 	}
 
 	imageListOptions := []urfavecli.Flag{boolOption("quiet", "print only image IDs", "q")}
-	imageListCommand := withAliases(commandLeaf("list", "list images", "", func(command *urfavecli.Command) int {
-		return c.imagesList(command.Args().Slice(), command.Bool("quiet"))
+	imageListCommand := withAliases(commandLeaf("list", "list images", "", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"))
 	}, imageListOptions...), "ls")
-	imageDeleteCommand := withAliases(commandLeaf("delete", "delete images", "<name|hash> [name|hash...]", func(command *urfavecli.Command) int {
-		return c.imagesDelete(command.Args().Slice(), command.Bool("force"))
+	imageDeleteCommand := withAliases(commandLeaf("delete", "delete images", "<name|hash> [name|hash...]", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.imagesDelete(ctx, command.Args().Slice(), command.Bool("force"))
 	}, boolOption("force", "destroy dependent machines and their storage", "f")), "rm")
 	imageCommand := &urfavecli.Command{
 		Name:      "image",
@@ -159,28 +159,28 @@ func (c *CLI) harness() *urfavecli.Command {
 		Usage:     "manage versioned images",
 		UsageText: "vm image [--quiet] | vm image <command> [options]",
 		Flags:     imageListOptions,
-		Action: commandActionFor(func(command *urfavecli.Command) int {
-			return c.imagesList(command.Args().Slice(), command.Bool("quiet"))
+		Action: commandActionFor(func(ctx context.Context, command *urfavecli.Command) int {
+			return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"))
 		}),
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
 			imageListCommand,
 			imageDeleteCommand,
-			commandLeaf("export", "export an image artifact", "<name|hash>", func(command *urfavecli.Command) int {
-				return c.imageExport(command.Args().Slice(), command.String("output"))
+			commandLeaf("export", "export an image artifact", "<name|hash>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.imageExport(ctx, command.Args().Slice(), command.String("output"))
 			}, fileOption("output", "", "artifact output path or '-'")),
-			commandLeaf("import", "import an image artifact", "<path|->", func(command *urfavecli.Command) int {
-				return c.imageImport(command.Args().Slice(), command.String("tag"), command.Bool("replace"))
+			commandLeaf("import", "import an image artifact", "<path|->", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.imageImport(ctx, command.Args().Slice(), command.String("tag"), command.Bool("replace"))
 			}, stringOption("tag", "", "local image name"), boolOption("replace", "replace the current local tag")),
-			commandLeaf("login", "store registry credentials", "<registry>", func(command *urfavecli.Command) int {
-				return c.imageLogin(command.Args().Slice(), command.String("username"), command.Bool("password-stdin"))
+			commandLeaf("login", "store registry credentials", "<registry>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.imageLogin(ctx, command.Args().Slice(), command.String("username"), command.Bool("password-stdin"))
 			}, stringOption("username", "", "registry username"), boolOption("password-stdin", "read the registry secret from standard input")),
 			leaf("logout", "remove registry credentials", "<registry>", c.imageLogout),
-			commandLeaf("push", "push an image to an OCI registry", "<name|hash> <registry/repository:tag>", func(command *urfavecli.Command) int {
-				return c.imagePush(command.Args().Slice(), command.Bool("replace"))
+			commandLeaf("push", "push an image to an OCI registry", "<name|hash> <registry/repository:tag>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.imagePush(ctx, command.Args().Slice(), command.Bool("replace"))
 			}, boolOption("replace", "replace an existing remote tag")),
-			commandLeaf("pull", "pull an image from an OCI registry", "<registry/repository:tag|@digest>", func(command *urfavecli.Command) int {
-				return c.imagePull(command.Args().Slice(), command.String("tag"), command.Bool("replace"))
+			commandLeaf("pull", "pull an image from an OCI registry", "<registry/repository:tag|@digest>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.imagePull(ctx, command.Args().Slice(), command.String("tag"), command.Bool("replace"))
 			}, stringOption("tag", "", "local image name"), boolOption("replace", "replace the current local tag")),
 			leaf("prune", "remove unreferenced image versions", "", c.imagesPrune),
 		},
@@ -192,8 +192,8 @@ func (c *CLI) harness() *urfavecli.Command {
 		Action:       actionFor(c.networkPair),
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
-			commandLeaf("offer", "create a pairing offer", "<network>", func(command *urfavecli.Command) int {
-				return c.networkPairOffer(command.Args().Slice(), pairOfferOptions{
+			commandLeaf("offer", "create a pairing offer", "<network>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkPairOffer(ctx, command.Args().Slice(), pairOfferOptions{
 					advertise: command.String("advertise"), listenPort: command.Int("listen-port"),
 					mtu: command.Int("mtu"), quiet: command.Bool("quiet"),
 				})
@@ -201,8 +201,8 @@ func (c *CLI) harness() *urfavecli.Command {
 				stringOption("advertise", "", "numeric endpoint advertised to the peer"),
 				intOption("listen-port", 51820, "local WireGuard UDP listen port"), intOption("mtu", 0, "WireGuard interface MTU (default: network MTU plus encapsulation overhead)"),
 				boolOption("quiet", "print only the offer token", "q")),
-			commandLeaf("accept", "accept a pairing offer", "<network> <offer-token>", func(command *urfavecli.Command) int {
-				return c.networkPairAccept(command.Args().Slice(), pairAcceptOptions{
+			commandLeaf("accept", "accept a pairing offer", "<network> <offer-token>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkPairAccept(ctx, command.Args().Slice(), pairAcceptOptions{
 					advertise: command.String("advertise"), listenPort: command.Int("listen-port"),
 					keepalive: command.Duration("persistent-keepalive"), yes: command.Bool("yes"), quiet: command.Bool("quiet"),
 				})
@@ -210,13 +210,13 @@ func (c *CLI) harness() *urfavecli.Command {
 				stringOption("advertise", "", "optional numeric endpoint advertised to the peer"),
 				intOption("listen-port", 0, "fixed local WireGuard UDP port"), durationOption("persistent-keepalive", 0, "WireGuard persistent keepalive interval"),
 				boolOption("yes", "confirm the displayed fingerprint"), boolOption("quiet", "print only the response token", "q")),
-			commandLeaf("complete", "complete a pairing handshake", "<network> <response-token>", func(command *urfavecli.Command) int {
-				return c.networkPairComplete(command.Args().Slice(), command.Bool("yes"))
+			commandLeaf("complete", "complete a pairing handshake", "<network> <response-token>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkPairComplete(ctx, command.Args().Slice(), command.Bool("yes"))
 			},
 				boolOption("yes", "confirm the displayed fingerprint")),
 			leaf("decode", "decode a pairing token", "<token>", c.networkPairDecode),
-			commandLeaf("endpoints", "list endpoint candidates", "", func(command *urfavecli.Command) int {
-				return c.networkPairEndpoints(command.Args().Slice(), command.Int("port"), command.Bool("json"))
+			commandLeaf("endpoints", "list endpoint candidates", "", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkPairEndpoints(ctx, command.Args().Slice(), command.Int("port"), command.Bool("json"))
 			},
 				intOption("port", 51820, "advertised UDP port"), boolOption("json", "print JSON")),
 			withAliases(leaf("list", "list network pairs", "", c.networkPairList), "ls"),
@@ -234,15 +234,15 @@ func (c *CLI) harness() *urfavecli.Command {
 		Action:       actionFor(c.network),
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
-			commandLeaf("create", "create a network", "<name>", func(command *urfavecli.Command) int {
-				return c.networkCreate(command.Args().Slice(), command.Int("mtu"))
+			commandLeaf("create", "create a network", "<name>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkCreate(ctx, command.Args().Slice(), command.Int("mtu"))
 			}, intOption("mtu", 1500, "network MTU")),
 			withAliases(leaf("list", "list networks", "", c.networkList), "ls"),
-			commandLeaf("inspect", "inspect a network", "<network>", func(command *urfavecli.Command) int {
-				return c.networkInspect(command.Args().Slice(), command.String("format"))
+			commandLeaf("inspect", "inspect a network", "<network>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkInspect(ctx, command.Args().Slice(), command.String("format"))
 			}, stringOption("format", "text", "output format: text or json")),
-			commandLeaf("export", "export a network to the host", "<network>", func(command *urfavecli.Command) int {
-				return c.networkExport(command.Args().Slice(), command.String("format"))
+			commandLeaf("export", "export a network to the host", "<network>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkExport(ctx, command.Args().Slice(), command.String("format"))
 			}, stringOption("format", "text", "output format: text or json")),
 			withAliases(leaf("unexport", "hide a network export", "<network>", c.networkHide), "hide"),
 			leaf("reconcile", "reconcile network runtime state", "", c.networkReconcile),
@@ -253,9 +253,9 @@ func (c *CLI) harness() *urfavecli.Command {
 
 	stackFile := fileOption("f", "vm.yaml", "stack YAML file")
 	stackLeaf := func(name, usage, argsUsage string, options ...urfavecli.Flag) *urfavecli.Command {
-		return commandLeaf(name, usage, argsUsage, func(command *urfavecli.Command) int {
+		return commandLeaf(name, usage, argsUsage, func(ctx context.Context, command *urfavecli.Command) int {
 			args := append([]string{name}, command.Args().Slice()...)
-			return c.stack(args, stackOptions{
+			return c.stack(ctx, args, stackOptions{
 				file: command.String("f"), buildImages: command.Bool("build"), forceDown: command.Bool("force"),
 				checkHealth: command.Bool("check"), quiet: command.Bool("quiet"), checkTimeout: command.Duration("timeout"),
 			})
@@ -265,8 +265,8 @@ func (c *CLI) harness() *urfavecli.Command {
 		Name:  "stack",
 		Usage: "manage a declarative YAML stack",
 		Flags: []urfavecli.Flag{stackFile},
-		Action: commandActionFor(func(command *urfavecli.Command) int {
-			return c.stack(command.Args().Slice(), stackOptions{file: command.String("f"), checkTimeout: 2 * time.Minute})
+		Action: commandActionFor(func(ctx context.Context, command *urfavecli.Command) int {
+			return c.stack(ctx, command.Args().Slice(), stackOptions{file: command.String("f"), checkTimeout: 2 * time.Minute})
 		}),
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
@@ -305,12 +305,12 @@ func (c *CLI) harness() *urfavecli.Command {
 			return ctx, nil
 		},
 		Commands: []*urfavecli.Command{
-			commandLeaf("deps", "inspect or install host dependencies", "", func(command *urfavecli.Command) int {
-				return c.hostDeps(command.Args().Slice(), command.Bool("install"), command.Bool("build-tools"))
+			commandLeaf("deps", "inspect or install host dependencies", "", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.hostDeps(ctx, command.Args().Slice(), command.Bool("install"), command.Bool("build-tools"))
 			},
 				boolOption("install", "install required runtime packages"), boolOption("build-tools", "include optional image-build system packages")),
-			commandLeaf("setup", "configure the host for vm", "", func(command *urfavecli.Command) int {
-				return c.hostSetup(command.Args().Slice(), host.SetupOptions{
+			commandLeaf("setup", "configure the host for vm", "", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.hostSetup(ctx, command.Args().Slice(), host.SetupOptions{
 					Apply: command.Bool("apply"), Development: command.Bool("development"),
 					SkipDeps: command.Bool("skip-deps"), UserID: command.Int("user-id"),
 				})
@@ -320,39 +320,39 @@ func (c *CLI) harness() *urfavecli.Command {
 		},
 	}
 
-	createCommand := commandLeaf("create", "create a machine definition", "", func(command *urfavecli.Command) int {
-		return c.create(command.Args().Slice(), createOptions{
+	createCommand := commandLeaf("create", "create a machine definition", "", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.create(ctx, command.Args().Slice(), createOptions{
 			name: command.String("name"), networks: command.StringSlice("network"), ips: command.StringSlice("ip"),
 			macs: command.StringSlice("mac"), image: command.String("image"), profile: command.String("profile"),
 			arch: command.String("arch"), cpus: command.Int("cpus"), memory: command.Int("memory"),
 			allowEgress: command.Bool("allow-egress"), probesFile: command.String("probes-file"),
 		})
 	}, createFlags...)
-	listCommand := withAliases(commandLeaf("list", "list machines", "", func(command *urfavecli.Command) int {
-		return c.list(command.Args().Slice(), command.Bool("quiet"))
+	listCommand := withAliases(commandLeaf("list", "list machines", "", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.list(ctx, command.Args().Slice(), command.Bool("quiet"))
 	}, boolOption("quiet", "print only machine IDs", "q")), "ls")
-	cloneCommand := commandLeaf("clone", "clone a stopped machine", "<machine>", func(command *urfavecli.Command) int {
-		return c.clone(command.Args().Slice(), command.String("name"))
+	cloneCommand := commandLeaf("clone", "clone a stopped machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.clone(ctx, command.Args().Slice(), command.String("name"))
 	}, stringOption("name", "", "new machine name"))
-	destroyCommand := withAliases(commandLeaf("destroy", "destroy machines", "<machine> [machine...]", func(command *urfavecli.Command) int {
-		return c.destroy(command.Args().Slice(), command.Bool("force"))
+	destroyCommand := withAliases(commandLeaf("destroy", "destroy machines", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.destroy(ctx, command.Args().Slice(), command.Bool("force"))
 	}, boolOption("force", "force immediate termination of running machines", "f")), "rm")
-	runCommand := commandLeaf("run", "create and start a machine from an image", "[image]", func(command *urfavecli.Command) int {
-		return c.run(command.Args().Slice(), runOptions{
+	runCommand := commandLeaf("run", "create and start a machine from an image", "[image]", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.run(ctx, command.Args().Slice(), runOptions{
 			name: command.String("name"), networks: command.StringSlice("network"), ips: command.StringSlice("ip"),
 			macs: command.StringSlice("mac"), publications: command.StringSlice("publish"), allowEgress: command.Bool("allow-egress"),
 			probesFile: command.String("probes-file"), waitReady: command.Bool("wait-ready"), readyTimeout: command.Duration("ready-timeout"),
 			attach: command.Bool("attach"), profile: command.String("profile"), cpus: command.Int("cpus"), memory: command.Int("memory"),
 		})
 	}, runFlags...)
-	healthCommand := commandLeaf("health", "actively check machine health", "<machine> [machine...]", func(command *urfavecli.Command) int {
-		return c.health(command.Args().Slice(), healthOptions{
+	healthCommand := commandLeaf("health", "actively check machine health", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.health(ctx, command.Args().Slice(), healthOptions{
 			wait: command.Bool("wait"), timeout: command.Duration("timeout"), quiet: command.Bool("quiet"),
 		})
 	}, boolOption("wait", "retry until healthy"), durationOption("timeout", 2*time.Minute, "overall health-check deadline"),
 		boolOption("quiet", "print stable name and status fields only", "q"))
-	buildCommand := commandLeaf("build", "build and tag an image", "<directory>", func(command *urfavecli.Command) int {
-		return c.build(command.Args().Slice(), command.String("t"))
+	buildCommand := commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.build(ctx, command.Args().Slice(), command.String("t"))
 	}, stringOption("t", "", "image tag"))
 
 	root := &urfavecli.Command{
@@ -434,11 +434,11 @@ func (c *CLI) harness() *urfavecli.Command {
 			},
 			leaf("unpublish", "remove a host-loopback TCP publication", "<host-port>[/tcp]", c.unpublish),
 			runCommand,
-			leaf("start", "start a stopped machine", "<machine>", func(args []string) int { return c.lifecycle("start", args) }),
-			leaf("stop", "stop a running machine", "<machine>", func(args []string) int { return c.lifecycle("stop", args) }),
-			leaf("kill", "force-stop a running or frozen machine", "<machine>", func(args []string) int { return c.lifecycle("kill", args) }),
-			leaf("freeze", "freeze a running machine", "<machine>", func(args []string) int { return c.lifecycle("freeze", args) }),
-			leaf("unfreeze", "resume a frozen machine", "<machine>", func(args []string) int { return c.lifecycle("unfreeze", args) }),
+			leaf("start", "start a stopped machine", "<machine>", func(ctx context.Context, args []string) int { return c.lifecycle(ctx, "start", args) }),
+			leaf("stop", "stop a running machine", "<machine>", func(ctx context.Context, args []string) int { return c.lifecycle(ctx, "stop", args) }),
+			leaf("kill", "force-stop a running or frozen machine", "<machine>", func(ctx context.Context, args []string) int { return c.lifecycle(ctx, "kill", args) }),
+			leaf("freeze", "freeze a running machine", "<machine>", func(ctx context.Context, args []string) int { return c.lifecycle(ctx, "freeze", args) }),
+			leaf("unfreeze", "resume a frozen machine", "<machine>", func(ctx context.Context, args []string) int { return c.lifecycle(ctx, "unfreeze", args) }),
 			{
 				Name: "shell", Usage: "open a shell or run a command in a machine", UsageText: "vm shell <machine> [-- <command> [args...]]",
 				SkipFlagParsing: true, OnUsageError: frameworkUsageError,
@@ -458,14 +458,14 @@ func (c *CLI) harness() *urfavecli.Command {
 			leaf("profiles", "alias for 'profile list'", "", c.profiles),
 			stackCommand,
 			leaf("completion", "generate a shell completion script", "<bash|zsh|fish>", c.completion),
-			leaf("doctor", "check host readiness", "", func(args []string) int {
+			leaf("doctor", "check host readiness", "", func(ctx context.Context, args []string) int {
 				if len(args) != 0 {
 					return c.usageFail(unexpectedArguments("vm doctor", args, "vm doctor"))
 				}
-				return c.doctor()
+				return c.doctor(ctx)
 			}),
 			hostCommand,
-			leaf("version", "print the version", "", func(args []string) int {
+			leaf("version", "print the version", "", func(_ context.Context, args []string) int {
 				if len(args) != 0 {
 					return c.usageFail(unexpectedArguments("vm version", args, "vm version"))
 				}

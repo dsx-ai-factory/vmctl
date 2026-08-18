@@ -12,9 +12,9 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 )
 
-func (c *CLI) publish(args []string) int {
+func (c *CLI) publish(ctx context.Context, args []string) int {
 	if len(args) > 0 && (args[0] == "list" || args[0] == "ls") {
-		return c.publishList(args[1:])
+		return c.publishList(ctx, args[1:])
 	}
 	if len(args) != 1 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "publication is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm publish"}, {Label: "usage", Value: "vm publish <host-port>:<machine>:<guest-port>"}}})
@@ -23,10 +23,10 @@ func (c *CLI) publish(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	result, err := c.machineService().Publish(ctx, target, publication)
 	if err != nil {
@@ -36,7 +36,7 @@ func (c *CLI) publish(args []string) int {
 	return 0
 }
 
-func (c *CLI) unpublish(args []string) int {
+func (c *CLI) unpublish(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "host port is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm unpublish"}, {Label: "usage", Value: "vm unpublish <host-port>[/tcp]"}}})
 	}
@@ -44,10 +44,10 @@ func (c *CLI) unpublish(args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	result, err := c.machineService().Unpublish(ctx, hostPort)
 	if err != nil {
@@ -57,18 +57,18 @@ func (c *CLI) unpublish(args []string) int {
 	return 0
 }
 
-func (c *CLI) publishList(args []string) int {
+func (c *CLI) publishList(ctx context.Context, args []string) int {
 	if len(args) > 1 {
 		return c.usageFail(unexpectedArguments("vm publish list", args[1:], "vm publish list [machine]"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
 	target := ""
 	if len(args) == 1 {
 		target = args[0]
 	}
-	publications, err := c.machineService().ListPublications(target)
+	publications, err := c.machineService().ListPublications(ctx, target)
 	if err != nil {
 		return c.fail(err)
 	}

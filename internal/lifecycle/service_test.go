@@ -21,12 +21,12 @@ type fakeNetwork struct{}
 
 type catalogNetwork struct{ store *state.Store }
 
-func (n catalogNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
-	_, err := n.store.EnsureDefaultNetwork(domain.Network{ID: "network", Name: "default"})
+func (n catalogNetwork) Prepare(ctx context.Context, _ domain.Machine) (domain.NetworkAttachment, error) {
+	_, err := n.store.EnsureDefaultNetwork(ctx, domain.Network{ID: "network", Name: "default"})
 	return domain.NetworkAttachment{}, err
 }
-func (n catalogNetwork) Release(context.Context, domain.NetworkAttachment) error {
-	_, err := n.store.List()
+func (n catalogNetwork) Release(ctx context.Context, _ domain.NetworkAttachment) error {
+	_, err := n.store.List(ctx)
 	return err
 }
 func (catalogNetwork) Destroy(context.Context, domain.Network) error { return nil }
@@ -68,12 +68,12 @@ func (b *fakeBackend) Unpublish(context.Context, domain.Machine, domain.PortPubl
 
 func TestLifecycleTransitions(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	backend := &fakeBackend{}
 	service := MachineService{transitions: transitionService{Store: store, Backend: backend}}
-	ctx := context.Background()
+	ctx := t.Context()
 
 	running, err := service.Start(ctx, "b")
 	if err != nil || running.State != domain.MachineRunning || running.Runtime == nil {
@@ -98,11 +98,11 @@ func TestLifecycleTransitions(t *testing.T) {
 
 func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
 		t.Fatal(err)
 	}
 	backend := &fakeBackend{}
-	_, err := (MachineService{transitions: transitionService{Store: store, Backend: backend}}).Stop(context.Background(), "node")
+	_, err := (MachineService{transitions: transitionService{Store: store, Backend: backend}}).Stop(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,10 +113,10 @@ func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
 
 func TestLifecycleStateErrorIsStructured(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := (MachineService{transitions: transitionService{Store: store, Backend: &fakeBackend{}}}).Freeze(context.Background(), "node")
+	_, err := (MachineService{transitions: transitionService{Store: store, Backend: &fakeBackend{}}}).Freeze(t.Context(), "node")
 	want := "machine cannot be frozen\n" +
 		"  machine: node\n" +
 		"  current state: stopped\n" +
@@ -132,11 +132,11 @@ func TestLifecycleStateErrorIsStructured(t *testing.T) {
 
 func TestKillFrozenImmediatelyStopsMachine(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
 		t.Fatal(err)
 	}
 	backend := &fakeBackend{}
-	machine, err := (MachineService{transitions: transitionService{Store: store, Backend: backend}}).Kill(context.Background(), "node")
+	machine, err := (MachineService{transitions: transitionService{Store: store, Backend: backend}}).Kill(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,13 +150,13 @@ func TestKillFrozenImmediatelyStopsMachine(t *testing.T) {
 
 func TestStartAllowsNetworkManagerToUpdateCatalog(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	service := MachineService{transitions: transitionService{Store: store, Backend: &fakeBackend{}, Network: catalogNetwork{store: store}}}
 	done := make(chan error, 1)
 	go func() {
-		_, err := service.Start(context.Background(), "node")
+		_, err := service.Start(t.Context(), "node")
 		done <- err
 	}()
 	select {
@@ -171,7 +171,7 @@ func TestStartAllowsNetworkManagerToUpdateCatalog(t *testing.T) {
 
 func TestStopAllowsNetworkManagerToReadCatalog(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{
+	if err := store.Add(t.Context(), domain.Machine{
 		ID: "id", Name: "node", State: domain.MachineRunning,
 		Runtime: &domain.Runtime{QMPPath: "/qmp", NICs: []domain.RuntimeNIC{{Tap: "vmttest"}}},
 	}); err != nil {
@@ -180,7 +180,7 @@ func TestStopAllowsNetworkManagerToReadCatalog(t *testing.T) {
 	service := MachineService{transitions: transitionService{Store: store, Backend: &fakeBackend{}, Network: catalogNetwork{store: store}}}
 	done := make(chan error, 1)
 	go func() {
-		_, err := service.Stop(context.Background(), "node")
+		_, err := service.Stop(t.Context(), "node")
 		done <- err
 	}()
 	select {

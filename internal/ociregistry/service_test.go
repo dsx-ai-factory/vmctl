@@ -28,7 +28,7 @@ func TestServicePushPullAndTagReplacement(t *testing.T) {
 	}
 	service := Service{}
 	firstPath, firstHash := writeTestVMI(t, "first disk")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	first, err := service.Push(ctx, reference, firstPath, firstHash, "x86_64", false)
 	if err != nil {

@@ -17,9 +17,9 @@ var ErrInvalidDestructionPlan = errors.New("invalid machine destruction plan")
 
 type DestructionStore interface {
 	Dir() string
-	Resolve(string) (domain.Machine, error)
+	Resolve(context.Context, string) (domain.Machine, error)
 	ValidateMachineRemoval(domain.Machine) error
-	Remove(string) (domain.Machine, error)
+	Remove(context.Context, string) (domain.Machine, error)
 }
 
 type DestructionRequest struct {
@@ -86,11 +86,11 @@ type destructionService struct {
 	removeStorage func(string) error
 }
 
-func (s destructionService) Plan(request DestructionRequest) (DestructionPlan, error) {
+func (s destructionService) Plan(ctx context.Context, request DestructionRequest) (DestructionPlan, error) {
 	if s.Store == nil {
 		return DestructionPlan{}, invalidDestructionPlan("machine store is unavailable")
 	}
-	machine, err := s.Store.Resolve(request.Target)
+	machine, err := s.Store.Resolve(ctx, request.Target)
 	if err != nil {
 		return DestructionPlan{}, err
 	}
@@ -131,7 +131,7 @@ func (s destructionService) Plan(request DestructionRequest) (DestructionPlan, e
 		plan.steps = append(plan.steps, StepClearPortPublications)
 	}
 	if request.Force && (machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen) {
-		killPlan, err := s.Transitions.PlanKill(machine.ID)
+		killPlan, err := s.Transitions.PlanKill(ctx, machine.ID)
 		if err != nil {
 			return DestructionPlan{}, err
 		}
@@ -149,7 +149,7 @@ func (s destructionService) Apply(ctx context.Context, plan DestructionPlan) (do
 	if err := s.validatePlan(plan); err != nil {
 		return domain.Machine{}, err
 	}
-	machine, err := s.Store.Resolve(plan.snapshot.MachineID)
+	machine, err := s.Store.Resolve(ctx, plan.snapshot.MachineID)
 	if err != nil {
 		return domain.Machine{}, err
 	}
@@ -167,7 +167,7 @@ func (s destructionService) Apply(ctx context.Context, plan DestructionPlan) (do
 			return domain.Machine{}, err
 		}
 	}
-	removed, err := s.Store.Remove(machine.ID)
+	removed, err := s.Store.Remove(ctx, machine.ID)
 	if err != nil {
 		return domain.Machine{}, err
 	}

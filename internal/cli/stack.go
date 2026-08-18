@@ -29,7 +29,7 @@ type stackOptions struct {
 	checkTimeout time.Duration
 }
 
-func (c *CLI) stack(args []string, options stackOptions) int {
+func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) int {
 	if len(args) == 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|up|ps|stop|down> [-f vm.yaml]"}}, Hint: "run 'vm help' to see available commands"})
 	}
@@ -65,7 +65,7 @@ func (c *CLI) stack(args []string, options stackOptions) int {
 		return c.fail(err)
 	}
 	if command == "up" || command == "ps" || command == "stop" || command == "down" {
-		if err := c.reconcileRuntimeState(); err != nil {
+		if err := c.reconcileRuntimeState(ctx); err != nil {
 			return c.fail(err)
 		}
 	}
@@ -84,23 +84,23 @@ func (c *CLI) stack(args []string, options stackOptions) int {
 		}
 		return 0
 	case "build":
-		return c.stackBuild(config, positionals)
+		return c.stackBuild(ctx, config, positionals)
 	case "up":
-		return c.stackUp(config, options.buildImages)
+		return c.stackUp(ctx, config, options.buildImages)
 	case "ps":
-		return c.stackPS(config, options.checkHealth, options.quiet, options.checkTimeout)
+		return c.stackPS(ctx, config, options.checkHealth, options.quiet, options.checkTimeout)
 	case "stop":
-		return c.stackStop(config, positionals)
+		return c.stackStop(ctx, config, positionals)
 	case "down":
-		return c.stackDown(config, options.forceDown)
+		return c.stackDown(ctx, config, options.forceDown)
 	}
 	return 2
 }
 
-func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
+func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []string) int {
 	if len(selected) == 0 {
 		for _, tag := range vmstack.SortedKeys(config.Images) {
-			if code := c.build([]string{config.Images[tag].Build}, tag); code != 0 {
+			if code := c.build(ctx, []string{config.Images[tag].Build}, tag); code != 0 {
 				return code
 			}
 		}
@@ -111,7 +111,7 @@ func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 			}
 		}
 		for _, name := range vmstack.SortedKeys(profiles) {
-			if code := c.profileBuild([]string{name}); code != 0 {
+			if code := c.profileBuild(ctx, []string{name}); code != 0 {
 				return code
 			}
 		}
@@ -119,19 +119,19 @@ func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 	}
 	for _, target := range selected {
 		if image, ok := config.Images[target]; ok {
-			if code := c.build([]string{image.Build}, target); code != 0 {
+			if code := c.build(ctx, []string{image.Build}, target); code != 0 {
 				return code
 			}
 			continue
 		}
 		if vm, ok := config.VMs[target]; ok && vm.Profile != "" {
-			if code := c.profileBuild([]string{vm.Profile}); code != 0 {
+			if code := c.profileBuild(ctx, []string{vm.Profile}); code != 0 {
 				return code
 			}
 			continue
 		}
 		if strings.Contains(target, "/") {
-			if code := c.profileBuild([]string{target}); code != 0 {
+			if code := c.profileBuild(ctx, []string{target}); code != 0 {
 				return code
 			}
 			continue
@@ -141,7 +141,7 @@ func (c *CLI) stackBuild(config vmstack.Config, selected []string) int {
 	return 0
 }
 
-func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
+func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) int {
 	resolvedEnvironments := make(map[string]map[string]string, len(config.VMs))
 	for _, name := range vmstack.SortedKeys(config.VMs) {
 		resolved, err := config.VMs[name].ResolveEnv(os.LookupEnv)
@@ -155,27 +155,27 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 		resolvedEnvironments[name] = resolved
 	}
 	service := c.stackService()
-	targets, err := service.ResolveUp(config)
+	targets, err := service.ResolveUp(ctx, config)
 	if err != nil {
 		return c.fail(err)
 	}
 	if rebuild {
-		if code := c.stackBuild(config, nil); code != 0 {
+		if code := c.stackBuild(ctx, config, nil); code != 0 {
 			return code
 		}
 	} else {
 		for _, tag := range vmstack.SortedKeys(config.Images) {
-			if _, err := c.Store.ResolveImage(tag); err != nil {
+			if _, err := c.Store.ResolveImage(ctx, tag); err != nil {
 				if !errors.Is(err, identifier.ErrNotFound) {
 					return c.fail(err)
 				}
-				if code := c.stackBuild(config, []string{tag}); code != 0 {
+				if code := c.stackBuild(ctx, config, []string{tag}); code != 0 {
 					return code
 				}
 			}
 		}
 	}
-	profileCtx, profileCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	profileCtx, profileCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer profileCancel()
 	request := vmstack.UpRequest{Config: config, Machines: make(map[string]vmstack.ResolvedMachine, len(config.VMs))}
 	plannedNetworks := targets.Networks()
@@ -199,7 +199,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "resolved stack machine target is missing", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "machine", Value: name}}})
 		}
 		spec, err := c.resolveStackMachineSpec(
-			config, name, vm, target.ID, image, definition, resolvedEnvironments[name], plannedNetworks,
+			ctx, config, name, vm, target.ID, image, definition, resolvedEnvironments[name], plannedNetworks,
 		)
 		if err != nil {
 			return c.fail(err)
@@ -219,7 +219,7 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	result, err := service.ApplyUp(context.Background(), plan, request)
+	result, err := service.ApplyUp(ctx, plan, request)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -229,12 +229,12 @@ func (c *CLI) stackUp(config vmstack.Config, rebuild bool) int {
 	return 0
 }
 
-func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
+func (c *CLI) warnStackExportDrift(ctx context.Context, config vmstack.Config) error {
 	manager, ok := c.Network.(vmnetwork.ExportManager)
 	if !ok {
 		return nil
 	}
-	networks, err := c.Store.ListNetworks()
+	networks, err := c.Store.ListNetworks(ctx)
 	if err != nil {
 		return err
 	}
@@ -253,7 +253,7 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 			wanted[network.Name] = struct{}{}
 		}
 	}
-	exports, err := c.Store.ListNetworkExports()
+	exports, err := c.Store.ListNetworkExports(ctx)
 	if err != nil {
 		return err
 	}
@@ -269,7 +269,7 @@ func (c *CLI) warnStackExportDrift(config vmstack.Config) error {
 		if !exists || export.DesiredState != domain.ExportVisible {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		observed, observeErr := manager.Observe(ctx, network, export)
 		cancel()
 		if observeErr != nil {
@@ -289,7 +289,7 @@ func (c *CLI) waitStackReady(parent context.Context, target, rawTimeout string) 
 	if rawTimeout != "" {
 		timeout, _ = time.ParseDuration(rawTimeout)
 	}
-	machine, err := c.Store.Resolve(target)
+	machine, err := c.Store.Resolve(parent, target)
 	if err != nil {
 		return err
 	}
@@ -299,20 +299,20 @@ func (c *CLI) waitStackReady(parent context.Context, target, rawTimeout string) 
 		return c.Ready.Wait(ctx, machine)
 	}
 	observation, waitErr := c.Probes.Wait(ctx, machine, "readiness")
-	if saveErr := c.saveObservation(machine.ID, observation); saveErr != nil {
+	if saveErr := c.saveObservation(parent, machine.ID, observation); saveErr != nil {
 		return saveErr
 	}
 	return waitErr
 }
 
-func (c *CLI) stackPS(config vmstack.Config, checkHealth, quiet bool, timeout time.Duration) int {
-	machines, err := c.Store.List()
+func (c *CLI) stackPS(ctx context.Context, config vmstack.Config, checkHealth, quiet bool, timeout time.Duration) int {
+	machines, err := c.Store.List(ctx)
 	if err != nil {
 		return c.fail(err)
 	}
 	machines = stackMachines(config.Name, machines)
 	if checkHealth {
-		return c.stackPSCheck(machines, quiet, timeout)
+		return c.stackPSCheck(ctx, machines, quiet, timeout)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tSTATE\tIMAGE\tNETWORKS")
@@ -345,8 +345,8 @@ func stackMachines(stackName string, machines []domain.Machine) []domain.Machine
 	return selected
 }
 
-func (c *CLI) stackPSCheck(machines []domain.Machine, quiet bool, timeout time.Duration) int {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+func (c *CLI) stackPSCheck(ctx context.Context, machines []domain.Machine, quiet bool, timeout time.Duration) int {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	results := make([]stackHealthResult, len(machines))
@@ -419,7 +419,7 @@ func (c *CLI) checkStackMachineHealth(ctx context.Context, machine domain.Machin
 	observation := c.Probes.Check(ctx, machine, "health")
 	result.status = string(observation.Status)
 	result.detail = observation.Detail
-	if err := c.saveObservation(machine.ID, observation); err != nil {
+	if err := c.saveObservation(context.WithoutCancel(ctx), machine.ID, observation); err != nil {
 		result.err = err
 	}
 	return result
@@ -429,13 +429,13 @@ func oneLine(value string) string {
 	return strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(value)
 }
 
-func (c *CLI) stackStop(config vmstack.Config, selected []string) int {
+func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []string) int {
 	service := c.stackService()
-	plan, err := service.PlanStop(config, selected)
+	plan, err := service.PlanStop(ctx, config, selected)
 	if err != nil {
 		return c.fail(err)
 	}
-	result, err := service.ApplyStop(context.Background(), plan)
+	result, err := service.ApplyStop(ctx, plan)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -445,13 +445,13 @@ func (c *CLI) stackStop(config vmstack.Config, selected []string) int {
 	return 0
 }
 
-func (c *CLI) stackDown(config vmstack.Config, force bool) int {
+func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force bool) int {
 	service := c.stackService()
-	plan, err := service.PlanDown(config, vmstack.DownOptions{Force: force, Source: config.Source})
+	plan, err := service.PlanDown(ctx, config, vmstack.DownOptions{Force: force, Source: config.Source})
 	if err != nil {
 		return c.fail(err)
 	}
-	result, err := service.ApplyDown(context.Background(), plan)
+	result, err := service.ApplyDown(ctx, plan)
 	if err != nil {
 		return c.fail(err)
 	}

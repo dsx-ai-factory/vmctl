@@ -109,13 +109,13 @@ func New(stdout, stderr io.Writer) *CLI {
 	return c
 }
 
-func (c *CLI) Run(args []string) (exitCode int) {
+func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	defer func() {
 		if err := c.Store.Close(); err != nil && exitCode == 0 {
 			exitCode = c.fail(err)
 		}
 	}()
-	err := c.harness().Run(context.Background(), append([]string{"vm"}, args...))
+	err := c.harness().Run(ctx, append([]string{"vm"}, args...))
 	exitCode = commandExitCode(err)
 	var commandErr *commandExit
 	if errors.As(err, &commandErr) && commandErr.cause != nil {
@@ -126,7 +126,7 @@ func (c *CLI) Run(args []string) (exitCode int) {
 	return exitCode
 }
 
-func networkAnchor(args []string) int {
+func networkAnchor(_ context.Context, args []string) int {
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		return 2
 	}
@@ -160,7 +160,7 @@ func setSSHProbeStateDir(runner vmprobe.Runner, dir string) {
 	runner.Providers["ssh"] = provider
 }
 
-func (c *CLI) tapOpen(args []string) int {
+func (c *CLI) tapOpen(_ context.Context, args []string) int {
 	if len(args) != 2 {
 		return 2
 	}
@@ -174,11 +174,11 @@ func (c *CLI) tapOpen(args []string) int {
 	return 0
 }
 
-func (c *CLI) reconcileRuntimeState() error {
+func (c *CLI) reconcileRuntimeState(ctx context.Context) error {
 	if c.Reconciler == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := c.Reconciler.Reconcile(ctx); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
@@ -186,24 +186,24 @@ func (c *CLI) reconcileRuntimeState() error {
 	return nil
 }
 
-func (c *CLI) network(args []string) int {
+func (c *CLI) network(_ context.Context, args []string) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("network command", "vm network", "vm network <create|list|inspect|export|unexport|hide|reconcile|destroy|pair> [options]"))
 	}
 	return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, unexport, hide, reconcile, destroy, or pair"))
 }
 
-func (c *CLI) networkCreate(args []string, mtu int) int {
+func (c *CLI) networkCreate(ctx context.Context, args []string, mtu int) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network name", "vm network create", "vm network create [--mtu <576-65535>] <name>"))
 	}
 	if mtu < 576 || mtu > 65535 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network MTU is invalid", Fields: []diagnostic.Field{{Label: "received MTU", Value: strconv.Itoa(mtu)}, {Label: "expected range", Value: "576–65535"}}})
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	network, err := c.networkService().Create(ctx, vmnetwork.CreationRequest{Name: args[0], MTU: mtu})
 	if err != nil {
@@ -213,11 +213,11 @@ func (c *CLI) networkCreate(args []string, mtu int) int {
 	return 0
 }
 
-func (c *CLI) networkList(args []string) int {
+func (c *CLI) networkList(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network list", args, "vm network list"))
 	}
-	observations, err := c.networkObservationService().List(context.Background())
+	observations, err := c.networkObservationService().List(ctx)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -239,14 +239,14 @@ func (c *CLI) networkList(args []string) int {
 	return 0
 }
 
-func (c *CLI) networkDestroy(args []string) int {
+func (c *CLI) networkDestroy(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network", "vm network destroy", "vm network destroy <network>"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	network, err := c.networkService().Destroy(ctx, vmnetwork.DestructionRequest{Target: args[0]})
 	if err != nil {
@@ -256,27 +256,27 @@ func (c *CLI) networkDestroy(args []string) int {
 	return 0
 }
 
-func (c *CLI) ensureDefaultNetwork() (domain.Network, error) {
+func (c *CLI) ensureDefaultNetwork(ctx context.Context) (domain.Network, error) {
 	id, err := identifier.New()
 	if err != nil {
 		return domain.Network{}, err
 	}
 	network := domain.Network{ID: id, Name: "default", Bridge: vmnetwork.BridgeNameForID(id), MTU: 1500, CreatedAt: time.Now().UTC()}
-	return c.Store.EnsureDefaultNetwork(network)
+	return c.Store.EnsureDefaultNetwork(ctx, network)
 }
 
 func (c *CLI) networkService() vmnetwork.NetworkService {
 	return vmnetwork.NewNetworkService(c.Store, c.Network)
 }
 
-func (c *CLI) list(args []string, quiet bool) int {
+func (c *CLI) list(ctx context.Context, args []string, quiet bool) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm list", args, "vm list [-q]"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	machines, err := c.Store.List()
+	machines, err := c.Store.List(ctx)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -321,14 +321,14 @@ func machineIPs(machine domain.Machine) string {
 	return valueOrDash(strings.Join(values, ","))
 }
 
-func (c *CLI) clone(args []string, name string) int {
+func (c *CLI) clone(ctx context.Context, args []string, name string) int {
 	if len(args) != 1 || name == "" {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "clone source and name are required", Fields: []diagnostic.Field{{Label: "command", Value: "vm clone"}, {Label: "usage", Value: "vm clone <machine> --name <new-name>"}}})
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	clone, err := c.machineService().Clone(ctx, lifecycle.CloneRequest{Source: args[0], Name: name})
 	if err != nil {
@@ -338,16 +338,16 @@ func (c *CLI) clone(args []string, name string) int {
 	return 0
 }
 
-func (c *CLI) destroy(args []string, force bool) int {
+func (c *CLI) destroy(ctx context.Context, args []string, force bool) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("machine", "vm destroy", "vm destroy [-f] <machine> [machine...]"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
 	service := c.machineService()
 	for _, target := range args {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		machine, err := service.Destroy(ctx, lifecycle.DestructionRequest{
 			Target: target, Force: force, RemovePublications: force,
 		})
@@ -450,8 +450,8 @@ func valueOrDash(value string) string {
 	return value
 }
 
-func Main() {
-	os.Exit(ExitCode())
+func Main(ctx context.Context) {
+	os.Exit(ExitCode(ctx))
 }
 
-func ExitCode() int { return New(os.Stdout, os.Stderr).Run(os.Args[1:]) }
+func ExitCode(ctx context.Context) int { return New(os.Stdout, os.Stderr).Run(ctx, os.Args[1:]) }

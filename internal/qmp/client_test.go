@@ -40,7 +40,7 @@ func TestExecuteNegotiatesAndSendsCommand(t *testing.T) {
 		}
 		done <- nil
 	}()
-	if err := client.Execute(context.Background(), "ignored", "stop"); err != nil {
+	if err := client.Execute(t.Context(), "ignored", "stop"); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
@@ -78,7 +78,7 @@ func TestHumanMonitorCommandSendsArgumentsAndReturnsText(t *testing.T) {
 		_ = writer.Encode(map[string]any{"return": "usernet output\r\n"})
 		done <- nil
 	}()
-	output, err := client.HumanMonitorCommand(context.Background(), "ignored", "info usernet")
+	output, err := client.HumanMonitorCommand(t.Context(), "ignored", "info usernet")
 	if err != nil || output != "usernet output\r\n" {
 		t.Fatalf("output/error = %q, %v", output, err)
 	}

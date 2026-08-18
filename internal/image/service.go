@@ -27,16 +27,16 @@ var (
 
 type Store interface {
 	Dir() string
-	CheckImageBuild(string) error
-	PublishImage(domain.Image) (domain.Image, error)
-	PublishImportedImage(domain.Image, bool) (domain.Image, error)
-	ListImages() ([]domain.Image, error)
-	ResolveImage(string) (domain.Image, error)
+	CheckImageBuild(context.Context, string) error
+	PublishImage(context.Context, domain.Image) (domain.Image, error)
+	PublishImportedImage(context.Context, domain.Image, bool) (domain.Image, error)
+	ListImages(context.Context) ([]domain.Image, error)
+	ResolveImage(context.Context, string) (domain.Image, error)
 	VerifyImage(domain.Image) error
-	InspectImageRemoval(string) ([]domain.Image, []identifier.Candidate, error)
-	RemoveImageIf(string, func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error)
-	InspectImagePrune() ([]domain.Image, error)
-	PruneImagesIf(func([]domain.Image) error) ([]domain.Image, error)
+	InspectImageRemoval(context.Context, string) ([]domain.Image, []identifier.Candidate, error)
+	RemoveImageIf(context.Context, string, func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error)
+	InspectImagePrune(context.Context) ([]domain.Image, error)
+	PruneImagesIf(context.Context, func([]domain.Image) error) ([]domain.Image, error)
 }
 
 type Builder interface {
@@ -156,14 +156,14 @@ func (p DeletionPlan) Steps() []Step { return append([]Step(nil), p.steps...) }
 
 func (p DeletionPlan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
 
-func (s ImageService) PlanDeletion(request DeletionRequest) (DeletionPlan, error) {
+func (s ImageService) PlanDeletion(ctx context.Context, request DeletionRequest) (DeletionPlan, error) {
 	if s.Store == nil {
 		return DeletionPlan{}, invalidPlan("image store is unavailable")
 	}
 	if request.Target == "" {
 		return DeletionPlan{}, invalidPlan("image deletion target is empty")
 	}
-	images, dependents, err := s.Store.InspectImageRemoval(request.Target)
+	images, dependents, err := s.Store.InspectImageRemoval(ctx, request.Target)
 	if err != nil {
 		return DeletionPlan{}, err
 	}
@@ -192,7 +192,7 @@ func (s ImageService) ApplyDeletion(ctx context.Context, plan DeletionPlan) ([]d
 	if err := s.validateDeletionPlan(plan); err != nil {
 		return nil, err
 	}
-	images, dependents, err := s.Store.InspectImageRemoval(plan.target)
+	images, dependents, err := s.Store.InspectImageRemoval(ctx, plan.target)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ func (s ImageService) ApplyDeletion(ctx context.Context, plan DeletionPlan) ([]d
 			return nil, destroyErr
 		}
 	}
-	removed, err := s.Store.RemoveImageIf(plan.target, func(current []domain.Image, blockers []identifier.Candidate) error {
+	removed, err := s.Store.RemoveImageIf(ctx, plan.target, func(current []domain.Image, blockers []identifier.Candidate) error {
 		if !reflect.DeepEqual(snapshotImages(current), plan.snapshot) {
 			return stalePlan(plan.target, "image versions changed during dependent cleanup")
 		}
@@ -225,14 +225,14 @@ func (s ImageService) ApplyDeletion(ctx context.Context, plan DeletionPlan) ([]d
 	if err != nil {
 		return nil, err
 	}
-	if err := s.removeArtifacts(removed, false); err != nil {
+	if err := s.removeArtifacts(ctx, removed, false); err != nil {
 		return nil, err
 	}
 	return removed, nil
 }
 
 func (s ImageService) Delete(ctx context.Context, request DeletionRequest) ([]domain.Image, error) {
-	plan, err := s.PlanDeletion(request)
+	plan, err := s.PlanDeletion(ctx, request)
 	if err != nil {
 		return nil, err
 	}
@@ -259,11 +259,11 @@ func (p PrunePlan) Images() []domain.Image {
 func (p PrunePlan) Steps() []Step                        { return append([]Step(nil), p.steps...) }
 func (p PrunePlan) Reconciliation() ReconciliationPolicy { return p.reconciliation }
 
-func (s ImageService) PlanPrune() (PrunePlan, error) {
+func (s ImageService) PlanPrune(ctx context.Context) (PrunePlan, error) {
 	if s.Store == nil {
 		return PrunePlan{}, invalidPlan("image store is unavailable")
 	}
-	images, err := s.Store.InspectImagePrune()
+	images, err := s.Store.InspectImagePrune(ctx)
 	if err != nil {
 		return PrunePlan{}, err
 	}
@@ -275,11 +275,11 @@ func (s ImageService) PlanPrune() (PrunePlan, error) {
 	}, nil
 }
 
-func (s ImageService) ApplyPrune(plan PrunePlan) ([]domain.Image, error) {
+func (s ImageService) ApplyPrune(ctx context.Context, plan PrunePlan) ([]domain.Image, error) {
 	if err := s.validatePrunePlan(plan); err != nil {
 		return nil, err
 	}
-	removed, err := s.Store.PruneImagesIf(func(current []domain.Image) error {
+	removed, err := s.Store.PruneImagesIf(ctx, func(current []domain.Image) error {
 		if !reflect.DeepEqual(snapshotImages(current), plan.snapshot) {
 			return stalePlan("unused versions", "prunable image versions changed")
 		}
@@ -288,18 +288,18 @@ func (s ImageService) ApplyPrune(plan PrunePlan) ([]domain.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.removeArtifacts(removed, true); err != nil {
+	if err := s.removeArtifacts(ctx, removed, true); err != nil {
 		return nil, err
 	}
 	return removed, nil
 }
 
-func (s ImageService) Prune() ([]domain.Image, error) {
-	plan, err := s.PlanPrune()
+func (s ImageService) Prune(ctx context.Context) ([]domain.Image, error) {
+	plan, err := s.PlanPrune(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return s.ApplyPrune(plan)
+	return s.ApplyPrune(ctx, plan)
 }
 
 func (s ImageService) validateDeletionPlan(plan DeletionPlan) error {
@@ -345,8 +345,8 @@ func (s ImageService) validatePrunePlan(plan PrunePlan) error {
 	return nil
 }
 
-func (s ImageService) removeArtifacts(images []domain.Image, pruned bool) error {
-	remaining, err := s.Store.ListImages()
+func (s ImageService) removeArtifacts(ctx context.Context, images []domain.Image, pruned bool) error {
+	remaining, err := s.Store.ListImages(ctx)
 	if err != nil {
 		return err
 	}

@@ -20,13 +20,13 @@ func TestObservationServiceListsCatalogAndObservedExports(t *testing.T) {
 	store := state.New(t.TempDir())
 	createdAt := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 	private := domain.Network{ID: "private-id", Name: "private", Bridge: "vmbprivate", MTU: 9000, CreatedAt: createdAt}
-	if err := store.AddNetwork(private); err != nil {
+	if err := store.AddNetwork(t.Context(), private); err != nil {
 		t.Fatal(err)
 	}
 	export := NewExport(private, "export-id", createdAt)
 	export.DesiredState = domain.ExportVisible
 	export.OperationState = domain.ExportReady
-	if err := store.AddNetworkExport(export); err != nil {
+	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &recordingExportRuntime{observed: domain.ExportRuntimeAttached}
@@ -38,7 +38,7 @@ func TestObservationServiceListsCatalogAndObservedExports(t *testing.T) {
 	service.NewID = func() (string, error) { return "default-id", nil }
 	service.Now = func() time.Time { return createdAt.Add(time.Hour) }
 
-	observations, err := service.List(context.Background())
+	observations, err := service.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,12 +60,12 @@ func TestObservationServiceListsCatalogAndObservedExports(t *testing.T) {
 func TestObservationServiceInspectReturnsUnexportedNetwork(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "private-id", Name: "private", Bridge: "vmbprivate", MTU: 1500, CreatedAt: time.Now().UTC()}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &recordingExportRuntime{observed: domain.ExportRuntimePresent}
 	service := NewObservationService(store, runtime, nil)
-	observation, err := service.Inspect(context.Background(), network.Name)
+	observation, err := service.Inspect(t.Context(), network.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,22 +81,22 @@ func TestObservationServiceReconcileReportsOnlySavedExports(t *testing.T) {
 		{ID: "one-id", Name: "one", Bridge: "vmbone", MTU: 1500, CreatedAt: createdAt},
 		{ID: "two-id", Name: "two", Bridge: "vmbtwo", MTU: 1500, CreatedAt: createdAt.Add(time.Second)},
 	} {
-		if err := store.AddNetwork(network); err != nil {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
 		}
 	}
-	one, err := store.ResolveNetwork("one")
+	one, err := store.ResolveNetwork(t.Context(), "one")
 	if err != nil {
 		t.Fatal(err)
 	}
 	export := NewExport(one, "export-id", createdAt)
 	export.DesiredState = domain.ExportHidden
 	export.OperationState = domain.ExportReady
-	if err := store.AddNetworkExport(export); err != nil {
+	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
 	service := NewObservationService(store, &recordingExportRuntime{observed: domain.ExportRuntimeAbsent}, nil)
-	observations, err := service.Reconcile(context.Background())
+	observations, err := service.Reconcile(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestObservationServiceReconcileReportsOnlySavedExports(t *testing.T) {
 func TestObservationServiceClassifiesReconciliationFailure(t *testing.T) {
 	cause := errors.New("reconcile failed")
 	service := NewObservationService(state.New(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error { return cause }))
-	_, err := service.List(context.Background())
+	_, err := service.List(t.Context())
 	const want = "runtime state could not be reconciled\n  hint: inspect machine and network state before retrying"
 	if err == nil || err.Error() != want || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -118,16 +118,16 @@ func TestObservationServiceClassifiesReconciliationFailure(t *testing.T) {
 func TestObservationServiceClassifiesExportObservationFailure(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "private-id", Name: "private", Bridge: "vmbprivate", MTU: 1500, CreatedAt: time.Now().UTC()}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	export := NewExport(network, "export-id", time.Now().UTC())
-	if err := store.AddNetworkExport(export); err != nil {
+	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
 	cause := errors.New("observe failed")
 	service := NewObservationService(store, &recordingExportRuntime{observeErr: cause}, nil)
-	_, err := service.Inspect(context.Background(), network.Name)
+	_, err := service.Inspect(t.Context(), network.Name)
 	const want = "network export could not be inspected\n  network: private\n  hint: inspect host network state and retry 'vm network inspect private'"
 	if err == nil || err.Error() != want || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
 		t.Fatalf("Inspect() error = %q, want %q", err, want)
@@ -135,7 +135,7 @@ func TestObservationServiceClassifiesExportObservationFailure(t *testing.T) {
 }
 
 func TestObservationServiceHonorsCanceledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	service := NewObservationService(state.New(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error {
 		t.Fatal("reconciler called after cancellation")

@@ -28,15 +28,15 @@ func TestBuildImagesAndRun(t *testing.T) {
 	ready := &fakeReadyWaiter{}
 	c.Ready = ready
 
-	if code := c.Run([]string{"build", "-t", "demo/base", "."}); code != 0 {
+	if code := c.Run(t.Context(), []string{"build", "-t", "demo/base", "."}); code != 0 {
 		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"images"}); code != 0 || !strings.Contains(stdout.String(), "demo/base") {
+	if code := c.Run(t.Context(), []string{"images"}); code != 0 || !strings.Contains(stdout.String(), "demo/base") {
 		t.Fatalf("images code/output = %d, %q, stderr = %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 0 {
 		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
 	}
 	if !backend.started {
@@ -45,7 +45,7 @@ func TestBuildImagesAndRun(t *testing.T) {
 	if !ready.waited {
 		t.Fatal("run --wait-ready did not wait for guest readiness")
 	}
-	machine, err := c.Store.Resolve("node")
+	machine, err := c.Store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Reconciler = nil
 	c.Stdin = strings.NewReader("sensitive-token\n")
-	if code := c.Run([]string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 0 {
 		t.Fatalf("login code = %d, stderr = %q", code, stderr.String())
 	}
 	if strings.Contains(stdout.String()+stderr.String(), "sensitive-token") {
@@ -77,7 +77,7 @@ func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"image", "logout", "registry.example.com"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"image", "logout", "registry.example.com"}); code != 0 {
 		t.Fatalf("logout code = %d, stderr = %q", code, stderr.String())
 	}
 	data, err := os.ReadFile(credentialPath)
@@ -94,7 +94,7 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		c := New(&stdout, &stderr)
 		c.Reconciler = nil
-		if code := c.Run([]string{"image", "push", "base", "team/image:v1"}); code != 2 {
+		if code := c.Run(t.Context(), []string{"image", "push", "base", "team/image:v1"}); code != 2 {
 			t.Fatalf("code = %d", code)
 		}
 		want := "vm: registry reference is invalid\n" +
@@ -112,7 +112,7 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 		c := New(&stdout, &stderr)
 		c.Reconciler = nil
 		c.Stdin = strings.NewReader("first\nsecond\n")
-		if code := c.Run([]string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 1 {
+		if code := c.Run(t.Context(), []string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 1 {
 			t.Fatalf("code = %d", code)
 		}
 		want := "vm: registry secret could not be read\n" +
@@ -136,7 +136,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	sourceStore := state.New(sourceDirectory)
-	want, err := sourceStore.PublishImage(domain.Image{
+	want, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "registry-source", Tag: "profile/ubuntu/worker", DiskPath: disk,
 		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048,
 		SSHUser: "vm", CreatedAt: time.Now().UTC(),
@@ -151,7 +151,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	var pushOut, pushErr bytes.Buffer
 	pusher := New(&pushOut, &pushErr)
 	pusher.Reconciler = nil
-	if code := pusher.Run([]string{"--state-dir", sourceDirectory, "image", "push", want.Tag, reference}); code != 0 {
+	if code := pusher.Run(t.Context(), []string{"--state-dir", sourceDirectory, "image", "push", want.Tag, reference}); code != 0 {
 		t.Fatalf("push code = %d, stderr = %q", code, pushErr.String())
 	}
 	if !strings.HasPrefix(strings.TrimSpace(pushOut.String()), "sha256:") {
@@ -165,7 +165,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	var pullOut, pullErr bytes.Buffer
 	puller := New(&pullOut, &pullErr)
 	puller.Reconciler = nil
-	if code := puller.Run([]string{"--state-dir", destinationDirectory, "image", "pull", reference, "--tag", "copied/worker"}); code != 0 {
+	if code := puller.Run(t.Context(), []string{"--state-dir", destinationDirectory, "image", "pull", reference, "--tag", "copied/worker"}); code != 0 {
 		t.Fatalf("pull code = %d, stderr = %q", code, pullErr.String())
 	}
 	if strings.TrimSpace(pullOut.String()) != want.Hash {
@@ -176,7 +176,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 		t.Fatalf("pull progress = %q, want %q", pullErr.String(), wantPullProgress)
 	}
 	destinationStore := state.New(destinationDirectory)
-	got, err := destinationStore.ResolveImage("copied/worker")
+	got, err := destinationStore.ResolveImage(t.Context(), "copied/worker")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,15 +200,15 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 		if err := os.WriteFile(image.DiskPath, []byte(image.Tag), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.Store.AddImage(image); err != nil {
+		if err := c.Store.AddImage(t.Context(), image); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := c.Store.Add(domain.Machine{ID: "machine-id", Name: "node", Image: "used", State: domain.MachineStopped, CreatedAt: now}); err != nil {
+	if err := c.Store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", Image: "used", State: domain.MachineStopped, CreatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 
-	if code := c.Run([]string{"images", "ls", "-q"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"images", "ls", "-q"}); code != 0 {
 		t.Fatalf("images ls -q code = %d, stderr = %q", code, stderr.String())
 	}
 	ids := strings.Fields(stdout.String())
@@ -222,11 +222,11 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	}
 
 	stdout.Reset()
-	deleteImage, err := c.Store.ResolveImage(images[2].Tag)
+	deleteImage, err := c.Store.ResolveImage(t.Context(), images[2].Tag)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run([]string{"images", "delete", images[2].Tag}); code != 0 {
+	if code := c.Run(t.Context(), []string{"images", "delete", images[2].Tag}); code != 0 {
 		t.Fatalf("images delete code = %d, stderr = %q", code, stderr.String())
 	}
 	if got := strings.TrimSpace(stdout.String()); got != deleteImage.Hash {
@@ -237,7 +237,7 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run([]string{"images", "prune"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"images", "prune"}); code != 0 {
 		t.Fatalf("images prune code = %d, stderr = %q", code, stderr.String())
 	}
 	if got := strings.TrimSpace(stdout.String()); got != "" {
@@ -249,7 +249,7 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	if _, err := os.Stat(images[0].DiskPath); err != nil {
 		t.Fatalf("used image artifact was removed: %v", err)
 	}
-	remaining, err := c.Store.ListImages()
+	remaining, err := c.Store.ListImages(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,18 +270,18 @@ func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "one", DiskPath: artifact},
 		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "two", DiskPath: artifact},
 	} {
-		if err := c.Store.AddImage(image); err != nil {
+		if err := c.Store.AddImage(t.Context(), image); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run([]string{"images", "delete", "one"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"images", "delete", "one"}); code != 0 {
 		t.Fatalf("delete first shared image code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := os.Stat(artifact); err != nil {
 		t.Fatalf("shared artifact removed with a registration remaining: %v", err)
 	}
 	stdout.Reset()
-	if code := c.Run([]string{"images", "delete", "two"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"images", "delete", "two"}); code != 0 {
 		t.Fatalf("delete last shared image code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
@@ -298,19 +298,19 @@ func TestImageQuietListFeedsBulkDelete(t *testing.T) {
 		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "two"},
 	} {
 		image.CreatedAt = time.Now().Add(time.Duration(index) * time.Second)
-		if err := c.Store.AddImage(image); err != nil {
+		if err := c.Store.AddImage(t.Context(), image); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run([]string{"images", "list", "-q"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"images", "list", "-q"}); code != 0 {
 		t.Fatalf("images list -q code = %d, stderr = %q", code, stderr.String())
 	}
 	deleteArgs := append([]string{"images", "rm"}, strings.Fields(stdout.String())...)
 	stdout.Reset()
-	if code := c.Run(deleteArgs); code != 0 {
+	if code := c.Run(t.Context(), deleteArgs); code != 0 {
 		t.Fatalf("images rm $(images list -q) code = %d, stderr = %q", code, stderr.String())
 	}
-	remaining, err := c.Store.ListImages()
+	remaining, err := c.Store.ListImages(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,7 +331,7 @@ func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *test
 	if err := os.WriteFile(artifact, []byte("base"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Store.AddImage(domain.Image{
+	if err := c.Store.AddImage(t.Context(), domain.Image{
 		ID: "44444444-4444-4444-8444-444444444444", Tag: "base",
 		DiskPath: artifact, Format: "qcow2", CreatedAt: time.Now().UTC(),
 	}); err != nil {
@@ -345,17 +345,17 @@ func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *test
 	if err := os.WriteFile(filepath.Join(machineDir, "disk.qcow2"), []byte("overlay"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Store.Add(domain.Machine{
+	if err := c.Store.Add(t.Context(), domain.Machine{
 		ID: machineID, Name: "node", Image: "base", DiskPath: filepath.Join(machineDir, "disk.qcow2"),
 		State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}, CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if code := c.Run([]string{"images", "delete", "base"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"images", "delete", "base"}); code != 1 {
 		t.Fatalf("non-force delete code = %d, stderr = %q", code, stderr.String())
 	}
-	if _, err := c.Store.Resolve("node"); err != nil {
+	if _, err := c.Store.Resolve(t.Context(), "node"); err != nil {
 		t.Fatalf("non-force delete removed machine: %v", err)
 	}
 	if _, err := os.Stat(artifact); err != nil {
@@ -364,13 +364,13 @@ func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *test
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"images", "delete", "--force", "base"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"images", "delete", "--force", "base"}); code != 0 {
 		t.Fatalf("force delete code = %d, stderr = %q", code, stderr.String())
 	}
 	if len(backend.killed) != 1 || backend.killed[0] != machineID {
 		t.Fatalf("force delete killed = %#v", backend.killed)
 	}
-	if _, err := c.Store.Resolve("node"); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := c.Store.Resolve(t.Context(), "node"); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("force delete machine resolve error = %v", err)
 	}
 	if _, err := os.Stat(machineDir); !errors.Is(err, os.ErrNotExist) {
@@ -379,7 +379,7 @@ func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *test
 	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("force delete artifact stat error = %v", err)
 	}
-	if images, err := c.Store.ListImages(); err != nil || len(images) != 0 {
+	if images, err := c.Store.ListImages(t.Context()); err != nil || len(images) != 0 {
 		t.Fatalf("force delete images = %#v, %v", images, err)
 	}
 }
@@ -391,7 +391,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	sourceStore := state.New(sourceDir)
-	sourceImage, err := sourceStore.PublishImage(domain.Image{
+	sourceImage, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "source-version", Tag: "demo/base", DiskPath: disk, Format: "qcow2",
 		Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, CreatedAt: time.Now().UTC().Add(-time.Hour),
 		ProfileSuite: "network", ProfileName: "dhcp", ProfileProtocol: 1,
@@ -407,7 +407,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	var exportOut, exportErr bytes.Buffer
 	exporter := New(&exportOut, &exportErr)
 	exporter.Reconciler = nil
-	if code := exporter.Run([]string{"--state-dir", sourceDir, "image", "export", "demo/base", "--output", artifact}); code != 0 {
+	if code := exporter.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "demo/base", "--output", artifact}); code != 0 {
 		t.Fatalf("export code = %d, stderr = %q", code, exportErr.String())
 	}
 	if strings.TrimSpace(exportOut.String()) != sourceImage.Hash {
@@ -416,11 +416,11 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	var importOut, importErr bytes.Buffer
 	importer := New(&importOut, &importErr)
 	importer.Reconciler = nil
-	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
+	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
 		t.Fatalf("import code = %d, stderr = %q", code, importErr.String())
 	}
 	destinationStore := state.New(destinationDir)
-	images, err := destinationStore.ListImages()
+	images, err := destinationStore.ListImages(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,11 +437,11 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	importErr.Reset()
 	importer = New(&importOut, &importErr)
 	importer.Reconciler = nil
-	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
+	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
 		t.Fatalf("idempotent import code = %d, stderr = %q", code, importErr.String())
 	}
 	destinationStore = state.New(destinationDir)
-	images, err = destinationStore.ListImages()
+	images, err = destinationStore.ListImages(t.Context())
 	if err != nil || len(images) != 1 {
 		t.Fatalf("idempotent import created versions: %#v, %v", images, err)
 	}
@@ -456,7 +456,7 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 			t.Fatal(err)
 		}
 		store := state.New(storeDir)
-		image, err := store.PublishImage(domain.Image{ID: id, Tag: name, DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+		image, err := store.PublishImage(t.Context(), domain.Image{ID: id, Tag: name, DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -471,14 +471,14 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Reconciler = nil
-	if code := c.Run([]string{"--state-dir", sourceDir, "image", "export", "base", "--output", artifact}); code != 0 {
+	if code := c.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "base", "--output", artifact}); code != 0 {
 		t.Fatalf("export failed: %s", stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
 	c = New(&stdout, &stderr)
 	c.Reconciler = nil
-	if code := c.Run([]string{"--state-dir", destinationDir, "image", "import", artifact}); code == 0 {
+	if code := c.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact}); code == 0 {
 		t.Fatal("import moved existing name without --replace")
 	}
 	if !strings.Contains(stderr.String(), "--replace") {
@@ -488,11 +488,11 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 	stderr.Reset()
 	c = New(&stdout, &stderr)
 	c.Reconciler = nil
-	if code := c.Run([]string{"--state-dir", destinationDir, "image", "import", artifact, "--replace"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--replace"}); code != 0 {
 		t.Fatalf("replace import failed: %s", stderr.String())
 	}
 	store := state.New(destinationDir)
-	images, err := store.ListImages()
+	images, err := store.ListImages(t.Context())
 	if err != nil || len(images) != 2 || images[1].Version != 2 || images[1].Hash != wanted.Hash || !images[1].Current {
 		t.Fatalf("replacement versions = %#v, %v", images, err)
 	}
@@ -505,7 +505,7 @@ func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := state.New(sourceDir)
-	want, err := store.PublishImage(domain.Image{ID: "stream-source", Tag: "stream/base", DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
+	want, err := store.PublishImage(t.Context(), domain.Image{ID: "stream-source", Tag: "stream/base", DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,14 +515,14 @@ func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
 	var stream, stderr bytes.Buffer
 	exporter := New(&stream, &stderr)
 	exporter.Reconciler = nil
-	if code := exporter.Run([]string{"--state-dir", sourceDir, "image", "export", "stream/base", "--output", "-"}); code != 0 {
+	if code := exporter.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "stream/base", "--output", "-"}); code != 0 {
 		t.Fatalf("stream export failed: %s", stderr.String())
 	}
 	var stdout bytes.Buffer
 	importer := New(&stdout, &stderr)
 	importer.Stdin = bytes.NewReader(stream.Bytes())
 	importer.Reconciler = nil
-	if code := importer.Run([]string{"--state-dir", destinationDir, "image", "import", "-"}); code != 0 {
+	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", "-"}); code != 0 {
 		t.Fatalf("stream import failed: %s", stderr.String())
 	}
 	if strings.TrimSpace(stdout.String()) != want.Hash {

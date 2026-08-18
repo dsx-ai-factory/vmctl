@@ -85,7 +85,7 @@ func TestReadinessServiceReturnsReport(t *testing.T) {
 		Stat:   func(string) (os.FileInfo, error) { return nil, nil },
 		Access: func(string, uint32) error { return nil },
 	}}
-	report, err := service.Inspect(context.Background())
+	report, err := service.Inspect(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestReadinessServiceReportsMissingRequirementsExactly(t *testing.T) {
 		Stat:     func(string) (os.FileInfo, error) { return nil, nil },
 		Access:   func(string, uint32) error { return nil },
 	}}
-	report, err := service.Inspect(context.Background())
+	report, err := service.Inspect(t.Context())
 	const want = "host is not ready\n  required components: one or more checks shown above are missing\n  hint: install the required components and run 'vm doctor' again"
 	if report.Ready || len(report.Checks) == 0 || err == nil || err.Error() != want {
 		t.Fatalf("Inspect() = %#v, %q, want error %q", report, err, want)
@@ -113,7 +113,7 @@ func TestReadinessServiceReportsMissingRequirementsExactly(t *testing.T) {
 }
 
 func TestReadinessServiceHonorsCanceledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err := NewReadinessService().Inspect(ctx)
 	if !errors.Is(err, context.Canceled) {

@@ -49,7 +49,7 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	var stdout bytes.Buffer
 	runner := &setupRecordingRunner{}
 	manager := testSetupManager(t, t.TempDir(), runner, &stdout)
-	if err := manager.Dependencies(context.Background(), false, false); err != nil {
+	if err := manager.Dependencies(t.Context(), false, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(runner.commands) != 0 || !strings.Contains(stdout.String(), "wireguard-tools") || !strings.Contains(stdout.String(), "No changes made") {
@@ -60,7 +60,7 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 func TestHostSetupCommandFailureWritesConfiguredDebugLog(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
-	err := (StreamingRunner{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}).Run(context.Background(), filepath.Join(t.TempDir(), "missing-host-tool"))
+	err := (StreamingRunner{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}).Run(t.Context(), filepath.Join(t.TempDir(), "missing-host-tool"))
 	var failure *subprocess.Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" {
 		t.Fatalf("host command error = %v, failure = %#v", err, failure)
@@ -75,7 +75,7 @@ func TestDependenciesInstallUsesAptExplicitly(t *testing.T) {
 	var stdout bytes.Buffer
 	runner := &setupRecordingRunner{}
 	manager := testSetupManager(t, t.TempDir(), runner, &stdout)
-	if err := manager.Dependencies(context.Background(), true, true); err != nil {
+	if err := manager.Dependencies(t.Context(), true, true); err != nil {
 		t.Fatal(err)
 	}
 	commands := strings.Join(runner.commands, "\n")
@@ -90,7 +90,7 @@ func TestDependenciesInstallRequiresRoot(t *testing.T) {
 	manager := testSetupManager(t, t.TempDir(), runner, &stdout)
 	manager.EffectiveUID = func() int { return 1000 }
 	manager.RealUID = func() int { return 1000 }
-	err := manager.Dependencies(context.Background(), true, false)
+	err := manager.Dependencies(t.Context(), true, false)
 	if err == nil || !strings.Contains(err.Error(), "sudo") || len(runner.commands) != 0 {
 		t.Fatalf("Dependencies error = %v, commands = %#v", err, runner.commands)
 	}
@@ -110,7 +110,7 @@ func TestProductionSetupInstallsCurrentBinaryAndPolicies(t *testing.T) {
 	var stdout bytes.Buffer
 	runner := &setupRecordingRunner{}
 	manager := testSetupManager(t, root, runner, &stdout)
-	if err := manager.Setup(context.Background(), SetupOptions{Apply: true, SkipDeps: true}); err != nil {
+	if err := manager.Setup(t.Context(), SetupOptions{Apply: true, SkipDeps: true}); err != nil {
 		t.Fatal(err)
 	}
 	binary, err := os.ReadFile(filepath.Join(root, "usr/local/bin/vm"))
@@ -139,7 +139,7 @@ func TestDevelopmentSetupAuthorizesExactExecutableWithoutInstalling(t *testing.T
 	runner := &setupRecordingRunner{}
 	manager := testSetupManager(t, root, runner, &stdout)
 	executable, _ := manager.Executable()
-	if err := manager.Setup(context.Background(), SetupOptions{Apply: true, Development: true, SkipDeps: true}); err != nil {
+	if err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "usr/local/bin/vm")); !os.IsNotExist(err) {

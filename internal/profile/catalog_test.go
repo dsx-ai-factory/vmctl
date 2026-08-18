@@ -51,7 +51,7 @@ type catalogImageResolver struct {
 	errors map[string]error
 }
 
-func (r catalogImageResolver) ResolveImage(name string) (domain.Image, error) {
+func (r catalogImageResolver) ResolveImage(_ context.Context, name string) (domain.Image, error) {
 	if err := r.errors[name]; err != nil {
 		return domain.Image{}, err
 	}
@@ -75,7 +75,7 @@ func TestCatalogServiceClassifiesProfileImages(t *testing.T) {
 		"profiles/built": matchingCatalogImage(builtDefinition, 2),
 		"profiles/stale": {Tag: "profiles/stale", Version: 3, ProfileSuite: "test", ProfileName: "stale", ProfileDefinitionDigest: "sha256:old"},
 	}}
-	entries, err := NewCatalogService(resolver, images).List(context.Background())
+	entries, err := NewCatalogService(resolver, images).List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,14 +102,14 @@ func TestCatalogServiceResolvesProfileDefaultAndExplicitOverride(t *testing.T) {
 		explicitImage.Tag:     explicitImage,
 	}})
 
-	resolved, err := service.Resolve(context.Background(), ResolutionRequest{Profile: definition.Name, ImageRequired: true})
+	resolved, err := service.Resolve(t.Context(), ResolutionRequest{Profile: definition.Name, ImageRequired: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resolved.Definition == nil || !reflect.DeepEqual(*resolved.Definition, definition) || resolved.Image == nil || !reflect.DeepEqual(*resolved.Image, profileImage) {
 		t.Fatalf("profile resolution = %#v", resolved)
 	}
-	resolved, err = service.Resolve(context.Background(), ResolutionRequest{Profile: definition.Name, Image: explicitImage.Tag, ImageRequired: true})
+	resolved, err = service.Resolve(t.Context(), ResolutionRequest{Profile: definition.Name, Image: explicitImage.Tag, ImageRequired: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestCatalogServiceResolvesProfileDefaultAndExplicitOverride(t *testing.T) {
 func TestCatalogServiceReportsMissingAndStaleProfileBuildsExactly(t *testing.T) {
 	definition := testCatalogDefinition("test/node", "profiles/node")
 	missing := NewCatalogService(&catalogTestResolver{definitions: []profileapi.Definition{definition}}, catalogImageResolver{})
-	_, err := missing.Resolve(context.Background(), ResolutionRequest{Profile: definition.Name, ImageRequired: true})
+	_, err := missing.Resolve(t.Context(), ResolutionRequest{Profile: definition.Name, ImageRequired: true})
 	wantMissing := "profile image has not been built\n  profile: test/node\n  expected image: profiles/node\n  recipe digest: sha256:build\n  hint: run 'vm profile build test/node'"
 	if err == nil || err.Error() != wantMissing || !diagnostic.IsCode(err, diagnostic.CodeNotFound) {
 		t.Fatalf("missing Resolve() error = %q, want %q", err, wantMissing)
@@ -130,7 +130,7 @@ func TestCatalogServiceReportsMissingAndStaleProfileBuildsExactly(t *testing.T) 
 	staleImage := matchingCatalogImage(definition, 1)
 	staleImage.ProfileBuildDigest = "sha256:old"
 	stale := NewCatalogService(&catalogTestResolver{definitions: []profileapi.Definition{definition}}, catalogImageResolver{images: map[string]domain.Image{definition.Image.Name: staleImage}})
-	_, err = stale.Resolve(context.Background(), ResolutionRequest{Profile: definition.Name, ImageRequired: true})
+	_, err = stale.Resolve(t.Context(), ResolutionRequest{Profile: definition.Name, ImageRequired: true})
 	wantStale := "profile image build is stale\n  profile: test/node\n  expected image: profiles/node\n  recipe digest: sha256:build\n  hint: run 'vm profile build test/node'"
 	if err == nil || err.Error() != wantStale || !diagnostic.IsCode(err, diagnostic.CodeNotFound) {
 		t.Fatalf("stale Resolve() error = %q, want %q", err, wantStale)
@@ -141,7 +141,7 @@ func TestCatalogServiceReportsArchitectureConflictExactly(t *testing.T) {
 	definition := testCatalogDefinition("test/node", "profiles/node")
 	image := domain.Image{Tag: "custom/node", Arch: "aarch64"}
 	service := NewCatalogService(&catalogTestResolver{definitions: []profileapi.Definition{definition}}, catalogImageResolver{images: map[string]domain.Image{image.Tag: image}})
-	_, err := service.Resolve(context.Background(), ResolutionRequest{Profile: definition.Name, Image: image.Tag, ImageRequired: true})
+	_, err := service.Resolve(t.Context(), ResolutionRequest{Profile: definition.Name, Image: image.Tag, ImageRequired: true})
 	const want = "image architecture is incompatible with the profile\n  profile: test/node\n  profile architecture: x86_64\n  image: custom/node\n  image architecture: aarch64\n  hint: select a compatible image or correct the profile defaults"
 	if err == nil || err.Error() != want || !diagnostic.IsCode(err, diagnostic.CodeConflict) {
 		t.Fatalf("Resolve() error = %q, want %q", err, want)
@@ -151,13 +151,13 @@ func TestCatalogServiceReportsArchitectureConflictExactly(t *testing.T) {
 func TestCatalogServiceClassifiesResolverFailureAndCancellation(t *testing.T) {
 	cause := errors.New("catalog unavailable")
 	service := NewCatalogService(&catalogTestResolver{listErr: cause}, catalogImageResolver{})
-	_, err := service.List(context.Background())
+	_, err := service.List(t.Context())
 	const want = "profile suites could not be listed"
 	if err == nil || err.Error() != want || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
 		t.Fatalf("List() error = %q, want %q", err, want)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err = service.List(ctx)
 	if !errors.Is(err, context.Canceled) {
@@ -168,7 +168,7 @@ func TestCatalogServiceClassifiesResolverFailureAndCancellation(t *testing.T) {
 func TestCatalogServiceClassifiesInspectFailureExactly(t *testing.T) {
 	cause := errors.New("describe unavailable")
 	service := NewCatalogService(&catalogTestResolver{resolveErr: cause}, nil)
-	_, err := service.Inspect(context.Background(), "test/node")
+	_, err := service.Inspect(t.Context(), "test/node")
 	const want = "profile could not be inspected\n  profile: test/node"
 	if err == nil || err.Error() != want || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
 		t.Fatalf("Inspect() error = %q, want %q", err, want)

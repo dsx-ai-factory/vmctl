@@ -9,18 +9,18 @@ import (
 	"github.com/awrenn/vm/internal/identifier"
 )
 
-func (s *Store) ListNetworkPairs() ([]domain.NetworkPair, error) {
-	db, err := s.database()
+func (s *Store) ListNetworkPairs(ctx context.Context) ([]domain.NetworkPair, error) {
+	db, err := s.database(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return withRead(db, func(r sqlRunner) ([]domain.NetworkPair, error) {
-		return queryNetworkPairs(r, `SELECT `+networkPairColumns+` FROM network_pairs ORDER BY created_at, id`)
+	return withRead(ctx, db, func(r sqlRunner) ([]domain.NetworkPair, error) {
+		return queryNetworkPairs(ctx, r, `SELECT `+networkPairColumns+` FROM network_pairs ORDER BY created_at, id`)
 	})
 }
 
-func (s *Store) NetworkPair(target string) (domain.NetworkPair, error) {
-	pairs, err := s.ListNetworkPairs()
+func (s *Store) NetworkPair(ctx context.Context, target string) (domain.NetworkPair, error) {
+	pairs, err := s.ListNetworkPairs(ctx)
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}
@@ -40,12 +40,12 @@ func (s *Store) NetworkPair(target string) (domain.NetworkPair, error) {
 	return domain.NetworkPair{}, resourceLookupError("network pair", target, "ID", "network pair list", identifier.ErrNotFound)
 }
 
-func (s *Store) NetworkPairForNetwork(networkID string) (domain.NetworkPair, error) {
-	db, err := s.database()
+func (s *Store) NetworkPairForNetwork(ctx context.Context, networkID string) (domain.NetworkPair, error) {
+	db, err := s.database(ctx)
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}
-	pairs, err := queryNetworkPairs(db, `SELECT `+networkPairColumns+` FROM network_pairs WHERE local_network_id = ?`, networkID)
+	pairs, err := queryNetworkPairs(ctx, db, `SELECT `+networkPairColumns+` FROM network_pairs WHERE local_network_id = ?`, networkID)
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}
@@ -55,9 +55,9 @@ func (s *Store) NetworkPairForNetwork(networkID string) (domain.NetworkPair, err
 	return pairs[0], nil
 }
 
-func (s *Store) AddNetworkPair(pair domain.NetworkPair) error {
-	return s.write(func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(context.Background(), `INSERT INTO network_pairs
+func (s *Store) AddNetworkPair(ctx context.Context, pair domain.NetworkPair) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `INSERT INTO network_pairs
 (id, protocol_version, local_network_id, remote_network_id, remote_network_name, role, private_key_path,
  public_key, remote_public_key, local_address, remote_address, listen_port,
  advertised_endpoint, remote_endpoint, persistent_keepalive, wireguard_mtu,
@@ -73,13 +73,13 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		if err != nil {
 			return fmt.Errorf("add network pair: %w", err)
 		}
-		return replacePairSegments(conn, pair.ID, pair.Segments)
+		return replacePairSegments(ctx, conn, pair.ID, pair.Segments)
 	})
 }
 
-func (s *Store) UpdateNetworkPair(pair domain.NetworkPair) error {
-	return s.write(func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(context.Background(), `UPDATE network_pairs SET
+func (s *Store) UpdateNetworkPair(ctx context.Context, pair domain.NetworkPair) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE network_pairs SET
 local_network_id = ?, remote_network_id = ?, remote_network_name = ?, remote_public_key = ?,
 advertised_endpoint = ?, remote_endpoint = ?, persistent_keepalive = ?, listen_port = ?,
 namespace_pid = ?, exchange_state = ?, apply_state = ?, updated_at = ? WHERE id = ?`,
@@ -97,13 +97,13 @@ namespace_pid = ?, exchange_state = ?, apply_state = ?, updated_at = ? WHERE id 
 		if rows != 1 {
 			return identifier.ErrNotFound
 		}
-		return replacePairSegments(conn, pair.ID, pair.Segments)
+		return replacePairSegments(ctx, conn, pair.ID, pair.Segments)
 	})
 }
 
-func (s *Store) RemoveNetworkPair(id string) error {
-	return s.write(func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(context.Background(), `DELETE FROM network_pairs WHERE id = ?`, id)
+func (s *Store) RemoveNetworkPair(ctx context.Context, id string) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `DELETE FROM network_pairs WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("remove network pair: %w", err)
 		}
@@ -123,8 +123,8 @@ role, private_key_path, public_key, remote_public_key, local_address, remote_add
 listen_port, advertised_endpoint, remote_endpoint, persistent_keepalive, wireguard_mtu,
 interface_name, namespace_pid, exchange_state, apply_state, offer_digest, created_at, updated_at`
 
-func queryNetworkPairs(r sqlRunner, query string, args ...any) ([]domain.NetworkPair, error) {
-	rows, err := r.QueryContext(context.Background(), query, args...)
+func queryNetworkPairs(ctx context.Context, r sqlRunner, query string, args ...any) ([]domain.NetworkPair, error) {
+	rows, err := r.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query network pairs: %w", err)
 	}
@@ -144,7 +144,7 @@ func queryNetworkPairs(r sqlRunner, query string, args ...any) ([]domain.Network
 		return nil, fmt.Errorf("read network pairs: %w", err)
 	}
 	for index := range pairs {
-		segments, segmentErr := queryPairSegments(r, pairs[index].ID)
+		segments, segmentErr := queryPairSegments(ctx, r, pairs[index].ID)
 		if segmentErr != nil {
 			return nil, segmentErr
 		}
@@ -181,8 +181,8 @@ func scanNetworkPair(row scanner) (domain.NetworkPair, error) {
 	return pair, nil
 }
 
-func queryPairSegments(r sqlRunner, pairID string) ([]domain.PairSegment, error) {
-	rows, err := r.QueryContext(context.Background(), `SELECT pair_id, network_id, network_name,
+func queryPairSegments(ctx context.Context, r sqlRunner, pairID string) ([]domain.PairSegment, error) {
+	rows, err := r.QueryContext(ctx, `SELECT pair_id, network_id, network_name,
 segment_id, vni, udp_port, mtu FROM network_pair_segments WHERE pair_id = ? ORDER BY segment_id`, pairID)
 	if err != nil {
 		return nil, err
@@ -202,12 +202,12 @@ segment_id, vni, udp_port, mtu FROM network_pair_segments WHERE pair_id = ? ORDE
 	return segments, rows.Err()
 }
 
-func replacePairSegments(r sqlRunner, pairID string, segments []domain.PairSegment) error {
-	if _, err := r.ExecContext(context.Background(), `DELETE FROM network_pair_segments WHERE pair_id = ?`, pairID); err != nil {
+func replacePairSegments(ctx context.Context, r sqlRunner, pairID string, segments []domain.PairSegment) error {
+	if _, err := r.ExecContext(ctx, `DELETE FROM network_pair_segments WHERE pair_id = ?`, pairID); err != nil {
 		return err
 	}
 	for _, segment := range segments {
-		_, err := r.ExecContext(context.Background(), `INSERT INTO network_pair_segments
+		_, err := r.ExecContext(ctx, `INSERT INTO network_pair_segments
 (pair_id, network_id, network_name, segment_id, vni, udp_port, mtu) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			pairID, nullable(segment.NetworkID), segment.NetworkName, segment.SegmentID,
 			segment.VNI, segment.Port, segment.MTU)

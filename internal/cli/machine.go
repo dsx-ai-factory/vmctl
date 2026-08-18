@@ -46,7 +46,7 @@ type runOptions struct {
 	memory       int
 }
 
-func (c *CLI) run(args []string, options runOptions) int {
+func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 	if options.name == "" || len(args) > 1 || (len(args) == 0 && options.profile == "") {
 		if options.name == "" {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm run"}, {Label: "expected option", Value: "--name <name>"}}})
@@ -60,7 +60,7 @@ func (c *CLI) run(args []string, options runOptions) int {
 	if len(args) == 1 {
 		explicitImage = args[0]
 	}
-	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	preflightCtx, preflightCancel := context.WithTimeout(ctx, 15*time.Second)
 	resolution, err := c.profileCatalogService().Resolve(preflightCtx, vmprofile.ResolutionRequest{
 		Profile: options.profile, Image: explicitImage, ImageRequired: true,
 	})
@@ -69,7 +69,7 @@ func (c *CLI) run(args []string, options runOptions) int {
 		return c.fail(err)
 	}
 	definition, image := resolution.Definition, *resolution.Image
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
 	var probeOverride *domain.ProbeOverride
@@ -87,9 +87,9 @@ func (c *CLI) run(args []string, options runOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	nics, err := buildMachineNICs(c.Store, id, options.name, options.networks, options.ips, options.macs)
+	nics, err := buildMachineNICs(ctx, c.Store, id, options.name, options.networks, options.ips, options.macs)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -124,7 +124,7 @@ func (c *CLI) run(args []string, options runOptions) int {
 		Machine: machine, Image: &image, Start: true,
 		StartOptions: vmbackend.StartOptions{WaitForCloudInit: options.waitReady},
 	}
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(ctx, request)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -133,7 +133,7 @@ func (c *CLI) run(args []string, options runOptions) int {
 		return c.fail(err)
 	}
 	if options.waitReady {
-		readyCtx, readyCancel := context.WithTimeout(context.Background(), options.readyTimeout)
+		readyCtx, readyCancel := context.WithTimeout(ctx, options.readyTimeout)
 		defer readyCancel()
 		if c.Ready != nil {
 			if err := c.Ready.Wait(readyCtx, running); err != nil {
@@ -141,7 +141,7 @@ func (c *CLI) run(args []string, options runOptions) int {
 			}
 		} else {
 			observation, waitErr := c.Probes.Wait(readyCtx, running, "readiness")
-			if saveErr := c.saveObservation(running.ID, observation); saveErr != nil {
+			if saveErr := c.saveObservation(ctx, running.ID, observation); saveErr != nil {
 				return c.fail(saveErr)
 			}
 			if waitErr != nil {
@@ -153,14 +153,14 @@ func (c *CLI) run(args []string, options runOptions) int {
 	return 0
 }
 
-func (c *CLI) shell(args []string) int {
+func (c *CLI) shell(ctx context.Context, args []string) int {
 	if len(args) < 1 || (len(args) > 1 && (args[1] != "--" || len(args) == 2)) {
 		return c.usageFail(requiredInput("machine", "vm shell", "vm shell <machine> [-- <command> [args...]]"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	machine, err := c.Store.Resolve(args[0])
+	machine, err := c.Store.Resolve(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -203,19 +203,19 @@ type healthOptions struct {
 	quiet   bool
 }
 
-func (c *CLI) health(args []string, options healthOptions) int {
+func (c *CLI) health(ctx context.Context, args []string, options healthOptions) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("machine", "vm health", "vm health [--wait] [--timeout <duration>] [-q] <machine> [machine...]"))
 	}
 	if options.timeout <= 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm health"}, {Label: "received timeout", Value: options.timeout.String()}}})
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
 	failed := false
 	for _, target := range args {
-		machine, err := c.Store.Resolve(target)
+		machine, err := c.Store.Resolve(ctx, target)
 		if err != nil {
 			c.printError(err)
 			failed = true
@@ -229,15 +229,15 @@ func (c *CLI) health(args []string, options healthOptions) int {
 		} else if c.Probes == nil {
 			status, detail, failed = string(domain.ProbeUnavailable), "probe runner is unavailable", true
 		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), options.timeout)
+			probeCtx, cancel := context.WithTimeout(ctx, options.timeout)
 			var observation domain.ProbeObservation
 			if options.wait {
-				observation, err = c.Probes.Wait(ctx, machine, "health")
+				observation, err = c.Probes.Wait(probeCtx, machine, "health")
 			} else {
-				observation = c.Probes.Check(ctx, machine, "health")
+				observation = c.Probes.Check(probeCtx, machine, "health")
 			}
 			cancel()
-			if saveErr := c.saveObservation(machine.ID, observation); saveErr != nil {
+			if saveErr := c.saveObservation(ctx, machine.ID, observation); saveErr != nil {
 				return c.fail(saveErr)
 			}
 			status, detail = string(observation.Status), observation.Detail
@@ -257,14 +257,14 @@ func (c *CLI) health(args []string, options healthOptions) int {
 	return 0
 }
 
-func (c *CLI) inspect(args []string) int {
+func (c *CLI) inspect(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm inspect", "vm inspect <machine>"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	machine, err := c.Store.Resolve(args[0])
+	machine, err := c.Store.Resolve(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -276,8 +276,8 @@ func (c *CLI) inspect(args []string) int {
 	return 0
 }
 
-func (c *CLI) saveObservation(target string, observation domain.ProbeObservation) error {
-	_, err := c.Store.Update(target, func(machine *domain.Machine) error {
+func (c *CLI) saveObservation(ctx context.Context, target string, observation domain.ProbeObservation) error {
+	_, err := c.Store.Update(ctx, target, func(machine *domain.Machine) error {
 		if machine.Runtime == nil || observation.BootID != machine.Runtime.BootID {
 			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "probe result is stale", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "probe", Value: observation.Kind}, {Label: "reason", Value: "machine runtime changed during the probe"}}, Hint: "run the probe again"}
 		}
@@ -293,7 +293,7 @@ func (c *CLI) saveObservation(target string, observation domain.ProbeObservation
 	return err
 }
 
-func (c *CLI) vsockConnect(args []string) int {
+func (c *CLI) vsockConnect(ctx context.Context, args []string) int {
 	if len(args) != 2 {
 		return 2
 	}
@@ -305,7 +305,7 @@ func (c *CLI) vsockConnect(args []string) int {
 	if err != nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vsock endpoint is invalid", Fields: []diagnostic.Field{{Label: "field", Value: "port"}}, Cause: err})
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	conn, err := c.Dialer.DialContext(ctx, uint32(cid), uint32(port))
 	if err != nil {
@@ -330,14 +330,14 @@ func (c *CLI) vsockConnect(args []string) int {
 	return 0
 }
 
-func (c *CLI) lifecycle(command string, args []string, options ...vmbackend.StartOptions) int {
+func (c *CLI) lifecycle(ctx context.Context, command string, args []string, options ...vmbackend.StartOptions) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm "+command, "vm "+command+" <machine>"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	service := c.machineService()
 	var machine domain.Machine
@@ -379,14 +379,14 @@ type createOptions struct {
 	probesFile  string
 }
 
-func (c *CLI) create(args []string, options createOptions) int {
+func (c *CLI) create(ctx context.Context, args []string, options createOptions) int {
 	if options.name == "" || len(args) != 0 {
 		if options.name == "" {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine name is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm create"}, {Label: "expected option", Value: "--name <name>"}, {Label: "usage", Value: "vm create --name <name> [--image <image>]"}}})
 		}
 		return c.usageFail(unexpectedArguments("vm create", args, "vm create --name <name> [--image <image>]"))
 	}
-	preflightCtx, preflightCancel := context.WithTimeout(context.Background(), 15*time.Second)
+	preflightCtx, preflightCancel := context.WithTimeout(ctx, 15*time.Second)
 	resolution, err := c.profileCatalogService().Resolve(preflightCtx, vmprofile.ResolutionRequest{
 		Profile: options.profile, Image: options.image,
 	})
@@ -395,16 +395,16 @@ func (c *CLI) create(args []string, options createOptions) int {
 		return c.fail(err)
 	}
 	definition, registeredImage := resolution.Definition, resolution.Image
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
 	id, err := identifier.New()
 	if err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	nics, err := buildMachineNICs(c.Store, id, options.name, options.networks, options.ips, options.macs)
+	nics, err := buildMachineNICs(ctx, c.Store, id, options.name, options.networks, options.ips, options.macs)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -448,7 +448,7 @@ func (c *CLI) create(args []string, options createOptions) int {
 	machine := machineFromResolvedSpec(resolved, time.Now().UTC())
 	service := c.machineService()
 	request := lifecycle.CreationRequest{Machine: machine, Image: registeredImage}
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(ctx, request)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -478,7 +478,7 @@ func invalidIP(value string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--ip"}, {Label: "received value", Value: value}, {Label: "expected format", Value: "<CIDR> or <network>:<CIDR>"}}, Cause: cause}
 }
 
-func buildMachineNICs(store *state.Store, machineID, machineName string, networkNames, ips, macs []string) ([]domain.MachineNIC, error) {
+func buildMachineNICs(ctx context.Context, store *state.Store, machineID, machineName string, networkNames, ips, macs []string) ([]domain.MachineNIC, error) {
 	if len(networkNames) == 0 {
 		networkNames = []string{"default"}
 	}
@@ -488,7 +488,7 @@ func buildMachineNICs(store *state.Store, machineID, machineName string, network
 		if _, duplicate := byName[requestedName]; duplicate {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machineName}, {Label: "network", Value: requestedName}}, Hint: "specify each network only once"}
 		}
-		network, err := vmnetwork.Resolve(store, requestedName)
+		network, err := vmnetwork.Resolve(ctx, store, requestedName)
 		if err != nil {
 			return nil, err
 		}

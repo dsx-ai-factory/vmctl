@@ -26,7 +26,7 @@ func TestPackerFailureStreamsAndWritesConfiguredDebugLog(t *testing.T) {
 	debugDirectory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(subprocess.DebugDirectoryEnvironment, debugDirectory)
 	t.Setenv("PATH", t.TempDir())
-	_, err := (Packer{Runner: ExecRunner{}}).Build(context.Background(), dir, nil)
+	_, err := (Packer{Runner: ExecRunner{}}).Build(t.Context(), dir, nil)
 	var failure *subprocess.Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
 		t.Fatalf("build error = %v, failure = %#v", err, failure)
@@ -42,7 +42,7 @@ func TestPackerRunnerStreamsFailureWhileCapturingDebugLog(t *testing.T) {
 	t.Setenv(subprocess.DebugDirectoryEnvironment, debugDirectory)
 	var stdout, stderr bytes.Buffer
 	runner := ExecRunner{Stdout: &stdout, Stderr: &stderr}
-	err := runner.Run(context.Background(), t.TempDir(), nil, "sh", "-c", "printf packer-out; printf packer-err >&2; exit 3")
+	err := runner.Run(t.Context(), t.TempDir(), nil, "sh", "-c", "printf packer-out; printf packer-err >&2; exit 3")
 	if err == nil || stdout.String() != "packer-out" || stderr.String() != "packer-err" {
 		t.Fatalf("streamed output/error = %q, %q, %v", stdout.String(), stderr.String(), err)
 	}
@@ -75,7 +75,7 @@ func TestPackerBuildUsesDirectoryEntrypoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	runner := &recordingPackerRunner{}
-	image, err := (Packer{Runner: runner}).Build(context.Background(), dir, nil)
+	image, err := (Packer{Runner: runner}).Build(t.Context(), dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestPackerBuildUsesDirectoryEntrypoint(t *testing.T) {
 }
 
 func TestPackerBuildRequiresConventionalEntrypoint(t *testing.T) {
-	_, err := (Packer{Runner: &recordingPackerRunner{}}).Build(context.Background(), t.TempDir(), nil)
+	_, err := (Packer{Runner: &recordingPackerRunner{}}).Build(t.Context(), t.TempDir(), nil)
 	if err == nil || !strings.Contains(err.Error(), Entrypoint) {
 		t.Fatalf("error = %v", err)
 	}

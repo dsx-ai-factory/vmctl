@@ -24,7 +24,7 @@ func TestRemoteRegistryPull(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := Service{Keychain: StoreKeychain{Store: store, Fallback: authn.DefaultKeychain}}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 	metadata, err := service.Pull(ctx, reference, filepath.Join(t.TempDir(), "image.vmi"))
 	if err != nil {

@@ -22,15 +22,18 @@ import (
 
 // PublishImage copies a completed builder artifact into immutable state-owned
 // storage before atomically advancing the image name to the new version.
-func (s *Store) PublishImage(image domain.Image) (domain.Image, error) {
-	return s.publishImage(image, nil)
+func (s *Store) PublishImage(ctx context.Context, image domain.Image) (domain.Image, error) {
+	return s.publishImage(ctx, image, nil)
 }
 
-func (s *Store) PublishImportedImage(image domain.Image, replace bool) (domain.Image, error) {
-	return s.publishImage(image, &replace)
+func (s *Store) PublishImportedImage(ctx context.Context, image domain.Image, replace bool) (domain.Image, error) {
+	return s.publishImage(ctx, image, &replace)
 }
 
-func (s *Store) publishImage(image domain.Image, replace *bool) (domain.Image, error) {
+func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *bool) (domain.Image, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Image{}, err
+	}
 	source, err := os.Open(image.DiskPath)
 	if err != nil {
 		return domain.Image{}, builtArtifactError(image.DiskPath, "missing or unreadable", err)
@@ -119,9 +122,9 @@ func (s *Store) publishImage(image domain.Image, replace *bool) (domain.Image, e
 	}
 	var addErr error
 	if replace == nil {
-		addErr = s.addBuiltImage(image)
+		addErr = s.addBuiltImage(ctx, image)
 	} else {
-		_, addErr = s.AddImportedImage(image, *replace)
+		_, addErr = s.AddImportedImage(ctx, image, *replace)
 	}
 	if addErr != nil {
 		if createdArtifact {
@@ -129,7 +132,7 @@ func (s *Store) publishImage(image domain.Image, replace *bool) (domain.Image, e
 		}
 		return domain.Image{}, addErr
 	}
-	published, err := s.ResolveImage(image.Tag)
+	published, err := s.ResolveImage(ctx, image.Tag)
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("resolve published image: %w", err)
 	}
@@ -182,11 +185,11 @@ func (s *Store) VerifyImage(image domain.Image) error {
 	return nil
 }
 
-func (s *Store) VerifyMachineImage(machine domain.Machine) error {
+func (s *Store) VerifyMachineImage(ctx context.Context, machine domain.Machine) error {
 	if machine.BackingImageID == "" {
 		return nil
 	}
-	images, err := s.ListImages()
+	images, err := s.ListImages(ctx)
 	if err != nil {
 		return err
 	}
@@ -229,43 +232,43 @@ func (e *ImageInUseError) Error() string {
 
 func (e *ImageInUseError) Unwrap() error { return ErrImageInUse }
 
-func (s *Store) AddImage(image domain.Image) error {
-	return s.write(func(conn *sql.Conn) error {
-		return addImageVersion(conn, image)
+func (s *Store) AddImage(ctx context.Context, image domain.Image) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		return addImageVersion(ctx, conn, image)
 	})
 }
 
 // addBuiltImage repeats the legacy-image dependency guard in the same write
 // transaction that publishes the new catalog version. CheckImageBuild remains
 // the early, read-only preflight; this is the authoritative apply-time check.
-func (s *Store) addBuiltImage(image domain.Image) error {
-	return s.write(func(conn *sql.Conn) error {
-		images, err := listImages(conn)
+func (s *Store) addBuiltImage(ctx context.Context, image domain.Image) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		images, err := listImages(ctx, conn)
 		if err != nil {
 			return err
 		}
-		machines, err := listMachines(conn)
+		machines, err := listMachines(ctx, conn)
 		if err != nil {
 			return err
 		}
 		if err := checkImageBuildSafety(image.Tag, images, machines); err != nil {
 			return err
 		}
-		return addImageVersion(conn, image)
+		return addImageVersion(ctx, conn, image)
 	})
 }
 
 // AddImportedImage publishes one local name version without moving an existing
 // name unless replace is explicit. It reports false for an idempotent import of
 // the artifact already selected by that name.
-func (s *Store) AddImportedImage(image domain.Image, replace bool) (bool, error) {
+func (s *Store) AddImportedImage(ctx context.Context, image domain.Image, replace bool) (bool, error) {
 	added := false
-	err := s.write(func(conn *sql.Conn) error {
-		if err := validateImageArtifactCollision(conn, image); err != nil {
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		if err := validateImageArtifactCollision(ctx, conn, image); err != nil {
 			return err
 		}
 		var currentHash string
-		err := conn.QueryRowContext(context.Background(), `SELECT v.artifact_hash
+		err := conn.QueryRowContext(ctx, `SELECT v.artifact_hash
 FROM image_tags t JOIN image_versions v ON v.id = t.version_id WHERE t.name = ?`, image.Tag).Scan(&currentHash)
 		if err == nil {
 			if currentHash == image.Hash {
@@ -277,7 +280,7 @@ FROM image_tags t JOIN image_versions v ON v.id = t.version_id WHERE t.name = ?`
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("inspect image name %q: %w", image.Tag, err)
 		}
-		if err := addImageVersion(conn, image); err != nil {
+		if err := addImageVersion(ctx, conn, image); err != nil {
 			return err
 		}
 		added = true
@@ -286,9 +289,9 @@ FROM image_tags t JOIN image_versions v ON v.id = t.version_id WHERE t.name = ?`
 	return added, err
 }
 
-func addImageVersion(conn *sql.Conn, image domain.Image) error {
+func addImageVersion(ctx context.Context, conn *sql.Conn, image domain.Image) error {
 	if image.Version == 0 {
-		if err := conn.QueryRowContext(context.Background(), `SELECT coalesce(max(version), 0) + 1
+		if err := conn.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) + 1
 FROM image_versions WHERE name = ?`, image.Tag).Scan(&image.Version); err != nil {
 			return fmt.Errorf("allocate image %q version: %w", image.Tag, err)
 		}
@@ -299,13 +302,13 @@ FROM image_versions WHERE name = ?`, image.Tag).Scan(&image.Version); err != nil
 	if image.IdentityVersion == 0 {
 		image.IdentityVersion = 1
 	}
-	if err := validateImageArtifactCollision(conn, image); err != nil {
+	if err := validateImageArtifactCollision(ctx, conn, image); err != nil {
 		return err
 	}
-	if err := insertImage(conn, image); err != nil {
+	if err := insertImage(ctx, conn, image); err != nil {
 		return fmt.Errorf("add image %q: %w", image.Tag, err)
 	}
-	if _, err := conn.ExecContext(context.Background(), `INSERT INTO image_tags (name, version_id, updated_at)
+	if _, err := conn.ExecContext(ctx, `INSERT INTO image_tags (name, version_id, updated_at)
 VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET version_id = excluded.version_id,
 updated_at = excluded.updated_at`, image.Tag, image.ID, formatTime(image.CreatedAt)); err != nil {
 		return fmt.Errorf("tag image %q: %w", image.Tag, err)
@@ -313,16 +316,16 @@ updated_at = excluded.updated_at`, image.Tag, image.ID, formatTime(image.Created
 	return nil
 }
 
-func (s *Store) ListImages() ([]domain.Image, error) {
-	db, err := s.database()
+func (s *Store) ListImages(ctx context.Context) ([]domain.Image, error) {
+	db, err := s.database(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return withRead(db, listImages)
+	return withRead(ctx, db, func(r sqlRunner) ([]domain.Image, error) { return listImages(ctx, r) })
 }
 
-func (s *Store) ResolveImage(target string) (domain.Image, error) {
-	images, err := s.ListImages()
+func (s *Store) ResolveImage(ctx context.Context, target string) (domain.Image, error) {
+	images, err := s.ListImages(ctx)
 	if err != nil {
 		return domain.Image{}, err
 	}
@@ -358,12 +361,12 @@ func (s *Store) ResolveImage(target string) (domain.Image, error) {
 
 // CheckImageBuild prevents a legacy, externally-owned artifact from being
 // overwritten by a builder while an existing machine still depends on it.
-func (s *Store) CheckImageBuild(name string) error {
-	images, err := s.ListImages()
+func (s *Store) CheckImageBuild(ctx context.Context, name string) error {
+	images, err := s.ListImages(ctx)
 	if err != nil {
 		return err
 	}
-	machines, err := s.List()
+	machines, err := s.List(ctx)
 	if err != nil {
 		return err
 	}
@@ -393,14 +396,14 @@ func checkImageBuildSafety(name string, images []domain.Image, machines []domain
 	return nil
 }
 
-func (s *Store) RemoveImage(target string) ([]domain.Image, error) {
-	return s.RemoveImageIf(target, nil)
+func (s *Store) RemoveImage(ctx context.Context, target string) ([]domain.Image, error) {
+	return s.RemoveImageIf(ctx, target, nil)
 }
 
 // InspectImageRemoval resolves the exact image versions and dependent machines
 // that removal would affect without mutating the catalog.
-func (s *Store) InspectImageRemoval(target string) ([]domain.Image, []identifier.Candidate, error) {
-	db, err := s.database()
+func (s *Store) InspectImageRemoval(ctx context.Context, target string) ([]domain.Image, []identifier.Candidate, error) {
+	db, err := s.database(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -408,12 +411,12 @@ func (s *Store) InspectImageRemoval(target string) ([]domain.Image, []identifier
 		images   []domain.Image
 		blockers []identifier.Candidate
 	}
-	inspected, err := withRead(db, func(runner sqlRunner) (result, error) {
-		images, err := listImages(runner)
+	inspected, err := withRead(ctx, db, func(runner sqlRunner) (result, error) {
+		images, err := listImages(ctx, runner)
 		if err != nil {
 			return result{}, err
 		}
-		machines, err := listMachines(runner)
+		machines, err := listMachines(ctx, runner)
 		if err != nil {
 			return result{}, err
 		}
@@ -431,10 +434,10 @@ func (s *Store) InspectImageRemoval(target string) ([]domain.Image, []identifier
 
 // RemoveImageIf repeats resolution and dependency inspection inside the write
 // transaction, then invokes check before deleting any catalog record.
-func (s *Store) RemoveImageIf(target string, check func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error) {
+func (s *Store) RemoveImageIf(ctx context.Context, target string, check func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error) {
 	var removed []domain.Image
-	err := s.write(func(conn *sql.Conn) error {
-		images, err := listImages(conn)
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		images, err := listImages(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -443,7 +446,7 @@ func (s *Store) RemoveImageIf(target string, check func([]domain.Image, []identi
 		if err != nil {
 			return err
 		}
-		machines, err := listMachines(conn)
+		machines, err := listMachines(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -456,11 +459,11 @@ func (s *Store) RemoveImageIf(target string, check func([]domain.Image, []identi
 		if len(blockers) != 0 {
 			return imageInUseDiagnostic(target, blockers)
 		}
-		if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_tags
+		if _, err := conn.ExecContext(ctx, `DELETE FROM image_tags
 WHERE version_id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
 			return fmt.Errorf("untag image %q: %w", target, err)
 		}
-		if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_versions
+		if _, err := conn.ExecContext(ctx, `DELETE FROM image_versions
 WHERE id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
 			return fmt.Errorf("remove image %q: %w", target, err)
 		}
@@ -470,14 +473,14 @@ WHERE id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil
 				names[image.Tag] = struct{}{}
 			}
 			for name := range names {
-				if _, err := conn.ExecContext(context.Background(), `INSERT INTO image_tags (name, version_id, updated_at)
+				if _, err := conn.ExecContext(ctx, `INSERT INTO image_tags (name, version_id, updated_at)
 SELECT name, id, created_at FROM image_versions WHERE name = ? ORDER BY version DESC LIMIT 1
 				ON CONFLICT(name) DO UPDATE SET version_id = excluded.version_id, updated_at = excluded.updated_at`, name); err != nil {
 					return fmt.Errorf("retag image %q: %w", name, err)
 				}
 			}
 		}
-		if err := removeUnreferencedImageArtifacts(conn, removed); err != nil {
+		if err := removeUnreferencedImageArtifacts(ctx, conn, removed); err != nil {
 			return err
 		}
 		return nil
@@ -485,23 +488,23 @@ SELECT name, id, created_at FROM image_versions WHERE name = ? ORDER BY version 
 	return removed, err
 }
 
-func (s *Store) PruneImages() ([]domain.Image, error) {
-	return s.PruneImagesIf(nil)
+func (s *Store) PruneImages(ctx context.Context) ([]domain.Image, error) {
+	return s.PruneImagesIf(ctx, nil)
 }
 
 // InspectImagePrune returns the exact unused non-current versions a prune
 // would remove without mutating the catalog.
-func (s *Store) InspectImagePrune() ([]domain.Image, error) {
-	db, err := s.database()
+func (s *Store) InspectImagePrune(ctx context.Context) ([]domain.Image, error) {
+	db, err := s.database(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return withRead(db, func(runner sqlRunner) ([]domain.Image, error) {
-		images, err := listImages(runner)
+	return withRead(ctx, db, func(runner sqlRunner) ([]domain.Image, error) {
+		images, err := listImages(ctx, runner)
 		if err != nil {
 			return nil, err
 		}
-		machines, err := listMachines(runner)
+		machines, err := listMachines(ctx, runner)
 		if err != nil {
 			return nil, err
 		}
@@ -511,14 +514,14 @@ func (s *Store) InspectImagePrune() ([]domain.Image, error) {
 
 // PruneImagesIf repeats candidate inspection inside the write transaction and
 // invokes check before deleting any version.
-func (s *Store) PruneImagesIf(check func([]domain.Image) error) ([]domain.Image, error) {
+func (s *Store) PruneImagesIf(ctx context.Context, check func([]domain.Image) error) ([]domain.Image, error) {
 	var removed []domain.Image
-	err := s.write(func(conn *sql.Conn) error {
-		images, err := listImages(conn)
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		images, err := listImages(ctx, conn)
 		if err != nil {
 			return err
 		}
-		machines, err := listMachines(conn)
+		machines, err := listMachines(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -529,11 +532,11 @@ func (s *Store) PruneImagesIf(check func([]domain.Image) error) ([]domain.Image,
 			}
 		}
 		for _, image := range removed {
-			if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_versions WHERE id = ?`, image.ID); err != nil {
+			if _, err := conn.ExecContext(ctx, `DELETE FROM image_versions WHERE id = ?`, image.ID); err != nil {
 				return fmt.Errorf("prune image %q: %w", image.Tag, err)
 			}
 		}
-		if err := removeUnreferencedImageArtifacts(conn, removed); err != nil {
+		if err := removeUnreferencedImageArtifacts(ctx, conn, removed); err != nil {
 			return err
 		}
 		return nil
@@ -622,11 +625,11 @@ func resolveImageVersionCandidate(target string, images []domain.Image) (identif
 	return identifier.Resolve(target, items)
 }
 
-func validateImageArtifactCollision(conn *sql.Conn, image domain.Image) error {
+func validateImageArtifactCollision(ctx context.Context, conn *sql.Conn, image domain.Image) error {
 	var existing domain.Image
 	var bootOnce, managed int
 	var probes sql.NullString
-	err := conn.QueryRowContext(context.Background(), `SELECT disk_path, format, arch, cpus,
+	err := conn.QueryRowContext(ctx, `SELECT disk_path, format, arch, cpus,
 memory_mib, boot_once_network, ssh_user, probes_json, size_bytes, content_digest,
 managed, identity_version FROM image_artifacts WHERE hash = ?`, image.Hash).Scan(
 		&existing.DiskPath, &existing.Format, &existing.Arch, &existing.CPUs,
@@ -676,14 +679,14 @@ managed, identity_version FROM image_artifacts WHERE hash = ?`, image.Hash).Scan
 	return nil
 }
 
-func removeUnreferencedImageArtifacts(conn *sql.Conn, images []domain.Image) error {
+func removeUnreferencedImageArtifacts(ctx context.Context, conn *sql.Conn, images []domain.Image) error {
 	seen := make(map[string]struct{}, len(images))
 	for _, image := range images {
 		if _, exists := seen[image.Hash]; exists {
 			continue
 		}
 		seen[image.Hash] = struct{}{}
-		if _, err := conn.ExecContext(context.Background(), `DELETE FROM image_artifacts
+		if _, err := conn.ExecContext(ctx, `DELETE FROM image_artifacts
 WHERE hash = ? AND NOT EXISTS (SELECT 1 FROM image_versions WHERE artifact_hash = ?)`, image.Hash, image.Hash); err != nil {
 			return fmt.Errorf("remove image artifact %q: %w", image.Hash, err)
 		}

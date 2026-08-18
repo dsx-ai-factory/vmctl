@@ -22,12 +22,11 @@ cpu_model, nic_model, firmware, cpus, memory_mib, network_name, mac, ip,
 allow_egress, boot_once_network, vsock_cid, ssh_user, state, created_at, stack,
 config_drive_path, profile_protocol, profile_definition_digest`
 
-func listMachines(r sqlRunner) ([]domain.Machine, error) {
-	return queryMachines(r, `SELECT `+machineColumns+` FROM machines ORDER BY created_at, id`)
+func listMachines(ctx context.Context, r sqlRunner) ([]domain.Machine, error) {
+	return queryMachines(ctx, r, `SELECT `+machineColumns+` FROM machines ORDER BY created_at, id`)
 }
 
-func queryMachines(r sqlRunner, query string, args ...any) ([]domain.Machine, error) {
-	ctx := context.Background()
+func queryMachines(ctx context.Context, r sqlRunner, query string, args ...any) ([]domain.Machine, error) {
 	rows, err := r.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query machines: %w", err)
@@ -48,7 +47,7 @@ func queryMachines(r sqlRunner, query string, args ...any) ([]domain.Machine, er
 		return nil, fmt.Errorf("read machines: %w", err)
 	}
 	for index := range machines {
-		if err := hydrateMachine(r, &machines[index]); err != nil {
+		if err := hydrateMachine(ctx, r, &machines[index]); err != nil {
 			return nil, err
 		}
 	}
@@ -88,8 +87,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 	return machine, nil
 }
 
-func hydrateMachine(r sqlRunner, machine *domain.Machine) error {
-	ctx := context.Background()
+func hydrateMachine(ctx context.Context, r sqlRunner, machine *domain.Machine) error {
 	environmentRows, err := r.QueryContext(ctx, `SELECT name, value
 FROM machine_environment WHERE machine_id = ? ORDER BY name`, machine.ID)
 	if err != nil {
@@ -244,8 +242,7 @@ FROM machine_observations WHERE machine_id = ? ORDER BY slot`, machine.ID)
 	return nil
 }
 
-func insertMachine(r sqlRunner, machine domain.Machine) error {
-	ctx := context.Background()
+func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
 	var legacyNetwork, legacyMAC, legacyIP string
 	if len(machine.NICs) > 0 {
 		legacyNetwork = machine.NICs[0].NetworkName
@@ -347,15 +344,15 @@ machine_id, slot, kind, status, observed_at, boot_id, exit_code, detail
 	return nil
 }
 
-func replaceMachine(r sqlRunner, oldID string, machine domain.Machine) error {
-	if _, err := r.ExecContext(context.Background(), `DELETE FROM machines WHERE id = ?`, oldID); err != nil {
+func replaceMachine(ctx context.Context, r sqlRunner, oldID string, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, `DELETE FROM machines WHERE id = ?`, oldID); err != nil {
 		return err
 	}
-	return insertMachine(r, machine)
+	return insertMachine(ctx, r, machine)
 }
 
-func listNetworks(r sqlRunner) ([]domain.Network, error) {
-	rows, err := r.QueryContext(context.Background(), `SELECT id, name, bridge, mtu, namespace_pid, created_at, stack
+func listNetworks(ctx context.Context, r sqlRunner) ([]domain.Network, error) {
+	rows, err := r.QueryContext(ctx, `SELECT id, name, bridge, mtu, namespace_pid, created_at, stack
 FROM networks ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("query networks: %w", err)
@@ -384,15 +381,15 @@ FROM networks ORDER BY created_at, id`)
 	return networks, nil
 }
 
-func insertNetwork(r sqlRunner, network domain.Network) error {
-	_, err := r.ExecContext(context.Background(), `INSERT INTO networks
+func insertNetwork(ctx context.Context, r sqlRunner, network domain.Network) error {
+	_, err := r.ExecContext(ctx, `INSERT INTO networks
 (id, name, bridge, mtu, namespace_pid, created_at, stack) VALUES (?, ?, ?, ?, ?, ?, ?)`, network.ID,
 		network.Name, network.Bridge, network.MTU, network.NamespacePID, formatTime(network.CreatedAt), network.Stack)
 	return err
 }
 
-func listNetworkExports(r sqlRunner) ([]domain.NetworkExport, error) {
-	rows, err := r.QueryContext(context.Background(), `SELECT id, network_id, host_interface,
+func listNetworkExports(ctx context.Context, r sqlRunner) ([]domain.NetworkExport, error) {
+	rows, err := r.QueryContext(ctx, `SELECT id, network_id, host_interface,
 network_interface, host_mac, mtu, desired_state, operation_state, created_at, updated_at
 FROM network_exports ORDER BY created_at, id`)
 	if err != nil {
@@ -431,8 +428,8 @@ FROM network_exports ORDER BY created_at, id`)
 	return exports, nil
 }
 
-func insertNetworkExport(r sqlRunner, export domain.NetworkExport) error {
-	_, err := r.ExecContext(context.Background(), `INSERT INTO network_exports (
+func insertNetworkExport(ctx context.Context, r sqlRunner, export domain.NetworkExport) error {
+	_, err := r.ExecContext(ctx, `INSERT INTO network_exports (
 id, network_id, host_interface, network_interface, host_mac, mtu, desired_state,
 operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		export.ID, export.NetworkID, export.HostInterface, export.NetworkInterface,
@@ -441,8 +438,8 @@ operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
-func listImages(r sqlRunner) ([]domain.Image, error) {
-	rows, err := r.QueryContext(context.Background(), `SELECT v.id, v.name, v.version, a.hash,
+func listImages(ctx context.Context, r sqlRunner) ([]domain.Image, error) {
+	rows, err := r.QueryContext(ctx, `SELECT v.id, v.name, v.version, a.hash,
 a.disk_path, a.format, a.arch, a.cpus, a.memory_mib, a.boot_once_network, a.ssh_user,
 a.probes_json, a.size_bytes, a.content_digest, a.managed, a.identity_version, v.created_at,
 v.profile_suite, v.profile_name, v.profile_protocol, v.profile_definition_digest,
@@ -492,12 +489,12 @@ ORDER BY v.name, v.version`)
 	return images, nil
 }
 
-func insertImage(r sqlRunner, image domain.Image) error {
+func insertImage(ctx context.Context, r sqlRunner, image domain.Image) error {
 	probes, err := encodeOptionalJSON(image.Probes)
 	if err != nil {
 		return err
 	}
-	if _, err = r.ExecContext(context.Background(), `INSERT INTO image_artifacts (
+	if _, err = r.ExecContext(ctx, `INSERT INTO image_artifacts (
 hash, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user,
 probes_json, size_bytes, content_digest, managed, identity_version
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING`,
@@ -507,7 +504,7 @@ probes_json, size_bytes, content_digest, managed, identity_version
 		return err
 	}
 	versionKey := image.ID
-	_, err = r.ExecContext(context.Background(), `INSERT INTO image_versions (
+	_, err = r.ExecContext(ctx, `INSERT INTO image_versions (
 id, name, version, hash, disk_path, format, arch, cpus, memory_mib, boot_once_network,
 ssh_user, probes_json, size_bytes, content_digest, managed, created_at, artifact_hash,
 profile_suite, profile_name, profile_protocol, profile_definition_digest, profile_build_digest

@@ -18,7 +18,7 @@ func TestCloneCreatesQCOW2Overlay(t *testing.T) {
 		command = name + " " + strings.Join(args, " ")
 		return nil
 	}}
-	destination, err := cloner.Clone(context.Background(), domain.Image{Tag: "base", Format: "raw", DiskPath: "/images/base.raw"}, t.TempDir())
+	destination, err := cloner.Clone(t.Context(), domain.Image{Tag: "base", Format: "raw", DiskPath: "/images/base.raw"}, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestCloneFailureWritesConfiguredDebugLog(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
 	t.Setenv("PATH", t.TempDir())
-	_, err := NewQEMUImg().Clone(context.Background(), domain.Image{Tag: "base", Format: "qcow2", DiskPath: "/images/base.qcow2"}, t.TempDir())
+	_, err := NewQEMUImg().Clone(t.Context(), domain.Image{Tag: "base", Format: "qcow2", DiskPath: "/images/base.qcow2"}, t.TempDir())
 	var failure *subprocess.Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
 		t.Fatalf("clone error = %v, failure = %#v", err, failure)
@@ -49,7 +49,7 @@ func TestCopyCreatesIndependentQCOW2(t *testing.T) {
 		command = name + " " + strings.Join(args, " ")
 		return nil
 	}}
-	destination, err := cloner.Copy(context.Background(), "/machines/source.qcow2", t.TempDir())
+	destination, err := cloner.Copy(t.Context(), "/machines/source.qcow2", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

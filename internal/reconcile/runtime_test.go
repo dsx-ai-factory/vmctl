@@ -25,7 +25,7 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 		{ID: "alive", Name: "alive", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/alive.pid", NICs: []domain.RuntimeNIC{{Tap: "vmtalive"}}}},
 		{ID: "dead", Name: "dead", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/dead.pid", NICs: []domain.RuntimeNIC{{Tap: "vmtdead"}}}},
 	} {
-		if err := store.Add(machine); err != nil {
+		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -34,17 +34,17 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 		Store: store, Network: network,
 		Alive: func(machine domain.Machine) bool { return machine.ID == "alive" },
 	}
-	if err := reconciler.Reconcile(context.Background()); err != nil {
+	if err := reconciler.Reconcile(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if len(network.released) != 1 || len(network.released[0].NICs) != 1 || network.released[0].NICs[0].Tap != "vmtdead" {
 		t.Fatalf("released = %#v", network.released)
 	}
-	dead, err := store.Resolve("dead")
+	dead, err := store.Resolve(t.Context(), "dead")
 	if err != nil || dead.State != domain.MachineStopped || dead.Runtime != nil {
 		t.Fatalf("dead = %#v, %v", dead, err)
 	}
-	alive, err := store.Resolve("alive")
+	alive, err := store.Resolve(t.Context(), "alive")
 	if err != nil || alive.State != domain.MachineRunning || alive.Runtime == nil {
 		t.Fatalf("alive = %#v, %v", alive, err)
 	}

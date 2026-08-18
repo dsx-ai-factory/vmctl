@@ -96,13 +96,13 @@ func DefaultDir() (string, error) {
 	return filepath.Join(base, "vm"), nil
 }
 
-func (s *Store) database() (*sql.DB, error) {
+func (s *Store) database(ctx context.Context) (*sql.DB, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db != nil {
 		return s.db, nil
 	}
-	db, err := s.initialize()
+	db, err := s.initialize(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +110,7 @@ func (s *Store) database() (*sql.DB, error) {
 	return db, nil
 }
 
-func (s *Store) initialize() (*sql.DB, error) {
+func (s *Store) initialize(ctx context.Context) (*sql.DB, error) {
 	if s.dir == "" {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path"}}}
 	}
@@ -153,7 +153,11 @@ func (s *Store) initialize() (*sql.DB, error) {
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(lockDeadline) {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database is busy", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "timeout", Value: "5s"}}, Hint: "wait for the other vm operation to finish and retry", Cause: err}
 		}
-		time.Sleep(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return nil, statePathError("state database lock wait was canceled", filepath.Join(s.dir, lockName), ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) //nolint:errcheck
 
@@ -170,11 +174,11 @@ func (s *Store) initialize() (*sql.DB, error) {
 		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state database permissions cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: databasePath}, {Label: "expected permissions", Value: "0600"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
 	}
 
-	db, err := openDatabaseAt(stateDatabaseAccessPath(directory), databasePath)
+	db, err := openDatabaseAt(ctx, stateDatabaseAccessPath(directory), databasePath)
 	if err != nil {
 		return nil, err
 	}
-	if err := initializeSchemaAt(db, databasePath); err != nil {
+	if err := initializeSchemaAt(ctx, db, databasePath); err != nil {
 		db.Close()
 		var structured *diagnostic.Error
 		if errors.As(err, &structured) {
@@ -289,11 +293,11 @@ func (s *Store) restoreSudoOwnership() error {
 	return nil
 }
 
-func openDatabase(path string) (*sql.DB, error) {
-	return openDatabaseAt(path, path)
+func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
+	return openDatabaseAt(ctx, path, path)
 }
 
-func openDatabaseAt(accessPath, displayPath string) (*sql.DB, error) {
+func openDatabaseAt(ctx context.Context, accessPath, displayPath string) (*sql.DB, error) {
 	dsn := "file:" + filepath.ToSlash(accessPath) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -301,7 +305,7 @@ func openDatabaseAt(accessPath, displayPath string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		db.Close()
 		return nil, databaseOpenError(displayPath, err)
 	}
@@ -320,10 +324,11 @@ func databaseOpenError(path string, cause error) error {
 	return &diagnostic.Error{Code: code, Summary: "state database cannot be opened", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "reason", Value: reason}}, Hint: "verify ownership and permissions for the state directory", Cause: cause}
 }
 
-func initializeSchema(db *sql.DB) error { return initializeSchemaAt(db, databaseName) }
+func initializeSchema(ctx context.Context, db *sql.DB) error {
+	return initializeSchemaAt(ctx, db, databaseName)
+}
 
-func initializeSchemaAt(db *sql.DB, path string) error {
-	ctx := context.Background()
+func initializeSchemaAt(ctx context.Context, db *sql.DB, path string) error {
 	var legacy, gooseTable int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&legacy); err != nil {
 		return fmt.Errorf("inspect legacy state schema: %w", err)
@@ -375,8 +380,7 @@ func initializeSchemaAt(db *sql.DB, path string) error {
 	return nil
 }
 
-func withImmediate(db *sql.DB, fn func(*sql.Conn) error) (err error) {
-	ctx := context.Background()
+func withImmediate(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return stateUpdateError("open transaction", err)
@@ -387,7 +391,7 @@ func withImmediate(db *sql.DB, fn func(*sql.Conn) error) (err error) {
 	}
 	defer func() {
 		if err != nil {
-			_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
 		}
 	}()
 	if err = fn(conn); err != nil {
@@ -399,8 +403,8 @@ func withImmediate(db *sql.DB, fn func(*sql.Conn) error) (err error) {
 	return nil
 }
 
-func withRead[T any](db *sql.DB, fn func(sqlRunner) (T, error)) (result T, err error) {
-	tx, err := db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+func withRead[T any](ctx context.Context, db *sql.DB, fn func(sqlRunner) (T, error)) (result T, err error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return result, stateReadError("begin transaction", err)
 	}
@@ -447,10 +451,10 @@ func databaseRecoveryHint(err error) string {
 	}
 }
 
-func (s *Store) write(fn func(*sql.Conn) error) error {
-	db, err := s.database()
+func (s *Store) write(ctx context.Context, fn func(*sql.Conn) error) error {
+	db, err := s.database(ctx)
 	if err != nil {
 		return err
 	}
-	return withImmediate(db, fn)
+	return withImmediate(ctx, db, fn)
 }

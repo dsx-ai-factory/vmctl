@@ -13,7 +13,7 @@ import (
 )
 
 type ImageResolver interface {
-	ResolveImage(string) (domain.Image, error)
+	ResolveImage(context.Context, string) (domain.Image, error)
 }
 
 type CatalogStatus string
@@ -75,7 +75,7 @@ func (s CatalogService) List(ctx context.Context) ([]CatalogEntry, error) {
 			entries = append(entries, entry)
 			continue
 		}
-		image, resolveErr := s.Images.ResolveImage(definition.Image.Name)
+		image, resolveErr := s.Images.ResolveImage(operationContext, definition.Image.Name)
 		switch {
 		case errors.Is(resolveErr, identifier.ErrNotFound):
 			entry.Status = CatalogMissing
@@ -145,7 +145,7 @@ func (s CatalogService) Resolve(ctx context.Context, request ResolutionRequest) 
 	if err := operationContext.Err(); err != nil {
 		return Resolution{Definition: definition}, err
 	}
-	image, err := s.Images.ResolveImage(imageTarget)
+	image, err := s.Images.ResolveImage(operationContext, imageTarget)
 	if err != nil {
 		if profileDefault && errors.Is(err, identifier.ErrNotFound) {
 			return Resolution{Definition: definition}, imageBuildRequired(*definition, "profile image has not been built")

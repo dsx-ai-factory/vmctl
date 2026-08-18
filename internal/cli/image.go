@@ -10,7 +10,7 @@ import (
 	vmimage "github.com/awrenn/vm/internal/image"
 )
 
-func (c *CLI) build(args []string, tag string) int {
+func (c *CLI) build(ctx context.Context, args []string, tag string) int {
 	if tag == "" || len(args) != 1 {
 		summary := "image tag is required"
 		fields := []diagnostic.Field{{Label: "command", Value: "vm build"}, {Label: "expected option", Value: "-t <tag>"}, {Label: "usage", Value: "vm build -t <tag> <directory>"}}
@@ -19,7 +19,7 @@ func (c *CLI) build(args []string, tag string) int {
 		}
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Fields: fields})
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	image, err := c.imageService().Build(ctx, vmimage.BuildRequest{Tag: tag, Directory: args[0]})
 	if err != nil {
@@ -29,14 +29,14 @@ func (c *CLI) build(args []string, tag string) int {
 	return 0
 }
 
-func (c *CLI) imagesList(args []string, quiet bool) int {
+func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm images list", args, "vm images list [-q]"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	images, err := c.Store.ListImages()
+	images, err := c.Store.ListImages(ctx)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -62,16 +62,16 @@ func (c *CLI) imagesList(args []string, quiet bool) int {
 	return 0
 }
 
-func (c *CLI) imagesDelete(args []string, force bool) int {
+func (c *CLI) imagesDelete(ctx context.Context, args []string, force bool) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("image", "vm images delete", "vm images delete [--force] <name|hash> [name|hash...]"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
 	service := c.imageService()
 	for _, target := range args {
-		images, err := service.Delete(context.Background(), vmimage.DeletionRequest{Target: target, Force: force})
+		images, err := service.Delete(ctx, vmimage.DeletionRequest{Target: target, Force: force})
 		if err != nil {
 			return c.fail(err)
 		}
@@ -82,14 +82,14 @@ func (c *CLI) imagesDelete(args []string, force bool) int {
 	return 0
 }
 
-func (c *CLI) imagesPrune(args []string) int {
+func (c *CLI) imagesPrune(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm images prune", args, "vm images prune"))
 	}
-	if err := c.reconcileRuntimeState(); err != nil {
+	if err := c.reconcileRuntimeState(ctx); err != nil {
 		return c.fail(err)
 	}
-	images, err := c.imageService().Prune()
+	images, err := c.imageService().Prune(ctx)
 	if err != nil {
 		return c.fail(err)
 	}

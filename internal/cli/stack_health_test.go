@@ -99,11 +99,11 @@ func TestStackPSWithoutCheckPerformsNoProbeIO(t *testing.T) {
 	c.Store = state.New(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
-	if err := c.Store.Add(healthMachine("node", "health-test", domain.MachineRunning, true)); err != nil {
+	if err := c.Store.Add(t.Context(), healthMachine("node", "health-test", domain.MachineRunning, true)); err != nil {
 		t.Fatal(err)
 	}
 
-	if code := c.Run([]string{"stack", "ps", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "ps", "-f", configPath}); code != 0 {
 		t.Fatalf("stack ps code = %d, stderr = %q", code, stderr.String())
 	}
 	checks, _ := runner.snapshot()
@@ -136,12 +136,12 @@ func TestStackPSCheckReportsOwnedMachinesInNameOrderAndPersistsObservations(t *t
 		healthMachine("beta", "health-test", domain.MachineRunning, true),
 		healthMachine("alpha", "health-test", domain.MachineRunning, true),
 	} {
-		if err := c.Store.Add(machine); err != nil {
+		if err := c.Store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if code := c.Run([]string{"stack", "ps", "--check", "-f", configPath}); code != 1 {
+	if code := c.Run(t.Context(), []string{"stack", "ps", "--check", "-f", configPath}); code != 1 {
 		t.Fatalf("stack ps --check code = %d, stderr = %q", code, stderr.String())
 	}
 	output := stdout.String()
@@ -166,7 +166,7 @@ func TestStackPSCheckReportsOwnedMachinesInNameOrderAndPersistsObservations(t *t
 		t.Fatalf("checked machines = %#v", checks)
 	}
 	for _, name := range []string{"alpha", "beta", "epsilon"} {
-		machine, err := c.Store.Resolve(name)
+		machine, err := c.Store.Resolve(t.Context(), name)
 		if err != nil || machine.HealthObservation == nil || machine.HealthObservation.BootID != name+"-boot" {
 			t.Fatalf("persisted %s observation = %#v, %v", name, machine.HealthObservation, err)
 		}
@@ -189,12 +189,12 @@ func TestStackPSCheckQuietIsStableAndUsesBoundedConcurrency(t *testing.T) {
 	c.Probes = runner
 	c.Reconciler = nil
 	for index := len(names) - 1; index >= 0; index-- {
-		if err := c.Store.Add(healthMachine(names[index], "health-test", domain.MachineRunning, true)); err != nil {
+		if err := c.Store.Add(t.Context(), healthMachine(names[index], "health-test", domain.MachineRunning, true)); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	if code := c.Run([]string{"stack", "ps", "--check", "--quiet", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "ps", "--check", "--quiet", "-f", configPath}); code != 0 {
 		t.Fatalf("quiet stack check code = %d, stderr = %q", code, stderr.String())
 	}
 	want := ""
@@ -222,12 +222,12 @@ func TestStackPSCheckOverallTimeout(t *testing.T) {
 	c.Store = state.New(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
-	if err := c.Store.Add(healthMachine("slow", "health-test", domain.MachineRunning, true)); err != nil {
+	if err := c.Store.Add(t.Context(), healthMachine("slow", "health-test", domain.MachineRunning, true)); err != nil {
 		t.Fatal(err)
 	}
 
 	started := time.Now()
-	if code := c.Run([]string{"stack", "ps", "--check", "--timeout", "20ms", "-q", "-f", configPath}); code != 1 {
+	if code := c.Run(t.Context(), []string{"stack", "ps", "--check", "--timeout", "20ms", "-q", "-f", configPath}); code != 1 {
 		t.Fatalf("timed stack check code = %d, stderr = %q", code, stderr.String())
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {

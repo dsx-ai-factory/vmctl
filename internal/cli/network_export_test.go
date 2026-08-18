@@ -54,16 +54,16 @@ func TestNetworkExportAndHidePersistStableIdentity(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "default", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: time.Now()}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	manager := &fakeExportManager{runtime: domain.ExportRuntimeAbsent}
 	c := New(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, manager, nil
-	if code := c.Run([]string{"network", "export", "default"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "export", "default"}); code != 0 {
 		t.Fatalf("export code = %d, stderr = %q", code, stderr.String())
 	}
-	first, err := store.NetworkExport(network.ID)
+	first, err := store.NetworkExport(t.Context(), network.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,10 +72,10 @@ func TestNetworkExportAndHidePersistStableIdentity(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"network", "hide", "default"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "hide", "default"}); code != 0 {
 		t.Fatalf("hide code = %d, stderr = %q", code, stderr.String())
 	}
-	hidden, err := store.NetworkExport(network.ID)
+	hidden, err := store.NetworkExport(t.Context(), network.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,10 +84,10 @@ func TestNetworkExportAndHidePersistStableIdentity(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"network", "export", "default"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "export", "default"}); code != 0 {
 		t.Fatalf("repair code = %d, stderr = %q", code, stderr.String())
 	}
-	repaired, err := store.NetworkExport(network.ID)
+	repaired, err := store.NetworkExport(t.Context(), network.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestNetworkExportPermissionFailureRollsBackInitialIntent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	manager := &fakeExportManager{runtime: domain.ExportRuntimeAbsent, publishErr: &vmnetwork.HostPrivilegeError{
@@ -108,7 +108,7 @@ func TestNetworkExportPermissionFailureRollsBackInitialIntent(t *testing.T) {
 	}}
 	c := New(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, manager, nil
-	if code := c.Run([]string{"network", "export", network.Name}); code != 1 {
+	if code := c.Run(t.Context(), []string{"network", "export", network.Name}); code != 1 {
 		t.Fatalf("export code = %d, want 1", code)
 	}
 	wantPrefix := "vm: host privileges are required to export the network\n" +
@@ -117,7 +117,7 @@ func TestNetworkExportPermissionFailureRollsBackInitialIntent(t *testing.T) {
 	if !strings.HasPrefix(stderr.String(), wantPrefix) || !strings.Contains(stderr.String(), "--state-dir "+store.Dir()+" network export provisioning") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
-	if exports, err := store.ListNetworkExports(); err != nil || len(exports) != 0 {
+	if exports, err := store.ListNetworkExports(t.Context()); err != nil || len(exports) != 0 {
 		t.Fatalf("exports after failed initial publish = %#v, %v", exports, err)
 	}
 }
@@ -126,13 +126,13 @@ func TestNetworkHidePermissionFailureKeepsVisibleIntent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	export := vmnetwork.NewExport(network, "export-id", time.Now())
 	export.DesiredState = domain.ExportVisible
 	export.OperationState = domain.ExportReady
-	if err := store.AddNetworkExport(export); err != nil {
+	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
 	manager := &fakeExportManager{runtime: domain.ExportRuntimePresent, hideErr: &vmnetwork.HostPrivilegeError{
@@ -140,7 +140,7 @@ func TestNetworkHidePermissionFailureKeepsVisibleIntent(t *testing.T) {
 	}}
 	c := New(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, manager, nil
-	if code := c.Run([]string{"network", "unexport", network.Name}); code != 1 {
+	if code := c.Run(t.Context(), []string{"network", "unexport", network.Name}); code != 1 {
 		t.Fatalf("unexport code = %d, want 1", code)
 	}
 	wantPrefix := "vm: host privileges are required to unexport the network\n" +
@@ -149,7 +149,7 @@ func TestNetworkHidePermissionFailureKeepsVisibleIntent(t *testing.T) {
 	if !strings.HasPrefix(stderr.String(), wantPrefix) || !strings.Contains(stderr.String(), "--state-dir "+store.Dir()+" network unexport provisioning") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
-	got, err := store.NetworkExport(network.ID)
+	got, err := store.NetworkExport(t.Context(), network.ID)
 	if err != nil || got.DesiredState != domain.ExportVisible || got.OperationState != domain.ExportReady {
 		t.Fatalf("export after failed hide = %#v, %v", got, err)
 	}
@@ -159,19 +159,19 @@ func TestStackWarnsOnceWhenVisibleExportIsAbsent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, Stack: "lab"}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	export := vmnetwork.NewExport(network, "export-id", time.Now())
 	export.DesiredState = domain.ExportVisible
 	export.OperationState = domain.ExportReady
-	if err := store.AddNetworkExport(export); err != nil {
+	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
 	c.Store = store
 	c.Network = &fakeExportManager{runtime: domain.ExportRuntimeAbsent}
-	if err := c.warnStackExportDrift(vmstack.Config{Name: "lab"}); err != nil {
+	if err := c.warnStackExportDrift(t.Context(), vmstack.Config{Name: "lab"}); err != nil {
 		t.Fatal(err)
 	}
 	want := "warning: network \"provisioning\" was exported but its host veth is absent; run `vm network export provisioning` to repair it\n"
@@ -190,20 +190,20 @@ func TestNetworkObservationCommandsPreserveOutput(t *testing.T) {
 	defaultNetwork := domain.Network{ID: "default-network-id", Name: "default", Bridge: "vmbdefault", MTU: 1500, CreatedAt: createdAt}
 	provisioning := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 9000, CreatedAt: createdAt.Add(time.Second)}
 	for _, network := range []domain.Network{defaultNetwork, provisioning} {
-		if err := store.AddNetwork(network); err != nil {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
 		}
 	}
 	export := vmnetwork.NewExport(provisioning, "export-id", createdAt.Add(2*time.Second))
 	export.DesiredState = domain.ExportVisible
 	export.OperationState = domain.ExportReady
-	if err := store.AddNetworkExport(export); err != nil {
+	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, &fakeExportManager{runtime: domain.ExportRuntimeAttached}, nil
 
-	if code := c.Run([]string{"network", "list"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "list"}); code != 0 {
 		t.Fatalf("network list code = %d, stderr = %q", code, stderr.String())
 	}
 	for _, want := range []string{"ID", "default-netw", "default", "network-id", "provisioning", "visible", "attached", export.HostInterface, export.HostMAC} {
@@ -214,7 +214,7 @@ func TestNetworkObservationCommandsPreserveOutput(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"network", "inspect", "--format", "json", "provisioning"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "inspect", "--format", "json", "provisioning"}); code != 0 {
 		t.Fatalf("network inspect code = %d, stderr = %q", code, stderr.String())
 	}
 	var got networkExportView
@@ -228,7 +228,7 @@ func TestNetworkObservationCommandsPreserveOutput(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"network", "reconcile"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "reconcile"}); code != 0 {
 		t.Fatalf("network reconcile code = %d, stderr = %q", code, stderr.String())
 	}
 	if got := stdout.String(); got != "provisioning\tvisible\tattached\n" {
@@ -240,16 +240,16 @@ func TestNetworkInspectRendersObservationDiagnosticExactly(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: time.Now().UTC()}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	export := vmnetwork.NewExport(network, "export-id", time.Now().UTC())
-	if err := store.AddNetworkExport(export); err != nil {
+	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, &fakeExportManager{observeErr: errors.New("observe failed")}, nil
-	if code := c.Run([]string{"network", "inspect", network.Name}); code != 1 {
+	if code := c.Run(t.Context(), []string{"network", "inspect", network.Name}); code != 1 {
 		t.Fatalf("network inspect code = %d", code)
 	}
 	const want = "vm: network export could not be inspected\n  network: provisioning\n  hint: inspect host network state and retry 'vm network inspect provisioning'\n"

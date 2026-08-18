@@ -18,7 +18,7 @@ func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 	store := state.New(t.TempDir())
 	now := time.Now().UTC()
 	network := domain.Network{ID: "cc000000-0000-4000-8000-000000000001", Name: "fabric", Bridge: "vmbcc000000", MTU: 1300, Stack: "site-a", CreatedAt: now}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	keyPath := filepath.Join(t.TempDir(), "private.key")
@@ -36,7 +36,7 @@ func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 		OfferDigest: "digest", CreatedAt: now, UpdatedAt: now,
 		Segments: []domain.PairSegment{{PairID: "bb000000-0000-4000-8000-000000000002", NetworkID: network.ID, NetworkName: "fabric", SegmentID: "9a8f5d98-7f87-4a75-9f67-dbe3113e2687", VNI: 7700, Port: 4789, MTU: 1300}},
 	}
-	if err := store.AddNetworkPair(pair); err != nil {
+	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	runner := &recordingRunner{}
@@ -45,7 +45,7 @@ func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 		Store: store, Runner: runner, EffectiveUID: func() int { return 0 },
 		Processes: processes,
 	}
-	if err := manager.Reconcile(context.Background(), pair); err != nil {
+	if err := manager.Reconcile(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	commands := strings.Join(runner.commands, "\n")
@@ -57,11 +57,11 @@ func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 	if strings.Contains(commands, privateMaterial) {
 		t.Fatal("private key material appeared in command arguments")
 	}
-	updated, err := store.NetworkPair(pair.ID)
+	updated, err := store.NetworkPair(t.Context(), pair.ID)
 	if err != nil || updated.ApplyState != domain.PairApplied || updated.NamespacePID != 4242 {
 		t.Fatalf("updated pair = %#v, %v", updated, err)
 	}
-	updatedNetwork, err := store.ResolveNetwork(network.ID)
+	updatedNetwork, err := store.ResolveNetwork(t.Context(), network.ID)
 	if err != nil || updatedNetwork.NamespacePID != 4242 || len(processes.startedOwners) != 1 || processes.startedOwners[0] != network.ID {
 		t.Fatalf("network namespace = %#v, owners=%#v, err=%v", updatedNetwork, processes.startedOwners, err)
 	}
@@ -71,7 +71,7 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 	store := state.New(t.TempDir())
 	now := time.Now().UTC()
 	network := domain.Network{ID: "cc000000-0000-4000-8000-000000000011", Name: "fabric", Bridge: "vmbcc000001", MTU: 1300, CreatedAt: now}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	keyPath := filepath.Join(t.TempDir(), "private.key")
@@ -87,7 +87,7 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 		InterfaceName: "vmpbb000000", ExchangeState: domain.PairConfigured, ApplyState: domain.PairApplied,
 		OfferDigest: "digest", Segments: []domain.PairSegment{{PairID: "bb000000-0000-4000-8000-000000000012", NetworkID: network.ID, NetworkName: "fabric", SegmentID: "bb000000-0000-4000-8000-000000000012", VNI: 7700, Port: 4789, MTU: 1300}}, CreatedAt: now, UpdatedAt: now,
 	}
-	if err := store.AddNetworkPair(pair); err != nil {
+	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	processes := &fakeProcesses{next: 4343}
@@ -95,10 +95,10 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 		Store: store, Runner: &recordingRunner{}, EffectiveUID: func() int { return 0 },
 		Processes: processes,
 	}
-	if err := manager.Reconcile(context.Background(), pair); err != nil {
+	if err := manager.Reconcile(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := store.NetworkPair(pair.ID)
+	updated, err := store.NetworkPair(t.Context(), pair.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 
 func TestPairReconcileRequiresExplicitHostPrivilege(t *testing.T) {
 	manager := &LinuxManager{EffectiveUID: func() int { return 1000 }}
-	err := manager.Reconcile(context.Background(), domain.NetworkPair{ExchangeState: domain.PairConfigured, RemotePublicKey: "peer"})
+	err := manager.Reconcile(t.Context(), domain.NetworkPair{ExchangeState: domain.PairConfigured, RemotePublicKey: "peer"})
 	if err == nil || !strings.Contains(err.Error(), "sudo") {
 		t.Fatalf("Reconcile error = %v", err)
 	}
@@ -118,7 +118,7 @@ func TestPairReconcileRequiresExplicitHostPrivilege(t *testing.T) {
 func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "cc000000-0000-4000-8000-000000000021", Name: "lab", Bridge: "vmbcc000002", MTU: 1300, NamespacePID: 4242, CreatedAt: time.Now().UTC()}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	pair := domain.NetworkPair{
@@ -141,7 +141,7 @@ func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 			return []byte("ready\t\t10.0.0.20:51820\t1786982400\t1234\t5678\n"), nil
 		},
 	}
-	observation := manager.ObservePair(context.Background(), pair)
+	observation := manager.ObservePair(t.Context(), pair)
 	if observation.Runtime != domain.PairRuntimeReady || observation.LatestHandshake.IsZero() ||
 		observation.ReceivedBytes != 1234 || observation.TransmittedBytes != 5678 ||
 		observation.ObservedEndpoint != "10.0.0.20:51820" {
@@ -152,11 +152,11 @@ func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 func TestPairObservationDoesNotTreatSavedApplyAsRuntime(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	manager := &LinuxManager{Store: store, Processes: &fakeProcesses{}, PairProcessAlive: func(int) bool { return false }}
-	observation := manager.ObservePair(context.Background(), domain.NetworkPair{
+	observation := manager.ObservePair(t.Context(), domain.NetworkPair{
 		ID: "bb000000-0000-4000-8000-000000000023", ProtocolVersion: 2, LocalNetworkID: "network-id",
 		ExchangeState: domain.PairConfigured, ApplyState: domain.PairApplied, NamespacePID: 4242,
 		Segments: []domain.PairSegment{{NetworkName: "lab"}},
@@ -169,10 +169,10 @@ func TestPairObservationDoesNotTreatSavedApplyAsRuntime(t *testing.T) {
 func TestPairRemovalRetainsNamespaceUsedByMachine(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{
+	if err := store.Add(t.Context(), domain.Machine{
 		ID: "machine-id", Name: "node", State: domain.MachineRunning,
 		Runtime: &domain.Runtime{NICs: []domain.RuntimeNIC{{NetworkID: network.ID, Tap: "vmttest", NamespacePID: 4242}}},
 	}); err != nil {
@@ -184,13 +184,13 @@ func TestPairRemovalRetainsNamespaceUsedByMachine(t *testing.T) {
 		NetworkAnchorOwned: func(int, string) bool { return true },
 	}
 	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
-	if err := manager.Remove(context.Background(), pair); err != nil {
+	if err := manager.Remove(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	if len(processes.stopped) != 0 {
 		t.Fatalf("pair removal stopped machine namespace: %#v", processes.stopped)
 	}
-	got, err := store.ResolveNetwork(network.ID)
+	got, err := store.ResolveNetwork(t.Context(), network.ID)
 	if err != nil || got.NamespacePID != 4242 {
 		t.Fatalf("network after pair removal = %#v, %v", got, err)
 	}
@@ -199,7 +199,7 @@ func TestPairRemovalRetainsNamespaceUsedByMachine(t *testing.T) {
 func TestPairRemovalStopsUnusedNetworkNamespace(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
@@ -208,13 +208,13 @@ func TestPairRemovalStopsUnusedNetworkNamespace(t *testing.T) {
 		NetworkAnchorOwned: func(int, string) bool { return true },
 	}
 	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
-	if err := manager.Remove(context.Background(), pair); err != nil {
+	if err := manager.Remove(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	if len(processes.stopped) != 1 || processes.stopped[0] != 4242 {
 		t.Fatalf("stopped namespace PIDs = %#v", processes.stopped)
 	}
-	got, err := store.ResolveNetwork(network.ID)
+	got, err := store.ResolveNetwork(t.Context(), network.ID)
 	if err != nil || got.NamespacePID != 0 {
 		t.Fatalf("network after pair removal = %#v, %v", got, err)
 	}
@@ -223,7 +223,7 @@ func TestPairRemovalStopsUnusedNetworkNamespace(t *testing.T) {
 func TestPairRemovalDoesNotEnterReusedNamespacePID(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	processes := &fakeProcesses{alive: map[int]bool{4242: true}}
@@ -233,7 +233,7 @@ func TestPairRemovalDoesNotEnterReusedNamespacePID(t *testing.T) {
 		NetworkAnchorOwned: func(int, string) bool { return false },
 	}
 	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
-	if err := manager.Remove(context.Background(), pair); err != nil {
+	if err := manager.Remove(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	commands := strings.Join(runner.commands, "\n")

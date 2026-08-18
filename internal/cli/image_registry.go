@@ -10,7 +10,7 @@ import (
 	"github.com/awrenn/vm/internal/ociregistry"
 )
 
-func (c *CLI) imageLogin(args []string, username string, passwordStdin bool) int {
+func (c *CLI) imageLogin(ctx context.Context, args []string, username string, passwordStdin bool) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("registry host", "vm image login", "vm image login <registry> --username <user> --password-stdin"))
 	}
@@ -31,7 +31,7 @@ func (c *CLI) imageLogin(args []string, username string, passwordStdin bool) int
 	if !passwordStdin {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry secret source is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm image login"}, {Label: "expected option", Value: "--password-stdin"}}, Hint: "pipe the registry token or password through standard input"})
 	}
-	result, err := ociregistry.NewCredentialService().Login(context.Background(), ociregistry.LoginRequest{
+	result, err := ociregistry.NewCredentialService().Login(ctx, ociregistry.LoginRequest{
 		Registry: registry.Name(), Username: username, Secret: c.Stdin,
 	})
 	if err != nil {
@@ -41,7 +41,7 @@ func (c *CLI) imageLogin(args []string, username string, passwordStdin bool) int
 	return 0
 }
 
-func (c *CLI) imageLogout(args []string) int {
+func (c *CLI) imageLogout(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("registry host", "vm image logout", "vm image logout <registry>"))
 	}
@@ -49,7 +49,7 @@ func (c *CLI) imageLogout(args []string) int {
 	if err != nil {
 		return c.usageFail(registryInputError("vm image logout", args[0], err))
 	}
-	result, err := ociregistry.NewCredentialService().Logout(context.Background(), registry.Name())
+	result, err := ociregistry.NewCredentialService().Logout(ctx, registry.Name())
 	if err != nil {
 		return c.fail(err)
 	}
@@ -57,7 +57,7 @@ func (c *CLI) imageLogout(args []string) int {
 	return 0
 }
 
-func (c *CLI) imagePush(args []string, replace bool) int {
+func (c *CLI) imagePush(ctx context.Context, args []string, replace bool) int {
 	if len(args) < 2 {
 		return c.usageFail(requiredInput("image and remote reference", "vm image push", "vm image push <name|hash> <registry/repository:tag> [--replace]"))
 	}
@@ -69,7 +69,7 @@ func (c *CLI) imagePush(args []string, replace bool) int {
 	if err != nil {
 		return c.usageFail(registryInputError("vm image push", rawReference, err))
 	}
-	metadata, err := c.registryTransferService().Push(context.Background(), ociregistry.PushRequest{
+	metadata, err := c.registryTransferService().Push(ctx, ociregistry.PushRequest{
 		Target: target, Reference: reference, Replace: replace, Progress: registryProgress(c.Stderr),
 	})
 	if err != nil {
@@ -79,7 +79,7 @@ func (c *CLI) imagePush(args []string, replace bool) int {
 	return 0
 }
 
-func (c *CLI) imagePull(args []string, tag string, replace bool) int {
+func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace bool) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("remote image reference", "vm image pull", "vm image pull <registry/repository:tag|@digest> [--tag <name>] [--replace]"))
 	}
@@ -91,7 +91,7 @@ func (c *CLI) imagePull(args []string, tag string, replace bool) int {
 	if err != nil {
 		return c.usageFail(registryInputError("vm image pull", rawReference, err))
 	}
-	result, err := c.registryTransferService().Pull(context.Background(), ociregistry.PullRequest{
+	result, err := c.registryTransferService().Pull(ctx, ociregistry.PullRequest{
 		Reference: reference, Tag: tag, Replace: replace, Progress: registryProgress(c.Stderr),
 	})
 	if err != nil {

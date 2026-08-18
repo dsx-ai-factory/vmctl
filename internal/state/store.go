@@ -36,9 +36,9 @@ func placeholders(count int) string {
 	return result
 }
 
-func (s *Store) AddNetwork(network domain.Network) error {
-	return s.write(func(conn *sql.Conn) error {
-		networks, err := listNetworks(conn)
+func (s *Store) AddNetwork(ctx context.Context, network domain.Network) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		networks, err := listNetworks(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -54,17 +54,17 @@ func (s *Store) AddNetwork(network domain.Network) error {
 				}
 			}
 		}
-		if err := insertNetwork(conn, network); err != nil {
+		if err := insertNetwork(ctx, conn, network); err != nil {
 			return fmt.Errorf("add network %q: %w", network.Name, err)
 		}
 		return nil
 	})
 }
 
-func (s *Store) EnsureDefaultNetwork(network domain.Network) (domain.Network, error) {
+func (s *Store) EnsureDefaultNetwork(ctx context.Context, network domain.Network) (domain.Network, error) {
 	var result domain.Network
-	err := s.write(func(conn *sql.Conn) error {
-		networks, err := listNetworks(conn)
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		networks, err := listNetworks(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -74,7 +74,7 @@ func (s *Store) EnsureDefaultNetwork(network domain.Network) (domain.Network, er
 				return nil
 			}
 		}
-		if err := insertNetwork(conn, network); err != nil {
+		if err := insertNetwork(ctx, conn, network); err != nil {
 			return fmt.Errorf("add default network: %w", err)
 		}
 		result = network
@@ -83,17 +83,17 @@ func (s *Store) EnsureDefaultNetwork(network domain.Network) (domain.Network, er
 	return result, err
 }
 
-func (s *Store) ListNetworks() ([]domain.Network, error) {
-	db, err := s.database()
+func (s *Store) ListNetworks(ctx context.Context) ([]domain.Network, error) {
+	db, err := s.database(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return withRead(db, listNetworks)
+	return withRead(ctx, db, func(r sqlRunner) ([]domain.Network, error) { return listNetworks(ctx, r) })
 }
 
-func (s *Store) UpdateNetworkNamespacePID(id string, pid int) error {
-	return s.write(func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(context.Background(), `UPDATE networks SET namespace_pid = ? WHERE id = ?`, pid, id)
+func (s *Store) UpdateNetworkNamespacePID(ctx context.Context, id string, pid int) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE networks SET namespace_pid = ? WHERE id = ?`, pid, id)
 		if err != nil {
 			return fmt.Errorf("update network namespace: %w", err)
 		}
@@ -108,9 +108,9 @@ func (s *Store) UpdateNetworkNamespacePID(id string, pid int) error {
 	})
 }
 
-func (s *Store) ClearNetworkNamespacePID(id string, pid int) error {
-	return s.write(func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(context.Background(), `UPDATE networks SET namespace_pid = 0 WHERE id = ? AND namespace_pid = ?`, id, pid)
+func (s *Store) ClearNetworkNamespacePID(ctx context.Context, id string, pid int) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE networks SET namespace_pid = 0 WHERE id = ? AND namespace_pid = ?`, id, pid)
 		if err != nil {
 			return fmt.Errorf("clear network namespace: %w", err)
 		}
@@ -120,7 +120,7 @@ func (s *Store) ClearNetworkNamespacePID(id string, pid int) error {
 		}
 		if rows == 0 {
 			var exists int
-			if err := conn.QueryRowContext(context.Background(), `SELECT count(*) FROM networks WHERE id = ?`, id).Scan(&exists); err != nil {
+			if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM networks WHERE id = ?`, id).Scan(&exists); err != nil {
 				return err
 			}
 			if exists == 0 {
@@ -131,8 +131,8 @@ func (s *Store) ClearNetworkNamespacePID(id string, pid int) error {
 	})
 }
 
-func (s *Store) ResolveNetwork(target string) (domain.Network, error) {
-	networks, err := s.ListNetworks()
+func (s *Store) ResolveNetwork(ctx context.Context, target string) (domain.Network, error) {
+	networks, err := s.ListNetworks(ctx)
 	if err != nil {
 		return domain.Network{}, err
 	}
@@ -148,16 +148,16 @@ func (s *Store) ResolveNetwork(target string) (domain.Network, error) {
 	return domain.Network{}, resourceLookupError("network", target, "ID", "network list", identifier.ErrNotFound)
 }
 
-func (s *Store) ListNetworkExports() ([]domain.NetworkExport, error) {
-	db, err := s.database()
+func (s *Store) ListNetworkExports(ctx context.Context) ([]domain.NetworkExport, error) {
+	db, err := s.database(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return withRead(db, listNetworkExports)
+	return withRead(ctx, db, func(r sqlRunner) ([]domain.NetworkExport, error) { return listNetworkExports(ctx, r) })
 }
 
-func (s *Store) NetworkExport(networkID string) (domain.NetworkExport, error) {
-	exports, err := s.ListNetworkExports()
+func (s *Store) NetworkExport(ctx context.Context, networkID string) (domain.NetworkExport, error) {
+	exports, err := s.ListNetworkExports(ctx)
 	if err != nil {
 		return domain.NetworkExport{}, err
 	}
@@ -169,18 +169,18 @@ func (s *Store) NetworkExport(networkID string) (domain.NetworkExport, error) {
 	return domain.NetworkExport{}, identifier.ErrNotFound
 }
 
-func (s *Store) AddNetworkExport(export domain.NetworkExport) error {
-	return s.write(func(conn *sql.Conn) error {
-		if err := insertNetworkExport(conn, export); err != nil {
+func (s *Store) AddNetworkExport(ctx context.Context, export domain.NetworkExport) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		if err := insertNetworkExport(ctx, conn, export); err != nil {
 			return fmt.Errorf("add network export: %w", err)
 		}
 		return nil
 	})
 }
 
-func (s *Store) UpdateNetworkExport(export domain.NetworkExport) error {
-	return s.write(func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(context.Background(), `UPDATE network_exports SET
+func (s *Store) UpdateNetworkExport(ctx context.Context, export domain.NetworkExport) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE network_exports SET
 host_interface = ?, network_interface = ?, host_mac = ?, mtu = ?, desired_state = ?,
 operation_state = ?, updated_at = ? WHERE id = ?`, export.HostInterface,
 			export.NetworkInterface, export.HostMAC, export.MTU, string(export.DesiredState),
@@ -199,9 +199,9 @@ operation_state = ?, updated_at = ? WHERE id = ?`, export.HostInterface,
 	})
 }
 
-func (s *Store) RemoveNetworkExport(id string) error {
-	return s.write(func(conn *sql.Conn) error {
-		_, err := conn.ExecContext(context.Background(), `DELETE FROM network_exports WHERE id = ?`, id)
+func (s *Store) RemoveNetworkExport(ctx context.Context, id string) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
+		_, err := conn.ExecContext(ctx, `DELETE FROM network_exports WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("remove network export: %w", err)
 		}
@@ -209,16 +209,16 @@ func (s *Store) RemoveNetworkExport(id string) error {
 	})
 }
 
-func (s *Store) RemoveNetwork(target string) (domain.Network, error) {
-	return s.RemoveNetworkIf(target, nil)
+func (s *Store) RemoveNetwork(ctx context.Context, target string) (domain.Network, error) {
+	return s.RemoveNetworkIf(ctx, target, nil)
 }
 
 // RemoveNetworkIf removes a network only when check still accepts the resolved
 // snapshot inside the catalog write transaction.
-func (s *Store) RemoveNetworkIf(target string, check func(domain.Network) error) (domain.Network, error) {
+func (s *Store) RemoveNetworkIf(ctx context.Context, target string, check func(domain.Network) error) (domain.Network, error) {
 	var removed domain.Network
-	err := s.write(func(conn *sql.Conn) error {
-		networks, err := listNetworks(conn)
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		networks, err := listNetworks(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -235,7 +235,7 @@ func (s *Store) RemoveNetworkIf(target string, check func(domain.Network) error)
 					return err
 				}
 			}
-			machines, err := listMachines(conn)
+			machines, err := listMachines(ctx, conn)
 			if err != nil {
 				return err
 			}
@@ -253,7 +253,7 @@ func (s *Store) RemoveNetworkIf(target string, check func(domain.Network) error)
 				return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while machines use it", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "attached machines", Lines: attached}}, Hint: "destroy the attached machines before deleting the network", Cause: ErrNetworkInUse}
 			}
 			var pairID string
-			pairErr := conn.QueryRowContext(context.Background(), `SELECT p.id
+			pairErr := conn.QueryRowContext(ctx, `SELECT p.id
 FROM network_pairs p
 LEFT JOIN network_pair_segments segment ON segment.pair_id = p.id
 WHERE p.local_network_id = ? OR segment.network_id = ?
@@ -269,7 +269,7 @@ ORDER BY p.created_at, p.id LIMIT 1`, network.ID, network.ID).Scan(&pairID)
 			if !errors.Is(pairErr, sql.ErrNoRows) {
 				return fmt.Errorf("inspect network pair dependency: %w", pairErr)
 			}
-			exports, err := listNetworkExports(conn)
+			exports, err := listNetworkExports(ctx, conn)
 			if err != nil {
 				return err
 			}
@@ -278,7 +278,7 @@ ORDER BY p.created_at, p.id LIMIT 1`, network.ID, network.ID).Scan(&pairID)
 					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while it is exported", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Hint: fmt.Sprintf("run 'sudo vm --state-dir %q network unexport %s' first, then retry destruction", s.dir, network.Name), Cause: ErrNetworkInUse}
 				}
 			}
-			if _, err := conn.ExecContext(context.Background(), `DELETE FROM networks WHERE id = ?`, network.ID); err != nil {
+			if _, err := conn.ExecContext(ctx, `DELETE FROM networks WHERE id = ?`, network.ID); err != nil {
 				return fmt.Errorf("remove network %q: %w", network.Name, err)
 			}
 			removed = network
@@ -289,18 +289,18 @@ ORDER BY p.created_at, p.id LIMIT 1`, network.ID, network.ID).Scan(&pairID)
 	return removed, err
 }
 
-func (s *Store) List() ([]domain.Machine, error) {
-	db, err := s.database()
+func (s *Store) List(ctx context.Context) ([]domain.Machine, error) {
+	db, err := s.database(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return withRead(db, listMachines)
+	return withRead(ctx, db, func(r sqlRunner) ([]domain.Machine, error) { return listMachines(ctx, r) })
 }
 
-func (s *Store) Add(machine domain.Machine) error {
-	return s.write(func(conn *sql.Conn) error {
+func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
+	return s.write(ctx, func(conn *sql.Conn) error {
 		if machine.Image != "" && machine.BackingImageID == "" {
-			images, err := listImages(conn)
+			images, err := listImages(ctx, conn)
 			if err != nil {
 				return err
 			}
@@ -312,14 +312,14 @@ func (s *Store) Add(machine domain.Machine) error {
 				}
 			}
 		}
-		machines, err := listMachines(conn)
+		machines, err := listMachines(ctx, conn)
 		if err != nil {
 			return err
 		}
 		if err := checkMachineConflicts(machine, machines, ""); err != nil {
 			return err
 		}
-		if err := insertMachine(conn, machine); err != nil {
+		if err := insertMachine(ctx, conn, machine); err != nil {
 			return fmt.Errorf("add machine %q: %w", machine.Name, err)
 		}
 		return nil
@@ -329,8 +329,8 @@ func (s *Store) Add(machine domain.Machine) error {
 // ValidateMachineRegistration checks every catalog constraint that is knowable
 // before machine storage is prepared. Add repeats the same check inside its
 // write transaction so a concurrent registration cannot race this preflight.
-func (s *Store) ValidateMachineRegistration(machine domain.Machine) error {
-	machines, err := s.List()
+func (s *Store) ValidateMachineRegistration(ctx context.Context, machine domain.Machine) error {
+	machines, err := s.List(ctx)
 	if err != nil {
 		return err
 	}
@@ -355,17 +355,17 @@ func (*Store) ValidateMachineClone(machine domain.Machine) error {
 	}
 }
 
-func (s *Store) Clone(target string, clone domain.Machine) (domain.Machine, error) {
-	return s.CloneIf(target, clone, nil)
+func (s *Store) Clone(ctx context.Context, target string, clone domain.Machine) (domain.Machine, error) {
+	return s.CloneIf(ctx, target, clone, nil)
 }
 
 // CloneIf clones a source only when check still accepts the source snapshot
 // inside the catalog write transaction. Application services use this to keep
 // storage prepared from one definition from being registered against another.
-func (s *Store) CloneIf(target string, clone domain.Machine, check func(domain.Machine) error) (domain.Machine, error) {
+func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine, check func(domain.Machine) error) (domain.Machine, error) {
 	var result domain.Machine
-	err := s.write(func(conn *sql.Conn) error {
-		machines, err := listMachines(conn)
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		machines, err := listMachines(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -412,7 +412,7 @@ func (s *Store) CloneIf(target string, clone domain.Machine, check func(domain.M
 			if err := checkMachineConflicts(result, machines, ""); err != nil {
 				return err
 			}
-			if err := insertMachine(conn, result); err != nil {
+			if err := insertMachine(ctx, conn, result); err != nil {
 				return fmt.Errorf("clone machine %q: %w", clone.Name, err)
 			}
 			return nil
@@ -422,10 +422,10 @@ func (s *Store) CloneIf(target string, clone domain.Machine, check func(domain.M
 	return result, err
 }
 
-func (s *Store) Update(target string, update func(*domain.Machine) error) (domain.Machine, error) {
+func (s *Store) Update(ctx context.Context, target string, update func(*domain.Machine) error) (domain.Machine, error) {
 	var result domain.Machine
-	err := s.write(func(conn *sql.Conn) error {
-		machines, err := listMachines(conn)
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		machines, err := listMachines(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -444,7 +444,7 @@ func (s *Store) Update(target string, update func(*domain.Machine) error) (domai
 			if err := checkMachineConflicts(machine, machines, oldID); err != nil {
 				return err
 			}
-			if err := replaceMachine(conn, oldID, machine); err != nil {
+			if err := replaceMachine(ctx, conn, oldID, machine); err != nil {
 				return fmt.Errorf("update machine %q: %w", machine.Name, err)
 			}
 			result = machine
@@ -455,8 +455,8 @@ func (s *Store) Update(target string, update func(*domain.Machine) error) (domai
 	return result, err
 }
 
-func (s *Store) Resolve(target string) (domain.Machine, error) {
-	machines, err := s.List()
+func (s *Store) Resolve(ctx context.Context, target string) (domain.Machine, error) {
+	machines, err := s.List(ctx)
 	if err != nil {
 		return domain.Machine{}, err
 	}
@@ -472,10 +472,10 @@ func (s *Store) Resolve(target string) (domain.Machine, error) {
 	return domain.Machine{}, resourceLookupError("machine", target, "ID", "list", identifier.ErrNotFound)
 }
 
-func (s *Store) Remove(target string) (domain.Machine, error) {
+func (s *Store) Remove(ctx context.Context, target string) (domain.Machine, error) {
 	var removed domain.Machine
-	err := s.write(func(conn *sql.Conn) error {
-		machines, err := listMachines(conn)
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		machines, err := listMachines(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -490,7 +490,7 @@ func (s *Store) Remove(target string) (domain.Machine, error) {
 			if err := s.ValidateMachineRemoval(machine); err != nil {
 				return err
 			}
-			if _, err := conn.ExecContext(context.Background(), `DELETE FROM machines WHERE id = ?`, machine.ID); err != nil {
+			if _, err := conn.ExecContext(ctx, `DELETE FROM machines WHERE id = ?`, machine.ID); err != nil {
 				return fmt.Errorf("remove machine %q: %w", machine.Name, err)
 			}
 			removed = machine
@@ -525,10 +525,10 @@ func (*Store) ValidateMachineRemoval(machine domain.Machine) error {
 // ReconcileRuntimes atomically clears runtime records that still match a stale
 // snapshot inspected by the caller. Matching the PID file prevents an older
 // reconciliation pass from stopping a machine that has since been restarted.
-func (s *Store) ReconcileRuntimes(stale map[string]string) ([]domain.Machine, error) {
+func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]string) ([]domain.Machine, error) {
 	var reconciled []domain.Machine
-	err := s.write(func(conn *sql.Conn) error {
-		machines, err := listMachines(conn)
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		machines, err := listMachines(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -538,7 +538,7 @@ func (s *Store) ReconcileRuntimes(stale map[string]string) ([]domain.Machine, er
 				continue
 			}
 			reconciled = append(reconciled, machine)
-			result, err := conn.ExecContext(context.Background(), `UPDATE machines SET state = 'stopped'
+			result, err := conn.ExecContext(ctx, `UPDATE machines SET state = 'stopped'
 WHERE id = ? AND state != 'stopped' AND EXISTS (
     SELECT 1 FROM machine_runtimes WHERE machine_id = machines.id AND pid_file = ?
 )`, machine.ID, pidFile)
@@ -553,10 +553,10 @@ WHERE id = ? AND state != 'stopped' AND EXISTS (
 				reconciled = reconciled[:len(reconciled)-1]
 				continue
 			}
-			if _, err := conn.ExecContext(context.Background(), `DELETE FROM machine_runtimes WHERE machine_id = ?`, machine.ID); err != nil {
+			if _, err := conn.ExecContext(ctx, `DELETE FROM machine_runtimes WHERE machine_id = ?`, machine.ID); err != nil {
 				return fmt.Errorf("clear runtime for machine %q: %w", machine.Name, err)
 			}
-			if _, err := conn.ExecContext(context.Background(), `DELETE FROM machine_observations WHERE machine_id = ?`, machine.ID); err != nil {
+			if _, err := conn.ExecContext(ctx, `DELETE FROM machine_observations WHERE machine_id = ?`, machine.ID); err != nil {
 				return fmt.Errorf("clear observations for machine %q: %w", machine.Name, err)
 			}
 		}

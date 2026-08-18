@@ -49,7 +49,7 @@ func TestCredentialStoreRejectsInsecureFile(t *testing.T) {
 func TestCredentialServiceLoginAndLogout(t *testing.T) {
 	store := &recordingCredentialWriter{removed: true}
 	service := CredentialService{newStore: func() (CredentialWriter, error) { return store, nil }}
-	registry, err := service.Login(context.Background(), LoginRequest{
+	registry, err := service.Login(t.Context(), LoginRequest{
 		Registry: "registry.example.com", Username: "alice", Secret: strings.NewReader("sensitive-token\n"),
 	})
 	if err != nil {
@@ -59,7 +59,7 @@ func TestCredentialServiceLoginAndLogout(t *testing.T) {
 		store.credential != (Credential{Username: "alice", Secret: "sensitive-token"}) {
 		t.Fatalf("login result/store = %q / %q %#v", registry, store.registry, store.credential)
 	}
-	loggedOut, err := service.Logout(context.Background(), registry)
+	loggedOut, err := service.Logout(t.Context(), registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestCredentialServiceReportsMultilineSecretExactly(t *testing.T) {
 		t.Fatal("credential store opened for invalid secret")
 		return nil, nil
 	}}
-	_, err := service.Login(context.Background(), LoginRequest{
+	_, err := service.Login(t.Context(), LoginRequest{
 		Registry: "registry.example.com", Username: "alice", Secret: strings.NewReader("first\nsecond\n"),
 	})
 	const want = "registry secret could not be read\n  registry: registry.example.com\n  hint: provide one non-empty token or password through standard input"
@@ -85,7 +85,7 @@ func TestCredentialServiceReportsMultilineSecretExactly(t *testing.T) {
 func TestCredentialServiceReportsMissingLoginExactly(t *testing.T) {
 	store := &recordingCredentialWriter{}
 	service := CredentialService{newStore: func() (CredentialWriter, error) { return store, nil }}
-	_, err := service.Logout(context.Background(), "registry.example.com")
+	_, err := service.Logout(t.Context(), "registry.example.com")
 	const want = "registry login was not found\n  registry: registry.example.com\n  hint: run 'vm image login' before accessing a private registry"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Logout() error = %q, want %q", err, want)
@@ -93,7 +93,7 @@ func TestCredentialServiceReportsMissingLoginExactly(t *testing.T) {
 }
 
 func TestCredentialServiceHonorsCanceledContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	service := NewCredentialService()
 	_, err := service.Login(ctx, LoginRequest{

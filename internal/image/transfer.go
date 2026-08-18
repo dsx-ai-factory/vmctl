@@ -97,7 +97,7 @@ func (s ImageService) ResolveExport(ctx context.Context, target string) (domain.
 	if err := ctx.Err(); err != nil {
 		return domain.Image{}, err
 	}
-	image, err := s.Store.ResolveImage(target)
+	image, err := s.Store.ResolveImage(ctx, target)
 	if err != nil {
 		return domain.Image{}, err
 	}
@@ -165,7 +165,7 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 	if err := ctx.Err(); err != nil {
 		return domain.Image{}, err
 	}
-	if _, err := s.Store.ListImages(); err != nil {
+	if _, err := s.Store.ListImages(ctx); err != nil {
 		return domain.Image{}, err
 	}
 	imageDirectory := filepath.Join(s.Store.Dir(), "images")
@@ -218,7 +218,7 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 	if err := ctx.Err(); err != nil {
 		return domain.Image{}, err
 	}
-	published, err := s.Store.PublishImportedImage(image, request.Replace)
+	published, err := s.Store.PublishImportedImage(ctx, image, request.Replace)
 	if err != nil {
 		var structured *diagnostic.Error
 		if errors.As(err, &structured) {

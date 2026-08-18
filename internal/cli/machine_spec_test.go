@@ -41,12 +41,12 @@ vms:
 	}}
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend = &fakeVMBackend{}
-	if code := c.Run([]string{"profile", "build", resolver.definition.Name}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profile", "build", resolver.definition.Name}); code != 0 {
 		t.Fatalf("profile build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{
+	if code := c.Run(t.Context(), []string{
 		"run", "--name", "imperative", "--profile", resolver.definition.Name,
 		"--cpus", "6", "--memory", "4096", "--allow-egress",
 	}); code != 0 {
@@ -54,15 +54,15 @@ vms:
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
 		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
 	}
 
-	imperative, err := c.Store.Resolve("imperative")
+	imperative, err := c.Store.Resolve(t.Context(), "imperative")
 	if err != nil {
 		t.Fatal(err)
 	}
-	declarative, err := c.Store.Resolve("declarative")
+	declarative, err := c.Store.Resolve(t.Context(), "declarative")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestCreateResourceDiagnosticRemainsUsageError(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 	c.Reconciler = nil
-	if code := c.Run([]string{"create", "--name", "node", "--profile="}); code != 2 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--profile="}); code != 2 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	want := "vm: machine resources are invalid\n" +
@@ -135,13 +135,13 @@ func TestRunResourceDiagnosticRemainsRuntimeError(t *testing.T) {
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
 	c.Reconciler = nil
-	if err := c.Store.AddImage(domain.Image{
+	if err := c.Store.AddImage(t.Context(), domain.Image{
 		ID: "11111111-1111-4111-8111-111111111111", Tag: "base",
 		Arch: "x86_64", CPUs: 0, MemoryMiB: 512,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run([]string{"run", "--name", "node", "base"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "base"}); code != 1 {
 		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
 	}
 	want := "vm: machine resources are invalid\n" +
@@ -166,7 +166,7 @@ func TestCreateReportsProfileNICMismatchBeforeReadingProbes(t *testing.T) {
 	c.Reconciler = nil
 	c.Profiles = resolver
 	missing := filepath.Join(t.TempDir(), "missing-probes.yaml")
-	if code := c.Run([]string{"create", "--name", "router", "--profile", resolver.definition.Name, "--probes-file", missing}); code != 1 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "router", "--profile", resolver.definition.Name, "--probes-file", missing}); code != 1 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
 	}
 	want := "vm: network attachments do not satisfy the profile\n" +
@@ -208,31 +208,31 @@ vms:
 	}}
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend = &fakeVMBackend{}
-	if code := c.Run([]string{"profile", "build", resolver.definition.Name}); code != 0 {
+	if code := c.Run(t.Context(), []string{"profile", "build", resolver.definition.Name}); code != 0 {
 		t.Fatalf("profile build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
 		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
 		t.Fatalf("idempotent stack up code = %d, stderr = %q", code, stderr.String())
 	}
-	if _, err := c.Store.Update("node", func(machine *domain.Machine) error {
+	if _, err := c.Store.Update(t.Context(), "node", func(machine *domain.Machine) error {
 		machine.CPUs++
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 ||
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 ||
 		!bytes.Contains(stderr.Bytes(), []byte("changed field: CPU count")) {
 		t.Fatalf("CPU drift code/stderr = %d %q", code, stderr.String())
 	}
-	if _, err := c.Store.Update("node", func(machine *domain.Machine) error {
+	if _, err := c.Store.Update(t.Context(), "node", func(machine *domain.Machine) error {
 		machine.CPUs = resolver.definition.CPUs
 		machine.BackingImageHash = "sha256:stale"
 		return nil
@@ -240,7 +240,7 @@ vms:
 		t.Fatal(err)
 	}
 	stderr.Reset()
-	if code := c.Run([]string{"stack", "up", "-f", configPath}); code != 1 ||
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 ||
 		!bytes.Contains(stderr.Bytes(), []byte("changed field: image")) {
 		t.Fatalf("image drift code/stderr = %d %q", code, stderr.String())
 	}

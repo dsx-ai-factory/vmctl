@@ -39,7 +39,7 @@ type failingPairRegistrationStore struct {
 	addErr error
 }
 
-func (s *failingPairRegistrationStore) AddNetworkPair(pair domain.NetworkPair) error {
+func (s *failingPairRegistrationStore) AddNetworkPair(_ context.Context, pair domain.NetworkPair) error {
 	if err := os.Remove(pair.PrivateKeyPath); err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func TestOfferPlanIsReadOnlySecretFreeAndExposesCommonLifecycleView(t *testing.T
 		return "bb000000-0000-4000-8000-000000000002", nil
 	}}
 
-	plan, err := service.PlanOffer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	plan, err := service.PlanOffer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestOfferPlanIsReadOnlySecretFreeAndExposesCommonLifecycleView(t *testing.T
 	if keys.calls != 0 {
 		t.Fatalf("key generation calls after planning = %d", keys.calls)
 	}
-	if pairs, err := store.ListNetworkPairs(); err != nil || len(pairs) != 0 {
+	if pairs, err := store.ListNetworkPairs(t.Context()); err != nil || len(pairs) != 0 {
 		t.Fatalf("pairs after planning = %#v, %v", pairs, err)
 	}
 }
@@ -108,7 +108,7 @@ func TestApplyOfferRejectsUninitializedPlanBeforeKeyGeneration(t *testing.T) {
 	store := state.New(t.TempDir())
 	keys := &countingKeys{}
 	service := PairingService{Store: store, Keys: keys}
-	if _, _, err := service.ApplyOffer(Plan{}); !errors.Is(err, ErrInvalidPlan) {
+	if _, _, err := service.ApplyOffer(t.Context(), Plan{}); !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyOffer error = %v, want ErrInvalidPlan", err)
 	} else if !diagnostic.IsCode(err, diagnostic.CodeInternal) {
 		t.Fatalf("ApplyOffer error code = %v, want internal", err)
@@ -125,7 +125,7 @@ func TestApplyOfferRejectsStalePlanBeforeKeyOrStateMutation(t *testing.T) {
 	service := PairingService{Store: store, Keys: keys, NewID: func() (string, error) {
 		return "bb000000-0000-4000-8000-000000000002", nil
 	}}
-	plan, err := service.PlanOffer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	plan, err := service.PlanOffer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,11 +134,11 @@ func TestApplyOfferRejectsStalePlanBeforeKeyOrStateMutation(t *testing.T) {
 	concurrent.PrivateKeyPath = "/not/generated/by-the-plan"
 	concurrent.CreatedAt = time.Now().UTC()
 	concurrent.UpdatedAt = concurrent.CreatedAt
-	if err := store.AddNetworkPair(concurrent); err != nil {
+	if err := store.AddNetworkPair(t.Context(), concurrent); err != nil {
 		t.Fatal(err)
 	}
 
-	_, _, err = service.ApplyOffer(plan)
+	_, _, err = service.ApplyOffer(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyOffer error = %v, want ErrInvalidPlan", err)
 	} else if !diagnostic.IsCode(err, diagnostic.CodeConflict) {
@@ -164,12 +164,12 @@ func TestApplyOfferRetainsRegistrationAndKeyCleanupFailures(t *testing.T) {
 	service := PairingService{Store: store, Keys: &countingKeys{}, NewID: func() (string, error) {
 		return "bb000000-0000-4000-8000-000000000002", nil
 	}}
-	plan, err := service.PlanOffer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	plan, err := service.PlanOffer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, _, err = service.ApplyOffer(plan)
+	_, _, err = service.ApplyOffer(t.Context(), plan)
 	if !errors.Is(err, registrationErr) {
 		t.Fatalf("ApplyOffer error = %v, want registration cause", err)
 	}
@@ -177,7 +177,7 @@ func TestApplyOfferRetainsRegistrationAndKeyCleanupFailures(t *testing.T) {
 	if !errors.As(err, &structured) || len(structured.Related) != 1 || !strings.Contains(err.Error(), "private key could not be removed") {
 		t.Fatalf("ApplyOffer error = %v", err)
 	}
-	if pairs, listErr := base.ListNetworkPairs(); listErr != nil || len(pairs) != 0 {
+	if pairs, listErr := base.ListNetworkPairs(t.Context()); listErr != nil || len(pairs) != 0 {
 		t.Fatalf("pairs after failed registration = %#v, %v", pairs, listErr)
 	}
 }
@@ -189,36 +189,36 @@ func TestCompletePlanRejectsStateChangeBeforePeerMutation(t *testing.T) {
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote", 1300)
 	offerService := PairingService{Store: offerStore}
 	acceptService := PairingService{Store: acceptStore}
-	_, offer, err := offerService.Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	_, offer, err := offerService.Offer(t.Context(), offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, response, err := acceptService.Accept(acceptNetwork, offer, AcceptOptions{})
+	_, response, err := acceptService.Accept(t.Context(), acceptNetwork, offer, AcceptOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := offerService.PlanComplete(offerNetwork, response)
+	plan, err := offerService.PlanComplete(t.Context(), offerNetwork, response)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if plan.Pair().RemotePublicKey == "" || plan.Reconciliation() != ReconciliationApplyPair {
 		t.Fatalf("complete plan = %#v", plan)
 	}
-	changed, err := offerStore.NetworkPair(plan.Pair().ID)
+	changed, err := offerStore.NetworkPair(t.Context(), plan.Pair().ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	changed.ApplyState = domain.PairApplying
-	if err := offerStore.UpdateNetworkPair(changed); err != nil {
+	if err := offerStore.UpdateNetworkPair(t.Context(), changed); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := offerService.ApplyComplete(plan); !errors.Is(err, ErrInvalidPlan) {
+	if _, err := offerService.ApplyComplete(t.Context(), plan); !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyComplete error = %v, want ErrInvalidPlan", err)
 	} else if !diagnostic.IsCode(err, diagnostic.CodeConflict) {
 		t.Fatalf("ApplyComplete error code = %v, want conflict", err)
 	}
-	current, err := offerStore.NetworkPair(changed.ID)
+	current, err := offerStore.NetworkPair(t.Context(), changed.ID)
 	if err != nil || current.RemotePublicKey != "" {
 		t.Fatalf("pair after stale apply = %#v, %v", current, err)
 	}
@@ -228,18 +228,18 @@ func TestRemoveRuntimeFailurePreservesKeyAndPairForRetry(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	service := PairingService{Store: store}
-	pair, _, err := service.Offer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	pair, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	pair.ExchangeState = domain.PairConfigured
-	if err := store.UpdateNetworkPair(pair); err != nil {
+	if err := store.UpdateNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	runtimeErr := errors.New("runtime removal failed")
 	runtime := &recordingPairRuntime{err: runtimeErr}
 	service.Runtime = runtime
-	plan, err := service.PlanRemove(pair.ID)
+	plan, err := service.PlanRemove(t.Context(), pair.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestRemoveRuntimeFailurePreservesKeyAndPairForRetry(t *testing.T) {
 		t.Fatalf("remove steps = %#v", plan.Steps())
 	}
 
-	if err := service.ApplyRemove(context.Background(), plan); !errors.Is(err, runtimeErr) {
+	if err := service.ApplyRemove(t.Context(), plan); !errors.Is(err, runtimeErr) {
 		t.Fatalf("ApplyRemove error = %v", err)
 	}
 	if runtime.removes != 1 {
@@ -257,7 +257,7 @@ func TestRemoveRuntimeFailurePreservesKeyAndPairForRetry(t *testing.T) {
 	if _, err := os.Stat(pair.PrivateKeyPath); err != nil {
 		t.Fatalf("private key after runtime failure: %v", err)
 	}
-	if _, err := store.NetworkPair(pair.ID); err != nil {
+	if _, err := store.NetworkPair(t.Context(), pair.ID); err != nil {
 		t.Fatalf("pair after runtime failure: %v", err)
 	}
 }
@@ -267,12 +267,12 @@ func TestRemovePendingOfferSkipsRuntimeTeardown(t *testing.T) {
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	runtime := &recordingPairRuntime{}
 	service := PairingService{Store: store, Runtime: runtime}
-	pair, _, err := service.Offer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	pair, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	plan, err := service.PlanRemove(pair.ID)
+	plan, err := service.PlanRemove(t.Context(), pair.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestRemovePendingOfferSkipsRuntimeTeardown(t *testing.T) {
 	if !reflect.DeepEqual(plan.Steps(), wantSteps) {
 		t.Fatalf("pending remove steps = %#v, want %#v", plan.Steps(), wantSteps)
 	}
-	if err := service.ApplyRemove(context.Background(), plan); err != nil {
+	if err := service.ApplyRemove(t.Context(), plan); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.removes != 0 {
@@ -292,16 +292,16 @@ func TestRemoveConfiguredPairRequiresRuntimeBackend(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	service := PairingService{Store: store}
-	pair, _, err := service.Offer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	pair, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	pair.ExchangeState = domain.PairConfigured
-	if err := store.UpdateNetworkPair(pair); err != nil {
+	if err := store.UpdateNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.PlanRemove(pair.ID)
+	_, err = service.PlanRemove(t.Context(), pair.ID)
 	want := "network pair runtime is unavailable\n" +
 		"  pair: " + pair.ID + "\n" +
 		"  required runtime: WireGuard\n" +
@@ -312,7 +312,7 @@ func TestRemoveConfiguredPairRequiresRuntimeBackend(t *testing.T) {
 	if _, statErr := os.Stat(pair.PrivateKeyPath); statErr != nil {
 		t.Fatalf("private key after rejected removal: %v", statErr)
 	}
-	if _, lookupErr := store.NetworkPair(pair.ID); lookupErr != nil {
+	if _, lookupErr := store.NetworkPair(t.Context(), pair.ID); lookupErr != nil {
 		t.Fatalf("pair after rejected removal: %v", lookupErr)
 	}
 }

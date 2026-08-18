@@ -19,9 +19,9 @@ var (
 )
 
 type LifecycleStore interface {
-	ResolveNetwork(string) (domain.Network, error)
-	AddNetwork(domain.Network) error
-	RemoveNetworkIf(string, func(domain.Network) error) (domain.Network, error)
+	ResolveNetwork(context.Context, string) (domain.Network, error)
+	AddNetwork(context.Context, domain.Network) error
+	RemoveNetworkIf(context.Context, string, func(domain.Network) error) (domain.Network, error)
 }
 
 type RuntimeDestroyer interface {
@@ -142,11 +142,11 @@ func (s NetworkService) PlanCreation(request CreationRequest) (CreationPlan, err
 	}, nil
 }
 
-func (s NetworkService) ApplyCreation(_ context.Context, plan CreationPlan) (domain.Network, error) {
+func (s NetworkService) ApplyCreation(ctx context.Context, plan CreationPlan) (domain.Network, error) {
 	if err := s.validateCreationPlan(plan); err != nil {
 		return domain.Network{}, err
 	}
-	if err := s.Store.AddNetwork(plan.network); err != nil {
+	if err := s.Store.AddNetwork(ctx, plan.network); err != nil {
 		return domain.Network{}, err
 	}
 	return plan.network, nil
@@ -200,11 +200,11 @@ func (p DestructionPlan) Compensations() []LifecycleCompensation {
 }
 func (p DestructionPlan) Reconciliation() LifecycleReconciliation { return p.reconciliation }
 
-func (s NetworkService) PlanDestruction(request DestructionRequest) (DestructionPlan, error) {
+func (s NetworkService) PlanDestruction(ctx context.Context, request DestructionRequest) (DestructionPlan, error) {
 	if s.Store == nil {
 		return DestructionPlan{}, invalidLifecyclePlan("network store is unavailable")
 	}
-	network, err := s.Store.ResolveNetwork(request.Target)
+	network, err := s.Store.ResolveNetwork(ctx, request.Target)
 	if err != nil {
 		return DestructionPlan{}, err
 	}
@@ -229,7 +229,7 @@ func (s NetworkService) ApplyDestruction(ctx context.Context, plan DestructionPl
 	if err := s.validateDestructionPlan(plan); err != nil {
 		return domain.Network{}, err
 	}
-	removed, err := s.Store.RemoveNetworkIf(plan.network.ID, func(current domain.Network) error {
+	removed, err := s.Store.RemoveNetworkIf(ctx, plan.network.ID, func(current domain.Network) error {
 		if !reflect.DeepEqual(current, plan.network) {
 			return staleLifecyclePlan(plan.network, "saved network identity, ownership, or runtime locator changed")
 		}
@@ -242,7 +242,7 @@ func (s NetworkService) ApplyDestruction(ctx context.Context, plan DestructionPl
 		return removed, nil
 	}
 	if err := s.Runtime.Destroy(ctx, removed); err != nil {
-		if rollbackErr := s.Store.AddNetwork(removed); rollbackErr != nil {
+		if rollbackErr := s.Store.AddNetwork(context.WithoutCancel(ctx), removed); rollbackErr != nil {
 			return domain.Network{}, &diagnostic.Error{
 				Code: diagnostic.CodeInternal, Summary: "network runtime cleanup failed and its saved state could not be restored",
 				Fields: []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "possible saved state", Value: "deleted"}, {Label: "possible runtime state", Value: "present"}},
@@ -256,7 +256,7 @@ func (s NetworkService) ApplyDestruction(ctx context.Context, plan DestructionPl
 }
 
 func (s NetworkService) Destroy(ctx context.Context, request DestructionRequest) (domain.Network, error) {
-	plan, err := s.PlanDestruction(request)
+	plan, err := s.PlanDestruction(ctx, request)
 	if err != nil {
 		return domain.Network{}, err
 	}

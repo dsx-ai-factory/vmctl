@@ -1,15 +1,17 @@
 package lifecycle
 
 import (
+	"context"
+
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/mutation"
 )
 
 type MachineStore interface {
-	Resolve(string) (domain.Machine, error)
-	VerifyMachineImage(domain.Machine) error
-	Update(string, func(*domain.Machine) error) (domain.Machine, error)
+	Resolve(context.Context, string) (domain.Machine, error)
+	VerifyMachineImage(context.Context, domain.Machine) error
+	Update(context.Context, string, func(*domain.Machine) error) (domain.Machine, error)
 }
 
 type Operation = mutation.Operation
@@ -129,12 +131,12 @@ func (p Plan) hasStep(want Step) bool {
 	return false
 }
 
-func (s transitionService) PlanStart(target string, options ...backend.StartOptions) (Plan, error) {
-	machine, err := s.resolveForPlan(target, OperationStart)
+func (s transitionService) PlanStart(ctx context.Context, target string, options ...backend.StartOptions) (Plan, error) {
+	machine, err := s.resolveForPlan(ctx, target, OperationStart)
 	if err != nil {
 		return Plan{}, err
 	}
-	if err := s.Store.VerifyMachineImage(machine); err != nil {
+	if err := s.Store.VerifyMachineImage(ctx, machine); err != nil {
 		return Plan{}, err
 	}
 	return s.planStart(machine, options...), nil
@@ -163,8 +165,8 @@ func (s transitionService) planStart(machine domain.Machine, options ...backend.
 	return plan
 }
 
-func (s transitionService) PlanStop(target string) (Plan, error) {
-	machine, err := s.resolveForPlan(target, OperationStop)
+func (s transitionService) PlanStop(ctx context.Context, target string) (Plan, error) {
+	machine, err := s.resolveForPlan(ctx, target, OperationStop)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -180,8 +182,8 @@ func (s transitionService) PlanStop(target string) (Plan, error) {
 	return plan, nil
 }
 
-func (s transitionService) PlanKill(target string) (Plan, error) {
-	machine, err := s.resolveForPlan(target, OperationKill)
+func (s transitionService) PlanKill(ctx context.Context, target string) (Plan, error) {
+	machine, err := s.resolveForPlan(ctx, target, OperationKill)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -194,8 +196,8 @@ func (s transitionService) PlanKill(target string) (Plan, error) {
 	return plan, nil
 }
 
-func (s transitionService) PlanFreeze(target string) (Plan, error) {
-	machine, err := s.resolveForPlan(target, OperationFreeze)
+func (s transitionService) PlanFreeze(ctx context.Context, target string) (Plan, error) {
+	machine, err := s.resolveForPlan(ctx, target, OperationFreeze)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -204,8 +206,8 @@ func (s transitionService) PlanFreeze(target string) (Plan, error) {
 	return plan, nil
 }
 
-func (s transitionService) PlanUnfreeze(target string) (Plan, error) {
-	machine, err := s.resolveForPlan(target, OperationUnfreeze)
+func (s transitionService) PlanUnfreeze(ctx context.Context, target string) (Plan, error) {
+	machine, err := s.resolveForPlan(ctx, target, OperationUnfreeze)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -224,8 +226,8 @@ func newPlan(operation Operation, machine domain.Machine, result domain.MachineS
 	}
 }
 
-func (s transitionService) resolveForPlan(target string, operation Operation) (domain.Machine, error) {
-	machine, err := s.Store.Resolve(target)
+func (s transitionService) resolveForPlan(ctx context.Context, target string, operation Operation) (domain.Machine, error) {
+	machine, err := s.Store.Resolve(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
 	}

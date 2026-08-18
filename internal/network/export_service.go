@@ -15,10 +15,10 @@ import (
 var ErrInvalidExportPlan = errors.New("invalid network export plan")
 
 type ExportStore interface {
-	NetworkExport(string) (domain.NetworkExport, error)
-	AddNetworkExport(domain.NetworkExport) error
-	UpdateNetworkExport(domain.NetworkExport) error
-	RemoveNetworkExport(string) error
+	NetworkExport(context.Context, string) (domain.NetworkExport, error)
+	AddNetworkExport(context.Context, domain.NetworkExport) error
+	UpdateNetworkExport(context.Context, domain.NetworkExport) error
+	RemoveNetworkExport(context.Context, string) error
 }
 
 type ExportService struct {
@@ -97,11 +97,11 @@ type ExportResult struct {
 	Observed domain.ExportRuntimeState
 }
 
-func (s ExportService) PlanExport(network domain.Network) (ExportPlan, error) {
+func (s ExportService) PlanExport(ctx context.Context, network domain.Network) (ExportPlan, error) {
 	if err := s.validate(network); err != nil {
 		return ExportPlan{}, err
 	}
-	export, err := s.Store.NetworkExport(network.ID)
+	export, err := s.Store.NetworkExport(ctx, network.ID)
 	create := false
 	if errors.Is(err, identifier.ErrNotFound) {
 		newID := s.NewID
@@ -127,11 +127,11 @@ func (s ExportService) PlanExport(network domain.Network) (ExportPlan, error) {
 	return plan, nil
 }
 
-func (s ExportService) PlanUnexport(network domain.Network) (ExportPlan, error) {
+func (s ExportService) PlanUnexport(ctx context.Context, network domain.Network) (ExportPlan, error) {
 	if err := s.validate(network); err != nil {
 		return ExportPlan{}, err
 	}
-	export, err := s.Store.NetworkExport(network.ID)
+	export, err := s.Store.NetworkExport(ctx, network.ID)
 	if errors.Is(err, identifier.ErrNotFound) {
 		return ExportPlan{}, &diagnostic.Error{
 			Code: diagnostic.CodeNotFound, Summary: "network has not been exported",
@@ -154,7 +154,7 @@ func (s ExportService) Apply(ctx context.Context, plan ExportPlan) (ExportResult
 	if err := s.validatePlan(plan); err != nil {
 		return ExportResult{}, err
 	}
-	current, err := s.Store.NetworkExport(plan.network.ID)
+	current, err := s.Store.NetworkExport(ctx, plan.network.ID)
 	if plan.create {
 		if err == nil || !errors.Is(err, identifier.ErrNotFound) {
 			if err != nil {
@@ -175,10 +175,10 @@ func (s ExportService) Apply(ctx context.Context, plan ExportPlan) (ExportResult
 	export.OperationState = domain.ExportApplying
 	export.UpdatedAt = s.now()
 	if plan.create {
-		if err := s.Store.AddNetworkExport(export); err != nil {
+		if err := s.Store.AddNetworkExport(ctx, export); err != nil {
 			return ExportResult{}, err
 		}
-	} else if err := s.Store.UpdateNetworkExport(export); err != nil {
+	} else if err := s.Store.UpdateNetworkExport(ctx, export); err != nil {
 		return ExportResult{}, err
 	}
 
@@ -190,7 +190,7 @@ func (s ExportService) Apply(ctx context.Context, plan ExportPlan) (ExportResult
 		runtimeErr = s.Runtime.Hide(ctx, plan.network, export)
 	}
 	if runtimeErr != nil {
-		if rollbackErr := s.restore(plan); rollbackErr != nil {
+		if rollbackErr := s.restore(context.WithoutCancel(ctx), plan); rollbackErr != nil {
 			return ExportResult{}, exportCompensationError(plan, runtimeErr, rollbackErr)
 		}
 		return ExportResult{}, runtimeErr
@@ -203,7 +203,7 @@ func (s ExportService) Apply(ctx context.Context, plan ExportPlan) (ExportResult
 	}
 	export.OperationState = domain.ExportReady
 	export.UpdatedAt = s.now()
-	if err := s.Store.UpdateNetworkExport(export); err != nil {
+	if err := s.Store.UpdateNetworkExport(ctx, export); err != nil {
 		return ExportResult{}, exportStateDisagreement(plan, err)
 	}
 	result := ExportResult{Network: plan.network, Export: export}
@@ -252,14 +252,14 @@ func (s ExportService) validatePlan(plan ExportPlan) error {
 	return nil
 }
 
-func (s ExportService) restore(plan ExportPlan) error {
+func (s ExportService) restore(ctx context.Context, plan ExportPlan) error {
 	if plan.create {
-		return s.Store.RemoveNetworkExport(plan.export.ID)
+		return s.Store.RemoveNetworkExport(ctx, plan.export.ID)
 	}
 	previous := plan.previous
 	previous.OperationState = domain.ExportReady
 	previous.UpdatedAt = s.now()
-	return s.Store.UpdateNetworkExport(previous)
+	return s.Store.UpdateNetworkExport(ctx, previous)
 }
 
 func (s ExportService) now() time.Time {

@@ -19,11 +19,11 @@ var ErrInvalidPlan = errors.New("invalid stack lifecycle plan")
 
 type Store interface {
 	Dir() string
-	Resolve(string) (domain.Machine, error)
-	ResolveNetwork(string) (domain.Network, error)
-	List() ([]domain.Machine, error)
-	ListNetworks() ([]domain.Network, error)
-	ListNetworkPairs() ([]domain.NetworkPair, error)
+	Resolve(context.Context, string) (domain.Machine, error)
+	ResolveNetwork(context.Context, string) (domain.Network, error)
+	List(context.Context) ([]domain.Machine, error)
+	ListNetworks(context.Context) ([]domain.Network, error)
+	ListNetworkPairs(context.Context) ([]domain.NetworkPair, error)
 }
 
 // Runtime is the resource-service adapter composed by StackService. It keeps
@@ -185,7 +185,7 @@ type ApplyResult struct {
 	ResourceIDs []string
 }
 
-func (s StackService) ResolveUp(config Config) (UpTargets, error) {
+func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, error) {
 	if s.Store == nil {
 		return UpTargets{}, invalidPlan("stack store is unavailable")
 	}
@@ -205,7 +205,7 @@ func (s StackService) ResolveUp(config Config) (UpTargets, error) {
 	for _, localName := range SortedKeys(config.Networks) {
 		configured := config.Networks[localName]
 		name := NetworkName(localName, configured)
-		existing, err := s.Store.ResolveNetwork(name)
+		existing, err := s.Store.ResolveNetwork(ctx, name)
 		if err == nil {
 			if !configured.External && existing.Stack != config.Name {
 				return UpTargets{}, adoptionError("network", name, existing.Stack, config.Name)
@@ -238,7 +238,7 @@ func (s StackService) ResolveUp(config Config) (UpTargets, error) {
 			if _, ok := targets.networks[name]; ok {
 				continue
 			}
-			network, err := s.Store.ResolveNetwork(name)
+			network, err := s.Store.ResolveNetwork(ctx, name)
 			if err != nil {
 				if errors.Is(err, identifier.ErrNotFound) {
 					if name == "default" {
@@ -261,7 +261,7 @@ func (s StackService) ResolveUp(config Config) (UpTargets, error) {
 		}
 	}
 	for _, name := range SortedKeys(config.VMs) {
-		existing, err := s.Store.Resolve(name)
+		existing, err := s.Store.Resolve(ctx, name)
 		if err == nil {
 			if existing.Stack != config.Name {
 				return UpTargets{}, adoptionError("machine", name, existing.Stack, config.Name)
@@ -376,7 +376,7 @@ func (s StackService) ApplyUp(ctx context.Context, plan Plan, request UpRequest)
 			return ApplyResult{}, invalidPlan("stack apply request does not match its plan")
 		}
 	}
-	if err := s.validateUpSnapshot(plan, request); err != nil {
+	if err := s.validateUpSnapshot(ctx, plan, request); err != nil {
 		return ApplyResult{}, err
 	}
 	result := ApplyResult{}
@@ -417,7 +417,7 @@ func (s StackService) ApplyUp(ctx context.Context, plan Plan, request UpRequest)
 	return result, nil
 }
 
-func (s StackService) PlanStop(config Config, selected []string) (Plan, error) {
+func (s StackService) PlanStop(ctx context.Context, config Config, selected []string) (Plan, error) {
 	if s.Store == nil {
 		return Plan{}, invalidPlan("stack store is unavailable")
 	}
@@ -438,7 +438,7 @@ func (s StackService) PlanStop(config Config, selected []string) (Plan, error) {
 		if len(wanted) != 0 && !wanted[name] {
 			continue
 		}
-		machine, err := s.Store.Resolve(name)
+		machine, err := s.Store.Resolve(ctx, name)
 		if errors.Is(err, identifier.ErrNotFound) {
 			plan.machines = append(plan.machines, MachineAction{Name: name, Action: ActionRetain})
 			continue
@@ -466,7 +466,7 @@ func (s StackService) ApplyStop(ctx context.Context, plan Plan) (ApplyResult, er
 	if s.Runtime == nil {
 		return ApplyResult{}, invalidPlan("stack runtime is unavailable")
 	}
-	if err := s.validateStopSnapshot(plan); err != nil {
+	if err := s.validateStopSnapshot(ctx, plan); err != nil {
 		return ApplyResult{}, err
 	}
 	result := ApplyResult{}
@@ -483,15 +483,15 @@ func (s StackService) ApplyStop(ctx context.Context, plan Plan) (ApplyResult, er
 	return result, nil
 }
 
-func (s StackService) PlanDown(config Config, options DownOptions) (Plan, error) {
+func (s StackService) PlanDown(ctx context.Context, config Config, options DownOptions) (Plan, error) {
 	if s.Store == nil {
 		return Plan{}, invalidPlan("stack store is unavailable")
 	}
-	machines, err := s.Store.List()
+	machines, err := s.Store.List(ctx)
 	if err != nil {
 		return Plan{}, err
 	}
-	networks, err := s.Store.ListNetworks()
+	networks, err := s.Store.ListNetworks(ctx)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -507,7 +507,7 @@ func (s StackService) PlanDown(config Config, options DownOptions) (Plan, error)
 			ownedNetworks[network.Name] = network
 		}
 	}
-	if err := s.validateNetworkDependencies(ownedMachines, ownedNetworks, machines); err != nil {
+	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines); err != nil {
 		return Plan{}, err
 	}
 	plan := Plan{
@@ -542,7 +542,7 @@ func (s StackService) ApplyDown(ctx context.Context, plan Plan) (ApplyResult, er
 	if s.Runtime == nil {
 		return ApplyResult{}, invalidPlan("stack runtime is unavailable")
 	}
-	if err := s.validateDownSnapshot(plan); err != nil {
+	if err := s.validateDownSnapshot(ctx, plan); err != nil {
 		return ApplyResult{}, err
 	}
 	result := ApplyResult{}
@@ -578,7 +578,7 @@ func (s StackService) ApplyDown(ctx context.Context, plan Plan) (ApplyResult, er
 	return result, nil
 }
 
-func (s StackService) validateUpSnapshot(plan Plan, request UpRequest) error {
+func (s StackService) validateUpSnapshot(ctx context.Context, plan Plan, request UpRequest) error {
 	if s.Store == nil {
 		return invalidPlan("stack store is unavailable")
 	}
@@ -587,7 +587,7 @@ func (s StackService) validateUpSnapshot(plan Plan, request UpRequest) error {
 		if action.Action == ActionCreate {
 			target = action.Network.Name
 		}
-		current, err := s.Store.ResolveNetwork(target)
+		current, err := s.Store.ResolveNetwork(ctx, target)
 		if action.Action == ActionCreate {
 			if errors.Is(err, identifier.ErrNotFound) {
 				continue
@@ -606,7 +606,7 @@ func (s StackService) validateUpSnapshot(plan Plan, request UpRequest) error {
 	}
 	for _, action := range plan.machines {
 		resolved := request.Machines[action.Name]
-		current, err := s.Store.Resolve(action.Name)
+		current, err := s.Store.Resolve(ctx, action.Name)
 		if action.Action == ActionCreate {
 			if errors.Is(err, identifier.ErrNotFound) {
 				continue
@@ -629,12 +629,12 @@ func (s StackService) validateUpSnapshot(plan Plan, request UpRequest) error {
 	return nil
 }
 
-func (s StackService) validateStopSnapshot(plan Plan) error {
+func (s StackService) validateStopSnapshot(ctx context.Context, plan Plan) error {
 	if s.Store == nil {
 		return invalidPlan("stack store is unavailable")
 	}
 	for _, action := range plan.machines {
-		current, err := s.Store.Resolve(action.Name)
+		current, err := s.Store.Resolve(ctx, action.Name)
 		if action.ID == "" {
 			if errors.Is(err, identifier.ErrNotFound) {
 				continue
@@ -654,15 +654,15 @@ func (s StackService) validateStopSnapshot(plan Plan) error {
 	return nil
 }
 
-func (s StackService) validateDownSnapshot(plan Plan) error {
+func (s StackService) validateDownSnapshot(ctx context.Context, plan Plan) error {
 	if s.Store == nil {
 		return invalidPlan("stack store is unavailable")
 	}
-	machines, err := s.Store.List()
+	machines, err := s.Store.List(ctx)
 	if err != nil {
 		return err
 	}
-	networks, err := s.Store.ListNetworks()
+	networks, err := s.Store.ListNetworks(ctx)
 	if err != nil {
 		return err
 	}
@@ -702,14 +702,14 @@ func (s StackService) validateDownSnapshot(plan Plan) error {
 	if len(ownedNetworks) != len(plannedNetworks) {
 		return stalePlan("stack", plan.target.StackName, "an owned network disappeared")
 	}
-	if err := s.validateNetworkDependencies(ownedMachines, ownedNetworks, machines); err != nil {
+	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines); err != nil {
 		return err
 	}
 	return nil
 }
 
-func (s StackService) validateNetworkDependencies(ownedMachines map[string]domain.Machine, ownedNetworks map[string]domain.Network, allMachines []domain.Machine) error {
-	pairs, err := s.Store.ListNetworkPairs()
+func (s StackService) validateNetworkDependencies(ctx context.Context, ownedMachines map[string]domain.Machine, ownedNetworks map[string]domain.Network, allMachines []domain.Machine) error {
+	pairs, err := s.Store.ListNetworkPairs(ctx)
 	if err != nil {
 		return err
 	}

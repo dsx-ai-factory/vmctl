@@ -45,7 +45,7 @@ func (d *sequenceDialer) DialContext(context.Context, uint32, uint32) (net.Conn,
 
 func TestWaitRetriesUntilSSHBanner(t *testing.T) {
 	dialer := &fakeDialer{}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	err := (SSH{Dialer: dialer, RetryInterval: time.Millisecond}).Wait(ctx, domain.Machine{Name: "node", VsockCID: 42})
 	if err != nil {
@@ -58,7 +58,7 @@ func TestWaitRetriesUntilSSHBanner(t *testing.T) {
 
 func TestPXEWaitRequiresSSHAfterInstallerReboot(t *testing.T) {
 	dialer := &sequenceDialer{readyAt: map[int]bool{1: true, 2: true, 4: true}}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	err := (SSH{Dialer: dialer, RetryInterval: time.Millisecond}).Wait(ctx, domain.Machine{
 		Name: "node", VsockCID: 42, BootOnceNetwork: true,

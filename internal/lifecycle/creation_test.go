@@ -27,9 +27,11 @@ func newCreationMemoryStore(dir string, events *[]string) *creationMemoryStore {
 
 func (s *creationMemoryStore) Dir() string { return s.dir }
 
-func (s *creationMemoryStore) ValidateMachineRegistration(domain.Machine) error { return nil }
+func (s *creationMemoryStore) ValidateMachineRegistration(context.Context, domain.Machine) error {
+	return nil
+}
 
-func (s *creationMemoryStore) Add(machine domain.Machine) error {
+func (s *creationMemoryStore) Add(_ context.Context, machine domain.Machine) error {
 	*s.events = append(*s.events, "register-machine")
 	if s.addErr != nil {
 		return s.addErr
@@ -38,7 +40,7 @@ func (s *creationMemoryStore) Add(machine domain.Machine) error {
 	return nil
 }
 
-func (s *creationMemoryStore) Resolve(target string) (domain.Machine, error) {
+func (s *creationMemoryStore) Resolve(_ context.Context, target string) (domain.Machine, error) {
 	machine, ok := s.machines[target]
 	if !ok {
 		return domain.Machine{}, errors.New("machine not found")
@@ -46,9 +48,9 @@ func (s *creationMemoryStore) Resolve(target string) (domain.Machine, error) {
 	return machine, nil
 }
 
-func (*creationMemoryStore) VerifyMachineImage(domain.Machine) error { return nil }
+func (*creationMemoryStore) VerifyMachineImage(context.Context, domain.Machine) error { return nil }
 
-func (s *creationMemoryStore) Update(target string, update func(*domain.Machine) error) (domain.Machine, error) {
+func (s *creationMemoryStore) Update(_ context.Context, target string, update func(*domain.Machine) error) (domain.Machine, error) {
 	*s.events = append(*s.events, "save-machine")
 	machine, ok := s.machines[target]
 	if !ok {
@@ -61,7 +63,7 @@ func (s *creationMemoryStore) Update(target string, update func(*domain.Machine)
 	return machine, nil
 }
 
-func (s *creationMemoryStore) Remove(target string) (domain.Machine, error) {
+func (s *creationMemoryStore) Remove(_ context.Context, target string) (domain.Machine, error) {
 	*s.events = append(*s.events, "remove-machine-registration")
 	if s.removeErr != nil {
 		return domain.Machine{}, s.removeErr
@@ -135,7 +137,7 @@ func TestPlanCreationDescribesResolvedEffectsWithoutGuestEnvironment(t *testing.
 	runtime := &creationBackend{events: &events}
 	service, _ := newTestCreationService(t, &events, runtime)
 	service.lifecycle.Network = orderedNetwork{events: &events}
-	plan, err := service.PlanCreation(creationRequest(true))
+	plan, err := service.PlanCreation(t.Context(), creationRequest(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +190,7 @@ func TestPlanStoppedCreationWithoutImageOnlyRegistersMachine(t *testing.T) {
 	request.Machine.Image = ""
 	request.Machine.BackingImageID = ""
 	request.Machine.Env = nil
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,13 +210,13 @@ func TestPlanStoppedCreationWithoutImageOnlyRegistersMachine(t *testing.T) {
 
 func TestPlanCreationRejectsCatalogConflictBeforeStoragePreparation(t *testing.T) {
 	store := state.New(t.TempDir())
-	if err := store.Add(domain.Machine{ID: "existing-id", Name: "node", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "existing-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 	var events []string
 	runtime := &creationBackend{events: &events}
 	service := newCreationService(store, creationDisk{events: &events}, transitionService{Backend: runtime})
-	_, err := service.PlanCreation(creationRequest(false))
+	_, err := service.PlanCreation(t.Context(), creationRequest(false))
 	if !errors.Is(err, state.ErrNameExists) {
 		t.Fatalf("PlanCreation error = %v, want name conflict", err)
 	}
@@ -228,11 +230,11 @@ func TestApplyCreationRunsEffectsInPlannedOrder(t *testing.T) {
 	runtime := &creationBackend{events: &events}
 	service, store := newTestCreationService(t, &events, runtime)
 	request := creationRequest(true)
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	running, err := service.ApplyCreation(context.Background(), plan, request)
+	running, err := service.ApplyCreation(t.Context(), plan, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,12 +258,12 @@ func TestApplyCreationRejectsMismatchedPlanBeforeEffects(t *testing.T) {
 	runtime := &creationBackend{events: &events}
 	service, _ := newTestCreationService(t, &events, runtime)
 	request := creationRequest(false)
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	request.Machine.ID = "different-machine"
-	_, err = service.ApplyCreation(context.Background(), plan, request)
+	_, err = service.ApplyCreation(t.Context(), plan, request)
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyCreation error = %v, want invalid plan", err)
 	}
@@ -277,11 +279,11 @@ func TestApplyCreationCleansPartialStorageAfterDiskFailure(t *testing.T) {
 	diskErr := errors.New("clone failed")
 	service.disk = creationDisk{events: &events, err: diskErr}
 	request := creationRequest(false)
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.ApplyCreation(context.Background(), plan, request)
+	_, err = service.ApplyCreation(t.Context(), plan, request)
 	if !errors.Is(err, diskErr) {
 		t.Fatalf("ApplyCreation error = %v, want disk failure", err)
 	}
@@ -301,11 +303,11 @@ func TestApplyCreationCompensatesStartFailureInReverseOrder(t *testing.T) {
 	service, store := newTestCreationService(t, &events, runtime)
 	request := creationRequest(true)
 	request.Machine.Env = nil
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.ApplyCreation(context.Background(), plan, request)
+	_, err = service.ApplyCreation(t.Context(), plan, request)
 	if !errors.Is(err, startErr) {
 		t.Fatalf("ApplyCreation error = %v, want start failure", err)
 	}
@@ -327,11 +329,11 @@ func TestApplyCreationRetainsCleanupFailuresAsRelatedCauses(t *testing.T) {
 	store.removeErr = removeErr
 	request := creationRequest(true)
 	request.Machine.Env = nil
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.ApplyCreation(context.Background(), plan, request)
+	_, err = service.ApplyCreation(t.Context(), plan, request)
 	for _, want := range []error{startErr, removeErr} {
 		if !errors.Is(err, want) {
 			t.Fatalf("ApplyCreation error does not retain %q: %v", want, err)
@@ -364,11 +366,11 @@ func TestApplyCreationRetainsStorageCleanupFailureAfterRegistrationRemoval(t *te
 	}
 	request := creationRequest(true)
 	request.Machine.Env = nil
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.ApplyCreation(context.Background(), plan, request)
+	_, err = service.ApplyCreation(t.Context(), plan, request)
 	for _, want := range []error{startErr, storageErr} {
 		if !errors.Is(err, want) {
 			t.Fatalf("ApplyCreation error does not retain %q: %v", want, err)
@@ -385,11 +387,11 @@ func TestApplyCreationPreservesRegistrationAndStorageOnRuntimeDisagreement(t *te
 	service.lifecycle.Network = orderedNetwork{events: &events, releaseErr: releaseErr}
 	request := creationRequest(true)
 	request.Machine.Env = nil
-	plan, err := service.PlanCreation(request)
+	plan, err := service.PlanCreation(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = service.ApplyCreation(context.Background(), plan, request)
+	_, err = service.ApplyCreation(t.Context(), plan, request)
 	for _, want := range []error{startErr, releaseErr, ErrRuntimeStateDisagreement} {
 		if !errors.Is(err, want) {
 			t.Fatalf("ApplyCreation error does not retain %q: %v", want, err)

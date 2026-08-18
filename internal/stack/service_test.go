@@ -64,7 +64,7 @@ func TestStackUpPlanExposesSharedViewWithoutResolvedEnvironment(t *testing.T) {
 		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
 		VMs:      map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "lab"}}}},
 	}
-	targets, err := service.ResolveUp(config)
+	targets, err := service.ResolveUp(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestPlanUpRejectsLaterMachineDriftBeforeCreatingNetwork(t *testing.T) {
 		ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineStopped,
 		Image: "base",
 	}
-	if err := store.Add(existing); err != nil {
+	if err := store.Add(t.Context(), existing); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &recordingRuntime{}
@@ -116,7 +116,7 @@ func TestPlanUpRejectsLaterMachineDriftBeforeCreatingNetwork(t *testing.T) {
 		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
 		VMs:      map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "lab"}}}},
 	}
-	targets, err := service.ResolveUp(config)
+	targets, err := service.ResolveUp(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestPlanUpRejectsLaterMachineDriftBeforeCreatingNetwork(t *testing.T) {
 	if len(runtime.events) != 0 {
 		t.Fatalf("failed planning caused runtime effects: %#v", runtime.events)
 	}
-	if networks, listErr := store.ListNetworks(); listErr != nil || len(networks) != 0 {
+	if networks, listErr := store.ListNetworks(t.Context()); listErr != nil || len(networks) != 0 {
 		t.Fatalf("networks after failed plan = %#v, %v", networks, listErr)
 	}
 }
@@ -143,7 +143,7 @@ func TestApplyUpRejectsChangedRequestBeforeCreatingNetwork(t *testing.T) {
 		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
 		VMs:      map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "lab"}}}},
 	}
-	targets, err := service.ResolveUp(config)
+	targets, err := service.ResolveUp(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestApplyUpRejectsChangedRequestBeforeCreatingNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(request.Machines, "node")
-	if _, err := service.ApplyUp(context.Background(), plan, request); !errors.Is(err, ErrInvalidPlan) {
+	if _, err := service.ApplyUp(t.Context(), plan, request); !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyUp error = %v, want ErrInvalidPlan", err)
 	}
 	if len(runtime.events) != 0 {
@@ -172,7 +172,7 @@ func TestApplyUpRejectsConcurrentMachineBeforeCreatingNetwork(t *testing.T) {
 		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
 		VMs:      map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "lab"}}}},
 	}
-	targets, err := service.ResolveUp(config)
+	targets, err := service.ResolveUp(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,17 +183,17 @@ func TestApplyUpRejectsConcurrentMachineBeforeCreatingNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{ID: "concurrent-id", Name: "node", Stack: "other", State: domain.MachineStopped}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "concurrent-id", Name: "node", Stack: "other", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := service.ApplyUp(context.Background(), plan, request); !errors.Is(err, ErrInvalidPlan) {
+	if _, err := service.ApplyUp(t.Context(), plan, request); !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyUp error = %v, want ErrInvalidPlan", err)
 	}
 	if len(runtime.events) != 0 {
 		t.Fatalf("stale plan caused runtime effects: %#v", runtime.events)
 	}
-	if networks, err := store.ListNetworks(); err != nil || len(networks) != 0 {
+	if networks, err := store.ListNetworks(t.Context()); err != nil || len(networks) != 0 {
 		t.Fatalf("networks after stale apply = %#v, %v", networks, err)
 	}
 }
@@ -209,7 +209,7 @@ func TestApplyUpRejectsConcurrentLaterNetworkBeforeCreatingEarlierNetwork(t *tes
 			"b": {MTU: 1500},
 		},
 	}
-	targets, err := service.ResolveUp(config)
+	targets, err := service.ResolveUp(t.Context(), config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,17 +218,17 @@ func TestApplyUpRejectsConcurrentLaterNetworkBeforeCreatingEarlierNetwork(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddNetwork(domain.Network{ID: "concurrent-id", Name: "b", Stack: "other", MTU: 1500}); err != nil {
+	if err := store.AddNetwork(t.Context(), domain.Network{ID: "concurrent-id", Name: "b", Stack: "other", MTU: 1500}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := service.ApplyUp(context.Background(), plan, request); !errors.Is(err, ErrInvalidPlan) {
+	if _, err := service.ApplyUp(t.Context(), plan, request); !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyUp error = %v, want ErrInvalidPlan", err)
 	}
 	if len(runtime.events) != 0 {
 		t.Fatalf("stale network plan caused runtime effects: %#v", runtime.events)
 	}
-	if _, err := store.ResolveNetwork("a"); !errors.Is(err, identifier.ErrNotFound) {
+	if _, err := store.ResolveNetwork(t.Context(), "a"); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("earlier network lookup error = %v, want not found", err)
 	}
 }
@@ -239,7 +239,7 @@ func TestPlanStopValidatesAllOwnershipBeforeStoppingMachine(t *testing.T) {
 		{ID: "first-id", Name: "first", Stack: "other", State: domain.MachineRunning},
 		{ID: "second-id", Name: "second", Stack: "demo", State: domain.MachineRunning},
 	} {
-		if err := store.Add(machine); err != nil {
+		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -248,7 +248,7 @@ func TestPlanStopValidatesAllOwnershipBeforeStoppingMachine(t *testing.T) {
 	config := Config{Name: "demo", VMs: map[string]VMConfig{
 		"first": {}, "second": {DependsOn: []string{"first"}},
 	}}
-	_, err := service.PlanStop(config, nil)
+	_, err := service.PlanStop(t.Context(), config, nil)
 	if err == nil || !strings.Contains(err.Error(), "machine is owned by another stack") {
 		t.Fatalf("PlanStop error = %v", err)
 	}
@@ -263,7 +263,7 @@ func TestApplyStopRechecksEverySelectedMachineBeforeStopping(t *testing.T) {
 		{ID: "first-id", Name: "first", Stack: "demo", State: domain.MachineRunning},
 		{ID: "second-id", Name: "second", Stack: "demo", State: domain.MachineStopped},
 	} {
-		if err := store.Add(machine); err != nil {
+		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -272,18 +272,18 @@ func TestApplyStopRechecksEverySelectedMachineBeforeStopping(t *testing.T) {
 	config := Config{Name: "demo", VMs: map[string]VMConfig{
 		"first": {}, "second": {DependsOn: []string{"first"}},
 	}}
-	plan, err := service.PlanStop(config, nil)
+	plan, err := service.PlanStop(t.Context(), config, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Update("second", func(machine *domain.Machine) error {
+	if _, err := store.Update(t.Context(), "second", func(machine *domain.Machine) error {
 		machine.State = domain.MachineRunning
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = service.ApplyStop(context.Background(), plan)
+	_, err = service.ApplyStop(t.Context(), plan)
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyStop error = %v, want ErrInvalidPlan", err)
 	}
@@ -302,10 +302,10 @@ func TestApplyStopRechecksEverySelectedMachineBeforeStopping(t *testing.T) {
 func TestPlanDownRejectsNetworkPairBeforeStoppingMachine(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Stack: "demo", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineRunning}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
 	pair := domain.NetworkPair{
@@ -315,12 +315,12 @@ func TestPlanDownRejectsNetworkPairBeforeStoppingMachine(t *testing.T) {
 		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
-	if err := store.AddNetworkPair(pair); err != nil {
+	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &recordingRuntime{}
 	service := NewStackService(store, runtime)
-	_, err := service.PlanDown(Config{Name: "demo"}, DownOptions{})
+	_, err := service.PlanDown(t.Context(), Config{Name: "demo"}, DownOptions{})
 	if err == nil || !strings.Contains(err.Error(), "network cannot be deleted while it belongs to a pair") {
 		t.Fatalf("PlanDown error = %v", err)
 	}
@@ -332,15 +332,15 @@ func TestPlanDownRejectsNetworkPairBeforeStoppingMachine(t *testing.T) {
 func TestApplyDownRechecksNetworkDependenciesBeforeStoppingMachine(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Stack: "demo", MTU: 1500}
-	if err := store.AddNetwork(network); err != nil {
+	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Add(domain.Machine{ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineRunning}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
 	runtime := &recordingRuntime{}
 	service := NewStackService(store, runtime)
-	plan, err := service.PlanDown(Config{Name: "demo", VMs: map[string]VMConfig{"node": {}}}, DownOptions{})
+	plan, err := service.PlanDown(t.Context(), Config{Name: "demo", VMs: map[string]VMConfig{"node": {}}}, DownOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,11 +351,11 @@ func TestApplyDownRechecksNetworkDependenciesBeforeStoppingMachine(t *testing.T)
 		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 	}
-	if err := store.AddNetworkPair(pair); err != nil {
+	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := service.ApplyDown(context.Background(), plan); err == nil || !strings.Contains(err.Error(), "network cannot be deleted while it belongs to a pair") {
+	if _, err := service.ApplyDown(t.Context(), plan); err == nil || !strings.Contains(err.Error(), "network cannot be deleted while it belongs to a pair") {
 		t.Fatalf("ApplyDown error = %v", err)
 	}
 	if len(runtime.events) != 0 {
@@ -369,7 +369,7 @@ func TestApplyDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
 		{ID: "first-id", Name: "first", Stack: "demo", State: domain.MachineRunning},
 		{ID: "second-id", Name: "second", Stack: "demo", State: domain.MachineRunning},
 	} {
-		if err := store.Add(machine); err != nil {
+		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -377,7 +377,7 @@ func TestApplyDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
 		{ID: "a-id", Name: "a", Stack: "demo", MTU: 1500},
 		{ID: "z-id", Name: "z", Stack: "demo", MTU: 1500},
 	} {
-		if err := store.AddNetwork(network); err != nil {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -386,11 +386,11 @@ func TestApplyDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
 	config := Config{Name: "demo", VMs: map[string]VMConfig{
 		"first": {}, "second": {DependsOn: []string{"first"}},
 	}}
-	plan, err := service.PlanDown(config, DownOptions{})
+	plan, err := service.PlanDown(t.Context(), config, DownOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.ApplyDown(context.Background(), plan); err != nil {
+	if _, err := service.ApplyDown(t.Context(), plan); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{

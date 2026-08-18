@@ -9,25 +9,25 @@ import (
 	vmprofile "github.com/awrenn/vm/internal/profile"
 )
 
-func (c *CLI) profile(args []string) int {
+func (c *CLI) profile(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.profileList(nil)
+		return c.profileList(ctx, nil)
 	}
 	return c.usageFail(unknownSubcommand("profile", args[0], "build, inspect, list, or ls"))
 }
 
-func (c *CLI) profiles(args []string) int {
+func (c *CLI) profiles(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm profiles", args, "vm profiles"))
 	}
-	return c.profileList(nil)
+	return c.profileList(ctx, nil)
 }
 
-func (c *CLI) profileList(args []string) int {
+func (c *CLI) profileList(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm profile list", args, "vm profile list"))
 	}
-	entries, err := c.profileCatalogService().List(context.Background())
+	entries, err := c.profileCatalogService().List(ctx)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -50,11 +50,11 @@ func (c *CLI) profileList(args []string) int {
 	return 0
 }
 
-func (c *CLI) profileInspect(args []string) int {
+func (c *CLI) profileInspect(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("profile", "vm profile inspect", "vm profile inspect <suite/profile>"))
 	}
-	definition, err := c.profileCatalogService().Inspect(context.Background(), args[0])
+	definition, err := c.profileCatalogService().Inspect(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
@@ -66,11 +66,11 @@ func (c *CLI) profileInspect(args []string) int {
 	return 0
 }
 
-func (c *CLI) profileBuild(args []string) int {
+func (c *CLI) profileBuild(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("profile", "vm profile build", "vm profile build <suite/profile>"))
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	image, err := vmprofile.NewBuildService(c.Profiles, c.imageService(), c.Store.Dir()).Build(ctx, args[0])
 	if err != nil {
