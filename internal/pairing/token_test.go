@@ -62,6 +62,30 @@ func TestResponseBindsExactOffer(t *testing.T) {
 	}
 }
 
+func TestTokensRejectZeroAdvertisedPorts(t *testing.T) {
+	offer := testOffer(t)
+	offer.Endpoint = "203.0.113.10:0"
+	if err := ValidateOffer(offer); err == nil || !strings.Contains(err.Error(), "numeric IP and port") {
+		t.Fatalf("ValidateOffer error = %v", err)
+	}
+	hash, err := OfferHash(testOffer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := (X25519KeyGenerator{}).Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := Response{
+		PairID: offer.PairID, OfferHash: hash,
+		Network:   NetworkIdentity{ID: "b0598aaf-7e44-4288-b552-09b6c7960ac5", Name: "remote-lab", MTU: 1300},
+		PublicKey: keys.Public, Endpoint: "203.0.113.20:0",
+	}
+	if err := ValidateResponse(response); err == nil || !strings.Contains(err.Error(), "numeric IP and port") {
+		t.Fatalf("ValidateResponse error = %v", err)
+	}
+}
+
 func TestDecodeRejectsUnknownDuplicateAndAliasedYAML(t *testing.T) {
 	for name, payload := range map[string]string{
 		"unknown":   "p: x\nn: x\na: lab\nm: 1300\nk: x\ne: x\nw: 1380\ns: x\nv: 1\nz: nope\n",

@@ -36,6 +36,11 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   reconcile. Direct CLI and stack workflows pass explicit ownership policy
   through the mutation boundaries; adapters retain rendering and stack-specific
   error guidance.
+- `internal/pairing` owns pair exchange, mutation planning, runtime repair,
+  removal, and fresh status observation. `PairingService` joins saved pairs to
+  bounded runtime observations for list and inspect, and reconcile returns the
+  post-apply status. Pair command adapters retain fingerprint confirmation,
+  token rendering, warnings, tables, and JSON output.
 - `internal/image` owns typed image build, local import/export, deletion, and
   pruning capabilities. Build owns managed SSH identity preparation, builder
   invocation, profile metadata validation, and immutable publication. Transfer

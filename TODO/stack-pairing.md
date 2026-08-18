@@ -1,7 +1,8 @@
 # Network pairing hardening
 
-Status: in progress; stack-independent single-network pairing is implemented,
-with clean-host acceptance, reboot recovery, and observation hardening pending
+Status: in progress; stack-independent single-network pairing and typed
+pair-service observation are implemented, with clean-host acceptance, reboot
+recovery, and kernel observation hardening pending
 
 ## Motivation
 

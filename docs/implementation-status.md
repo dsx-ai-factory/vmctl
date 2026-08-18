@@ -96,7 +96,9 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   complete network-pair lifecycle. Plans expose canonical identities, ordered
   effects, compensation, and reconciliation without generated private keys;
   apply rejects stale snapshots, retains cleanup failures as related causes,
-  and keeps export observation failure distinct from committed intent.
+  and keeps export observation failure distinct from committed intent. The
+  pair service also owns saved-state lookup, bounded runtime observation, and
+  post-reconcile status for pair list, inspect, and reconcile.
 - Completed common mutation-pipeline invariants across machine lifecycle and
   port-publication, clone, stack, network lifecycle/export, and network-pair
   services. Machine publication plans now keep lookup, stale-state validation,
@@ -138,7 +140,10 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   owned VXLAN interface attached to the selected local network per pair.
 - One automatically derived segment identity and VNI per network pair, strict
   local/remote MTU agreement, current runtime and handshake observations,
-  ownership-safe removal, and network-deletion dependency protection.
+  ownership-safe removal, and network-deletion dependency protection. Pending
+  offers are removed without nonexistent runtime teardown; configured removal
+  refuses to discard state when runtime cleanup is unavailable. Retried
+  exchange steps must match the saved endpoint and transport settings exactly.
 - Command-start reconciliation validates PID files against QEMU command lines,
   cleans stale TAP/egress resources, and atomically marks dead runtimes stopped.
 - Per-machine network release tolerates namespace teardown races, making stop,

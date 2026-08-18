@@ -2,11 +2,11 @@
 
 Status: in progress; machine creation, clone, lifecycle, publication, and
 destruction, whole-stack orchestration, network creation/destruction/export and
-observation, network pairing, image build, local and registry transfer, image
-deletion and pruning, registry credentials, and host setup/readiness now use
-resource-oriented service boundaries; profile catalog observation, reusable
-profile/image selection, and embedded build-context staging also live outside
-the CLI
+observation, network pairing and pair observation, image build, local and
+registry transfer, image deletion and pruning, registry credentials, and host
+setup/readiness now use resource-oriented service boundaries; profile catalog
+observation, reusable profile/image selection, and embedded build-context
+staging also live outside the CLI
 
 Priority: HIGH
 
@@ -104,8 +104,9 @@ boundary exists.
    reconciliation, default-network materialization, catalog/export joins,
    observation timeouts, and diagnostics. Profile list/inspect and the shared
    profile/image selection used by machine and stack planning now use a typed
-   catalog service. Remaining machine, pair, and stack observation workflows
-   are candidates.
+   catalog service. Pair list, inspect, and reconcile now use `PairingService`
+   for saved-state lookup, bounded observation, and post-apply status. Remaining
+   machine and stack observation workflows are candidates.
 7. Remove obsolete CLI helpers and update durable organization guidance.
 
 ## Verification strategy

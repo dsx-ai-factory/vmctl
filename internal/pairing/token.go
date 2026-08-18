@@ -269,7 +269,7 @@ func ValidateOffer(offer Offer) error {
 		return err
 	}
 	endpoint, err := netip.ParseAddrPort(offer.Endpoint)
-	if err != nil || !endpoint.Addr().IsValid() {
+	if err != nil || !endpoint.Addr().IsValid() || endpoint.Port() == 0 {
 		return fmt.Errorf("endpoint %q must be a numeric IP and port", offer.Endpoint)
 	}
 	if offer.ListenPort == 0 {
@@ -311,7 +311,7 @@ func ValidateResponse(response Response) error {
 		return errors.New("offer hash must be an unpadded base64url SHA-256 digest")
 	}
 	if response.Endpoint != "" {
-		if _, err := netip.ParseAddrPort(response.Endpoint); err != nil {
+		if endpoint, err := netip.ParseAddrPort(response.Endpoint); err != nil || endpoint.Port() == 0 {
 			return fmt.Errorf("endpoint %q must be a numeric IP and port", response.Endpoint)
 		}
 	}

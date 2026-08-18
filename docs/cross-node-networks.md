@@ -166,7 +166,13 @@ host-side status alone intentionally does not make that claim.
 
 ## Remove a pair
 
-Removal is bilateral and local:
+Cancel an incomplete local offer without touching runtime:
+
+```sh
+vm network pair cancel PAIR_ID
+```
+
+Configured removal is bilateral and local:
 
 ```sh
 sudo vm network pair remove PAIR_ID
@@ -175,7 +181,8 @@ sudo vm network pair remove PAIR_ID
 The command removes only interfaces bearing the expected ownership aliases,
 then deletes the local key and pair record. It never contacts the peer. A
 paired network cannot be destroyed, including through `vm stack down`, until
-its local pair has been removed.
+its local pair has been removed. Configured pair state is retained when the
+runtime backend is unavailable so an owned interface is not orphaned.
 
 See `TODO/stack-pairing.md` and `TODO/cross-node-l2-networks.md` for remaining
 reboot, interruption, observation, MTU, and teardown-hardening work.

@@ -261,3 +261,58 @@ func TestRemoveRuntimeFailurePreservesKeyAndPairForRetry(t *testing.T) {
 		t.Fatalf("pair after runtime failure: %v", err)
 	}
 }
+
+func TestRemovePendingOfferSkipsRuntimeTeardown(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
+	runtime := &recordingPairRuntime{}
+	service := PairingService{Store: store, Runtime: runtime}
+	pair, _, err := service.Offer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := service.PlanRemove(pair.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSteps := []mutation.Step{StepRemovePrivateKey, StepRemovePair}
+	if !reflect.DeepEqual(plan.Steps(), wantSteps) {
+		t.Fatalf("pending remove steps = %#v, want %#v", plan.Steps(), wantSteps)
+	}
+	if err := service.ApplyRemove(context.Background(), plan); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.removes != 0 {
+		t.Fatalf("runtime removes = %d, want 0", runtime.removes)
+	}
+}
+
+func TestRemoveConfiguredPairRequiresRuntimeBackend(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
+	service := PairingService{Store: store}
+	pair, _, err := service.Offer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair.ExchangeState = domain.PairConfigured
+	if err := store.UpdateNetworkPair(pair); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = service.PlanRemove(pair.ID)
+	want := "network pair runtime is unavailable\n" +
+		"  pair: " + pair.ID + "\n" +
+		"  required runtime: WireGuard\n" +
+		"  hint: retry where the network pair runtime is available"
+	if err == nil || err.Error() != want || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
+		t.Fatalf("PlanRemove error = %q, want %q", err, want)
+	}
+	if _, statErr := os.Stat(pair.PrivateKeyPath); statErr != nil {
+		t.Fatalf("private key after rejected removal: %v", statErr)
+	}
+	if _, lookupErr := store.NetworkPair(pair.ID); lookupErr != nil {
+		t.Fatalf("pair after rejected removal: %v", lookupErr)
+	}
+}

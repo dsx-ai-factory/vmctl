@@ -2,9 +2,11 @@ package pairing
 
 import (
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -12,6 +14,10 @@ import (
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/state"
 )
+
+type endpointCheckFunc func(netip.AddrPort) error
+
+func (fn endpointCheckFunc) Check(endpoint netip.AddrPort) error { return fn(endpoint) }
 
 func addPairNetwork(t *testing.T, store *state.Store, id, name string, mtu int) domain.Network {
 	t.Helper()
@@ -91,6 +97,106 @@ func TestAdvertisingResponderUsesAdvertisedEndpointPort(t *testing.T) {
 	}
 }
 
+func TestAcceptRetryRejectsChangedTransportSettings(t *testing.T) {
+	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
+	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-fabric", 1300)
+	_, offer, err := (PairingService{Store: offerStore}).Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := PairingService{Store: acceptStore}
+	pair, _, err := service.Accept(acceptNetwork, offer, AcceptOptions{PersistentKeepalive: 25})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = service.Accept(acceptNetwork, offer, AcceptOptions{PersistentKeepalive: 15})
+	want := "network pair acceptance uses different transport settings\n" +
+		"  pair: " + pair.ID + "\n" +
+		"  saved listen port: automatic\n" +
+		"  requested listen port: automatic\n" +
+		"  saved persistent keepalive: 25\n" +
+		"  requested persistent keepalive: 15\n" +
+		"  hint: remove the existing pair before changing responder transport settings"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Accept retry error = %q, want %q", err, want)
+	}
+}
+
+func TestCompleteRetryRejectsChangedResponseEndpoint(t *testing.T) {
+	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
+	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-fabric", 1300)
+	offerService := PairingService{Store: offerStore}
+	_, offer, err := offerService.Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, response, err := (PairingService{Store: acceptStore}).Accept(acceptNetwork, offer, AcceptOptions{Endpoint: "10.0.0.20:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := offerService.Complete(offerNetwork, response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Endpoint = "10.0.0.20:51821"
+
+	_, err = offerService.Complete(offerNetwork, response)
+	want := "network pair is already configured with a different peer\n" +
+		"  pair: " + pair.ID + "\n" +
+		"  local network: fabric\n" +
+		"  hint: remove the existing pair on both hosts before creating another one"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Complete retry error = %q, want %q", err, want)
+	}
+}
+
+func TestPairingServiceRejectsInvalidEndpoints(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
+	service := PairingService{Store: store}
+	_, err := service.PlanOffer(network, OfferOptions{Endpoint: "fabric.example:51820"})
+	want := "advertised endpoint is invalid\n" +
+		"  received endpoint: fabric.example:51820\n" +
+		"  expected format: <numeric-IP>:<port>"
+	if err == nil || err.Error() != want {
+		t.Fatalf("PlanOffer error = %q, want %q", err, want)
+	}
+}
+
+func TestAcceptRejectsOccupiedAdvertisedEndpointBeforeSavingPair(t *testing.T) {
+	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
+	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-fabric", 1300)
+	_, offer, err := (PairingService{Store: offerStore}).Offer(offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := netip.AddrPort{}
+	service := PairingService{Store: acceptStore, EndpointCheck: endpointCheckFunc(func(endpoint netip.AddrPort) error {
+		checked = endpoint
+		return syscall.EADDRINUSE
+	})}
+
+	_, _, err = service.Accept(acceptNetwork, offer, AcceptOptions{Endpoint: "10.0.0.20:51999"})
+	want := "advertised endpoint is already in use\n" +
+		"  advertised endpoint: 10.0.0.20:51999\n" +
+		"  check: exact local UDP bind\n" +
+		"  hint: choose an unused local address and port for '--advertise'"
+	if err == nil || err.Error() != want || checked.String() != "10.0.0.20:51999" {
+		t.Fatalf("Accept error = %q, endpoint = %s, want %q", err, checked, want)
+	}
+	pairs, listErr := acceptStore.ListNetworkPairs()
+	if listErr != nil || len(pairs) != 0 {
+		t.Fatalf("saved pairs = %#v, error = %v", pairs, listErr)
+	}
+}
+
 func TestAcceptRejectsNetworkMTUMismatch(t *testing.T) {
 	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
 	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
@@ -107,7 +213,7 @@ func TestAcceptRejectsNetworkMTUMismatch(t *testing.T) {
 
 func TestCancelAndRemoveDeletePairKeysAndState(t *testing.T) {
 	store := state.New(filepath.Join(t.TempDir(), "state"))
-	service := PairingService{Store: store}
+	service := PairingService{Store: store, Runtime: &recordingPairRuntime{}}
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	pending, _, err := service.Offer(network, OfferOptions{Endpoint: "10.0.0.10:51820"})
 	if err != nil {

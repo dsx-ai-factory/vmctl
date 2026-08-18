@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 type fakePairRuntime struct {
 	reconciled  []domain.NetworkPair
 	removed     []domain.NetworkPair
+	observed    []domain.NetworkPair
 	err         error
 	observation domain.PairObservation
 }
@@ -33,11 +35,96 @@ func (r *fakePairRuntime) Remove(_ context.Context, pair domain.NetworkPair) err
 	return nil
 }
 
-func (r *fakePairRuntime) ObservePair(_ context.Context, _ domain.NetworkPair) domain.PairObservation {
+func (r *fakePairRuntime) ObservePair(_ context.Context, pair domain.NetworkPair) domain.PairObservation {
+	r.observed = append(r.observed, pair)
 	if r.observation.Runtime == "" {
 		return domain.PairObservation{Runtime: domain.PairRuntimeAbsent, ObservedAt: time.Now().UTC()}
 	}
 	return r.observation
+}
+
+func TestNetworkPairInspectReconcileAndPendingRemovalUseServiceLifecycle(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	addCLIPairNetwork(t, stateDir, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric")
+	store := state.New(stateDir)
+	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
+	pair := domain.NetworkPair{
+		ID: "bb000000-0000-4000-8000-000000000002", ProtocolVersion: 2,
+		LocalNetworkID: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", Role: domain.PairOfferer,
+		ExchangeState: domain.PairConfigured, ApplyState: domain.PairApplied,
+		CreatedAt: now, UpdatedAt: now,
+		Segments: []domain.PairSegment{{
+			PairID: "bb000000-0000-4000-8000-000000000002", NetworkID: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d",
+			NetworkName: "fabric", SegmentID: "bb000000-0000-4000-8000-000000000002", VNI: 7700, Port: 4789, MTU: 1300,
+		}},
+	}
+	if err := store.AddNetworkPair(pair); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	handshake := time.Date(2026, 8, 18, 12, 5, 0, 0, time.UTC)
+	runtime := &fakePairRuntime{observation: domain.PairObservation{
+		Runtime: domain.PairRuntimeReady, LatestHandshake: handshake, ObservedAt: now.Add(10 * time.Minute),
+	}}
+
+	var inspectOut, inspectErr bytes.Buffer
+	inspectCLI := New(&inspectOut, &inspectErr)
+	inspectCLI.Reconciler, inspectCLI.PairRuntime = nil, runtime
+	if code := inspectCLI.Run([]string{"--state-dir", stateDir, "network", "pair", "inspect", pair.ID[:8]}); code != 0 {
+		t.Fatalf("inspect code = %d, stderr = %q", code, inspectErr.String())
+	}
+	var status pairing.PairStatus
+	if err := json.Unmarshal(inspectOut.Bytes(), &status); err != nil {
+		t.Fatalf("inspect JSON = %q, error = %v", inspectOut.String(), err)
+	}
+	if status.Configuration.ID != pair.ID || status.Runtime.Runtime != domain.PairRuntimeReady || len(runtime.observed) != 1 {
+		t.Fatalf("inspect status = %#v, observations = %#v", status, runtime.observed)
+	}
+
+	var reconcileOut, reconcileErr bytes.Buffer
+	reconcileCLI := New(&reconcileOut, &reconcileErr)
+	reconcileCLI.Reconciler, reconcileCLI.PairRuntime = nil, runtime
+	if code := reconcileCLI.Run([]string{"--state-dir", stateDir, "network", "pair", "reconcile", pair.ID}); code != 0 {
+		t.Fatalf("reconcile code = %d, stderr = %q", code, reconcileErr.String())
+	}
+	want := "applied " + pair.ID + " fabric runtime=ready last-handshake=" + handshake.Format(time.RFC3339) + "\n"
+	if reconcileOut.String() != want || len(runtime.reconciled) != 1 || len(runtime.observed) != 2 {
+		t.Fatalf("reconcile output = %q, reconciles = %#v, observations = %#v", reconcileOut.String(), runtime.reconciled, runtime.observed)
+	}
+}
+
+func TestNetworkPairRemovePendingOfferDoesNotTouchRuntime(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "state")
+	addCLIPairNetwork(t, stateDir, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric")
+	store := state.New(stateDir)
+	pair := domain.NetworkPair{
+		ID: "bb000000-0000-4000-8000-000000000002", ProtocolVersion: 2,
+		LocalNetworkID: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", Role: domain.PairOfferer,
+		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied,
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+		Segments: []domain.PairSegment{{
+			PairID: "bb000000-0000-4000-8000-000000000002", NetworkID: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d",
+			NetworkName: "fabric", SegmentID: "bb000000-0000-4000-8000-000000000002", VNI: 7700, Port: 4789, MTU: 1300,
+		}},
+	}
+	if err := store.AddNetworkPair(pair); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakePairRuntime{}
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler, c.PairRuntime = nil, runtime
+	if code := c.Run([]string{"--state-dir", stateDir, "network", "pair", "remove", pair.ID}); code != 0 {
+		t.Fatalf("remove code = %d, stderr = %q", code, stderr.String())
+	}
+	if stdout.String() != "removed "+pair.ID+"\n" || len(runtime.removed) != 0 {
+		t.Fatalf("remove output = %q, runtime removals = %#v", stdout.String(), runtime.removed)
+	}
 }
 
 type staticEndpoints []pairing.EndpointCandidate
