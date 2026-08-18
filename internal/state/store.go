@@ -450,19 +450,8 @@ func (s *Store) Remove(target string) (domain.Machine, error) {
 			if machine.ID != candidate.ID {
 				continue
 			}
-			if len(machine.Publications) != 0 {
-				return &diagnostic.Error{
-					Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed while ports are published",
-					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "published ports", Value: strconv.Itoa(len(machine.Publications))}},
-					Hint:   fmt.Sprintf("use 'vm destroy --force %s' to unpublish its ports and destroy it", machine.Name),
-				}
-			}
-			if machine.State != domain.MachineStopped {
-				return &diagnostic.Error{
-					Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed",
-					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "stopped"}},
-					Hint:   fmt.Sprintf("run 'vm stop %s' first, or use 'vm destroy --force %s'", machine.Name, machine.Name), Cause: ErrMachineRunning,
-				}
+			if err := s.ValidateMachineRemoval(machine); err != nil {
+				return err
 			}
 			if _, err := conn.ExecContext(context.Background(), `DELETE FROM machines WHERE id = ?`, machine.ID); err != nil {
 				return fmt.Errorf("remove machine %q: %w", machine.Name, err)
@@ -473,6 +462,27 @@ func (s *Store) Remove(target string) (domain.Machine, error) {
 		return resourceLookupError("machine", target, "ID", "list", identifier.ErrNotFound)
 	})
 	return removed, err
+}
+
+// ValidateMachineRemoval applies the persistence preconditions enforced again
+// by Remove. Application services may use it to validate a planned post-cleanup
+// snapshot without mutating the saved machine.
+func (*Store) ValidateMachineRemoval(machine domain.Machine) error {
+	if len(machine.Publications) != 0 {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed while ports are published",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "published ports", Value: strconv.Itoa(len(machine.Publications))}},
+			Hint:   fmt.Sprintf("use 'vm destroy --force %s' to unpublish its ports and destroy it", machine.Name),
+		}
+	}
+	if machine.State != domain.MachineStopped {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "stopped"}},
+			Hint:   fmt.Sprintf("run 'vm stop %s' first, or use 'vm destroy --force %s'", machine.Name, machine.Name), Cause: ErrMachineRunning,
+		}
+	}
+	return nil
 }
 
 // ReconcileRuntimes atomically clears runtime records that still match a stale

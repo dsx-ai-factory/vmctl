@@ -12,15 +12,29 @@ import (
 // machines remain passive snapshots; this service owns resolution, planning,
 // application, compensation, and resource-specific lifecycle operations.
 type MachineService struct {
-	creation    creationService
-	transitions transitionService
+	creation     creationService
+	transitions  transitionService
+	publications publicationService
+	destruction  destructionService
 }
 
-func NewMachineService(store CreationStore, disk DiskPreparer, runtime backend.VM, networks network.Manager) MachineService {
+type MachineServiceStore interface {
+	CreationStore
+	PublicationStore
+	DestructionStore
+}
+
+func NewMachineService(store MachineServiceStore, disk DiskPreparer, runtime backend.VM, networks network.Manager) MachineService {
 	transitions := transitionService{Store: store, Backend: runtime, Network: networks}
+	publisher, _ := runtime.(backend.PortPublisher)
+	publications := publicationService{Store: store, Runtime: publisher}
 	return MachineService{
-		creation:    newCreationService(store, disk, transitions),
-		transitions: transitions,
+		creation:     newCreationService(store, disk, transitions),
+		transitions:  transitions,
+		publications: publications,
+		destruction: destructionService{
+			Store: store, Transitions: transitions, Publications: publications,
+		},
 	}
 }
 
@@ -96,4 +110,60 @@ func (s MachineService) Unfreeze(ctx context.Context, target string) (domain.Mac
 		return domain.Machine{}, err
 	}
 	return s.Apply(ctx, plan)
+}
+
+// Publish, Unpublish, ListPublications, and ClearPublications are
+// machine-specific runtime capabilities. Their typed plans keep QMP and
+// saved-state coordination out of command adapters without expanding a
+// cross-resource lifecycle interface.
+func (s MachineService) PlanPublish(target string, publication domain.PortPublication) (PublicationPlan, error) {
+	return s.publications.PlanPublish(target, publication)
+}
+
+func (s MachineService) PlanUnpublish(hostPort int) (PublicationPlan, error) {
+	return s.publications.PlanUnpublish(hostPort)
+}
+
+func (s MachineService) ApplyPublication(ctx context.Context, plan PublicationPlan) (PublicationResult, error) {
+	return s.publications.Apply(ctx, plan)
+}
+
+func (s MachineService) Publish(ctx context.Context, target string, publication domain.PortPublication) (PublicationResult, error) {
+	plan, err := s.PlanPublish(target, publication)
+	if err != nil {
+		return PublicationResult{}, err
+	}
+	return s.ApplyPublication(ctx, plan)
+}
+
+func (s MachineService) Unpublish(ctx context.Context, hostPort int) (PublicationResult, error) {
+	plan, err := s.PlanUnpublish(hostPort)
+	if err != nil {
+		return PublicationResult{}, err
+	}
+	return s.ApplyPublication(ctx, plan)
+}
+
+func (s MachineService) ListPublications(target string) ([]PublicationResult, error) {
+	return s.publications.List(target)
+}
+
+func (s MachineService) ClearPublications(ctx context.Context, target string) (domain.Machine, error) {
+	return s.publications.Clear(ctx, target)
+}
+
+func (s MachineService) PlanDestruction(request DestructionRequest) (DestructionPlan, error) {
+	return s.destruction.Plan(request)
+}
+
+func (s MachineService) ApplyDestruction(ctx context.Context, plan DestructionPlan) (domain.Machine, error) {
+	return s.destruction.Apply(ctx, plan)
+}
+
+func (s MachineService) Destroy(ctx context.Context, request DestructionRequest) (domain.Machine, error) {
+	plan, err := s.PlanDestruction(request)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	return s.ApplyDestruction(ctx, plan)
 }

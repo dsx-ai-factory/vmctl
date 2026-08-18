@@ -21,6 +21,7 @@ import (
 	"github.com/awrenn/vm/internal/guestenv"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
 	vmprobe "github.com/awrenn/vm/internal/probe"
@@ -408,35 +409,13 @@ func (c *CLI) destroy(args []string, force bool) int {
 	}
 	service := c.machineService()
 	for _, target := range args {
-		owned, err := c.Store.Resolve(target)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		machine, err := service.Destroy(ctx, lifecycle.DestructionRequest{
+			Target: target, Force: force, RemovePublications: force,
+		})
+		cancel()
 		if err != nil {
 			return c.fail(err)
-		}
-		if owned.Stack != "" {
-			return c.fail(stackOwnedError("machine", owned.Name, owned.Stack))
-		}
-		if force {
-			machine := owned
-			if err := c.clearPublications(machine); err != nil {
-				return c.fail(err)
-			}
-			machine.Publications = nil
-			if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
-				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-				_, err = service.Kill(ctx, machine.ID)
-				cancel()
-				if err != nil {
-					return c.fail(err)
-				}
-			}
-		}
-		machine, err := c.Store.Remove(target)
-		if err != nil {
-			return c.fail(err)
-		}
-		machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
-		if err := os.RemoveAll(machineDir); err != nil {
-			return c.fail(deletedMachineStorageError(machine, machineDir, err))
 		}
 		fmt.Fprintln(c.Stdout, machine.ID)
 	}
@@ -450,42 +429,16 @@ func stackOwnedError(resource, name, stack string) error {
 func (c *CLI) destroyImageMachines(machines []identifier.Candidate) error {
 	service := c.machineService()
 	for _, candidate := range machines {
-		machine, err := c.Store.Resolve(candidate.ID)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_, err := service.Destroy(ctx, lifecycle.DestructionRequest{
+			Target: candidate.ID, Force: true, RemovePublications: true, AllowStackManaged: true,
+		})
+		cancel()
 		if err != nil {
 			return err
 		}
-		if err := c.clearPublications(machine); err != nil {
-			return err
-		}
-		if len(machine.Publications) != 0 {
-			if _, err := c.Store.Update(machine.ID, func(current *domain.Machine) error {
-				current.Publications = nil
-				return nil
-			}); err != nil {
-				return err
-			}
-		}
-		if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			_, err = service.Kill(ctx, machine.ID)
-			cancel()
-			if err != nil {
-				return err
-			}
-		}
-		if _, err := c.Store.Remove(machine.ID); err != nil {
-			return err
-		}
-		machineDir := filepath.Join(c.Store.Dir(), "machines", machine.ID)
-		if err := os.RemoveAll(machineDir); err != nil {
-			return deletedMachineStorageError(machine, machineDir, err)
-		}
 	}
 	return nil
-}
-
-func deletedMachineStorageError(machine domain.Machine, path string, cause error) error {
-	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine was deleted but its storage could not be removed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "orphaned path", Value: path}}, Hint: "inspect and remove the orphaned directory manually", Cause: cause}
 }
 
 func (c *CLI) fail(err error) int {

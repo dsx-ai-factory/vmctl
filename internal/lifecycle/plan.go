@@ -15,13 +15,16 @@ type MachineStore interface {
 type Operation = mutation.Operation
 
 const (
-	OperationCreate   Operation = "create"
-	OperationRun      Operation = "run"
-	OperationStart    Operation = "start"
-	OperationStop     Operation = "stop"
-	OperationKill     Operation = "kill"
-	OperationFreeze   Operation = "freeze"
-	OperationUnfreeze Operation = "unfreeze"
+	OperationCreate    Operation = "create"
+	OperationRun       Operation = "run"
+	OperationStart     Operation = "start"
+	OperationStop      Operation = "stop"
+	OperationKill      Operation = "kill"
+	OperationFreeze    Operation = "freeze"
+	OperationUnfreeze  Operation = "unfreeze"
+	OperationPublish   Operation = "publish"
+	OperationUnpublish Operation = "unpublish"
+	OperationDestroy   Operation = "destroy"
 )
 
 type Prerequisite string
@@ -52,6 +55,11 @@ const (
 	StepSaveRunningState          Step = "save-running-state"
 	StepSaveFrozenState           Step = "save-frozen-state"
 	StepSaveStoppedState          Step = "save-stopped-state"
+	StepPublishPortRuntime        Step = "publish-port-runtime"
+	StepUnpublishPortRuntime      Step = "unpublish-port-runtime"
+	StepSavePortPublication       Step = "save-port-publication"
+	StepRemovePortPublication     Step = "remove-port-publication"
+	StepClearPortPublications     Step = "clear-port-publications"
 )
 
 type ReconciliationPolicy = mutation.ReconciliationPolicy

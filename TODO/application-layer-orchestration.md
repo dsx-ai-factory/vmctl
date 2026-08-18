@@ -1,6 +1,6 @@
 # Application-layer orchestration boundaries
 
-Status: planned
+Status: in progress
 
 Priority: HIGH
 

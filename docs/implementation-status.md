@@ -86,8 +86,15 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   effects, compensation, and reconciliation without generated private keys;
   apply rejects stale snapshots, retains cleanup failures as related causes,
   and keeps export observation failure distinct from committed intent.
-- Completed common mutation-pipeline invariants across machine, stack, network
-  export, and network-pair services. Stack apply now rechecks whole planned
+- Completed common mutation-pipeline invariants across machine lifecycle and
+  port-publication, stack, network-export, and network-pair services. Machine
+  publication plans now keep lookup, stale-state validation, QMP application,
+  SQLite updates, rollback, listing, and destruction-time clearing outside the
+  CLI adapter. Machine destruction plans now compose publication cleanup and
+  kill transitions behind explicit force and stack-ownership policy, then own
+  row and storage removal with stale-snapshot and orphan diagnostics. Direct,
+  image-dependent, and stack-driven deletion reuse that service. Stack apply
+  now rechecks whole planned
   resource sets and dependencies before its first effect; package tests cover
   stale plans, immutable plan views, secret-free planning, compensation
   failures, retry-preserving removal, and incomplete post-apply observation.

@@ -110,7 +110,7 @@ alone does not make it clear. Plans never contain diagnostic presentation.
 
 ## Current workflow inventory
 
-The inventory below describes the implementation as of 2026-08-17. “State
+The inventory below describes the implementation as of 2026-08-18. “State
 transaction” means one serialized SQLite `BEGIN IMMEDIATE` transaction. An
 arrow describes externally observable order, not one cross-system transaction.
 
@@ -124,8 +124,8 @@ arrow describes externally observable order, not one cross-system transaction.
 | `start` | Reconcile; construct a typed plan that requires stopped state and a healthy pinned image; apply re-resolves and rechecks the source state; prepare network runtime; start QEMU; update runtime and running state in one state transaction. | Backend-start failure releases prepared networking. State failure stops QEMU and releases networking in planned order; cleanup failure remains a related cause and reports possible runtime disagreement. Retrying after complete compensation starts normally. |
 | `stop` / `kill` | Reconcile; construct a typed plan from running or frozen state; apply re-resolves and rechecks the exact source state; optionally unfreeze; stop or kill QEMU; release networking; update stopped state and clear runtime and observations. | Runtime mutation is not reversed. Network-release or state failure reports a stopped runtime with stale saved state and directs inspection/reconciliation. Stop failure after resuming a frozen VM reports the possible running/frozen disagreement. |
 | `freeze` / `unfreeze` | Construct a typed plan from the resolved UUID and required transition; apply re-resolves and rechecks the source state; perform QMP control outside SQLite; then transactionally recheck and save the result state. | A stale plan fails before QMP. A failed state transaction after QMP succeeds reports possible runtime disagreement and directs inspection. |
-| `publish` / `unpublish` | Reconcile and validate; mutate the live QEMU forwarding table; then update the machine publication list in one state transaction. | Publish compensates a failed state update by unpublishing. Unpublish has no inverse compensation; a failed state update reports possible disagreement. |
-| `destroy` and forced image-dependent destruction | Reconcile and validate ownership; optionally remove publications and kill; remove the machine row in one state transaction; remove its storage. Multiple targets run left to right. | Earlier targets remain deleted on later failure. Storage failure leaves a diagnosed orphan after state deletion. Forced image deletion can partially destroy dependent machines before a later failure. |
+| `publish` / `unpublish` | Reconcile; parse the operator input into a typed request; construct a machine publication plan that snapshots lifecycle and publication state; apply re-resolves and rechecks that snapshot; mutate the live QEMU forwarding table when required; then update the machine publication list in one state transaction. | A stale plan fails before QMP. Publish compensates a failed state update by unpublishing. Unpublish has no inverse compensation; a failed state update reports possible disagreement. Stopped-machine publication clearing mutates only saved state. |
+| `destroy` and forced image-dependent destruction | Reconcile; construct a typed destruction plan that snapshots identity, ownership, lifecycle/runtime tokens, publications, and the state-owned storage target; validate explicit force, publication-cleanup, and stack-managed policies; apply re-resolves and rechecks the snapshot; optionally clear publications and apply the nested kill plan; remove the machine row transactionally; then remove its storage. Multiple targets run left to right. | A stale plan changes nothing. Publication cleanup and kill are intentionally partial and retryable if a later effect fails. Earlier targets remain deleted on later target failure. Storage failure leaves a diagnosed orphan after state deletion. Forced image deletion can partially destroy dependent machines before a later failure. |
 | runtime and probe reconciliation | Snapshot machines; observe QEMU; release networking for dead runtimes; atomically clear only rows whose PID-file token still matches. Probe saves compare boot IDs before replacing a cached observation. | Runtime cleanup may precede the state transaction. A release failure stops the pass; a state failure reports runtime already cleaned. Token comparison prevents an old pass from clearing a restarted VM. |
 
 Machine creation plans contain canonical machine and image identities,
@@ -136,6 +136,22 @@ contain guest environment values; those values are never copied into the plan.
 runtime effect and applies that same plan after the stopped registration is
 published.
 
+Port publications are machine-specific service capabilities rather than a
+cross-resource lifecycle method. Their plans expose machine identity, operation,
+ordered runtime and state effects, compensation, and reconciliation policy.
+The CLI retains publication syntax parsing and rendering; `MachineService` owns
+lookup, validation, stale-snapshot rejection, QMP mutation, state updates,
+rollback, listing, and bulk clearing for destruction workflows.
+
+Machine destruction is also a typed `MachineService` capability. The plan keeps
+guest environment data out while exposing the canonical machine and storage
+identities, ordered publication/runtime/state/filesystem effects, and
+reconciliation policy. Explicit request policy distinguishes ordinary CLI
+destruction, forced dependent cleanup, and stack-authorized teardown. Apply
+rechecks the complete lifecycle, runtime, ownership, and publication snapshot
+before its first effect. The SQLite removal preconditions are exposed as a
+read-only store validation and are enforced again by the removal transaction.
+
 ### Stacks
 
 | Workflow | Current stage and mutation order | Rollback, retry, and observation |
@@ -143,7 +159,7 @@ published.
 | `stack build` | Validate stack configuration, then invoke image or profile builds sequentially. | Successful earlier image versions remain published if a later build fails. A retry advances only the builds it invokes again. |
 | `stack up` | Resolve guest environment, canonical network and machine identities, references, and ownership; optionally perform independent image builds; resolve profiles, images, and every desired machine specification; then construct a typed whole-stack plan that validates all machine drift. Apply rechecks every planned present or absent machine and network before its first effect, creates planned networks, creates or starts machines in dependency order, waits for readiness where requested, and finally observes export drift. | Existing owned resources are planned as retain or start actions, making partial progress retryable. A changed snapshot mutates nothing. There is no whole-stack transaction or rollback after application starts. Image builds remain independent preparatory mutations because their resulting immutable image identities are required to finish the up plan. |
 | `stack stop` | Resolve every selected machine, including absent and already-stopped prerequisites, and validate all ownership into a typed plan. Apply rechecks every selected snapshot before stopping planned machines in reverse dependency order. | A changed identity, owner, or state mutates nothing. Earlier planned stops remain on an apply failure after execution starts, and retry resumes from newly observed state. |
-| `stack down` | Snapshot the complete owned machine and network sets; preflight network-pair and non-owned machine dependencies; construct a typed plan; recheck the sets, lifecycle states, and dependencies before the first effect; stop or kill owned machines in reverse dependency order; remove their publications, rows, and storage; then delete owned networks in deterministic reverse-name order. External and merely referenced networks are retained. | A changed snapshot or dependency mutates nothing. Progress is intentionally partial and retryable after application starts. Network runtime deletion failure restores its row when possible. Machine storage deletion after row removal can leave an orphan. |
+| `stack down` | Snapshot the complete owned machine and network sets; preflight network-pair and non-owned machine dependencies; construct a typed plan; recheck the sets, lifecycle states, and dependencies before the first effect; stop or kill owned machines in reverse dependency order; invoke stack-authorized machine destruction plans for publication, row, and storage cleanup; then delete owned networks in deterministic reverse-name order. External and merely referenced networks are retained. | A changed snapshot or dependency mutates nothing. Progress is intentionally partial and retryable after application starts. Network runtime deletion failure restores its row when possible. Machine storage deletion after row removal can leave an orphan. |
 
 Stack ownership is the durable retry boundary. It is not evidence that all
 stack resources committed atomically.
@@ -211,8 +227,8 @@ The following differences are intentional:
 - Registry and peer operations cannot share a transaction with local SQLite;
   their contracts use identity, explicit replacement, and reconciliation.
 
-The following behavior outside the migrated network export and pairing service
-boundaries still needs migration under the common model:
+The following behavior outside the migrated service boundaries still needs
+migration under the common model:
 
 - some best-effort rollback writes discard cleanup errors instead of retaining
   them as related diagnostic causes; and

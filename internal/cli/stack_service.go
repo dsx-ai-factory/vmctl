@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
 	vmbackend "github.com/awrenn/vm/internal/backend"
@@ -101,23 +99,12 @@ func (r *stackRuntime) KillMachine(ctx context.Context, target string) (domain.M
 	return r.cli.machineService().Kill(opCtx, target)
 }
 
-func (r *stackRuntime) DestroyMachine(_ context.Context, target string) (domain.Machine, error) {
-	machine, err := r.cli.Store.Resolve(target)
-	if err != nil {
-		return domain.Machine{}, err
-	}
-	if err := r.cli.clearPublications(machine); err != nil {
-		return domain.Machine{}, err
-	}
-	removed, err := r.cli.Store.Remove(machine.ID)
-	if err != nil {
-		return domain.Machine{}, err
-	}
-	machineDir := filepath.Join(r.cli.Store.Dir(), "machines", removed.ID)
-	if err := os.RemoveAll(machineDir); err != nil {
-		return domain.Machine{}, deletedMachineStorageError(removed, machineDir, err)
-	}
-	return removed, nil
+func (r *stackRuntime) DestroyMachine(ctx context.Context, target string) (domain.Machine, error) {
+	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return r.cli.machineService().Destroy(opCtx, lifecycle.DestructionRequest{
+		Target: target, RemovePublications: true, AllowStackManaged: true,
+	})
 }
 
 func (r *stackRuntime) DestroyNetwork(ctx context.Context, network domain.Network, options vmstack.DownOptions) error {

@@ -12,7 +12,9 @@ import (
 )
 
 type fakeBackend struct {
-	commands []string
+	commands     []string
+	publishErr   error
+	unpublishErr error
 }
 
 type fakeNetwork struct{}
@@ -54,6 +56,14 @@ func (b *fakeBackend) Freeze(context.Context, domain.Machine) error {
 func (b *fakeBackend) Unfreeze(context.Context, domain.Machine) error {
 	b.commands = append(b.commands, "unfreeze")
 	return nil
+}
+func (b *fakeBackend) Publish(context.Context, domain.Machine, domain.PortPublication) error {
+	b.commands = append(b.commands, "publish")
+	return b.publishErr
+}
+func (b *fakeBackend) Unpublish(context.Context, domain.Machine, domain.PortPublication) error {
+	b.commands = append(b.commands, "unpublish")
+	return b.unpublishErr
 }
 
 func TestLifecycleTransitions(t *testing.T) {
