@@ -2,8 +2,9 @@
 
 Status: in progress; machine creation, clone, lifecycle, publication, and
 destruction, whole-stack orchestration, network creation/destruction/export,
-network pairing, and image deletion/pruning now use resource-oriented service
-boundaries
+network pairing, and image build/deletion/pruning now use resource-oriented
+service boundaries; embedded profile build-context staging also lives outside
+the CLI
 
 Priority: HIGH
 
@@ -25,6 +26,9 @@ and testing, not more layers for their own sake.
   command methods.
 - Keep flag parsing, help, text or structured rendering, and exit-code mapping
   at the command boundary.
+- Keep resource lookup, validation, filesystem preparation, state/runtime
+  mutation, compensation, and reconciliation out of command adapters. The CLI
+  boundary is a protocol adapter, not an application-workflow owner.
 - Pass typed requests to use cases and return typed results or structured
   diagnostic errors.
 - Define narrow interfaces only at actual process, kernel, filesystem, registry,
@@ -87,8 +91,9 @@ boundary exists.
    conditional on demonstrating a simpler boundary.
 6. Apply the boundary to image transfer, registry, network, pairing, and host
    workflows only where it removes orchestration from command adapters.
-   Network lifecycle/export/pairing and image deletion/pruning are complete;
-   image publication/transport and host workflows remain candidates.
+   Network lifecycle/export/pairing, image build/publication, image
+   deletion/pruning, and profile build-context staging are complete; image
+   transfer/registry, host, and observation workflows remain candidates.
 7. Remove obsolete CLI helpers and update durable organization guidance.
 
 ## Verification strategy
@@ -107,7 +112,7 @@ boundary exists.
 ## Acceptance criteria
 
 - CLI command adapters parse, invoke, and render; they do not coordinate
-  multi-step state or runtime workflows.
+  resource resolution, validation, filesystem, state, or runtime workflows.
 - Machine and stack workflows can be tested directly without constructing flag
   sets or capturing CLI writers.
 - Structured diagnostic errors are still classified at semantic boundaries and

@@ -13,6 +13,7 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
 	"github.com/awrenn/vm/internal/state"
 )
@@ -22,10 +23,153 @@ const (
 	testMachineID = "bb000000-0000-4000-8000-000000000000"
 )
 
+func TestImageServicePlansAndAppliesBuild(t *testing.T) {
+	store := state.New(t.TempDir())
+	source := filepath.Join(t.TempDir(), "built.qcow2")
+	if err := os.WriteFile(source, []byte("built image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gotDirectory string
+	var gotVariables map[string]string
+	builder := imageBuilderFunc(func(_ context.Context, directory string, variables map[string]string) (domain.Image, error) {
+		gotDirectory = directory
+		gotVariables = variables
+		return domain.Image{DiskPath: source, Format: "qcow2", Arch: "x86_64"}, nil
+	})
+	service := NewImageService(store, nil, builder)
+	service.ensureIdentity = func(string) (identity.Identity, error) {
+		return identity.Identity{PublicKey: "ssh-ed25519 public vm-managed\n", PrivateKeyPath: "/keys/private"}, nil
+	}
+	service.newIdentifier = func() (string, error) { return testImageID, nil }
+	createdAt := time.Date(2026, 8, 18, 10, 30, 0, 0, time.FixedZone("test", -7*60*60))
+	service.now = func() time.Time { return createdAt }
+	profile := &BuildProfile{
+		DisplayName: "test/node", Suite: "test", Name: "node", Protocol: 1,
+		DefinitionDigest: "sha256:definition", BuildDigest: "sha256:build",
+	}
+
+	plan, err := service.PlanBuild(BuildRequest{
+		Tag: "profiles/test-node", Directory: "/build/context", ExpectedArch: "x86_64", Profile: profile,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := plan.Operation(), OperationBuild; got != want {
+		t.Fatalf("operation = %q, want %q", got, want)
+	}
+	if got, want := plan.Resource().ID, "name:profiles/test-node"; got != want {
+		t.Fatalf("resource ID = %q, want %q", got, want)
+	}
+	if got, want := plan.Steps(), []Step{StepEnsureSSHIdentity, StepBuildImageArtifact, StepPublishImage}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("steps = %#v, want %#v", got, want)
+	}
+	target := plan.Target()
+	if target.ImageID != testImageID || target.Tag != "profiles/test-node" || target.Directory != "/build/context" ||
+		target.ExpectedArch != "x86_64" || !target.CreatedAt.Equal(createdAt.UTC()) || !reflect.DeepEqual(target.Profile, profile) {
+		t.Fatalf("target = %#v", target)
+	}
+	target.Profile.Name = "changed"
+	if plan.Target().Profile.Name != "node" {
+		t.Fatal("mutating returned profile changed build plan")
+	}
+	steps := plan.Steps()
+	steps[0] = StepPublishImage
+	if plan.Steps()[0] != StepEnsureSSHIdentity {
+		t.Fatal("mutating returned steps changed build plan")
+	}
+	formattedPlan := fmt.Sprintf("%#v", plan)
+	if strings.Contains(formattedPlan, "ssh-ed25519 public") || strings.Contains(formattedPlan, "/keys/private") {
+		t.Fatalf("build plan contains SSH identity material: %s", formattedPlan)
+	}
+
+	published, err := service.ApplyBuild(context.Background(), plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotDirectory != "/build/context" {
+		t.Fatalf("builder directory = %q", gotDirectory)
+	}
+	if gotVariables["vm_ssh_authorized_key"] != "ssh-ed25519 public vm-managed" ||
+		gotVariables["vm_ssh_private_key_file"] != "/keys/private" {
+		t.Fatalf("builder variables = %#v", gotVariables)
+	}
+	if published.ID != testImageID || published.Tag != "profiles/test-node" || !published.CreatedAt.Equal(createdAt.UTC()) ||
+		published.ProfileSuite != "test" || published.ProfileName != "node" || published.ProfileProtocol != 1 ||
+		published.ProfileDefinitionDigest != "sha256:definition" || published.ProfileBuildDigest != "sha256:build" ||
+		!published.Managed || published.Hash == "" {
+		t.Fatalf("published image = %#v", published)
+	}
+}
+
+func TestImageServiceRejectsProfileArchitectureMismatch(t *testing.T) {
+	store := state.New(t.TempDir())
+	service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string) (domain.Image, error) {
+		return domain.Image{Arch: "aarch64"}, nil
+	}))
+	service.ensureIdentity = func(string) (identity.Identity, error) { return identity.Identity{}, nil }
+	service.newIdentifier = func() (string, error) { return testImageID, nil }
+	service.now = func() time.Time { return time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC) }
+
+	_, err := service.Build(context.Background(), BuildRequest{
+		Tag: "profiles/test-node", Directory: "/build/context", ExpectedArch: "x86_64",
+		Profile: &BuildProfile{DisplayName: "test/node"},
+	})
+	const want = "profile image architecture does not match its defaults\n  profile: test/node\n  profile architecture: x86_64\n  image architecture: aarch64\n  hint: correct the embedded Packer manifest metadata"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Build() error = %q, want %q", err, want)
+	}
+	if images, listErr := store.ListImages(); listErr != nil || len(images) != 0 {
+		t.Fatalf("images after rejected build = %#v, %v", images, listErr)
+	}
+}
+
+func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) {
+	store := state.New(t.TempDir())
+	legacy := addLegacyImage(t, store, "cc000000-0000-4000-8000-000000000000", "legacy/base", filepath.Join(t.TempDir(), "legacy.qcow2"))
+	source := filepath.Join(t.TempDir(), "built.qcow2")
+	if err := os.WriteFile(source, []byte("built image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	builder := imageBuilderFunc(func(context.Context, string, map[string]string) (domain.Image, error) {
+		if err := store.Add(domain.Machine{
+			ID: testMachineID, Name: "late-node", Image: legacy.Tag,
+			BackingImageID: legacy.ID, BackingImageHash: legacy.Hash,
+			State: domain.MachineStopped, CreatedAt: time.Now().UTC(),
+		}); err != nil {
+			return domain.Image{}, err
+		}
+		return domain.Image{DiskPath: source, Format: "qcow2", Arch: "x86_64"}, nil
+	})
+	service := NewImageService(store, nil, builder)
+	service.ensureIdentity = func(string) (identity.Identity, error) { return identity.Identity{}, nil }
+	service.newIdentifier = func() (string, error) { return testImageID, nil }
+	service.now = func() time.Time { return time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC) }
+
+	_, err := service.Build(context.Background(), BuildRequest{Tag: "new/base", Directory: "/build/context"})
+	want := fmt.Sprintf("image cannot be built while a machine uses a legacy image\n  requested image: new/base\n  dependent machine: late-node\n  legacy image: legacy/base\n  legacy version: %d\n  legacy artifact: %s\n  hint: destroy the machine before building the image", legacy.Version, legacy.DiskPath)
+	if err == nil || err.Error() != want {
+		t.Fatalf("Build() error = %q, want %q", err, want)
+	}
+	images, listErr := store.ListImages()
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	if len(images) != 1 || images[0].ID != legacy.ID {
+		t.Fatalf("images after publication race = %#v", images)
+	}
+	entries, readErr := os.ReadDir(filepath.Join(store.Dir(), "images"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("publication race left managed artifacts: %#v", entries)
+	}
+}
+
 func TestImageServicePlansAndAppliesDeletion(t *testing.T) {
 	store := state.New(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
-	service := NewImageService(store, nil)
+	service := NewImageService(store, nil, nil)
 
 	plan, err := service.PlanDeletion(DeletionRequest{Target: image.Tag})
 	if err != nil {
@@ -76,7 +220,7 @@ func TestImageServiceRejectsDeletionWithDependents(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	service := NewImageService(store, nil)
+	service := NewImageService(store, nil, nil)
 
 	_, err := service.PlanDeletion(DeletionRequest{Target: image.Tag})
 	if !errors.Is(err, ErrImageInUse) {
@@ -107,7 +251,7 @@ func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
 		t.Fatal(err)
 	}
 	destroyer := &recordingMachineDestroyer{MachineDestroyer: lifecycle.NewMachineService(store, nil, nil, nil)}
-	service := NewImageService(store, destroyer)
+	service := NewImageService(store, destroyer, nil)
 
 	plan, err := service.PlanDeletion(DeletionRequest{Target: image.Tag, Force: true})
 	if err != nil {
@@ -136,7 +280,7 @@ func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
 func TestImageServiceRejectsStaleDeletionBeforeEffects(t *testing.T) {
 	store := state.New(t.TempDir())
 	first := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "first.qcow2"))
-	service := NewImageService(store, nil)
+	service := NewImageService(store, nil, nil)
 	plan, err := service.PlanDeletion(DeletionRequest{Target: first.Tag})
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +304,7 @@ func TestImageServiceRejectsDependencyRaceInsideDeletionTransaction(t *testing.T
 	base := state.New(t.TempDir())
 	image := addLegacyImage(t, base, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	store := &racingImageStore{Store: base, image: image}
-	service := NewImageService(store, nil)
+	service := NewImageService(store, nil, nil)
 	plan, err := service.PlanDeletion(DeletionRequest{Target: image.Tag})
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +326,7 @@ func TestImageServiceReportsDeletedArtifactCleanupFailure(t *testing.T) {
 	store := state.New(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	removeErr := errors.New("remove artifact")
-	service := NewImageService(store, nil)
+	service := NewImageService(store, nil, nil)
 	service.remove = func(string) error { return removeErr }
 	plan, err := service.PlanDeletion(DeletionRequest{Target: image.Tag})
 	if err != nil {
@@ -218,7 +362,7 @@ func TestImageServiceRejectsUnsafeManagedArtifactPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service := NewImageService(store, nil)
+	service := NewImageService(store, nil, nil)
 
 	_, err = service.Delete(context.Background(), DeletionRequest{Target: image.Tag})
 	if err == nil {
@@ -238,7 +382,7 @@ func TestImageServicePlansAndAppliesPrune(t *testing.T) {
 	store := state.New(t.TempDir())
 	first := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "first.qcow2"))
 	second := addLegacyImage(t, store, "cc000000-0000-4000-8000-000000000000", "base", filepath.Join(t.TempDir(), "second.qcow2"))
-	service := NewImageService(store, nil)
+	service := NewImageService(store, nil, nil)
 
 	plan, err := service.PlanPrune()
 	if err != nil {
@@ -266,7 +410,7 @@ func TestImageServicePlansAndAppliesPrune(t *testing.T) {
 }
 
 func TestImageServiceRejectsUninitializedPlans(t *testing.T) {
-	service := NewImageService(state.New(t.TempDir()), nil)
+	service := NewImageService(state.New(t.TempDir()), nil, nil)
 	_, err := service.ApplyDeletion(context.Background(), DeletionPlan{})
 	if !errors.Is(err, ErrInvalidPlan) {
 		t.Fatalf("ApplyDeletion() error = %v", err)
@@ -283,6 +427,23 @@ func TestImageServiceRejectsUninitializedPlans(t *testing.T) {
 	if got := err.Error(); got != wantPrune {
 		t.Fatalf("prune error = %q, want %q", got, wantPrune)
 	}
+	service.Builder = imageBuilderFunc(func(context.Context, string, map[string]string) (domain.Image, error) {
+		return domain.Image{}, nil
+	})
+	_, err = service.ApplyBuild(context.Background(), BuildPlan{})
+	if !errors.Is(err, ErrInvalidPlan) {
+		t.Fatalf("ApplyBuild() error = %v", err)
+	}
+	const wantBuild = "image mutation plan is invalid\n  problem: image build plan is uninitialized\n  hint: create a new image mutation plan before applying it"
+	if got := err.Error(); got != wantBuild {
+		t.Fatalf("build error = %q, want %q", got, wantBuild)
+	}
+}
+
+type imageBuilderFunc func(context.Context, string, map[string]string) (domain.Image, error)
+
+func (fn imageBuilderFunc) Build(ctx context.Context, directory string, variables map[string]string) (domain.Image, error) {
+	return fn(ctx, directory, variables)
 }
 
 type recordingMachineDestroyer struct {

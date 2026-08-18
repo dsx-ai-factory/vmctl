@@ -5,17 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/identity"
 	vmprofile "github.com/awrenn/vm/internal/profile"
 	profileapi "github.com/awrenn/vm/pkg/profile"
 )
@@ -97,92 +92,12 @@ func (c *CLI) profileBuild(args []string) int {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	definition, err := c.Profiles.Resolve(ctx, args[0])
-	if err != nil {
-		return c.fail(profileOperationError("profile could not be resolved", args[0], err))
-	}
-	if definition.Suite == "" || definition.Image.Name == "" || definition.Image.Build == "" {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "profile does not contain an embedded image build", Fields: []diagnostic.Field{{Label: "profile", Value: definition.Name}}, Hint: "select a qualified profile supplied by an embedded suite"})
-	}
-	if err := c.Store.CheckImageBuild(definition.Image.Name); err != nil {
-		return c.fail(err)
-	}
-	temporaryParent := filepath.Join(c.Store.Dir(), "tmp")
-	if err := os.MkdirAll(temporaryParent, 0o700); err != nil {
-		return c.fail(profileBuildStorageError(temporaryParent, err))
-	}
-	temporary, err := os.MkdirTemp(temporaryParent, "profile-build-")
-	if err != nil {
-		return c.fail(profileBuildStorageError(temporaryParent, err))
-	}
-	defer os.RemoveAll(temporary)
-	archivePath := filepath.Join(temporary, "context.tar")
-	archive, err := os.OpenFile(archivePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-	if err != nil {
-		return c.fail(profileBuildStorageError(archivePath, err))
-	}
-	limited := &maximumWriter{Writer: archive, Remaining: vmprofile.MaximumBuildContextBytes}
-	streamErr := c.Profiles.WriteBuildContext(ctx, definition.Name, limited)
-	if streamErr == nil {
-		streamErr = archive.Sync()
-	}
-	if streamErr == nil {
-		_, streamErr = archive.Seek(0, io.SeekStart)
-	}
-	if streamErr != nil {
-		_ = archive.Close()
-		return c.fail(profileOperationError("profile build context could not be loaded", definition.Name, streamErr))
-	}
-	buildDirectory := filepath.Join(temporary, "build")
-	if err := vmprofile.ExtractBuildContext(archive, buildDirectory, definition.BuildDigest); err != nil {
-		_ = archive.Close()
-		return c.fail(profileOperationError("profile build context is invalid", definition.Name, err))
-	}
-	if err := archive.Close(); err != nil {
-		return c.fail(profileBuildStorageError(archivePath, err))
-	}
-	sshIdentity, err := identity.Ensure(filepath.Join(c.Store.Dir(), "ssh"))
-	if err != nil {
-		return c.fail(err)
-	}
-	image, err := c.Builder.Build(ctx, buildDirectory, map[string]string{
-		"vm_ssh_authorized_key":   strings.TrimSpace(sshIdentity.PublicKey),
-		"vm_ssh_private_key_file": sshIdentity.PrivateKeyPath,
-	})
-	if err != nil {
-		return c.fail(err)
-	}
-	if image.Arch != "" && definition.Arch != "" && image.Arch != definition.Arch {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "profile image architecture does not match its defaults", Fields: []diagnostic.Field{{Label: "profile", Value: definition.Name}, {Label: "profile architecture", Value: definition.Arch}, {Label: "image architecture", Value: image.Arch}}, Hint: "correct the embedded Packer manifest metadata"})
-	}
-	id, err := identifier.New()
-	if err != nil {
-		return c.fail(err)
-	}
-	image.ID, image.Tag, image.CreatedAt = id, definition.Image.Name, time.Now().UTC()
-	image.ProfileSuite, image.ProfileName = definition.Suite, definition.LocalName
-	image.ProfileProtocol = definition.ProtocolVersion
-	image.ProfileDefinitionDigest, image.ProfileBuildDigest = definition.DefinitionDigest, definition.BuildDigest
-	image, err = c.Store.PublishImage(image)
+	image, err := vmprofile.NewBuildService(c.Profiles, c.imageService(), c.Store.Dir()).Build(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
 	}
 	fmt.Fprintln(c.Stdout, image.Hash)
 	return 0
-}
-
-type maximumWriter struct {
-	Writer    io.Writer
-	Remaining int64
-}
-
-func (w *maximumWriter) Write(data []byte) (int, error) {
-	if int64(len(data)) > w.Remaining {
-		return 0, errors.New("profile build context exceeds the maximum size")
-	}
-	written, err := w.Writer.Write(data)
-	w.Remaining -= int64(written)
-	return written, err
 }
 
 func profileImageMatches(image domain.Image, definition profileapi.Definition) bool {
@@ -239,8 +154,4 @@ func profileOperationError(summary, name string, cause error) error {
 		fields = append(fields, diagnostic.Field{Label: "profile", Value: name})
 	}
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: fields, Cause: cause}
-}
-
-func profileBuildStorageError(path string, cause error) error {
-	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "profile build workspace could not be prepared", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: cause}
 }

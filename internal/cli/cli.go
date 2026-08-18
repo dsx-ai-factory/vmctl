@@ -20,6 +20,7 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
+	vmimage "github.com/awrenn/vm/internal/image"
 	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
@@ -40,7 +41,7 @@ type CLI struct {
 	Store             *state.Store
 	Backend           backend.VM
 	Network           vmnetwork.Manager
-	Builder           ImageBuilder
+	Builder           vmimage.Builder
 	Disk              disk.Cloner
 	Dialer            readiness.Dialer
 	Ready             ReadyWaiter
@@ -53,10 +54,6 @@ type CLI struct {
 	PairEndpoints     pairing.EndpointDiscoverer
 	PairEndpointCheck pairing.EndpointAvailabilityChecker
 	HostSetup         HostSetupManager
-}
-
-type ImageBuilder interface {
-	Build(context.Context, string, map[string]string) (domain.Image, error)
 }
 
 type ReadyWaiter interface {

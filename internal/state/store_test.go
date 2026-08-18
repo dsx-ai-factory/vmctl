@@ -663,8 +663,10 @@ boot_once_network, vsock_cid, ssh_user, state, created_at, stack, config_drive_p
 	if machine.BackingImageID != image.ID || machine.BackingImageHash != image.Hash {
 		t.Fatalf("migrated machine backing = %#v", machine)
 	}
-	if err := store.CheckImageBuild("base"); err == nil || !strings.Contains(err.Error(), "destroy the machine") {
-		t.Fatalf("legacy rebuild guard error = %v", err)
+	guardErr := store.CheckImageBuild("base")
+	const wantGuard = "image cannot be built while a machine uses a legacy image\n  requested image: base\n  dependent machine: node\n  legacy image: base\n  legacy version: 1\n  legacy artifact: /legacy/base.qcow2\n  hint: destroy the machine before building the image"
+	if guardErr == nil || guardErr.Error() != wantGuard {
+		t.Fatalf("legacy rebuild guard error = %q, want %q", guardErr, wantGuard)
 	}
 }
 

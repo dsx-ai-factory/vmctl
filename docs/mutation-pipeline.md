@@ -217,21 +217,25 @@ rejection, state/runtime ordering, and restoration after runtime failure.
 
 | Workflow | Current stage and mutation order | Rollback, retry, and observation |
 | --- | --- | --- |
-| build / profile build | Preflight legacy-image safety; run the external builder; validate output; copy and fsync an immutable content-addressed artifact; rename it into state-owned storage; publish the version and current tag in one state transaction. | A newly created artifact is removed if catalog publication fails. Identical content reuses an already verified artifact while still allowing a new local build version. |
+| build / profile build | Construct a typed `ImageService` plan with a canonical image identity and ordered identity/builder/publication effects; preflight legacy-image safety; prepare the managed SSH identity; run the external builder; validate profile architecture and provenance; copy and fsync an immutable content-addressed artifact; rename it into state-owned storage; transactionally repeat legacy-image safety and publish the version/current tag. `profile.BuildService` owns profile resolution plus bounded, digest-verified context staging before invoking the same image service. | A dependency introduced after planning or during the builder run is rejected by the publication transaction. A newly created artifact is removed if catalog publication fails. Identical content reuses an already verified artifact while still allowing a new local build version. |
 | import / pull | Receive into owner-only temporary storage; strictly validate manifest, metadata, size, and digest; publish through the same immutable artifact and catalog boundary. | Temporary input is removed on every exit. Importing the same hash under the already-selected name is idempotent; moving a name to different content requires explicit replacement. |
 | delete / prune | Construct a typed `ImageService` plan that snapshots selected versions and dependent machine identities; apply rechecks the complete snapshot before effects. Forced delete invokes machine destruction plans sequentially, then transactionally rechecks the versions and now-empty dependency set, deletes records, repairs current tags, and removes unreferenced artifacts. Prune transactionally rechecks the exact unused non-current set before deleting records and artifacts. | A stale plan changes nothing. Missing artifacts do not block catalog cleanup. Artifact-removal failure reports an orphan after catalog deletion. Force and multi-target operations can leave successful partial progress; retry reconstructs the plan from remaining dependencies and versions. Shared artifact paths remain until their final registration is removed. |
 | export / push | Resolve and verify immutable local bytes; atomically create a new local export file or upload a generated artifact to the selected registry reference. | Local export never overwrites its destination. Registry upload has no cross-system rollback; retry relies on registry content identity and the explicit remote replacement policy. Local state is unchanged. |
 | registry credentials | Login and logout mutate the platform credential store outside VM's SQLite state. | These are bounded credential-store operations and must remain secret-safe. They are adjacent to, but not part of, image catalog lifecycle plans. |
 
-Image deletion and pruning are typed `ImageService` capabilities. Their plans
+Image build, deletion, and pruning are typed `ImageService` capabilities. Build
+plans contain no SSH key material and publication rechecks the legacy-image
+dependency guard inside the catalog write transaction. Direct and profile
+builds share the same plan/apply path; profile context staging is owned by the
+profile service rather than the command adapter. Deletion and prune plans
 contain canonical name or hash identity, selected version metadata, ordered
 catalog/filesystem effects, and only dependent machine identities. Forced
 deletion composes `MachineService` through its typed destruction request rather
 than duplicating machine cleanup. The state layer repeats candidate and
 dependency inspection inside the write transaction; filesystem cleanup begins
 only after catalog deletion commits and retains the orphan path on failure.
-Build, import/export, and registry transport remain separate image capabilities
-because their publication and cross-system retry semantics differ.
+Import/export and registry transport remain separate image capabilities because
+their publication and cross-system retry semantics differ.
 
 ## Accepted exceptions and migration gaps
 

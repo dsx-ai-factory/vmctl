@@ -18,10 +18,11 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   operations; the harness passes positional arguments and typed option values
   after urfave/cli parsing and validation, without serializing and reparsing
   flags.
-- Command-family files continue to own business workflows. They may invoke
-  operations directly with the same typed option structures for compound
-  workflows such as stack builds, without fabricating command lines or
-  recursively entering the public command parser.
+- Command-family files are protocol adapters: they retain syntax validation,
+  typed request construction, rendering, and exit-code mapping. Resource
+  lookup, validation, filesystem preparation, state/runtime mutation,
+  compensation, and reconciliation belong to resource services. Remaining
+  command-owned workflows are migration gaps, not accepted ownership.
 - `internal/lifecycle` owns the `MachineService` and typed machine creation,
   clone, power-transition, publication, and destruction plans plus their
   application and compensation ordering. `internal/cli/machine.go` still
@@ -31,10 +32,16 @@ The 2026-08-17 CLI harness migration established a separate command boundary:
   in addition to its export service and Linux runtime adapter. Direct CLI and
   stack workflows pass explicit ownership policy through that boundary; stack
   adapters retain only stack-specific error guidance.
-- `internal/image` owns typed image deletion and pruning plans, dependent
-  machine cleanup through `MachineService`, transactional stale-catalog checks,
+- `internal/image` owns typed image build, deletion, and pruning plans. Build
+  owns managed SSH identity preparation, builder invocation, profile metadata
+  validation, and immutable publication; deletion owns dependent cleanup
+  through `MachineService`, transactional stale-catalog checks,
   shared-artifact retention, filesystem safety validation, and orphan
-  diagnostics. Image command adapters retain syntax and rendering.
+  diagnostics. Image command adapters retain only syntax and rendering.
+- `internal/profile` owns embedded profile resolution, bounded build-context
+  staging, digest-verified extraction, cleanup, and delegation to
+  `ImageService`. The profile-build adapter supplies a profile name and renders
+  the resulting image identity.
 - `internal/state` exposes read-only machine-registration preflight for
   knowable catalog conflicts and repeats the same constraints inside `Add`'s
   write transaction to close races.
@@ -78,7 +85,7 @@ Every file above 500 lines after the review has an explicit decision:
 | `internal/cli/machine.go` | Keep imperative machine input resolution, inspection, health, shell, and lifecycle command adaptation together; multi-effect creation, cloning, runtime application, and destruction belong to `internal/lifecycle`. Port-publication syntax and rendering remain in `internal/cli/publish.go`, while publication lookup, typed planning, QMP/state coordination, and compensation belong to the machine service. Direct CLI destruction, forced image-dependent cleanup, and stack teardown pass explicit policy to the same machine service. |
 | `internal/stack/config.go` | Keep strict YAML decoding, normalization, reference validation, and dependency validation visible as one configuration contract. |
 | `internal/state/images.go` | Keep image catalog transactions and immutable artifact publication together so identity and deletion invariants remain reviewable in one resource domain. |
-| `internal/image/service.go` | Keep image deletion/prune planning and cross-boundary application together; catalog transactions remain in `internal/state`, machine destruction remains in `internal/lifecycle`, and artifact transport remains separate. |
+| `internal/image/service.go` | Keep shared image service dependencies plus deletion/prune planning and cross-boundary application together; image build planning lives in `internal/image/build.go`, catalog transactions remain in `internal/state`, machine destruction remains in `internal/lifecycle`, and artifact transport remains separate. |
 | `internal/state/codec.go` | Keep persisted row codecs centralized so the SQLite schema-to-domain mapping can be audited without crossing resource files. |
 | `internal/state/store.go` | Keep shared machine/network transaction behavior and store-wide constraints together; new resource-specific persistence should use a resource file. |
 | `internal/network/linux.go` | Keep the Linux namespace, bridge, TAP, and link realization adapter together because it owns one kernel boundary and shared rollback rules. Network catalog creation/destruction planning belongs in `internal/network/service.go`; export planning remains in its dedicated service file. |

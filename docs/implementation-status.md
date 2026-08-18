@@ -110,6 +110,13 @@ reboots from its qcow2 disk, and is reachable with `vm shell workload`.
   behind `ImageService`. Direct and bulk CLI deletion reuse that boundary;
   package tests cover dependency and catalog races, force policy, immutable
   plan views, managed-path rejection, and post-catalog artifact failure.
+- Typed image build plans now keep managed-identity preparation, builder
+  invocation, profile architecture/provenance validation, and immutable catalog
+  publication behind `ImageService`. Direct and profile builds share this path;
+  `profile.BuildService` owns bounded, digest-verified profile context staging.
+  Publication repeats the legacy-image dependency guard in its SQLite write
+  transaction and removes a newly created managed artifact when that guard
+  detects drift introduced during the build.
 - Offline, stack-independent `vm network pair` offer/accept/complete exchange
   between two networks selected by local name, with paste-safe v2 tokens,
   fingerprint confirmation, owner-only WireGuard keys, deterministic

@@ -119,7 +119,7 @@ func (s *Store) publishImage(image domain.Image, replace *bool) (domain.Image, e
 	}
 	var addErr error
 	if replace == nil {
-		addErr = s.AddImage(image)
+		addErr = s.addBuiltImage(image)
 	} else {
 		_, addErr = s.AddImportedImage(image, *replace)
 	}
@@ -231,6 +231,26 @@ func (e *ImageInUseError) Unwrap() error { return ErrImageInUse }
 
 func (s *Store) AddImage(image domain.Image) error {
 	return s.write(func(conn *sql.Conn) error {
+		return addImageVersion(conn, image)
+	})
+}
+
+// addBuiltImage repeats the legacy-image dependency guard in the same write
+// transaction that publishes the new catalog version. CheckImageBuild remains
+// the early, read-only preflight; this is the authoritative apply-time check.
+func (s *Store) addBuiltImage(image domain.Image) error {
+	return s.write(func(conn *sql.Conn) error {
+		images, err := listImages(conn)
+		if err != nil {
+			return err
+		}
+		machines, err := listMachines(conn)
+		if err != nil {
+			return err
+		}
+		if err := checkImageBuildSafety(image.Tag, images, machines); err != nil {
+			return err
+		}
 		return addImageVersion(conn, image)
 	})
 }
@@ -347,6 +367,10 @@ func (s *Store) CheckImageBuild(name string) error {
 	if err != nil {
 		return err
 	}
+	return checkImageBuildSafety(name, images, machines)
+}
+
+func checkImageBuildSafety(name string, images []domain.Image, machines []domain.Machine) error {
 	legacy := make(map[string]domain.Image)
 	for _, image := range images {
 		if !image.Managed {
@@ -355,7 +379,15 @@ func (s *Store) CheckImageBuild(name string) error {
 	}
 	for _, machine := range machines {
 		if image, used := legacy[machine.BackingImageID]; used {
-			return fmt.Errorf("cannot build image %q: machine %q uses legacy image %q version %d at %s; destroy the machine before building", name, machine.Name, image.Tag, image.Version, image.DiskPath)
+			return &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "image cannot be built while a machine uses a legacy image",
+				Fields: []diagnostic.Field{
+					{Label: "requested image", Value: name}, {Label: "dependent machine", Value: machine.Name},
+					{Label: "legacy image", Value: image.Tag}, {Label: "legacy version", Value: fmt.Sprint(image.Version)},
+					{Label: "legacy artifact", Value: image.DiskPath},
+				},
+				Hint: "destroy the machine before building the image",
+			}
 		}
 	}
 	return nil

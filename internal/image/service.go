@@ -15,6 +15,7 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
 	"github.com/awrenn/vm/internal/mutation"
 )
@@ -26,11 +27,17 @@ var (
 
 type Store interface {
 	Dir() string
+	CheckImageBuild(string) error
+	PublishImage(domain.Image) (domain.Image, error)
 	ListImages() ([]domain.Image, error)
 	InspectImageRemoval(string) ([]domain.Image, []identifier.Candidate, error)
 	RemoveImageIf(string, func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error)
 	InspectImagePrune() ([]domain.Image, error)
 	PruneImagesIf(func([]domain.Image) error) ([]domain.Image, error)
+}
+
+type Builder interface {
+	Build(context.Context, string, map[string]string) (domain.Image, error)
 }
 
 type MachineDestroyer interface {
@@ -40,22 +47,28 @@ type MachineDestroyer interface {
 type ImageService struct {
 	Store    Store
 	Machines MachineDestroyer
+	Builder  Builder
 
 	MachineTimeout time.Duration
+	ensureIdentity func(string) (identity.Identity, error)
+	newIdentifier  func() (string, error)
+	now            func() time.Time
 	remove         func(string) error
 	removeAll      func(string) error
 }
 
-func NewImageService(store Store, machines MachineDestroyer) ImageService {
+func NewImageService(store Store, machines MachineDestroyer, builder Builder) ImageService {
 	return ImageService{
-		Store: store, Machines: machines, MachineTimeout: 30 * time.Second,
-		remove: os.Remove, removeAll: os.RemoveAll,
+		Store: store, Machines: machines, Builder: builder, MachineTimeout: 30 * time.Second,
+		ensureIdentity: identity.Ensure, newIdentifier: identifier.New,
+		now: time.Now, remove: os.Remove, removeAll: os.RemoveAll,
 	}
 }
 
 type Operation = mutation.Operation
 
 const (
+	OperationBuild  Operation = "build"
 	OperationDelete Operation = "delete"
 	OperationPrune  Operation = "prune"
 )
@@ -63,6 +76,9 @@ const (
 type Step = mutation.Step
 
 const (
+	StepEnsureSSHIdentity        Step = "ensure-ssh-identity"
+	StepBuildImageArtifact       Step = "build-image-artifact"
+	StepPublishImage             Step = "publish-image"
 	StepDestroyDependentMachines Step = "destroy-dependent-machines"
 	StepRemoveImageRecords       Step = "remove-image-records"
 	StepRemoveImageArtifacts     Step = "remove-image-artifacts"

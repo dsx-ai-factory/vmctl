@@ -3,14 +3,10 @@ package cli
 import (
 	"context"
 	"fmt"
-	"path/filepath"
-	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/identity"
 	vmimage "github.com/awrenn/vm/internal/image"
 )
 
@@ -23,28 +19,9 @@ func (c *CLI) build(args []string, tag string) int {
 		}
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Fields: fields})
 	}
-	if err := c.Store.CheckImageBuild(tag); err != nil {
-		return c.fail(err)
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	sshIdentity, err := identity.Ensure(filepath.Join(c.Store.Dir(), "ssh"))
-	if err != nil {
-		return c.fail(err)
-	}
-	image, err := c.Builder.Build(ctx, args[0], map[string]string{
-		"vm_ssh_authorized_key":   strings.TrimSpace(sshIdentity.PublicKey),
-		"vm_ssh_private_key_file": sshIdentity.PrivateKeyPath,
-	})
-	if err != nil {
-		return c.fail(err)
-	}
-	id, err := identifier.New()
-	if err != nil {
-		return c.fail(err)
-	}
-	image.ID, image.Tag, image.CreatedAt = id, tag, time.Now().UTC()
-	image, err = c.Store.PublishImage(image)
+	image, err := c.imageService().Build(ctx, vmimage.BuildRequest{Tag: tag, Directory: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -123,5 +100,5 @@ func (c *CLI) imagesPrune(args []string) int {
 }
 
 func (c *CLI) imageService() vmimage.ImageService {
-	return vmimage.NewImageService(c.Store, c.machineService())
+	return vmimage.NewImageService(c.Store, c.machineService(), c.Builder)
 }
