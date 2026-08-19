@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,13 +10,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	toolacl "github.com/awrenn/vm/internal/clients/acl"
 	acldry "github.com/awrenn/vm/internal/clients/acl/dryrun"
+	toolapparmor "github.com/awrenn/vm/internal/clients/apparmor"
 	apparmordry "github.com/awrenn/vm/internal/clients/apparmor/dryrun"
 	"github.com/awrenn/vm/internal/clients/apt"
 	aptdry "github.com/awrenn/vm/internal/clients/apt/dryrun"
 	moduledry "github.com/awrenn/vm/internal/clients/module/dryrun"
 	udevdry "github.com/awrenn/vm/internal/clients/udev/dryrun"
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type setupTools struct {
@@ -29,6 +33,41 @@ type setupTools struct {
 type hostFailWriter struct{ err error }
 
 func (w hostFailWriter) Write([]byte) (int, error) { return 0, w.err }
+
+type aclClientFunc func(context.Context, int, []string) error
+
+func (f aclClientFunc) GrantReadWrite(ctx context.Context, userID int, paths []string) error {
+	return f(ctx, userID, paths)
+}
+
+type appArmorAvailabilityClient struct{ err error }
+
+func (c appArmorAvailabilityClient) Available() (bool, error) { return false, c.err }
+func (appArmorAvailabilityClient) Reload(context.Context, string) error {
+	return nil
+}
+
+type appArmorReloadClient struct{ err error }
+
+func (appArmorReloadClient) Available() (bool, error)               { return true, nil }
+func (c appArmorReloadClient) Reload(context.Context, string) error { return c.err }
+
+type aptAvailabilityClient struct{ err error }
+
+func (c aptAvailabilityClient) Available() (bool, error)   { return false, c.err }
+func (aptAvailabilityClient) Update(context.Context) error { return nil }
+func (aptAvailabilityClient) Install(context.Context, []string) error {
+	return nil
+}
+
+type aptOperationClient struct {
+	updateErr  error
+	installErr error
+}
+
+func (aptOperationClient) Available() (bool, error)                  { return true, nil }
+func (c aptOperationClient) Update(context.Context) error            { return c.updateErr }
+func (c aptOperationClient) Install(context.Context, []string) error { return c.installErr }
 
 func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupManager, setupTools) {
 	t.Helper()
@@ -65,6 +104,61 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	}
 }
 
+func TestHostSetupReportsMissingOrInvalidAptGetAsUnsupportedOS(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("apt-get is unavailable")
+	clientErr := &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: cause}
+	manager.Apt = aptAvailabilityClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{})
+
+	want := "this host OS isn't supported\n" +
+		"  expected executable: apt-get\n" +
+		"  stage: locate apt-get\n" +
+		"  system error: apt.available: apt-get is unavailable"
+	if !errors.Is(err, apt.ErrOperationNotSupported) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestHostSetupReportsAptLookupResourceAndInternalFailures(t *testing.T) {
+	tests := []struct {
+		name     string
+		sentinel error
+		cause    error
+		code     diagnostic.Code
+		want     string
+	}{
+		{
+			name: "resource exhausted", sentinel: apt.ErrResourceExhausted, cause: errors.New("too many open files"), code: diagnostic.CodeUnavailable,
+			want: "the host is temporarily out of resources\n  stage: locate apt-get\n  system error: apt.available: too many open files",
+		},
+		{
+			name: "local resource", sentinel: apt.ErrLocalResource, cause: errors.New("input/output error"), code: diagnostic.CodeUnavailable,
+			want: "a local host resource failed\n  stage: locate apt-get\n  system error: apt.available: input/output error",
+		},
+		{
+			name: "internal failure", sentinel: apt.ErrFailure, cause: errors.New("invalid lookup state"), code: diagnostic.CodeInternal,
+			want: "this is a VM bug\n  stage: locate apt-get\n  system error: apt.available: invalid lookup state\n  hint: send this error and debug output to the VM developers",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			clientErr := &apt.Error{Operation: apt.OperationAvailable, Sentinel: test.sentinel, Cause: test.cause}
+			manager.Apt = aptAvailabilityClient{err: clientErr}
+
+			err := manager.Setup(t.Context(), SetupOptions{})
+
+			if !errors.Is(err, test.sentinel) || !errors.Is(err, test.cause) || !diagnostic.IsCode(err, test.code) || err.Error() != test.want {
+				t.Fatalf("Setup() error = %q, want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestDependenciesReportsOutputFailure(t *testing.T) {
 	var stdout bytes.Buffer
 	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
@@ -75,11 +169,391 @@ func TestDependenciesReportsOutputFailure(t *testing.T) {
 	if !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
 		t.Fatalf("Dependencies() error = %v", err)
 	}
-	if got, want := err.Error(), "host setup output could not be written\n  stream: standard output"; got != want {
+	if got, want := err.Error(), "host setup output could not be written\n  stream: standard output\n  system error: closed output"; got != want {
 		t.Fatalf("error = %q, want %q", got, want)
 	}
 	if len(tools.apt.Actions()) != 0 {
 		t.Fatalf("apt actions = %#v, want none", tools.apt.Actions())
+	}
+}
+
+func TestDependenciesReportsAptContextFailureByOperationAndExecutionStage(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation apt.Operation
+		started   bool
+		cause     error
+		code      diagnostic.Code
+		summary   string
+		stage     string
+		hint      string
+	}{
+		{
+			name: "update timeout before start", operation: apt.OperationUpdate, cause: context.DeadlineExceeded, code: diagnostic.CodeTimeout,
+			summary: "package metadata update timed out before it started", stage: "update package metadata", hint: "try the same host-dependencies command again",
+		},
+		{
+			name: "install canceled after start", operation: apt.OperationInstall, started: true, cause: context.Canceled, code: diagnostic.CodeUnavailable,
+			summary: "host dependency installation was canceled after it started", stage: "install required packages",
+			hint: "rerun the same host-dependencies command; if apt reports interrupted package configuration, follow its `dpkg --configure -a` recovery instruction",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			clientErr := &apt.Error{Operation: test.operation, Started: test.started, Sentinel: apt.ErrContextCanceled, Cause: test.cause}
+			client := aptOperationClient{}
+			if test.operation == apt.OperationUpdate {
+				client.updateErr = clientErr
+			} else {
+				client.installErr = clientErr
+			}
+			manager.Apt = client
+
+			err := manager.Dependencies(t.Context(), true, false)
+
+			want := test.summary + "\n" +
+				"  package manager: apt-get\n" +
+				"  stage: " + test.stage + "\n" +
+				"  hint: " + test.hint
+			if !errors.Is(err, apt.ErrContextCanceled) || !errors.Is(err, test.cause) || !diagnostic.IsCode(err, test.code) || err.Error() != want {
+				t.Fatalf("Dependencies() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDependenciesReportsAptLockAndNetworkFailures(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation apt.Operation
+		sentinel  error
+		reason    string
+		summary   string
+		stage     string
+		hint      string
+	}{
+		{
+			name: "update lock held", operation: apt.OperationUpdate, sentinel: apt.ErrRetry,
+			reason:  "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 1234 (apt-get)",
+			summary: "package metadata update should be retried", stage: "update package metadata",
+			hint: "retry the same host-dependencies command after the reported condition clears",
+		},
+		{
+			name: "install network failure", operation: apt.OperationInstall, sentinel: apt.ErrNetworkUnavailable,
+			reason:  "E: Failed to fetch package: Temporary failure resolving 'archive.ubuntu.com'",
+			summary: "package repositories could not be reached", stage: "install required packages",
+			hint: "check network connectivity, DNS, and proxy configuration, then retry",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			cause := errors.New("exit status 100")
+			clientErr := &apt.Error{Operation: test.operation, Started: true, Sentinel: test.sentinel, Reason: test.reason, Cause: cause}
+			client := aptOperationClient{}
+			if test.operation == apt.OperationUpdate {
+				client.updateErr = clientErr
+			} else {
+				client.installErr = clientErr
+			}
+			manager.Apt = client
+
+			err := manager.Dependencies(t.Context(), true, false)
+
+			want := test.summary + "\n" +
+				"  package manager: apt-get\n" +
+				"  stage: " + test.stage + "\n" +
+				"  reason: " + test.reason + "\n" +
+				"  hint: " + test.hint
+			if !errors.Is(err, test.sentinel) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Dependencies() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDependenciesReportsRetryableAptBusyAndSignalFailures(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation apt.Operation
+		sentinel  error
+		traits    []error
+		reason    string
+		summary   string
+		stage     string
+	}{
+		{
+			name: "update executable busy", operation: apt.OperationUpdate, sentinel: apt.ErrLocalResource,
+			traits: []error{apt.ErrRetry}, reason: "the apt-get executable is temporarily busy",
+			summary: "a local host resource failed", stage: "update package metadata",
+		},
+		{
+			name: "install interrupted by signal", operation: apt.OperationInstall, sentinel: apt.ErrRetry,
+			reason:  "the apt-get process ended with signal: terminated",
+			summary: "host dependency installation should be retried", stage: "install required packages",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			cause := errors.New("apt-get interrupted")
+			clientErr := &apt.Error{Operation: test.operation, Started: test.operation == apt.OperationInstall, Sentinel: test.sentinel, Traits: test.traits, Reason: test.reason, Cause: cause}
+			client := aptOperationClient{}
+			if test.operation == apt.OperationUpdate {
+				client.updateErr = clientErr
+			} else {
+				client.installErr = clientErr
+			}
+			manager.Apt = client
+
+			err := manager.Dependencies(t.Context(), true, false)
+
+			want := test.summary + "\n" +
+				"  package manager: apt-get\n" +
+				"  stage: " + test.stage + "\n" +
+				"  reason: " + test.reason + "\n" +
+				"  hint: retry the same host-dependencies command after the reported condition clears"
+			if !errors.Is(err, apt.ErrRetry) || !errors.Is(err, test.sentinel) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Dependencies() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDependenciesWarnsAndContinuesAfterInformationalAptFailure(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation apt.Operation
+		summary   string
+	}{
+		{name: "update", operation: apt.OperationUpdate, summary: "package metadata was updated, but subprocess reporting failed"},
+		{name: "install", operation: apt.OperationInstall, summary: "host dependencies were installed, but subprocess reporting failed"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			stderr := manager.Stderr.(*bytes.Buffer)
+			cause := errors.New("output stream closed")
+			clientErr := &apt.Error{Operation: test.operation, Started: true, Sentinel: apt.ErrInformational, Cause: cause}
+			client := aptOperationClient{}
+			if test.operation == apt.OperationUpdate {
+				client.updateErr = clientErr
+			} else {
+				client.installErr = clientErr
+			}
+			manager.Apt = client
+
+			err := manager.Dependencies(t.Context(), true, false)
+
+			wantWarning := "warning: " + test.summary + "\n" +
+				"  " + string(test.operation) + ": output stream closed\n"
+			if err != nil || stderr.String() != wantWarning || !strings.Contains(stdout.String(), "Host runtime dependencies installed") {
+				t.Fatalf("Dependencies() error = %v, stderr = %q, stdout = %q", err, stderr.String(), stdout.String())
+			}
+		})
+	}
+}
+
+func TestDependenciesReportsAptRecoveryAndRepositoryFailures(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation apt.Operation
+		sentinel  error
+		reason    string
+		summary   string
+		stage     string
+		hint      string
+	}{
+		{
+			name: "install recovery required", operation: apt.OperationInstall, sentinel: apt.ErrPackageStateRecoveryRequired,
+			reason:  "E: dpkg was interrupted, you must manually run 'sudo dpkg --configure -a' to correct the problem.",
+			summary: "package-manager recovery is required", stage: "install required packages",
+			hint: "run `sudo dpkg --configure -a`, then retry the same host-dependencies command",
+		},
+		{
+			name: "update repository configuration", operation: apt.OperationUpdate, sentinel: apt.ErrRepositoryConfiguration,
+			reason:  "E: The repository 'http://example.invalid stable Release' does not have a Release file.",
+			summary: "apt repository configuration is invalid", stage: "update package metadata",
+			hint: "repair apt sources and signing keys, then retry the same host-dependencies command",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			cause := errors.New("exit status 100")
+			clientErr := &apt.Error{Operation: test.operation, Started: true, Sentinel: test.sentinel, Reason: test.reason, Cause: cause}
+			client := aptOperationClient{}
+			if test.operation == apt.OperationUpdate {
+				client.updateErr = clientErr
+			} else {
+				client.installErr = clientErr
+			}
+			manager.Apt = client
+
+			err := manager.Dependencies(t.Context(), true, false)
+
+			want := test.summary + "\n" +
+				"  package manager: apt-get\n" +
+				"  stage: " + test.stage + "\n" +
+				"  reason: " + test.reason + "\n" +
+				"  hint: " + test.hint
+			if !errors.Is(err, test.sentinel) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Dependencies() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDependenciesReportsUnsupportedPackagesAndBrokenDependencies(t *testing.T) {
+	tests := []struct {
+		name     string
+		sentinel error
+		reason   string
+		summary  string
+		hint     string
+	}{
+		{
+			name: "required package unavailable", sentinel: apt.ErrOperationNotSupported,
+			reason:  "E: Package 'qemu-utils' has no installation candidate",
+			summary: "this host OS isn't supported",
+		},
+		{
+			name: "broken dependencies", sentinel: apt.ErrDependencyResolution,
+			reason:  "E: Unmet dependencies. Try 'apt --fix-broken install' with no packages (or specify a solution).",
+			summary: "package dependencies are broken",
+			hint:    "run `sudo apt-get --fix-broken install`, then retry the same host-dependencies command",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			cause := errors.New("exit status 100")
+			clientErr := &apt.Error{Operation: apt.OperationInstall, Started: true, Sentinel: test.sentinel, Reason: test.reason, Cause: cause}
+			manager.Apt = aptOperationClient{installErr: clientErr}
+
+			err := manager.Dependencies(t.Context(), true, false)
+
+			want := test.summary + "\n" +
+				"  package manager: apt-get\n" +
+				"  stage: install required packages\n" +
+				"  reason: " + test.reason
+			if test.hint != "" {
+				want += "\n  hint: " + test.hint
+			}
+			if !errors.Is(err, test.sentinel) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Dependencies() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDependenciesReportsAptPermissionDenial(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("exit status 100")
+	reason := "E: Could not open lock file /var/lib/apt/lists/lock - open (13: Permission denied)"
+	clientErr := &apt.Error{Operation: apt.OperationUpdate, Started: true, Sentinel: apt.ErrPermissionDenied, Reason: reason, Cause: cause}
+	manager.Apt = aptOperationClient{updateErr: clientErr}
+
+	err := manager.Dependencies(t.Context(), true, false)
+
+	want := "package metadata update was denied\n" +
+		"  package manager: apt-get\n" +
+		"  stage: update package metadata\n" +
+		"  reason: " + reason + "\n" +
+		"  hint: run host setup as host root outside a restricted container or user namespace"
+	if !errors.Is(err, apt.ErrPermissionDenied) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodePermission) || err.Error() != want {
+		t.Fatalf("Dependencies() error = %q, want %q", err, want)
+	}
+}
+
+func TestDependenciesReportsReadOnlyPackageStateAsUnsupported(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("exit status 100")
+	reason := "dpkg: error: unable to create new file '/var/lib/dpkg/status-new': Read-only file system"
+	clientErr := &apt.Error{Operation: apt.OperationInstall, Started: true, Sentinel: apt.ErrOperationNotSupported, Reason: reason, Cause: cause}
+	manager.Apt = aptOperationClient{installErr: clientErr}
+
+	err := manager.Dependencies(t.Context(), true, false)
+
+	want := "this host OS isn't supported\n" +
+		"  package manager: apt-get\n" +
+		"  stage: install required packages\n" +
+		"  reason: " + reason
+	if !errors.Is(err, apt.ErrOperationNotSupported) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Dependencies() error = %q, want %q", err, want)
+	}
+}
+
+func TestDependenciesReportsAptInvocationResourceFailures(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation apt.Operation
+		sentinel  error
+		cause     error
+		summary   string
+		stage     string
+	}{
+		{
+			name: "update resource exhausted", operation: apt.OperationUpdate, sentinel: apt.ErrResourceExhausted,
+			cause: errors.New("too many open files"), summary: "the host is temporarily out of resources", stage: "update package metadata",
+		},
+		{
+			name: "install local resource", operation: apt.OperationInstall, sentinel: apt.ErrLocalResource,
+			cause: errors.New("input/output error"), summary: "a local host resource failed", stage: "install required packages",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			clientErr := &apt.Error{Operation: test.operation, Sentinel: test.sentinel, Cause: test.cause}
+			client := aptOperationClient{}
+			if test.operation == apt.OperationUpdate {
+				client.updateErr = clientErr
+			} else {
+				client.installErr = clientErr
+			}
+			manager.Apt = client
+
+			err := manager.Dependencies(t.Context(), true, false)
+
+			want := test.summary + "\n" +
+				"  package manager: apt-get\n" +
+				"  stage: " + test.stage + "\n" +
+				"  system error: " + string(test.operation) + ": " + test.cause.Error()
+			if !errors.Is(err, test.sentinel) || !errors.Is(err, test.cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Dependencies() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestDependenciesPreservesAptResourceFailureOutput(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	reason := "dpkg: error: unable to create '/var/lib/dpkg/updates/tmp.i': No space left on device"
+	underlying := errors.New("exit status 100")
+	cause := fmt.Errorf("%s: %w", reason, underlying)
+	clientErr := &apt.Error{Operation: apt.OperationInstall, Started: true, Sentinel: apt.ErrResourceExhausted, Reason: reason, Cause: cause}
+	manager.Apt = aptOperationClient{installErr: clientErr}
+
+	err := manager.Dependencies(t.Context(), true, false)
+
+	want := "the host is temporarily out of resources\n" +
+		"  package manager: apt-get\n" +
+		"  stage: install required packages\n" +
+		"  system error: apt.install: " + reason + ": exit status 100"
+	if !errors.Is(err, apt.ErrResourceExhausted) || !errors.Is(err, underlying) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Dependencies() error = %q, want %q", err, want)
 	}
 }
 
@@ -142,11 +616,48 @@ func TestDependenciesInstallRequiresRoot(t *testing.T) {
 func TestDependenciesStopAfterInjectedUpdateFailure(t *testing.T) {
 	var stdout bytes.Buffer
 	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
-	cause := errors.New("repository unavailable")
-	tools.apt.AddFault(aptdry.Fault{Operation: apt.OperationUpdate, Point: aptdry.BeforeEffect, Err: cause})
+	tools.apt.AddFault(aptdry.Fault{Operation: apt.OperationUpdate, Point: aptdry.BeforeEffect, Err: errors.New("repository unavailable")})
 	err := manager.Dependencies(t.Context(), true, false)
-	if !errors.Is(err, cause) || tools.apt.Updated() || len(tools.apt.Actions()) != 1 || len(tools.apt.Installed()) != 0 {
+	if !errors.Is(err, apt.ErrFailure) || tools.apt.Updated() || len(tools.apt.Actions()) != 1 || len(tools.apt.Installed()) != 0 {
 		t.Fatalf("error/effects = %v, updated %v, actions %#v, installed %#v", err, tools.apt.Updated(), tools.apt.Actions(), tools.apt.Installed())
+	}
+}
+
+func TestDependenciesReportsInternalAptFailureAsDeveloperBug(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("invalid generated apt arguments")
+	clientErr := &apt.Error{Operation: apt.OperationUpdate, Sentinel: apt.ErrFailure, Cause: cause}
+	manager.Apt = aptOperationClient{updateErr: clientErr}
+
+	err := manager.Dependencies(t.Context(), true, false)
+
+	want := "this is a VM bug\n" +
+		"  package manager: apt-get\n" +
+		"  stage: update package metadata\n" +
+		"  hint: set VM_SUBCOMMAND_DEBUG_DIR to an owner-only 0700 directory, reproduce the failure, and send the resulting debug log to the VM developers"
+	if !errors.Is(err, apt.ErrFailure) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeInternal) || err.Error() != want {
+		t.Fatalf("Dependencies() error = %q, want %q", err, want)
+	}
+}
+
+func TestDependenciesPreservesUnrecognizedAptFailure(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	reason := "dpkg: error processing package qemu-system-x86 (--configure): post-installation script returned error exit status 1"
+	underlying := errors.New("exit status 100")
+	cause := fmt.Errorf("%s: %w", reason, underlying)
+	clientErr := &apt.Error{Operation: apt.OperationInstall, Started: true, Sentinel: apt.ErrExternalToolFailure, Reason: reason, Cause: cause}
+	manager.Apt = aptOperationClient{installErr: clientErr}
+
+	err := manager.Dependencies(t.Context(), true, false)
+
+	want := "apt-get failed\n" +
+		"  package manager: apt-get\n" +
+		"  stage: install required packages\n" +
+		"  system error: apt.install: " + reason + ": exit status 100"
+	if !errors.Is(err, apt.ErrExternalToolFailure) || !errors.Is(err, underlying) || diagnostic.IsCode(err, diagnostic.CodeInternal) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Dependencies() error = %q, want %q", err, want)
 	}
 }
 
@@ -188,15 +699,657 @@ func TestProductionSetupInstallsCurrentBinaryAndAppliesPolicies(t *testing.T) {
 	}
 }
 
+func TestSetupReportsAppArmorInstallationRemediation(t *testing.T) {
+	tests := []struct {
+		name     string
+		sentinel error
+		summary  string
+		hint     string
+	}{
+		{
+			name: "not found", sentinel: toolapparmor.ErrExecutableNotFound,
+			summary: "AppArmor profile loader is unavailable",
+			hint:    "install the apparmor package, which provides apparmor_parser, and retry",
+		},
+		{
+			name: "invalid installation", sentinel: toolapparmor.ErrInvalidInstallation,
+			summary: "AppArmor profile loader installation is invalid",
+			hint:    "reinstall the apparmor package, which provides apparmor_parser, and retry",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			manager.AppArmor = appArmorAvailabilityClient{err: test.sentinel}
+
+			err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+			want := test.summary + "\n" +
+				"  expected executable: apparmor_parser\n" +
+				"  hint: " + test.hint
+			if !errors.Is(err, test.sentinel) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Setup() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestSetupReportsAppArmorAvailabilityResourceFailures(t *testing.T) {
+	tests := []struct {
+		name     string
+		sentinel error
+		cause    error
+		summary  string
+	}{
+		{
+			name: "resource exhausted", sentinel: toolapparmor.ErrResourceExhausted,
+			cause: errors.New("too many open files"), summary: "the host is temporarily out of resources",
+		},
+		{
+			name: "local resource", sentinel: toolapparmor.ErrLocalResource,
+			cause: errors.New("input/output error"), summary: "a local host resource failed",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationAvailable, Sentinel: test.sentinel, Cause: test.cause}
+			manager.AppArmor = appArmorAvailabilityClient{err: clientErr}
+
+			err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+			want := test.summary + "\n" +
+				"  stage: locate apparmor_parser\n" +
+				"  system error: apparmor.available: " + test.cause.Error()
+			if !errors.Is(err, test.sentinel) || !errors.Is(err, test.cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Setup() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestSetupReportsUnexpectedAppArmorLookupFailureAsDeveloperBug(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("invalid lookup state")
+	clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationAvailable, Sentinel: toolapparmor.ErrFailure, Cause: cause}
+	manager.AppArmor = appArmorAvailabilityClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "this is a VM bug\n" +
+		"  stage: locate apparmor_parser\n" +
+		"  system error: apparmor.available: invalid lookup state\n" +
+		"  hint: send this error and debug output to the VM developers"
+	if !errors.Is(err, toolapparmor.ErrFailure) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeInternal) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsAppArmorReloadInstallationRemediation(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("apparmor_parser disappeared")
+	clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationReload, Started: true, Sentinel: toolapparmor.ErrInvalidInstallation, Cause: cause}
+	manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "AppArmor profile loader installation is invalid\n" +
+		"  expected executable: apparmor_parser\n" +
+		"  profile: vm-dev\n" +
+		"  stage: reload AppArmor policy\n" +
+		"  hint: reinstall the apparmor package, which provides apparmor_parser, and retry"
+	if !errors.Is(err, toolapparmor.ErrInvalidInstallation) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsAppArmorReloadContextFailureByExecutionStage(t *testing.T) {
+	tests := []struct {
+		name    string
+		started bool
+		cause   error
+		code    diagnostic.Code
+		summary string
+		hint    string
+	}{
+		{
+			name: "timeout before start", cause: context.DeadlineExceeded, code: diagnostic.CodeTimeout,
+			summary: "AppArmor profile reload timed out before it started", hint: "try the same host setup command again",
+		},
+		{
+			name: "canceled after start", started: true, cause: context.Canceled, code: diagnostic.CodeUnavailable,
+			summary: "AppArmor profile reload was canceled after it started", hint: "rerun the same host setup command to complete the AppArmor changes",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationReload, Started: test.started, Sentinel: toolapparmor.ErrContextCanceled, Cause: test.cause}
+			manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+			err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+			want := test.summary + "\n" +
+				"  profile: vm-dev\n" +
+				"  stage: reload AppArmor policy\n" +
+				"  hint: " + test.hint
+			if !errors.Is(err, toolapparmor.ErrContextCanceled) || !errors.Is(err, test.cause) || !diagnostic.IsCode(err, test.code) || err.Error() != want {
+				t.Fatalf("Setup() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestSetupReportsAppArmorReloadResourceFailures(t *testing.T) {
+	tests := []struct {
+		name     string
+		sentinel error
+		cause    error
+		summary  string
+	}{
+		{
+			name: "resource exhausted", sentinel: toolapparmor.ErrResourceExhausted,
+			cause: errors.New("too many open files"), summary: "the host is temporarily out of resources",
+		},
+		{
+			name: "local resource", sentinel: toolapparmor.ErrLocalResource,
+			cause: errors.New("input/output error"), summary: "a local host resource failed",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+			clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationReload, Sentinel: test.sentinel, Cause: test.cause}
+			manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+			err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+			want := test.summary + "\n" +
+				"  profile: vm-dev\n" +
+				"  stage: reload AppArmor policy\n" +
+				"  system error: apparmor.reload: " + test.cause.Error()
+			if !errors.Is(err, test.sentinel) || !errors.Is(err, test.cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Setup() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestSetupAdvisesRetryForBusyAppArmorExecutable(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("text file busy")
+	clientErr := &toolapparmor.Error{
+		Operation: toolapparmor.OperationReload, Sentinel: toolapparmor.ErrLocalResource,
+		Traits: []error{toolapparmor.ErrRetry}, Reason: "the apparmor_parser executable is temporarily busy", Cause: cause,
+	}
+	manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "a local host resource failed\n" +
+		"  profile: vm-dev\n" +
+		"  stage: reload AppArmor policy\n" +
+		"  reason: the apparmor_parser executable is temporarily busy\n" +
+		"  hint: retry the same host setup command"
+	if !errors.Is(err, toolapparmor.ErrLocalResource) || !errors.Is(err, toolapparmor.ErrRetry) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsRetryableAppArmorSignalWithReason(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("signal: terminated")
+	clientErr := &toolapparmor.Error{
+		Operation: toolapparmor.OperationReload, Started: true, Sentinel: toolapparmor.ErrRetry,
+		Reason: "the apparmor_parser process ended with signal: terminated", Cause: cause,
+	}
+	manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "AppArmor profile reload was interrupted\n" +
+		"  profile: vm-dev\n" +
+		"  stage: reload AppArmor policy\n" +
+		"  reason: the apparmor_parser process ended with signal: terminated\n" +
+		"  hint: retry the same host setup command"
+	if !errors.Is(err, toolapparmor.ErrRetry) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsHostRootRequirementForAppArmorDenial(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("AppArmor parser error: Operation not permitted")
+	clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationReload, Sentinel: toolapparmor.ErrPermissionDenied, Cause: cause}
+	manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "AppArmor profile could not be loaded\n" +
+		"  profile: vm-dev\n" +
+		"  stage: reload AppArmor policy\n" +
+		"  hint: run host setup as host root outside a restricted container or user namespace"
+	if !errors.Is(err, toolapparmor.ErrPermissionDenied) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodePermission) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsUnsupportedHostForUnsupportedAppArmor(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("AppArmor parser error: Operation not supported")
+	clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationReload, Sentinel: toolapparmor.ErrOperationNotSupported, Cause: cause}
+	manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "this host OS isn't supported\n" +
+		"  profile: vm-dev\n" +
+		"  stage: reload AppArmor policy\n" +
+		"  system error: apparmor.reload: " + cause.Error()
+	if !errors.Is(err, toolapparmor.ErrOperationNotSupported) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsInternalAppArmorFailureAsDeveloperBug(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("generated profile has a syntax error")
+	clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationReload, Sentinel: toolapparmor.ErrFailure, Cause: cause}
+	manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "this is a VM bug\n" +
+		"  profile: vm-dev\n" +
+		"  stage: reload AppArmor policy\n" +
+		"  hint: set VM_SUBCOMMAND_DEBUG_DIR to an owner-only 0700 directory, reproduce the failure, and send the resulting debug log to the VM developers"
+	if !errors.Is(err, toolapparmor.ErrFailure) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeInternal) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsInternalAppArmorFailureWithDebugLog(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, t.TempDir(), &stdout)
+	logPath := filepath.Join(".state", "debug", "apparmor-failure.log")
+	cause := &subprocess.Failure{Err: errors.New("generated profile has a syntax error"), LogPath: logPath}
+	clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationReload, Sentinel: toolapparmor.ErrFailure, Cause: cause}
+	manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "this is a VM bug\n" +
+		"  profile: vm-dev\n" +
+		"  stage: reload AppArmor policy\n" +
+		"  debug log: " + logPath + "\n" +
+		"  hint: send the attached debug log to the VM developers"
+	if !errors.Is(err, toolapparmor.ErrFailure) || !diagnostic.IsCode(err, diagnostic.CodeInternal) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupWarnsAndContinuesAfterInformationalAppArmorFailure(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
+	stderr := manager.Stderr.(*bytes.Buffer)
+	cause := errors.New("output stream closed")
+	clientErr := &toolapparmor.Error{Operation: toolapparmor.OperationReload, Started: true, Sentinel: toolapparmor.ErrInformational, Cause: cause}
+	manager.AppArmor = appArmorReloadClient{err: clientErr}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	wantWarning := "warning: AppArmor profile was loaded, but subprocess reporting failed\n" +
+		"  apparmor.reload: output stream closed\n"
+	if err != nil || stderr.String() != wantWarning || !strings.Contains(stdout.String(), "Host setup complete") || tools.udev.Reloads() != 1 {
+		t.Fatalf("Setup() error = %v, stderr = %q, stdout = %q, udev reloads = %d", err, stderr.String(), stdout.String(), tools.udev.Reloads())
+	}
+}
+
+func TestSetupReportsACLExecutableRemediation(t *testing.T) {
+	tests := []struct {
+		name     string
+		sentinel error
+		hint     string
+	}{
+		{name: "not found", sentinel: toolacl.ErrExecutableNotFound, hint: "install the acl package, which provides setfacl, and retry"},
+		{name: "invalid installation", sentinel: toolacl.ErrInvalidInstallation, hint: "reinstall the acl package, which provides setfacl, and retry"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			device := filepath.Join(root, "dev/kvm")
+			if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(device, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			manager, tools := testSetupManager(t, root, &stdout)
+			tools.acl.AddFault(acldry.Fault{Point: acldry.BeforeEffect, Err: test.sentinel})
+
+			err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+			want := "VM device access could not be granted\n" +
+				"  user ID: 1000\n" +
+				"  stage: apply device ACLs\n" +
+				"  hint: " + test.hint
+			if !errors.Is(err, test.sentinel) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+				t.Fatalf("Setup() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestSetupReportsACLContextFailureByExecutionStage(t *testing.T) {
+	tests := []struct {
+		name    string
+		started bool
+		cause   error
+		code    diagnostic.Code
+		summary string
+		hint    string
+	}{
+		{
+			name: "timeout before start", cause: context.DeadlineExceeded, code: diagnostic.CodeTimeout,
+			summary: "device ACL application timed out before it started", hint: "try the same host setup command again",
+		},
+		{
+			name: "canceled after start", started: true, cause: context.Canceled, code: diagnostic.CodeUnavailable,
+			summary: "device ACL application was canceled after it started", hint: "rerun the same host setup command to complete the ACL changes",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			device := filepath.Join(root, "dev/kvm")
+			if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(device, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var stdout bytes.Buffer
+			manager, _ := testSetupManager(t, root, &stdout)
+			clientErr := &toolacl.Error{Operation: toolacl.OperationGrantReadWrite, Started: test.started, Sentinel: toolacl.ErrContextCanceled, Cause: test.cause}
+			manager.ACL = aclClientFunc(func(context.Context, int, []string) error { return clientErr })
+
+			err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+			want := test.summary + "\n" +
+				"  user ID: 1000\n" +
+				"  stage: apply device ACLs\n" +
+				"  hint: " + test.hint
+			if !errors.Is(err, toolacl.ErrContextCanceled) || !errors.Is(err, test.cause) || !diagnostic.IsCode(err, test.code) || err.Error() != want {
+				t.Fatalf("Setup() error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestSetupWarnsAndContinuesAfterInformationalACLFailure(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, root, &stdout)
+	stderr := manager.Stderr.(*bytes.Buffer)
+	tools.acl.AddFault(acldry.Fault{Point: acldry.AfterEffect, Err: toolacl.ErrInformational})
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	wantWarning := "warning: device ACLs were applied, but subprocess reporting failed\n" +
+		"  informational failure\n"
+	if err != nil || stderr.String() != wantWarning || !strings.Contains(stdout.String(), "Host setup complete") || len(tools.acl.Grants()) != 1 {
+		t.Fatalf("Setup() error = %v, stderr = %q, stdout = %q, grants = %#v", err, stderr.String(), stdout.String(), tools.acl.Grants())
+	}
+}
+
+func TestSetupReportsInternalACLFailureWithDebugLog(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	logPath := filepath.Join(".state", "debug", "acl-failure.log")
+	cause := &subprocess.Failure{Err: errors.New("argument list too long"), LogPath: logPath}
+	clientErr := &toolacl.Error{Operation: toolacl.OperationGrantReadWrite, Sentinel: toolacl.ErrFailure, Cause: cause}
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "this is a VM bug\n" +
+		"  user ID: 1000\n" +
+		"  stage: apply device ACLs\n" +
+		"  debug log: " + logPath + "\n" +
+		"  hint: send the attached debug log to the VM developers"
+	if !errors.Is(err, toolacl.ErrFailure) || !diagnostic.IsCode(err, diagnostic.CodeInternal) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupRequestsDebugLogForInternalACLFailure(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("invalid generated ACL arguments")
+	clientErr := &toolacl.Error{Operation: toolacl.OperationGrantReadWrite, Sentinel: toolacl.ErrFailure, Cause: cause}
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "this is a VM bug\n" +
+		"  user ID: 1000\n" +
+		"  stage: apply device ACLs\n" +
+		"  hint: set VM_SUBCOMMAND_DEBUG_DIR to an owner-only 0700 directory, reproduce the failure, and send the resulting debug log to the VM developers"
+	if !errors.Is(err, toolacl.ErrFailure) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeInternal) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsACLSubprocessExecutionFailure(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("resource temporarily unavailable")
+	clientErr := &toolacl.Error{Operation: toolacl.OperationGrantReadWrite, Sentinel: toolacl.ErrResourceExhausted, Cause: cause}
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "the host is temporarily out of resources\n" +
+		"  user ID: 1000\n" +
+		"  stage: apply device ACLs\n" +
+		"  system error: acl.grant-read-write: resource temporarily unavailable"
+	if !errors.Is(err, toolacl.ErrResourceExhausted) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsLocalACLResourceFailureWithoutRetry(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("input/output error")
+	clientErr := &toolacl.Error{Operation: toolacl.OperationGrantReadWrite, Sentinel: toolacl.ErrLocalResource, Cause: cause}
+	calls := 0
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { calls++; return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "a local host resource failed\n" +
+		"  user ID: 1000\n" +
+		"  stage: apply device ACLs\n" +
+		"  system error: acl.grant-read-write: input/output error"
+	if !errors.Is(err, toolacl.ErrLocalResource) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want || calls != 1 {
+		t.Fatalf("Setup() error = %q, want %q, ACL calls = %d", err, want, calls)
+	}
+}
+
+func TestSetupAdvisesRetryForRetryableLocalACLResource(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("text file busy")
+	clientErr := &toolacl.Error{
+		Operation: toolacl.OperationGrantReadWrite, Sentinel: toolacl.ErrLocalResource,
+		Traits: []error{toolacl.ErrRetry}, Reason: "the setfacl executable is temporarily busy", Cause: cause,
+	}
+	calls := 0
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { calls++; return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "a local host resource failed\n" +
+		"  user ID: 1000\n" +
+		"  stage: apply device ACLs\n" +
+		"  reason: the setfacl executable is temporarily busy\n" +
+		"  hint: retry the same host setup command"
+	if !errors.Is(err, toolacl.ErrLocalResource) || !errors.Is(err, toolacl.ErrRetry) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want || calls != 1 {
+		t.Fatalf("Setup() error = %q, want %q, ACL calls = %d", err, want, calls)
+	}
+}
+
+func TestSetupReportsRetryableACLSignalWithReason(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("signal: terminated")
+	clientErr := &toolacl.Error{
+		Operation: toolacl.OperationGrantReadWrite, Started: true, Sentinel: toolacl.ErrRetry,
+		Reason: "the setfacl process ended with signal: terminated", Cause: cause,
+	}
+	calls := 0
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { calls++; return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "device ACL application was interrupted\n" +
+		"  user ID: 1000\n" +
+		"  stage: apply device ACLs\n" +
+		"  reason: the setfacl process ended with signal: terminated\n" +
+		"  hint: retry the same host setup command"
+	if !errors.Is(err, toolacl.ErrRetry) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want || calls != 1 {
+		t.Fatalf("Setup() error = %q, want %q, ACL calls = %d", err, want, calls)
+	}
+}
+
+func TestSetupReportsUnsupportedHostForUnsupportedACLs(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("exit status 1")
+	clientErr := &toolacl.Error{Operation: toolacl.OperationGrantReadWrite, Sentinel: toolacl.ErrOperationNotSupported, Cause: cause}
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "this host OS isn't supported\n" +
+		"  user ID: 1000\n" +
+		"  stage: apply device ACLs\n" +
+		"  system error: acl.grant-read-write: exit status 1"
+	if !errors.Is(err, toolacl.ErrOperationNotSupported) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsHostRootRequirementForACLDenial(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/kvm")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("exit status 1")
+	clientErr := &toolacl.Error{Operation: toolacl.OperationGrantReadWrite, Sentinel: toolacl.ErrPermissionDenied, Cause: cause}
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "VM device access could not be granted\n" +
+		"  user ID: 1000\n" +
+		"  stage: apply device ACLs\n" +
+		"  hint: run host setup as host root outside a restricted container or user namespace"
+	if !errors.Is(err, toolacl.ErrPermissionDenied) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodePermission) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
 func TestSetupPreservesAmbiguousAppArmorEffectAndStops(t *testing.T) {
 	root := t.TempDir()
 	var stdout bytes.Buffer
 	manager, tools := testSetupManager(t, root, &stdout)
-	cause := errors.New("reload result unavailable")
-	tools.apparmor.AddFault(apparmordry.Fault{Point: apparmordry.AfterEffect, Err: cause})
+	tools.apparmor.AddFault(apparmordry.Fault{Point: apparmordry.AfterEffect, Err: errors.New("reload result unavailable")})
 	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
 	profilePath := filepath.Join(root, "etc/apparmor.d/vm-dev")
-	if !errors.Is(err, cause) || !tools.apparmor.Loaded()[profilePath] || tools.udev.Reloads() != 0 || len(tools.acl.Grants()) != 0 {
+	if !errors.Is(err, toolapparmor.ErrFailure) || !tools.apparmor.Loaded()[profilePath] || tools.udev.Reloads() != 0 || len(tools.acl.Grants()) != 0 {
 		t.Fatalf("error/effects = %v, AppArmor %#v, udev %d, ACL %#v", err, tools.apparmor.Loaded(), tools.udev.Reloads(), tools.acl.Grants())
 	}
 }
@@ -205,7 +1358,10 @@ func TestDevelopmentSetupAuthorizesExactExecutableWithoutInstalling(t *testing.T
 	root := t.TempDir()
 	var stdout bytes.Buffer
 	manager, _ := testSetupManager(t, root, &stdout)
-	executable, _ := manager.Executable()
+	executable, err := manager.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true}); err != nil {
 		t.Fatal(err)
 	}

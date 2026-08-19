@@ -33,9 +33,9 @@ type Client struct {
 
 var _ toolmodule.Client = (*Client)(nil)
 
-func New() *Client                        { return &Client{available: true, loaded: make(map[string]bool)} }
-func (c *Client) Available() bool         { c.mu.Lock(); defer c.mu.Unlock(); return c.available }
-func (c *Client) SetAvailable(value bool) { c.mu.Lock(); defer c.mu.Unlock(); c.available = value }
+func New() *Client                         { return &Client{available: true, loaded: make(map[string]bool)} }
+func (c *Client) Available() (bool, error) { c.mu.Lock(); defer c.mu.Unlock(); return c.available, nil }
+func (c *Client) SetAvailable(value bool)  { c.mu.Lock(); defer c.mu.Unlock(); c.available = value }
 func (c *Client) Actions() []toolmodule.Action {
 	c.mu.Lock()
 	defer c.mu.Unlock()

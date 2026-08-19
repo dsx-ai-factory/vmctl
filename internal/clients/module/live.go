@@ -2,6 +2,7 @@ package module
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os/exec"
 
@@ -30,13 +31,16 @@ func NewLive(stdout, stderr io.Writer) *Live {
 	return &Live{stdout: stdout, stderr: stderr, runner: liveRunner{}, lookPath: exec.LookPath}
 }
 
-func (c *Live) Available() bool {
+func (c *Live) Available() (bool, error) {
 	lookup := c.lookPath
 	if lookup == nil {
 		lookup = exec.LookPath
 	}
 	_, err := lookup("modprobe")
-	return err == nil
+	if errors.Is(err, exec.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (c *Live) Load(ctx context.Context, name string) error {

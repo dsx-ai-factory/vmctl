@@ -8,7 +8,7 @@ import (
 )
 
 type Client interface {
-	Available() bool
+	Available() (bool, error)
 	Load(context.Context, string) error
 }
 
