@@ -49,36 +49,37 @@ func (execRunner) Run(ctx context.Context, name string, files []*os.File, args .
 }
 
 func (c *Live) Start(ctx context.Context, request StartRequest) (Runtime, error) {
-	directory := filepath.Join(c.RuntimeDir, request.ID)
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return Runtime{}, &PathError{Operation: PathCreateRuntimeDirectory, Path: directory, Cause: err}
+	directory, directoryPath, err := c.openMachineRuntimeDirectory(request.ID)
+	if err != nil {
+		return Runtime{}, err
 	}
+	defer directory.Close() //nolint:errcheck
 	now := time.Now
 	if c.Now != nil {
 		now = c.Now
 	}
 	runtime := Runtime{
-		PIDFile: filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
-		LogPath: filepath.Join(directory, "qemu.log"), BootID: strconv.FormatInt(now().UTC().UnixNano(), 36),
+		PIDFile: filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
+		LogPath: filepath.Join(directoryPath, "qemu.log"), BootID: strconv.FormatInt(now().UTC().UnixNano(), 36),
 	}
 	for _, stale := range []struct {
 		artifact string
-		path     string
-	}{{"PID file", runtime.PIDFile}, {"QMP socket", runtime.QMPPath}} {
-		if err := os.Remove(stale.path); err != nil && !os.IsNotExist(err) {
-			return Runtime{}, &PathError{Operation: PathRemoveRuntimeArtifact, Artifact: stale.artifact, Path: stale.path, Cause: err}
+		name     string
+	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}} {
+		if err := removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact); err != nil {
+			return Runtime{}, err
 		}
 	}
 	if request.GuestAgent {
-		runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")
-		if err := os.Remove(runtime.GuestAgentPath); err != nil && !os.IsNotExist(err) {
-			return Runtime{}, &PathError{Operation: PathRemoveRuntimeArtifact, Artifact: "guest agent socket", Path: runtime.GuestAgentPath, Cause: err}
+		runtime.GuestAgentPath = filepath.Join(directoryPath, "guest-agent.sock")
+		if err := removeRuntimeArtifact(directory, directoryPath, "guest-agent.sock", "guest agent socket"); err != nil {
+			return Runtime{}, err
 		}
 	}
 	if request.CloudInitSerial {
-		runtime.SerialPath = filepath.Join(directory, "cloud-init.sock")
-		if err := os.Remove(runtime.SerialPath); err != nil && !os.IsNotExist(err) {
-			return Runtime{}, &PathError{Operation: PathRemoveRuntimeArtifact, Artifact: "cloud-init serial socket", Path: runtime.SerialPath, Cause: err}
+		runtime.SerialPath = filepath.Join(directoryPath, "cloud-init.sock")
+		if err := removeRuntimeArtifact(directory, directoryPath, "cloud-init.sock", "cloud-init serial socket"); err != nil {
+			return Runtime{}, err
 		}
 	}
 	executable, arguments, err := command(request, runtime)

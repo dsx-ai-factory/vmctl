@@ -81,7 +81,7 @@ func New(stdout, stderr io.Writer) *CLI {
 	if err != nil {
 		dir = ""
 	}
-	runtimeDir := filepath.Join(os.TempDir(), fmt.Sprintf("vm-%d", os.Getuid()))
+	runtimeDir := defaultQEMURuntimeDir()
 	store := state.New(dir)
 	dialer := vsock.Dialer{}
 	networkRuntimes := vmnetwork.NewRuntimeServices(store)
@@ -113,6 +113,14 @@ func New(stdout, stderr io.Writer) *CLI {
 		return reconciler.Reconcile(ctx)
 	})
 	return c
+}
+
+func defaultQEMURuntimeDir() string {
+	base := os.Getenv("XDG_RUNTIME_DIR")
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, "vm")
 }
 
 func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {

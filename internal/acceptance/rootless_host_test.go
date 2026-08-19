@@ -26,6 +26,9 @@ func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 	defer cancel()
 	store := state.New(t.TempDir())
 	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	network := vmnetwork.NewRuntimeServices(store).Attachments
 	backend := qemubackend.New(runtimeDir)
 	if err := store.AddNetwork(t.Context(), domain.Network{ID: "data-network", Name: "data", Bridge: "vmbdata", MTU: 1400, CreatedAt: time.Now()}); err != nil {

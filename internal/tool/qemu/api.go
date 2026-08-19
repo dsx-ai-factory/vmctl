@@ -99,29 +99,38 @@ const (
 )
 
 var (
-	ErrInvalidPIDFile        = errors.New("invalid QEMU PID file")
-	ErrNotInstalled          = errors.New("QEMU is not installed")
-	ErrUnsupportedArch       = errors.New("unsupported QEMU architecture")
-	ErrRuntimeAlreadyPresent = errors.New("QEMU runtime already exists")
-	ErrRuntimeNotFound       = errors.New("QEMU runtime was not found")
-	ErrInvalidTransition     = errors.New("invalid QEMU runtime transition")
+	ErrInvalidPIDFile         = errors.New("invalid QEMU PID file")
+	ErrNotInstalled           = errors.New("QEMU is not installed")
+	ErrUnsupportedArch        = errors.New("unsupported QEMU architecture")
+	ErrRuntimeAlreadyPresent  = errors.New("QEMU runtime already exists")
+	ErrRuntimeNotFound        = errors.New("QEMU runtime was not found")
+	ErrInvalidTransition      = errors.New("invalid QEMU runtime transition")
+	ErrUnsafeRuntimeDirectory = errors.New("unsafe QEMU runtime directory")
 )
 
 type PathOperation string
 
 const (
-	PathCreateRuntimeDirectory PathOperation = "create-runtime-directory"
-	PathRemoveRuntimeArtifact  PathOperation = "remove-runtime-artifact"
+	PathValidateRuntimeDirectory PathOperation = "validate-runtime-directory"
+	PathCreateRuntimeDirectory   PathOperation = "create-runtime-directory"
+	PathRemoveRuntimeArtifact    PathOperation = "remove-runtime-artifact"
 )
 
 type PathError struct {
 	Operation PathOperation
 	Artifact  string
 	Path      string
+	Reason    string
 	Cause     error
 }
 
-func (e *PathError) Error() string { return fmt.Sprintf("%s %s: %v", e.Operation, e.Path, e.Cause) }
+func (e *PathError) Error() string {
+	detail := e.Reason
+	if detail == "" && e.Cause != nil {
+		detail = e.Cause.Error()
+	}
+	return fmt.Sprintf("%s %s: %s", e.Operation, e.Path, detail)
+}
 func (e *PathError) Unwrap() error { return e.Cause }
 
 type ArchitectureError struct {

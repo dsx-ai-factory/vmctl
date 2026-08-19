@@ -190,6 +190,19 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestDefaultQEMURuntimeDirUsesXDGRuntimeDir(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", base)
+	if got, want := defaultQEMURuntimeDir(), filepath.Join(base, "vm"); got != want {
+		t.Fatalf("QEMU runtime directory = %q, want %q", got, want)
+	}
+
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	if got := defaultQEMURuntimeDir(); got != "" {
+		t.Fatalf("QEMU runtime directory without XDG_RUNTIME_DIR = %q, want no fallback", got)
+	}
+}
+
 func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := New(&stdout, &stderr).Run(t.Context(), []string{"version"}); code != 0 {

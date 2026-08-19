@@ -1,0 +1,167 @@
+package qemu
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+const runtimeDirectoryMode = 0o700
+
+// openMachineRuntimeDirectory validates the XDG runtime parent and walks the
+// QEMU runtime path one component at a time. Holding each parent descriptor
+// while opening or creating its child prevents path replacement, and
+// O_NOFOLLOW rejects symlinks at every component.
+func (c *Live) openMachineRuntimeDirectory(machineID string) (*os.File, string, error) {
+	if c.RuntimeDir == "" {
+		return nil, "", runtimeValidationError("$XDG_RUNTIME_DIR/vm", "XDG_RUNTIME_DIR is not set", ErrUnsafeRuntimeDirectory)
+	}
+	runtimePath := filepath.Clean(c.RuntimeDir)
+	if !filepath.IsAbs(runtimePath) {
+		return nil, "", runtimeValidationError(runtimePath, "runtime directory path is not absolute", ErrUnsafeRuntimeDirectory)
+	}
+	if !singlePathComponent(machineID) {
+		return nil, "", runtimeValidationError(filepath.Join(runtimePath, machineID), "machine ID is not a single path component", ErrUnsafeRuntimeDirectory)
+	}
+
+	parentPath := filepath.Dir(runtimePath)
+	parent, err := openRuntimeDirectoryPath(parentPath)
+	if err != nil {
+		return nil, "", err
+	}
+	defer parent.Close() //nolint:errcheck
+	if err := validateOwnerOnlyRuntimeDirectory(parent, parentPath); err != nil {
+		return nil, "", err
+	}
+
+	runtimeDirectory, err := openOrCreateRuntimeDirectoryAt(parent, filepath.Base(runtimePath), runtimePath)
+	if err != nil {
+		return nil, "", err
+	}
+	defer runtimeDirectory.Close() //nolint:errcheck
+
+	machinePath := filepath.Join(runtimePath, machineID)
+	machineDirectory, err := openOrCreateRuntimeDirectoryAt(runtimeDirectory, machineID, machinePath)
+	if err != nil {
+		return nil, "", err
+	}
+	return machineDirectory, machinePath, nil
+}
+
+func openRuntimeDirectoryPath(path string) (*os.File, error) {
+	fd, err := unix.Open(string(filepath.Separator), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, runtimeValidationError(path, "runtime directory cannot be accessed", err)
+	}
+	currentPath := string(filepath.Separator)
+	components := strings.Split(strings.TrimPrefix(path, string(filepath.Separator)), string(filepath.Separator))
+	for _, component := range components {
+		if component == "" {
+			continue
+		}
+		componentPath := filepath.Join(currentPath, component)
+		next, openErr := unix.Openat(fd, component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if openErr != nil {
+			found, exists := runtimePathTypeAt(fd, component)
+			unix.Close(fd) //nolint:errcheck
+			if exists && found != "directory" {
+				return nil, unsafeRuntimeTypeError(componentPath, found)
+			}
+			return nil, runtimeValidationError(componentPath, "runtime directory cannot be accessed", openErr)
+		}
+		unix.Close(fd) //nolint:errcheck
+		fd = next
+		currentPath = componentPath
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+func openOrCreateRuntimeDirectoryAt(parent *os.File, name, displayPath string) (*os.File, error) {
+	created := false
+	if err := unix.Mkdirat(int(parent.Fd()), name, runtimeDirectoryMode); err == nil {
+		created = true
+	} else if !errors.Is(err, unix.EEXIST) {
+		return nil, &PathError{Operation: PathCreateRuntimeDirectory, Path: displayPath, Cause: err}
+	}
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		found, exists := runtimePathTypeAt(int(parent.Fd()), name)
+		if exists && found != "directory" {
+			return nil, unsafeRuntimeTypeError(displayPath, found)
+		}
+		return nil, runtimeValidationError(displayPath, "runtime directory cannot be accessed", err)
+	}
+	directory := os.NewFile(uintptr(fd), displayPath)
+	if created {
+		if err := unix.Fchmod(fd, runtimeDirectoryMode); err != nil {
+			directory.Close() //nolint:errcheck
+			return nil, &PathError{Operation: PathCreateRuntimeDirectory, Path: displayPath, Cause: err}
+		}
+	}
+	if err := validateOwnerOnlyRuntimeDirectory(directory, displayPath); err != nil {
+		directory.Close() //nolint:errcheck
+		return nil, err
+	}
+	return directory, nil
+}
+
+func validateOwnerOnlyRuntimeDirectory(directory *os.File, displayPath string) error {
+	return validateOwnerOnlyRuntimeDirectoryForUID(directory, displayPath, uint32(os.Geteuid()))
+}
+
+func validateOwnerOnlyRuntimeDirectoryForUID(directory *os.File, displayPath string, expectedUID uint32) error {
+	var stat unix.Stat_t
+	if err := unix.Fstat(int(directory.Fd()), &stat); err != nil {
+		return runtimeValidationError(displayPath, "runtime directory cannot be inspected", err)
+	}
+	if stat.Uid != expectedUID {
+		reason := fmt.Sprintf("directory owner is %d; expected current user %d", stat.Uid, expectedUID)
+		return runtimeValidationError(displayPath, reason, ErrUnsafeRuntimeDirectory)
+	}
+	permissions := stat.Mode & 0o7777
+	if permissions != runtimeDirectoryMode {
+		reason := fmt.Sprintf("directory permissions are %04o; expected 0700", permissions)
+		return runtimeValidationError(displayPath, reason, ErrUnsafeRuntimeDirectory)
+	}
+	return nil
+}
+
+func removeRuntimeArtifact(directory *os.File, displayDirectory, name, artifact string) error {
+	if err := unix.Unlinkat(int(directory.Fd()), name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return &PathError{Operation: PathRemoveRuntimeArtifact, Artifact: artifact, Path: filepath.Join(displayDirectory, name), Cause: err}
+	}
+	return nil
+}
+
+func runtimePathTypeAt(directoryFD int, name string) (string, bool) {
+	var stat unix.Stat_t
+	if err := unix.Fstatat(directoryFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return "", false
+	}
+	switch stat.Mode & unix.S_IFMT {
+	case unix.S_IFDIR:
+		return "directory", true
+	case unix.S_IFREG:
+		return "regular file", true
+	case unix.S_IFLNK:
+		return "symbolic link", true
+	default:
+		return "special file", true
+	}
+}
+
+func unsafeRuntimeTypeError(path, found string) error {
+	return runtimeValidationError(path, "expected a directory; found "+found, ErrUnsafeRuntimeDirectory)
+}
+
+func runtimeValidationError(path, reason string, cause error) error {
+	return &PathError{Operation: PathValidateRuntimeDirectory, Path: path, Reason: reason, Cause: cause}
+}
+
+func singlePathComponent(value string) bool {
+	return value != "" && value != "." && value != ".." && filepath.Base(value) == value && !strings.ContainsRune(value, filepath.Separator)
+}

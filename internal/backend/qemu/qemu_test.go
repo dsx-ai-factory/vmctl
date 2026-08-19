@@ -45,7 +45,11 @@ func TestQEMUStartFailureWritesConfiguredDebugLog(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
 	t.Setenv("PATH", t.TempDir())
-	backend := New(t.TempDir())
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backend := New(runtimeDir)
 	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	var failure *subprocess.Failure
 	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
@@ -90,6 +94,8 @@ func (r *staleRuntimeFailureRunner) Run(_ context.Context, _ string, _ []*os.Fil
 			path = args[index+1]
 		case "-qmp":
 			path = strings.TrimSuffix(strings.TrimPrefix(args[index+1], "unix:"), ",server=on,wait=off")
+		case "-D":
+			path = args[index+1]
 		}
 		if path != "" {
 			if _, err := os.Lstat(path); err == nil {
@@ -131,6 +137,9 @@ func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(machineDir, "qemu.pid"), []byte("4194303\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(machineDir, "qemu.log"), []byte("stale log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(machineDir, "qmp.sock"), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -138,19 +147,108 @@ func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
 	defer listener.Close()
 	cause := errors.New("launch failed")
 	runner := &staleRuntimeFailureRunner{cause: cause}
-	backend := testBackend(runtimeDir, runner, &recordingQMP{})
+	backend := testBackend(t, runtimeDir, runner, &recordingQMP{})
 	_, err = backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err == nil || !errors.Is(err, cause) {
 		t.Fatalf("Start() error = %v, want launch failure", err)
 	}
 	if runner.artifactsPresent {
-		t.Fatal("Start() left stale PID or QMP artifacts in place before launch")
+		t.Fatal("Start() left stale PID, QMP, or log artifacts in place before launch")
+	}
+}
+
+func TestStartRejectsRuntimeParentWithOpenPermissions(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "xdg-runtime")
+	if err := os.Mkdir(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{}
+	backend := testBackend(t, filepath.Join(parent, "vm"), runner, &recordingQMP{})
+	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	want := "machine runtime directory is unsafe\n" +
+		"  machine: node\n" +
+		"  expected path: " + parent + "\n" +
+		"  reason: directory permissions are 0755; expected 0700\n" +
+		"  hint: set XDG_RUNTIME_DIR to an absolute directory owned by the current user with permissions 0700"
+	if err == nil || err.Error() != want || !errors.Is(err, toolqemu.ErrUnsafeRuntimeDirectory) {
+		t.Fatalf("Start() error = %q, want %q", err, want)
+	}
+	if runner.name != "" {
+		t.Fatalf("unsafe runtime directory launched %q", runner.name)
+	}
+	if _, statErr := os.Stat(filepath.Join(parent, "vm")); !os.IsNotExist(statErr) {
+		t.Fatalf("unsafe parent was mutated: %v", statErr)
+	}
+}
+
+func TestStartRejectsSymlinkedRuntimeDirectory(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	runtimeDir := filepath.Join(parent, "vm")
+	if err := os.Symlink(target, runtimeDir); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{}
+	backend := testBackend(t, runtimeDir, runner, &recordingQMP{})
+	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	want := "machine runtime directory is unsafe\n" +
+		"  machine: node\n" +
+		"  expected path: " + runtimeDir + "\n" +
+		"  reason: expected a directory; found symbolic link\n" +
+		"  hint: set XDG_RUNTIME_DIR to an absolute directory owned by the current user with permissions 0700"
+	if err == nil || err.Error() != want || !errors.Is(err, toolqemu.ErrUnsafeRuntimeDirectory) {
+		t.Fatalf("Start() error = %q, want %q", err, want)
+	}
+	if runner.name != "" {
+		t.Fatalf("symlinked runtime directory launched %q", runner.name)
+	}
+	if _, statErr := os.Stat(filepath.Join(target, "id")); !os.IsNotExist(statErr) {
+		t.Fatalf("symlink target was mutated: %v", statErr)
+	}
+}
+
+func TestStartRejectsSymlinkedMachineRuntimeDirectory(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(parent, "vm")
+	if err := os.Mkdir(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	machineDir := filepath.Join(runtimeDir, "id")
+	if err := os.Symlink(target, machineDir); err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{}
+	backend := testBackend(t, runtimeDir, runner, &recordingQMP{})
+	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	want := "machine runtime directory is unsafe\n" +
+		"  machine: node\n" +
+		"  expected path: " + machineDir + "\n" +
+		"  reason: expected a directory; found symbolic link\n" +
+		"  hint: set XDG_RUNTIME_DIR to an absolute directory owned by the current user with permissions 0700"
+	if err == nil || err.Error() != want || !errors.Is(err, toolqemu.ErrUnsafeRuntimeDirectory) {
+		t.Fatalf("Start() error = %q, want %q", err, want)
+	}
+	if runner.name != "" {
+		t.Fatalf("symlinked machine runtime directory launched %q", runner.name)
+	}
+	if _, statErr := os.Stat(filepath.Join(target, "qemu.pid")); !os.IsNotExist(statErr) {
+		t.Fatalf("symlink target was mutated: %v", statErr)
 	}
 }
 
 func TestStartFailureRejectsUnrelatedLivePID(t *testing.T) {
 	cause := errors.New("launch failed")
-	backend := testBackend(t.TempDir(), unrelatedPIDFailureRunner{cause: cause}, &recordingQMP{})
+	backend := testBackend(t, t.TempDir(), unrelatedPIDFailureRunner{cause: cause}, &recordingQMP{})
 	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	if err == nil || !errors.Is(err, cause) {
 		t.Fatalf("Start() error = %v, want launch failure", err)
@@ -166,7 +264,7 @@ func TestStartDiagnosesStaleRuntimePathRemoval(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(qmpPath, "entry"), []byte("occupied"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	backend := testBackend(runtimeDir, &recordingRunner{}, &recordingQMP{})
+	backend := testBackend(t, runtimeDir, &recordingRunner{}, &recordingQMP{})
 	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
 	want := "stale machine runtime path cannot be removed\n" +
 		"  machine: node\n" +
@@ -190,7 +288,13 @@ type recordingQMP struct {
 	err     error
 }
 
-func testBackend(runtimeDir string, runner toolqemu.Runner, monitor toolqemu.Monitor) *Backend {
+func testBackend(t *testing.T, runtimeDir string, runner toolqemu.Runner, monitor toolqemu.Monitor) *Backend {
+	t.Helper()
+	if info, err := os.Lstat(runtimeDir); err == nil && info.IsDir() {
+		if err := os.Chmod(runtimeDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	live := toolqemu.NewLive(runtimeDir)
 	if runner != nil {
 		live.Runner = runner
@@ -213,7 +317,7 @@ func (q *recordingQMP) Execute(_ context.Context, socket, command string) error 
 
 func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
+	backend := testBackend(t, t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", ConfigDrivePath: "/machines/id/config-drive.img", BootOnceNetwork: true, VsockCID: 42}
 	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmtabcdef"}}, AllowEgress: true}
 	runtime, err := backend.Start(t.Context(), machine, attachment, vmbackend.StartOptions{})
@@ -233,7 +337,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 
 func TestStartReappliesPortPublicationsToEgress(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
+	backend := testBackend(t, t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{
 		ID: "id", Name: "web", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true,
 		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}},
@@ -248,7 +352,7 @@ func TestStartReappliesPortPublicationsToEgress(t *testing.T) {
 
 func TestPublishAndUnpublishUseEgressHMPCommands(t *testing.T) {
 	q := &recordingQMP{output: "host forwarding rule for tcp:127.0.0.1:8888 removed\r\n"}
-	backend := testBackend("", nil, q)
+	backend := testBackend(t, "", nil, q)
 	machine := domain.Machine{Name: "web", Runtime: &domain.Runtime{QMPPath: "/qmp"}}
 	publication := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}
 	q.output = ""
@@ -269,7 +373,7 @@ func TestPublishAndUnpublishUseEgressHMPCommands(t *testing.T) {
 
 func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
+	backend := testBackend(t, t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}
 	tap, err := os.Open("/dev/null")
 	if err != nil {
@@ -295,7 +399,7 @@ func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 
 func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
+	backend := testBackend(t, t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{
 		ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, AllowEgress: true,
 		NICs: []domain.MachineNIC{
@@ -338,7 +442,7 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 
 func TestLifecycleUsesQMP(t *testing.T) {
 	q := &recordingQMP{}
-	backend := testBackend("", nil, q)
+	backend := testBackend(t, "", nil, q)
 	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "/run/qmp.sock"}}
 	if err := backend.Freeze(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -378,7 +482,7 @@ func TestLifecycleQMPFailuresAreStructured(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			backend := testBackend("", nil, &recordingQMP{err: test.err})
+			backend := testBackend(t, "", nil, &recordingQMP{err: test.err})
 			machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{QMPPath: "/state/qmp.sock"}}
 			err := backend.Unfreeze(t.Context(), machine)
 			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, test.err) {
@@ -386,7 +490,7 @@ func TestLifecycleQMPFailuresAreStructured(t *testing.T) {
 			}
 		})
 	}
-	backend := testBackend("", nil, &recordingQMP{})
+	backend := testBackend(t, "", nil, &recordingQMP{})
 	if err := backend.Unfreeze(t.Context(), domain.Machine{Name: "node"}); err == nil || !strings.Contains(err.Error(), "runtime information is incomplete") {
 		t.Fatalf("missing runtime error = %v", err)
 	}
@@ -398,7 +502,7 @@ func TestKillImmediatelyQuitsQEMU(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := &recordingQMP{}
-	backend := testBackend("", nil, q)
+	backend := testBackend(t, "", nil, q)
 	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{PIDFile: pidFile, QMPPath: "/run/qmp.sock"}}
 	if err := backend.Kill(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -410,7 +514,7 @@ func TestKillImmediatelyQuitsQEMU(t *testing.T) {
 
 func TestCommandAppliesHardwareProfile(t *testing.T) {
 	runner := &recordingRunner{}
-	backend := testBackend(t.TempDir(), runner, &recordingQMP{})
+	backend := testBackend(t, t.TempDir(), runner, &recordingQMP{})
 	machine := domain.Machine{
 		ID: "id", Name: "arm", Arch: "aarch64", MachineType: "virt", CPUModel: "max",
 		NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
@@ -438,7 +542,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	backend := testBackend(runtimeDir, runner, &recordingQMP{})
+	backend := testBackend(t, runtimeDir, runner, &recordingQMP{})
 	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{
 		Readiness: &domain.ProbeSpec{Provider: "cloud-init"}, Health: &domain.ProbeSpec{Provider: "guest-agent"},
 	}}

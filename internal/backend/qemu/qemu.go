@@ -159,10 +159,15 @@ func startDiagnostic(machine domain.Machine, err error) error {
 	}
 	var path *toolqemu.PathError
 	if errors.As(err, &path) {
+		if path.Operation == toolqemu.PathValidateRuntimeDirectory {
+			return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "machine runtime directory is unsafe", Fields: []diagnostic.Field{
+				{Label: "machine", Value: machine.Name}, {Label: "expected path", Value: path.Path}, {Label: "reason", Value: path.Reason},
+			}, Hint: "set XDG_RUNTIME_DIR to an absolute directory owned by the current user with permissions 0700", Cause: err}
+		}
 		if path.Operation == toolqemu.PathCreateRuntimeDirectory {
 			return pathDiagnostic("machine runtime directory cannot be created", machine.Name, "", path.Path, path.Cause)
 		}
-		if path.Artifact == "PID file" || path.Artifact == "QMP socket" {
+		if path.Artifact == "PID file" || path.Artifact == "QMP socket" || path.Artifact == "QEMU log" {
 			return runtimePathDiagnostic("stale machine runtime path cannot be removed", machine.Name, path.Artifact, path.Path, path.Cause)
 		}
 		socket := strings.TrimSuffix(path.Artifact, " socket")

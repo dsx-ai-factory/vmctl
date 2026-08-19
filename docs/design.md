@@ -177,6 +177,12 @@
 - QEMU runs in the host network namespace. One private L2 TAP descriptor per
   managed NIC is opened in that NIC's network namespace and passed directly to
   QEMU; QEMU does not retain or select a shared network namespace.
+- QEMU control files live under
+  `$XDG_RUNTIME_DIR/vm/<machine-id>`. The XDG parent, shared `vm` directory,
+  and per-machine directory must be owned by the effective user with mode
+  `0700`; starts reject missing, permissive, wrong-owner, non-directory, or
+  symlinked paths. Directory creation and stale PID, QMP, guest-agent, serial,
+  and log cleanup are descriptor-relative and do not follow symlinks.
 - Durable SQLite state describes networks and machines that should exist.
   SQLite WAL transactions allow concurrent readers while serializing focused
   mutations; no `vm` daemon or system SQLite installation is required. Kernel
