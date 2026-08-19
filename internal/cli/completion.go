@@ -10,7 +10,7 @@ import (
 
 var commands = []string{
 	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"health", "host", "image", "images", "inspect", "kill", "list", "network", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
+	"health", "host", "image", "images", "inspect", "kill", "list", "logs", "network", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
 }
 
 func (c *CLI) completion(_ context.Context, args []string) int {
@@ -97,7 +97,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		return 0
 	}
 	switch args[0] {
-	case "start", "stop", "kill", "freeze", "unfreeze", "destroy", "clone", "shell", "health", "inspect":
+	case "start", "stop", "kill", "freeze", "unfreeze", "destroy", "clone", "shell", "health", "inspect", "logs":
 		machines, err := c.Store.List(ctx)
 		if err != nil {
 			return c.fail(err)

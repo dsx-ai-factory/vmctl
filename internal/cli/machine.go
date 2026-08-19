@@ -115,6 +115,9 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 	}
 	operationCancel()
 	if options.waitReady {
+		if err := c.writeStderr("Waiting for vm %s to be ready...\n", running.Name); err != nil {
+			return c.fail(err)
+		}
 		readyCtx, readyCancel := context.WithTimeout(ctx, options.readyTimeout)
 		defer readyCancel()
 		if c.Ready != nil {
@@ -178,6 +181,75 @@ func (c *CLI) shell(ctx context.Context, args []string) int {
 	return 0
 }
 
+func (c *CLI) logs(ctx context.Context, args []string, follow bool) int {
+	if len(args) != 1 {
+		return c.usageFail(requiredInput("machine", "vm logs", "vm logs [--follow] <machine>"))
+	}
+	machine, err := c.Store.Resolve(ctx, args[0])
+	if err != nil {
+		return c.fail(err)
+	}
+	if c.Console == nil {
+		return c.fail(&diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine serial console is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "use a QEMU backend that records the machine serial console",
+		})
+	}
+	console, err := c.Console.OpenConsole(machine)
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := streamConsole(ctx, console, c.Stdout, follow); err != nil {
+		return c.fail(&diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine serial console could not be read",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
+		})
+	}
+	return 0
+}
+
+func streamConsole(ctx context.Context, console io.ReadCloser, output io.Writer, follow bool) (returnErr error) {
+	defer func() {
+		if closeErr := console.Close(); closeErr != nil {
+			if returnErr == nil {
+				returnErr = closeErr
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, closeErr)
+			}
+		}
+	}()
+	buffer := make([]byte, 32*1024)
+	for {
+		count, readErr := console.Read(buffer)
+		if count > 0 {
+			written, writeErr := output.Write(buffer[:count])
+			if writeErr == nil && written != count {
+				writeErr = io.ErrShortWrite
+			}
+			if writeErr != nil {
+				return outputWriteError("standard output", writeErr)
+			}
+		}
+		if errors.Is(readErr, io.EOF) {
+			if !follow {
+				return nil
+			}
+			timer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+				continue
+			}
+		}
+		if readErr != nil {
+			return readErr
+		}
+	}
+}
+
 type healthOptions struct {
 	wait    bool
 	timeout time.Duration
@@ -213,6 +285,10 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 			probeCtx, cancel := context.WithTimeout(ctx, options.timeout)
 			var observation domain.ProbeObservation
 			if options.wait {
+				if err := c.writeStderr("Waiting for vm %s to be healthy...\n", machine.Name); err != nil {
+					cancel()
+					return c.fail(err)
+				}
 				observation, err = c.Probes.Wait(probeCtx, machine, "health")
 			} else {
 				observation = c.Probes.Check(probeCtx, machine, "health")

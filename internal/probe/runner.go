@@ -73,7 +73,7 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 	for {
 		observation := r.Check(ctx, machine, kind)
 		if observation.Status == domain.ProbeUnavailable {
-			return observation, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "probe provider is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "probe", Value: kind}, {Label: "provider", Value: spec.Provider}}, Hint: "install or enable the provider before retrying"}
+			return observation, unavailableCheckError(machine, kind, spec.Provider, observation.Detail)
 		}
 		if spec.Provider == "cloud-init" && observation.Status == domain.ProbeUnhealthy && observation.Detail == "cloud-init failure marker received" {
 			return observation, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cloud-init reported a readiness failure", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "inspect the machine console or cloud-init logs"}
@@ -92,6 +92,64 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 			summary := "machine did not become " + map[string]string{"readiness": "ready", "health": "healthy"}[kind] + " before the timeout"
 			return observation, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "provider", Value: spec.Provider}, {Label: "last status", Value: observation.Detail}}, Hint: fmt.Sprintf("run 'vm health %s' and inspect the machine console", machine.Name), Cause: ctx.Err()}
 		}
+	}
+}
+
+func unavailableCheckError(machine domain.Machine, kind, provider, reason string) error {
+	return &diagnostic.Error{
+		Code:    diagnostic.CodeUnavailable,
+		Summary: "machine " + kind + " could not be checked",
+		Fields: []diagnostic.Field{
+			{Label: "machine", Value: machine.Name},
+			{Label: "check", Value: probeProviderName(provider)},
+			{Label: "reason", Value: reason},
+		},
+		Hint: unavailableCheckHint(machine.Name, kind, provider, reason),
+	}
+}
+
+func probeProviderName(provider string) string {
+	switch provider {
+	case "ssh":
+		return "SSH"
+	case "http":
+		return "HTTP"
+	case "guest-agent":
+		return "QEMU guest agent"
+	case "cloud-init":
+		return "cloud-init"
+	default:
+		return provider
+	}
+}
+
+func unavailableCheckHint(machine, kind, provider, reason string) string {
+	if provider == "ssh" {
+		switch reason {
+		case "managed SSH identity is unavailable":
+			return "check access to the vm state directory and retry"
+		case "vm executable could not be located":
+			return "retry using the repository-built vm executable"
+		case "SSH probe has no user":
+			return "configure an SSH user for the " + kind + " check and retry"
+		case "SSH client could not be started":
+			return "verify that an OpenSSH client is installed and executable, then retry"
+		}
+	}
+	if strings.HasPrefix(reason, "provider ") && strings.HasSuffix(reason, " is not installed") {
+		return "use a vm build that supports the configured " + provider + " check"
+	}
+	switch provider {
+	case "guest-agent":
+		return fmt.Sprintf("run 'vm inspect %s' to check the guest-agent transport", machine)
+	case "cloud-init":
+		return fmt.Sprintf("run 'vm inspect %s' and inspect the machine console", machine)
+	case "http":
+		return "check the configured HTTP endpoint and retry"
+	case "ssh":
+		return "check the local SSH client and " + kind + " configuration, then retry"
+	default:
+		return "resolve the " + kind + " check failure and retry"
 	}
 }
 

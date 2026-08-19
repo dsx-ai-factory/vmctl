@@ -460,6 +460,9 @@ func (c *CLI) harness() *urfavecli.Command {
 					return actionFor(c.shell)(ctx, command)
 				},
 			},
+			commandLeaf("logs", "show a machine serial console", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.logs(ctx, command.Args().Slice(), command.Bool("follow"))
+			}, boolOption("follow", "follow new serial console output", "f")),
 			healthCommand,
 			leaf("inspect", "show machine diagnostics", "<machine>", c.inspect),
 			buildCommand,

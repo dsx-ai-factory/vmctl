@@ -56,13 +56,9 @@ func command(request StartRequest, runtime Runtime) (string, []string, error) {
 			"-device", "virtserialport,bus=probe-serial-bus.0,chardev=probe-qga,name=org.qemu.guest_agent.0")
 	}
 	if runtime.SerialPath != "" {
-		wait := "off"
-		if request.WaitForCloudInit {
-			wait = "on"
-		}
 		args = append(args,
-			"-chardev", "socket,id=probe-cloudinit,path="+runtime.SerialPath+",server=on,wait="+wait,
-			"-serial", "chardev:probe-cloudinit")
+			"-chardev", "file,id=serial-console,path="+runtime.SerialPath,
+			"-serial", "chardev:serial-console")
 	}
 	nicModel := request.NICModel
 	if nicModel == "" {

@@ -382,6 +382,7 @@ func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 		{name: "network create", args: []string{"network", "create", "--help"}, want: []string{"vm network create", "--mtu"}},
 		{name: "stack down", args: []string{"stack", "down", "--help"}, want: []string{"vm stack down", "--remove-orphans"}},
 		{name: "shell", args: []string{"shell", "--help"}, want: []string{"vm shell <machine> [-- <command> [args...]]"}},
+		{name: "logs", args: []string{"logs", "--help"}, want: []string{"vm logs", "--follow"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -988,10 +989,15 @@ func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
 		t.Fatalf("build = %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
+	stderr.Reset()
 	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 0 {
 		t.Fatalf("run = %d: %s", code, stderr.String())
 	}
+	if got, want := stderr.String(), "Waiting for vm node to be ready...\n"; got != want {
+		t.Fatalf("run progress = %q, want %q", got, want)
+	}
 	stdout.Reset()
+	stderr.Reset()
 	if code := c.Run(t.Context(), []string{"health", "-q", "node"}); code != 0 {
 		t.Fatalf("health = %d: %s", code, stderr.String())
 	}
@@ -1011,6 +1017,29 @@ func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
 	stdout.Reset()
 	if code := c.Run(t.Context(), []string{"inspect", "node"}); code != 0 || !strings.Contains(stdout.String(), `"health_observation"`) {
 		t.Fatalf("inspect = %d, %q", code, stdout.String())
+	}
+}
+
+func TestHealthWaitReportsProgress(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Reconciler = nil
+	c.Probes = &fakeProbeRunner{observation: domain.ProbeObservation{Status: domain.ProbeHealthy}}
+	machine := domain.Machine{
+		ID: "node-id", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{BootID: "boot"},
+		Probes:  &domain.ProbeRegistration{Health: &domain.ProbeSpec{Provider: "fake"}},
+	}
+	if err := c.Store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run(t.Context(), []string{"health", "--wait", "node"}); code != 0 {
+		t.Fatalf("health code = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stderr.String(), "Waiting for vm node to be healthy...\n"; got != want {
+		t.Fatalf("health progress = %q, want %q", got, want)
 	}
 }
 

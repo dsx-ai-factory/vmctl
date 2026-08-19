@@ -68,12 +68,13 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	}
 	runtime := Runtime{
 		PIDFile: filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
-		LogPath: filepath.Join(directoryPath, "qemu.log"), BootID: strconv.FormatInt(now().UTC().UnixNano(), 36),
+		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
+		BootID: strconv.FormatInt(now().UTC().UnixNano(), 36),
 	}
 	for _, stale := range []struct {
 		artifact string
 		name     string
-	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}} {
+	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}} {
 		if err := removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact); err != nil {
 			return Runtime{}, err
 		}
@@ -81,12 +82,6 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if request.GuestAgent {
 		runtime.GuestAgentPath = filepath.Join(directoryPath, "guest-agent.sock")
 		if err := removeRuntimeArtifact(directory, directoryPath, "guest-agent.sock", "guest agent socket"); err != nil {
-			return Runtime{}, err
-		}
-	}
-	if request.CloudInitSerial {
-		runtime.SerialPath = filepath.Join(directoryPath, "cloud-init.sock")
-		if err := removeRuntimeArtifact(directory, directoryPath, "cloud-init.sock", "cloud-init serial socket"); err != nil {
 			return Runtime{}, err
 		}
 	}
@@ -132,12 +127,12 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		if _, err := stat(runtime.SerialPath); err == nil {
 			return runtime, nil
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return Runtime{}, startError(fmt.Errorf("inspect cloud-init serial socket: %w", err))
+			return Runtime{}, startError(fmt.Errorf("inspect serial console log: %w", err))
 		}
 		select {
 		case err := <-runErr:
 			if err == nil {
-				err = errors.New("QEMU startup ended before the cloud-init socket appeared")
+				err = errors.New("QEMU startup ended before the serial console log appeared")
 			}
 			return Runtime{}, startError(err)
 		case <-ctx.Done():

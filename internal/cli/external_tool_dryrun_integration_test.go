@@ -71,7 +71,8 @@ func newDryToolFixture(t *testing.T) dryToolFixture {
 	c.Store = store
 	c.Builder = vmbuild.NewPackerWithClient(packer)
 	c.Disk = disk.NewCloner(image)
-	c.Backend = qemubackend.NewWithClient(qemu)
+	qemuBackend := qemubackend.NewWithClient(qemu)
+	c.Backend, c.Console = qemuBackend, qemuBackend
 	c.Network, c.NetworkExports = services.Attachments, services.Exports
 	c.PairRuntime = services.Pairs
 	c.ShellSSH = ssh
@@ -89,9 +90,22 @@ func newDryToolFixture(t *testing.T) dryToolFixture {
 func (f dryToolFixture) run(t *testing.T, arguments ...string) {
 	t.Helper()
 	stdout, stderr, code := f.invoke(t, arguments...)
-	if code != 0 || stderr != "" {
+	if code != 0 || !onlyWaitProgress(stderr) {
 		t.Fatalf("vm %v = code %d, stdout %q, stderr %q", arguments, code, stdout, stderr)
 	}
+}
+
+func onlyWaitProgress(output string) bool {
+	if output == "" {
+		return true
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(output, "\n"), "\n") {
+		if !strings.HasPrefix(line, "Waiting for vm ") ||
+			(!strings.HasSuffix(line, " to be ready...") && !strings.HasSuffix(line, " to be healthy...")) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f dryToolFixture) invoke(t *testing.T, arguments ...string) (string, string, int) {

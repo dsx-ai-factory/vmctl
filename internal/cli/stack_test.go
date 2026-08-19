@@ -93,6 +93,9 @@ vms:
 	if !ready.waited {
 		t.Fatal("stack did not wait for machine readiness")
 	}
+	if got, want := stderr.String(), "Waiting for vm node to be ready...\n"; got != want {
+		t.Fatalf("stack readiness progress = %q, want %q", got, want)
+	}
 	select {
 	case <-runtime.startContext.Done():
 	default:

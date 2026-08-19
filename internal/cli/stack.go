@@ -267,6 +267,9 @@ func (c *CLI) waitStackReady(parent context.Context, target, rawTimeout string) 
 	if err != nil {
 		return err
 	}
+	if err := c.writeStderr("Waiting for vm %s to be ready...\n", machine.Name); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	if c.Ready != nil {

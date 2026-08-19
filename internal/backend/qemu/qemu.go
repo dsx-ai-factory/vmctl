@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"syscall"
@@ -28,11 +29,41 @@ func New(runtimeDir string) *Backend {
 
 func NewWithClient(client toolqemu.Client) *Backend { return &Backend{Client: client} }
 
+type serialClient interface {
+	OpenSerial(toolqemu.Target) (io.ReadCloser, error)
+}
+
 func (b *Backend) tool() toolqemu.Client {
 	if b.Client != nil {
 		return b.Client
 	}
 	return toolqemu.NewLive("")
+}
+
+func (b *Backend) OpenConsole(machine domain.Machine) (io.ReadCloser, error) {
+	client, ok := b.tool().(serialClient)
+	if !ok {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine serial console is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "start or restart the machine with a QEMU backend that records its serial console"}
+	}
+	reader, err := client.OpenSerial(toolqemu.Target{ID: machine.ID, Name: machine.Name})
+	if err == nil {
+		return reader, nil
+	}
+	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
+	var path *toolqemu.PathError
+	if errors.As(err, &path) {
+		fields = append(fields, diagnostic.Field{Label: "expected path", Value: path.Path})
+	}
+	code := diagnostic.CodeUnavailable
+	if errors.Is(err, os.ErrNotExist) {
+		code = diagnostic.CodeNotFound
+	} else if errors.Is(err, os.ErrPermission) || errors.Is(err, toolqemu.ErrUnsafeRuntimeDirectory) {
+		code = diagnostic.CodePermission
+	}
+	return nil, &diagnostic.Error{
+		Code: code, Summary: "machine serial console is unavailable", Fields: fields,
+		Hint: "start or restart the machine to create a managed serial console log", Cause: err,
+	}
 }
 
 func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (_ *domain.Runtime, returnErr error) {
@@ -93,8 +124,8 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		CPUModel: machine.CPUModel, NICModel: machine.NICModel, Firmware: machine.Firmware,
 		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		BootOnceNetwork: machine.BootOnceNetwork, VsockCID: machine.VsockCID,
-		GuestAgent: registeredProvider(machine, "guest-agent"), CloudInitSerial: registeredProvider(machine, "cloud-init"),
-		WaitForCloudInit: options.WaitForCloudInit, AllowEgress: attachment.AllowEgress,
+		GuestAgent: registeredProvider(machine, "guest-agent"), WaitForCloudInit: options.WaitForCloudInit,
+		AllowEgress: attachment.AllowEgress,
 	}
 	for index, attachmentNIC := range attachment.NICs {
 		nic := toolqemu.NIC{Tap: attachmentNIC.Tap, File: attachmentNIC.TapFile, NamespacePID: attachmentNIC.NamespacePID}

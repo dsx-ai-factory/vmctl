@@ -59,6 +59,32 @@ func TestSSHReadinessWaitSupportsMultipleReboots(t *testing.T) {
 	}
 }
 
+func TestRunnerWaitExplainsUnavailableReadinessCheck(t *testing.T) {
+	runner := Runner{Providers: map[string]Provider{
+		"ssh": unavailableProvider{detail: "SSH client could not be started"},
+	}}
+	machine := domain.Machine{Name: "network", Probes: &domain.ProbeRegistration{Readiness: &domain.ProbeSpec{
+		Provider: "ssh", Timeout: domain.ProbeDuration(time.Second),
+		Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1,
+	}}}
+
+	_, err := runner.Wait(t.Context(), machine, "readiness")
+	want := "machine readiness could not be checked\n" +
+		"  machine: network\n" +
+		"  check: SSH\n" +
+		"  reason: SSH client could not be started\n" +
+		"  hint: verify that an OpenSSH client is installed and executable, then retry"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Wait() error = %q, want %q", err, want)
+	}
+}
+
+type unavailableProvider struct{ detail string }
+
+func (p unavailableProvider) Check(context.Context, domain.Machine, domain.ProbeSpec) domain.ProbeObservation {
+	return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: p.detail}
+}
+
 type pipeDialer struct{ dial func() (net.Conn, error) }
 
 func (d pipeDialer) DialContext(context.Context, uint32, uint32) (net.Conn, error) { return d.dial() }
@@ -217,6 +243,43 @@ func TestCloudInitProviderReadsFragmentedCurrentStream(t *testing.T) {
 	machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: path}}
 	spec := domain.ProbeSpec{SuccessMarker: "VM-CLOUD-INIT/1 READY", FailureMarker: "VM-CLOUD-INIT/1 ERROR"}
 	observation := (CloudInitProvider{}).Check(t.Context(), machine, spec)
+	if observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v", observation)
+	}
+}
+
+func TestCloudInitProviderReadsDurableSerialLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "serial.log")
+	if err := os.WriteFile(path, []byte("boot text VM-CLOUD-INIT/1 READY\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: path}}
+	spec := domain.ProbeSpec{SuccessMarker: "VM-CLOUD-INIT/1 READY", FailureMarker: "VM-CLOUD-INIT/1 ERROR"}
+	observation := (CloudInitProvider{}).Check(t.Context(), machine, spec)
+	if observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v", observation)
+	}
+}
+
+func TestCloudInitProviderFollowsGrowingSerialLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "serial.log")
+	if err := os.WriteFile(path, []byte("booting\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return
+		}
+		_, _ = file.WriteString("VM-CLOUD-INIT/1 READY\n")
+		_ = file.Close()
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: path}}
+	spec := domain.ProbeSpec{SuccessMarker: "VM-CLOUD-INIT/1 READY", FailureMarker: "VM-CLOUD-INIT/1 ERROR"}
+	observation := (CloudInitProvider{PollInterval: time.Millisecond}).Check(ctx, machine, spec)
 	if observation.Status != domain.ProbeHealthy {
 		t.Fatalf("observation = %#v", observation)
 	}

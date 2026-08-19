@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -89,6 +91,15 @@ func (c *Client) Machines() map[string]Machine {
 	return result
 }
 
+func (c *Client) OpenSerial(target qemu.Target) (io.ReadCloser, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.machines[target.ID]; !ok {
+		return nil, fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+	}
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
 func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Runtime, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -106,13 +117,11 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 	directory := filepath.Join(c.runtimeDir, request.ID)
 	runtime := qemu.Runtime{
 		PIDFile: filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
-		LogPath: filepath.Join(directory, "qemu.log"), BootID: fmt.Sprintf("dry-boot-%d", c.nextBoot),
+		LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
+		BootID: fmt.Sprintf("dry-boot-%d", c.nextBoot),
 	}
 	if request.GuestAgent {
 		runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")
-	}
-	if request.CloudInitSerial {
-		runtime.SerialPath = filepath.Join(directory, "cloud-init.sock")
 	}
 	c.machines[request.ID] = Machine{
 		Request: request, Runtime: runtime, State: qemu.RuntimeRunning,

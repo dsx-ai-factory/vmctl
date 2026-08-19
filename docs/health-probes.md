@@ -52,11 +52,12 @@ state.
   success defaults to status 200 through 299. Network-IP transport, TLS,
   credentials, bodies, and secret storage are not supported.
 - `cloud-init` is readiness-only. It reads exact success or failure markers
-  from the current runtime's dedicated serial socket and never treats old log
-  bytes as current readiness.
+  from the current boot's durable serial-console log. QEMU removes the prior
+  boot's log before launch, so old markers cannot satisfy current readiness.
 
-QEMU creates guest-agent and cloud-init sockets only when an effective probe
-needs them. HTTP and SSH use the machine's stable AF_VSOCK CID.
+QEMU creates a guest-agent socket only when an effective probe needs it and
+always records the guest serial console in the owner-only runtime directory.
+HTTP and SSH use the machine's stable AF_VSOCK CID.
 
 ## Commands and observations
 
@@ -71,6 +72,8 @@ subsequent banner before it reports the installed target ready.
 vm health appliance
 vm health --wait --timeout 2m appliance
 vm health -q appliance
+vm logs appliance
+vm logs --follow appliance
 vm stack ps --check -f vm.yaml
 vm stack ps --check --quiet --timeout 30s -f vm.yaml
 vm inspect appliance
@@ -80,6 +83,16 @@ vm inspect appliance
 it exits one for unhealthy, unavailable, unknown/no-probe, stopped, frozen, or
 unresolved targets. Quiet output is one tab-separated `name status` record per
 resolved target. Human output adds a bounded diagnostic.
+
+Commands that wait print `Waiting for vm NAME to be ready...` or `Waiting for
+vm NAME to be healthy...` on standard error before blocking. Standard output
+remains stable for IDs, tables, and quiet-mode records.
+
+`vm logs <machine>` writes the serial-console bytes already recorded for the
+current or most recent runtime. `--follow` (or `-f`) continues reading appended
+bytes until the command context is canceled. The log is opened relative to the
+validated owner-only QEMU runtime directory with `O_NOFOLLOW`; a runtime made
+by a version that predates serial logging must be restarted once.
 
 `vm stack ps --check` applies the same one-shot health rules to every machine
 owned by the selected stack. It checks only running machines with registered

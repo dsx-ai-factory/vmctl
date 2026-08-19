@@ -51,6 +51,9 @@
   allocating a TTY. Standard input, standard output, standard error, and the
   remote command's exit status flow through the system SSH client. Inline
   commands without the `--` separator are rejected.
+- `vm logs <machine>` prints the managed guest serial-console log;
+  `vm logs --follow <machine>` follows appended output. QEMU replaces the log
+  at each boot inside the validated owner-only runtime directory.
 - Each machine has a stable, non-reserved AF_VSOCK CID. QEMU exposes
   `vhost-vsock-pci`; `vm shell` runs the system SSH client through `vm`'s own
   AF_VSOCK proxy and manages its private key. Guest host keys are ephemeral:

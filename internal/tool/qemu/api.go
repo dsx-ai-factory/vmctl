@@ -37,7 +37,6 @@ type StartRequest struct {
 	BootOnceNetwork  bool
 	VsockCID         uint32
 	GuestAgent       bool
-	CloudInitSerial  bool
 	WaitForCloudInit bool
 	NICs             []NIC
 	AllowEgress      bool
@@ -114,6 +113,7 @@ const (
 	PathValidateRuntimeDirectory PathOperation = "validate-runtime-directory"
 	PathCreateRuntimeDirectory   PathOperation = "create-runtime-directory"
 	PathRemoveRuntimeArtifact    PathOperation = "remove-runtime-artifact"
+	PathOpenRuntimeArtifact      PathOperation = "open-runtime-artifact"
 )
 
 type PathError struct {

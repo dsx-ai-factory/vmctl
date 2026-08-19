@@ -17,6 +17,14 @@ const runtimeDirectoryMode = 0o700
 // while opening or creating its child prevents path replacement, and
 // O_NOFOLLOW rejects symlinks at every component.
 func (c *Live) openMachineRuntimeDirectory(machineID string) (*os.File, string, error) {
+	return c.openMachineRuntimeDirectoryMode(machineID, true)
+}
+
+func (c *Live) openExistingMachineRuntimeDirectory(machineID string) (*os.File, string, error) {
+	return c.openMachineRuntimeDirectoryMode(machineID, false)
+}
+
+func (c *Live) openMachineRuntimeDirectoryMode(machineID string, create bool) (*os.File, string, error) {
 	if c.RuntimeDir == "" {
 		return nil, "", runtimeValidationError("$XDG_RUNTIME_DIR/vm", "XDG_RUNTIME_DIR is not set", ErrUnsafeRuntimeDirectory)
 	}
@@ -37,7 +45,7 @@ func (c *Live) openMachineRuntimeDirectory(machineID string) (*os.File, string, 
 		return nil, "", errors.Join(err, parent.Close())
 	}
 
-	runtimeDirectory, err := openOrCreateRuntimeDirectoryAt(parent, filepath.Base(runtimePath), runtimePath)
+	runtimeDirectory, err := openRuntimeDirectoryAt(parent, filepath.Base(runtimePath), runtimePath, create)
 	if err != nil {
 		return nil, "", errors.Join(err, parent.Close())
 	}
@@ -46,7 +54,7 @@ func (c *Live) openMachineRuntimeDirectory(machineID string) (*os.File, string, 
 	}
 
 	machinePath := filepath.Join(runtimePath, machineID)
-	machineDirectory, err := openOrCreateRuntimeDirectoryAt(runtimeDirectory, machineID, machinePath)
+	machineDirectory, err := openRuntimeDirectoryAt(runtimeDirectory, machineID, machinePath, create)
 	if err != nil {
 		return nil, "", errors.Join(err, runtimeDirectory.Close())
 	}
@@ -54,6 +62,25 @@ func (c *Live) openMachineRuntimeDirectory(machineID string) (*os.File, string, 
 		return nil, "", errors.Join(runtimeValidationError(runtimePath, "runtime directory cannot be closed", err), machineDirectory.Close())
 	}
 	return machineDirectory, machinePath, nil
+}
+
+func openRuntimeDirectoryAt(parent *os.File, name, displayPath string, create bool) (*os.File, error) {
+	if create {
+		return openOrCreateRuntimeDirectoryAt(parent, name, displayPath)
+	}
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		found, exists := runtimePathTypeAt(int(parent.Fd()), name)
+		if exists && found != "directory" {
+			return nil, unsafeRuntimeTypeError(displayPath, found)
+		}
+		return nil, runtimeValidationError(displayPath, "runtime directory cannot be accessed", err)
+	}
+	directory := os.NewFile(uintptr(fd), displayPath)
+	if err := validateOwnerOnlyRuntimeDirectory(directory, displayPath); err != nil {
+		return nil, errors.Join(err, directory.Close())
+	}
+	return directory, nil
 }
 
 func openRuntimeDirectoryPath(path string) (*os.File, error) {

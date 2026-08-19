@@ -542,8 +542,12 @@ func TestCommandAppliesHardwareProfile(t *testing.T) {
 		ID: "id", Name: "arm", Arch: "aarch64", MachineType: "virt", CPUModel: "max",
 		NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
 	}
-	if _, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest"}}}, vmbackend.StartOptions{}); err != nil {
+	runtime, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest"}}}, vmbackend.StartOptions{})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if runtime.SerialPath == "" || !strings.Contains(strings.Join(runner.args, " "), "chardev:serial-console") {
+		t.Fatalf("ordinary runtime does not record its serial console: runtime=%#v args=%q", runtime, runner.args)
 	}
 	joined := strings.Join(runner.args, " ")
 	for _, want := range []string{"virt,accel=kvm", "-cpu max", "-bios /firmware/aavmf.fd", "e1000,addr=0x3"} {
@@ -560,7 +564,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 	if err := os.MkdirAll(machineDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"guest-agent.sock", "cloud-init.sock"} {
+	for _, name := range []string{"guest-agent.sock", "serial.log"} {
 		if err := os.WriteFile(filepath.Join(machineDir, name), []byte("stale"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -577,7 +581,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 		t.Fatalf("runtime = %#v", runtime)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"org.qemu.guest_agent.0", runtime.GuestAgentPath, "chardev:probe-cloudinit", runtime.SerialPath} {
+	for _, want := range []string{"org.qemu.guest_agent.0", runtime.GuestAgentPath, "chardev:serial-console", runtime.SerialPath} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}

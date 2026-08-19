@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"io"
 
 	"github.com/awrenn/vm/internal/domain"
 )
@@ -21,4 +22,8 @@ type StartOptions struct {
 type PortPublisher interface {
 	Publish(context.Context, domain.Machine, domain.PortPublication) error
 	Unpublish(context.Context, domain.Machine, domain.PortPublication) error
+}
+
+type ConsoleOpener interface {
+	OpenConsole(domain.Machine) (io.ReadCloser, error)
 }

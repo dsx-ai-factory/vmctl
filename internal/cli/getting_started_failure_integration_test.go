@@ -127,7 +127,8 @@ func TestGettingStartedStackUpReportsCleanupFailureAndRetries(t *testing.T) {
 	})
 
 	_, stderr, code := fixture.invoke(t, "stack", "up", "-f", stackPath)
-	want := "vm: machine runtime and saved state may disagree\n" +
+	want := "Waiting for vm network to be ready...\n" +
+		"vm: machine runtime and saved state may disagree\n" +
 		"  machine: ubuntu\n" +
 		"  operation: start\n" +
 		"  saved state: stopped\n" +
@@ -258,7 +259,7 @@ func TestGettingStartedStackUpRetriesReadinessWithoutRestartingMachines(t *testi
 		Err:        errors.New("simulated worker readiness failure"),
 	})
 
-	assertStackUpFailure(t, fixture, stackPath, "probe provider is unavailable")
+	assertStackUpFailure(t, fixture, stackPath, "machine readiness could not be checked")
 	assertGettingStartedStack(t, fixture, domain.MachineRunning, "network", "ubuntu")
 	ubuntu, err := fixture.store.Resolve(t.Context(), "ubuntu")
 	if err != nil {

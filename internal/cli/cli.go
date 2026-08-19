@@ -44,6 +44,7 @@ type CLI struct {
 	command           string
 	Store             *state.Store
 	Backend           backend.VM
+	Console           backend.ConsoleOpener
 	Network           vmnetwork.Manager
 	NetworkExports    vmnetwork.ExportManager
 	Builder           vmimage.Builder
@@ -98,12 +99,13 @@ func (deferredNetworkManager) Destroy(context.Context, domain.Network) error {
 func New(stdout, stderr io.Writer) *CLI {
 	runtimeDir := defaultQEMURuntimeDir()
 	dialer := vsock.Dialer{}
+	qemuBackend := qemubackend.New(runtimeDir)
 	trackedStdout := newTrackedWriter(stdout)
 	trackedStderr := newTrackedWriter(stderr)
 	c := &CLI{
 		Stdin: os.Stdin, Stdout: trackedStdout, Stderr: trackedStderr,
 		stdout: trackedStdout, stderr: trackedStderr,
-		Backend: qemubackend.New(runtimeDir),
+		Backend: qemuBackend, Console: qemuBackend,
 		Network: defaultNetworkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewCloner(toolqemuimg.NewLive()),
 		Dialer: dialer, ShellSSH: toolssh.NewLive(os.Stdin, trackedStdout, trackedStderr),

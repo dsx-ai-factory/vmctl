@@ -28,19 +28,33 @@
 
 ## Error handling
 
+- Every function or method that calls another function which can return an
+  error must also return an `error` as its final result. Do not swallow an
+  error by converting it only into a status, boolean, empty value, log message,
+  or user-facing string; return the error so callers retain the original cause.
+- Providers must classify every OS, third-party, transport, and protocol error
+  into the repository's structured diagnostic error type at the provider
+  boundary. Preserve the original cause with wrapping so `errors.Is` and
+  `errors.As` continue to work; never return only a provider status or message.
+- Asynchronous runners own retry policy. For each error, decide whether it is
+  terminal or recoverable: send a terminal error on the runner's error channel
+  and exit, or log a recoverable error as a warning and continue. Never log an
+  error that will also be sent or returned as terminal.
 - Treat user-facing errors as product output. Write a short plain-language
   summary followed by indented, labeled context and an actionable `hint:` when
   one exists. Omit `hint:` entirely when the hint is empty.
 - Use precise labels that explain the value, such as `expected path:` rather
   than a generic `path:` when reporting a missing expected file.
 - Return errors from lower layers instead of printing or logging them. Render
-  each error once at the command boundary; do not log an error and also return
-  it.
+  each terminal error exactly once at the command boundary; do not log an error
+  and also return or send it as terminal.
 - Classify OS and third-party failures at the nearest semantic boundary and
   wrap the original cause so `errors.Is` and `errors.As` continue to work.
 - Use the repository's structured diagnostic error type for user-facing
-  failures. Its `Error()` method is the default human renderer; raw wrapped
-  causes are reserved for explicit debug output rather than normal CLI output.
+  failures. Its `Error()` method is the default human renderer. When a failure
+  has an actionable hint, render the hint and keep the wrapped cause available
+  for inspection. When no actionable hint exists, render the wrapped cause as
+  labeled `system error:` context instead of hiding it.
 - Keep messages deterministic, preserve approved wording, and add exact-output
   tests for new or changed diagnostics. Never include secrets or resolved
   credential values in errors, hints, or debug context.
