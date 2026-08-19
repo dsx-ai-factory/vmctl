@@ -20,6 +20,13 @@
 - If the `vm` CLI cannot perform a required workflow, stop and report the CLI
   limitation instead of working around it with lower-level tools.
 
+## Client packages
+
+- Reserve `internal/clients/` for adapters that directly invoke or communicate
+  with third-party tools. Keep internal orchestration, discovery, validation,
+  readiness, and domain logic outside `internal/clients/`, even when tests use
+  mocks or dry-run implementations for that logic.
+
 ## Version control
 
 - Do not push commits or branches automatically. Run `git push` only when the
@@ -29,13 +36,22 @@
 ## Error handling
 
 - Every function or method that calls another function which can return an
-  error must also return an `error` as its final result. Do not swallow an
-  error by converting it only into a status, boolean, empty value, log message,
-  or user-facing string; return the error so callers retain the original cause.
+  error must either return an `error` as its final result or fully handle the
+  error at that boundary. Handling means rendering it once at a command or
+  process boundary, logging it as a recoverable warning before continuing, or
+  sending it as a terminal asynchronous error before exiting. This requirement
+  also applies when a language- or interface-mandated signature, such as
+  `main()`, `Error() string`, a deferred callback, or a goroutine entry point,
+  cannot return an error. Do not discard an error with `_` or convert it only
+  into a status, boolean, empty value, log message, or user-facing string.
 - Providers must classify every OS, third-party, transport, and protocol error
   into the repository's structured diagnostic error type at the provider
   boundary. Preserve the original cause with wrapping so `errors.Is` and
   `errors.As` continue to work; never return only a provider status or message.
+- At probe provider boundaries, invalid configuration, unavailable dependency,
+  and protocol-violation sentinels are terminal. Transport-unavailable
+  sentinels are retryable. Cleanup-failed sentinels are recoverable only when
+  the owning runner logs the failure as a warning immediately before retrying.
 - Asynchronous runners own retry policy. For each error, decide whether it is
   terminal or recoverable: send a terminal error on the runner's error channel
   and exit, or log a recoverable error as a warning and continue. Never log an
