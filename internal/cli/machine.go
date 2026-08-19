@@ -54,6 +54,11 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 	if options.attach {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "attached mode is not supported", Fields: []diagnostic.Field{{Label: "option", Value: "--attach"}}, Hint: "omit '--attach' to start the machine in detached mode"})
 	}
+	if options.readyTimeout <= 0 {
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "readiness timeout must be positive", Fields: []diagnostic.Field{
+			{Label: "option", Value: "--ready-timeout"}, {Label: "received value", Value: options.readyTimeout.String()}, {Label: "expected", Value: "a duration greater than zero"},
+		}})
+	}
 	image, err := c.Store.ResolveImage(ctx, args[0])
 	if err != nil {
 		return c.fail(err)
@@ -76,9 +81,9 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	nics, err := buildMachineNICs(ctx, c.Store, id, options.name, options.networks, options.ips, options.macs)
+	operationCtx, operationCancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer operationCancel()
+	nics, err := buildMachineNICs(operationCtx, c.Store, id, options.name, options.networks, options.ips, options.macs)
 	if err != nil {
 		return c.fail(err)
 	}
@@ -104,10 +109,11 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 		Machine: machine, Image: &image, Start: true,
 		StartOptions: vmbackend.StartOptions{WaitForCloudInit: options.waitReady},
 	}
-	running, err := service.Create(ctx, request)
+	running, err := service.Create(operationCtx, request)
 	if err != nil {
 		return c.fail(err)
 	}
+	operationCancel()
 	if options.waitReady {
 		readyCtx, readyCancel := context.WithTimeout(ctx, options.readyTimeout)
 		defer readyCancel()

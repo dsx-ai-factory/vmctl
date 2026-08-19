@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,18 @@ import (
 	"github.com/awrenn/vm/internal/state"
 	"github.com/google/go-containerregistry/pkg/registry"
 )
+
+type deadlineReadyWaiter struct {
+	deadline time.Time
+	observed time.Time
+	ok       bool
+}
+
+func (w *deadlineReadyWaiter) Wait(ctx context.Context, _ domain.Machine) error {
+	w.observed = time.Now()
+	w.deadline, w.ok = ctx.Deadline()
+	return nil
+}
 
 func TestBuildImagesAndRun(t *testing.T) {
 	var stdout, stderr bytes.Buffer
@@ -51,6 +64,74 @@ func TestBuildImagesAndRun(t *testing.T) {
 	}
 	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || len(machine.NICs) != 1 || machine.NICs[0].NetworkName != "default" {
 		t.Fatalf("unexpected machine: %#v", machine)
+	}
+}
+
+func TestRunReadinessTimeoutStartsAfterMachineCreation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.New(t.TempDir())
+	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
+	c.Backend, c.Network, c.Reconciler = &fakeVMBackend{}, nil, nil
+	ready := &deadlineReadyWaiter{}
+	c.Ready = ready
+	artifact := filepath.Join(t.TempDir(), "base.qcow2")
+	if err := os.WriteFile(artifact, []byte("test image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.AddImage(t.Context(), domain.Image{
+		ID: "11111111-1111-4111-8111-111111111111", Tag: "demo/base", DiskPath: artifact,
+		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run(context.Background(), []string{"run", "--name", "node", "--wait-ready", "--ready-timeout", "30m", "demo/base"}); code != 0 {
+		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
+	}
+	if !ready.ok {
+		t.Fatal("readiness context has no deadline")
+	}
+	if remaining := ready.deadline.Sub(ready.observed); remaining < 29*time.Minute || remaining > 30*time.Minute {
+		t.Fatalf("readiness deadline = %s after readiness began, want an independent 30m window", remaining)
+	}
+}
+
+func TestRunRejectsNonPositiveReadinessTimeoutBeforeMutation(t *testing.T) {
+	for _, value := range []string{"0s", "-1s"} {
+		t.Run(value, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			c := New(&stdout, &stderr)
+			c.Store = state.New(t.TempDir())
+			cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
+			backend := &fakeVMBackend{}
+			c.Disk = cloner
+			c.Backend, c.Network, c.Reconciler = backend, nil, nil
+			c.Ready = &fakeReadyWaiter{}
+			if err := c.Store.AddImage(t.Context(), domain.Image{
+				ID: "11111111-1111-4111-8111-111111111111", Tag: "demo/base", DiskPath: "/images/base.qcow2",
+				Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if code := c.Run(t.Context(), []string{"run", "--name", "node", "--wait-ready", "--ready-timeout=" + value, "demo/base"}); code != 2 {
+				t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
+			}
+			want := "vm: readiness timeout must be positive\n" +
+				"  option: --ready-timeout\n" +
+				"  received value: " + value + "\n" +
+				"  expected: a duration greater than zero\n"
+			if stderr.String() != want {
+				t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+			}
+			if backend.started || len(cloner.images) != 0 {
+				t.Fatalf("invalid timeout mutated runtime: backend started = %t, cloned disks = %d", backend.started, len(cloner.images))
+			}
+			if machines, err := c.Store.List(t.Context()); err != nil || len(machines) != 0 {
+				t.Fatalf("invalid timeout machines = %#v, err = %v", machines, err)
+			}
+		})
 	}
 }
 
