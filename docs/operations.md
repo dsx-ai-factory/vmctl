@@ -58,10 +58,12 @@ their first effect and retain only private action lists.
   dependency order, waits when requested, and finally inspects export drift.
 - `Stop` validates every selected machine before stopping machines in reverse
   dependency order.
-- `Down` snapshots all owned machines and networks, validates pair and
-  attachment dependencies, rechecks the set, stops or kills machines in
-  reverse dependency order, destroys machines, and deletes networks in
-  deterministic reverse-name order.
+- `Down` snapshots the declared owned machines and networks, reports same-stack
+  resources omitted from the file as retained orphans, validates pair and
+  attachment dependencies, rechecks the selected set, stops or kills machines
+  in reverse dependency order, destroys machines, and deletes networks in
+  deterministic reverse-name order. `--remove-orphans` expands the selected
+  and rechecked set to every resource carrying the stack ownership marker.
 
 Stack work is intentionally not one transaction. Completed earlier effects
 remain visible when a later effect fails, and retry resumes from current saved

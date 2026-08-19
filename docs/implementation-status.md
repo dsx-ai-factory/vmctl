@@ -157,9 +157,12 @@ acceptance evidence remains below; planned work and dependencies are indexed in
   and cleans partial disk/config storage while retaining cleanup failures.
   Network create/destroy share one service across direct CLI and stack paths,
   with explicit ownership policy and row restoration after runtime cleanup
-  failure. Stack methods recheck whole resource sets and dependencies before
-  their first effect; package tests cover conflicts, compensation failures,
-  retry-preserving removal, and incomplete post-mutation observation.
+  failure. Stack teardown selects declared owned resources by default, reports
+  omitted same-stack resources as retained orphans, and expands to a rechecked
+  complete ownership set only with `--remove-orphans`. Stack methods recheck
+  selected resource sets and dependencies before their first effect; package
+  tests cover conflicts, compensation failures, retry-preserving removal, and
+  incomplete post-mutation observation.
 - Direct image deletion and prune own version/dependency resolution, forced
   machine destruction, transactional catalog checks, shared-artifact
   retention, filesystem deletion safety, and orphan diagnostics. Direct and

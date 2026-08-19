@@ -255,7 +255,8 @@ func (c *CLI) harness() *urfavecli.Command {
 			args := append([]string{name}, command.Args().Slice()...)
 			return c.stack(ctx, args, stackOptions{
 				file: command.String("f"), buildImages: command.Bool("build"), forceDown: command.Bool("force"),
-				checkHealth: command.Bool("check"), quiet: command.Bool("quiet"), checkTimeout: command.Duration("timeout"),
+				removeOrphans: command.Bool("remove-orphans"),
+				checkHealth:   command.Bool("check"), quiet: command.Bool("quiet"), checkTimeout: command.Duration("timeout"),
 			})
 		}, options...)
 	}
@@ -276,7 +277,9 @@ func (c *CLI) harness() *urfavecli.Command {
 				boolOption("check", "actively check VM health probes"), boolOption("quiet", "print stable name and health fields only", "q"),
 				durationOption("timeout", 2*time.Minute, "overall health-check deadline")), "ls"),
 			stackLeaf("stop", "stop stack machines", "[machine...]"),
-			stackLeaf("down", "destroy a stack", "", boolOption("force", "force immediate termination of running VMs")),
+			stackLeaf("down", "destroy a stack", "",
+				boolOption("force", "force immediate termination of running VMs"),
+				boolOption("remove-orphans", "also destroy stack-owned resources absent from the file")),
 		},
 	}
 

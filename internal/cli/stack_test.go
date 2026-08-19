@@ -196,6 +196,18 @@ vms:
 	if code := c.Run(t.Context(), []string{"network", "destroy", "lab"}); code != 1 {
 		t.Fatalf("imperative destroy of stack network code = %d, want 1", code)
 	}
+	if err := c.Store.Add(t.Context(), domain.Machine{
+		ID: "retired-id", Name: "retired", Image: "demo/base", Stack: "demo", State: domain.MachineStopped,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.AddNetwork(t.Context(), domain.Network{
+		ID: "retired-network-id", Name: "retired-network", Bridge: "vmbretired", MTU: 1500, Stack: "demo",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
 	if code := c.Run(t.Context(), []string{"stack", "down", "-f", configPath}); code != 0 {
 		t.Fatalf("stack down code = %d, stderr = %q", code, stderr.String())
 	}
@@ -205,8 +217,38 @@ vms:
 	if _, err := c.Store.Resolve(t.Context(), "first"); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("stack machine remains: %v", err)
 	}
+	if _, err := c.Store.Resolve(t.Context(), "retired"); err != nil {
+		t.Fatalf("stack down removed orphan machine: %v", err)
+	}
+	if _, err := c.Store.ResolveNetwork(t.Context(), "retired-network"); err != nil {
+		t.Fatalf("stack down removed orphan network: %v", err)
+	}
+	wantWarning := "warning: stack has retained orphan resources\n" +
+		"  stack: demo\n" +
+		"  source: " + configPath + "\n" +
+		"  machines: retired\n" +
+		"  networks: retired-network\n" +
+		"  hint: rerun with '--remove-orphans' to delete them\n"
+	if stderr.String() != wantWarning {
+		t.Fatalf("stack down warning = %q, want %q", stderr.String(), wantWarning)
+	}
 	if len(vmBackend.unpublished) != 0 {
 		t.Fatalf("stack down tried live unpublish after stopping QEMU: %#v", vmBackend.unpublished)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "down", "--remove-orphans", "-f", configPath}); code != 0 {
+		t.Fatalf("stack down --remove-orphans code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := c.Store.Resolve(t.Context(), "retired"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("orphan machine remains after explicit removal: %v", err)
+	}
+	if _, err := c.Store.ResolveNetwork(t.Context(), "retired-network"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("orphan network remains after explicit removal: %v", err)
+	}
+	if strings.Contains(stderr.String(), "retained orphan resources") {
+		t.Fatalf("explicit orphan removal emitted retention warning: %q", stderr.String())
 	}
 }
 

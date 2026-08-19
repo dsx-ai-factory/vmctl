@@ -18,12 +18,13 @@ import (
 )
 
 type stackOptions struct {
-	file         string
-	buildImages  bool
-	forceDown    bool
-	checkHealth  bool
-	quiet        bool
-	checkTimeout time.Duration
+	file          string
+	buildImages   bool
+	forceDown     bool
+	removeOrphans bool
+	checkHealth   bool
+	quiet         bool
+	checkTimeout  time.Duration
 }
 
 func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) int {
@@ -89,7 +90,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	case "stop":
 		return c.stackStop(ctx, config, positionals)
 	case "down":
-		return c.stackDown(ctx, config, options.forceDown)
+		return c.stackDown(ctx, config, options.forceDown, options.removeOrphans)
 	}
 	return 2
 }
@@ -410,16 +411,34 @@ func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []s
 	return 0
 }
 
-func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force bool) int {
+func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force, removeOrphans bool) int {
 	service := c.stackService()
-	result, err := service.Down(ctx, config, vmstack.DownOptions{Force: force, Source: config.Source})
+	result, err := service.Down(ctx, config, vmstack.DownOptions{
+		Force: force, RemoveOrphans: removeOrphans, Source: config.Source,
+	})
 	if err != nil {
 		return c.fail(err)
 	}
 	for _, id := range result.ResourceIDs {
 		fmt.Fprintln(c.Stdout, id)
 	}
+	c.printStackOrphanWarning(config, result)
 	return 0
+}
+
+func (c *CLI) printStackOrphanWarning(config vmstack.Config, result vmstack.Result) {
+	if len(result.OrphanMachines) == 0 && len(result.OrphanNetworks) == 0 {
+		return
+	}
+	fmt.Fprintln(c.Stderr, "warning: stack has retained orphan resources")
+	fmt.Fprintf(c.Stderr, "  stack: %s\n  source: %s\n", config.Name, config.Source)
+	if len(result.OrphanMachines) != 0 {
+		fmt.Fprintf(c.Stderr, "  machines: %s\n", strings.Join(result.OrphanMachines, ", "))
+	}
+	if len(result.OrphanNetworks) != 0 {
+		fmt.Fprintf(c.Stderr, "  networks: %s\n", strings.Join(result.OrphanNetworks, ", "))
+	}
+	fmt.Fprintln(c.Stderr, "  hint: rerun with '--remove-orphans' to delete them")
 }
 
 func (c *CLI) privilegedVMCommand(arguments ...string) (string, error) {

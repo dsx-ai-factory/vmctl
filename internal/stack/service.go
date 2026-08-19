@@ -90,11 +90,16 @@ type machineAction struct {
 }
 
 type stackChange struct {
-	operation stackOperation
-	target    stackTarget
-	networks  []networkAction
-	machines  []machineAction
-	force     bool
+	operation      stackOperation
+	target         stackTarget
+	networks       []networkAction
+	machines       []machineAction
+	force          bool
+	removeOrphans  bool
+	machineScope   map[string]struct{}
+	networkScope   map[string]struct{}
+	orphanMachines []string
+	orphanNetworks []string
 }
 
 type UpTargets struct {
@@ -140,12 +145,15 @@ type UpRequest struct {
 }
 
 type DownOptions struct {
-	Force  bool
-	Source string
+	Force         bool
+	RemoveOrphans bool
+	Source        string
 }
 
 type Result struct {
-	ResourceIDs []string
+	ResourceIDs    []string
+	OrphanMachines []string
+	OrphanNetworks []string
 }
 
 func (s StackService) ResolveUp(ctx context.Context, config Config) (UpTargets, error) {
@@ -454,23 +462,64 @@ func (s StackService) resolveDownActions(ctx context.Context, config Config, opt
 	if err != nil {
 		return stackChange{}, err
 	}
-	ownedMachines := make(map[string]domain.Machine)
+	allOwnedMachines := make(map[string]domain.Machine)
 	for _, machine := range machines {
 		if machine.Stack == config.Name {
-			ownedMachines[machine.Name] = machine
+			allOwnedMachines[machine.Name] = machine
 		}
 	}
-	ownedNetworks := make(map[string]domain.Network)
+	allOwnedNetworks := make(map[string]domain.Network)
 	for _, network := range networks {
 		if network.Stack == config.Name {
-			ownedNetworks[network.Name] = network
+			allOwnedNetworks[network.Name] = network
 		}
 	}
-	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines); err != nil {
+	machineScope := make(map[string]struct{}, len(config.VMs)+len(allOwnedMachines))
+	for name := range config.VMs {
+		machineScope[name] = struct{}{}
+	}
+	networkScope := make(map[string]struct{}, len(config.Networks)+len(allOwnedNetworks))
+	for localName, network := range config.Networks {
+		if !network.External {
+			networkScope[NetworkName(localName, network)] = struct{}{}
+		}
+	}
+	if options.RemoveOrphans {
+		for name := range allOwnedMachines {
+			machineScope[name] = struct{}{}
+		}
+		for name := range allOwnedNetworks {
+			networkScope[name] = struct{}{}
+		}
+	}
+	ownedMachines := make(map[string]domain.Machine, len(allOwnedMachines))
+	var orphanMachines []string
+	for name, machine := range allOwnedMachines {
+		if _, selected := machineScope[name]; selected {
+			ownedMachines[name] = machine
+		} else {
+			orphanMachines = append(orphanMachines, name)
+		}
+	}
+	ownedNetworks := make(map[string]domain.Network, len(allOwnedNetworks))
+	var orphanNetworks []string
+	for name, network := range allOwnedNetworks {
+		if _, selected := networkScope[name]; selected {
+			ownedNetworks[name] = network
+		} else {
+			orphanNetworks = append(orphanNetworks, name)
+		}
+	}
+	sort.Strings(orphanMachines)
+	sort.Strings(orphanNetworks)
+	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines, config.Name, options.RemoveOrphans); err != nil {
 		return stackChange{}, err
 	}
 	change := stackChange{
-		operation: downOperation, target: stackTarget{StackName: config.Name, Source: config.Source}, force: options.Force,
+		operation: downOperation, target: stackTarget{StackName: config.Name, Source: config.Source},
+		force: options.Force, removeOrphans: options.RemoveOrphans,
+		machineScope: machineScope, networkScope: networkScope,
+		orphanMachines: orphanMachines, orphanNetworks: orphanNetworks,
 	}
 	for _, machine := range orderedOwnedMachines(config, ownedMachines) {
 		action := actionStop
@@ -502,7 +551,10 @@ func (s StackService) executeDown(ctx context.Context, change stackChange) (Resu
 	if err := s.validateDownSnapshot(ctx, change); err != nil {
 		return Result{}, err
 	}
-	result := Result{}
+	result := Result{
+		OrphanMachines: append([]string(nil), change.orphanMachines...),
+		OrphanNetworks: append([]string(nil), change.orphanNetworks...),
+	}
 	for _, action := range change.machines {
 		if action.CurrentState == domain.MachineStopped {
 			continue
@@ -527,7 +579,9 @@ func (s StackService) executeDown(ctx context.Context, change stackChange) (Resu
 		result.ResourceIDs = append(result.ResourceIDs, machine.ID)
 	}
 	for _, action := range change.networks {
-		if err := s.Runtime.DestroyNetwork(ctx, action.Network, DownOptions{Force: change.force, Source: change.target.Source}); err != nil {
+		if err := s.Runtime.DestroyNetwork(ctx, action.Network, DownOptions{
+			Force: change.force, RemoveOrphans: change.removeOrphans, Source: change.target.Source,
+		}); err != nil {
 			return result, err
 		}
 		result.ResourceIDs = append(result.ResourceIDs, action.Network.ID)
@@ -631,41 +685,69 @@ func (s StackService) validateDownSnapshot(ctx context.Context, change stackChan
 	for _, action := range change.networks {
 		expectedNetworks[action.Network.Name] = action
 	}
-	ownedMachines := make(map[string]domain.Machine)
+	allMachinesByName := make(map[string]domain.Machine, len(machines))
 	for _, machine := range machines {
-		if machine.Stack != change.target.StackName {
+		allMachinesByName[machine.Name] = machine
+	}
+	ownedMachines := make(map[string]domain.Machine, len(expectedMachines))
+	for name := range change.machineScope {
+		current, exists := allMachinesByName[name]
+		action, expected := expectedMachines[name]
+		if !expected {
+			if exists && current.Stack == change.target.StackName {
+				return staleStack("machine", name, "a previously absent machine appeared")
+			}
 			continue
 		}
-		action, ok := expectedMachines[machine.Name]
-		if !ok || action.ID != machine.ID || action.CurrentState != machine.State {
-			return staleStack("machine", machine.Name, "owned machine set or lifecycle state changed")
+		if !exists || current.ID != action.ID || current.Stack != change.target.StackName || current.State != action.CurrentState {
+			return staleStack("machine", name, "owned machine identity, ownership, or lifecycle state changed")
 		}
-		ownedMachines[machine.Name] = machine
+		ownedMachines[name] = current
 	}
-	if len(ownedMachines) != len(expectedMachines) {
-		return staleStack("stack", change.target.StackName, "an owned machine disappeared")
+	if change.removeOrphans {
+		for _, machine := range machines {
+			if machine.Stack == change.target.StackName {
+				if _, expected := expectedMachines[machine.Name]; !expected {
+					return staleStack("machine", machine.Name, "owned machine set changed")
+				}
+			}
+		}
 	}
-	ownedNetworks := make(map[string]domain.Network)
+	allNetworksByName := make(map[string]domain.Network, len(networks))
 	for _, network := range networks {
-		if network.Stack != change.target.StackName {
+		allNetworksByName[network.Name] = network
+	}
+	ownedNetworks := make(map[string]domain.Network, len(expectedNetworks))
+	for name := range change.networkScope {
+		current, exists := allNetworksByName[name]
+		action, expected := expectedNetworks[name]
+		if !expected {
+			if exists && current.Stack == change.target.StackName {
+				return staleStack("network", name, "a previously absent network appeared")
+			}
 			continue
 		}
-		action, ok := expectedNetworks[network.Name]
-		if !ok || action.Network != network {
-			return staleStack("network", network.Name, "owned network set or configuration changed")
+		if !exists || current != action.Network {
+			return staleStack("network", name, "owned network identity, ownership, or configuration changed")
 		}
-		ownedNetworks[network.Name] = network
+		ownedNetworks[name] = current
 	}
-	if len(ownedNetworks) != len(expectedNetworks) {
-		return staleStack("stack", change.target.StackName, "an owned network disappeared")
+	if change.removeOrphans {
+		for _, network := range networks {
+			if network.Stack == change.target.StackName {
+				if _, expected := expectedNetworks[network.Name]; !expected {
+					return staleStack("network", network.Name, "owned network set changed")
+				}
+			}
+		}
 	}
-	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines); err != nil {
+	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines, change.target.StackName, change.removeOrphans); err != nil {
 		return err
 	}
 	return nil
 }
 
-func (s StackService) validateNetworkDependencies(ctx context.Context, ownedMachines map[string]domain.Machine, ownedNetworks map[string]domain.Network, allMachines []domain.Machine) error {
+func (s StackService) validateNetworkDependencies(ctx context.Context, ownedMachines map[string]domain.Machine, ownedNetworks map[string]domain.Network, allMachines []domain.Machine, stackName string, removeOrphans bool) error {
 	pairs, err := s.Store.ListNetworkPairs(ctx)
 	if err != nil {
 		return err
@@ -676,7 +758,7 @@ func (s StackService) validateNetworkDependencies(ctx context.Context, ownedMach
 				return networkPairDependency(s.Store.Dir(), network.Name, pair.ID)
 			}
 		}
-		var attached []string
+		var attached, retainedOrphans []string
 		for _, machine := range allMachines {
 			if _, removed := ownedMachines[machine.Name]; removed {
 				continue
@@ -684,13 +766,23 @@ func (s StackService) validateNetworkDependencies(ctx context.Context, ownedMach
 			for _, nic := range machine.NICs {
 				if nic.NetworkID == network.ID || nic.NetworkName == network.Name {
 					attached = append(attached, machine.Name)
+					if machine.Stack == stackName && !removeOrphans {
+						retainedOrphans = append(retainedOrphans, machine.Name)
+					}
 					break
 				}
 			}
 		}
 		if len(attached) != 0 {
 			sort.Strings(attached)
-			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while machines use it", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "attached machines", Lines: attached}}, Hint: "destroy the attached machines before deleting the network"}
+			fields := []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "attached machines", Lines: attached}}
+			hint := "destroy or detach the attached machines before deleting the network"
+			if len(retainedOrphans) != 0 {
+				sort.Strings(retainedOrphans)
+				fields = append(fields, diagnostic.Field{Label: "retained orphan machines", Lines: retainedOrphans})
+				hint = "rerun stack teardown with '--remove-orphans'; detach any remaining listed machines first"
+			}
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while machines use it", Fields: fields, Hint: hint}
 		}
 	}
 	return nil

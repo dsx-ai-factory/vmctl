@@ -119,10 +119,15 @@ vms:
 or starts machines. Repeating an unchanged `up` does not rebuild or replace
 resources. A conflicting resource or a changed immutable definition fails
 with instructions to run `down`; convergence never silently replaces a disk.
-`stack down` stops and deletes only resources carrying the selected stack's
-ownership marker. Images are retained. Imperative lifecycle and shell commands
-work on stack VMs, while imperative destruction of owned machines or networks
-is rejected so cleanup stays stack-scoped.
+`stack down` stops and deletes only stack-owned machines and networks declared
+by the selected file. A resource carrying the same stack ownership marker but
+absent from the file is retained as an orphan and reported after successful
+teardown. Pass `--remove-orphans` to include those omitted resources in the
+destruction set. External and merely referenced networks are always retained,
+and images are retained. `--force` controls immediate VM termination
+independently of orphan selection. Imperative lifecycle and shell commands work
+on stack VMs, while imperative destruction of owned machines or networks is
+rejected so cleanup stays stack-scoped.
 
 Plain `stack ps` reads runtime and cached state without contacting guests.
 `stack ps --check` performs a one-shot health check for each running,

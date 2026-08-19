@@ -297,7 +297,11 @@ func TestStackDownRejectsNetworkPairBeforeStoppingMachine(t *testing.T) {
 	}
 	runtime := &recordingRuntime{}
 	service := NewStackService(store, runtime)
-	_, err := service.Down(t.Context(), Config{Name: "demo"}, DownOptions{})
+	_, err := service.Down(t.Context(), Config{
+		Name:     "demo",
+		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
+		VMs:      map[string]VMConfig{"node": {}},
+	}, DownOptions{})
 	if err == nil || !strings.Contains(err.Error(), "network cannot be deleted while it belongs to a pair") {
 		t.Fatalf("Down error = %v", err)
 	}
@@ -317,7 +321,11 @@ func TestStackDownRechecksNetworkDependenciesBeforeStoppingMachine(t *testing.T)
 	}
 	runtime := &recordingRuntime{}
 	service := NewStackService(store, runtime)
-	change, err := service.resolveDownActions(t.Context(), Config{Name: "demo", VMs: map[string]VMConfig{"node": {}}}, DownOptions{})
+	change, err := service.resolveDownActions(t.Context(), Config{
+		Name:     "demo",
+		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
+		VMs:      map[string]VMConfig{"node": {}},
+	}, DownOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,6 +345,30 @@ func TestStackDownRechecksNetworkDependenciesBeforeStoppingMachine(t *testing.T)
 	}
 	if len(runtime.events) != 0 {
 		t.Fatalf("concurrent dependency caused runtime effects: %#v", runtime.events)
+	}
+}
+
+func TestStackDownRemoveOrphansRejectsConcurrentOwnedResource(t *testing.T) {
+	store := state.New(t.TempDir())
+	if err := store.Add(t.Context(), domain.Machine{ID: "current-id", Name: "current", Stack: "demo", State: domain.MachineRunning}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"current": {}}}
+	change, err := service.resolveDownActions(t.Context(), config, DownOptions{RemoveOrphans: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), domain.Machine{ID: "late-id", Name: "late", Stack: "demo", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := service.executeDown(t.Context(), change); !errors.Is(err, ErrStackChanged) {
+		t.Fatalf("executeDown error = %v, want ErrStackChanged", err)
+	}
+	if len(runtime.events) != 0 {
+		t.Fatalf("concurrent resource caused runtime effects: %#v", runtime.events)
 	}
 }
 
@@ -362,7 +394,7 @@ func TestStackDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
 	service := NewStackService(store, runtime)
 	config := Config{Name: "demo", VMs: map[string]VMConfig{
 		"first": {}, "second": {DependsOn: []string{"first"}},
-	}}
+	}, Networks: map[string]NetworkConfig{"a": {MTU: 1500}, "z": {MTU: 1500}}}
 	if _, err := service.Down(t.Context(), config, DownOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -373,6 +405,132 @@ func TestStackDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
 	}
 	if !reflect.DeepEqual(runtime.events, want) {
 		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+}
+
+func TestStackDownRetainsOwnedResourcesMissingFromManifestByDefault(t *testing.T) {
+	store := state.New(t.TempDir())
+	for _, machine := range []domain.Machine{
+		{ID: "current-id", Name: "current", Stack: "demo", State: domain.MachineRunning},
+		{ID: "retired-id", Name: "retired", Stack: "demo", State: domain.MachineRunning},
+	} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, network := range []domain.Network{
+		{ID: "active-id", Name: "active", Stack: "demo", MTU: 1500},
+		{ID: "retired-network-id", Name: "retired-network", Stack: "demo", MTU: 1500},
+	} {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{
+		Name:     "demo",
+		Networks: map[string]NetworkConfig{"active": {MTU: 1500}},
+		VMs:      map[string]VMConfig{"current": {}},
+	}
+
+	result, err := service.Down(t.Context(), config, DownOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"stop:current-id", "destroy-machine:current-id", "destroy-network:active"}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want declared resources only %#v", runtime.events, want)
+	}
+	if want := []string{"retired"}; !reflect.DeepEqual(result.OrphanMachines, want) {
+		t.Fatalf("orphan machines = %#v, want %#v", result.OrphanMachines, want)
+	}
+	if want := []string{"retired-network"}; !reflect.DeepEqual(result.OrphanNetworks, want) {
+		t.Fatalf("orphan networks = %#v, want %#v", result.OrphanNetworks, want)
+	}
+}
+
+func TestStackDownRemoveOrphansIncludesOwnedResourcesMissingFromManifest(t *testing.T) {
+	store := state.New(t.TempDir())
+	for _, machine := range []domain.Machine{
+		{ID: "current-id", Name: "current", Stack: "demo", State: domain.MachineRunning},
+		{ID: "retired-id", Name: "retired", Stack: "demo", State: domain.MachineRunning},
+	} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, network := range []domain.Network{
+		{ID: "active-id", Name: "active", Stack: "demo", MTU: 1500},
+		{ID: "retired-network-id", Name: "retired-network", Stack: "demo", MTU: 1500},
+	} {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{
+		Name:     "demo",
+		Networks: map[string]NetworkConfig{"active": {MTU: 1500}},
+		VMs:      map[string]VMConfig{"current": {}},
+	}
+
+	result, err := service.Down(t.Context(), config, DownOptions{RemoveOrphans: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"stop:current-id", "stop:retired-id",
+		"destroy-machine:current-id", "destroy-machine:retired-id",
+		"destroy-network:retired-network", "destroy-network:active",
+	}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want complete owned set %#v", runtime.events, want)
+	}
+	if len(result.OrphanMachines) != 0 || len(result.OrphanNetworks) != 0 {
+		t.Fatalf("removed resources reported as orphans: machines=%#v networks=%#v", result.OrphanMachines, result.OrphanNetworks)
+	}
+}
+
+func TestStackDownExplainsRetainedOrphanNetworkDependency(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Stack: "demo", MTU: 1500}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	orphan := domain.Machine{
+		ID: "orphan-id", Name: "retired", Stack: "demo", State: domain.MachineStopped,
+		NICs: []domain.MachineNIC{{NetworkID: network.ID, NetworkName: network.Name}},
+	}
+	if err := store.Add(t.Context(), orphan); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", Networks: map[string]NetworkConfig{"lab": {MTU: 1500}}}
+
+	_, err := service.Down(t.Context(), config, DownOptions{})
+	wantError := "network cannot be deleted while machines use it\n" +
+		"  network: lab\n" +
+		"  attached machines:\n" +
+		"    retired\n" +
+		"  retained orphan machines:\n" +
+		"    retired\n" +
+		"  hint: rerun stack teardown with '--remove-orphans'; detach any remaining listed machines first"
+	if err == nil || err.Error() != wantError {
+		t.Fatalf("Down error = %q, want %q", err, wantError)
+	}
+	if len(runtime.events) != 0 {
+		t.Fatalf("dependency failure mutated runtime: %#v", runtime.events)
+	}
+
+	if _, err := service.Down(t.Context(), config, DownOptions{RemoveOrphans: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []string{"destroy-machine:orphan-id", "destroy-network:lab"}
+	if !reflect.DeepEqual(runtime.events, wantEvents) {
+		t.Fatalf("events = %#v, want explicit orphan removal %#v", runtime.events, wantEvents)
 	}
 }
 

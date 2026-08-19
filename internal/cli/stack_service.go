@@ -126,6 +126,9 @@ func (r *stackRuntime) DestroyNetwork(ctx context.Context, network domain.Networ
 		if options.Force {
 			arguments = append(arguments, "--force")
 		}
+		if options.RemoveOrphans {
+			arguments = append(arguments, "--remove-orphans")
+		}
 		arguments = append(arguments, "-f", options.Source)
 		retry, executableErr := r.cli.privilegedVMCommand(arguments...)
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to delete the stack network", Fields: []diagnostic.Field{{Label: "network", Value: cleanup.Network.Name}, {Label: "required capability", Value: privilege.RequiredCapability()}, {Label: "recovery", Value: "the network record was restored"}}, Hint: fmt.Sprintf("retry stack destruction with '%s'", retry), Cause: err, Related: []error{executableErr}}

@@ -224,6 +224,7 @@ func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 	}{
 		{name: "run", args: []string{"run", "--help"}, want: []string{"vm run", "--ready-timeout", "--network"}},
 		{name: "network create", args: []string{"network", "create", "--help"}, want: []string{"vm network create", "--mtu"}},
+		{name: "stack down", args: []string{"stack", "down", "--help"}, want: []string{"vm stack down", "--remove-orphans"}},
 		{name: "shell", args: []string{"shell", "--help"}, want: []string{"vm shell <machine> [-- <command> [args...]]"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
