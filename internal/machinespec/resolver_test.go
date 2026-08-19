@@ -94,7 +94,7 @@ func TestResolveReportsCurrentCrossFieldDiagnostics(t *testing.T) {
 		{
 			name:  "resources",
 			input: Input{ID: "id", Name: "node", Image: &domain.Image{Tag: "base", CPUs: 0, MemoryMiB: 512}, NICs: []domain.MachineNIC{{NetworkName: "default"}}},
-			want:  "machine resources are invalid\n  machine: node\n  resolved CPUs: 0\n  resolved memory: 512 MiB\n  expected: CPUs and memory greater than zero",
+			want:  "machine resources are invalid\n  machine: node\n  resolved CPUs: 0\n  resolved memory: 512 MiB\n  expected: CPUs and memory greater than zero\n  system error: invalid machine resources",
 			cause: ErrInvalidResources,
 		},
 		{

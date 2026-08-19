@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
+	"os"
 	"strings"
 	"syscall"
 	"time"
@@ -17,27 +20,41 @@ import (
 const maxDetail = 4096
 
 type Provider interface {
-	Check(context.Context, domain.Machine, domain.ProbeSpec) domain.ProbeObservation
+	Check(context.Context, domain.Machine, domain.ProbeSpec) (domain.ProbeObservation, error)
 }
 
 type Runner struct {
 	Providers map[string]Provider
 	Now       func() time.Time
+	// Warn handles a recoverable provider error immediately before Runner
+	// retries it. When nil, Runner writes the warning through the standard
+	// logger so a cleanup failure is never silently discarded.
+	Warn func(error) error
 }
 
-func (r Runner) Check(ctx context.Context, machine domain.Machine, kind string) domain.ProbeObservation {
+var fallbackWarningLogger = log.New(os.Stderr, "", 0)
+
+func (r Runner) Check(ctx context.Context, machine domain.Machine, kind string) (domain.ProbeObservation, error) {
 	spec := selectedSpec(machine.Probes, kind)
 	if spec == nil {
-		return r.observation(machine, kind, domain.ProbeUnknown, "no "+kind+" probe registered", nil)
+		return r.observation(machine, kind, domain.ProbeUnknown, "no "+kind+" probe registered", nil), nil
 	}
 	provider, ok := r.Providers[spec.Provider]
 	if !ok {
-		return r.observation(machine, kind, domain.ProbeUnavailable, "provider "+spec.Provider+" is not installed", nil)
+		observation := r.observation(machine, kind, domain.ProbeUnavailable, "provider "+spec.Provider+" is not installed", nil)
+		return observation, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "configured probe provider is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "provider", Value: spec.Provider}},
+			Hint:   "install or enable the configured provider before retrying",
+			Cause:  classifyProviderFailure(ErrDependencyUnavailable, nil),
+		}
 	}
 	var observation domain.ProbeObservation
+	var checkErr error
 	for attempt := 1; attempt <= spec.Attempts; attempt++ {
+		warnBeforeRetry := false
 		attemptCtx, cancel := context.WithTimeout(ctx, spec.Timeout.Duration())
-		observation = provider.Check(attemptCtx, machine, *spec)
+		observation, checkErr = provider.Check(attemptCtx, machine, *spec)
 		cancel()
 		observation.Kind = kind
 		observation.ObservedAt = r.now()
@@ -45,14 +62,29 @@ func (r Runner) Check(ctx context.Context, machine domain.Machine, kind string) 
 			observation.BootID = machine.Runtime.BootID
 		}
 		observation.Detail = bounded(observation.Detail)
-		if observation.Status == domain.ProbeHealthy || observation.Status == domain.ProbeUnavailable || attempt == spec.Attempts {
-			return observation
+		if checkErr != nil {
+			if isTerminalProviderFailure(checkErr) || !isRetryableProviderFailure(checkErr) {
+				return observation, checkErr
+			}
+			if attempt == spec.Attempts {
+				return observation, checkErr
+			}
+			warnBeforeRetry = isPrimaryProviderFailure(checkErr, ErrCleanupFailed)
+		} else if observation.Status == domain.ProbeHealthy || observation.Status == domain.ProbeUnavailable || attempt == spec.Attempts {
+			return observation, checkErr
 		}
 		if !waitInterval(ctx, spec.Interval.Duration()) {
-			return r.observation(machine, kind, domain.ProbeUnhealthy, probeContextReason(ctx), nil)
+			detail, waitErr := probeContextReason(ctx)
+			observation = r.observation(machine, kind, domain.ProbeUnhealthy, detail, nil)
+			return observation, diagnostic.WithRelated(waitErr, checkErr)
+		}
+		if warnBeforeRetry {
+			if warnErr := r.warn(checkErr); warnErr != nil {
+				return observation, warningWriteError(warnErr, checkErr)
+			}
 		}
 	}
-	return observation
+	return observation, checkErr
 }
 
 func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (domain.ProbeObservation, error) {
@@ -70,15 +102,23 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 		requiredReboots = 1
 	}
 	seenReady, online, reboots := false, false, 0
+	var lastCheckErr error
 	for {
-		observation := r.Check(ctx, machine, kind)
-		if observation.Status == domain.ProbeUnavailable {
-			return observation, unavailableCheckError(machine, kind, spec.Provider, observation.Detail)
+		warnBeforeRetry := false
+		observation, checkErr := r.Check(ctx, machine, kind)
+		if checkErr != nil {
+			if isTerminalProviderFailure(checkErr) || !isRetryableProviderFailure(checkErr) {
+				return observation, checkErr
+			}
+			lastCheckErr = checkErr
+			warnBeforeRetry = isPrimaryProviderFailure(checkErr, ErrCleanupFailed)
+		} else if observation.Status == domain.ProbeUnavailable {
+			return observation, unavailableCheckError(machine, kind, spec.Provider, observation.Detail, nil)
 		}
 		if spec.Provider == "cloud-init" && observation.Status == domain.ProbeUnhealthy && observation.Detail == "cloud-init failure marker received" {
 			return observation, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cloud-init reported a readiness failure", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "inspect the machine console or cloud-init logs"}
 		}
-		if observation.Status == domain.ProbeHealthy {
+		if observation.Status == domain.ProbeHealthy && checkErr == nil {
 			if kind != "readiness" || spec.Provider != "ssh" || requiredReboots == 0 || reboots >= requiredReboots {
 				return observation, nil
 			}
@@ -88,14 +128,20 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 			online = false
 		}
 		if !waitInterval(ctx, spec.Interval.Duration()) {
-			observation = r.observation(machine, kind, domain.ProbeUnhealthy, probeContextReason(ctx), nil)
+			detail, waitErr := probeContextReason(ctx)
+			observation = r.observation(machine, kind, domain.ProbeUnhealthy, detail, nil)
 			summary := "machine did not become " + map[string]string{"readiness": "ready", "health": "healthy"}[kind] + " before the timeout"
-			return observation, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "provider", Value: spec.Provider}, {Label: "last status", Value: observation.Detail}}, Hint: fmt.Sprintf("run 'vm health %s' and inspect the machine console", machine.Name), Cause: ctx.Err()}
+			return observation, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "provider", Value: spec.Provider}, {Label: "last status", Value: observation.Detail}}, Hint: fmt.Sprintf("run 'vm health %s' and inspect the machine console", machine.Name), Cause: waitErr, Related: []error{lastCheckErr}}
+		}
+		if warnBeforeRetry {
+			if warnErr := r.warn(checkErr); warnErr != nil {
+				return observation, warningWriteError(warnErr, checkErr)
+			}
 		}
 	}
 }
 
-func unavailableCheckError(machine domain.Machine, kind, provider, reason string) error {
+func unavailableCheckError(machine domain.Machine, kind, provider, reason string, cause error) error {
 	return &diagnostic.Error{
 		Code:    diagnostic.CodeUnavailable,
 		Summary: "machine " + kind + " could not be checked",
@@ -104,7 +150,8 @@ func unavailableCheckError(machine domain.Machine, kind, provider, reason string
 			{Label: "check", Value: probeProviderName(provider)},
 			{Label: "reason", Value: reason},
 		},
-		Hint: unavailableCheckHint(machine.Name, kind, provider, reason),
+		Hint:  unavailableCheckHint(machine.Name, kind, provider, reason),
+		Cause: cause,
 	}
 }
 
@@ -178,6 +225,24 @@ func (r Runner) now() time.Time {
 	return time.Now().UTC()
 }
 
+func (r Runner) warn(err error) error {
+	if r.Warn != nil {
+		return r.Warn(err)
+	}
+	return fallbackWarningLogger.Output(2, fmt.Sprintf("warning: probe cleanup failed; retrying\n  %s", strings.ReplaceAll(err.Error(), "\n", "\n  ")))
+}
+
+func warningWriteError(writeErr, providerErr error) error {
+	return diagnostic.WithRelated(&diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "probe cleanup warning could not be written",
+		Cause: writeErr,
+	}, providerErr)
+}
+
+func isPrimaryProviderFailure(err, target error) bool {
+	return diagnostic.IsPrimary(err, target)
+}
+
 func waitInterval(ctx context.Context, interval time.Duration) bool {
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
@@ -206,23 +271,44 @@ func BoundDetail(value string) string {
 	return value + suffix
 }
 
-func connectionReason(ctx context.Context, err error) string {
-	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
-		return probeContextReason(ctx)
+func connectionReason(ctx context.Context, err error) (string, error) {
+	if contextErr := ctx.Err(); contextErr != nil || errors.Is(err, context.DeadlineExceeded) {
+		detail, contextErr := probeContextReason(ctx)
+		return detail, diagnostic.WithRelated(contextErr, err)
 	}
 	if errors.Is(err, syscall.ECONNREFUSED) {
-		return "connection refused"
+		return "connection refused", err
 	}
 	var networkError net.Error
 	if errors.As(err, &networkError) && networkError.Timeout() {
-		return "connection timed out"
+		return "connection timed out", err
 	}
-	return "connection unavailable"
+	return "connection unavailable", err
 }
 
-func probeContextReason(ctx context.Context) string {
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return "probe canceled"
+func probeContextReason(ctx context.Context) (string, error) {
+	contextErr := ctx.Err()
+	if errors.Is(contextErr, context.Canceled) {
+		return "probe canceled", contextErr
 	}
-	return "probe timed out"
+	if contextErr == nil {
+		contextErr = context.DeadlineExceeded
+	}
+	return "probe timed out", contextErr
+}
+
+func closeProbeResource(observation domain.ProbeObservation, current error, closer io.Closer, resource string) (domain.ProbeObservation, error) {
+	if closeErr := closer.Close(); closeErr != nil {
+		closeFailure := &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: resource + " could not be closed",
+			Cause: classifyProviderFailure(ErrCleanupFailed, closeErr),
+		}
+		if current != nil {
+			return observation, diagnostic.WithRelated(current, closeFailure)
+		}
+		observation.Status = domain.ProbeUnavailable
+		observation.Detail = resource + " could not be closed"
+		return observation, closeFailure
+	}
+	return observation, current
 }

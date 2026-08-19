@@ -44,12 +44,15 @@ func openStateDirectory(path string, owner sudoOwner, restoreOwner bool) (*os.Fi
 			next, openErr = unix.Openat(fd, component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		}
 		if openErr != nil {
-			found, exists := statePathTypeAt(fd, component)
+			found, exists, typeErr := statePathTypeAt(fd, component)
 			var primary error
 			if exists && found != "directory" {
 				primary = unsafeStatePathError("state directory has an unsafe type", componentPath, "directory", found)
 			} else {
 				primary = statePathError("state directory cannot be accessed", componentPath, openErr)
+			}
+			if typeErr != nil {
+				primary = diagnostic.WithRelated(primary, statePathError("state directory type cannot be inspected", componentPath, typeErr))
 			}
 			return nil, false, diagnostic.WithRelated(primary, unix.Close(fd))
 		}
@@ -76,7 +79,11 @@ func openStateFile(directory *os.File, displayDir, name, summary string, flags i
 	displayPath := filepath.Join(displayDir, name)
 	fd, err := unix.Openat(int(directory.Fd()), name, flags|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, mode)
 	if err != nil {
-		found, exists := statePathTypeAt(int(directory.Fd()), name)
+		found, exists, typeErr := statePathTypeAt(int(directory.Fd()), name)
+		if typeErr != nil {
+			primary := statePathError(summary, displayPath, err)
+			return nil, diagnostic.WithRelated(primary, statePathError("state file type cannot be inspected", displayPath, typeErr))
+		}
 		if exists && found != "regular file" {
 			return nil, unsafeStatePathError("state file has an unsafe type", displayPath, "regular file", found)
 		}
@@ -117,20 +124,23 @@ func validateOptionalStateFiles(directory *os.File, displayDir string, names ...
 	return nil
 }
 
-func statePathTypeAt(directoryFD int, name string) (string, bool) {
+func statePathTypeAt(directoryFD int, name string) (string, bool, error) {
 	var stat unix.Stat_t
 	if err := unix.Fstatat(directoryFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return "", false
+		if errors.Is(err, unix.ENOENT) {
+			return "", false, nil
+		}
+		return "", false, err
 	}
 	switch stat.Mode & unix.S_IFMT {
 	case unix.S_IFDIR:
-		return "directory", true
+		return "directory", true, nil
 	case unix.S_IFREG:
-		return "regular file", true
+		return "regular file", true, nil
 	case unix.S_IFLNK:
-		return "symbolic link", true
+		return "symbolic link", true, nil
 	default:
-		return "special file", true
+		return "special file", true, nil
 	}
 }
 

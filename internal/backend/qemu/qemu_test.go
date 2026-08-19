@@ -15,7 +15,21 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/subprocess"
 	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
+	qemudry "github.com/awrenn/vm/internal/clients/qemu/dryrun"
 )
+
+func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {
+	cause := errors.New("runtime observation failed")
+	client := qemudry.New(t.TempDir())
+	client.AddFault(qemudry.Fault{Operation: toolqemu.OperationObserve, Err: cause})
+	backend := NewWithClient(client)
+	alive, err := backend.Alive(t.Context(), domain.Machine{
+		ID: "id", Name: "node", Runtime: &domain.Runtime{QMPPath: "/runtime/qmp.sock"},
+	})
+	if alive || !errors.Is(err, cause) {
+		t.Fatalf("Alive() = %t, %v; want observation cause", alive, err)
+	}
+}
 
 func TestQEMUStartErrorHidesRawLog(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "qemu.log")
@@ -27,7 +41,8 @@ func TestQEMUStartErrorHidesRawLog(t *testing.T) {
 	want := "machine could not be started\n" +
 		"  machine: client\n" +
 		"  executable: qemu-system-x86_64\n" +
-		"  QEMU log: " + logPath
+		"  QEMU log: " + logPath + "\n" +
+		"  system error: exit status 1"
 	if err.Error() != want || !errors.Is(err, cause) || strings.Contains(err.Error(), "failed to open") {
 		t.Fatalf("start error = %q, want %q", err.Error(), want)
 	}
@@ -150,7 +165,11 @@ func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = listener.Close() }()
+	defer func() {
+		if err := listener.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	cause := errors.New("launch failed")
 	runner := &staleRuntimeFailureRunner{cause: cause}
 	backend := testBackend(t, runtimeDir, runner, &recordingQMP{})
@@ -276,7 +295,8 @@ func TestStartDiagnosesStaleRuntimePathRemoval(t *testing.T) {
 		"  machine: node\n" +
 		"  runtime artifact: QMP socket\n" +
 		"  expected path: " + qmpPath + "\n" +
-		"  reason: filesystem error"
+		"  reason: filesystem error\n" +
+		"  system error: is a directory"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Start() error = %q, want %q", err, want)
 	}

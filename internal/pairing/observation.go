@@ -113,7 +113,8 @@ func (s PairingService) Observe(ctx context.Context, pair domain.NetworkPair) (P
 	}
 	observeContext, cancel := pairContext(ctx, s.ObserveTimeout, defaultPairObserveTimeout)
 	defer cancel()
-	return PairStatus{Configuration: pair, Runtime: s.Runtime.ObservePair(observeContext, pair)}, nil
+	observation, err := s.Runtime.ObservePair(observeContext, pair)
+	return PairStatus{Configuration: pair, Runtime: observation}, err
 }
 
 func (s PairingService) Reconcile(ctx context.Context, target string) (PairStatus, error) {

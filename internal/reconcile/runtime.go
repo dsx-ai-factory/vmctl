@@ -10,10 +10,10 @@ import (
 	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 )
 
-type RuntimeAlive func(domain.Machine) bool
+type RuntimeAlive func(domain.Machine) (bool, error)
 
 type RuntimeObserver interface {
-	Alive(context.Context, domain.Machine) bool
+	Alive(context.Context, domain.Machine) (bool, error)
 }
 
 type Reconciler struct {
@@ -45,9 +45,12 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 		if machine.State == domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
-		isAlive := alive(machine)
+		isAlive, aliveErr := alive(machine)
 		if r.Observer != nil {
-			isAlive = r.Observer.Alive(ctx, machine)
+			isAlive, aliveErr = r.Observer.Alive(ctx, machine)
+		}
+		if aliveErr != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime could not be inspected during reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: aliveErr}
 		}
 		if isAlive {
 			continue
@@ -77,9 +80,9 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stale machine runtime was cleaned but its saved state could not be updated", Fields: fields, Hint: "resolve the state database problem and retry machine inspection", Cause: err}
 }
 
-func QEMUAlive(machine domain.Machine) bool {
+func QEMUAlive(machine domain.Machine) (bool, error) {
 	if machine.Runtime == nil || machine.Runtime.PIDFile == "" {
-		return false
+		return false, nil
 	}
 	return toolqemu.ProcessAlive(machine.Runtime.PIDFile)
 }

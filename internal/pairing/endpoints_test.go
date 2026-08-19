@@ -21,7 +21,11 @@ func TestHostEndpointAvailabilityCheckerUsesExactAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = listener.Close() }()
+	defer func() {
+		if err := listener.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	occupied := listener.LocalAddr().(*net.UDPAddr).AddrPort()
 	checker := HostEndpointAvailabilityChecker{}
 	if err := checker.Check(occupied); !errors.Is(err, syscall.EADDRINUSE) {

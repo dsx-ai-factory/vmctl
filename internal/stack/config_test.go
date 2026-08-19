@@ -42,7 +42,8 @@ func TestLoadReportsStructuredStackFileErrors(t *testing.T) {
 	t.Run("invalid", func(t *testing.T) {
 		path := writeConfig(t, "vms:\n  node: {image: demo/node, surprise: true}\n")
 		_, err := Load(path)
-		want := "stack file is invalid\n  source: " + path + "\n  location: line 2\n  problem: field \"surprise\" is not supported"
+		want := "stack file is invalid\n  source: " + path + "\n  location: line 2\n  problem: field \"surprise\" is not supported\n" +
+			"  system error:\n    yaml: unmarshal errors:\n      line 2: field surprise not found in type stack.VMConfig"
 		if err == nil || err.Error() != want {
 			t.Fatalf("Load error = %q, want %q", err, want)
 		}
@@ -54,7 +55,8 @@ func TestLoadReportsStructuredStackFileErrors(t *testing.T) {
 	t.Run("removed VM profile", func(t *testing.T) {
 		path := writeConfig(t, "vms:\n  node: {profile: default}\n")
 		_, err := Load(path)
-		want := "stack file is invalid\n  source: " + path + "\n  location: line 2\n  problem: field \"profile\" is not supported"
+		want := "stack file is invalid\n  source: " + path + "\n  location: line 2\n  problem: field \"profile\" is not supported\n" +
+			"  system error:\n    yaml: unmarshal errors:\n      line 2: field profile not found in type stack.VMConfig"
 		if err == nil || err.Error() != want {
 			t.Fatalf("Load error = %q, want %q", err, want)
 		}

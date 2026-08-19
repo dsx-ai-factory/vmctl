@@ -31,7 +31,7 @@ vms:
 
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(directory, "state"))
+	c.Store = state.MustNew(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend = &fakeVMBackend{}
@@ -101,7 +101,7 @@ func comparableMachineSpec(machine domain.Machine) comparableResolvedMachine {
 func TestCreateWithoutImageUsesPlatformResources(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"create", "--name", "node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
@@ -118,7 +118,7 @@ func TestCreateWithoutImageUsesPlatformResources(t *testing.T) {
 func TestRunResourceDiagnosticRemainsRuntimeError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.AddImage(t.Context(), domain.Image{
 		ID: "11111111-1111-4111-8111-111111111111", Tag: "base",
@@ -133,7 +133,8 @@ func TestRunResourceDiagnosticRemainsRuntimeError(t *testing.T) {
 		"  machine: node\n" +
 		"  resolved CPUs: 0\n" +
 		"  resolved memory: 512 MiB\n" +
-		"  expected: CPUs and memory greater than zero\n"
+		"  expected: CPUs and memory greater than zero\n" +
+		"  system error: invalid machine resources\n"
 	if stderr.String() != want {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
@@ -142,7 +143,7 @@ func TestRunResourceDiagnosticRemainsRuntimeError(t *testing.T) {
 func TestCreateRejectsRemovedProfileOption(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"create", "--name", "router", "--profile", "test/router"}); code != 2 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
@@ -159,7 +160,7 @@ func TestCreateRejectsRemovedProfileOption(t *testing.T) {
 func TestProfileCommandIsRemoved(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	if code := c.Run(t.Context(), []string{"profile"}); code != 2 {
 		t.Fatalf("profile code = %d, stderr = %q", code, stderr.String())
 	}
@@ -190,7 +191,7 @@ vms:
 
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(directory, "state"))
+	c.Store = state.MustNew(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend = &fakeVMBackend{}

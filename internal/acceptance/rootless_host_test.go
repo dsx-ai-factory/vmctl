@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,7 +25,7 @@ func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	runtimeDir := t.TempDir()
 	if err := os.Chmod(runtimeDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -49,8 +50,7 @@ func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 		}
 		runtime, err := backend.Start(ctx, machine, attachment, vmbackend.StartOptions{})
 		if err != nil {
-			_ = network.Release(ctx, attachment)
-			t.Fatal(err)
+			t.Fatal(errors.Join(err, network.Release(ctx, attachment)))
 		}
 		machine.Runtime = runtime
 		machine.State = domain.MachineRunning
@@ -62,20 +62,26 @@ func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {
 		}
 		t.Cleanup(func() {
 			pid, err := pidFromFile(runtime.PIDFile)
-			if err == nil {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+			if err != nil {
+				t.Errorf("read VM PID during cleanup: %v", err)
+			} else if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				t.Errorf("kill VM during cleanup: %v", err)
 			}
-			_, _ = store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+			if _, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
 				current.State = domain.MachineStopped
 				current.Runtime = nil
 				return nil
-			})
+			}); err != nil {
+				t.Errorf("update VM state during cleanup: %v", err)
+			}
 
 			attachment := domain.NetworkAttachment{NamespacePID: runtime.NamespacePID}
 			for _, nic := range runtime.NICs {
 				attachment.NICs = append(attachment.NICs, domain.NICAttachment{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
 			}
-			_ = network.Release(t.Context(), attachment)
+			if err := network.Release(t.Context(), attachment); err != nil {
+				t.Errorf("release network during cleanup: %v", err)
+			}
 		})
 		return machine
 	}

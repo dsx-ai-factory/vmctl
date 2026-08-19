@@ -79,7 +79,7 @@ vms:
 	runtime := &contextTrackingBackend{}
 	ready := &contextCheckingReadyWaiter{backend: runtime}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
 	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
 	c.Backend = runtime
@@ -143,7 +143,7 @@ vms:
 	builder := &countingImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true}}
 	ready := &fakeReadyWaiter{}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Builder = builder
 	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
 	vmBackend := &fakeVMBackend{}
@@ -280,7 +280,7 @@ vms:
 	if err := os.WriteFile(filepath.Join(dir, "base", "Image.pkr.hcl"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := state.New(filepath.Join(dir, "state"))
+	store := state.MustNew(filepath.Join(dir, "state"))
 	if err := store.AddNetwork(t.Context(), domain.Network{ID: "shared-network-id", Name: "shared", Bridge: "vmbshared", MTU: 1500, Stack: "provider"}); err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ vms:
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Reconciler = nil
 
 	if code := c.Run(t.Context(), []string{"stack", "validate", "-f", configPath}); code != 0 {
@@ -378,7 +378,7 @@ func TestStackDownReportsExactPrivilegedRetryForRetainedNamespace(t *testing.T) 
 	if err := os.WriteFile(configPath, []byte("name: demo\nnetworks:\n  provisioning: {}\nvms: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := state.New(filepath.Join(dir, "state"))
+	store := state.MustNew(filepath.Join(dir, "state"))
 	if err := store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, Stack: "demo"}); err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func TestStackDownReportsNetworkPairDependency(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("name: demo\nnetworks:\n  fabric: {}\nvms: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := state.New(filepath.Join(dir, "state"))
+	store := state.MustNew(filepath.Join(dir, "state"))
 	now := time.Now().UTC()
 	network := domain.Network{ID: "bb000000-0000-4000-8000-000000000001", Name: "fabric", Bridge: "vmbbb000000", MTU: 1300, Stack: "demo", CreatedAt: now}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
@@ -471,7 +471,7 @@ vms:
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"stack", "validate", "-f", configPath}); code != 0 {
 		t.Fatalf("validate code = %d, stderr = %q", code, stderr.String())
@@ -519,7 +519,7 @@ func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", Image: "demo/base", Stack: "demo", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)

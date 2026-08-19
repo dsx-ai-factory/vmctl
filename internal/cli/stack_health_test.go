@@ -24,7 +24,7 @@ type stackHealthProbeRunner struct {
 	delay        time.Duration
 }
 
-func (r *stackHealthProbeRunner) Check(ctx context.Context, machine domain.Machine, kind string) domain.ProbeObservation {
+func (r *stackHealthProbeRunner) Check(ctx context.Context, machine domain.Machine, kind string) (domain.ProbeObservation, error) {
 	r.mu.Lock()
 	r.checks = append(r.checks, machine.Name)
 	r.active++
@@ -50,11 +50,11 @@ func (r *stackHealthProbeRunner) Check(ctx context.Context, machine domain.Machi
 	if machine.Runtime != nil {
 		observation.BootID = machine.Runtime.BootID
 	}
-	return observation
+	return observation, nil
 }
 
 func (r *stackHealthProbeRunner) Wait(ctx context.Context, machine domain.Machine, kind string) (domain.ProbeObservation, error) {
-	return r.Check(ctx, machine, kind), nil
+	return r.Check(ctx, machine, kind)
 }
 
 func (r *stackHealthProbeRunner) snapshot() ([]string, int) {
@@ -96,7 +96,7 @@ func TestStackPSWithoutCheckPerformsNoProbeIO(t *testing.T) {
 	configPath := writeHealthStack(t, dir, "node")
 	runner := &stackHealthProbeRunner{}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), healthMachine("node", "health-test", domain.MachineRunning, true)); err != nil {
@@ -125,7 +125,7 @@ func TestStackPSCheckReportsOwnedMachinesInNameOrderAndPersistsObservations(t *t
 		"epsilon": {Status: domain.ProbeUnavailable, Detail: "provider unavailable"},
 	}}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
 	for _, machine := range []domain.Machine{
@@ -185,7 +185,7 @@ func TestStackPSCheckQuietIsStableAndUsesBoundedConcurrency(t *testing.T) {
 	configPath := writeHealthStack(t, dir, names...)
 	runner := &stackHealthProbeRunner{observations: observations, delay: 20 * time.Millisecond}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
 	for index := len(names) - 1; index >= 0; index-- {
@@ -219,7 +219,7 @@ func TestStackPSCheckOverallTimeout(t *testing.T) {
 		delay:        time.Minute,
 	}
 	c := New(&stdout, &stderr)
-	c.Store = state.New(filepath.Join(dir, "state"))
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), healthMachine("slow", "health-test", domain.MachineRunning, true)); err != nil {

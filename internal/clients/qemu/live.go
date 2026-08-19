@@ -24,7 +24,7 @@ type Monitor interface {
 }
 
 type Process interface {
-	Alive(string) bool
+	Alive(string) (bool, error)
 	Wait(context.Context, string) error
 }
 
@@ -108,7 +108,11 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	}
 	if !request.WaitForCloudInit || runtime.SerialPath == "" {
 		if err := runner.Run(ctx, executable, files, arguments...); err != nil {
-			if process.Alive(runtime.PIDFile) {
+			alive, observeErr := process.Alive(runtime.PIDFile)
+			if observeErr != nil {
+				return Runtime{}, startError(errors.Join(err, observeErr))
+			}
+			if alive {
 				return runtime, nil
 			}
 			return Runtime{}, startError(err)
@@ -117,24 +121,32 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	}
 	runErr := make(chan error, 1)
 	go func() { runErr <- runner.Run(ctx, executable, files, arguments...) }()
+	var runResult <-chan error = runErr
+	serialReady, runnerDone := false, false
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		stat := c.Stat
-		if stat == nil {
-			stat = os.Stat
+		if !serialReady {
+			stat := c.Stat
+			if stat == nil {
+				stat = os.Stat
+			}
+			if _, err := stat(runtime.SerialPath); err == nil {
+				serialReady = true
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return Runtime{}, startError(fmt.Errorf("inspect serial console log: %w", err))
+			}
 		}
-		if _, err := stat(runtime.SerialPath); err == nil {
+		if serialReady && runnerDone {
 			return runtime, nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return Runtime{}, startError(fmt.Errorf("inspect serial console log: %w", err))
 		}
 		select {
-		case err := <-runErr:
-			if err == nil {
-				err = errors.New("QEMU startup ended before the serial console log appeared")
+		case err := <-runResult:
+			runResult = nil
+			if err != nil {
+				return Runtime{}, startError(err)
 			}
-			return Runtime{}, startError(err)
+			runnerDone = true
 		case <-ctx.Done():
 			return Runtime{}, startError(ctx.Err())
 		case <-ticker.C:
@@ -203,7 +215,11 @@ func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortFor
 }
 
 func (c *Live) Observe(_ context.Context, target Target) (Observation, error) {
-	if c.process().Alive(target.Runtime.PIDFile) {
+	alive, err := c.process().Alive(target.Runtime.PIDFile)
+	if err != nil {
+		return Observation{}, err
+	}
+	if alive {
 		return Observation{State: RuntimeRunning}, nil
 	}
 	return Observation{State: RuntimeStopped}, nil

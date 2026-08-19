@@ -19,13 +19,21 @@ func TestProfilerServesPprofOnLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = profiler.Close() })
+	t.Cleanup(func() {
+		if err := profiler.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	response, err := http.Get("http://" + profiler.listener.Addr().String() + "/debug/pprof/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = response.Body.Close() }()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status = %s", response.Status)
 	}
@@ -58,7 +66,9 @@ func TestInternalCommandsDoNotStartProfiler(t *testing.T) {
 			t.Fatalf("%s: %v", command, err)
 		}
 		if profiler != nil {
-			_ = profiler.Close()
+			if err := profiler.Close(); err != nil {
+				t.Errorf("%s: close profiler: %v", command, err)
+			}
 			t.Fatalf("%s started a profiler", command)
 		}
 	}

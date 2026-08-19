@@ -8,7 +8,7 @@ import (
 )
 
 func TestMachineServiceExposesMachineSpecificTransitions(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}

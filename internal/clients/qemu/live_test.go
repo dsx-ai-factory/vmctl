@@ -12,6 +12,26 @@ type immediateRunner struct{}
 
 func (immediateRunner) Run(context.Context, string, []*os.File, ...string) error { return nil }
 
+type failingRunner struct{ err error }
+
+func (r failingRunner) Run(context.Context, string, []*os.File, ...string) error { return r.err }
+
+func TestStartReturnsRunnerFailureEvenWhenSerialLogExists(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("QEMU launcher failed")
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), Runner: failingRunner{err: cause},
+		Stat: func(string) (os.FileInfo, error) { return nil, nil },
+	}
+	_, err := client.Start(t.Context(), StartRequest{ID: "machine-id", Architecture: "x86_64", WaitForCloudInit: true})
+	if !errors.Is(err, cause) {
+		t.Fatalf("Start() error = %v, want runner failure", err)
+	}
+}
+
 func TestStartReportsSerialLogInspectionFailure(t *testing.T) {
 	parent := t.TempDir()
 	if err := os.Chmod(parent, 0o700); err != nil {

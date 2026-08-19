@@ -131,7 +131,7 @@ func newTestCreationService(t *testing.T, events *[]string, runtime *creationBac
 }
 
 func TestCreationRejectsCatalogConflictBeforeStoragePreparation(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "existing-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}

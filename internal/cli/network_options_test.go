@@ -13,7 +13,7 @@ func TestCreatePersistsOrderedMultiNICConfiguration(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	stateDir := t.TempDir()
-	c.Store = state.New(stateDir)
+	c.Store = state.MustNew(stateDir)
 	c.Reconciler = nil
 	for _, network := range []domain.Network{
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500, CreatedAt: time.Now()},
@@ -31,7 +31,7 @@ func TestCreatePersistsOrderedMultiNICConfiguration(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	machine, err := state.New(stateDir).Resolve(t.Context(), "node")
+	machine, err := state.MustNew(stateDir).Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -139,7 +139,9 @@ func (b *cappedBuffer) Write(value []byte) (int, error) {
 		if len(value) > remaining {
 			value = value[:remaining]
 		}
-		_, _ = b.Buffer.Write(value)
+		if _, err := b.Buffer.Write(value); err != nil {
+			return 0, err
+		}
 	}
 	return original, nil
 }

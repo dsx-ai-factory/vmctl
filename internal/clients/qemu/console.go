@@ -24,7 +24,11 @@ func (c *Live) OpenSerial(target Target) (io.ReadCloser, error) {
 	fd, err := unix.Openat(int(directory.Fd()), serialLogName, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		primary := &PathError{Operation: PathOpenRuntimeArtifact, Artifact: "serial console log", Path: path, Cause: err}
-		if found, exists := runtimePathTypeAt(int(directory.Fd()), serialLogName); exists && found != "regular file" {
+		found, exists, typeErr := runtimePathTypeAt(int(directory.Fd()), serialLogName)
+		if typeErr != nil {
+			return nil, errors.Join(primary, runtimeValidationError(path, "serial console log type cannot be inspected", typeErr), directory.Close())
+		}
+		if exists && found != "regular file" {
 			primary.Reason = "expected a regular file; found " + found
 			primary.Cause = ErrUnsafeRuntimeDirectory
 		}

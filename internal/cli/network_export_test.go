@@ -52,7 +52,7 @@ func (m *fakeExportManager) Observe(context.Context, domain.Network, domain.Netw
 
 func TestNetworkExportAndHidePersistStableIdentity(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "default", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: time.Now()}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestNetworkExportAndHidePersistStableIdentity(t *testing.T) {
 
 func TestNetworkExportPermissionFailureRollsBackInitialIntent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestNetworkExportPermissionFailureRollsBackInitialIntent(t *testing.T) {
 
 func TestNetworkHidePermissionFailureKeepsVisibleIntent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -157,7 +157,7 @@ func TestNetworkHidePermissionFailureKeepsVisibleIntent(t *testing.T) {
 
 func TestStackWarnsOnceWhenVisibleExportIsAbsent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, Stack: "lab"}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestStackWarnsOnceWhenVisibleExportIsAbsent(t *testing.T) {
 
 func TestNetworkObservationCommandsPreserveOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	createdAt := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 	defaultNetwork := domain.Network{ID: "default-network-id", Name: "default", Bridge: "vmbdefault", MTU: 1500, CreatedAt: createdAt}
 	provisioning := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 9000, CreatedAt: createdAt.Add(time.Second)}
@@ -238,7 +238,7 @@ func TestNetworkObservationCommandsPreserveOutput(t *testing.T) {
 
 func TestNetworkInspectRendersObservationDiagnosticExactly(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: time.Now().UTC()}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)

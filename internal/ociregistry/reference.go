@@ -17,7 +17,11 @@ func ParseReference(raw string, push bool) (name.Reference, error) {
 		return nil, fmt.Errorf("registry reference must include an explicit registry host")
 	}
 	host := raw[:slash]
-	if !explicitRegistryHost(host) {
+	explicit, err := explicitRegistryHost(host)
+	if err != nil {
+		return nil, err
+	}
+	if !explicit {
 		return nil, fmt.Errorf("registry reference must include an explicit registry host")
 	}
 	last := raw[strings.LastIndexByte(raw, '/')+1:]
@@ -30,7 +34,11 @@ func ParseReference(raw string, push bool) (name.Reference, error) {
 		return nil, fmt.Errorf("pull reference must end in an explicit tag or digest")
 	}
 	options := []name.Option{name.StrictValidation}
-	if loopbackRegistry(host) {
+	loopback, err := loopbackRegistry(host)
+	if err != nil {
+		return nil, err
+	}
+	if loopback {
 		options = append(options, name.Insecure)
 	}
 	reference, err := name.ParseReference(raw, options...)
@@ -41,11 +49,22 @@ func ParseReference(raw string, push bool) (name.Reference, error) {
 }
 
 func ParseRegistry(raw string) (name.Registry, error) {
-	if raw == "" || strings.ContainsAny(raw, "/ \t\r\n") || !explicitRegistryHost(raw) {
+	if raw == "" || strings.ContainsAny(raw, "/ \t\r\n") {
+		return name.Registry{}, fmt.Errorf("registry host is invalid")
+	}
+	explicit, err := explicitRegistryHost(raw)
+	if err != nil {
+		return name.Registry{}, err
+	}
+	if !explicit {
 		return name.Registry{}, fmt.Errorf("registry host is invalid")
 	}
 	options := []name.Option{name.StrictValidation}
-	if loopbackRegistry(raw) {
+	loopback, err := loopbackRegistry(raw)
+	if err != nil {
+		return name.Registry{}, err
+	}
+	if loopback {
 		options = append(options, name.Insecure)
 	}
 	registry, err := name.NewRegistry(raw, options...)
@@ -63,24 +82,39 @@ func LocalName(reference name.Reference) string {
 	return repository
 }
 
-func explicitRegistryHost(host string) bool {
-	name := host
-	if parsed, _, err := net.SplitHostPort(host); err == nil {
-		name = parsed
+func explicitRegistryHost(host string) (bool, error) {
+	name, err := registryHostname(host)
+	if err != nil {
+		return false, err
 	}
-	name = strings.Trim(name, "[]")
-	return name == "localhost" || net.ParseIP(name) != nil || strings.Contains(name, ".")
+	return name == "localhost" || net.ParseIP(name) != nil || strings.Contains(name, "."), nil
 }
 
-func loopbackRegistry(host string) bool {
-	name := host
-	if parsed, _, err := net.SplitHostPort(host); err == nil {
-		name = parsed
+func loopbackRegistry(host string) (bool, error) {
+	name, err := registryHostname(host)
+	if err != nil {
+		return false, err
 	}
-	name = strings.Trim(name, "[]")
 	if name == "localhost" {
-		return true
+		return true, nil
 	}
 	ip := net.ParseIP(name)
-	return ip != nil && ip.IsLoopback()
+	return ip != nil && ip.IsLoopback(), nil
+}
+
+func registryHostname(host string) (string, error) {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		name := host[1 : len(host)-1]
+		if net.ParseIP(name) != nil {
+			return name, nil
+		}
+	}
+	if net.ParseIP(host) != nil || !strings.ContainsRune(host, ':') {
+		return host, nil
+	}
+	name, _, err := net.SplitHostPort(host)
+	if err != nil {
+		return "", fmt.Errorf("parse registry host %q: %w", host, err)
+	}
+	return strings.Trim(name, "[]"), nil
 }

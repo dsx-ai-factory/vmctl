@@ -15,7 +15,7 @@ import (
 )
 
 func TestImageRemovalAndPruning(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	now := time.Now()
 	images := []domain.Image{
 		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "used", DiskPath: "/images/used.qcow2", CreatedAt: now},
@@ -52,7 +52,7 @@ func TestImageRemovalAndPruning(t *testing.T) {
 }
 
 func TestRemoveImageReportsAmbiguousPrefix(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	for _, image := range []domain.Image{
 		{ID: "aa000000-0000-4000-8000-000000000000", Hash: "aa000000", Tag: "one"},
 		{ID: "ab000000-0000-4000-8000-000000000000", Hash: "ab000000", Tag: "two"},
@@ -72,7 +72,7 @@ func TestRemoveImageReportsAmbiguousPrefix(t *testing.T) {
 }
 
 func TestImageTagCanBeRebuiltAndResolved(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	if err := store.AddImage(t.Context(), domain.Image{ID: "old", Tag: "demo/base", DiskPath: "/old"}); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestImageTagCanBeRebuiltAndResolved(t *testing.T) {
 
 func TestPublishedImageVersionsAreImmutableAndMachinesStayPinned(t *testing.T) {
 	dir := t.TempDir()
-	store := New(dir)
+	store := MustNew(dir)
 	source := filepath.Join(t.TempDir(), "disk.qcow2")
 	if err := os.WriteFile(source, []byte("version one"), 0o600); err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestPublishedImageVersionsAreImmutableAndMachinesStayPinned(t *testing.T) {
 
 func TestIdenticalPublishedVersionsShareContentAddressedArtifact(t *testing.T) {
 	dir := t.TempDir()
-	store := New(dir)
+	store := MustNew(dir)
 	source := filepath.Join(t.TempDir(), "disk.qcow2")
 	if err := os.WriteFile(source, []byte("identical image"), 0o600); err != nil {
 		t.Fatal(err)
@@ -188,7 +188,7 @@ func TestIdenticalPublishedVersionsShareContentAddressedArtifact(t *testing.T) {
 }
 
 func TestHashDeletionRemovesEveryNameVersionSharingArtifact(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	source := filepath.Join(t.TempDir(), "disk.raw")
 	if err := os.WriteFile(source, []byte("shared"), 0o600); err != nil {
 		t.Fatal(err)
@@ -214,7 +214,7 @@ func TestHashDeletionRemovesEveryNameVersionSharingArtifact(t *testing.T) {
 }
 
 func TestImportedImagePolicyIsAtomicAndIdempotent(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	firstPath := filepath.Join(t.TempDir(), "first.raw")
 	secondPath := filepath.Join(t.TempDir(), "second.raw")
 	if err := os.WriteFile(firstPath, []byte("first"), 0o600); err != nil {
@@ -233,7 +233,7 @@ func TestImportedImagePolicyIsAtomicAndIdempotent(t *testing.T) {
 	if err != nil || idempotent.ID != first.ID {
 		t.Fatalf("idempotent import = %#v, %v", idempotent, err)
 	}
-	secondSource := New(t.TempDir())
+	secondSource := MustNew(t.TempDir())
 	second, err := secondSource.PublishImage(t.Context(), domain.Image{ID: "second", Tag: "source", DiskPath: secondPath, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +256,7 @@ func TestImportedImagePolicyIsAtomicAndIdempotent(t *testing.T) {
 }
 
 func TestVerifyMachineImageCoversMissingAndCorruptBacking(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	source := filepath.Join(t.TempDir(), "disk.raw")
 	if err := os.WriteFile(source, []byte("original"), 0o600); err != nil {
 		t.Fatal(err)
@@ -282,7 +282,7 @@ func TestVerifyMachineImageCoversMissingAndCorruptBacking(t *testing.T) {
 }
 
 func TestManagedImageDriftIsDetected(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	source := filepath.Join(t.TempDir(), "disk.raw")
 	if err := os.WriteFile(source, []byte("original"), 0o600); err != nil {
 		t.Fatal(err)
@@ -305,7 +305,7 @@ func TestManagedImageDriftIsDetected(t *testing.T) {
 
 func TestConcurrentMachineRegistrationAndImageDeletionPreserveReferences(t *testing.T) {
 	for iteration := 0; iteration < 20; iteration++ {
-		store := New(t.TempDir())
+		store := MustNew(t.TempDir())
 		image := domain.Image{
 			ID: fmt.Sprintf("image-%d", iteration), Tag: "base",
 			Hash: fmt.Sprintf("hash-%d", iteration), DiskPath: "/base.qcow2",

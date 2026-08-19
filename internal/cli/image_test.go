@@ -32,7 +32,7 @@ func (w *deadlineReadyWaiter) Wait(ctx context.Context, _ domain.Machine) error 
 func TestBuildImagesAndRun(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	backend := &fakeVMBackend{}
@@ -70,7 +70,7 @@ func TestBuildImagesAndRun(t *testing.T) {
 func TestRunReadinessTimeoutStartsAfterMachineCreation(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend, c.Network, c.Reconciler = &fakeVMBackend{}, nil, nil
 	ready := &deadlineReadyWaiter{}
@@ -102,7 +102,7 @@ func TestRunRejectsNonPositiveReadinessTimeoutBeforeMutation(t *testing.T) {
 		t.Run(value, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			c := New(&stdout, &stderr)
-			c.Store = state.New(t.TempDir())
+			c.Store = state.MustNew(t.TempDir())
 			cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
 			backend := &fakeVMBackend{}
 			c.Disk = cloner
@@ -188,7 +188,8 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 		want := "vm: registry reference is invalid\n" +
 			"  command: vm image push\n" +
 			"  received reference: team/image:v1\n" +
-			"  problem: registry reference must include an explicit registry host\n"
+			"  problem: registry reference must include an explicit registry host\n" +
+			"  system error: registry reference must include an explicit registry host\n"
 		if stderr.String() != want {
 			t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 		}
@@ -223,7 +224,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	if err := os.WriteFile(disk, bytes.Repeat([]byte("ubuntu worker disk\x00"), 128), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sourceStore := state.New(sourceDirectory)
+	sourceStore := state.MustNew(sourceDirectory)
 	want, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "registry-source", Tag: "ubuntu/worker", DiskPath: disk,
 		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048,
@@ -263,7 +264,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	if pullErr.String() != wantPullProgress {
 		t.Fatalf("pull progress = %q, want %q", pullErr.String(), wantPullProgress)
 	}
-	destinationStore := state.New(destinationDirectory)
+	destinationStore := state.MustNew(destinationDirectory)
 	got, err := destinationStore.ResolveImage(t.Context(), "copied/worker")
 	if err != nil {
 		t.Fatal(err)
@@ -276,7 +277,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	now := time.Now()
 	artifactDir := t.TempDir()
 	images := []domain.Image{
@@ -349,7 +350,7 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	artifact := filepath.Join(t.TempDir(), "shared.qcow2")
 	if err := os.WriteFile(artifact, []byte("disk"), 0o600); err != nil {
 		t.Fatal(err)
@@ -380,7 +381,7 @@ func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 func TestImageQuietListFeedsBulkDelete(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	for index, image := range []domain.Image{
 		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "one"},
 		{ID: "bb000000-0000-4000-8000-000000000000", Tag: "two"},
@@ -410,7 +411,7 @@ func TestImageQuietListFeedsBulkDelete(t *testing.T) {
 func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	c.Network = nil
 	backend := &fakeVMBackend{}
@@ -478,7 +479,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	if err := os.WriteFile(disk, []byte("portable image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sourceStore := state.New(sourceDir)
+	sourceStore := state.MustNew(sourceDir)
 	sourceImage, err := sourceStore.PublishImage(t.Context(), domain.Image{
 		ID: "source-version", Tag: "demo/base", DiskPath: disk, Format: "qcow2",
 		Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, CreatedAt: time.Now().UTC().Add(-time.Hour),
@@ -505,7 +506,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
 		t.Fatalf("import code = %d, stderr = %q", code, importErr.String())
 	}
-	destinationStore := state.New(destinationDir)
+	destinationStore := state.MustNew(destinationDir)
 	images, err := destinationStore.ListImages(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -526,7 +527,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
 		t.Fatalf("idempotent import code = %d, stderr = %q", code, importErr.String())
 	}
-	destinationStore = state.New(destinationDir)
+	destinationStore = state.MustNew(destinationDir)
 	images, err = destinationStore.ListImages(t.Context())
 	if err != nil || len(images) != 1 {
 		t.Fatalf("idempotent import created versions: %#v, %v", images, err)
@@ -541,7 +542,7 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 		if err := os.WriteFile(disk, []byte(contents), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		store := state.New(storeDir)
+		store := state.MustNew(storeDir)
 		image, err := store.PublishImage(t.Context(), domain.Image{ID: id, Tag: name, DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 		if err != nil {
 			t.Fatal(err)
@@ -577,7 +578,7 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--replace"}); code != 0 {
 		t.Fatalf("replace import failed: %s", stderr.String())
 	}
-	store := state.New(destinationDir)
+	store := state.MustNew(destinationDir)
 	images, err := store.ListImages(t.Context())
 	if err != nil || len(images) != 2 || images[1].Version != 2 || images[1].Hash != wanted.Hash || !images[1].Current {
 		t.Fatalf("replacement versions = %#v, %v", images, err)
@@ -590,7 +591,7 @@ func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
 	if err := os.WriteFile(disk, []byte("streamed image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	store := state.New(sourceDir)
+	store := state.MustNew(sourceDir)
 	want, err := store.PublishImage(t.Context(), domain.Image{ID: "stream-source", Tag: "stream/base", DiskPath: disk, Format: "raw", Arch: "x86_64", CreatedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)

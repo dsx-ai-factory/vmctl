@@ -20,7 +20,7 @@ const (
 )
 
 func TestMachineServiceClonesMachine(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	source := cloneSource()
 	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestMachineServiceClonesMachine(t *testing.T) {
 }
 
 func TestMachineServiceCloneRequiresStoppedSource(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	source := cloneSource()
 	source.State = domain.MachineRunning
 	source.Runtime = &domain.Runtime{QMPPath: "/run/source.qmp"}
@@ -79,7 +79,7 @@ func TestMachineServiceCloneRequiresStoppedSource(t *testing.T) {
 }
 
 func TestMachineServiceRejectsStaleCloneBeforeStorageIO(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	source := cloneSource()
 	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestMachineServiceRejectsStaleCloneBeforeStorageIO(t *testing.T) {
 }
 
 func TestMachineServiceRejectsSourceChangeDuringCloneStoragePreparation(t *testing.T) {
-	base := state.New(t.TempDir())
+	base := state.MustNew(t.TempDir())
 	source := cloneSource()
 	if err := base.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestMachineServiceRejectsSourceChangeDuringCloneStoragePreparation(t *testi
 }
 
 func TestMachineServiceCleansPartialStorageAfterCloneDiskFailure(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	source := cloneSource()
 	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestMachineServiceCleansPartialStorageAfterCloneDiskFailure(t *testing.T) {
 }
 
 func TestMachineServiceReportsCloneAndCleanupFailure(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	source := cloneSource()
 	if err := store.Add(t.Context(), source); err != nil {
 		t.Fatal(err)

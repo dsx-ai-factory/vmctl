@@ -57,7 +57,11 @@ func TestWriteReadRoundTrip(t *testing.T) {
 		SizeBytes: int64(len(payload)), ContentDigest: digest(payload), Managed: true,
 		IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC().Truncate(time.Second),
 	}
-	image.Hash, _ = Hash(image)
+	hash, err := Hash(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image.Hash = hash
 	var archive bytes.Buffer
 	if err := Write(&archive, image); err != nil {
 		t.Fatal(err)
@@ -86,13 +90,17 @@ func TestReadRejectsTruncatedArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	image := domain.Image{Tag: "base", Version: 1, DiskPath: path, Format: "raw", Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload), IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC()}
-	image.Hash, _ = Hash(image)
+	hash, err := Hash(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image.Hash = hash
 	var archive bytes.Buffer
 	if err := Write(&archive, image); err != nil {
 		t.Fatal(err)
 	}
 	data := archive.Bytes()
-	_, _, err := Read(bytes.NewReader(data[:len(data)/2]), filepath.Join(t.TempDir(), "out.raw"))
+	_, _, err = Read(bytes.NewReader(data[:len(data)/2]), filepath.Join(t.TempDir(), "out.raw"))
 	if err == nil {
 		t.Fatal("truncated artifact succeeded")
 	}
@@ -131,13 +139,19 @@ func TestReadRejectsTrailingData(t *testing.T) {
 		t.Fatal(err)
 	}
 	image := domain.Image{Tag: "base", Version: 1, DiskPath: path, Format: "raw", Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload), IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC()}
-	image.Hash, _ = Hash(image)
+	hash, err := Hash(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image.Hash = hash
 	var archive bytes.Buffer
 	if err := Write(&archive, image); err != nil {
 		t.Fatal(err)
 	}
-	archive.WriteString("unexpected")
-	_, _, err := Read(bytes.NewReader(archive.Bytes()), filepath.Join(t.TempDir(), "out.raw"))
+	if _, err := archive.WriteString("unexpected"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = Read(bytes.NewReader(archive.Bytes()), filepath.Join(t.TempDir(), "out.raw"))
 	if err == nil || !strings.Contains(err.Error(), "trailing data") {
 		t.Fatalf("Read error = %v, want trailing data", err)
 	}

@@ -61,7 +61,7 @@ func exportTestNetwork(t *testing.T, store *state.Store) domain.Network {
 }
 
 func TestExportRollsBackAfterRequestCancellation(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := exportTestNetwork(t, store)
 	runtimeErr := errors.New("publish failed")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -80,7 +80,7 @@ func TestExportRollsBackAfterRequestCancellation(t *testing.T) {
 }
 
 func TestExportRetainsRuntimeAndCompensationFailures(t *testing.T) {
-	base := state.New(t.TempDir())
+	base := state.MustNew(t.TempDir())
 	network := exportTestNetwork(t, base)
 	applyErr := errors.New("publish failed")
 	rollbackErr := errors.New("remove intent failed")
@@ -102,7 +102,7 @@ func TestExportRetainsRuntimeAndCompensationFailures(t *testing.T) {
 }
 
 func TestExportClassifiesPostCommitObservationFailure(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := exportTestNetwork(t, store)
 	observeErr := errors.New("inspection failed")
 	runtime := &recordingExportRuntime{observeErr: observeErr}

@@ -122,7 +122,8 @@ func (s creationService) execute(ctx context.Context, change creationChange, req
 	if errors.Is(err, ErrRuntimeStateDisagreement) {
 		return domain.Machine{}, err
 	}
-	registrationRemoved, cleanupErrs := s.removeRegistration(context.WithoutCancel(ctx), machine)
+	registrationRemoved, registrationErr := s.removeRegistration(context.WithoutCancel(ctx), machine)
+	cleanupErrs := []error{registrationErr}
 	if registrationRemoved && machineDir != "" {
 		cleanupErrs = append(cleanupErrs, s.removeMachineStorage(machine.ID, machineDir))
 	}
@@ -206,21 +207,20 @@ func (s creationService) removeMachineStorage(machineID, machineDir string) erro
 	return nil
 }
 
-func (s creationService) removeRegistration(ctx context.Context, machine domain.Machine) (bool, []error) {
-	var cleanupErrs []error
+func (s creationService) removeRegistration(ctx context.Context, machine domain.Machine) (bool, error) {
+	var cleanupErr error
 	if len(machine.Publications) != 0 {
 		if _, err := s.store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 			current.Publications = nil
 			return nil
 		}); err != nil {
-			cleanupErrs = append(cleanupErrs, err)
+			cleanupErr = errors.Join(cleanupErr, err)
 		}
 	}
 	if _, err := s.store.Remove(ctx, machine.ID); err != nil {
-		cleanupErrs = append(cleanupErrs, err)
-		return false, cleanupErrs
+		return false, errors.Join(cleanupErr, err)
 	}
-	return true, cleanupErrs
+	return true, cleanupErr
 }
 
 func creationCleanupError(machine domain.Machine, stage string, primary error, cleanupErrs ...error) error {

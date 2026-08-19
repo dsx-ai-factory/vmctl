@@ -49,7 +49,10 @@ func TestResponseBindsExactOffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, _ := (X25519KeyGenerator{}).Generate()
+	keys, err := (X25519KeyGenerator{}).Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
 	response := Response{PairID: offer.PairID, OfferHash: hash,
 		Network: NetworkIdentity{ID: "b0598aaf-7e44-4288-b552-09b6c7960ac5", Name: "remote-lab", MTU: 1300}, PublicKey: keys.Public}
 	token, err := EncodeResponse(response)
@@ -124,8 +127,14 @@ func TestGenericDecodeAndFingerprintCoverBothTokenKinds(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(decodedOffer, offer) {
 		t.Fatalf("Decode(offer) = %#v, %v", decodedOffer, err)
 	}
-	hash, _ := OfferHash(offer)
-	keys, _ := (X25519KeyGenerator{}).Generate()
+	hash, err := OfferHash(offer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := (X25519KeyGenerator{}).Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
 	response := Response{PairID: offer.PairID, OfferHash: hash,
 		Network: NetworkIdentity{ID: "b0598aaf-7e44-4288-b552-09b6c7960ac5", Name: "remote-lab", MTU: 1300}, PublicKey: keys.Public}
 	responseToken, err := EncodeResponse(response)

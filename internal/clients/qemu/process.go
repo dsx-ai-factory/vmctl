@@ -18,11 +18,14 @@ func WaitForExit(ctx context.Context, pidFile string) error {
 	return osProcess{}.Wait(ctx, pidFile)
 }
 
-func ProcessAlive(pidFile string) bool { return osProcess{}.Alive(pidFile) }
+func ProcessAlive(pidFile string) (bool, error) { return osProcess{}.Alive(pidFile) }
 
-func (osProcess) Alive(pidFile string) bool {
+func (osProcess) Alive(pidFile string) (bool, error) {
 	pid, err := readPID(pidFile)
-	return err == nil && processMatches(pid, pidFile)
+	if err != nil {
+		return false, err
+	}
+	return processMatches(pid, pidFile)
 }
 
 func (osProcess) Wait(ctx context.Context, pidFile string) error {
@@ -33,7 +36,11 @@ func (osProcess) Wait(ctx context.Context, pidFile string) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if !processMatches(pid, pidFile) {
+		matches, err := processMatches(pid, pidFile)
+		if err != nil {
+			return err
+		}
+		if !matches {
 			return nil
 		}
 		select {
@@ -56,22 +63,30 @@ func readPID(pidFile string) (int, error) {
 	return pid, nil
 }
 
-func processMatches(pid int, pidFile string) bool {
-	if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
-		return false
+func processMatches(pid int, pidFile string) (bool, error) {
+	if err := syscall.Kill(pid, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return false, nil
+		}
+		if !errors.Is(err, syscall.EPERM) {
+			return false, err
+		}
 	}
 	commandLine, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
-		return false
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
 	}
 	arguments := bytes.Split(bytes.TrimSuffix(commandLine, []byte{0}), []byte{0})
 	if len(arguments) == 0 || !strings.Contains(string(arguments[0]), "qemu-system-") {
-		return false
+		return false, nil
 	}
 	for index := 0; index+1 < len(arguments); index++ {
 		if string(arguments[index]) == "-pidfile" && string(arguments[index+1]) == pidFile {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }

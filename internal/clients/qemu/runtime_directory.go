@@ -70,7 +70,11 @@ func openRuntimeDirectoryAt(parent *os.File, name, displayPath string, create bo
 	}
 	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		found, exists := runtimePathTypeAt(int(parent.Fd()), name)
+		found, exists, typeErr := runtimePathTypeAt(int(parent.Fd()), name)
+		if typeErr != nil {
+			primary := runtimeValidationError(displayPath, "runtime directory cannot be accessed", err)
+			return nil, errors.Join(primary, runtimeValidationError(displayPath, "runtime directory type cannot be inspected", typeErr))
+		}
 		if exists && found != "directory" {
 			return nil, unsafeRuntimeTypeError(displayPath, found)
 		}
@@ -97,12 +101,15 @@ func openRuntimeDirectoryPath(path string) (*os.File, error) {
 		componentPath := filepath.Join(currentPath, component)
 		next, openErr := unix.Openat(fd, component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if openErr != nil {
-			found, exists := runtimePathTypeAt(fd, component)
+			found, exists, typeErr := runtimePathTypeAt(fd, component)
 			var primary error
 			if exists && found != "directory" {
 				primary = unsafeRuntimeTypeError(componentPath, found)
 			} else {
 				primary = runtimeValidationError(componentPath, "runtime directory cannot be accessed", openErr)
+			}
+			if typeErr != nil {
+				primary = errors.Join(primary, runtimeValidationError(componentPath, "runtime directory type cannot be inspected", typeErr))
 			}
 			return nil, errors.Join(primary, unix.Close(fd))
 		}
@@ -125,7 +132,11 @@ func openOrCreateRuntimeDirectoryAt(parent *os.File, name, displayPath string) (
 	}
 	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		found, exists := runtimePathTypeAt(int(parent.Fd()), name)
+		found, exists, typeErr := runtimePathTypeAt(int(parent.Fd()), name)
+		if typeErr != nil {
+			primary := runtimeValidationError(displayPath, "runtime directory cannot be accessed", err)
+			return nil, errors.Join(primary, runtimeValidationError(displayPath, "runtime directory type cannot be inspected", typeErr))
+		}
 		if exists && found != "directory" {
 			return nil, unsafeRuntimeTypeError(displayPath, found)
 		}
@@ -172,20 +183,23 @@ func removeRuntimeArtifact(directory *os.File, displayDirectory, name, artifact 
 	return nil
 }
 
-func runtimePathTypeAt(directoryFD int, name string) (string, bool) {
+func runtimePathTypeAt(directoryFD int, name string) (string, bool, error) {
 	var stat unix.Stat_t
 	if err := unix.Fstatat(directoryFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return "", false
+		if errors.Is(err, unix.ENOENT) {
+			return "", false, nil
+		}
+		return "", false, err
 	}
 	switch stat.Mode & unix.S_IFMT {
 	case unix.S_IFDIR:
-		return "directory", true
+		return "directory", true, nil
 	case unix.S_IFREG:
-		return "regular file", true
+		return "regular file", true, nil
 	case unix.S_IFLNK:
-		return "symbolic link", true
+		return "symbolic link", true, nil
 	default:
-		return "special file", true
+		return "special file", true, nil
 	}
 }
 

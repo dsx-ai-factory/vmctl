@@ -43,7 +43,15 @@ func (c *CLI) networkPairOffer(ctx context.Context, args []string, options pairO
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network pair offer options are invalid", Fields: []diagnostic.Field{{Label: "usage", Value: "vm network pair offer [options] <network>"}, {Label: "expected listen port", Value: "1–65535"}}})
 	}
 	if options.advertise == "" {
-		if options.quiet || !c.interactive() {
+		interactive := false
+		var err error
+		if !options.quiet {
+			interactive, err = c.interactive()
+			if err != nil {
+				return c.fail(err)
+			}
+		}
+		if options.quiet || !interactive {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "advertised endpoint is required", Fields: []diagnostic.Field{{Label: "option", Value: "--advertise"}, {Label: "reason", Value: "input is non-interactive or quiet mode is enabled"}}, Hint: fmt.Sprintf("retry with '--advertise <IP>:%d'", options.listenPort)})
 		}
 		selected, err := c.selectEndpoint(options.listenPort)
@@ -103,7 +111,15 @@ func (c *CLI) networkPairAccept(ctx context.Context, args []string, options pair
 		return c.fail(pairFingerprintError("offer", err))
 	}
 	if !options.yes {
-		if options.quiet || !c.interactive() {
+		interactive := false
+		var err error
+		if !options.quiet {
+			interactive, err = c.interactive()
+			if err != nil {
+				return c.fail(err)
+			}
+		}
+		if options.quiet || !interactive {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "fingerprint confirmation is required", Fields: []diagnostic.Field{{Label: "peer fingerprint", Value: fingerprint}}, Hint: "verify the fingerprint with the peer and retry with '--yes'"})
 		}
 		confirmed, err := c.confirmFingerprint(fingerprint)
@@ -158,7 +174,11 @@ func (c *CLI) networkPairComplete(ctx context.Context, args []string, yes bool) 
 		return c.fail(pairFingerprintError("response", err))
 	}
 	if !yes {
-		if !c.interactive() {
+		interactive, err := c.interactive()
+		if err != nil {
+			return c.fail(err)
+		}
+		if !interactive {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "fingerprint confirmation is required", Fields: []diagnostic.Field{{Label: "peer fingerprint", Value: fingerprint}}, Hint: "verify the fingerprint with the peer and retry with '--yes'"})
 		}
 		confirmed, err := c.confirmFingerprint(fingerprint)
@@ -179,7 +199,7 @@ func (c *CLI) networkPairComplete(ctx context.Context, args []string, yes bool) 
 		return c.fail(err)
 	}
 	c.tryReconcilePair(ctx, pair)
-	_, _ = fmt.Fprintf(c.Stdout, "configured %s %s %s\n", pair.ID, network.Name, pair.RemoteNetworkName)
+	c.printStdoutf("configured %s %s %s\n", pair.ID, network.Name, pair.RemoteNetworkName)
 	return 0
 }
 
@@ -195,7 +215,7 @@ func (c *CLI) networkPairDecode(_ context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, string(data))
+	c.printStdout(string(data))
 	return 0
 }
 
@@ -225,10 +245,10 @@ func (c *CLI) networkPairList(ctx context.Context, args []string) int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "PAIR\tLOCAL NETWORK\tREMOTE NETWORK\tEXCHANGE\tRUNTIME\tLAST HANDSHAKE\tENDPOINT")
+	c.printTable(w, "PAIR\tLOCAL NETWORK\tREMOTE NETWORK\tEXCHANGE\tRUNTIME\tLAST HANDSHAKE\tENDPOINT")
 	for _, status := range statuses {
 		pair, observation := status.Configuration, status.Runtime
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", pair.ID, pair.LocalNetworkName(),
+		c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", pair.ID, pair.LocalNetworkName(),
 			pair.RemoteNetworkName, pair.ExchangeState, observation.Runtime,
 			formatPairHandshake(observation.LatestHandshake), pair.RemoteEndpoint)
 	}
@@ -266,42 +286,42 @@ func (c *CLI) printPairHint(hint pairing.RepairHint) {
 	stateDir := c.Store.Dir()
 	switch hint.Action {
 	case pairing.HintCompleteExchange:
-		_, _ = fmt.Fprintf(c.Stdout, "pair %s: identity exchange is incomplete\n", pair.ID)
-		_, _ = fmt.Fprintln(c.Stdout, "  next: send or regenerate the offer, accept it on the peer, then complete with the response token")
-		_, _ = fmt.Fprintf(c.Stdout, "  offer command: `vm --state-dir %q network pair offer --advertise %q --listen-port %d --mtu %d %q`\n",
+		c.printStdoutf("pair %s: identity exchange is incomplete\n", pair.ID)
+		c.printStdout("  next: send or regenerate the offer, accept it on the peer, then complete with the response token")
+		c.printStdoutf("  offer command: `vm --state-dir %q network pair offer --advertise %q --listen-port %d --mtu %d %q`\n",
 			stateDir, pair.AdvertisedEndpoint, pair.ListenPort, pair.WireGuardMTU, pair.LocalNetworkName())
-		_, _ = fmt.Fprintf(c.Stdout, "  complete command: `vm --state-dir %q network pair complete %q TOKEN`\n", stateDir, pair.LocalNetworkName())
+		c.printStdoutf("  complete command: `vm --state-dir %q network pair complete %q TOKEN`\n", stateDir, pair.LocalNetworkName())
 	case pairing.HintRecreatePair:
-		_, _ = fmt.Fprintf(c.Stdout, "pair %s: saved configuration cannot be repaired in place\n", pair.ID)
-		_, _ = fmt.Fprintln(c.Stdout, "  next: remove the pair on both hosts, then create a new v2 network-pair exchange")
-		_, _ = fmt.Fprintf(c.Stdout, "  command: `sudo vm --state-dir %q network pair remove %s`\n", stateDir, pair.ID)
+		c.printStdoutf("pair %s: saved configuration cannot be repaired in place\n", pair.ID)
+		c.printStdout("  next: remove the pair on both hosts, then create a new v2 network-pair exchange")
+		c.printStdoutf("  command: `sudo vm --state-dir %q network pair remove %s`\n", stateDir, pair.ID)
 	case pairing.HintReconcileRuntime:
-		_, _ = fmt.Fprintf(c.Stdout, "pair %s: local runtime is %s\n", pair.ID, observation.Runtime)
+		c.printStdoutf("pair %s: local runtime is %s\n", pair.ID, observation.Runtime)
 		if observation.Detail != "" {
-			_, _ = fmt.Fprintf(c.Stdout, "  detail: %s\n", observation.Detail)
+			c.printStdoutf("  detail: %s\n", observation.Detail)
 		}
-		_, _ = fmt.Fprintln(c.Stdout, "  next: reconcile the saved pair configuration into host runtime")
-		_, _ = fmt.Fprintf(c.Stdout, "  command: `sudo vm --state-dir %q network pair reconcile %s`\n", stateDir, pair.ID)
+		c.printStdout("  next: reconcile the saved pair configuration into host runtime")
+		c.printStdoutf("  command: `sudo vm --state-dir %q network pair reconcile %s`\n", stateDir, pair.ID)
 	case pairing.HintInspectRuntime:
-		_, _ = fmt.Fprintf(c.Stdout, "pair %s: local runtime could not be inspected\n", pair.ID)
+		c.printStdoutf("pair %s: local runtime could not be inspected\n", pair.ID)
 		if observation.Detail != "" {
-			_, _ = fmt.Fprintf(c.Stdout, "  detail: %s\n", observation.Detail)
+			c.printStdoutf("  detail: %s\n", observation.Detail)
 		}
-		_, _ = fmt.Fprintln(c.Stdout, "  next: inspect again with host-network privileges")
-		_, _ = fmt.Fprintf(c.Stdout, "  command: `sudo vm --state-dir %q network pair hint %s`\n", stateDir, pair.ID)
+		c.printStdout("  next: inspect again with host-network privileges")
+		c.printStdoutf("  command: `sudo vm --state-dir %q network pair hint %s`\n", stateDir, pair.ID)
 	case pairing.HintRepairPeer:
-		_, _ = fmt.Fprintf(c.Stdout, "pair %s: local runtime is ready, but no peer handshake has been observed\n", pair.ID)
+		c.printStdoutf("pair %s: local runtime is ready, but no peer handshake has been observed\n", pair.ID)
 		if pair.RemoteEndpoint != "" {
-			_, _ = fmt.Fprintf(c.Stdout, "  remote endpoint: %s\n", pair.RemoteEndpoint)
+			c.printStdoutf("  remote endpoint: %s\n", pair.RemoteEndpoint)
 		} else {
-			_, _ = fmt.Fprintln(c.Stdout, "  detail: the peer must initiate because it did not advertise an endpoint")
+			c.printStdout("  detail: the peer must initiate because it did not advertise an endpoint")
 		}
-		_, _ = fmt.Fprintln(c.Stdout, "  next: reconcile this pair on the peer and verify the WireGuard UDP path")
-		_, _ = fmt.Fprintf(c.Stdout, "  peer command: `sudo vm --state-dir PEER_STATE_DIR network pair reconcile %s`\n", pair.ID)
+		c.printStdout("  next: reconcile this pair on the peer and verify the WireGuard UDP path")
+		c.printStdoutf("  peer command: `sudo vm --state-dir PEER_STATE_DIR network pair reconcile %s`\n", pair.ID)
 	case pairing.HintNoRepair:
-		_, _ = fmt.Fprintf(c.Stdout, "pair %s: no local topology repair is indicated\n", pair.ID)
-		_, _ = fmt.Fprintf(c.Stdout, "  latest handshake: %s\n", formatPairHandshake(observation.LatestHandshake))
-		_, _ = fmt.Fprintln(c.Stdout, "  next: if guest traffic still fails, inspect the peer and verify traffic from the guests")
+		c.printStdoutf("pair %s: no local topology repair is indicated\n", pair.ID)
+		c.printStdoutf("  latest handshake: %s\n", formatPairHandshake(observation.LatestHandshake))
+		c.printStdout("  next: if guest traffic still fails, inspect the peer and verify traffic from the guests")
 	}
 }
 
@@ -314,7 +334,7 @@ func (c *CLI) networkPairReconcile(ctx context.Context, args []string) int {
 		return c.fail(err)
 	}
 	pair, observation := status.Configuration, status.Runtime
-	_, _ = fmt.Fprintf(c.Stdout, "applied %s %s runtime=%s last-handshake=%s\n", pair.ID,
+	c.printStdoutf("applied %s %s runtime=%s last-handshake=%s\n", pair.ID,
 		pair.LocalNetworkName(), observation.Runtime, formatPairHandshake(observation.LatestHandshake))
 	return 0
 }
@@ -331,7 +351,7 @@ func (c *CLI) networkPairCancel(ctx context.Context, args []string) int {
 	if err := service.Cancel(ctx, pair); err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintf(c.Stdout, "cancelled %s\n", pair.ID)
+	c.printStdoutf("cancelled %s\n", pair.ID)
 	return 0
 }
 
@@ -349,7 +369,7 @@ func (c *CLI) networkPairRemove(ctx context.Context, args []string) int {
 	if err := service.Remove(ctx, pair); err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintf(c.Stdout, "removed %s\n", pair.ID)
+	c.printStdoutf("removed %s\n", pair.ID)
 	return 0
 }
 
@@ -359,11 +379,12 @@ func (c *CLI) reconcilePair(ctx context.Context, pair domain.NetworkPair) error 
 }
 
 func (c *CLI) tryReconcilePair(ctx context.Context, pair domain.NetworkPair) {
-	if err := c.reconcilePair(ctx, pair); err == nil {
+	err := c.reconcilePair(ctx, pair)
+	if err == nil {
 		return
 	}
-	_, _ = fmt.Fprintf(c.Stderr, "warning: network pair %s is configured but its runtime is not active\n", pair.ID)
-	_, _ = fmt.Fprintf(c.Stderr, "  hint: run `sudo vm --state-dir %q network pair reconcile %s`\n", c.Store.Dir(), pair.ID)
+	c.printStderrf("warning: network pair %s is configured but its runtime is not active: %v\n", pair.ID, err)
+	c.printStderrf("  hint: run `sudo vm --state-dir %q network pair reconcile %s`\n", c.Store.Dir(), pair.ID)
 }
 
 func formatPairHandshake(value time.Time) string {
@@ -373,15 +394,21 @@ func formatPairHandshake(value time.Time) string {
 	return value.UTC().Format(time.RFC3339)
 }
 
-func (c *CLI) interactive() bool {
+func (c *CLI) interactive() (bool, error) {
 	input, inputOK := c.Stdin.(*os.File)
 	errorOutput, errorOK := c.stderr.writer.(*os.File)
 	if !inputOK || !errorOK {
-		return false
+		return false, nil
 	}
 	inputInfo, inputErr := input.Stat()
 	errorInfo, errorErr := errorOutput.Stat()
-	return inputErr == nil && errorErr == nil && inputInfo.Mode()&os.ModeCharDevice != 0 && errorInfo.Mode()&os.ModeCharDevice != 0
+	if err := errors.Join(inputErr, errorErr); err != nil {
+		return false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "interactive terminal could not be inspected",
+			Fields: []diagnostic.Field{{Label: "streams", Value: "standard input and standard error"}}, Cause: err,
+		}
+	}
+	return inputInfo.Mode()&os.ModeCharDevice != 0 && errorInfo.Mode()&os.ModeCharDevice != 0, nil
 }
 
 func (c *CLI) confirmFingerprint(fingerprint string) (bool, error) {
@@ -450,9 +477,9 @@ func (c *CLI) selectEndpoint(port int) (string, error) {
 
 func (c *CLI) printEndpointCandidates(output io.Writer, candidates []pairing.EndpointCandidate) error {
 	w := tabwriter.NewWriter(output, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ENDPOINT\tINTERFACE\tSCOPE\tDEFAULT ROUTE")
+	c.printTable(w, "ENDPOINT\tINTERFACE\tSCOPE\tDEFAULT ROUTE")
 	for _, candidate := range candidates {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%t\n", candidate.Endpoint, candidate.Interface, candidate.Scope, candidate.DefaultRoute)
+		c.printTablef(w, "%s\t%s\t%s\t%t\n", candidate.Endpoint, candidate.Interface, candidate.Scope, candidate.DefaultRoute)
 	}
 	if err := w.Flush(); err != nil {
 		return outputWriteError("standard output", err)

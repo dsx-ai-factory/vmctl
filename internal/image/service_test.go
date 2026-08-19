@@ -24,7 +24,7 @@ const (
 )
 
 func TestImageServiceBuildsAndPublishes(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	source := filepath.Join(t.TempDir(), "built.qcow2")
 	if err := os.WriteFile(source, []byte("built image"), 0o600); err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 }
 
 func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	legacy := addLegacyImage(t, store, "cc000000-0000-4000-8000-000000000000", "legacy/base", filepath.Join(t.TempDir(), "legacy.qcow2"))
 	source := filepath.Join(t.TempDir(), "built.qcow2")
 	if err := os.WriteFile(source, []byte("built image"), 0o600); err != nil {
@@ -106,7 +106,7 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 }
 
 func TestImageServiceDeletesImageAndArtifact(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	service := NewImageService(store, nil, nil)
 
@@ -126,7 +126,7 @@ func TestImageServiceDeletesImageAndArtifact(t *testing.T) {
 }
 
 func TestImageServiceRejectsDeletionWithDependents(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	if err := store.Add(t.Context(), domain.Machine{
 		ID: testMachineID, Name: "node", Image: image.Tag,
@@ -148,7 +148,7 @@ func TestImageServiceRejectsDeletionWithDependents(t *testing.T) {
 }
 
 func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	machineDirectory := filepath.Join(store.Dir(), "machines", testMachineID)
 	if err := os.MkdirAll(machineDirectory, 0o700); err != nil {
@@ -183,7 +183,7 @@ func TestImageServiceForceDeletionUsesMachineService(t *testing.T) {
 }
 
 func TestImageServiceRejectsDependencyRaceInsideDeletionTransaction(t *testing.T) {
-	base := state.New(t.TempDir())
+	base := state.MustNew(t.TempDir())
 	image := addLegacyImage(t, base, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	store := &racingImageStore{Store: base, image: image}
 	service := NewImageService(store, nil, nil)
@@ -200,7 +200,7 @@ func TestImageServiceRejectsDependencyRaceInsideDeletionTransaction(t *testing.T
 }
 
 func TestImageServiceReportsDeletedArtifactCleanupFailure(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))
 	removeErr := errors.New("remove artifact")
 	service := NewImageService(store, nil, nil)
@@ -219,7 +219,7 @@ func TestImageServiceReportsDeletedArtifactCleanupFailure(t *testing.T) {
 }
 
 func TestImageServiceRejectsUnsafeManagedArtifactPath(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	image := domain.Image{
 		ID: testImageID, Tag: "base", Hash: "sha256:" + strings.Repeat("a", 64),
 		DiskPath: filepath.Join(t.TempDir(), "disk.qcow2"), Managed: true, CreatedAt: time.Now().UTC(),
@@ -251,7 +251,7 @@ func TestImageServiceRejectsUnsafeManagedArtifactPath(t *testing.T) {
 }
 
 func TestImageServicePrunesUnusedVersions(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	first := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "first.qcow2"))
 	second := addLegacyImage(t, store, "cc000000-0000-4000-8000-000000000000", "base", filepath.Join(t.TempDir(), "second.qcow2"))
 	service := NewImageService(store, nil, nil)

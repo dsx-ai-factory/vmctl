@@ -36,13 +36,32 @@ type sudoOwner struct {
 	gid int
 }
 
-func New(dir string) *Store {
+func New(dir string) (*Store, error) {
+	return newStore(dir, filepath.Abs)
+}
+
+func newStore(dir string, absolutePath func(string) (string, error)) (*Store, error) {
 	if dir != "" {
-		if absolute, err := filepath.Abs(dir); err == nil {
-			dir = absolute
+		absolute, err := absolutePath(dir)
+		if err != nil {
+			return nil, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "state directory path cannot be resolved",
+				Fields: []diagnostic.Field{{Label: "received path", Value: dir}}, Cause: err,
+			}
 		}
+		dir = absolute
 	}
-	return &Store{dir: dir}
+	return &Store{dir: dir}, nil
+}
+
+// MustNew handles construction failure by panicking. It is intended for test
+// setup where a path-resolution failure makes the test environment unusable.
+func MustNew(dir string) *Store {
+	store, err := New(dir)
+	if err != nil {
+		panic(err)
+	}
+	return store
 }
 
 func (s *Store) Dir() string { return s.dir }
@@ -79,7 +98,11 @@ func DefaultDir() (string, error) {
 	if dir := os.Getenv("VM_STATE_DIR"); dir != "" {
 		return dir, nil
 	}
-	if owner, ok := invokingSudoOwner(); ok {
+	owner, ok, err := invokingSudoOwner()
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "default state directory cannot be determined", Fields: []diagnostic.Field{{Label: "reason", Value: "invoking user identity is invalid"}}, Hint: "specify a directory with '--state-dir <path>'", Cause: err}
+	}
+	if ok {
 		invokingUser, err := user.LookupId(strconv.Itoa(owner.uid))
 		if err != nil {
 			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "default state directory cannot be determined", Fields: []diagnostic.Field{{Label: "reason", Value: "invoking user could not be identified"}}, Hint: "specify a directory with '--state-dir <path>'", Cause: err}
@@ -114,7 +137,10 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 	if s.dir == "" {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path"}}}
 	}
-	owner, sudo := invokingSudoOwner()
+	owner, sudo, err := invokingSudoOwner()
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "invoking user identity is invalid", Fields: []diagnostic.Field{{Label: "source", Value: "SUDO_UID and SUDO_GID"}}, Cause: err}
+	}
 	directory, _, err := openStateDirectory(s.dir, owner, sudo)
 	if err != nil {
 		return nil, err
@@ -281,20 +307,34 @@ func fileType(info os.FileInfo) string {
 	}
 }
 
-func invokingSudoOwner() (sudoOwner, bool) {
-	if os.Geteuid() != 0 {
-		return sudoOwner{}, false
+func invokingSudoOwner() (sudoOwner, bool, error) {
+	return parseSudoOwner(os.Geteuid(), os.Getenv("SUDO_UID"), os.Getenv("SUDO_GID"))
+}
+
+func parseSudoOwner(effectiveUID int, rawUID, rawGID string) (sudoOwner, bool, error) {
+	if effectiveUID != 0 {
+		return sudoOwner{}, false, nil
 	}
-	uid, uidErr := strconv.Atoi(os.Getenv("SUDO_UID"))
-	gid, gidErr := strconv.Atoi(os.Getenv("SUDO_GID"))
+	if rawUID == "" && rawGID == "" {
+		return sudoOwner{}, false, nil
+	}
+	uid, uidErr := strconv.Atoi(rawUID)
+	gid, gidErr := strconv.Atoi(rawGID)
 	if uidErr != nil || gidErr != nil || uid <= 0 || gid < 0 {
-		return sudoOwner{}, false
+		cause := errors.Join(uidErr, gidErr)
+		if cause == nil {
+			cause = errors.New("sudo identity values are out of range")
+		}
+		return sudoOwner{}, false, fmt.Errorf("parse SUDO_UID %q and SUDO_GID %q: %w", rawUID, rawGID, cause)
 	}
-	return sudoOwner{uid: uid, gid: gid}, true
+	return sudoOwner{uid: uid, gid: gid}, true, nil
 }
 
 func (s *Store) restoreSudoOwnership() error {
-	owner, ok := invokingSudoOwner()
+	owner, ok, err := invokingSudoOwner()
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "invoking user identity is invalid", Fields: []diagnostic.Field{{Label: "source", Value: "SUDO_UID and SUDO_GID"}}, Cause: err}
+	}
 	if !ok || s.dir == "" || s.directory == nil {
 		return nil
 	}

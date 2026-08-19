@@ -164,7 +164,10 @@ func (m *ExportRuntime) exportNamespace(ctx context.Context, network domain.Netw
 	if current.NamespacePID < 1 {
 		return 0, false, nil
 	}
-	observation := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
+	observation, err := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
+	if err != nil {
+		return 0, false, err
+	}
 	return current.NamespacePID, observation.Alive && observation.Owned, nil
 }
 
@@ -177,7 +180,10 @@ func (m *ExportRuntime) releaseUnusedNetworkNamespace(ctx context.Context, netwo
 	if err != nil {
 		return err
 	}
-	observation := m.ipClient().ObserveNamespace(network.NamespacePID, network.ID)
+	observation, err := m.ipClient().ObserveNamespace(network.NamespacePID, network.ID)
+	if err != nil {
+		return err
+	}
 	if network.NamespacePID < 1 || !observation.Alive || !observation.Owned {
 		return nil
 	}

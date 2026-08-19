@@ -45,7 +45,7 @@ type dryToolFixture struct {
 func newDryToolFixture(t *testing.T) dryToolFixture {
 	t.Helper()
 	stateDir := t.TempDir()
-	store := state.New(stateDir)
+	store := state.MustNew(stateDir)
 	artifactPath := filepath.Join(t.TempDir(), "built.qcow2")
 	if err := os.WriteFile(artifactPath, []byte("dry image artifact"), 0o600); err != nil {
 		t.Fatal(err)
@@ -118,7 +118,7 @@ func (f dryToolFixture) invoke(t *testing.T, arguments ...string) (string, strin
 
 func TestCLIDryToolSuiteBuildsRunsAndShellsThroughRealState(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer func() { _ = fixture.store.Close() }()
+	defer closeTestStore(t, fixture.store)
 	fixture.run(t, "build", "-t", "demo/base", fixture.buildDir)
 	fixture.run(t, "run", "--name", "node", "demo/base")
 	fixture.run(t, "shell", "node", "--", "test", "-f", "/run/ready")
@@ -150,7 +150,7 @@ func TestCLIDryToolSuiteBuildsRunsAndShellsThroughRealState(t *testing.T) {
 
 func TestCLIPackerAmbiguousFailureLeavesNoCatalogEntryAndRetryConverges(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer func() { _ = fixture.store.Close() }()
+	defer closeTestStore(t, fixture.store)
 	cause := errors.New("simulated ambiguous Packer result")
 	fixture.packer.AddFault(packerdry.Fault{Occurrence: 1, Point: packerdry.AfterEffect, Err: cause})
 	if code := fixture.cli.Run(t.Context(), []string{"build", "-t", "demo/retry", fixture.buildDir}); code == 0 || !strings.Contains(fixture.stderr.String(), "image build failed") {
@@ -170,7 +170,7 @@ func TestCLIPackerAmbiguousFailureLeavesNoCatalogEntryAndRetryConverges(t *testi
 
 func TestCLIQEMUImgPreEffectFailureLeavesNoMachineAndRetryConverges(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer func() { _ = fixture.store.Close() }()
+	defer closeTestStore(t, fixture.store)
 	fixture.run(t, "build", "-t", "demo/base", fixture.buildDir)
 	cause := errors.New("simulated overlay failure")
 	fixture.image.AddFault(qemuimgdry.Fault{Operation: toolqemuimg.OperationCreateOverlay, Occurrence: 1, Point: qemuimgdry.BeforeEffect, Err: cause})

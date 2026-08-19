@@ -77,7 +77,7 @@ func runWithDryQEMU(t *testing.T, stateDir string, client *qemudryrun.Client, ar
 
 func seedMachine(t *testing.T, stateDir string, machine domain.Machine) {
 	t.Helper()
-	store := state.New(stateDir)
+	store := state.MustNew(stateDir)
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
@@ -88,8 +88,8 @@ func seedMachine(t *testing.T, stateDir string, machine domain.Machine) {
 
 func resolveMachine(t *testing.T, stateDir, target string) domain.Machine {
 	t.Helper()
-	store := state.New(stateDir)
-	defer func() { _ = store.Close() }()
+	store := state.MustNew(stateDir)
+	defer closeTestStore(t, store)
 	machine, err := store.Resolve(t.Context(), target)
 	if err != nil {
 		t.Fatal(err)

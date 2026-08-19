@@ -136,39 +136,44 @@ func pairConfigureRequest(pair domain.NetworkPair, network domain.Network) (tool
 // ObservePair reports kernel state independently from the saved exchange and
 // apply state. A configured pair can therefore be absent after reboot without
 // being presented as connected.
-func (m *PairRuntime) ObservePair(ctx context.Context, pair domain.NetworkPair) domain.PairObservation {
+func (m *PairRuntime) ObservePair(ctx context.Context, pair domain.NetworkPair) (domain.PairObservation, error) {
 	observation := domain.PairObservation{Runtime: domain.PairRuntimeAbsent, ObservedAt: time.Now().UTC()}
 	if pair.ExchangeState != domain.PairConfigured {
 		observation.Detail = "identity exchange is incomplete"
-		return observation
+		return observation, nil
 	}
 	if pair.ProtocolVersion != 2 || len(pair.Segments) != 1 || pair.LocalNetworkID == "" {
 		observation.Runtime = domain.PairRuntimePartial
 		observation.Detail = "legacy pair does not identify exactly one local network"
-		return observation
+		return observation, nil
 	}
 	network, err := m.Store.ResolveNetwork(ctx, pair.LocalNetworkID)
 	if err != nil {
 		observation.Runtime = domain.PairRuntimePartial
 		observation.Detail = "local network record is unavailable"
-		return observation
+		return observation, m.pairObservationError(pair, "resolve local network", err)
 	}
-	anchor := m.ipClient().ObserveNamespace(pair.NamespacePID, network.ID)
+	anchor, err := m.ipClient().ObserveNamespace(pair.NamespacePID, network.ID)
+	if err != nil {
+		observation.Runtime = domain.PairRuntimeUnknown
+		observation.Detail = "pair namespace could not be inspected"
+		return observation, m.pairObservationError(pair, "inspect pair namespace", err)
+	}
 	if pair.NamespacePID < 1 || pair.NamespacePID != network.NamespacePID || !anchor.Alive || !anchor.Owned {
 		observation.Detail = "pair namespace is absent"
-		return observation
+		return observation, nil
 	}
 	configured, err := pairConfigureRequest(pair, network)
 	if err != nil {
 		observation.Runtime = domain.PairRuntimePartial
 		observation.Detail = "pair-private address configuration is invalid"
-		return observation
+		return observation, m.pairObservationError(pair, "validate pair runtime configuration", err)
 	}
 	observed, err := m.wireGuardClient().Observe(ctx, toolwireguard.ObserveRequest(configured))
 	if err != nil {
 		observation.Runtime = domain.PairRuntimeUnknown
 		observation.Detail = "pair runtime could not be inspected"
-		return observation
+		return observation, m.pairObservationError(pair, "inspect WireGuard runtime", err)
 	}
 	switch observed.Runtime {
 	case toolwireguard.RuntimeReady:
@@ -178,14 +183,22 @@ func (m *PairRuntime) ObservePair(ctx context.Context, pair domain.NetworkPair) 
 	default:
 		observation.Runtime = domain.PairRuntimeUnknown
 		observation.Detail = "pair runtime returned an invalid observation"
-		return observation
+		return observation, m.pairObservationError(pair, "interpret WireGuard observation", fmt.Errorf("invalid WireGuard runtime %q", observed.Runtime))
 	}
 	observation.Detail = strings.ReplaceAll(observed.Detail, "-", " ")
 	observation.ObservedEndpoint = observed.ObservedEndpoint
 	observation.LatestHandshake = observed.LatestHandshake
 	observation.ReceivedBytes = observed.ReceivedBytes
 	observation.TransmittedBytes = observed.TransmittedBytes
-	return observation
+	return observation, nil
+}
+
+func (m *PairRuntime) pairObservationError(pair domain.NetworkPair, stage string, cause error) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "could not inspect network pair runtime",
+		Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "stage", Value: stage}},
+		Hint:   fmt.Sprintf("run `vm --state-dir %q network pair inspect %s` with debug output enabled", m.Store.Dir(), pair.ID), Cause: cause,
+	}
 }
 
 func (m *PairRuntime) pairReconcileError(pair domain.NetworkPair, cause error) error {
@@ -216,13 +229,26 @@ func (m *PairRuntime) Remove(ctx context.Context, pair domain.NetworkPair) error
 		return m.pairPrivilegeError(pair, "remove")
 	}
 	anchor := 0
-	pairOwned := m.ipClient().ObserveNamespace(pair.NamespacePID, "").Alive && ownedPairAnchor(pair.NamespacePID, pair.ID)
+	pairObservation, err := m.ipClient().ObserveNamespace(pair.NamespacePID, "")
+	if err != nil {
+		return m.pairRemovalError(pair, fmt.Errorf("inspect pair namespace: %w", err))
+	}
+	pairOwned := false
+	if pairObservation.Alive {
+		pairOwned, err = ownedPairAnchor(pair.NamespacePID, pair.ID)
+		if err != nil {
+			return m.pairRemovalError(pair, fmt.Errorf("inspect pair namespace ownership: %w", err))
+		}
+	}
 	canonicalAnchor := 0
 	network, err := m.Store.ResolveNetwork(ctx, pair.LocalNetworkID)
 	if err != nil {
 		return m.pairRemovalError(pair, fmt.Errorf("resolve local network: %w", err))
 	}
-	observed := m.ipClient().ObserveNamespace(network.NamespacePID, network.ID)
+	observed, err := m.ipClient().ObserveNamespace(network.NamespacePID, network.ID)
+	if err != nil {
+		return m.pairRemovalError(pair, fmt.Errorf("inspect local network namespace: %w", err))
+	}
 	if network.NamespacePID > 0 && observed.Alive && observed.Owned {
 		canonicalAnchor = network.NamespacePID
 	}
@@ -310,7 +336,10 @@ func (m *PairRuntime) pairNamespace(ctx context.Context, pair domain.NetworkPair
 	if err != nil {
 		return 0, err
 	}
-	currentObservation := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
+	currentObservation, err := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
+	if err != nil {
+		return 0, err
+	}
 	if current.NamespacePID > 0 && pair.NamespacePID == current.NamespacePID && currentObservation.Alive && currentObservation.Owned {
 		return current.NamespacePID, nil
 	}
@@ -325,9 +354,25 @@ func (m *PairRuntime) pairNamespace(ctx context.Context, pair domain.NetworkPair
 			Hint:   "stop the listed machines, then retry so the pair can use the network's isolated namespace",
 		}
 	}
-	pairAlive := m.ipClient().ObserveNamespace(pair.NamespacePID, "").Alive
-	pairOwned := pair.NamespacePID > 0 && pairAlive && ownedPairAnchor(pair.NamespacePID, pair.ID)
-	networkOwned := pair.NamespacePID > 0 && pairAlive && m.networkAnchorOwned(pair.NamespacePID, current.ID)
+	pairObservation, err := m.ipClient().ObserveNamespace(pair.NamespacePID, "")
+	if err != nil {
+		return 0, err
+	}
+	pairAlive := pairObservation.Alive
+	pairOwned := false
+	if pair.NamespacePID > 0 && pairAlive {
+		pairOwned, err = ownedPairAnchor(pair.NamespacePID, pair.ID)
+		if err != nil {
+			return 0, err
+		}
+	}
+	networkOwned := false
+	if pair.NamespacePID > 0 && pairAlive {
+		networkOwned, err = m.networkAnchorOwned(pair.NamespacePID, current.ID)
+		if err != nil {
+			return 0, err
+		}
+	}
 	if pairOwned || networkOwned {
 		if err := m.wireGuardClient().Remove(ctx, pairRemoveRequest(pair, pair.NamespacePID)); err != nil {
 			return 0, fmt.Errorf("remove legacy pair runtime: %w", err)
@@ -352,14 +397,17 @@ func (m *PairRuntime) pairNamespace(ctx context.Context, pair domain.NetworkPair
 	return anchor, nil
 }
 
-func ownedPairAnchor(pid int, pairID string) bool {
+func ownedPairAnchor(pid int, pairID string) (bool, error) {
 	if pid < 1 {
-		return false
+		return false, nil
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
-		return false
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read pair namespace process command line: %w", err)
 	}
 	command := strings.ReplaceAll(string(data), "\x00", " ")
-	return strings.Contains(command, "vm-pair-"+pairID) && strings.Contains(command, "sleep")
+	return strings.Contains(command, "vm-pair-"+pairID) && strings.Contains(command, "sleep"), nil
 }

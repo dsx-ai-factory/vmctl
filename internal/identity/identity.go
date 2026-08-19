@@ -85,36 +85,55 @@ func marshalPrivate(public ed25519.PublicKey, private ed25519.PrivateKey) ([]byt
 	}
 	check := binary.BigEndian.Uint32(checkBytes[:])
 	privateBlock := &bytes.Buffer{}
-	writeUint32(privateBlock, check)
-	writeUint32(privateBlock, check)
-	writeString(privateBlock, []byte("ssh-ed25519"))
-	writeString(privateBlock, public)
-	writeString(privateBlock, private)
-	writeString(privateBlock, []byte("vm-managed"))
+	for _, value := range []uint32{check, check} {
+		if err := writeUint32(privateBlock, value); err != nil {
+			return nil, err
+		}
+	}
+	for _, value := range [][]byte{[]byte("ssh-ed25519"), public, private, []byte("vm-managed")} {
+		if err := writeString(privateBlock, value); err != nil {
+			return nil, err
+		}
+	}
 	for padding := byte(1); privateBlock.Len()%8 != 0; padding++ {
-		privateBlock.WriteByte(padding)
+		if err := privateBlock.WriteByte(padding); err != nil {
+			return nil, err
+		}
 	}
 
 	result := &bytes.Buffer{}
-	result.WriteString("openssh-key-v1\x00")
-	writeString(result, []byte("none"))
-	writeString(result, []byte("none"))
-	writeString(result, nil)
-	writeUint32(result, 1)
-	writeString(result, publicBlob(public))
-	writeString(result, privateBlock.Bytes())
+	if _, err := result.WriteString("openssh-key-v1\x00"); err != nil {
+		return nil, err
+	}
+	for _, value := range [][]byte{[]byte("none"), []byte("none"), nil} {
+		if err := writeString(result, value); err != nil {
+			return nil, err
+		}
+	}
+	if err := writeUint32(result, 1); err != nil {
+		return nil, err
+	}
+	for _, value := range [][]byte{publicBlob(public), privateBlock.Bytes()} {
+		if err := writeString(result, value); err != nil {
+			return nil, err
+		}
+	}
 	return result.Bytes(), nil
 }
 
-func writeString(buffer *bytes.Buffer, value []byte) {
-	writeUint32(buffer, uint32(len(value)))
-	buffer.Write(value)
+func writeString(buffer *bytes.Buffer, value []byte) error {
+	if err := writeUint32(buffer, uint32(len(value))); err != nil {
+		return err
+	}
+	_, err := buffer.Write(value)
+	return err
 }
 
-func writeUint32(buffer *bytes.Buffer, value uint32) {
+func writeUint32(buffer *bytes.Buffer, value uint32) error {
 	var encoded [4]byte
 	binary.BigEndian.PutUint32(encoded[:], value)
-	buffer.Write(encoded[:])
+	_, err := buffer.Write(encoded[:])
+	return err
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) (returnErr error) {

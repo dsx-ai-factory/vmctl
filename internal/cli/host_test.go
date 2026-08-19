@@ -54,7 +54,7 @@ func TestHostCommandClassifiesUnexpectedBackendError(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "host", "deps"}); code != 1 {
 		t.Fatalf("Run() code = %d, want 1", code)
 	}
-	want := "vm: inspect custom backend: protocol response 57\n  command: vm host deps\n"
+	want := "vm: inspect custom backend: protocol response 57\n  command: vm host deps\n  system error: inspect custom backend: protocol response 57\n"
 	if stderr.String() != want {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}

@@ -22,7 +22,7 @@ const (
 	maxEncodedSize  = 64 * 1024
 )
 
-func RenderEnvironment(values map[string]string) string {
+func RenderEnvironment(values map[string]string) (string, error) {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)
@@ -31,9 +31,11 @@ func RenderEnvironment(values map[string]string) string {
 	var result strings.Builder
 	for _, key := range keys {
 		value := strings.ReplaceAll(values[key], "'", "'\\''")
-		fmt.Fprintf(&result, "%s='%s'\n", key, value)
+		if _, err := fmt.Fprintf(&result, "%s='%s'\n", key, value); err != nil {
+			return "", fmt.Errorf("render guest environment: %w", err)
+		}
 	}
-	return result.String()
+	return result.String(), nil
 }
 
 func Validate(values map[string]string) error {
@@ -78,19 +80,32 @@ func isNamePart(value byte) bool {
 	return isNameStart(value) || value >= '0' && value <= '9'
 }
 
-func RenderUserData(values map[string]string) string {
+func RenderUserData(values map[string]string) (string, error) {
 	var result strings.Builder
-	result.WriteString("#cloud-config\nwrite_files:\n")
-	result.WriteString("  - path: " + EnvironmentPath + "\n")
-	result.WriteString("    owner: root:root\n")
-	result.WriteString("    permissions: '0600'\n")
-	result.WriteString("    content: |\n")
-	for line := range strings.Lines(RenderEnvironment(values)) {
-		result.WriteString("      " + line)
+	write := func(value string) error {
+		_, err := result.WriteString(value)
+		return err
 	}
-	result.WriteString("runcmd:\n")
-	result.WriteString("  - [sh, -c, 'if [ -x " + FirstBootHook + " ]; then exec " + FirstBootHook + "; fi']\n")
-	return result.String()
+	for _, value := range []string{"#cloud-config\nwrite_files:\n", "  - path: " + EnvironmentPath + "\n", "    owner: root:root\n", "    permissions: '0600'\n", "    content: |\n"} {
+		if err := write(value); err != nil {
+			return "", fmt.Errorf("render cloud-init user data: %w", err)
+		}
+	}
+	environment, err := RenderEnvironment(values)
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(environment) {
+		if err := write("      " + line); err != nil {
+			return "", fmt.Errorf("render cloud-init user data: %w", err)
+		}
+	}
+	for _, value := range []string{"runcmd:\n", "  - [sh, -c, 'if [ -x " + FirstBootHook + " ]; then exec " + FirstBootHook + "; fi']\n"} {
+		if err := write(value); err != nil {
+			return "", fmt.Errorf("render cloud-init user data: %w", err)
+		}
+	}
+	return result.String(), nil
 }
 
 func CreateConfigDrive(machineDir, machineID string, values map[string]string) (destination string, returnErr error) {
@@ -99,6 +114,10 @@ func CreateConfigDrive(machineDir, machineID string, values map[string]string) (
 	}
 	if err := Validate(values); err != nil {
 		return "", err
+	}
+	userData, err := RenderUserData(values)
+	if err != nil {
+		return "", configDriveError(machineID, "render", machineDir, err)
 	}
 	if err := os.MkdirAll(machineDir, 0o700); err != nil {
 		return "", configDriveError(machineID, "create", machineDir, err)
@@ -139,7 +158,7 @@ func CreateConfigDrive(machineDir, machineID string, values map[string]string) (
 		name, content string
 	}{
 		{name: "/meta-data", content: "instance-id: vm-" + machineID + "\n"},
-		{name: "/user-data", content: RenderUserData(values)},
+		{name: "/user-data", content: userData},
 	}
 	for _, seedFile := range files {
 		file, createErr := fs.OpenFile(seedFile.name, os.O_CREATE|os.O_TRUNC|os.O_RDWR)

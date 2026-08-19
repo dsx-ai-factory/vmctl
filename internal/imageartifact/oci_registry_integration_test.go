@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +30,13 @@ const (
 	ociConfigMediaType   = "application/vnd.oci.image.config.v1+json"
 	ociLayerMediaType    = "application/vnd.oci.image.layer.v1.tar+gzip"
 )
+
+func closeTestResource(t *testing.T, resource interface{ Close() error }) {
+	t.Helper()
+	if err := resource.Close(); err != nil {
+		t.Error(err)
+	}
+}
 
 // TestOCIRegistryAcceptsVMIAsContainerLayer is an opt-in compatibility probe,
 // not the final registry client contract. It deliberately labels the exact
@@ -56,10 +64,12 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cleanupCancel()
-		_ = subprocess.Run(cleanupCtx, subprocess.Spec{
+		if err := subprocess.Run(cleanupCtx, subprocess.Spec{
 			Operation: "remove test registry", Executable: docker,
 			Arguments: []string{"rm", "--force", containerID},
-		})
+		}); err != nil {
+			t.Errorf("remove test registry: %v", err)
+		}
 	})
 
 	portOutput := dockerOutput(t, ctx, docker, "inspect test registry port", "port", containerID, "5000/tcp")
@@ -124,10 +134,12 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
 		defer cleanupCancel()
-		_ = subprocess.Run(cleanupCtx, subprocess.Spec{
+		if err := subprocess.Run(cleanupCtx, subprocess.Spec{
 			Operation: "remove pulled test image", Executable: docker,
 			Arguments: []string{"image", "rm", "--force", reference},
-		})
+		}); err != nil {
+			t.Errorf("remove pulled test image: %v", err)
+		}
 	})
 	dockerOutput(t, ctx, docker, "pull test image", "pull", reference)
 	rootfs := dockerOutput(t, ctx, docker, "inspect pulled test image",
@@ -156,10 +168,12 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 		t.Cleanup(func() {
 			cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cleanupCancel()
-			_ = subprocess.Run(cleanupCtx, subprocess.Spec{
+			if err := subprocess.Run(cleanupCtx, subprocess.Spec{
 				Operation: "remove external test image tag", Executable: docker,
 				Arguments: []string{"image", "rm", "--force", pushReference},
-			})
+			}); err != nil {
+				t.Errorf("remove external test image tag: %v", err)
+			}
 		})
 		output := dockerCombinedOutput(t, ctx, docker, "push external test image", "image", "push", pushReference)
 		if !strings.Contains(output, "digest: sha256:") {
@@ -199,7 +213,7 @@ func fileDigest(t *testing.T, path string) (string, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = file.Close() }()
+	defer closeTestResource(t, file)
 	info, err := file.Stat()
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +231,7 @@ func uncompressedFileDigest(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = file.Close() }()
+	defer closeTestResource(t, file)
 	reader, err := gzip.NewReader(file)
 	if err != nil {
 		t.Fatal(err)
@@ -238,12 +252,12 @@ func vmiManifestHash(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = file.Close() }()
+	defer closeTestResource(t, file)
 	compressed, err := gzip.NewReader(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = compressed.Close() }()
+	defer closeTestResource(t, compressed)
 	archive := tar.NewReader(compressed)
 	header, err := archive.Next()
 	if err != nil {
@@ -272,7 +286,7 @@ func uploadBlob(t *testing.T, ctx context.Context, client *http.Client, registry
 	}
 	response := do(t, client, request, http.StatusAccepted)
 	location, err := url.Parse(response.Header.Get("Location"))
-	_ = response.Body.Close()
+	closeTestResource(t, response.Body)
 	if err != nil || location.String() == "" {
 		t.Fatalf("parse blob upload location: %v", err)
 	}
@@ -290,7 +304,7 @@ func uploadBlob(t *testing.T, ctx context.Context, client *http.Client, registry
 	}
 	request.Header.Set("Content-Type", "application/octet-stream")
 	response = do(t, client, request, http.StatusCreated)
-	_ = response.Body.Close()
+	closeTestResource(t, response.Body)
 }
 
 func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, registryURL, repository, blobDigest, path string) {
@@ -301,7 +315,7 @@ func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, regi
 	}
 	response := do(t, client, request, http.StatusAccepted)
 	location, err := url.Parse(response.Header.Get("Location"))
-	_ = response.Body.Close()
+	closeTestResource(t, response.Body)
 	if err != nil || location.String() == "" {
 		t.Fatalf("parse blob upload location: %v", err)
 	}
@@ -317,7 +331,7 @@ func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, regi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = file.Close() }()
+	defer closeTestResource(t, file)
 	info, err := file.Stat()
 	if err != nil {
 		t.Fatal(err)
@@ -329,7 +343,7 @@ func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, regi
 	request.ContentLength = info.Size()
 	request.Header.Set("Content-Type", "application/octet-stream")
 	response = do(t, client, request, http.StatusCreated)
-	_ = response.Body.Close()
+	closeTestResource(t, response.Body)
 }
 
 func putManifest(t *testing.T, ctx context.Context, client *http.Client, registryURL, repository, tag string, manifest []byte) {
@@ -341,7 +355,7 @@ func putManifest(t *testing.T, ctx context.Context, client *http.Client, registr
 	}
 	request.Header.Set("Content-Type", ociManifestMediaType)
 	response := do(t, client, request, http.StatusCreated)
-	_ = response.Body.Close()
+	closeTestResource(t, response.Body)
 }
 
 func getBlob(t *testing.T, ctx context.Context, client *http.Client, registryURL, repository, blobDigest string) []byte {
@@ -352,7 +366,7 @@ func getBlob(t *testing.T, ctx context.Context, client *http.Client, registryURL
 		t.Fatal(err)
 	}
 	response := do(t, client, request, http.StatusOK)
-	defer func() { _ = response.Body.Close() }()
+	defer closeTestResource(t, response.Body)
 	content, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -368,7 +382,7 @@ func verifyBlob(t *testing.T, ctx context.Context, client *http.Client, registry
 		t.Fatal(err)
 	}
 	response := do(t, client, request, http.StatusOK)
-	defer func() { _ = response.Body.Close() }()
+	defer closeTestResource(t, response.Body)
 	hasher := sha256.New()
 	size, err := io.Copy(hasher, response.Body)
 	if err != nil {
@@ -390,7 +404,7 @@ func waitForRegistry(t *testing.T, ctx context.Context, registryURL string) {
 		}
 		response, err := client.Do(request)
 		if err == nil {
-			_ = response.Body.Close()
+			closeTestResource(t, response.Body)
 			if response.StatusCode == http.StatusOK {
 				return
 			}
@@ -410,8 +424,11 @@ func do(t *testing.T, client *http.Client, request *http.Request, expected int) 
 		t.Fatal(err)
 	}
 	if response.StatusCode != expected {
-		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		_ = response.Body.Close()
+		body, readErr := io.ReadAll(io.LimitReader(response.Body, 4096))
+		closeErr := response.Body.Close()
+		if err := errors.Join(readErr, closeErr); err != nil {
+			t.Fatalf("read unexpected registry response: %v", err)
+		}
 		t.Fatalf("%s %s returned %s, want %d: %s", request.Method, request.URL, response.Status, expected, strings.TrimSpace(string(body)))
 	}
 	return response

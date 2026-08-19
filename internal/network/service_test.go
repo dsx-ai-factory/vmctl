@@ -16,7 +16,7 @@ import (
 const testNetworkID = "aa000000-0000-4000-8000-000000000000"
 
 func TestNetworkServiceCreatesNetwork(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	createdAt := time.Date(2026, time.August, 18, 12, 0, 0, 0, time.FixedZone("test", -7*60*60))
 	service := NewNetworkService(store, nil)
 	service.NewID = func() (string, error) { return testNetworkID, nil }
@@ -39,7 +39,7 @@ func TestNetworkServiceCreatesNetwork(t *testing.T) {
 }
 
 func TestNetworkServiceRejectsInvalidCreationMTU(t *testing.T) {
-	service := NewNetworkService(state.New(t.TempDir()), nil)
+	service := NewNetworkService(state.MustNew(t.TempDir()), nil)
 	_, err := service.Create(t.Context(), CreationRequest{Name: "private", MTU: 100})
 	if err == nil {
 		t.Fatal("Create() unexpectedly succeeded")
@@ -51,7 +51,7 @@ func TestNetworkServiceRejectsInvalidCreationMTU(t *testing.T) {
 }
 
 func TestNetworkServiceRejectsEmptyCreationName(t *testing.T) {
-	service := NewNetworkService(state.New(t.TempDir()), nil)
+	service := NewNetworkService(state.MustNew(t.TempDir()), nil)
 	_, err := service.Create(t.Context(), CreationRequest{MTU: 1500})
 	if err == nil {
 		t.Fatal("Create() unexpectedly succeeded")
@@ -63,7 +63,7 @@ func TestNetworkServiceRejectsEmptyCreationName(t *testing.T) {
 }
 
 func TestNetworkServiceRejectsDirectDestructionOfStackNetwork(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := testNetwork()
 	network.Stack = "examples/demo/vm.yaml"
 	if err := store.AddNetwork(t.Context(), network); err != nil {
@@ -85,7 +85,7 @@ func TestNetworkServiceRejectsDirectDestructionOfStackNetwork(t *testing.T) {
 }
 
 func TestNetworkServiceRemovesStateBeforeRuntimeCleanup(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := testNetwork()
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestNetworkServiceRemovesStateBeforeRuntimeCleanup(t *testing.T) {
 }
 
 func TestNetworkServiceRestoresStateAfterRuntimeCleanupFailure(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := testNetwork()
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestNetworkServiceRestoresStateAfterRuntimeCleanupFailure(t *testing.T) {
 }
 
 func TestNetworkServiceReportsRuntimeAndRollbackFailure(t *testing.T) {
-	base := state.New(t.TempDir())
+	base := state.MustNew(t.TempDir())
 	network := testNetwork()
 	if err := base.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -156,7 +156,7 @@ func TestNetworkServiceReportsRuntimeAndRollbackFailure(t *testing.T) {
 }
 
 func TestNetworkServiceRejectsNetworkChangeInsideRemovalTransaction(t *testing.T) {
-	base := state.New(t.TempDir())
+	base := state.MustNew(t.TempDir())
 	network := testNetwork()
 	if err := base.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)

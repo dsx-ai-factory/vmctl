@@ -51,7 +51,11 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 	}
 	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", executable, "_network-anchor", owner)
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if credential, ok := invokingUserCredential(); ok {
+	credential, ok, err := invokingUserCredential()
+	if err != nil {
+		return 0, &StartError{Executable: command.Args[0], Cause: err}
+	}
+	if ok {
 		command.SysProcAttr.Credential = credential
 	}
 	if err := command.Start(); err != nil {
@@ -62,12 +66,17 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 		}
 	}
 	pid := command.Process.Pid
-	go func() { _ = command.Wait() }()
+	waitResult := make(chan error, 1)
+	go func() { waitResult <- command.Wait() }()
 
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if !processAlive(pid) {
+		alive, aliveErr := processAlive(pid)
+		if aliveErr != nil {
+			return 0, &StartError{Executable: command.Args[0], Cause: aliveErr}
+		}
+		if !alive {
 			return 0, &StartError{Executable: command.Args[0], Policy: true, Cause: errors.New("blocked by host security policy")}
 		}
 		targetNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
@@ -78,6 +87,8 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 		case <-ctx.Done():
 			killErr := syscall.Kill(pid, syscall.SIGTERM)
 			return 0, namespaceStartCancellationError(command.Args[0], ctx.Err(), killErr)
+		case waitErr := <-waitResult:
+			return 0, &StartError{Executable: command.Args[0], Policy: true, Cause: waitErr}
 		case <-ticker.C:
 		}
 	}
@@ -90,16 +101,27 @@ func namespaceStartCancellationError(executable string, contextErr, killErr erro
 	return &StartError{Executable: executable, Cause: errors.Join(contextErr, killErr)}
 }
 
-func invokingUserCredential() (*syscall.Credential, bool) {
-	if os.Geteuid() != 0 {
-		return nil, false
+func invokingUserCredential() (*syscall.Credential, bool, error) {
+	return parseInvokingUserCredential(os.Geteuid(), os.Getenv("SUDO_UID"), os.Getenv("SUDO_GID"))
+}
+
+func parseInvokingUserCredential(effectiveUID int, rawUID, rawGID string) (*syscall.Credential, bool, error) {
+	if effectiveUID != 0 {
+		return nil, false, nil
 	}
-	uid, uidErr := strconv.Atoi(os.Getenv("SUDO_UID"))
-	gid, gidErr := strconv.Atoi(os.Getenv("SUDO_GID"))
+	if rawUID == "" && rawGID == "" {
+		return nil, false, nil
+	}
+	uid, uidErr := strconv.Atoi(rawUID)
+	gid, gidErr := strconv.Atoi(rawGID)
 	if uidErr != nil || gidErr != nil || uid <= 0 || gid < 0 {
-		return nil, false
+		cause := errors.Join(uidErr, gidErr)
+		if cause == nil {
+			cause = errors.New("sudo identity values are out of range")
+		}
+		return nil, false, fmt.Errorf("parse SUDO_UID %q and SUDO_GID %q: %w", rawUID, rawGID, cause)
 	}
-	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, true
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, true, nil
 }
 
 func (c *Live) StopNamespace(pid int) error {
@@ -112,27 +134,39 @@ func (c *Live) StopNamespace(pid int) error {
 	return nil
 }
 
-func (c *Live) ObserveNamespace(pid int, owner string) NamespaceObservation {
-	alive := processAlive(pid)
+func (c *Live) ObserveNamespace(pid int, owner string) (NamespaceObservation, error) {
+	alive, err := processAlive(pid)
+	if err != nil {
+		return NamespaceObservation{}, fmt.Errorf("inspect network namespace process %d: %w", pid, err)
+	}
 	observation := NamespaceObservation{Alive: alive, Owned: alive && owner == ""}
 	if !alive || owner == "" {
-		return observation
+		return observation, nil
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
-		return observation
+		if errors.Is(err, os.ErrNotExist) {
+			return NamespaceObservation{}, nil
+		}
+		return observation, fmt.Errorf("inspect network namespace owner: %w", err)
 	}
 	command := strings.ReplaceAll(string(data), "\x00", " ")
 	observation.Owned = strings.Contains(command, "_network-anchor "+owner)
-	return observation
+	return observation, nil
 }
 
-func processAlive(pid int) bool {
+func processAlive(pid int) (bool, error) {
 	if pid < 1 {
-		return false
+		return false, nil
 	}
 	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
+	if err == nil || errors.Is(err, syscall.EPERM) {
+		return true, nil
+	}
+	if errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	return false, err
 }
 
 func (c *Live) EnsureBridge(ctx context.Context, pid int, bridge Bridge) error {
@@ -191,7 +225,11 @@ func (c *Live) ObserveExport(ctx context.Context, pid int, export Export) (Expor
 		return ExportObservation{State: ExportConflict}, nil
 	}
 	networkExists, identityMatches := false, false
-	if observation := c.ObserveNamespace(pid, ""); observation.Alive {
+	observation, err := c.ObserveNamespace(pid, "")
+	if err != nil {
+		return ExportObservation{}, err
+	}
+	if observation.Alive {
 		networkExists, identityMatches, err = c.namespaceLinkState(ctx, pid, export.NetworkInterface, export.Alias)
 		if err != nil {
 			if os.Geteuid() != 0 && isPermissionError(err) {
@@ -356,13 +394,13 @@ func enterNamespace(ctx context.Context, pid int) (int, func() error, error) {
 	}()
 	cleanup := func() error {
 		stopErr := command.Process.Signal(syscall.SIGTERM)
-		if errors.Is(stopErr, os.ErrProcessDone) {
-			stopErr = nil
-		}
 		select {
-		case <-done:
-			return stopErr
+		case waitErr := <-done:
+			return namespaceEntryWaitError(stopErr, waitErr)
 		case <-time.After(time.Second):
+			if errors.Is(stopErr, os.ErrProcessDone) {
+				stopErr = nil
+			}
 			killErr := command.Process.Kill()
 			if errors.Is(killErr, os.ErrProcessDone) {
 				killErr = nil
@@ -388,6 +426,20 @@ func enterNamespace(ctx context.Context, pid int) (int, func() error, error) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func namespaceEntryWaitError(stopErr, waitErr error) error {
+	if errors.Is(stopErr, os.ErrProcessDone) {
+		// The process exited before cleanup asked it to stop, so its Wait error
+		// describes an unexpected failure rather than expected SIGTERM teardown.
+		return waitErr
+	}
+	if stopErr != nil {
+		return errors.Join(stopErr, waitErr)
+	}
+	// A successful SIGTERM normally makes Wait report signal termination; that
+	// is an expected cleanup result, not a second failure.
+	return nil
 }
 
 func (c *Live) HideExport(ctx context.Context, hostInterface string) error {

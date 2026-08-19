@@ -26,7 +26,7 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	sourceDir := t.TempDir()
-	sourceStore := state.New(sourceDir)
+	sourceStore := state.MustNew(sourceDir)
 	disk := filepath.Join(t.TempDir(), "disk.raw")
 	if err := os.WriteFile(disk, []byte("registry image"), 0o600); err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	destinationDir := t.TempDir()
-	destinationStore := state.New(destinationDir)
+	destinationStore := state.MustNew(destinationDir)
 	destinationImages := vmimage.NewImageService(destinationStore, nil, nil)
 	puller := NewTransferService(destinationDir, destinationImages)
 	puller.newTransport = func() (Transport, error) { return Service{}, nil }
@@ -221,7 +221,9 @@ func (f *fakeImageTransfer) ImportArtifact(_ context.Context, request vmimage.Ar
 	if f.importErr != nil {
 		return domain.Image{}, f.importErr
 	}
-	_, _ = io.Copy(io.Discard, request.Source)
+	if _, err := io.Copy(io.Discard, request.Source); err != nil {
+		return domain.Image{}, err
+	}
 	return f.imported, nil
 }
 

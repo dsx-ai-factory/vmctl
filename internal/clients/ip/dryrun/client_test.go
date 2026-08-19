@@ -23,7 +23,9 @@ func TestClientModelsNamespaceLinkAndExportLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = file.Close()
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 	export := toolip.Export{HostInterface: "vmxhost", NetworkInterface: "vmxpeer", HostMAC: "02:00:00:00:00:01", Bridge: "vmbtest", Alias: "vm-export:test", MTU: 1500}
 	if err := client.PublishExport(t.Context(), pid, export); err != nil {
 		t.Fatal(err)
@@ -40,7 +42,11 @@ func TestClientModelsNamespaceLinkAndExportLifecycle(t *testing.T) {
 	if err := client.StopNamespace(pid); err != nil {
 		t.Fatal(err)
 	}
-	if observation := client.ObserveNamespace(pid, "network-id"); observation.Alive || observation.Owned {
+	observation, err := client.ObserveNamespace(pid, "network-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observation.Alive || observation.Owned {
 		t.Fatalf("stopped namespace = %#v", observation)
 	}
 }
@@ -54,6 +60,15 @@ func TestBeforeEffectFaultLeavesNamespaceStateUnchanged(t *testing.T) {
 	}
 	if len(client.Namespaces()) != 0 {
 		t.Fatalf("namespaces after before-effect fault = %#v", client.Namespaces())
+	}
+}
+
+func TestObserveNamespaceReturnsInjectedFailure(t *testing.T) {
+	client := New()
+	cause := errors.New("namespace observation failed")
+	client.AddFault(Fault{Operation: toolip.OperationObserveNamespace, Err: cause})
+	if _, err := client.ObserveNamespace(4242, "network-id"); !errors.Is(err, cause) {
+		t.Fatalf("ObserveNamespace() error = %v, want %v", err, cause)
 	}
 }
 

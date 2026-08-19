@@ -411,7 +411,7 @@ func (c *CLI) harness() *urfavecli.Command {
 		},
 		Action: func(_ context.Context, command *urfavecli.Command) error {
 			if command.Bool("version") {
-				_, _ = fmt.Fprintf(c.Stdout, "vm %s\n", version)
+				c.printStdoutf("vm %s\n", version)
 				return nil
 			}
 			if command.Args().Present() {
@@ -481,7 +481,7 @@ func (c *CLI) harness() *urfavecli.Command {
 				if len(args) != 0 {
 					return c.usageFail(unexpectedArguments("vm version", args, "vm version"))
 				}
-				_, _ = fmt.Fprintf(c.Stdout, "vm %s\n", version)
+				c.printStdoutf("vm %s\n", version)
 				return 0
 			}),
 			{Name: "__complete", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.complete)},

@@ -58,7 +58,7 @@ func TestLogsPrintsManagedSerialConsole(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestLogsPrintsManagedSerialConsole(t *testing.T) {
 func TestLogsRequiresExactlyOneMachine(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 
 	if code := c.Run(t.Context(), []string{"logs"}); code != 2 {
 		t.Fatalf("logs code = %d, want 2", code)
@@ -105,7 +105,7 @@ func TestLogsFollowStreamsAppendedSerialOutputUntilCanceled(t *testing.T) {
 	stdout := &synchronizedBuffer{written: make(chan struct{}, 1)}
 	var stderr bytes.Buffer
 	c := New(stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
@@ -122,8 +122,7 @@ func TestLogsFollowStreamsAppendedSerialOutputUntilCanceled(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := file.WriteString("guest output\n"); err != nil {
-		_ = file.Close()
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, file.Close()))
 	}
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
@@ -151,7 +150,7 @@ func TestLogsRetainsConsoleCloseFailure(t *testing.T) {
 	closeErr := errors.New("console close failed")
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
-	c.Store = state.New(t.TempDir())
+	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node"}); err != nil {
 		t.Fatal(err)
@@ -163,7 +162,7 @@ func TestLogsRetainsConsoleCloseFailure(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"logs", "node"}); code != 1 {
 		t.Fatalf("logs code = %d, want 1", code)
 	}
-	if got, want := stderr.String(), "vm: machine serial console could not be read\n  machine: node\n"; got != want {
+	if got, want := stderr.String(), "vm: machine serial console could not be read\n  machine: node\n  system error: console close failed\n"; got != want {
 		t.Fatalf("logs stderr = %q, want %q", got, want)
 	}
 }

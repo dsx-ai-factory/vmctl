@@ -11,8 +11,12 @@ import (
 func TestAgentCallAcceptsQEMUDelimitedResponse(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	t.Cleanup(func() {
-		_ = clientConn.Close()
-		_ = serverConn.Close()
+		if err := clientConn.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := serverConn.Close(); err != nil {
+			t.Error(err)
+		}
 	})
 	serverErr := make(chan error, 1)
 	go func() {

@@ -134,7 +134,7 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 			}
 		}
 	}
-	_, _ = fmt.Fprintln(c.Stdout, running.ID)
+	c.printStdout(running.ID)
 	return 0
 }
 
@@ -291,7 +291,7 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 				}
 				observation, err = c.Probes.Wait(probeCtx, machine, "health")
 			} else {
-				observation = c.Probes.Check(probeCtx, machine, "health")
+				observation, err = c.Probes.Check(probeCtx, machine, "health")
 			}
 			cancel()
 			if saveErr := c.saveObservation(ctx, machine.ID, observation); saveErr != nil {
@@ -303,9 +303,9 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 			}
 		}
 		if options.quiet {
-			_, _ = fmt.Fprintf(c.Stdout, "%s\t%s\n", machine.Name, status)
+			c.printStdoutf("%s\t%s\n", machine.Name, status)
 		} else {
-			_, _ = fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", machine.Name, status, detail)
+			c.printStdoutf("%s\t%s\t%s\n", machine.Name, status, detail)
 		}
 	}
 	if failed {
@@ -418,7 +418,7 @@ func (c *CLI) lifecycle(ctx context.Context, command string, args []string, opti
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintf(c.Stdout, "%s\n", machine.ID)
+	c.printStdoutf("%s\n", machine.ID)
 	return 0
 }
 
@@ -498,7 +498,7 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, created.ID)
+	c.printStdout(created.ID)
 	return 0
 }
 

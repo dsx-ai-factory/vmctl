@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
-
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/host"
 )
@@ -61,7 +59,7 @@ func (c *CLI) doctor(ctx context.Context) int {
 		if check.Required {
 			requirement = "required"
 		}
-		_, _ = fmt.Fprintf(c.Stdout, "%-10s %-8s %-8s %s\n", check.Name, status, requirement, check.Detail)
+		c.printStdoutf("%-10s %-8s %-8s %s\n", check.Name, status, requirement, check.Detail)
 	}
 	if inspectErr != nil {
 		return c.fail(inspectErr)

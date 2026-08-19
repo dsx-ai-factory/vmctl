@@ -17,7 +17,7 @@ type observationReconcilerFunc func(context.Context) error
 func (fn observationReconcilerFunc) Reconcile(ctx context.Context) error { return fn(ctx) }
 
 func TestObservationServiceListsCatalogAndObservedExports(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	createdAt := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 	private := domain.Network{ID: "private-id", Name: "private", Bridge: "vmbprivate", MTU: 9000, CreatedAt: createdAt}
 	if err := store.AddNetwork(t.Context(), private); err != nil {
@@ -58,7 +58,7 @@ func TestObservationServiceListsCatalogAndObservedExports(t *testing.T) {
 }
 
 func TestObservationServiceInspectReturnsUnexportedNetwork(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "private-id", Name: "private", Bridge: "vmbprivate", MTU: 1500, CreatedAt: time.Now().UTC()}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestObservationServiceInspectReturnsUnexportedNetwork(t *testing.T) {
 }
 
 func TestObservationServiceReconcileReportsOnlySavedExports(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	createdAt := time.Now().UTC()
 	for _, network := range []domain.Network{
 		{ID: "one-id", Name: "one", Bridge: "vmbone", MTU: 1500, CreatedAt: createdAt},
@@ -107,7 +107,7 @@ func TestObservationServiceReconcileReportsOnlySavedExports(t *testing.T) {
 
 func TestObservationServiceClassifiesReconciliationFailure(t *testing.T) {
 	cause := errors.New("reconcile failed")
-	service := NewObservationService(state.New(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error { return cause }))
+	service := NewObservationService(state.MustNew(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error { return cause }))
 	_, err := service.List(t.Context())
 	const want = "runtime state could not be reconciled\n  hint: inspect machine and network state before retrying"
 	if err == nil || err.Error() != want || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
@@ -116,7 +116,7 @@ func TestObservationServiceClassifiesReconciliationFailure(t *testing.T) {
 }
 
 func TestObservationServiceClassifiesExportObservationFailure(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "private-id", Name: "private", Bridge: "vmbprivate", MTU: 1500, CreatedAt: time.Now().UTC()}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestObservationServiceClassifiesExportObservationFailure(t *testing.T) {
 func TestObservationServiceHonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	service := NewObservationService(state.New(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error {
+	service := NewObservationService(state.MustNew(t.TempDir()), nil, observationReconcilerFunc(func(context.Context) error {
 		t.Fatal("reconciler called after cancellation")
 		return nil
 	}))

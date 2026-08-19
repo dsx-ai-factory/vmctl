@@ -68,7 +68,7 @@ type ReadyWaiter interface {
 }
 
 type ProbeRunner interface {
-	Check(context.Context, domain.Machine, string) domain.ProbeObservation
+	Check(context.Context, domain.Machine, string) (domain.ProbeObservation, error)
 	Wait(context.Context, domain.Machine, string) (domain.ProbeObservation, error)
 }
 
@@ -174,7 +174,10 @@ func networkAnchor(ctx context.Context, args []string) int {
 }
 
 func (c *CLI) initializeState(dir string) error {
-	requested := state.New(dir)
+	requested, err := state.New(dir)
+	if err != nil {
+		return err
+	}
 	if c.Store != nil && c.Store.Dir() == requested.Dir() {
 		c.initializeStateDependencies(c.Store)
 		return nil
@@ -203,7 +206,7 @@ func (c *CLI) initializeStateDependencies(store *state.Store) {
 		c.PairRuntime = runtimes.Pairs
 	}
 	if c.Probes == nil {
-		c.Probes = defaultProbeRunner(c.Dialer, store.Dir())
+		c.Probes = defaultProbeRunner(c.Dialer, store.Dir(), c.probeWarning)
 		return
 	}
 	switch runner := c.Probes.(type) {
@@ -215,13 +218,18 @@ func (c *CLI) initializeStateDependencies(store *state.Store) {
 	}
 }
 
-func defaultProbeRunner(dialer readiness.Dialer, dir string) vmprobe.Runner {
+func defaultProbeRunner(dialer readiness.Dialer, dir string, warn func(error) error) vmprobe.Runner {
 	return vmprobe.Runner{Providers: map[string]vmprobe.Provider{
 		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: dir, SSH: toolssh.NewLive(nil, nil, nil)},
 		"guest-agent": vmprobe.GuestAgentProvider{},
 		"http":        vmprobe.HTTPProvider{Dialer: dialer},
 		"cloud-init":  vmprobe.CloudInitProvider{},
-	}}
+	}, Warn: warn}
+}
+
+func (c *CLI) probeWarning(err error) error {
+	detail := strings.ReplaceAll(err.Error(), "\n", "\n  ")
+	return c.writeStderr("warning: probe cleanup failed; retrying\n  %s\n", detail)
 }
 
 func setSSHProbeStateDir(runner vmprobe.Runner, dir string) {
@@ -288,7 +296,7 @@ func (c *CLI) networkCreate(ctx context.Context, args []string, mtu int) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, network.ID)
+	c.printStdout(network.ID)
 	return 0
 }
 
@@ -301,15 +309,15 @@ func (c *CLI) networkList(ctx context.Context, args []string) int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
+	c.printTable(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
 	for _, observation := range observations {
 		network := observation.Network
 		if observation.Export == nil {
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
+			c.printTablef(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
 			continue
 		}
 		export := *observation.Export
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
+		c.printTablef(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
 			network.Bridge, network.MTU, export.DesiredState, observation.Runtime, export.HostInterface, export.HostMAC)
 	}
 	if err := w.Flush(); err != nil {
@@ -331,7 +339,7 @@ func (c *CLI) networkDestroy(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, network.ID)
+	c.printStdout(network.ID)
 	return 0
 }
 
@@ -361,18 +369,18 @@ func (c *CLI) list(ctx context.Context, args []string, quiet bool) int {
 	}
 	if quiet {
 		for _, machine := range machines {
-			_, _ = fmt.Fprintln(c.Stdout, machine.ID)
+			c.printStdout(machine.ID)
 		}
 		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tNAME\tSTATE\tHEALTH\tIMAGE\tCPUS\tMEMORY\tNETWORKS\tIPS")
+	c.printTable(w, "ID\tNAME\tSTATE\tHEALTH\tIMAGE\tCPUS\tMEMORY\tNETWORKS\tIPS")
 	for _, machine := range machines {
 		health := "unknown"
 		if machine.HealthObservation != nil {
 			health = fmt.Sprintf("%s (%s ago)", machine.HealthObservation.Status, time.Since(machine.HealthObservation.ObservedAt).Round(time.Second))
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
+		c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
 			shortID(machine.ID), machine.Name, machine.State, health, valueOrDash(machine.Image),
 			machine.CPUs, machine.MemoryMiB, machineNetworks(machine), machineIPs(machine))
 	}
@@ -413,7 +421,7 @@ func (c *CLI) clone(ctx context.Context, args []string, name string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, clone.ID)
+	c.printStdout(clone.ID)
 	return 0
 }
 
@@ -434,7 +442,7 @@ func (c *CLI) destroy(ctx context.Context, args []string, force bool) int {
 		if err != nil {
 			return c.fail(err)
 		}
-		_, _ = fmt.Fprintln(c.Stdout, machine.ID)
+		c.printStdout(machine.ID)
 	}
 	return 0
 }
@@ -501,7 +509,7 @@ func flagParseError(command string, err error) error {
 
 func (c *CLI) printError(err error) {
 	if structured := diagnostic.Primary(err); structured != nil {
-		_, _ = fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
+		c.printStderrf("vm: %s\n", structured.Error())
 		return
 	}
 	var structured *diagnostic.Error
@@ -525,7 +533,7 @@ func (c *CLI) printError(err error) {
 		}
 		structured = &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: summary, Fields: fields, Cause: err}
 	}
-	_, _ = fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
+	c.printStderrf("vm: %s\n", structured.Error())
 }
 
 func shortID(id string) string {

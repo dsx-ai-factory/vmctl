@@ -1,6 +1,9 @@
 package ociregistry
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseReferenceRequiresExplicitRegistryAndSelector(t *testing.T) {
 	tests := []struct {
@@ -23,6 +26,13 @@ func TestParseReferenceRequiresExplicitRegistryAndSelector(t *testing.T) {
 				t.Fatalf("ParseReference(%q, %v) error = %v", test.raw, test.push, err)
 			}
 		})
+	}
+}
+
+func TestParseReferenceReturnsMalformedRegistryHostError(t *testing.T) {
+	_, err := ParseReference("[::1:5000/team/image:v1", false)
+	if err == nil || !strings.Contains(err.Error(), "parse registry host") {
+		t.Fatalf("ParseReference() error = %v, want registry host parser error", err)
 	}
 }
 

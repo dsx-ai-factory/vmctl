@@ -175,12 +175,17 @@ func (c *Client) StopNamespace(pid int) error {
 	return fault.at(AfterEffect)
 }
 
-func (c *Client) ObserveNamespace(pid int, owner string) toolip.NamespaceObservation {
+func (c *Client) ObserveNamespace(pid int, owner string) (toolip.NamespaceObservation, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	fault := c.begin(toolip.OperationObserveNamespace, pid, owner, "")
+	if err := fault.at(BeforeEffect); err != nil {
+		return toolip.NamespaceObservation{}, err
+	}
 	namespace, ok := c.namespaces[pid]
 	alive := ok && namespace.Alive
-	return toolip.NamespaceObservation{Alive: alive, Owned: alive && (owner == "" || namespace.Owner == owner)}
+	observation := toolip.NamespaceObservation{Alive: alive, Owned: alive && (owner == "" || namespace.Owner == owner)}
+	return observation, fault.at(AfterEffect)
 }
 
 func (c *Client) EnsureBridge(ctx context.Context, pid int, bridge toolip.Bridge) error {

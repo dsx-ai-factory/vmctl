@@ -17,24 +17,52 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+func closeTestResource(t *testing.T, resource interface{ Close() error }) {
+	t.Helper()
+	if err := resource.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestStoreListHonorsCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	_, err := New(t.TempDir()).List(ctx)
+	_, err := MustNew(t.TempDir()).List(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("List() error = %v, want context cancellation", err)
 	}
 }
 
+func TestNewReturnsPathResolutionFailure(t *testing.T) {
+	cause := errors.New("working directory is unavailable")
+	store, err := newStore("relative", func(string) (string, error) { return "", cause })
+	if store != nil || !errors.Is(err, cause) {
+		t.Fatalf("newStore() = %#v, %v; want path cause", store, err)
+	}
+}
+
+func TestParseSudoOwnerReturnsMalformedIdentity(t *testing.T) {
+	owner, ok, err := parseSudoOwner(0, "not-a-uid", "1000")
+	if owner != (sudoOwner{}) || ok || err == nil {
+		t.Fatalf("parseSudoOwner() = %#v, %t, %v; want malformed identity error", owner, ok, err)
+	}
+}
+
+func TestStatePathTypeReturnsInspectionFailure(t *testing.T) {
+	if _, _, err := statePathTypeAt(-1, "state.db"); err == nil {
+		t.Fatal("statePathTypeAt() suppressed invalid descriptor error")
+	}
+}
+
 func TestStoreLifecycleAndPersistence(t *testing.T) {
 	dir := t.TempDir()
-	store := New(dir)
+	store := MustNew(dir)
 	machine := domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineStopped, CreatedAt: time.Now()}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	got, err := New(dir).Resolve(t.Context(), "b")
+	got, err := MustNew(dir).Resolve(t.Context(), "b")
 	if err != nil || got.Name != "node" {
 		t.Fatalf("Resolve(b) = %#v, %v", got, err)
 	}
@@ -48,7 +76,7 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 }
 
 func TestStoreUpdatePreservesMachineRowIdentity(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	machine := domain.Machine{
 		ID: "bb000000-0000-4000-8000-000000000000", Name: "node",
 		State: domain.MachineStopped, CreatedAt: time.Now(),
@@ -90,7 +118,7 @@ value TEXT NOT NULL
 }
 
 func TestStoreUpdateRejectsMachineIDChange(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	machine := domain.Machine{
 		ID: "bb000000-0000-4000-8000-000000000000", Name: "node",
 		State: domain.MachineStopped, CreatedAt: time.Now(),
@@ -117,7 +145,7 @@ func TestStoreUpdateRejectsMachineIDChange(t *testing.T) {
 
 func TestGuestEnvironmentPersists(t *testing.T) {
 	dir := t.TempDir()
-	store := New(dir)
+	store := MustNew(dir)
 	machine := domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "dhcp",
 		ConfigDrivePath: "/state/machines/aa/config-drive.img",
@@ -127,7 +155,7 @@ func TestGuestEnvironmentPersists(t *testing.T) {
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	got, err := New(dir).Resolve(t.Context(), "dhcp")
+	got, err := MustNew(dir).Resolve(t.Context(), "dhcp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,13 +166,13 @@ func TestGuestEnvironmentPersists(t *testing.T) {
 
 func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
 	dir := t.TempDir()
-	store := New(dir)
+	store := MustNew(dir)
 	publication := domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: 8888, GuestPort: 80, Protocol: "tcp"}
 	first := domain.Machine{ID: "aa000000-0000-4000-8000-000000000000", Name: "web", AllowEgress: true, Publications: []domain.PortPublication{publication}, State: domain.MachineStopped, CreatedAt: time.Now()}
 	if err := store.Add(t.Context(), first); err != nil {
 		t.Fatal(err)
 	}
-	got, err := New(dir).Resolve(t.Context(), "web")
+	got, err := MustNew(dir).Resolve(t.Context(), "web")
 	if err != nil || len(got.Publications) != 1 || got.Publications[0] != publication {
 		t.Fatalf("persisted publications = %#v, %v", got.Publications, err)
 	}
@@ -159,7 +187,7 @@ func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
 
 func TestFreshStoreCreatesSecureSQLiteState(t *testing.T) {
 	dir := t.TempDir()
-	store := New(dir)
+	store := MustNew(dir)
 	if machines, err := store.List(t.Context()); err != nil || len(machines) != 0 {
 		t.Fatalf("List() = %#v, %v", machines, err)
 	}
@@ -195,7 +223,7 @@ func TestStoreRejectsSymlinkedStateFilesBeforeUsingTargets(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, err := New(dir).List(t.Context())
+			_, err := MustNew(dir).List(t.Context())
 			want := "state file has an unsafe type\n" +
 				"  expected path: " + filepath.Join(dir, name) + "\n" +
 				"  expected type: regular file\n" +
@@ -221,7 +249,7 @@ func TestStoreRejectsSymlinkedStateDirectory(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	_, err := New(link).List(t.Context())
+	_, err := MustNew(link).List(t.Context())
 	want := "state directory has an unsafe type\n" +
 		"  expected path: " + link + "\n" +
 		"  expected type: directory\n" +
@@ -236,7 +264,7 @@ func TestStoreRejectsSymlinkedStateDirectory(t *testing.T) {
 }
 
 func TestDatabasePragmas(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	db, err := store.database(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +292,7 @@ func TestDatabasePragmas(t *testing.T) {
 }
 
 func TestCompareAndSwapNetworkNamespacePID(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -319,7 +347,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, CreatedAt: now, Stack: "demo"}
 	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
-	store := New(dir)
+	store := MustNew(dir)
 	if err := store.AddNetwork(t.Context(), wantNetwork); err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +366,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store = New(dir)
+	store = MustNew(dir)
 	gotMachine, err := store.Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
@@ -358,7 +386,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 
 func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	dir := t.TempDir()
-	store := New(dir)
+	store := MustNew(dir)
 	if _, err := store.List(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -379,13 +407,13 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := New(dir).List(t.Context()); err == nil {
+	if _, err := MustNew(dir).List(t.Context()); err == nil {
 		t.Fatal("List() accepted a future database schema")
 	}
 }
 
 func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	db, err := store.database(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -452,7 +480,7 @@ created_at, artifact_hash
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	image, err := New(dir).ResolveImage(t.Context(), "base")
+	image, err := MustNew(dir).ResolveImage(t.Context(), "base")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +491,7 @@ created_at, artifact_hash
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = upgraded.Close() }()
+	defer closeTestResource(t, upgraded)
 	for _, table := range []string{"machines", "image_versions"} {
 		var retiredColumns int
 		if err := upgraded.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = 'profile' OR name LIKE 'profile_%'`, table).Scan(&retiredColumns); err != nil {
@@ -476,7 +504,7 @@ created_at, artifact_hash
 }
 
 func TestNetworkPairRoundTrip(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	now := time.Now().UTC().Truncate(time.Second)
 	network := domain.Network{ID: "bb000000-0000-4000-8000-000000000001", Name: "lab", Bridge: "vmbbb000000", MTU: 1300, CreatedAt: now}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
@@ -519,7 +547,7 @@ func TestNetworkPairRoundTrip(t *testing.T) {
 }
 
 func TestNetworkPairListDiagnosesInvalidSavedRow(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	now := time.Now().UTC().Truncate(time.Second)
 	pair := domain.NetworkPair{
 		ID: "bb000000-0000-4000-8000-000000000021", ProtocolVersion: 2,
@@ -593,7 +621,7 @@ VALUES ('bb000000-0000-4000-8000-000000000033', 'fabric',
 		t.Fatal(err)
 	}
 
-	pairs, err := New(dir).ListNetworkPairs(t.Context())
+	pairs, err := MustNew(dir).ListNetworkPairs(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +687,7 @@ VALUES ('bb000000-0000-4000-8000-000000000043',
 		t.Fatal(err)
 	}
 
-	pairs, err := New(dir).ListNetworkPairs(t.Context())
+	pairs, err := MustNew(dir).ListNetworkPairs(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -670,7 +698,7 @@ VALUES ('bb000000-0000-4000-8000-000000000043',
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close() }()
+	defer closeTestResource(t, db)
 	var version int
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
@@ -686,7 +714,7 @@ func TestGooseUpgradesVersionElevenWithoutAdoptingSharedNamespace(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close() }()
+	defer closeTestResource(t, db)
 	migrationFS, err := migrations()
 	if err != nil {
 		t.Fatal(err)
@@ -745,7 +773,7 @@ func TestGooseUpgradesVersionTwoStateWithEmptyExports(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store := New(dir)
+	store := MustNew(dir)
 	exports, err := store.ListNetworkExports(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -783,7 +811,7 @@ func TestGooseUpgradesVersionFourStateWithEmptyEnvironment(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	machine, err := New(dir).Resolve(t.Context(), "node")
+	machine, err := MustNew(dir).Resolve(t.Context(), "node")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -826,7 +854,7 @@ boot_once_network, vsock_cid, ssh_user, state, created_at, stack, config_drive_p
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	store := New(dir)
+	store := MustNew(dir)
 	image, err := store.ResolveImage(t.Context(), "base")
 	if err != nil {
 		t.Fatal(err)
@@ -880,7 +908,7 @@ boot_once_network, ssh_user, size_bytes, content_digest, managed, created_at
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	image, err := New(dir).ResolveImage(t.Context(), "base")
+	image, err := MustNew(dir).ResolveImage(t.Context(), "base")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -890,7 +918,7 @@ boot_once_network, ssh_user, size_bytes, content_digest, managed, created_at
 }
 
 func TestNetworkExportLifecycleAndPersistence(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	now := time.Date(2026, 8, 14, 12, 0, 0, 0, time.UTC)
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: now}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
@@ -925,7 +953,7 @@ func TestNetworkExportLifecycleAndPersistence(t *testing.T) {
 }
 
 func TestNetworkExportIsUniquePerNetworkAndCascadesOnDestroy(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -948,7 +976,7 @@ func TestNetworkExportIsUniquePerNetworkAndCascadesOnDestroy(t *testing.T) {
 }
 
 func TestVisibleNetworkExportBlocksNetworkDestroy(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -1052,7 +1080,7 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 }
 
 func TestMachineConstraintsRetainSentinelErrors(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	first := domain.Machine{ID: "one", Name: "one", NICs: []domain.MachineNIC{{NetworkName: "lab", MAC: "02:00:00:00:00:01"}}, VsockCID: 42, State: domain.MachineStopped}
 	if err := store.Add(t.Context(), first); err != nil {
 		t.Fatal(err)
@@ -1086,8 +1114,8 @@ func TestConcurrentStoresSerializeDuplicateMachineNames(t *testing.T) {
 		go func(index int) {
 			ready.Done()
 			<-start
-			store := New(dir)
-			defer func() { _ = store.Close() }()
+			store := MustNew(dir)
+			defer closeTestResource(t, store)
 			errorsByWriter <- store.Add(t.Context(), domain.Machine{ID: string(rune('a' + index)), Name: "node", State: domain.MachineStopped})
 		}(index)
 	}
@@ -1126,7 +1154,7 @@ func assertJSONEqual(t *testing.T, got, want any) {
 }
 
 func TestLoadInvalidatesObservationFromPriorBoot(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	observation := &domain.ProbeObservation{Kind: "health", Status: domain.ProbeHealthy, BootID: "old"}
 	machine := domain.Machine{ID: "id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{BootID: "new"}, HealthObservation: observation}
 	if err := store.Add(t.Context(), machine); err != nil {
@@ -1142,7 +1170,7 @@ func TestLoadInvalidatesObservationFromPriorBoot(t *testing.T) {
 }
 
 func TestStoreRejectsDuplicateNames(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "1", Name: "node"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1153,7 +1181,7 @@ func TestStoreRejectsDuplicateNames(t *testing.T) {
 }
 
 func TestStorePreservesAmbiguousMatches(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "aa000000-0000-4000-8000-000000000000", Name: "one"},
 		{ID: "ab000000-0000-4000-8000-000000000000", Name: "two"},
@@ -1170,7 +1198,7 @@ func TestStorePreservesAmbiguousMatches(t *testing.T) {
 }
 
 func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	source := domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped,
 		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"},
@@ -1202,7 +1230,7 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 }
 
 func TestCloneClearsSourceConfigDriveWhenGuestEnvironmentIsEmpty(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	source := domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "source",
 		ConfigDrivePath: "/machines/source/config-drive.img", State: domain.MachineStopped,
@@ -1223,7 +1251,7 @@ func TestCloneClearsSourceConfigDriveWhenGuestEnvironmentIsEmpty(t *testing.T) {
 }
 
 func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	network := domain.Network{ID: "aa000000-0000-4000-8000-000000000000", Name: "cluster", Bridge: "vmbaa", MTU: 9000}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -1237,7 +1265,7 @@ func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
 }
 
 func TestReconcileRuntimesOnlyClearsMatchingSnapshot(t *testing.T) {
-	store := New(t.TempDir())
+	store := MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "stale", Name: "stale", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/stale.pid"}},
 		{ID: "restarted", Name: "restarted", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/new.pid"}},

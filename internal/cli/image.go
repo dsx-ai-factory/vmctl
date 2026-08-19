@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"text/tabwriter"
 	"time"
 
@@ -25,7 +24,7 @@ func (c *CLI) build(ctx context.Context, args []string, tag string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, image.Hash)
+	c.printStdout(image.Hash)
 	return 0
 }
 
@@ -42,18 +41,18 @@ func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool) int {
 	}
 	if quiet {
 		for _, image := range images {
-			_, _ = fmt.Fprintln(c.Stdout, image.Hash)
+			c.printStdout(image.Hash)
 		}
 		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "HASH\tNAME\tVERSION\tCREATED\tCURRENT")
+	c.printTable(w, "HASH\tNAME\tVERSION\tCREATED\tCURRENT")
 	for _, image := range images {
 		current := ""
 		if image.Current {
 			current = "yes"
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%s\t%s\n", shortHash(image.Hash), image.Tag,
+		c.printTablef(w, "%s\t%s\t%d\t%s\t%s\n", shortHash(image.Hash), image.Tag,
 			image.Version, image.CreatedAt.UTC().Format(time.RFC3339), current)
 	}
 	if err := w.Flush(); err != nil {
@@ -76,7 +75,7 @@ func (c *CLI) imagesDelete(ctx context.Context, args []string, force bool) int {
 			return c.fail(err)
 		}
 		for _, image := range images {
-			_, _ = fmt.Fprintln(c.Stdout, image.Hash)
+			c.printStdout(image.Hash)
 		}
 	}
 	return 0
@@ -94,7 +93,7 @@ func (c *CLI) imagesPrune(ctx context.Context, args []string) int {
 		return c.fail(err)
 	}
 	for _, image := range images {
-		_, _ = fmt.Fprintln(c.Stdout, image.Hash)
+		c.printStdout(image.Hash)
 	}
 	return 0
 }

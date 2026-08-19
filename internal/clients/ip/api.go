@@ -14,7 +14,7 @@ import (
 type Client interface {
 	StartNamespace(context.Context, string) (int, error)
 	StopNamespace(int) error
-	ObserveNamespace(int, string) NamespaceObservation
+	ObserveNamespace(int, string) (NamespaceObservation, error)
 	EnsureBridge(context.Context, int, Bridge) error
 	DeleteBridge(context.Context, int, string) error
 	EnsureTap(context.Context, int, Tap) error
@@ -113,20 +113,21 @@ type OwnedLink struct {
 type Operation string
 
 const (
-	OperationStartNamespace Operation = "ip.start-namespace"
-	OperationStopNamespace  Operation = "ip.stop-namespace"
-	OperationEnsureBridge   Operation = "ip.ensure-bridge"
-	OperationDeleteBridge   Operation = "ip.delete-bridge"
-	OperationEnsureTap      Operation = "ip.ensure-tap"
-	OperationDeleteTap      Operation = "ip.delete-tap"
-	OperationOpenTap        Operation = "ip.open-tap"
-	OperationObserveExport  Operation = "ip.observe-export"
-	OperationPublishExport  Operation = "ip.publish-export"
-	OperationHideExport     Operation = "ip.hide-export"
-	OperationEnsureWGLink   Operation = "ip.ensure-wireguard-link"
-	OperationEnsureVXLAN    Operation = "ip.ensure-vxlan"
-	OperationObserveOverlay Operation = "ip.observe-overlay"
-	OperationRemoveLink     Operation = "ip.remove-owned-link"
+	OperationStartNamespace   Operation = "ip.start-namespace"
+	OperationStopNamespace    Operation = "ip.stop-namespace"
+	OperationObserveNamespace Operation = "ip.observe-namespace"
+	OperationEnsureBridge     Operation = "ip.ensure-bridge"
+	OperationDeleteBridge     Operation = "ip.delete-bridge"
+	OperationEnsureTap        Operation = "ip.ensure-tap"
+	OperationDeleteTap        Operation = "ip.delete-tap"
+	OperationOpenTap          Operation = "ip.open-tap"
+	OperationObserveExport    Operation = "ip.observe-export"
+	OperationPublishExport    Operation = "ip.publish-export"
+	OperationHideExport       Operation = "ip.hide-export"
+	OperationEnsureWGLink     Operation = "ip.ensure-wireguard-link"
+	OperationEnsureVXLAN      Operation = "ip.ensure-vxlan"
+	OperationObserveOverlay   Operation = "ip.observe-overlay"
+	OperationRemoveLink       Operation = "ip.remove-owned-link"
 )
 
 var ErrNotInstalled = errors.New("required Linux networking tool is not installed")

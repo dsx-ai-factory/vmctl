@@ -33,7 +33,7 @@ func (gettingStartedEndpointCheck) Check(netip.AddrPort) error { return nil }
 
 func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer func() { _ = fixture.store.Close() }()
+	defer closeTestStore(t, fixture.store)
 	fixture.cli.HostReadiness = gettingStartedHostReadiness{}
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 
@@ -144,7 +144,7 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 
 func TestGettingStartedSecondNodeJoinsExistingStackNetworkWithDryClients(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer func() { _ = fixture.store.Close() }()
+	defer closeTestStore(t, fixture.store)
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.run(t, "stack", "up", "-f", stackPath)
 
@@ -199,8 +199,8 @@ func TestGettingStartedSecondNodeJoinsExistingStackNetworkWithDryClients(t *test
 
 func TestGettingStartedCrossHostCommandsUseDryClients(t *testing.T) {
 	hostA, hostB := newDryToolFixture(t), newDryToolFixture(t)
-	defer func() { _ = hostA.store.Close() }()
-	defer func() { _ = hostB.store.Close() }()
+	defer closeTestStore(t, hostA.store)
+	defer closeTestStore(t, hostB.store)
 	for _, fixture := range []*dryToolFixture{&hostA, &hostB} {
 		fixture.cli.PairEndpointCheck = gettingStartedEndpointCheck{}
 		fixture.pairs.EffectiveUID = func() int { return 0 }

@@ -59,7 +59,7 @@ func (b *fakeBackend) Unpublish(context.Context, domain.Machine, domain.PortPubl
 }
 
 func TestLifecycleTransitions(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "bb000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestLifecycleTransitions(t *testing.T) {
 }
 
 func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
 }
 
 func TestLifecycleStateErrorIsStructured(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestLifecycleStateErrorIsStructured(t *testing.T) {
 }
 
 func TestKillFrozenImmediatelyStopsMachine(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestKillFrozenImmediatelyStopsMachine(t *testing.T) {
 }
 
 func TestStartAllowsNetworkManagerToUpdateCatalog(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestStartAllowsNetworkManagerToUpdateCatalog(t *testing.T) {
 }
 
 func TestStopAllowsNetworkManagerToReadCatalog(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{
 		ID: "id", Name: "node", State: domain.MachineRunning,
 		Runtime: &domain.Runtime{QMPPath: "/qmp", NICs: []domain.RuntimeNIC{{Tap: "vmttest"}}},

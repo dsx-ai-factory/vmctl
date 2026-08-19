@@ -29,8 +29,8 @@ func addPairNetwork(t *testing.T, store *state.Store, id, name string, mtu int) 
 }
 
 func TestOfferAcceptCompletePairsNetworksAndPersistsOnlyPrivateKeyPath(t *testing.T) {
-	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
-	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerStore := state.MustNew(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.MustNew(filepath.Join(t.TempDir(), "accept"))
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-lab", 1300)
 	now := func() time.Time { return time.Date(2026, 8, 15, 12, 0, 0, 0, time.UTC) }
@@ -45,7 +45,10 @@ func TestOfferAcceptCompletePairsNetworksAndPersistsOnlyPrivateKeyPath(t *testin
 	if err != nil || string(private) == "" {
 		t.Fatalf("private key artifact = %q, %v", private, err)
 	}
-	info, _ := os.Stat(offerPair.PrivateKeyPath)
+	info, err := os.Stat(offerPair.PrivateKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("private key mode = %o", info.Mode().Perm())
 	}
@@ -80,8 +83,8 @@ func TestOfferAcceptCompletePairsNetworksAndPersistsOnlyPrivateKeyPath(t *testin
 }
 
 func TestAdvertisingResponderUsesAdvertisedEndpointPort(t *testing.T) {
-	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
-	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerStore := state.MustNew(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.MustNew(filepath.Join(t.TempDir(), "accept"))
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "fabric", 1300)
 	_, offer, err := (PairingService{Store: offerStore}).Offer(t.Context(), offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
@@ -98,8 +101,8 @@ func TestAdvertisingResponderUsesAdvertisedEndpointPort(t *testing.T) {
 }
 
 func TestAcceptRetryRejectsChangedTransportSettings(t *testing.T) {
-	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
-	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerStore := state.MustNew(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.MustNew(filepath.Join(t.TempDir(), "accept"))
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-fabric", 1300)
 	_, offer, err := (PairingService{Store: offerStore}).Offer(t.Context(), offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
@@ -126,8 +129,8 @@ func TestAcceptRetryRejectsChangedTransportSettings(t *testing.T) {
 }
 
 func TestCompleteRetryRejectsChangedResponseEndpoint(t *testing.T) {
-	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
-	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerStore := state.MustNew(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.MustNew(filepath.Join(t.TempDir(), "accept"))
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-fabric", 1300)
 	offerService := PairingService{Store: offerStore}
@@ -156,21 +159,22 @@ func TestCompleteRetryRejectsChangedResponseEndpoint(t *testing.T) {
 }
 
 func TestPairingServiceRejectsInvalidEndpoints(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
 	service := PairingService{Store: store}
 	_, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "fabric.example:51820"})
 	want := "advertised endpoint is invalid\n" +
 		"  received endpoint: fabric.example:51820\n" +
-		"  expected format: <numeric-IP>:<port>"
+		"  expected format: <numeric-IP>:<port>\n" +
+		"  system error: ParseAddr(\"fabric.example\"): unexpected character (at \"fabric.example\")"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Offer error = %q, want %q", err, want)
 	}
 }
 
 func TestAcceptRejectsOccupiedAdvertisedEndpointBeforeSavingPair(t *testing.T) {
-	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
-	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerStore := state.MustNew(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.MustNew(filepath.Join(t.TempDir(), "accept"))
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-fabric", 1300)
 	_, offer, err := (PairingService{Store: offerStore}).Offer(t.Context(), offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
@@ -198,8 +202,8 @@ func TestAcceptRejectsOccupiedAdvertisedEndpointBeforeSavingPair(t *testing.T) {
 }
 
 func TestAcceptRejectsNetworkMTUMismatch(t *testing.T) {
-	offerStore := state.New(filepath.Join(t.TempDir(), "offer"))
-	acceptStore := state.New(filepath.Join(t.TempDir(), "accept"))
+	offerStore := state.MustNew(filepath.Join(t.TempDir(), "offer"))
+	acceptStore := state.MustNew(filepath.Join(t.TempDir(), "accept"))
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "lab", 1400)
 	_, offer, err := (PairingService{Store: offerStore}).Offer(t.Context(), offerNetwork, OfferOptions{Endpoint: "10.0.0.10:51820"})
@@ -212,7 +216,7 @@ func TestAcceptRejectsNetworkMTUMismatch(t *testing.T) {
 }
 
 func TestCancelAndRemoveDeletePairKeysAndState(t *testing.T) {
-	store := state.New(filepath.Join(t.TempDir(), "state"))
+	store := state.MustNew(filepath.Join(t.TempDir(), "state"))
 	service := PairingService{Store: store, Runtime: &recordingPairRuntime{}}
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	pending, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})

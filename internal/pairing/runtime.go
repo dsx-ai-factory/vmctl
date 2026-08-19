@@ -9,5 +9,5 @@ import (
 type Runtime interface {
 	Reconcile(context.Context, domain.NetworkPair) error
 	Remove(context.Context, domain.NetworkPair) error
-	ObservePair(context.Context, domain.NetworkPair) domain.PairObservation
+	ObservePair(context.Context, domain.NetworkPair) (domain.PairObservation, error)
 }

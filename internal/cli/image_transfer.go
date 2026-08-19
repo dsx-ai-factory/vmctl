@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
-
 	vmimage "github.com/awrenn/vm/internal/image"
 )
 
@@ -24,7 +22,7 @@ func (c *CLI) imageExport(ctx context.Context, args []string, output string) int
 		return c.fail(err)
 	}
 	if !result.Streamed {
-		_, _ = fmt.Fprintln(c.Stdout, result.Image.Hash)
+		c.printStdout(result.Image.Hash)
 	}
 	return 0
 }
@@ -42,6 +40,6 @@ func (c *CLI) imageImport(ctx context.Context, args []string, tag string, replac
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, published.Hash)
+	c.printStdout(published.Hash)
 	return 0
 }

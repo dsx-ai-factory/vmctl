@@ -30,7 +30,7 @@ func (s failingPublicationStore) Update(context.Context, string, func(*domain.Ma
 }
 
 func TestMachineServicePublishesAndUnpublishes(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestMachineServicePublishesAndUnpublishes(t *testing.T) {
 }
 
 func TestMachineServicePublicationSaveFailureRollsBackRuntime(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestMachineServicePublicationSaveFailureRollsBackRuntime(t *testing.T) {
 }
 
 func TestMachineServicePublicationRollbackFailureReportsDisagreement(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestMachineServicePublicationRollbackFailureReportsDisagreement(t *testing.
 
 func TestMachineServiceUnpublishSaveFailureReportsDisagreement(t *testing.T) {
 	publication := testPublication(8080, 80)
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), runningPublicationMachine(publication)); err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestMachineServiceUnpublishSaveFailureReportsDisagreement(t *testing.T) {
 }
 
 func TestMachineServiceRejectsConcurrentPublicationChangeBeforeRuntime(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), runningPublicationMachine()); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestMachineServiceRejectsConcurrentPublicationChangeBeforeRuntime(t *testin
 }
 
 func TestMachineServiceClearsStoppedPublicationsWithoutRuntime(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	machine := runningPublicationMachine(testPublication(8080, 80), testPublication(9090, 90))
 	machine.State = domain.MachineStopped
 	machine.Runtime = nil
@@ -208,7 +208,7 @@ func TestMachineServiceClearsStoppedPublicationsWithoutRuntime(t *testing.T) {
 }
 
 func TestMachineServicePublicationValidationKeepsDiagnosticContract(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	machine := runningPublicationMachine()
 	machine.State = domain.MachineStopped
 	machine.Runtime = nil

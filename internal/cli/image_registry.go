@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
-	"io"
 	"strings"
 
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -37,7 +35,7 @@ func (c *CLI) imageLogin(ctx context.Context, args []string, username string, pa
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, result)
+	c.printStdout(result)
 	return 0
 }
 
@@ -53,7 +51,7 @@ func (c *CLI) imageLogout(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, result)
+	c.printStdout(result)
 	return 0
 }
 
@@ -70,12 +68,12 @@ func (c *CLI) imagePush(ctx context.Context, args []string, replace bool) int {
 		return c.usageFail(registryInputError("vm image push", rawReference, err))
 	}
 	metadata, err := c.registryTransferService().Push(ctx, ociregistry.PushRequest{
-		Target: target, Reference: reference, Replace: replace, Progress: registryProgress(c.Stderr),
+		Target: target, Reference: reference, Replace: replace, Progress: registryProgress(c),
 	})
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, metadata.ManifestDigest)
+	c.printStdout(metadata.ManifestDigest)
 	return 0
 }
 
@@ -92,12 +90,12 @@ func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace 
 		return c.usageFail(registryInputError("vm image pull", rawReference, err))
 	}
 	result, err := c.registryTransferService().Pull(ctx, ociregistry.PullRequest{
-		Reference: reference, Tag: tag, Replace: replace, Progress: registryProgress(c.Stderr),
+		Reference: reference, Tag: tag, Replace: replace, Progress: registryProgress(c),
 	})
 	if err != nil {
 		return c.fail(err)
 	}
-	_, _ = fmt.Fprintln(c.Stdout, result.Image.Hash)
+	c.printStdout(result.Image.Hash)
 	return 0
 }
 
@@ -105,15 +103,15 @@ func (c *CLI) registryTransferService() ociregistry.TransferService {
 	return ociregistry.NewTransferService(c.Store.Dir(), c.imageService())
 }
 
-func registryProgress(output io.Writer) ociregistry.ProgressObserver {
+func registryProgress(c *CLI) ociregistry.ProgressObserver {
 	return func(progress ociregistry.TransferProgress) {
 		switch progress.Phase {
 		case ociregistry.TransferExporting:
-			_, _ = fmt.Fprintf(output, "Exporting %s for %s\n", progress.Target, progress.Reference)
+			c.printStderrf("Exporting %s for %s\n", progress.Target, progress.Reference)
 		case ociregistry.TransferPushing:
-			_, _ = fmt.Fprintf(output, "Pushing %s\n", progress.Reference)
+			c.printStderrf("Pushing %s\n", progress.Reference)
 		case ociregistry.TransferPulling:
-			_, _ = fmt.Fprintf(output, "Pulling %s\n", progress.Reference)
+			c.printStderrf("Pulling %s\n", progress.Reference)
 		}
 	}
 }

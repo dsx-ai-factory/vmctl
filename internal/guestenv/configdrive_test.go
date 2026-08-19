@@ -1,6 +1,7 @@
 package guestenv
 
 import (
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -12,7 +13,10 @@ import (
 
 func TestRenderEnvironmentIsSortedAndShellQuoted(t *testing.T) {
 	values := map[string]string{"Z_LAST": "$HOME", "A_FIRST": "it's ready", "EMPTY": ""}
-	got := RenderEnvironment(values)
+	got, err := RenderEnvironment(values)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := "A_FIRST='it'\\''s ready'\nEMPTY=''\nZ_LAST='$HOME'\n"
 	if got != want {
 		t.Fatalf("environment = %q, want %q", got, want)
@@ -43,7 +47,10 @@ func TestValidateRejectsOversizedEnvironment(t *testing.T) {
 }
 
 func TestRenderUserDataWritesEnvironmentBeforeHook(t *testing.T) {
-	got := RenderUserData(map[string]string{"DHCP_CIDR": "10.0.0.0/8"})
+	got, err := RenderUserData(map[string]string{"DHCP_CIDR": "10.0.0.0/8"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{
 		"path: /etc/vm/environment", "permissions: '0600'",
 		"DHCP_CIDR='10.0.0.0/8'", "exec /usr/local/libexec/vm-first-boot",
@@ -73,7 +80,11 @@ func TestCreateConfigDrive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = storage.Close() }()
+	defer func() {
+		if err := storage.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	fs, err := fat12.Read(storage, configDriveSize, 0, 512)
 	if err != nil {
 		t.Fatal(err)
@@ -90,9 +101,9 @@ func TestCreateConfigDrive(t *testing.T) {
 			t.Fatalf("open %s: %v", name, openErr)
 		}
 		content, readErr := io.ReadAll(file)
-		_ = file.Close()
-		if readErr != nil || !strings.Contains(string(content), want) {
-			t.Fatalf("%s = %q, %v", name, content, readErr)
+		closeErr := file.Close()
+		if err := errors.Join(readErr, closeErr); err != nil || !strings.Contains(string(content), want) {
+			t.Fatalf("%s = %q, %v", name, content, err)
 		}
 	}
 }

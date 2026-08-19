@@ -16,7 +16,7 @@ func stoppedDestructionMachine() domain.Machine {
 }
 
 func TestMachineServiceDestroysStoppedMachine(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	machine := stoppedDestructionMachine()
 	machine.Env = map[string]string{"TOKEN": "destruction-secret"}
 	if err := store.Add(t.Context(), machine); err != nil {
@@ -47,7 +47,7 @@ func TestMachineServiceDestroysStoppedMachine(t *testing.T) {
 }
 
 func TestMachineServiceForceDestructionClearsPublicationsThenKills(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	publication := testPublication(8080, 80)
 	machine := runningPublicationMachine(publication)
 	if err := store.Add(t.Context(), machine); err != nil {
@@ -103,7 +103,7 @@ func TestMachineServiceDestructionPreservesRemovalDiagnostics(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			store := state.New(t.TempDir())
+			store := state.MustNew(t.TempDir())
 			if err := store.Add(t.Context(), test.machine); err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +120,7 @@ func TestMachineServiceDestructionPreservesRemovalDiagnostics(t *testing.T) {
 }
 
 func TestMachineServiceDestructionRequiresExplicitStackPolicy(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	machine := stoppedDestructionMachine()
 	machine.Stack = "lab"
 	if err := store.Add(t.Context(), machine); err != nil {
@@ -142,7 +142,7 @@ func TestMachineServiceDestructionRequiresExplicitStackPolicy(t *testing.T) {
 }
 
 func TestMachineServiceRejectsConcurrentDestructionChangeBeforeEffects(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	machine := stoppedDestructionMachine()
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestMachineServiceRejectsConcurrentDestructionChangeBeforeEffects(t *testin
 }
 
 func TestMachineServiceReportsOrphanedStorageAfterRemoval(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	machine := stoppedDestructionMachine()
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)

@@ -16,7 +16,11 @@ func TestRuntimeDirectoryRejectsUnexpectedOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer directory.Close() //nolint:errcheck
+	defer func() {
+		if err := directory.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 
 	expectedUID := uint32(os.Geteuid() + 1)
 	err = validateOwnerOnlyRuntimeDirectoryForUID(directory, path, expectedUID)
@@ -24,5 +28,11 @@ func TestRuntimeDirectoryRejectsUnexpectedOwner(t *testing.T) {
 	wantReason := fmt.Sprintf("directory owner is %d; expected current user %d", os.Geteuid(), expectedUID)
 	if !errors.As(err, &pathErr) || pathErr.Path != path || pathErr.Reason != wantReason || !errors.Is(err, ErrUnsafeRuntimeDirectory) {
 		t.Fatalf("owner validation error = %#v, want path %q and reason %q", err, path, wantReason)
+	}
+}
+
+func TestRuntimePathTypeReturnsInspectionFailure(t *testing.T) {
+	if _, _, err := runtimePathTypeAt(-1, "machine"); err == nil {
+		t.Fatal("runtimePathTypeAt() suppressed invalid descriptor error")
 	}
 }

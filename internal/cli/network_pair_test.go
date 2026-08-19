@@ -22,6 +22,7 @@ type fakePairRuntime struct {
 	removed     []domain.NetworkPair
 	observed    []domain.NetworkPair
 	err         error
+	observeErr  error
 	observation domain.PairObservation
 }
 
@@ -35,18 +36,18 @@ func (r *fakePairRuntime) Remove(_ context.Context, pair domain.NetworkPair) err
 	return nil
 }
 
-func (r *fakePairRuntime) ObservePair(_ context.Context, pair domain.NetworkPair) domain.PairObservation {
+func (r *fakePairRuntime) ObservePair(_ context.Context, pair domain.NetworkPair) (domain.PairObservation, error) {
 	r.observed = append(r.observed, pair)
 	if r.observation.Runtime == "" {
-		return domain.PairObservation{Runtime: domain.PairRuntimeAbsent, ObservedAt: time.Now().UTC()}
+		return domain.PairObservation{Runtime: domain.PairRuntimeAbsent, ObservedAt: time.Now().UTC()}, r.observeErr
 	}
-	return r.observation
+	return r.observation, r.observeErr
 }
 
 func TestNetworkPairInspectReconcileAndPendingRemovalUseServiceLifecycle(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	addCLIPairNetwork(t, stateDir, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric")
-	store := state.New(stateDir)
+	store := state.MustNew(stateDir)
 	now := time.Date(2026, 8, 18, 12, 0, 0, 0, time.UTC)
 	pair := domain.NetworkPair{
 		ID: "bb000000-0000-4000-8000-000000000002", ProtocolVersion: 2,
@@ -98,7 +99,7 @@ func TestNetworkPairInspectReconcileAndPendingRemovalUseServiceLifecycle(t *test
 func TestNetworkPairRemovePendingOfferDoesNotTouchRuntime(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	addCLIPairNetwork(t, stateDir, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "fabric")
-	store := state.New(stateDir)
+	store := state.MustNew(stateDir)
 	pair := domain.NetworkPair{
 		ID: "bb000000-0000-4000-8000-000000000002", ProtocolVersion: 2,
 		LocalNetworkID: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", Role: domain.PairOfferer,
@@ -185,7 +186,7 @@ func TestNetworkPairHintPrintsStateSpecificRepairCommands(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			stateDir := filepath.Join(t.TempDir(), "state")
 			addCLIPairNetwork(t, stateDir, networkID, "fabric")
-			store := state.New(stateDir)
+			store := state.MustNew(stateDir)
 			test.pair.CreatedAt, test.pair.UpdatedAt = time.Now().UTC(), time.Now().UTC()
 			test.pair.Segments = []domain.PairSegment{{
 				PairID: pairID, NetworkID: networkID, NetworkName: "fabric", SegmentID: pairID, VNI: 7700, Port: 4789, MTU: 1300,
@@ -228,7 +229,7 @@ func (check *staticEndpointCheck) Check(endpoint netip.AddrPort) error {
 
 func addCLIPairNetwork(t *testing.T, directory, id, name string) {
 	t.Helper()
-	store := state.New(directory)
+	store := state.MustNew(directory)
 	if err := store.AddNetwork(t.Context(), domain.Network{ID: id, Name: name, Bridge: "vmb" + id[:8], MTU: 1300, CreatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +350,7 @@ func TestNetworkPairOfferRejectsOccupiedExactEndpoint(t *testing.T) {
 	if check.endpoint.String() != "192.0.2.10:51821" {
 		t.Fatalf("checked endpoint = %s, want exact advertised endpoint", check.endpoint)
 	}
-	store := state.New(stateDir)
+	store := state.MustNew(stateDir)
 	pairs, err := store.ListNetworkPairs(t.Context())
 	if err != nil {
 		t.Fatal(err)

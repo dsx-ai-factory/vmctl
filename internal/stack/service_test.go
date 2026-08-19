@@ -54,7 +54,7 @@ func (r *recordingRuntime) InspectNetworkExports(_ context.Context, config Confi
 }
 
 func TestStackUpCreatesResourcesInOrder(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	runtime := &recordingRuntime{}
 	service := deterministicStackService(store, runtime, "network-id", "machine-id")
 	config := Config{
@@ -78,7 +78,7 @@ func TestStackUpCreatesResourcesInOrder(t *testing.T) {
 }
 
 func TestStackUpRejectsMachineDriftBeforeCreatingNetwork(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	existing := domain.Machine{
 		ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineStopped,
 		Image: "base",
@@ -112,7 +112,7 @@ func TestStackUpRejectsMachineDriftBeforeCreatingNetwork(t *testing.T) {
 }
 
 func TestStackUpRejectsInconsistentResolvedInputBeforeCreatingNetwork(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	runtime := &recordingRuntime{}
 	service := deterministicStackService(store, runtime, "network-id", "machine-id")
 	config := Config{
@@ -141,7 +141,7 @@ func TestStackUpRejectsInconsistentResolvedInputBeforeCreatingNetwork(t *testing
 }
 
 func TestStackUpRejectsConcurrentMachineBeforeCreatingNetwork(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	runtime := &recordingRuntime{}
 	service := deterministicStackService(store, runtime, "network-id", "machine-id")
 	config := Config{
@@ -176,7 +176,7 @@ func TestStackUpRejectsConcurrentMachineBeforeCreatingNetwork(t *testing.T) {
 }
 
 func TestStackUpRejectsConcurrentLaterNetworkBeforeCreatingEarlierNetwork(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	runtime := &recordingRuntime{}
 	service := deterministicStackService(store, runtime, "a-id", "b-id")
 	config := Config{
@@ -211,7 +211,7 @@ func TestStackUpRejectsConcurrentLaterNetworkBeforeCreatingEarlierNetwork(t *tes
 }
 
 func TestStackStopValidatesAllOwnershipBeforeStoppingMachine(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "first-id", Name: "first", Stack: "other", State: domain.MachineRunning},
 		{ID: "second-id", Name: "second", Stack: "demo", State: domain.MachineRunning},
@@ -235,7 +235,7 @@ func TestStackStopValidatesAllOwnershipBeforeStoppingMachine(t *testing.T) {
 }
 
 func TestStackStopRechecksEverySelectedMachineBeforeStopping(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "first-id", Name: "first", Stack: "demo", State: domain.MachineRunning},
 		{ID: "second-id", Name: "second", Stack: "demo", State: domain.MachineStopped},
@@ -277,7 +277,7 @@ func TestStackStopRechecksEverySelectedMachineBeforeStopping(t *testing.T) {
 }
 
 func TestStackDownRejectsNetworkPairBeforeStoppingMachine(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Stack: "demo", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -311,7 +311,7 @@ func TestStackDownRejectsNetworkPairBeforeStoppingMachine(t *testing.T) {
 }
 
 func TestStackDownRechecksNetworkDependenciesBeforeStoppingMachine(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Stack: "demo", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -349,7 +349,7 @@ func TestStackDownRechecksNetworkDependenciesBeforeStoppingMachine(t *testing.T)
 }
 
 func TestStackDownRemoveOrphansRejectsConcurrentOwnedResource(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "current-id", Name: "current", Stack: "demo", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestStackDownRemoveOrphansRejectsConcurrentOwnedResource(t *testing.T) {
 }
 
 func TestStackDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "first-id", Name: "first", Stack: "demo", State: domain.MachineRunning},
 		{ID: "second-id", Name: "second", Stack: "demo", State: domain.MachineRunning},
@@ -409,7 +409,7 @@ func TestStackDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
 }
 
 func TestStackDownRetainsOwnedResourcesMissingFromManifestByDefault(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "current-id", Name: "current", Stack: "demo", State: domain.MachineRunning},
 		{ID: "retired-id", Name: "retired", Stack: "demo", State: domain.MachineRunning},
@@ -451,7 +451,7 @@ func TestStackDownRetainsOwnedResourcesMissingFromManifestByDefault(t *testing.T
 }
 
 func TestStackDownRemoveOrphansIncludesOwnedResourcesMissingFromManifest(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "current-id", Name: "current", Stack: "demo", State: domain.MachineRunning},
 		{ID: "retired-id", Name: "retired", Stack: "demo", State: domain.MachineRunning},
@@ -494,7 +494,7 @@ func TestStackDownRemoveOrphansIncludesOwnedResourcesMissingFromManifest(t *test
 }
 
 func TestStackDownExplainsRetainedOrphanNetworkDependency(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Stack: "demo", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)

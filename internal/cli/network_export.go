@@ -61,7 +61,7 @@ func (c *CLI) networkHide(ctx context.Context, args []string) int {
 	if _, err := service.Unexport(ctx, network); err != nil {
 		return c.exportFailure(err, network.Name, "unexport")
 	}
-	_, _ = fmt.Fprintln(c.Stdout, network.Name)
+	c.printStdout(network.Name)
 	return 0
 }
 
@@ -81,7 +81,7 @@ func (c *CLI) networkInspect(ctx context.Context, args []string, format string) 
 		}
 		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 		network := observation.Network
-		_, _ = fmt.Fprintf(w, "ID\t%s\nNAME\t%s\nBRIDGE\t%s\nMTU\t%d\nEXPORT\tnone\n", network.ID, network.Name, network.Bridge, network.MTU)
+		c.printTablef(w, "ID\t%s\nNAME\t%s\nBRIDGE\t%s\nMTU\t%d\nEXPORT\tnone\n", network.ID, network.Name, network.Bridge, network.MTU)
 		if err := w.Flush(); err != nil {
 			return c.fail(err)
 		}
@@ -102,7 +102,7 @@ func (c *CLI) networkReconcile(ctx context.Context, args []string) int {
 		if observation.Export == nil {
 			continue
 		}
-		_, _ = fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", observation.Network.Name, observation.Export.DesiredState, observation.Runtime)
+		c.printStdoutf("%s\t%s\t%s\n", observation.Network.Name, observation.Export.DesiredState, observation.Runtime)
 	}
 	return 0
 }
@@ -124,7 +124,7 @@ func (c *CLI) printNetworkExport(network domain.Network, export domain.NetworkEx
 		return c.writeJSON(networkExportView{NetworkExport: export, Network: network.Name, Runtime: observed})
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintf(w, "NETWORK\t%s\nID\t%s\nSTATE\t%s\nRUNTIME\t%s\nHOST INTERFACE\t%s\nVM INTERFACE\t%s\nMAC\t%s\nMTU\t%d\n",
+	c.printTablef(w, "NETWORK\t%s\nID\t%s\nSTATE\t%s\nRUNTIME\t%s\nHOST INTERFACE\t%s\nVM INTERFACE\t%s\nMAC\t%s\nMTU\t%d\n",
 		network.Name, export.ID, export.DesiredState, observed, export.HostInterface,
 		export.NetworkInterface, export.HostMAC, export.MTU)
 	if err := w.Flush(); err != nil {

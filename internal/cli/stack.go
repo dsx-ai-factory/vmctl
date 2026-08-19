@@ -69,7 +69,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	}
 	switch command {
 	case "validate":
-		_, _ = fmt.Fprintf(c.Stdout, "%s is valid\n", config.Source)
+		c.printStdoutf("%s is valid\n", config.Source)
 		return 0
 	case "config":
 		data, err := vmstack.Marshal(config)
@@ -194,7 +194,7 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 		return c.fail(err)
 	}
 	for _, id := range result.ResourceIDs {
-		_, _ = fmt.Fprintln(c.Stdout, id)
+		c.printStdout(id)
 	}
 	return 0
 }
@@ -248,7 +248,7 @@ func (c *CLI) warnStackExportDrift(ctx context.Context, config vmstack.Config) e
 		if observed == domain.ExportRuntimePresent || observed == domain.ExportRuntimeAttached {
 			continue
 		}
-		_, _ = fmt.Fprintf(c.Stderr, "warning: network %q was exported but its host veth is %s; run `vm network export %s` to repair it\n",
+		c.printStderrf("warning: network %q was exported but its host veth is %s; run `vm network export %s` to repair it\n",
 			network.Name, observed, network.Name)
 	}
 	return nil
@@ -292,9 +292,9 @@ func (c *CLI) stackPS(ctx context.Context, config vmstack.Config, checkHealth, q
 		return c.stackPSCheck(ctx, machines, quiet, timeout)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "NAME\tSTATE\tIMAGE\tNETWORKS")
+	c.printTable(w, "NAME\tSTATE\tIMAGE\tNETWORKS")
 	for _, machine := range machines {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machineNetworks(machine))
+		c.printTablef(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machineNetworks(machine))
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
@@ -354,14 +354,14 @@ func (c *CLI) stackPSCheck(ctx context.Context, machines []domain.Machine, quiet
 	failed := false
 	if quiet {
 		for _, result := range results {
-			_, _ = fmt.Fprintf(c.Stdout, "%s\t%s\n", result.machine.Name, result.status)
+			c.printStdoutf("%s\t%s\n", result.machine.Name, result.status)
 			failed = failed || result.status != string(domain.ProbeHealthy)
 		}
 	} else {
 		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-		_, _ = fmt.Fprintln(w, "NAME\tSTATE\tHEALTH\tIMAGE\tNETWORKS\tDETAIL")
+		c.printTable(w, "NAME\tSTATE\tHEALTH\tIMAGE\tNETWORKS\tDETAIL")
 		for _, result := range results {
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 				result.machine.Name, result.machine.State, result.status, result.machine.Image,
 				machineNetworks(result.machine), oneLine(result.detail))
 			failed = failed || result.status != string(domain.ProbeHealthy)
@@ -393,11 +393,16 @@ func (c *CLI) checkStackMachineHealth(ctx context.Context, machine domain.Machin
 		result.detail = "probe runner is unavailable"
 		return result
 	}
-	observation := c.Probes.Check(ctx, machine, "health")
+	observation, checkErr := c.Probes.Check(ctx, machine, "health")
 	result.status = string(observation.Status)
 	result.detail = observation.Detail
+	result.err = checkErr
 	if err := c.saveObservation(context.WithoutCancel(ctx), machine.ID, observation); err != nil {
-		result.err = err
+		if result.err == nil {
+			result.err = err
+		} else {
+			result.err = diagnostic.WithRelated(result.err, err)
+		}
 	}
 	return result
 }
@@ -413,7 +418,7 @@ func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []s
 		return c.fail(err)
 	}
 	for _, id := range result.ResourceIDs {
-		_, _ = fmt.Fprintln(c.Stdout, id)
+		c.printStdout(id)
 	}
 	return 0
 }
@@ -427,7 +432,7 @@ func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force, remov
 		return c.fail(err)
 	}
 	for _, id := range result.ResourceIDs {
-		_, _ = fmt.Fprintln(c.Stdout, id)
+		c.printStdout(id)
 	}
 	c.printStackOrphanWarning(config, result)
 	return 0
@@ -437,15 +442,15 @@ func (c *CLI) printStackOrphanWarning(config vmstack.Config, result vmstack.Resu
 	if len(result.OrphanMachines) == 0 && len(result.OrphanNetworks) == 0 {
 		return
 	}
-	_, _ = fmt.Fprintln(c.Stderr, "warning: stack has retained orphan resources")
-	_, _ = fmt.Fprintf(c.Stderr, "  stack: %s\n  source: %s\n", config.Name, config.Source)
+	c.printStderr("warning: stack has retained orphan resources")
+	c.printStderrf("  stack: %s\n  source: %s\n", config.Name, config.Source)
 	if len(result.OrphanMachines) != 0 {
-		_, _ = fmt.Fprintf(c.Stderr, "  machines: %s\n", strings.Join(result.OrphanMachines, ", "))
+		c.printStderrf("  machines: %s\n", strings.Join(result.OrphanMachines, ", "))
 	}
 	if len(result.OrphanNetworks) != 0 {
-		_, _ = fmt.Fprintf(c.Stderr, "  networks: %s\n", strings.Join(result.OrphanNetworks, ", "))
+		c.printStderrf("  networks: %s\n", strings.Join(result.OrphanNetworks, ", "))
 	}
-	_, _ = fmt.Fprintln(c.Stderr, "  hint: rerun with '--remove-orphans' to delete them")
+	c.printStderr("  hint: rerun with '--remove-orphans' to delete them")
 }
 
 func (c *CLI) privilegedVMCommand(arguments ...string) (string, error) {

@@ -172,13 +172,16 @@ func (b *Backend) Unfreeze(ctx context.Context, machine domain.Machine) error {
 	return controlDiagnostic(machine, b.tool().Resume(ctx, target), ctx)
 }
 
-func (b *Backend) Alive(ctx context.Context, machine domain.Machine) bool {
+func (b *Backend) Alive(ctx context.Context, machine domain.Machine) (bool, error) {
 	target, err := runtimeTarget(machine)
 	if err != nil {
-		return false
+		return false, err
 	}
 	observation, err := b.tool().Observe(ctx, target)
-	return err == nil && observation.State != toolqemu.RuntimeStopped
+	if err != nil {
+		return false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine process cannot be inspected", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err}
+	}
+	return observation.State != toolqemu.RuntimeStopped, nil
 }
 
 func runtimeTarget(machine domain.Machine) (toolqemu.Target, error) {

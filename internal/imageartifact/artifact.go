@@ -270,7 +270,15 @@ func validateManifest(manifest Manifest) error {
 	if manifest.IdentityVersion != 1 && manifest.IdentityVersion != IdentityVersion {
 		return fmt.Errorf("unsupported image identity version %d", manifest.IdentityVersion)
 	}
-	if !validDigest(manifest.Hash) || !validDigest(manifest.Disk.ContentDigest) {
+	hashValid, hashErr := validDigest(manifest.Hash)
+	if hashErr != nil {
+		return fmt.Errorf("image manifest contains an invalid SHA-256 digest: %w", hashErr)
+	}
+	diskDigestValid, diskDigestErr := validDigest(manifest.Disk.ContentDigest)
+	if diskDigestErr != nil {
+		return fmt.Errorf("image manifest contains an invalid SHA-256 digest: %w", diskDigestErr)
+	}
+	if !hashValid || !diskDigestValid {
 		return fmt.Errorf("image manifest contains an invalid SHA-256 digest")
 	}
 	if manifest.Source.Name == "" || manifest.Source.Version < 1 || manifest.Source.CreatedAt.IsZero() {
@@ -293,11 +301,11 @@ func safeFormat(format string) string {
 	return format
 }
 
-func validDigest(value string) bool {
+func validDigest(value string) (bool, error) {
 	raw := strings.TrimPrefix(value, "sha256:")
 	if len(raw) != sha256.Size*2 || raw == value {
-		return false
+		return false, nil
 	}
 	_, err := hex.DecodeString(raw)
-	return err == nil
+	return err == nil, err
 }

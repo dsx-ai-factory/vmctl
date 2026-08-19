@@ -18,7 +18,10 @@ func main() {
 
 	profiler, err := startProfilerFromEnvironment(os.Args[1:], os.Stderr)
 	if err != nil {
-		_ = writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server could not be started", Fields: []diagnostic.Field{{Label: "stage", Value: "open loopback listener"}}, Hint: "unset VM_PPROF_ADDR or choose an available loopback address", Cause: err})
+		if writeErr := writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server could not be started", Fields: []diagnostic.Field{{Label: "stage", Value: "open loopback listener"}}, Hint: "unset VM_PPROF_ADDR or choose an available loopback address", Cause: err}); writeErr != nil {
+			stop()
+			os.Exit(1)
+		}
 		stop()
 		os.Exit(2)
 	}
@@ -31,12 +34,16 @@ func main() {
 			select {
 			case <-ctx.Done():
 			case serveErr := <-profiler.Failures():
-				_ = writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server failed", Fields: []diagnostic.Field{{Label: "stage", Value: "serve profiling requests"}}, Hint: "inspect the loopback listener and retry", Cause: serveErr})
+				if writeErr := writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server failed", Fields: []diagnostic.Field{{Label: "stage", Value: "serve profiling requests"}}, Hint: "inspect the loopback listener and retry", Cause: serveErr}); writeErr != nil {
+					code = 1
+				}
 				code = 1
 			}
 		}
 		if closeErr := profiler.Close(); closeErr != nil {
-			_ = writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server could not be closed", Fields: []diagnostic.Field{{Label: "stage", Value: "close profiling listener"}}, Cause: closeErr})
+			if writeErr := writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server could not be closed", Fields: []diagnostic.Field{{Label: "stage", Value: "close profiling listener"}}, Cause: closeErr}); writeErr != nil {
+				code = 1
+			}
 			code = 1
 		}
 	}

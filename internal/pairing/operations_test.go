@@ -60,12 +60,12 @@ func (r *recordingPairRuntime) Remove(context.Context, domain.NetworkPair) error
 	return r.err
 }
 
-func (*recordingPairRuntime) ObservePair(context.Context, domain.NetworkPair) domain.PairObservation {
-	return domain.PairObservation{Runtime: domain.PairRuntimeAbsent}
+func (*recordingPairRuntime) ObservePair(context.Context, domain.NetworkPair) (domain.PairObservation, error) {
+	return domain.PairObservation{Runtime: domain.PairRuntimeAbsent}, nil
 }
 
 func TestOfferGeneratesKeyAndRegistersPair(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	keys := &countingKeys{}
 	service := PairingService{Store: store, Keys: keys, NewID: func() (string, error) {
@@ -91,7 +91,7 @@ func TestOfferGeneratesKeyAndRegistersPair(t *testing.T) {
 }
 
 func TestOfferRejectsConcurrentPairBeforeKeyOrStateMutation(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	keys := &countingKeys{}
 	service := PairingService{Store: store, Keys: keys, NewID: func() (string, error) {
@@ -129,7 +129,7 @@ func TestOfferRejectsConcurrentPairBeforeKeyOrStateMutation(t *testing.T) {
 }
 
 func TestOfferRetainsRegistrationAndKeyCleanupFailures(t *testing.T) {
-	base := state.New(t.TempDir())
+	base := state.MustNew(t.TempDir())
 	network := addPairNetwork(t, base, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	registrationErr := errors.New("register pair failed")
 	store := &failingPairRegistrationStore{Store: base, addErr: registrationErr}
@@ -150,8 +150,8 @@ func TestOfferRetainsRegistrationAndKeyCleanupFailures(t *testing.T) {
 }
 
 func TestCompleteRejectsStateChangeBeforePeerMutation(t *testing.T) {
-	offerStore := state.New(t.TempDir())
-	acceptStore := state.New(t.TempDir())
+	offerStore := state.MustNew(t.TempDir())
+	acceptStore := state.MustNew(t.TempDir())
 	offerNetwork := addPairNetwork(t, offerStore, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	acceptNetwork := addPairNetwork(t, acceptStore, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote", 1300)
 	offerService := PairingService{Store: offerStore}
@@ -192,7 +192,7 @@ func TestCompleteRejectsStateChangeBeforePeerMutation(t *testing.T) {
 }
 
 func TestRemoveRuntimeFailurePreservesKeyAndPairForRetry(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	service := PairingService{Store: store}
 	pair, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
@@ -221,7 +221,7 @@ func TestRemoveRuntimeFailurePreservesKeyAndPairForRetry(t *testing.T) {
 }
 
 func TestRemovePendingOfferSkipsRuntimeTeardown(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	runtime := &recordingPairRuntime{}
 	service := PairingService{Store: store, Runtime: runtime}
@@ -239,7 +239,7 @@ func TestRemovePendingOfferSkipsRuntimeTeardown(t *testing.T) {
 }
 
 func TestRemoveConfiguredPairRequiresRuntimeBackend(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
 	service := PairingService{Store: store}
 	pair, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})

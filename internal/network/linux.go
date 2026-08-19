@@ -186,7 +186,10 @@ func (m *AttachmentService) stopOwnedNamespace(pid int, networkID string) (bool,
 	if err == nil {
 		return true, nil
 	}
-	observation := m.ipClient().ObserveNamespace(pid, networkID)
+	observation, observeErr := m.ipClient().ObserveNamespace(pid, networkID)
+	if observeErr != nil {
+		return false, diagnostic.WithRelated(err, observeErr)
+	}
 	if !observation.Alive || !observation.Owned {
 		return true, nil
 	}
@@ -254,7 +257,11 @@ func (m *AttachmentService) Release(ctx context.Context, attachment domain.Netwo
 			anchor = attachment.NamespacePID
 			legacyTaps[nic.Tap] = struct{}{}
 		}
-		observation := m.ipClient().ObserveNamespace(anchor, nic.NetworkID)
+		observation, observeErr := m.ipClient().ObserveNamespace(anchor, nic.NetworkID)
+		if observeErr != nil {
+			failures = append(failures, consumerInspectionCleanupFailure(nic.NetworkID, observeErr))
+			continue
+		}
 		if nic.NamespacePID > 0 && anchor > 0 && (!observation.Alive || !observation.Owned) {
 			if err := m.Store.ClearNetworkNamespacePID(ctx, nic.NetworkID, anchor); err != nil && !errors.Is(err, identifier.ErrNotFound) {
 				failures = append(failures, clearNamespaceCleanupFailure(anchor, nic.NetworkID, err))
@@ -341,7 +348,14 @@ func (m *AttachmentService) Destroy(ctx context.Context, network domain.Network)
 		return nil
 	}
 	anchor := network.NamespacePID
-	observation := m.ipClient().ObserveNamespace(anchor, network.ID)
+	observation, err := m.ipClient().ObserveNamespace(anchor, network.ID)
+	if err != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "network runtime cleanup failed",
+			Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stage", Value: "inspect network namespace"}},
+			Hint:   "inspect the network namespace before retrying", Cause: err,
+		}
+	}
 	if !observation.Alive || !observation.Owned {
 		return nil
 	}
@@ -366,7 +380,10 @@ func (m *namespaceRuntime) networkNamespace(ctx context.Context, network domain.
 		if err != nil {
 			return 0, 0, err
 		}
-		observation := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
+		observation, err := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
+		if err != nil {
+			return 0, 0, err
+		}
 		if current.NamespacePID > 0 && observation.Alive && observation.Owned {
 			return current.NamespacePID, 0, nil
 		}
@@ -415,7 +432,14 @@ func (m *namespaceRuntime) legacyNetworkConsumers(ctx context.Context, networkID
 	}
 	var consumers []string
 	for _, machine := range machines {
-		if machine.State == domain.MachineStopped || machine.Runtime == nil || machine.Runtime.NamespacePID < 1 || !m.ipClient().ObserveNamespace(machine.Runtime.NamespacePID, "").Alive {
+		if machine.State == domain.MachineStopped || machine.Runtime == nil || machine.Runtime.NamespacePID < 1 {
+			continue
+		}
+		observation, err := m.ipClient().ObserveNamespace(machine.Runtime.NamespacePID, "")
+		if err != nil {
+			return nil, err
+		}
+		if !observation.Alive {
 			continue
 		}
 		for _, nic := range machine.Runtime.NICs {
@@ -449,7 +473,14 @@ func (m *namespaceRuntime) networkRuntimeInUse(ctx context.Context, networkID, e
 		return false, err
 	}
 	for _, pair := range pairs {
-		if pair.ID != excludedPair && pair.LocalNetworkID == networkID && pair.NamespacePID > 0 && m.ipClient().ObserveNamespace(pair.NamespacePID, "").Alive {
+		if pair.ID == excludedPair || pair.LocalNetworkID != networkID || pair.NamespacePID < 1 {
+			continue
+		}
+		observation, err := m.ipClient().ObserveNamespace(pair.NamespacePID, "")
+		if err != nil {
+			return false, err
+		}
+		if observation.Alive {
 			return true, nil
 		}
 	}
@@ -465,8 +496,12 @@ func (m *namespaceRuntime) networkRuntimeInUse(ctx context.Context, networkID, e
 	return false, nil
 }
 
-func (m *namespaceRuntime) networkAnchorOwned(pid int, networkID string) bool {
-	return m.ipClient().ObserveNamespace(pid, networkID).Owned
+func (m *namespaceRuntime) networkAnchorOwned(pid int, networkID string) (bool, error) {
+	observation, err := m.ipClient().ObserveNamespace(pid, networkID)
+	if err != nil {
+		return false, err
+	}
+	return observation.Owned, nil
 }
 
 func (m *namespaceRuntime) ensureBridge(ctx context.Context, anchor int, network domain.Network) error {

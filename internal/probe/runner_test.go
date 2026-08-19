@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
@@ -24,19 +26,171 @@ type fakeProvider struct {
 	calls    int
 }
 
-func (p *fakeProvider) Check(context.Context, domain.Machine, domain.ProbeSpec) domain.ProbeObservation {
+type providerResult struct {
+	observation domain.ProbeObservation
+	err         error
+}
+
+type scriptedProvider struct {
+	results []providerResult
+	calls   int
+}
+
+func (p *scriptedProvider) Check(context.Context, domain.Machine, domain.ProbeSpec) (domain.ProbeObservation, error) {
+	result := p.results[p.calls]
+	p.calls++
+	return result.observation, result.err
+}
+
+func classifiedProbeError(kind, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "probe attempt failed", Cause: classifyProviderFailure(kind, cause)}
+}
+
+func (p *fakeProvider) Check(context.Context, domain.Machine, domain.ProbeSpec) (domain.ProbeObservation, error) {
 	status := p.statuses[p.calls]
 	p.calls++
-	return domain.ProbeObservation{Status: status, Detail: string(status)}
+	return domain.ProbeObservation{Status: status, Detail: string(status)}, nil
 }
 
 func TestRunnerAttemptsAndBootScopedObservation(t *testing.T) {
 	provider := &fakeProvider{statuses: []domain.ProbeStatus{domain.ProbeUnhealthy, domain.ProbeHealthy}}
 	runner := Runner{Providers: map[string]Provider{"fake": provider}, Now: func() time.Time { return time.Unix(10, 0) }}
 	machine := domain.Machine{Name: "node", Runtime: &domain.Runtime{BootID: "boot-2"}, Probes: &domain.ProbeRegistration{Health: &domain.ProbeSpec{Provider: "fake", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 2}}}
-	observation := runner.Check(t.Context(), machine, "health")
-	if observation.Status != domain.ProbeHealthy || observation.BootID != "boot-2" || provider.calls != 2 {
-		t.Fatalf("observation = %#v, calls = %d", observation, provider.calls)
+	observation, err := runner.Check(t.Context(), machine, "health")
+	if err != nil || observation.Status != domain.ProbeHealthy || observation.BootID != "boot-2" || provider.calls != 2 {
+		t.Fatalf("observation = %#v, calls = %d, error = %v", observation, provider.calls, err)
+	}
+}
+
+func TestRunnerUsesProviderSentinelsForAttemptPolicy(t *testing.T) {
+	tests := []struct {
+		name         string
+		results      []providerResult
+		wantStatus   domain.ProbeStatus
+		wantCalls    int
+		wantWarnings int
+		wantErr      error
+	}{
+		{
+			name: "protocol violation is terminal",
+			results: []providerResult{{
+				observation: domain.ProbeObservation{Status: domain.ProbeUnhealthy},
+				err:         classifiedProbeError(ErrProtocolViolation, errors.New("invalid response frame")),
+			}},
+			wantStatus: domain.ProbeUnhealthy, wantCalls: 1, wantErr: ErrProtocolViolation,
+		},
+		{
+			name: "transport failure retries",
+			results: []providerResult{
+				{observation: domain.ProbeObservation{Status: domain.ProbeUnavailable}, err: classifiedProbeError(ErrTransportUnavailable, errors.New("connection refused"))},
+				{observation: domain.ProbeObservation{Status: domain.ProbeHealthy}},
+			},
+			wantStatus: domain.ProbeHealthy, wantCalls: 2,
+		},
+		{
+			name: "cleanup failure warns and retries",
+			results: []providerResult{
+				{observation: domain.ProbeObservation{Status: domain.ProbeUnavailable}, err: classifiedProbeError(ErrCleanupFailed, errors.New("close failed"))},
+				{observation: domain.ProbeObservation{Status: domain.ProbeHealthy}},
+			},
+			wantStatus: domain.ProbeHealthy, wantCalls: 2, wantWarnings: 1,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			provider := &scriptedProvider{results: test.results}
+			var warnings []error
+			runner := Runner{Providers: map[string]Provider{"fake": provider}, Warn: func(err error) error {
+				warnings = append(warnings, err)
+				return nil
+			}}
+			machine := domain.Machine{Name: "node", Probes: &domain.ProbeRegistration{Health: &domain.ProbeSpec{
+				Provider: "fake", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 3,
+			}}}
+			observation, err := runner.Check(t.Context(), machine, "health")
+			if observation.Status != test.wantStatus || provider.calls != test.wantCalls || len(warnings) != test.wantWarnings {
+				t.Fatalf("observation = %#v, calls = %d, warnings = %d, error = %v", observation, provider.calls, len(warnings), err)
+			}
+			if test.wantErr == nil && err != nil {
+				t.Fatalf("Check() error = %v", err)
+			}
+			if test.wantErr != nil && !errors.Is(err, test.wantErr) {
+				t.Fatalf("Check() error = %v, want errors.Is(_, %v)", err, test.wantErr)
+			}
+			for _, warning := range warnings {
+				if !errors.Is(warning, ErrCleanupFailed) {
+					t.Fatalf("warning = %v, want cleanup classification", warning)
+				}
+			}
+		})
+	}
+}
+
+func TestRunnerDoesNotLogRelatedCleanupFailureOnTerminalError(t *testing.T) {
+	protocolFailure := classifiedProbeError(ErrProtocolViolation, errors.New("invalid response frame"))
+	cleanupFailure := classifiedProbeError(ErrCleanupFailed, errors.New("close failed"))
+	provider := &scriptedProvider{results: []providerResult{{
+		observation: domain.ProbeObservation{Status: domain.ProbeUnavailable},
+		err:         diagnostic.WithRelated(protocolFailure, cleanupFailure),
+	}}}
+	warnings := 0
+	runner := Runner{Providers: map[string]Provider{"fake": provider}, Warn: func(error) error { warnings++; return nil }}
+	machine := domain.Machine{Name: "node", Probes: &domain.ProbeRegistration{Health: &domain.ProbeSpec{
+		Provider: "fake", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 3,
+	}}}
+
+	_, err := runner.Check(t.Context(), machine, "health")
+	if !errors.Is(err, ErrProtocolViolation) || provider.calls != 1 || warnings != 0 {
+		t.Fatalf("calls = %d, warnings = %d, error = %v", provider.calls, warnings, err)
+	}
+}
+
+func TestRunnerReturnsWarningSinkFailureInsteadOfRetrying(t *testing.T) {
+	writeErr := errors.New("standard error is closed")
+	provider := &scriptedProvider{results: []providerResult{
+		{observation: domain.ProbeObservation{Status: domain.ProbeUnavailable}, err: classifiedProbeError(ErrCleanupFailed, errors.New("close failed"))},
+		{observation: domain.ProbeObservation{Status: domain.ProbeHealthy}},
+	}}
+	runner := Runner{Providers: map[string]Provider{"fake": provider}, Warn: func(error) error { return writeErr }}
+	machine := domain.Machine{Name: "node", Probes: &domain.ProbeRegistration{Health: &domain.ProbeSpec{
+		Provider: "fake", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 3,
+	}}}
+
+	_, err := runner.Check(t.Context(), machine, "health")
+	if !errors.Is(err, writeErr) || !errors.Is(err, ErrCleanupFailed) || provider.calls != 1 {
+		t.Fatalf("calls = %d, error = %v", provider.calls, err)
+	}
+}
+
+func TestRunnerWaitRetriesTransportUnavailableObservation(t *testing.T) {
+	provider := &scriptedProvider{results: []providerResult{
+		{observation: domain.ProbeObservation{Status: domain.ProbeUnavailable}, err: classifiedProbeError(ErrTransportUnavailable, errors.New("connection refused"))},
+		{observation: domain.ProbeObservation{Status: domain.ProbeHealthy}},
+	}}
+	runner := Runner{Providers: map[string]Provider{"fake": provider}, Warn: func(error) error {
+		t.Fatal("transport retry must not be logged as a cleanup warning")
+		return nil
+	}}
+	machine := domain.Machine{Name: "node", Probes: &domain.ProbeRegistration{Readiness: &domain.ProbeSpec{
+		Provider: "fake", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1,
+	}}}
+
+	observation, err := runner.Wait(t.Context(), machine, "readiness")
+	if err != nil || observation.Status != domain.ProbeHealthy || provider.calls != 2 {
+		t.Fatalf("observation = %#v, calls = %d, error = %v", observation, provider.calls, err)
+	}
+}
+
+func TestProviderClassificationPreservesUnderlyingSystemError(t *testing.T) {
+	cause := errors.New("ssh read deadline could not be configured")
+	err := classifiedProbeError(ErrDependencyUnavailable, cause)
+	if !errors.Is(err, ErrDependencyUnavailable) || !errors.Is(err, cause) {
+		t.Fatalf("error does not retain classification and cause: %v", err)
+	}
+	want := "probe attempt failed\n  system error: ssh read deadline could not be configured"
+	if err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
 	}
 }
 
@@ -81,8 +235,8 @@ func TestRunnerWaitExplainsUnavailableReadinessCheck(t *testing.T) {
 
 type unavailableProvider struct{ detail string }
 
-func (p unavailableProvider) Check(context.Context, domain.Machine, domain.ProbeSpec) domain.ProbeObservation {
-	return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: p.detail}
+func (p unavailableProvider) Check(context.Context, domain.Machine, domain.ProbeSpec) (domain.ProbeObservation, error) {
+	return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: p.detail}, nil
 }
 
 type pipeDialer struct{ dial func() (net.Conn, error) }
@@ -103,76 +257,147 @@ type deadlineFailureConn struct {
 func (c deadlineFailureConn) SetDeadline(time.Time) error     { return c.err }
 func (c deadlineFailureConn) SetReadDeadline(time.Time) error { return c.err }
 
+type closeFailureConn struct {
+	net.Conn
+	err error
+}
+
+func (c closeFailureConn) Close() error { return errors.Join(c.Conn.Close(), c.err) }
+
 func TestProbeProvidersReportDeadlineConfigurationFailure(t *testing.T) {
 	deadlineErr := errors.New("deadline unsupported")
 	connection := func() net.Conn {
 		client, server := net.Pipe()
-		t.Cleanup(func() { _ = server.Close() })
+		t.Cleanup(func() {
+			if err := server.Close(); err != nil {
+				t.Error(err)
+			}
+		})
 		return deadlineFailureConn{Conn: client, err: deadlineErr}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
 	tests := []struct {
-		name   string
-		check  func() domain.ProbeObservation
-		detail string
+		name    string
+		check   func() (domain.ProbeObservation, error)
+		detail  string
+		summary string
 	}{
-		{name: "SSH", check: func() domain.ProbeObservation {
+		{name: "SSH", check: func() (domain.ProbeObservation, error) {
 			return (SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) { return connection(), nil }}}).Check(ctx, domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
-		}, detail: "SSH read deadline could not be configured"},
-		{name: "cloud-init", check: func() domain.ProbeObservation {
+		}, detail: "SSH readiness check setup failed", summary: "SSH readiness check could not be configured"},
+		{name: "cloud-init", check: func() (domain.ProbeObservation, error) {
 			provider := CloudInitProvider{Dialer: unixDialerFunc(func(context.Context, string, string) (net.Conn, error) { return connection(), nil })}
 			return provider.Check(ctx, domain.Machine{Runtime: &domain.Runtime{SerialPath: "/serial"}}, domain.ProbeSpec{})
-		}, detail: "cloud-init read deadline could not be configured"},
-		{name: "guest agent", check: func() domain.ProbeObservation {
+		}, detail: "cloud-init readiness check setup failed", summary: "cloud-init readiness check could not be configured"},
+		{name: "guest agent", check: func() (domain.ProbeObservation, error) {
 			provider := GuestAgentProvider{Dialer: unixDialerFunc(func(context.Context, string, string) (net.Conn, error) { return connection(), nil })}
-			return provider.Check(ctx, domain.Machine{Runtime: &domain.Runtime{GuestAgentPath: "/agent"}}, domain.ProbeSpec{})
-		}, detail: "guest-agent deadline could not be configured"},
+			return provider.Check(ctx, domain.Machine{Runtime: &domain.Runtime{GuestAgentPath: "/agent"}}, domain.ProbeSpec{Command: []string{"true"}})
+		}, detail: "QEMU guest agent check setup failed", summary: "QEMU guest agent check could not be configured"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			observation := test.check()
-			if observation.Status != domain.ProbeUnavailable || observation.Detail != test.detail {
-				t.Fatalf("observation = %#v", observation)
+			observation, err := test.check()
+			if err == nil || !errors.Is(err, deadlineErr) || !errors.Is(err, ErrDependencyUnavailable) || observation.Status != domain.ProbeUnavailable || observation.Detail != test.detail {
+				t.Fatalf("observation = %#v, error = %v", observation, err)
+			}
+			want := test.summary + "\n  system error: deadline unsupported"
+			if err.Error() != want {
+				t.Fatalf("error = %q, want %q", err, want)
 			}
 		})
 	}
 }
 
 func TestHTTPProviderUsesVsockDialerAndRejectsRedirect(t *testing.T) {
+	serverErr := make(chan error, 1)
 	provider := HTTPProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) {
 		client, server := net.Pipe()
 		go func() {
-			defer func() { _ = server.Close() }()
-			request, _ := http.ReadRequest(bufio.NewReader(server))
-			if request.URL.Path != "/healthz" {
-				t.Errorf("path = %q", request.URL.Path)
+			var runErr error
+			defer func() { serverErr <- errors.Join(runErr, server.Close()) }()
+			request, err := http.ReadRequest(bufio.NewReader(server))
+			if err != nil {
+				runErr = err
+				return
 			}
-			_, _ = server.Write([]byte("HTTP/1.1 302 Found\r\nLocation: /ok\r\nX-VM-Probe-Detail: deployment failed at agent enrollment\r\nContent-Length: 8\r\n\r\nredirect"))
+			if request.URL.Path != "/healthz" {
+				runErr = fmt.Errorf("path = %q", request.URL.Path)
+				return
+			}
+			if _, err := server.Write([]byte("HTTP/1.1 302 Found\r\nLocation: /ok\r\nX-VM-Probe-Detail: deployment failed at agent enrollment\r\nContent-Length: 8\r\n\r\nredirect")); err != nil {
+				runErr = err
+			}
 		}()
 		return client, nil
 	}}}
 	spec := domain.ProbeSpec{Provider: "http", Method: "GET", Port: 8080, Path: "/healthz", SuccessStatuses: []int{200}}
-	observation := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, spec)
-	if observation.Status != domain.ProbeUnhealthy || !strings.Contains(observation.Detail, "302") ||
+	observation, err := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, spec)
+	if err != nil || observation.Status != domain.ProbeUnhealthy || !strings.Contains(observation.Detail, "302") ||
 		!strings.Contains(observation.Detail, "deployment failed at agent enrollment") {
-		t.Fatalf("observation = %#v", observation)
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestSSHBannerProvider(t *testing.T) {
+	serverErr := make(chan error, 1)
 	provider := SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) {
 		client, server := net.Pipe()
 		go func() {
-			defer func() { _ = server.Close() }()
-			_, _ = server.Write([]byte("SSH-2.0-test\r\n"))
+			_, writeErr := server.Write([]byte("SSH-"))
+			serverErr <- errors.Join(writeErr, server.Close())
 		}()
 		return client, nil
 	}}}
-	observation := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
-	if observation.Status != domain.ProbeHealthy {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
+	if err != nil || observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSSHBannerProtocolViolationIsTerminallyClassified(t *testing.T) {
+	serverErr := make(chan error, 1)
+	provider := SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			_, writeErr := server.Write([]byte("HTTP"))
+			serverErr <- errors.Join(writeErr, server.Close())
+		}()
+		return client, nil
+	}}}
+	observation, err := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
+	if !errors.Is(err, ErrProtocolViolation) || observation.Status != domain.ProbeUnhealthy || observation.Detail != "invalid SSH response" {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSSHBannerCloseFailureIsRecoverablyClassified(t *testing.T) {
+	closeErr := errors.New("close deadline expired")
+	serverErr := make(chan error, 1)
+	provider := SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			_, writeErr := server.Write([]byte("SSH-"))
+			serverErr <- errors.Join(writeErr, server.Close())
+		}()
+		return closeFailureConn{Conn: client, err: closeErr}, nil
+	}}}
+	observation, err := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
+	if !errors.Is(err, ErrCleanupFailed) || !errors.Is(err, closeErr) || observation.Status != domain.ProbeUnavailable {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -184,9 +409,9 @@ func TestSSHCommandProviderUsesSemanticClient(t *testing.T) {
 	}
 	machine := domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "ubuntu"}
 	spec := domain.ProbeSpec{Command: []string{"test", "-f", "/run/ready"}}
-	observation := provider.Check(t.Context(), machine, spec)
-	if observation.Status != domain.ProbeHealthy {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := provider.Check(t.Context(), machine, spec)
+	if err != nil || observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
 	}
 	actions := ssh.Actions()
 	if len(actions) != 1 || actions[0].Operation != toolssh.OperationRun {
@@ -205,9 +430,9 @@ func TestSSHCommandProviderClassifiesRemoteExit(t *testing.T) {
 		StateDir: t.TempDir(), SSH: ssh,
 		Executable: func() (string, error) { return "/usr/bin/vm", nil },
 	}
-	observation := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"false"}})
-	if observation.Status != domain.ProbeUnhealthy || observation.ExitCode == nil || *observation.ExitCode != 7 || observation.Detail != "command exited with status 7" {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"false"}})
+	if err != nil || observation.Status != domain.ProbeUnhealthy || observation.ExitCode == nil || *observation.ExitCode != 7 || observation.Detail != "command exited with status 7" {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
 	}
 }
 
@@ -218,9 +443,9 @@ func TestSSHCommandProviderClassifiesLocalClientFailure(t *testing.T) {
 		StateDir: t.TempDir(), SSH: ssh,
 		Executable: func() (string, error) { return "/usr/bin/vm", nil },
 	}
-	observation := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"true"}})
-	if observation.Status != domain.ProbeUnavailable || observation.Detail != "SSH client could not be started" {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := provider.Check(t.Context(), domain.Machine{ID: "abcdef", VsockCID: 42, SSHUser: "vm"}, domain.ProbeSpec{Command: []string{"true"}})
+	if err == nil || !errors.Is(err, toolssh.ErrNotInstalled) || !errors.Is(err, ErrDependencyUnavailable) || observation.Status != domain.ProbeUnavailable || observation.Detail != "SSH client could not be started" {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
 	}
 }
 
@@ -230,21 +455,36 @@ func TestCloudInitProviderReadsFragmentedCurrentStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = listener.Close() }()
+	defer func() {
+		if err := listener.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	serverErr := make(chan error, 1)
 	go func() {
 		conn, acceptErr := listener.Accept()
 		if acceptErr != nil {
+			serverErr <- acceptErr
 			return
 		}
-		defer func() { _ = conn.Close() }()
-		_, _ = conn.Write([]byte("boot text VM-CLOUD-"))
-		_, _ = conn.Write([]byte("INIT/1 READY\n"))
+		var runErr error
+		defer func() { serverErr <- errors.Join(runErr, conn.Close()) }()
+		if _, err := conn.Write([]byte("boot text VM-CLOUD-")); err != nil {
+			runErr = err
+			return
+		}
+		if _, err := conn.Write([]byte("INIT/1 READY\n")); err != nil {
+			runErr = err
+		}
 	}()
 	machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: path}}
 	spec := domain.ProbeSpec{SuccessMarker: "VM-CLOUD-INIT/1 READY", FailureMarker: "VM-CLOUD-INIT/1 ERROR"}
-	observation := (CloudInitProvider{}).Check(t.Context(), machine, spec)
-	if observation.Status != domain.ProbeHealthy {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := (CloudInitProvider{}).Check(t.Context(), machine, spec)
+	if err != nil || observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -255,9 +495,9 @@ func TestCloudInitProviderReadsDurableSerialLog(t *testing.T) {
 	}
 	machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: path}}
 	spec := domain.ProbeSpec{SuccessMarker: "VM-CLOUD-INIT/1 READY", FailureMarker: "VM-CLOUD-INIT/1 ERROR"}
-	observation := (CloudInitProvider{}).Check(t.Context(), machine, spec)
-	if observation.Status != domain.ProbeHealthy {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := (CloudInitProvider{}).Check(t.Context(), machine, spec)
+	if err != nil || observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
 	}
 }
 
@@ -266,22 +506,27 @@ func TestCloudInitProviderFollowsGrowingSerialLog(t *testing.T) {
 	if err := os.WriteFile(path, []byte("booting\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	writeErr := make(chan error, 1)
 	go func() {
 		time.Sleep(10 * time.Millisecond)
 		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
+			writeErr <- err
 			return
 		}
-		_, _ = file.WriteString("VM-CLOUD-INIT/1 READY\n")
-		_ = file.Close()
+		_, err = file.WriteString("VM-CLOUD-INIT/1 READY\n")
+		writeErr <- errors.Join(err, file.Close())
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: path}}
 	spec := domain.ProbeSpec{SuccessMarker: "VM-CLOUD-INIT/1 READY", FailureMarker: "VM-CLOUD-INIT/1 ERROR"}
-	observation := (CloudInitProvider{PollInterval: time.Millisecond}).Check(ctx, machine, spec)
-	if observation.Status != domain.ProbeHealthy {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := (CloudInitProvider{PollInterval: time.Millisecond}).Check(ctx, machine, spec)
+	if err != nil || observation.Status != domain.ProbeHealthy {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if err := <-writeErr; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -291,29 +536,43 @@ func TestGuestAgentExecReportsCappedNonzeroOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = listener.Close() }()
-	go serveFakeAgent(listener, strings.Repeat("failure", 1000))
+	defer func() {
+		if err := listener.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	serverErr := make(chan error, 1)
+	go func() { serverErr <- serveFakeAgent(listener, strings.Repeat("failure", 1000)) }()
 	provider := GuestAgentProvider{PollInterval: time.Millisecond}
 	machine := domain.Machine{Runtime: &domain.Runtime{GuestAgentPath: path}}
 	spec := domain.ProbeSpec{Command: []string{"/bin/false"}}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	observation := provider.Check(ctx, machine, spec)
-	if observation.Status != domain.ProbeUnhealthy || observation.ExitCode == nil || *observation.ExitCode != 7 || len(observation.Detail) > maxDetail {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := provider.Check(ctx, machine, spec)
+	if err != nil || observation.Status != domain.ProbeUnhealthy || observation.ExitCode == nil || *observation.ExitCode != 7 || len(observation.Detail) > maxDetail {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
 	}
 }
 
-func serveFakeAgent(listener net.Listener, output string) {
+func serveFakeAgent(listener net.Listener, output string) (returnErr error) {
 	conn, err := listener.Accept()
 	if err != nil {
-		return
+		return err
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() { returnErr = errors.Join(returnErr, conn.Close()) }()
 	reader := bufio.NewReader(conn)
-	_, _ = reader.ReadByte()
-	_, _ = reader.ReadBytes('\n')
-	_, _ = conn.Write([]byte("stale response\n\xff{\"return\":1}\n"))
+	if _, err := reader.ReadByte(); err != nil {
+		return err
+	}
+	if _, err := reader.ReadBytes('\n'); err != nil {
+		return err
+	}
+	if _, err := conn.Write([]byte("stale response\n\xff{\"return\":1}\n")); err != nil {
+		return err
+	}
 	responses := []any{
 		map[string]any{"return": map[string]any{"supported_commands": []map[string]any{{"name": "guest-exec", "enabled": true}, {"name": "guest-exec-status", "enabled": true}}}},
 		map[string]any{"return": map[string]any{"pid": 99}},
@@ -323,23 +582,55 @@ func serveFakeAgent(listener net.Listener, output string) {
 		if _, err := reader.ReadBytes('\n'); err != nil {
 			return
 		}
-		data, _ := json.Marshal(response)
-		_, _ = conn.Write(append(data, '\n'))
+		data, err := json.Marshal(response)
+		if err != nil {
+			return err
+		}
+		if _, err := conn.Write(append(data, '\n')); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func TestHTTPTransportFailureIsUnhealthy(t *testing.T) {
 	provider := HTTPProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) { return nil, errors.New("refused") }}}
-	observation := provider.Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Method: "GET", Path: "/", Port: 80})
-	if observation.Status != domain.ProbeUnhealthy {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := provider.Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Method: "GET", Path: "/", Port: 80})
+	if err == nil || !errors.Is(err, ErrTransportUnavailable) || observation.Status != domain.ProbeUnhealthy {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+}
+
+func TestHTTPMalformedResponseIsProtocolViolation(t *testing.T) {
+	serverErr := make(chan error, 1)
+	provider := HTTPProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			var runErr error
+			defer func() { serverErr <- errors.Join(runErr, server.Close()) }()
+			if _, err := http.ReadRequest(bufio.NewReader(server)); err != nil {
+				runErr = err
+				return
+			}
+			if _, err := server.Write([]byte("not-http\r\n\r\n")); err != nil {
+				runErr = err
+			}
+		}()
+		return client, nil
+	}}}
+	observation, err := provider.Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Method: "GET", Path: "/", Port: 80})
+	if !errors.Is(err, ErrProtocolViolation) || observation.Status != domain.ProbeUnhealthy || observation.Detail != "invalid HTTP response" {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestCloudInitWithoutCurrentRuntimeIsUnavailable(t *testing.T) {
-	observation := (CloudInitProvider{}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{})
-	if observation.Status != domain.ProbeUnavailable {
-		t.Fatalf("observation = %#v", observation)
+	observation, err := (CloudInitProvider{}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{})
+	if !errors.Is(err, ErrDependencyUnavailable) || observation.Status != domain.ProbeUnavailable {
+		t.Fatalf("observation = %#v, error = %v", observation, err)
 	}
 }
 
@@ -349,25 +640,25 @@ func TestProbeDetailsDoNotExposeHostErrors(t *testing.T) {
 		if err := os.WriteFile(statePath, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		observation := (SSHProvider{StateDir: statePath}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Command: []string{"true"}})
-		if observation.Detail != "managed SSH identity is unavailable" || strings.Contains(observation.Detail, statePath) {
-			t.Fatalf("observation = %#v", observation)
+		observation, err := (SSHProvider{StateDir: statePath}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Command: []string{"true"}})
+		if err == nil || diagnostic.Primary(err) == nil || observation.Detail != "managed SSH identity is unavailable" || strings.Contains(observation.Detail, statePath) {
+			t.Fatalf("observation = %#v, error = %v", observation, err)
 		}
 	})
 
 	t.Run("invalid HTTP request", func(t *testing.T) {
-		observation := (HTTPProvider{}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Method: "bad\nmethod", Path: "/"})
-		if observation.Detail != "HTTP probe request is invalid" {
-			t.Fatalf("observation = %#v", observation)
+		observation, err := (HTTPProvider{}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Method: "bad\nmethod", Path: "/"})
+		if !errors.Is(err, ErrInvalidConfiguration) || observation.Detail != "HTTP probe request is invalid" {
+			t.Fatalf("observation = %#v, error = %v", observation, err)
 		}
 	})
 
 	t.Run("cloud-init socket path", func(t *testing.T) {
 		secretPath := filepath.Join(t.TempDir(), "private-serial.sock")
 		machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: secretPath}}
-		observation := (CloudInitProvider{}).Check(t.Context(), machine, domain.ProbeSpec{})
-		if observation.Detail != "connection unavailable" || strings.Contains(observation.Detail, secretPath) {
-			t.Fatalf("observation = %#v", observation)
+		observation, err := (CloudInitProvider{}).Check(t.Context(), machine, domain.ProbeSpec{})
+		if err == nil || observation.Detail != "connection unavailable" || strings.Contains(observation.Detail, secretPath) {
+			t.Fatalf("observation = %#v, error = %v", observation, err)
 		}
 	})
 }

@@ -90,7 +90,7 @@ func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
 }
 
 func TestAllowEgressUsesHostRoutedBackend(t *testing.T) {
-	services, _ := dryServices(state.New(t.TempDir()))
+	services, _ := dryServices(state.MustNew(t.TempDir()))
 	manager := services.Attachments
 	attachment, err := manager.Prepare(t.Context(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", NICs: []domain.MachineNIC{{NetworkName: "default"}}, AllowEgress: true,
@@ -98,20 +98,20 @@ func TestAllowEgressUsesHostRoutedBackend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeTapFiles(attachment)
+	defer closeTapFiles(t, attachment)
 	if !attachment.AllowEgress {
 		t.Fatalf("missing host-routed egress marker: %#v", attachment)
 	}
 }
 
 func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
-	services, client := dryServices(state.New(t.TempDir()))
+	services, client := dryServices(state.MustNew(t.TempDir()))
 	manager := services.Attachments
 	attachment, err := manager.Prepare(t.Context(), domain.Machine{ID: "abcdef00-0000-4000-8000-000000000000", NICs: []domain.MachineNIC{{NetworkName: "default"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeTapFiles(attachment)
+	defer closeTapFiles(t, attachment)
 	if len(attachment.NICs) != 1 || len(attachment.NICs[0].Tap) > 15 || len(attachment.NICs[0].Bridge) > 15 {
 		t.Fatalf("interface names exceed Linux limit: %#v", attachment)
 	}
@@ -124,7 +124,7 @@ func TestPrepareCreatesPureL2BridgeAndTap(t *testing.T) {
 }
 
 func TestDestroyReportsNamespacePrivilegeRequirement(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	services, client := dryServices(store)
 	manager := services.Attachments
 	client.AddNamespace(4242, "network-id")
@@ -137,7 +137,7 @@ func TestDestroyReportsNamespacePrivilegeRequirement(t *testing.T) {
 }
 
 func TestDestroyRecognizesPermissionFailureInCapturedCommandOutput(t *testing.T) {
-	services, client := dryServices(state.New(t.TempDir()))
+	services, client := dryServices(state.MustNew(t.TempDir()))
 	manager := services.Attachments
 	client.AddNamespace(4242, "network-id")
 	client.AddFault(ipdry.Fault{Operation: toolip.OperationDeleteBridge, Err: &capturedCommandError{
@@ -151,7 +151,7 @@ func TestDestroyRecognizesPermissionFailureInCapturedCommandOutput(t *testing.T)
 }
 
 func TestDestroyReportsNamespaceStopFailure(t *testing.T) {
-	services, client := dryServices(state.New(t.TempDir()))
+	services, client := dryServices(state.MustNew(t.TempDir()))
 	manager := services.Attachments
 	client.AddNamespace(4242, "network-id")
 	stopErr := errors.New("stop failed")
@@ -180,7 +180,7 @@ func (e *capturedCommandError) Unwrap() error       { return e.err }
 func (e *capturedCommandError) DebugOutput() string { return e.output }
 
 func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	for _, network := range []domain.Network{
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500},
 		{ID: "data-id", Name: "data", Bridge: "vmbdata", MTU: 1400},
@@ -197,7 +197,7 @@ func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeTapFiles(attachment)
+	defer closeTapFiles(t, attachment)
 	if len(attachment.NICs) != 2 || attachment.NICs[0].Tap == attachment.NICs[1].Tap || attachment.NICs[0].NamespacePID == attachment.NICs[1].NamespacePID {
 		t.Fatalf("attachments = %#v", attachment.NICs)
 	}
@@ -209,7 +209,7 @@ func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
 
 func TestConcurrentNamespaceCreationKeepsOneCanonicalAnchor(t *testing.T) {
 	directory := t.TempDir()
-	setupStore := state.New(directory)
+	setupStore := state.MustNew(directory)
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
 	if err := setupStore.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -217,8 +217,8 @@ func TestConcurrentNamespaceCreationKeepsOneCanonicalAnchor(t *testing.T) {
 
 	client := newCoordinatedNamespaceClient(ipdry.New())
 	runtimes := []*namespaceRuntime{
-		{Store: state.New(directory), IP: client},
-		{Store: state.New(directory), IP: client},
+		{Store: state.MustNew(directory), IP: client},
+		{Store: state.MustNew(directory), IP: client},
 	}
 	type result struct {
 		anchor int
@@ -278,7 +278,7 @@ func TestConcurrentNamespaceCreationKeepsOneCanonicalAnchor(t *testing.T) {
 }
 
 func TestPrepareRejectsRunningLegacySharedNamespace(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func TestPrepareRejectsRunningLegacySharedNamespace(t *testing.T) {
 }
 
 func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
 	if err := os.WriteFile(pidFile, []byte("4242\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -326,7 +326,7 @@ func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
 }
 
 func TestReleaseReportsTapCleanupFailureWhenSharedNamespaceMustRemain(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -376,7 +376,7 @@ func TestReleaseReportsTapCleanupFailureWhenSharedNamespaceMustRemain(t *testing
 }
 
 func TestReleaseRetainsAllCleanupFailuresAndConvergesOnRetry(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -431,7 +431,7 @@ func TestCleanupPreparedReportsTapDescriptorCloseFailure(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	services, _ := dryServices(state.New(t.TempDir()))
+	services, _ := dryServices(state.MustNew(t.TempDir()))
 	err = services.Attachments.cleanupPrepared(t.Context(), []domain.NICAttachment{{NetworkID: "network-id", Tap: "vmttarget", TapFile: file}})
 	if err == nil {
 		t.Fatal("cleanupPrepared() error = nil")
@@ -446,7 +446,7 @@ func TestCleanupPreparedReportsTapDescriptorCloseFailure(t *testing.T) {
 }
 
 func TestPrepareRetainsPrimaryAndMultipleCleanupFailures(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	for _, network := range []domain.Network{
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500},
 		{ID: "data-id", Name: "data", Bridge: "vmbdata", MTU: 1500},
@@ -492,14 +492,14 @@ func TestPrepareRetainsPrimaryAndMultipleCleanupFailures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Prepare retry = %v", err)
 	}
-	defer closeTapFiles(attachment)
+	defer closeTapFiles(t, attachment)
 	if len(attachment.NICs) != 2 {
 		t.Fatalf("Prepare retry attachment = %#v", attachment)
 	}
 }
 
 func TestReleaseStopsOnlyTheUnusedNetworkNamespace(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	for _, network := range []domain.Network{
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500, NamespacePID: 4242},
 		{ID: "data-id", Name: "data", Bridge: "vmbdata", MTU: 1500, NamespacePID: 4343},
@@ -527,7 +527,7 @@ func TestReleaseStopsOnlyTheUnusedNetworkNamespace(t *testing.T) {
 }
 
 func TestReleaseDoesNotEnterOrStopReusedNamespacePID(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -565,7 +565,7 @@ func TestNewExportHasStableLinuxIdentity(t *testing.T) {
 }
 
 func TestPublishCreatesHostVethAndAttachesPeerLive(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -590,7 +590,7 @@ func TestPublishCreatesHostVethAndAttachesPeerLive(t *testing.T) {
 }
 
 func TestPublishEmptyNetworkStartsItsIsolatedBridge(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "isolated", Bridge: "vmbnetwork", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -608,7 +608,7 @@ func TestPublishEmptyNetworkStartsItsIsolatedBridge(t *testing.T) {
 }
 
 func TestPublishReportsHostNetworkPrivilegeAndRollsBack(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -628,7 +628,7 @@ func TestPublishReportsHostNetworkPrivilegeAndRollsBack(t *testing.T) {
 }
 
 func TestObserveRecognizesPeerMovedToConsumer(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -650,10 +650,13 @@ func TestObserveRecognizesPeerMovedToConsumer(t *testing.T) {
 	}
 }
 
-func closeTapFiles(attachment domain.NetworkAttachment) {
+func closeTapFiles(t *testing.T, attachment domain.NetworkAttachment) {
+	t.Helper()
 	for _, nic := range attachment.NICs {
 		if nic.TapFile != nil {
-			_ = nic.TapFile.Close()
+			if err := nic.TapFile.Close(); err != nil {
+				t.Error(err)
+			}
 		}
 	}
 }

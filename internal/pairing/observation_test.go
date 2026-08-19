@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ type observingPairRuntime struct {
 	reconciled []domain.NetworkPair
 	observed   []domain.NetworkPair
 	result     domain.PairObservation
+	err        error
 	deadline   bool
 }
 
@@ -24,10 +26,10 @@ func (r *observingPairRuntime) Reconcile(_ context.Context, pair domain.NetworkP
 
 func (*observingPairRuntime) Remove(context.Context, domain.NetworkPair) error { return nil }
 
-func (r *observingPairRuntime) ObservePair(ctx context.Context, pair domain.NetworkPair) domain.PairObservation {
+func (r *observingPairRuntime) ObservePair(ctx context.Context, pair domain.NetworkPair) (domain.PairObservation, error) {
 	r.observed = append(r.observed, pair)
 	_, r.deadline = ctx.Deadline()
-	return r.result
+	return r.result, r.err
 }
 
 func addObservedPair(t *testing.T, store *state.Store, id, networkID, networkName string, exchange domain.PairExchangeState) domain.NetworkPair {
@@ -52,7 +54,7 @@ func addObservedPairVersion(t *testing.T, store *state.Store, id, networkID, net
 }
 
 func TestPairingServiceListsAndInspectsFreshRuntime(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	pair := addObservedPair(t, store, "bb000000-0000-4000-8000-000000000002", "network-id", "fabric", domain.PairConfigured)
 	observedAt := time.Date(2026, 8, 18, 13, 0, 0, 0, time.UTC)
 	runtime := &observingPairRuntime{result: domain.PairObservation{
@@ -77,7 +79,7 @@ func TestPairingServiceListsAndInspectsFreshRuntime(t *testing.T) {
 }
 
 func TestPairingServiceReportsUnavailableObservation(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	pair := addObservedPair(t, store, "bb000000-0000-4000-8000-000000000002", "network-id", "fabric", domain.PairConfigured)
 	now := time.Date(2026, 8, 18, 13, 0, 0, 0, time.UTC)
 	service := NewService(store, nil)
@@ -93,8 +95,27 @@ func TestPairingServiceReportsUnavailableObservation(t *testing.T) {
 	}
 }
 
+func TestPairingServiceReturnsRuntimeObservationError(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	pair := addObservedPair(t, store, "bb000000-0000-4000-8000-000000000002", "network-id", "fabric", domain.PairConfigured)
+	sentinel := errors.New("namespace inspection failed")
+	runtime := &observingPairRuntime{
+		result: domain.PairObservation{Runtime: domain.PairRuntimeUnknown, Detail: "pair namespace could not be inspected"},
+		err:    sentinel,
+	}
+	service := NewService(store, runtime)
+
+	status, err := service.Inspect(t.Context(), pair.ID)
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("Inspect() error = %v, want %v", err, sentinel)
+	}
+	if status.Runtime.Runtime != domain.PairRuntimeUnknown || status.Runtime.Detail != runtime.result.Detail {
+		t.Fatalf("Inspect() status = %#v", status)
+	}
+}
+
 func TestPairingServiceReconcilesAndReturnsObservation(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	pair := addObservedPair(t, store, "bb000000-0000-4000-8000-000000000002", "network-id", "fabric", domain.PairConfigured)
 	runtime := &observingPairRuntime{result: domain.PairObservation{Runtime: domain.PairRuntimeReady, ObservedAt: time.Now().UTC()}}
 	service := NewService(store, runtime)
@@ -127,7 +148,7 @@ func TestPairingServiceClassifiesRepairHints(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			store := state.New(t.TempDir())
+			store := state.MustNew(t.TempDir())
 			pair := addObservedPairVersion(t, store, "bb000000-0000-4000-8000-000000000002", "network-id", "fabric", test.exchange, test.version)
 			service := NewService(store, &observingPairRuntime{result: test.observation})
 			hint, err := service.Hint(t.Context(), pair.ID)

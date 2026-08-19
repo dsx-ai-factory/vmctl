@@ -41,21 +41,21 @@ compdef __vm_complete vm
 	default:
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "completion shell is not supported", Fields: []diagnostic.Field{{Label: "received shell", Value: args[0]}, {Label: "supported shells", Value: "bash, zsh, fish"}}})
 	}
-	_, _ = fmt.Fprint(c.Stdout, script)
+	c.printStdoutRaw(script)
 	return 0
 }
 
 func (c *CLI) complete(ctx context.Context, args []string) int {
 	if len(args) == 0 {
 		for _, command := range commands {
-			_, _ = fmt.Fprintln(c.Stdout, command)
+			c.printStdout(command)
 		}
 		return 0
 	}
 	if len(args) == 1 {
 		for _, command := range commands {
 			if strings.HasPrefix(command, args[0]) {
-				_, _ = fmt.Fprintln(c.Stdout, command)
+				c.printStdout(command)
 			}
 		}
 		return 0
@@ -64,7 +64,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 	prefix := args[len(args)-1]
 	if args[0] == "shell" {
 		if len(args) == 3 && strings.HasPrefix("--", prefix) {
-			_, _ = fmt.Fprintln(c.Stdout, "--")
+			c.printStdout("--")
 			return 0
 		}
 		if len(args) > 2 {
@@ -78,7 +78,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		}
 		for _, network := range networks {
 			if strings.HasPrefix(network.Name, prefix) {
-				_, _ = fmt.Fprintln(c.Stdout, network.Name)
+				c.printStdout(network.Name)
 			}
 		}
 		return 0
@@ -91,7 +91,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		for _, network := range networks {
 			candidate := network.Name + ":"
 			if strings.HasPrefix(candidate, prefix) {
-				_, _ = fmt.Fprintln(c.Stdout, candidate)
+				c.printStdout(candidate)
 			}
 		}
 		return 0
@@ -104,14 +104,14 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		}
 		for _, machine := range machines {
 			if strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
-				_, _ = fmt.Fprintln(c.Stdout, machine.ID)
+				c.printStdout(machine.ID)
 			}
 		}
 	case "publish":
 		if len(args) == 2 {
 			for _, command := range []string{"list", "ls"} {
 				if strings.HasPrefix(command, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, command)
+					c.printStdout(command)
 				}
 			}
 			return 0
@@ -123,7 +123,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 			for _, machine := range machines {
 				if strings.HasPrefix(machine.Name, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, machine.Name)
+					c.printStdout(machine.Name)
 				}
 			}
 		}
@@ -136,7 +136,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			for _, publication := range machine.Publications {
 				candidate := fmt.Sprintf("%d/%s", publication.HostPort, publication.Protocol)
 				if strings.HasPrefix(candidate, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, candidate)
+					c.printStdout(candidate)
 				}
 			}
 		}
@@ -147,14 +147,14 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		}
 		for _, image := range images {
 			if image.Current && strings.HasPrefix(image.Tag, prefix) {
-				_, _ = fmt.Fprintln(c.Stdout, image.Tag)
+				c.printStdout(image.Tag)
 			}
 		}
 	case "image", "images":
 		if len(args) == 2 {
 			for _, command := range []string{"delete", "export", "import", "list", "login", "logout", "ls", "pull", "push", "prune", "rm"} {
 				if strings.HasPrefix(command, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, command)
+					c.printStdout(command)
 				}
 			}
 			return 0
@@ -166,10 +166,10 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 			for _, image := range images {
 				if strings.HasPrefix(strings.ToLower(image.Hash), strings.ToLower(prefix)) {
-					_, _ = fmt.Fprintln(c.Stdout, image.Hash)
+					c.printStdout(image.Hash)
 				}
 				if strings.HasPrefix(image.Tag, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, image.Tag)
+					c.printStdout(image.Tag)
 				}
 			}
 		}
@@ -177,7 +177,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		if len(args) == 2 {
 			for _, command := range []string{"create", "destroy", "export", "unexport", "hide", "inspect", "list", "pair", "reconcile"} {
 				if strings.HasPrefix(command, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, command)
+					c.printStdout(command)
 				}
 			}
 			return 0
@@ -185,7 +185,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		if len(args) == 3 && args[1] == "pair" {
 			for _, command := range []string{"accept", "cancel", "complete", "decode", "endpoints", "inspect", "list", "ls", "offer", "reconcile", "remove", "rm"} {
 				if strings.HasPrefix(command, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, command)
+					c.printStdout(command)
 				}
 			}
 			return 0
@@ -197,7 +197,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 			for _, network := range networks {
 				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
-					_, _ = fmt.Fprintln(c.Stdout, network.Name)
+					c.printStdout(network.Name)
 				}
 			}
 			return 0
@@ -209,7 +209,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 			for _, network := range networks {
 				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
-					_, _ = fmt.Fprintln(c.Stdout, network.Name)
+					c.printStdout(network.Name)
 				}
 			}
 		}
@@ -217,7 +217,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		if len(args) == 2 {
 			for _, command := range []string{"build", "config", "down", "ps", "stop", "up", "validate"} {
 				if strings.HasPrefix(command, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, command)
+					c.printStdout(command)
 				}
 			}
 		}
@@ -225,7 +225,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		if len(args) == 2 {
 			for _, command := range []string{"deps", "setup"} {
 				if strings.HasPrefix(command, prefix) {
-					_, _ = fmt.Fprintln(c.Stdout, command)
+					c.printStdout(command)
 				}
 			}
 		}

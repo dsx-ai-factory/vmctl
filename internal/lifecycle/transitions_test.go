@@ -13,7 +13,7 @@ import (
 )
 
 func TestTransitionRejectsStateChangeBeforeRuntimeMutation(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func (b catalogFreezeBackend) Freeze(ctx context.Context, machine domain.Machine
 }
 
 func TestFreezeDoesNotHoldStateTransactionDuringRuntimeMutation(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning}); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func (n orderedNetwork) Release(context.Context, domain.NetworkAttachment) error
 func (orderedNetwork) Destroy(context.Context, domain.Network) error { return nil }
 
 func TestStartCompensatesStateFailureInExecutionOrder(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestStartCompensatesStateFailureInExecutionOrder(t *testing.T) {
 }
 
 func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
 }
 
 func TestStartRetainsNetworkCleanupFailureAfterRuntimeFailure(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func (b stopFailureBackend) Stop(context.Context, domain.Machine) error {
 }
 
 func TestStopFailureAfterResumingFrozenMachineReportsDisagreement(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineFrozen}); err != nil {
 		t.Fatal(err)
 	}

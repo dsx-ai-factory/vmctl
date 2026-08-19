@@ -24,6 +24,13 @@ type validatingCommandRunner struct{}
 
 type exitingCommandRunner struct{ code string }
 
+func TestParseInvokingUserCredentialReturnsMalformedIdentity(t *testing.T) {
+	credential, ok, err := parseInvokingUserCredential(0, "not-a-uid", "1000")
+	if credential != nil || ok || err == nil {
+		t.Fatalf("parseInvokingUserCredential() = %#v, %t, %v; want malformed identity error", credential, ok, err)
+	}
+}
+
 func (r exitingCommandRunner) Run(ctx context.Context, spec subprocess.Spec) error {
 	spec.Executable = "sh"
 	spec.Arguments = []string{"-c", "exit " + r.code}
@@ -152,6 +159,20 @@ func TestNamespaceStartCancellationRetainsTerminationFailure(t *testing.T) {
 	err = namespaceStartCancellationError("unshare", context.Canceled, syscall.ESRCH)
 	if !errors.Is(err, context.Canceled) || errors.Is(err, syscall.ESRCH) {
 		t.Fatalf("already-exited cancellation error = %v, want only context failure", err)
+	}
+}
+
+func TestNamespaceEntryCleanupReturnsUnexpectedPriorExit(t *testing.T) {
+	waitErr := errors.New("namespace entry exited with status 23")
+	if err := namespaceEntryWaitError(os.ErrProcessDone, waitErr); !errors.Is(err, waitErr) {
+		t.Fatalf("namespaceEntryWaitError() = %v, want prior exit failure", err)
+	}
+	if err := namespaceEntryWaitError(nil, errors.New("signal: terminated")); err != nil {
+		t.Fatalf("expected SIGTERM cleanup returned %v", err)
+	}
+	signalErr := errors.New("cannot signal namespace entry")
+	if err := namespaceEntryWaitError(signalErr, waitErr); !errors.Is(err, signalErr) || !errors.Is(err, waitErr) {
+		t.Fatalf("namespaceEntryWaitError() = %v, want signal and wait failures", err)
 	}
 }
 

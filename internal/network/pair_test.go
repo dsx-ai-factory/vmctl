@@ -27,7 +27,7 @@ func dryPairRuntime(store *state.Store, client *ipdry.Client) (*PairRuntime, *wg
 }
 
 func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	now := time.Now().UTC()
 	network := domain.Network{ID: "cc000000-0000-4000-8000-000000000001", Name: "fabric", Bridge: "vmbcc000000", MTU: 1300, Stack: "site-a", CreatedAt: now}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
@@ -77,7 +77,7 @@ func TestPairReconcileCreatesHostBornWireGuardInManagedNamespace(t *testing.T) {
 }
 
 func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	now := time.Now().UTC()
 	network := domain.Network{ID: "cc000000-0000-4000-8000-000000000011", Name: "fabric", Bridge: "vmbcc000001", MTU: 1300, CreatedAt: now}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
@@ -115,7 +115,7 @@ func TestPairReconcileCreatesPairNamespaceWithoutVM(t *testing.T) {
 }
 
 func TestPairReconcileRequiresExplicitHostPrivilege(t *testing.T) {
-	manager, _ := dryPairRuntime(state.New(t.TempDir()), ipdry.New())
+	manager, _ := dryPairRuntime(state.MustNew(t.TempDir()), ipdry.New())
 	manager.EffectiveUID = func() int { return 1000 }
 	err := manager.Reconcile(t.Context(), domain.NetworkPair{ExchangeState: domain.PairConfigured, RemotePublicKey: "peer"})
 	if err == nil || !strings.Contains(err.Error(), "sudo") {
@@ -124,7 +124,7 @@ func TestPairReconcileRequiresExplicitHostPrivilege(t *testing.T) {
 }
 
 func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "cc000000-0000-4000-8000-000000000021", Name: "lab", Bridge: "vmbcc000002", MTU: 1300, NamespacePID: 4242, CreatedAt: time.Now().UTC()}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -144,7 +144,10 @@ func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 		Runtime: toolwireguard.RuntimeReady, ObservedEndpoint: "10.0.0.20:51820",
 		LatestHandshake: time.Unix(1786982400, 0).UTC(), ReceivedBytes: 1234, TransmittedBytes: 5678,
 	})
-	observation := manager.ObservePair(t.Context(), pair)
+	observation, err := manager.ObservePair(t.Context(), pair)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if observation.Runtime != domain.PairRuntimeReady || observation.LatestHandshake.IsZero() ||
 		observation.ReceivedBytes != 1234 || observation.TransmittedBytes != 5678 ||
 		observation.ObservedEndpoint != "10.0.0.20:51820" {
@@ -153,24 +156,27 @@ func TestPairObservationSeparatesRuntimeFromHandshakeAndTraffic(t *testing.T) {
 }
 
 func TestPairObservationDoesNotTreatSavedApplyAsRuntime(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
 	}
 	manager, _ := dryPairRuntime(store, ipdry.New())
-	observation := manager.ObservePair(t.Context(), domain.NetworkPair{
+	observation, err := manager.ObservePair(t.Context(), domain.NetworkPair{
 		ID: "bb000000-0000-4000-8000-000000000023", ProtocolVersion: 2, LocalNetworkID: "network-id",
 		ExchangeState: domain.PairConfigured, ApplyState: domain.PairApplied, NamespacePID: 4242,
 		Segments: []domain.PairSegment{{NetworkName: "lab"}},
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if observation.Runtime != domain.PairRuntimeAbsent || observation.Detail != "pair namespace is absent" {
 		t.Fatalf("observation = %#v", observation)
 	}
 }
 
 func TestPairRemovalRetainsNamespaceUsedByMachine(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -198,7 +204,7 @@ func TestPairRemovalRetainsNamespaceUsedByMachine(t *testing.T) {
 }
 
 func TestPairRemovalStopsUnusedNetworkNamespace(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -220,7 +226,7 @@ func TestPairRemovalStopsUnusedNetworkNamespace(t *testing.T) {
 }
 
 func TestPairRemovalReportsNamespaceStopFailureWithoutClearingSavedPID(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -250,7 +256,7 @@ func TestPairRemovalReportsNamespaceStopFailureWithoutClearingSavedPID(t *testin
 }
 
 func TestPairRemovalDoesNotEnterReusedNamespacePID(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -268,7 +274,7 @@ func TestPairRemovalDoesNotEnterReusedNamespacePID(t *testing.T) {
 }
 
 func TestPairRemovalStopsBeforeMutationWhenLocalNetworkCannotBeResolved(t *testing.T) {
-	store := state.New(t.TempDir())
+	store := state.MustNew(t.TempDir())
 	manager, wireguard := dryPairRuntime(store, ipdry.New())
 	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: "missing-network", InterfaceName: "vmppair"}
 	err := manager.Remove(t.Context(), pair)
@@ -288,7 +294,7 @@ func TestPairRemovalStopsBeforeMutationWhenLocalNetworkCannotBeResolved(t *testi
 }
 
 func TestPairRemovalErrorHidesRawCommandAndProvidesAction(t *testing.T) {
-	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.New("/var/lib/vm-test")}}
+	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.MustNew("/var/lib/vm-test")}}
 	err := manager.pairRemovalError(domain.NetworkPair{
 		ID: "627be640-aea0-4b29-a94a-bc536e93a385", InterfaceName: "vmp627be640",
 	}, errors.New("sh -eu -c leaked implementation details"))
@@ -305,7 +311,7 @@ func TestPairRemovalErrorHidesRawCommandAndProvidesAction(t *testing.T) {
 }
 
 func TestPairReconcilePortCollisionHidesRawCommandAndProvidesAction(t *testing.T) {
-	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.New("/var/lib/vm-test")}}
+	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.MustNew("/var/lib/vm-test")}}
 	pair := domain.NetworkPair{
 		ID: "df09da05-1673-4605-b416-a33c2d78f2c5", InterfaceName: "vmpdf09da05", ListenPort: 51820,
 	}
@@ -326,7 +332,7 @@ func TestPairReconcilePortCollisionHidesRawCommandAndProvidesAction(t *testing.T
 }
 
 func TestPairReconcileRecognizesTypedPortCollision(t *testing.T) {
-	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.New("/var/lib/vm-test")}}
+	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.MustNew("/var/lib/vm-test")}}
 	err := manager.pairReconcileError(domain.NetworkPair{
 		ID: "pair-id", InterfaceName: "vmppair", ListenPort: 51820,
 	}, syscall.EADDRINUSE)
@@ -342,7 +348,7 @@ func TestPairReconcileRecognizesTypedPortCollision(t *testing.T) {
 }
 
 func TestPairReconcileRetryRetainsRequiredPrivilege(t *testing.T) {
-	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.New("/var/lib/vm-test")}}
+	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.MustNew("/var/lib/vm-test")}}
 	pair := domain.NetworkPair{
 		ID: "df09da05-1673-4605-b416-a33c2d78f2c5", InterfaceName: "vmpdf09da05", ListenPort: 51821,
 	}

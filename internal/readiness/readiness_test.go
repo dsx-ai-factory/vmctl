@@ -10,7 +10,10 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 )
 
-type fakeDialer struct{ attempts int }
+type fakeDialer struct {
+	attempts  int
+	serverErr chan error
+}
 
 func (d *fakeDialer) DialContext(context.Context, uint32, uint32) (net.Conn, error) {
 	d.attempts++
@@ -19,15 +22,16 @@ func (d *fakeDialer) DialContext(context.Context, uint32, uint32) (net.Conn, err
 	}
 	client, server := net.Pipe()
 	go func() {
-		defer func() { _ = server.Close() }()
-		_, _ = server.Write([]byte("SSH-2.0-test\r\n"))
+		_, writeErr := server.Write([]byte("SSH-"))
+		d.serverErr <- errors.Join(writeErr, server.Close())
 	}()
 	return client, nil
 }
 
 type sequenceDialer struct {
-	attempts int
-	readyAt  map[int]bool
+	attempts  int
+	readyAt   map[int]bool
+	serverErr chan error
 }
 
 type deadlineFailureConn struct {
@@ -41,7 +45,10 @@ type deadlineFailureDialer struct{ err error }
 
 func (d deadlineFailureDialer) DialContext(context.Context, uint32, uint32) (net.Conn, error) {
 	client, server := net.Pipe()
-	_ = server.Close()
+	if err := server.Close(); err != nil {
+		closeErr := client.Close()
+		return nil, errors.Join(err, closeErr)
+	}
 	return deadlineFailureConn{Conn: client, err: d.err}, nil
 }
 
@@ -52,14 +59,14 @@ func (d *sequenceDialer) DialContext(context.Context, uint32, uint32) (net.Conn,
 	}
 	client, server := net.Pipe()
 	go func() {
-		defer func() { _ = server.Close() }()
-		_, _ = server.Write([]byte("SSH-2.0-test\r\n"))
+		_, writeErr := server.Write([]byte("SSH-"))
+		d.serverErr <- errors.Join(writeErr, server.Close())
 	}()
 	return client, nil
 }
 
 func TestWaitRetriesUntilSSHBanner(t *testing.T) {
-	dialer := &fakeDialer{}
+	dialer := &fakeDialer{serverErr: make(chan error, 1)}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	err := (SSH{Dialer: dialer, RetryInterval: time.Millisecond}).Wait(ctx, domain.Machine{Name: "node", VsockCID: 42})
@@ -68,6 +75,9 @@ func TestWaitRetriesUntilSSHBanner(t *testing.T) {
 	}
 	if dialer.attempts != 2 {
 		t.Fatalf("attempts = %d, want 2", dialer.attempts)
+	}
+	if err := <-dialer.serverErr; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -83,7 +93,7 @@ func TestWaitReportsReadDeadlineConfigurationFailure(t *testing.T) {
 }
 
 func TestPXEWaitRequiresSSHAfterInstallerReboot(t *testing.T) {
-	dialer := &sequenceDialer{readyAt: map[int]bool{1: true, 2: true, 4: true}}
+	dialer := &sequenceDialer{readyAt: map[int]bool{1: true, 2: true, 4: true}, serverErr: make(chan error, 3)}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	err := (SSH{Dialer: dialer, RetryInterval: time.Millisecond}).Wait(ctx, domain.Machine{
@@ -94,5 +104,10 @@ func TestPXEWaitRequiresSSHAfterInstallerReboot(t *testing.T) {
 	}
 	if dialer.attempts != 4 {
 		t.Fatalf("attempts = %d, want installer banners, reboot, and target banner", dialer.attempts)
+	}
+	for range 3 {
+		if err := <-dialer.serverErr; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
