@@ -130,7 +130,9 @@ acceptance evidence remains below; planned work and dependencies are indexed in
   network. Multi-NIC VMs persist a namespace PID per runtime NIC; machine stop,
   pair removal, export removal, and network deletion release only the selected
   network runtime. Running legacy shared-namespace machines fail with explicit
-  stop-and-retry migration guidance.
+  stop-and-retry migration guidance. Concurrent namespace creators atomically
+  publish one canonical PID; losing anchors are stopped, and stale cleanup
+  cannot erase a newer namespace claim.
 - Durable single-uplink network exports with stable veth names and MACs,
   explicit `network export`/`unexport` (`hide` compatibility alias),
   desired-versus-observed drift reporting, concise host `CAP_NET_ADMIN`

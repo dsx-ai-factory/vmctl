@@ -201,8 +201,12 @@ func (s *racingNetworkStore) RemoveNetworkIf(ctx context.Context, target string,
 	if err != nil {
 		return domain.Network{}, err
 	}
-	if err := s.UpdateNetworkNamespacePID(ctx, network.ID, 42); err != nil {
+	swapped, err := s.CompareAndSwapNetworkNamespacePID(ctx, network.ID, network.NamespacePID, 42)
+	if err != nil {
 		return domain.Network{}, err
+	}
+	if !swapped {
+		return domain.Network{}, errors.New("network namespace race was not injected")
 	}
 	return s.Store.RemoveNetworkIf(ctx, target, check)
 }

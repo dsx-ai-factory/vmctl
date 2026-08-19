@@ -348,39 +348,51 @@ func (m *AttachmentService) Destroy(ctx context.Context, network domain.Network)
 }
 
 func (m *namespaceRuntime) networkNamespace(ctx context.Context, network domain.Network) (anchor, holder int, err error) {
-	current, err := m.Store.ResolveNetwork(ctx, network.ID)
-	if err != nil {
-		return 0, 0, err
-	}
-	observation := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
-	if current.NamespacePID > 0 && observation.Alive && observation.Owned {
-		return current.NamespacePID, 0, nil
-	}
-	if current.NamespacePID > 0 {
-		if err := m.Store.ClearNetworkNamespacePID(ctx, current.ID, current.NamespacePID); err != nil {
+	for {
+		current, err := m.Store.ResolveNetwork(ctx, network.ID)
+		if err != nil {
 			return 0, 0, err
 		}
-	}
-	legacy, err := m.legacyNetworkConsumers(ctx, current.ID)
-	if err != nil {
-		return 0, 0, err
-	}
-	if len(legacy) != 0 {
-		return 0, 0, &diagnostic.Error{
-			Code: diagnostic.CodeConflict, Summary: "network runtime requires namespace migration",
-			Fields: []diagnostic.Field{{Label: "network", Value: current.Name}, {Label: "running machines", Lines: legacy}},
-			Hint:   "stop the listed machines, then retry so the network can start in its isolated namespace",
+		observation := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
+		if current.NamespacePID > 0 && observation.Alive && observation.Owned {
+			return current.NamespacePID, 0, nil
+		}
+		if current.NamespacePID > 0 {
+			cleared, err := m.Store.CompareAndSwapNetworkNamespacePID(ctx, current.ID, current.NamespacePID, 0)
+			if err != nil {
+				return 0, 0, err
+			}
+			if !cleared {
+				continue
+			}
+		}
+		legacy, err := m.legacyNetworkConsumers(ctx, current.ID)
+		if err != nil {
+			return 0, 0, err
+		}
+		if len(legacy) != 0 {
+			return 0, 0, &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "network runtime requires namespace migration",
+				Fields: []diagnostic.Field{{Label: "network", Value: current.Name}, {Label: "running machines", Lines: legacy}},
+				Hint:   "stop the listed machines, then retry so the network can start in its isolated namespace",
+			}
+		}
+		holder, err = m.ipClient().StartNamespace(ctx, current.ID)
+		if err != nil {
+			return 0, 0, namespaceStartError(err)
+		}
+		claimed, err := m.Store.CompareAndSwapNetworkNamespacePID(ctx, current.ID, 0, holder)
+		if err != nil {
+			_ = m.ipClient().StopNamespace(holder)
+			return 0, 0, err
+		}
+		if claimed {
+			return holder, holder, nil
+		}
+		if err := m.ipClient().StopNamespace(holder); err != nil {
+			return 0, 0, fmt.Errorf("stop superseded network namespace: %w", err)
 		}
 	}
-	holder, err = m.ipClient().StartNamespace(ctx, current.ID)
-	if err != nil {
-		return 0, 0, namespaceStartError(err)
-	}
-	if err := m.Store.UpdateNetworkNamespacePID(ctx, current.ID, holder); err != nil {
-		_ = m.ipClient().StopNamespace(holder)
-		return 0, 0, err
-	}
-	return holder, holder, nil
 }
 
 func (m *namespaceRuntime) legacyNetworkConsumers(ctx context.Context, networkID string) ([]string, error) {

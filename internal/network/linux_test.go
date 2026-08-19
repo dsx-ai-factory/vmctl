@@ -1,11 +1,13 @@
 package network
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +22,58 @@ import (
 func dryServices(store *state.Store) (RuntimeServices, *ipdry.Client) {
 	client := ipdry.New()
 	return NewRuntimeServicesWithClients(store, client, wgdry.New()), client
+}
+
+type coordinatedNamespaceClient struct {
+	toolip.Client
+	mu           sync.Mutex
+	releaseStart chan struct{}
+	bothStarted  chan struct{}
+	started      []int
+	stopped      []int
+}
+
+func newCoordinatedNamespaceClient(client toolip.Client) *coordinatedNamespaceClient {
+	return &coordinatedNamespaceClient{
+		Client:       client,
+		releaseStart: make(chan struct{}),
+		bothStarted:  make(chan struct{}),
+	}
+}
+
+func (c *coordinatedNamespaceClient) StartNamespace(ctx context.Context, owner string) (int, error) {
+	pid, err := c.Client.StartNamespace(ctx, owner)
+	if err != nil {
+		return 0, err
+	}
+	c.mu.Lock()
+	c.started = append(c.started, pid)
+	if len(c.started) == 2 {
+		close(c.bothStarted)
+	}
+	c.mu.Unlock()
+	select {
+	case <-c.releaseStart:
+		return pid, nil
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
+func (c *coordinatedNamespaceClient) StopNamespace(pid int) error {
+	err := c.Client.StopNamespace(pid)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil {
+		c.stopped = append(c.stopped, pid)
+	}
+	return err
+}
+
+func (c *coordinatedNamespaceClient) snapshot() (started, stopped []int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]int(nil), c.started...), append([]int(nil), c.stopped...)
 }
 
 func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
@@ -130,6 +184,76 @@ func TestPrepareCreatesOneTapPerOrderedNIC(t *testing.T) {
 	namespaces := client.Namespaces()
 	if namespaces[attachment.NICs[0].NamespacePID].Owner != "admin-id" || namespaces[attachment.NICs[1].NamespacePID].Owner != "data-id" {
 		t.Fatalf("namespaces = %#v", namespaces)
+	}
+}
+
+func TestConcurrentNamespaceCreationKeepsOneCanonicalAnchor(t *testing.T) {
+	directory := t.TempDir()
+	setupStore := state.New(directory)
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
+	if err := setupStore.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+
+	client := newCoordinatedNamespaceClient(ipdry.New())
+	runtimes := []*namespaceRuntime{
+		{Store: state.New(directory), IP: client},
+		{Store: state.New(directory), IP: client},
+	}
+	type result struct {
+		anchor int
+		holder int
+		err    error
+	}
+	results := make(chan result, len(runtimes))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, runtime := range runtimes {
+		go func() {
+			anchor, holder, err := runtime.networkNamespace(ctx, network)
+			results <- result{anchor: anchor, holder: holder, err: err}
+		}()
+	}
+
+	select {
+	case <-client.bothStarted:
+		close(client.releaseStart)
+	case <-ctx.Done():
+		close(client.releaseStart)
+		t.Fatal("concurrent namespace creators did not overlap")
+	}
+
+	got := []result{<-results, <-results}
+	for _, result := range got {
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+	}
+	if got[0].anchor != got[1].anchor {
+		t.Fatalf("concurrent callers selected different namespace anchors: %#v", got)
+	}
+	holders := 0
+	for _, result := range got {
+		if result.holder != 0 {
+			holders++
+			if result.holder != result.anchor {
+				t.Fatalf("winning namespace holder does not match canonical anchor: %#v", got)
+			}
+		}
+	}
+	if holders != 1 {
+		t.Fatalf("namespace holders = %#v, want exactly one winning creator", got)
+	}
+	stored, err := setupStore.ResolveNetwork(t.Context(), network.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.NamespacePID != got[0].anchor {
+		t.Fatalf("saved namespace PID = %d, canonical anchor = %d", stored.NamespacePID, got[0].anchor)
+	}
+	started, stopped := client.snapshot()
+	if len(started) != 2 || len(stopped) != 1 || stopped[0] == stored.NamespacePID {
+		t.Fatalf("namespace processes started=%#v stopped=%#v canonical=%d", started, stopped, stored.NamespacePID)
 	}
 }
 

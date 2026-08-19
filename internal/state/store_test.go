@@ -195,6 +195,34 @@ func TestDatabasePragmas(t *testing.T) {
 	}
 }
 
+func TestCompareAndSwapNetworkNamespacePID(t *testing.T) {
+	store := New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+
+	swapped, err := store.CompareAndSwapNetworkNamespacePID(t.Context(), network.ID, 0, 4242)
+	if err != nil || !swapped {
+		t.Fatalf("initial namespace claim = %t, %v", swapped, err)
+	}
+	swapped, err = store.CompareAndSwapNetworkNamespacePID(t.Context(), network.ID, 0, 4343)
+	if err != nil || swapped {
+		t.Fatalf("stale namespace claim = %t, %v", swapped, err)
+	}
+	stored, err := store.ResolveNetwork(t.Context(), network.ID)
+	if err != nil || stored.NamespacePID != 4242 {
+		t.Fatalf("network after stale claim = %#v, %v", stored, err)
+	}
+	swapped, err = store.CompareAndSwapNetworkNamespacePID(t.Context(), network.ID, 4242, 4343)
+	if err != nil || !swapped {
+		t.Fatalf("matching namespace replacement = %t, %v", swapped, err)
+	}
+	if _, err := store.CompareAndSwapNetworkNamespacePID(t.Context(), "missing", 0, 1); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("missing network error = %v, want identifier.ErrNotFound", err)
+	}
+}
+
 func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Date(2026, 8, 13, 12, 34, 56, 789, time.UTC)

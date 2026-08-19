@@ -91,21 +91,34 @@ func (s *Store) ListNetworks(ctx context.Context) ([]domain.Network, error) {
 	return withRead(ctx, db, func(r sqlRunner) ([]domain.Network, error) { return listNetworks(ctx, r) })
 }
 
-func (s *Store) UpdateNetworkNamespacePID(ctx context.Context, id string, pid int) error {
-	return s.write(ctx, func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(ctx, `UPDATE networks SET namespace_pid = ? WHERE id = ?`, pid, id)
+func (s *Store) CompareAndSwapNetworkNamespacePID(ctx context.Context, id string, expected, desired int) (bool, error) {
+	swapped := false
+	err := s.write(ctx, func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE networks SET namespace_pid = ? WHERE id = ? AND namespace_pid = ?`, desired, id, expected)
 		if err != nil {
-			return fmt.Errorf("update network namespace: %w", err)
+			return fmt.Errorf("compare and swap network namespace: %w", err)
 		}
 		rows, err := result.RowsAffected()
 		if err != nil {
-			return err
+			return fmt.Errorf("inspect network namespace comparison: %w", err)
 		}
-		if rows != 1 {
+		if rows == 1 {
+			swapped = true
+			return nil
+		}
+		if rows != 0 {
+			return fmt.Errorf("compare and swap network namespace: updated %d rows", rows)
+		}
+		var exists int
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM networks WHERE id = ?)`, id).Scan(&exists); err != nil {
+			return fmt.Errorf("inspect network namespace target: %w", err)
+		}
+		if exists == 0 {
 			return identifier.ErrNotFound
 		}
 		return nil
 	})
+	return swapped, err
 }
 
 func (s *Store) ClearNetworkNamespacePID(ctx context.Context, id string, pid int) error {
