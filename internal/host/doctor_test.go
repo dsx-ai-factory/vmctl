@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/clients/hostcheck"
-	hostcheckdry "github.com/awrenn/vm/internal/clients/hostcheck/dryrun"
+	"github.com/awrenn/vm/internal/hostcheck"
+	hostcheckdry "github.com/awrenn/vm/internal/hostcheck/dryrun"
 )
 
 func availableCommands() []hostcheck.Check {
@@ -32,10 +32,19 @@ func testInspector(commands []hostcheck.Check) Inspector {
 	}
 }
 
+func requireChecks(t *testing.T, inspector Inspector) []Check {
+	t.Helper()
+	checks, err := inspector.Checks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return checks
+}
+
 func TestInspectorAndReadiness(t *testing.T) {
 	commands := availableCommands()
 	commands[len(commands)-1].Available, commands[len(commands)-1].Path = false, ""
-	if !Ready(testInspector(commands).Checks()) {
+	if !Ready(requireChecks(t, testInspector(commands))) {
 		t.Fatal("optional missing tools made host unready")
 	}
 }
@@ -47,7 +56,7 @@ func TestRootlessNamespaceToolsAreRequired(t *testing.T) {
 			commands[index].Available, commands[index].Path = false, ""
 		}
 	}
-	if Ready(testInspector(commands).Checks()) {
+	if Ready(requireChecks(t, testInspector(commands))) {
 		t.Fatal("host without unshare should not be ready")
 	}
 }
@@ -56,11 +65,11 @@ func TestInaccessibleDeviceIsNotReady(t *testing.T) {
 	inspector := testInspector(availableCommands())
 	inspector.Access = func(path string, _ uint32) error {
 		if path == "/dev/vhost-vsock" {
-			return errors.New("permission denied")
+			return os.ErrPermission
 		}
 		return nil
 	}
-	if Ready(inspector.Checks()) {
+	if Ready(requireChecks(t, inspector)) {
 		t.Fatal("inaccessible vsock device should make host unready")
 	}
 }
@@ -70,7 +79,7 @@ func TestMissingRequiredToolIsNotReady(t *testing.T) {
 	for index := range commands {
 		commands[index].Available, commands[index].Path = false, ""
 	}
-	if Ready(testInspector(commands).Checks()) {
+	if Ready(requireChecks(t, testInspector(commands))) {
 		t.Fatal("missing QEMU tools should make host unready")
 	}
 }

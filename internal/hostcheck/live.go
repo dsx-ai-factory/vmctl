@@ -1,6 +1,10 @@
 package hostcheck
 
-import "os/exec"
+import (
+	"errors"
+	"fmt"
+	"os/exec"
+)
 
 type Live struct {
 	lookPath func(string) (string, error)
@@ -10,7 +14,7 @@ var _ Client = (*Live)(nil)
 
 func NewLive() *Live { return &Live{lookPath: exec.LookPath} }
 
-func (c *Live) Inspect() []Check {
+func (c *Live) Inspect() ([]Check, error) {
 	lookup := c.lookPath
 	if lookup == nil {
 		lookup = exec.LookPath
@@ -18,13 +22,16 @@ func (c *Live) Inspect() []Check {
 	checks := make([]Check, 0, len(requirements))
 	for _, requirement := range requirements {
 		path, err := lookup(requirement.Executable)
+		if err != nil && !errors.Is(err, exec.ErrNotFound) {
+			return checks, fmt.Errorf("locate %s: %w", requirement.Executable, err)
+		}
 		requirement.Available = err == nil
 		if err == nil {
 			requirement.Path = path
 		}
 		checks = append(checks, requirement)
 	}
-	return checks
+	return checks, nil
 }
 
 var requirements = []Check{

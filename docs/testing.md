@@ -53,8 +53,10 @@ The cross-resource operation and recovery contract is recorded in
 Every production third-party executable or protocol is isolated behind a thin
 semantic package. Code above that boundary passes typed intent and does not
 construct arguments or parse tool output. A source test rejects imports of
-`os/exec` and `internal/subprocess` outside dedicated tool packages and the
-shared `internal/subprocess` implementation.
+`internal/subprocess` and construction of `os/exec` commands outside dedicated
+tool packages and the shared `internal/subprocess` implementation. Internal
+discovery code may use `exec.LookPath`, which locates an executable without
+invoking a third-party process.
 
 Stateful dry tool implementations run the real application and CLI workflows
 against real temporary SQLite and filesystem state. They record deterministic

@@ -2,13 +2,14 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
 	"syscall"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/clients/hostcheck"
+	"github.com/awrenn/vm/internal/hostcheck"
 )
 
 const readWriteAccess = 6 // R_OK | W_OK for access(2).
@@ -50,7 +51,10 @@ func (s ReadinessService) Inspect(ctx context.Context) (ReadinessReport, error) 
 			Fields: []diagnostic.Field{{Label: "problem", Value: "inspector dependencies are incomplete"}},
 		}
 	}
-	checks := s.Inspector.Checks()
+	checks, err := s.Inspector.Checks()
+	if err != nil {
+		return ReadinessReport{}, err
+	}
 	report := ReadinessReport{Checks: append([]Check(nil), checks...), Ready: Ready(checks)}
 	if !report.Ready {
 		return report, &diagnostic.Error{
@@ -66,7 +70,7 @@ func NewInspector() Inspector {
 	return Inspector{Commands: hostcheck.NewLive(), Stat: os.Stat, Access: syscall.Access, GOOS: runtime.GOOS}
 }
 
-func (i Inspector) Checks() []Check {
+func (i Inspector) Checks() ([]Check, error) {
 	checks := []Check{{
 		Name:     "linux",
 		Required: true,
@@ -74,29 +78,44 @@ func (i Inspector) Checks() []Check {
 		Detail:   fmt.Sprintf("host operating system is %s", i.GOOS),
 	}}
 
-	checks = append(checks, i.device("kvm", "/dev/kvm", true))
-	checks = append(checks, i.device("vsock", "/dev/vhost-vsock", true))
-	for _, command := range i.Commands.Inspect() {
+	for _, device := range []struct{ name, path string }{{"kvm", "/dev/kvm"}, {"vsock", "/dev/vhost-vsock"}} {
+		check, err := i.device(device.name, device.path, true)
+		if err != nil {
+			return nil, err
+		}
+		checks = append(checks, check)
+	}
+	commands, err := i.Commands.Inspect()
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host command availability could not be inspected", Cause: err}
+	}
+	for _, command := range commands {
 		detail := command.Path
 		if !command.Available {
 			detail = command.Executable + " not found on PATH"
 		}
 		checks = append(checks, Check{Name: command.Name, Required: command.Required, OK: command.Available, Detail: detail})
 	}
-	return checks
+	return checks, nil
 }
 
-func (i Inspector) device(name, path string, required bool) Check {
+func (i Inspector) device(name, path string, required bool) (Check, error) {
 	_, err := i.Stat(path)
 	if err != nil {
-		return Check{Name: name, Required: required, Detail: path + " is unavailable"}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+			return Check{Name: name, Required: required, Detail: path + " is unavailable"}, nil
+		}
+		return Check{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host device could not be inspected", Fields: []diagnostic.Field{{Label: "device", Value: name}, {Label: "expected path", Value: path}}, Cause: err}
 	}
 	if i.Access != nil {
 		if err := i.Access(path, readWriteAccess); err != nil {
-			return Check{Name: name, Required: required, Detail: path + " is not readable and writable by this user"}
+			if errors.Is(err, os.ErrPermission) {
+				return Check{Name: name, Required: required, Detail: path + " is not readable and writable by this user"}, nil
+			}
+			return Check{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host device access could not be inspected", Fields: []diagnostic.Field{{Label: "device", Value: name}, {Label: "expected path", Value: path}}, Cause: err}
 		}
 	}
-	return Check{Name: name, Required: required, OK: true, Detail: path}
+	return Check{Name: name, Required: required, OK: true, Detail: path}, nil
 }
 
 func Ready(checks []Check) bool {

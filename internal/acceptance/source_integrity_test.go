@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"bufio"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -65,10 +66,7 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	legacy := map[string]map[string]bool{
 		"internal/subprocess/run.go": {"os/exec": true},
 	}
-	guarded := map[string]bool{
-		"os/exec": true,
-		"github.com/awrenn/vm/internal/subprocess": true,
-	}
+	guarded := map[string]bool{"github.com/awrenn/vm/internal/subprocess": true}
 	seen := make(map[string]map[string]bool)
 	var violations []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -94,13 +92,28 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 		}
 		relative = filepath.ToSlash(relative)
 		set := token.NewFileSet()
-		file, err := parser.ParseFile(set, path, nil, parser.ImportsOnly)
+		file, err := parser.ParseFile(set, path, nil, 0)
 		if err != nil {
 			return err
 		}
+		execAlias := ""
 		for _, spec := range file.Imports {
 			value, err := strconv.Unquote(spec.Path.Value)
-			if err != nil || !guarded[value] {
+			if err != nil {
+				continue
+			}
+			if value == "os/exec" {
+				execAlias = "exec"
+				if spec.Name != nil {
+					execAlias = spec.Name.Name
+				}
+				if seen[relative] == nil {
+					seen[relative] = make(map[string]bool)
+				}
+				seen[relative][value] = true
+				continue
+			}
+			if !guarded[value] {
 				continue
 			}
 			if seen[relative] == nil {
@@ -112,6 +125,25 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 			}
 			position := set.Position(spec.Pos())
 			violations = append(violations, filepath.ToSlash(position.Filename)+":"+strconv.Itoa(position.Line)+" imports "+value+" outside internal/clients")
+		}
+		if execAlias != "" && !strings.HasPrefix(relative, "internal/clients/") && !legacy[relative]["os/exec"] {
+			if execAlias == "." {
+				violations = append(violations, relative+" dot-imports os/exec outside internal/clients")
+				return nil
+			}
+			ast.Inspect(file, func(node ast.Node) bool {
+				selector, ok := node.(*ast.SelectorExpr)
+				if !ok || (selector.Sel.Name != "Command" && selector.Sel.Name != "CommandContext") {
+					return true
+				}
+				identifier, ok := selector.X.(*ast.Ident)
+				if !ok || identifier.Name != execAlias {
+					return true
+				}
+				position := set.Position(selector.Pos())
+				violations = append(violations, filepath.ToSlash(position.Filename)+":"+strconv.Itoa(position.Line)+" constructs an os/exec command outside internal/clients")
+				return true
+			})
 		}
 		return nil
 	})

@@ -2,7 +2,7 @@
 package hostcheck
 
 type Client interface {
-	Inspect() []Check
+	Inspect() ([]Check, error)
 }
 
 type Check struct {
