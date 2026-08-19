@@ -7,7 +7,7 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/state"
-	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 )
 
 type RuntimeAlive func(domain.Machine) bool

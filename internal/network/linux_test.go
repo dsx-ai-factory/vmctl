@@ -14,9 +14,9 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
-	toolip "github.com/awrenn/vm/internal/tool/ip"
-	ipdry "github.com/awrenn/vm/internal/tool/ip/dryrun"
-	wgdry "github.com/awrenn/vm/internal/tool/wireguard/dryrun"
+	toolip "github.com/awrenn/vm/internal/clients/ip"
+	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
+	wgdry "github.com/awrenn/vm/internal/clients/wireguard/dryrun"
 )
 
 func dryServices(store *state.Store) (RuntimeServices, *ipdry.Client) {

@@ -6,8 +6,8 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identity"
-	toolssh "github.com/awrenn/vm/internal/tool/ssh"
-	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
 )
 
 func TestOpenDescribesManagedSSHSession(t *testing.T) {

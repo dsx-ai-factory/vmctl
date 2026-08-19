@@ -25,7 +25,7 @@ import (
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
-	toolssh "github.com/awrenn/vm/internal/tool/ssh"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/vsock"
 )
 

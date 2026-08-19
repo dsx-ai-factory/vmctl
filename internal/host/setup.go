@@ -12,11 +12,11 @@ import (
 	"strings"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	toolacl "github.com/awrenn/vm/internal/tool/acl"
-	toolapparmor "github.com/awrenn/vm/internal/tool/apparmor"
-	toolapt "github.com/awrenn/vm/internal/tool/apt"
-	toolmodule "github.com/awrenn/vm/internal/tool/module"
-	tooludev "github.com/awrenn/vm/internal/tool/udev"
+	toolacl "github.com/awrenn/vm/internal/clients/acl"
+	toolapparmor "github.com/awrenn/vm/internal/clients/apparmor"
+	toolapt "github.com/awrenn/vm/internal/clients/apt"
+	toolmodule "github.com/awrenn/vm/internal/clients/module"
+	tooludev "github.com/awrenn/vm/internal/clients/udev"
 )
 
 var RuntimePackages = []string{

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/tool/hostcheck"
-	hostcheckdry "github.com/awrenn/vm/internal/tool/hostcheck/dryrun"
+	"github.com/awrenn/vm/internal/clients/hostcheck"
+	hostcheckdry "github.com/awrenn/vm/internal/clients/hostcheck/dryrun"
 )
 
 func availableCommands() []hostcheck.Check {

@@ -13,9 +13,9 @@ import (
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/pairing"
-	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
-	toolssh "github.com/awrenn/vm/internal/tool/ssh"
-	toolwireguard "github.com/awrenn/vm/internal/tool/wireguard"
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 )
 
 type gettingStartedHostReadiness struct{}

@@ -15,8 +15,8 @@ import (
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/macaddr"
 	"github.com/awrenn/vm/internal/state"
-	toolip "github.com/awrenn/vm/internal/tool/ip"
-	toolwireguard "github.com/awrenn/vm/internal/tool/wireguard"
+	toolip "github.com/awrenn/vm/internal/clients/ip"
+	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 )
 
 type namespaceRuntime struct {

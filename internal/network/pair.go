@@ -13,7 +13,7 @@ import (
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	toolwireguard "github.com/awrenn/vm/internal/tool/wireguard"
+	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 )
 
 type PairRuntime struct {

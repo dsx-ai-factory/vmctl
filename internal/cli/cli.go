@@ -28,9 +28,9 @@ import (
 	"github.com/awrenn/vm/internal/readiness"
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	"github.com/awrenn/vm/internal/state"
-	toolip "github.com/awrenn/vm/internal/tool/ip"
-	toolqemuimg "github.com/awrenn/vm/internal/tool/qemuimg"
-	toolssh "github.com/awrenn/vm/internal/tool/ssh"
+	toolip "github.com/awrenn/vm/internal/clients/ip"
+	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/vsock"
 )
 

@@ -8,7 +8,7 @@ import (
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	toolqemuimg "github.com/awrenn/vm/internal/tool/qemuimg"
+	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
 )
 
 type Cloner interface {

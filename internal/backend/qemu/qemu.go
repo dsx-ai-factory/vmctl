@@ -14,7 +14,7 @@ import (
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 )
 
 type Backend struct {

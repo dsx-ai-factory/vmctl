@@ -7,17 +7,17 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
-	toolip "github.com/awrenn/vm/internal/tool/ip"
-	ipdry "github.com/awrenn/vm/internal/tool/ip/dryrun"
-	toolpacker "github.com/awrenn/vm/internal/tool/packer/dryrun"
-	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
-	qemudry "github.com/awrenn/vm/internal/tool/qemu/dryrun"
-	toolqemuimg "github.com/awrenn/vm/internal/tool/qemuimg"
-	qemuimgdry "github.com/awrenn/vm/internal/tool/qemuimg/dryrun"
-	toolssh "github.com/awrenn/vm/internal/tool/ssh"
-	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
-	toolwireguard "github.com/awrenn/vm/internal/tool/wireguard"
-	wgdry "github.com/awrenn/vm/internal/tool/wireguard/dryrun"
+	toolip "github.com/awrenn/vm/internal/clients/ip"
+	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
+	toolpacker "github.com/awrenn/vm/internal/clients/packer/dryrun"
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
+	qemudry "github.com/awrenn/vm/internal/clients/qemu/dryrun"
+	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
+	qemuimgdry "github.com/awrenn/vm/internal/clients/qemuimg/dryrun"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
+	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
+	wgdry "github.com/awrenn/vm/internal/clients/wireguard/dryrun"
 )
 
 func TestGettingStartedStackUpRetriesAfterSecondImageBuildFailure(t *testing.T) {

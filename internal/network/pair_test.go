@@ -13,10 +13,10 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/subprocess"
-	toolip "github.com/awrenn/vm/internal/tool/ip"
-	ipdry "github.com/awrenn/vm/internal/tool/ip/dryrun"
-	toolwireguard "github.com/awrenn/vm/internal/tool/wireguard"
-	wgdry "github.com/awrenn/vm/internal/tool/wireguard/dryrun"
+	toolip "github.com/awrenn/vm/internal/clients/ip"
+	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
+	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
+	wgdry "github.com/awrenn/vm/internal/clients/wireguard/dryrun"
 )
 
 func dryPairRuntime(store *state.Store, client *ipdry.Client) (*PairRuntime, *wgdry.Client) {

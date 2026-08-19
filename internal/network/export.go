@@ -11,7 +11,7 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/macaddr"
-	toolip "github.com/awrenn/vm/internal/tool/ip"
+	toolip "github.com/awrenn/vm/internal/clients/ip"
 )
 
 type ExportRuntime struct {

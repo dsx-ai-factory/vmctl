@@ -94,20 +94,20 @@ Representative methods include `EnsureBridge`, `CreateTap`,
 sets, `exec.Cmd`, generic argument arrays, application writers, or persisted
 state handles.
 
-The initial repository layout should group adapters under `internal/tool/`:
+The initial repository layout should group adapters under `internal/clients/`:
 
 ```text
-internal/tool/qemu/
-internal/tool/ip/
-internal/tool/wireguard/
-internal/tool/qemuimg/
-internal/tool/packer/
-internal/tool/ssh/
-internal/tool/apt/
-internal/tool/apparmor/
-internal/tool/udev/
-internal/tool/module/
-internal/tool/acl/
+internal/clients/qemu/
+internal/clients/ip/
+internal/clients/wireguard/
+internal/clients/qemuimg/
+internal/clients/packer/
+internal/clients/ssh/
+internal/clients/apt/
+internal/clients/apparmor/
+internal/clients/udev/
+internal/clients/module/
+internal/clients/acl/
 ```
 
 Each stateful tool may expose a `dryrun` subpackage implementing the same

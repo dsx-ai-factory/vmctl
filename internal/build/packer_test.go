@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	toolpacker "github.com/awrenn/vm/internal/tool/packer"
-	packerdry "github.com/awrenn/vm/internal/tool/packer/dryrun"
+	toolpacker "github.com/awrenn/vm/internal/clients/packer"
+	packerdry "github.com/awrenn/vm/internal/clients/packer/dryrun"
 )
 
 func buildDirectory(t *testing.T) string {

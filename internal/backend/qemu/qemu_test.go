@@ -14,7 +14,7 @@ import (
 	vmbackend "github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/subprocess"
-	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 )
 
 func TestQEMUStartErrorHidesRawLog(t *testing.T) {

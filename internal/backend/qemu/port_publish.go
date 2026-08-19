@@ -7,7 +7,7 @@ import (
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	toolqemu "github.com/awrenn/vm/internal/tool/qemu"
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 )
 
 func (b *Backend) Publish(ctx context.Context, machine domain.Machine, publication domain.PortPublication) error {

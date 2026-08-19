@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/domain"
-	toolssh "github.com/awrenn/vm/internal/tool/ssh"
-	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
 )
 
 type fakeProvider struct {

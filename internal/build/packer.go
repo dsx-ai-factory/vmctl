@@ -10,7 +10,7 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/probe"
-	toolpacker "github.com/awrenn/vm/internal/tool/packer"
+	toolpacker "github.com/awrenn/vm/internal/clients/packer"
 )
 
 const Entrypoint = toolpacker.Entrypoint

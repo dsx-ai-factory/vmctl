@@ -59,7 +59,7 @@ func TestGoSourcesDoNotContainMergeConflictMarkers(t *testing.T) {
 func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	root := filepath.Join("..", "..")
 	// These are the known process-boundary violations being migrated into
-	// internal/tool. Keep this list explicit so a new shell-out cannot enter an
+	// internal/clients. Keep this list explicit so a new shell-out cannot enter an
 	// application package unnoticed, and remove entries as each vertical slice
 	// is extracted.
 	legacy := map[string]map[string]bool{
@@ -107,11 +107,11 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 				seen[relative] = make(map[string]bool)
 			}
 			seen[relative][value] = true
-			if strings.HasPrefix(relative, "internal/tool/") || legacy[relative][value] {
+			if strings.HasPrefix(relative, "internal/clients/") || legacy[relative][value] {
 				continue
 			}
 			position := set.Position(spec.Pos())
-			violations = append(violations, filepath.ToSlash(position.Filename)+":"+strconv.Itoa(position.Line)+" imports "+value+" outside internal/tool")
+			violations = append(violations, filepath.ToSlash(position.Filename)+":"+strconv.Itoa(position.Line)+" imports "+value+" outside internal/clients")
 		}
 		return nil
 	})

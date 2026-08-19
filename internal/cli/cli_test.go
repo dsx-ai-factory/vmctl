@@ -18,8 +18,8 @@ import (
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/state"
-	toolssh "github.com/awrenn/vm/internal/tool/ssh"
-	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
 	urfavecli "github.com/urfave/cli/v3"
 )
 

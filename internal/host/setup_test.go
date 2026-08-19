@@ -10,12 +10,12 @@ import (
 	"testing"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	acldry "github.com/awrenn/vm/internal/tool/acl/dryrun"
-	apparmordry "github.com/awrenn/vm/internal/tool/apparmor/dryrun"
-	"github.com/awrenn/vm/internal/tool/apt"
-	aptdry "github.com/awrenn/vm/internal/tool/apt/dryrun"
-	moduledry "github.com/awrenn/vm/internal/tool/module/dryrun"
-	udevdry "github.com/awrenn/vm/internal/tool/udev/dryrun"
+	acldry "github.com/awrenn/vm/internal/clients/acl/dryrun"
+	apparmordry "github.com/awrenn/vm/internal/clients/apparmor/dryrun"
+	"github.com/awrenn/vm/internal/clients/apt"
+	aptdry "github.com/awrenn/vm/internal/clients/apt/dryrun"
+	moduledry "github.com/awrenn/vm/internal/clients/module/dryrun"
+	udevdry "github.com/awrenn/vm/internal/clients/udev/dryrun"
 )
 
 type setupTools struct {

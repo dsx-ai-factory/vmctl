@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/tool/qemuimg"
-	qemuimgdry "github.com/awrenn/vm/internal/tool/qemuimg/dryrun"
+	"github.com/awrenn/vm/internal/clients/qemuimg"
+	qemuimgdry "github.com/awrenn/vm/internal/clients/qemuimg/dryrun"
 )
 
 func TestCloneCreatesQCOW2Overlay(t *testing.T) {

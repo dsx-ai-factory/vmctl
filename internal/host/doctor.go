@@ -8,7 +8,7 @@ import (
 	"syscall"
 
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/tool/hostcheck"
+	"github.com/awrenn/vm/internal/clients/hostcheck"
 )
 
 const readWriteAccess = 6 // R_OK | W_OK for access(2).

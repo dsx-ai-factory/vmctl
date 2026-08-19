@@ -11,7 +11,7 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identity"
-	toolssh "github.com/awrenn/vm/internal/tool/ssh"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 )
 
 type Dialer interface {
