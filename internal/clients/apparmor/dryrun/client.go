@@ -33,8 +33,15 @@ type Client struct {
 
 var _ apparmor.Client = (*Client)(nil)
 
-func New() *Client                        { return &Client{available: true, loaded: make(map[string]bool)} }
-func (c *Client) Available() bool         { c.mu.Lock(); defer c.mu.Unlock(); return c.available }
+func New() *Client { return &Client{available: true, loaded: make(map[string]bool)} }
+func (c *Client) Available() (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.available {
+		return false, apparmor.ErrExecutableNotFound
+	}
+	return true, nil
+}
 func (c *Client) SetAvailable(value bool) { c.mu.Lock(); defer c.mu.Unlock(); c.available = value }
 func (c *Client) Actions() []apparmor.Action {
 	c.mu.Lock()
@@ -59,16 +66,37 @@ func (c *Client) AddFault(fault Fault) {
 	if fault.Point == "" {
 		fault.Point = BeforeEffect
 	}
-	if fault.Err == nil {
-		fault.Err = errors.New("injected AppArmor failure")
-	}
+	fault.Err = sentinel(fault.Err)
 	c.faults = append(c.faults, fault)
 }
+
+func sentinel(err error) error {
+	var typed *apparmor.Error
+	if errors.As(err, &typed) {
+		err = typed.Sentinel
+	}
+	switch err {
+	case apparmor.ErrExecutableNotFound,
+		apparmor.ErrInvalidInstallation,
+		apparmor.ErrContextCanceled,
+		apparmor.ErrResourceExhausted,
+		apparmor.ErrLocalResource,
+		apparmor.ErrRetry,
+		apparmor.ErrPermissionDenied,
+		apparmor.ErrOperationNotSupported,
+		apparmor.ErrInformational,
+		apparmor.ErrFailure:
+		return err
+	default:
+		return apparmor.ErrFailure
+	}
+}
+
 func (c *Client) Reload(ctx context.Context, profile string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return &apparmor.Error{Operation: apparmor.OperationReload, Sentinel: apparmor.ErrContextCanceled, Cause: err}
 	}
 	c.calls++
 	sequence := len(c.actions) + 1
