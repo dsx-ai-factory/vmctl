@@ -17,6 +17,22 @@ type recordingCommandRunner struct {
 	err    error
 }
 
+type validatingCommandRunner struct{}
+
+func (validatingCommandRunner) Run(ctx context.Context, spec subprocess.Spec) error {
+	spec.Executable = "sh"
+	spec.Arguments = []string{"-c", "exit 0"}
+	spec.ExtraFiles = nil
+	return subprocess.Run(ctx, spec)
+}
+
+func (validatingCommandRunner) Output(ctx context.Context, spec subprocess.Spec) ([]byte, error) {
+	spec.Executable = "sh"
+	spec.Arguments = []string{"-c", "exit 0"}
+	spec.ExtraFiles = nil
+	return subprocess.Output(ctx, spec)
+}
+
 func (r *recordingCommandRunner) Run(_ context.Context, spec subprocess.Spec) error {
 	r.specs = append(r.specs, spec)
 	if len(r.specs) == r.failAt {
@@ -62,6 +78,13 @@ func TestLiveOwnsBridgeAndTapCommandConstruction(t *testing.T) {
 		if !strings.Contains(tap, want) {
 			t.Fatalf("TAP command missing %q: %q", want, tap)
 		}
+	}
+}
+
+func TestDeleteTapOperationPassesManagedSubprocessValidation(t *testing.T) {
+	client := &Live{runner: validatingCommandRunner{}}
+	if err := client.DeleteTap(t.Context(), 4242, "vmttest"); err != nil {
+		t.Fatalf("DeleteTap() error = %v, want a valid managed subprocess operation", err)
 	}
 }
 

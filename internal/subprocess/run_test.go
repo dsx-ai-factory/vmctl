@@ -98,6 +98,14 @@ func TestUnsetAndSuccessfulCommandsCreateNoLogs(t *testing.T) {
 	}
 }
 
+func TestManagedOperationAllowsAcronyms(t *testing.T) {
+	if err := Run(t.Context(), Spec{
+		Operation: "delete TAP interface", Executable: "sh", Arguments: []string{"-c", "exit 0"},
+	}); err != nil {
+		t.Fatalf("Run() error = %v, want acronym-bearing operation to be valid", err)
+	}
+}
+
 func TestUnsafeDebugDirectoryDoesNotReplaceCommandFailure(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "target")

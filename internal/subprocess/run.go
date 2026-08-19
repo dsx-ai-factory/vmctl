@@ -27,7 +27,7 @@ const (
 	maximumCapturedOutput = 16 << 20
 )
 
-var operationPattern = regexp.MustCompile(`^[a-z0-9]+(?:[ -][a-z0-9]+)*$`)
+var operationPattern = regexp.MustCompile(`^[A-Za-z0-9]+(?:[ -][A-Za-z0-9]+)*$`)
 
 // Spec describes one managed, non-interactive subprocess. Environment entries
 // are passed to the child but are intentionally never included in debug logs.

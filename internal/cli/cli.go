@@ -234,6 +234,10 @@ func (c *CLI) reconcileRuntimeState(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := c.Reconciler.Reconcile(ctx); err != nil {
+		var structured *diagnostic.Error
+		if errors.As(err, &structured) {
+			return err
+		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
 	}
 	return nil

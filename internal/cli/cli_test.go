@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/backend"
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
@@ -170,6 +171,29 @@ func TestRunPropagatesCanceledContext(t *testing.T) {
 	}
 	if !errors.Is(observed, context.Canceled) {
 		t.Fatalf("reconciler context error = %v, want context cancellation", observed)
+	}
+}
+
+func TestRuntimeReconciliationPreservesStructuredDiagnostic(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "stale machine runtime could not be reconciled",
+			Fields: []diagnostic.Field{{Label: "machine", Value: "ubuntu"}, {Label: "stage", Value: "release machine networking"}},
+			Hint:   "inspect the machine network namespace before retrying",
+		}
+	})
+
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "list"}); code != 1 {
+		t.Fatalf("Run() code = %d, want 1", code)
+	}
+	want := "vm: stale machine runtime could not be reconciled\n" +
+		"  machine: ubuntu\n" +
+		"  stage: release machine networking\n" +
+		"  hint: inspect the machine network namespace before retrying\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
 }
 
