@@ -117,7 +117,7 @@ Validate the file without creating anything:
 vm stack validate -f examples/getting-started/stack.yaml
 ```
 
-To see defaults and compatibility fields in their normalized form, run:
+To see normalized defaults, run:
 
 ```sh
 vm stack config -f examples/getting-started/stack.yaml

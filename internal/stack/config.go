@@ -42,9 +42,6 @@ type VMConfig struct {
 	Image        string                  `yaml:"image,omitempty"`
 	CPUs         int                     `yaml:"cpus,omitempty"`
 	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
-	Network      string                  `yaml:"network,omitempty"`
-	IP           string                  `yaml:"ip,omitempty"`
-	MAC          string                  `yaml:"mac,omitempty"`
 	NICs         []NICConfig             `yaml:"nics,omitempty"`
 	AllowEgress  bool                    `yaml:"allow_egress,omitempty"`
 	Publish      []PortPublicationConfig `yaml:"publish,omitempty"`
@@ -84,17 +81,8 @@ type EnvValueSource struct {
 }
 
 func (v *EnvValue) UnmarshalYAML(node *yaml.Node) error {
-	if node.Kind == yaml.ScalarNode {
-		if node.Tag != "!!str" {
-			return errors.New("environment value must be a string or value/valueFrom mapping")
-		}
-		value := node.Value
-		v.Value = &value
-		v.ValueFrom = nil
-		return nil
-	}
 	if node.Kind != yaml.MappingNode {
-		return errors.New("environment value must be a string or value/valueFrom mapping")
+		return errors.New("environment value must be a value/valueFrom mapping")
 	}
 	type wire EnvValue
 	data, err := yaml.Marshal(node)
@@ -235,17 +223,8 @@ func decode(abs string, data []byte) (Config, error) {
 		config.Networks[name] = network
 	}
 	for name, vm := range config.VMs {
-		legacyNIC := vm.Network != "" || vm.IP != "" || vm.MAC != ""
-		if legacyNIC && len(vm.NICs) != 0 {
-			return Config{}, fmt.Errorf("VM %q mixes singular network fields with nics", name)
-		}
 		if len(vm.NICs) == 0 {
-			network := vm.Network
-			if network == "" {
-				network = "default"
-			}
-			vm.NICs = []NICConfig{{Network: network, IP: vm.IP, MAC: vm.MAC}}
-			vm.Network, vm.IP, vm.MAC = "", "", ""
+			vm.NICs = []NICConfig{{Network: "default"}}
 		}
 		for index := range vm.NICs {
 			nic := &vm.NICs[index]
@@ -336,8 +315,8 @@ func rejectCoercedStrings(node *yaml.Node) error {
 					if envKey.Kind != yaml.ScalarNode || envKey.Tag != "!!str" {
 						return fmt.Errorf("line %d: env names must be strings", envKey.Line)
 					}
-					if envValue.Kind == yaml.ScalarNode && envValue.Tag != "!!str" {
-						return fmt.Errorf("line %d: env value for %q must be a string or mapping", envValue.Line, envKey.Value)
+					if envValue.Kind != yaml.MappingNode {
+						return fmt.Errorf("line %d: env value for %q must be a value/valueFrom mapping", envValue.Line, envKey.Value)
 					}
 					if envValue.Kind == yaml.MappingNode {
 						for fieldIndex := 0; fieldIndex+1 < len(envValue.Content); fieldIndex += 2 {

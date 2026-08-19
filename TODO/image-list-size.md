@@ -18,7 +18,7 @@ blocks, and virtual guest capacity.
 
 ## Scope
 
-- Add a `SIZE` column to the ordinary `vm image list` and `vm images` table.
+- Add a `SIZE` column to the ordinary `vm image list` table.
 - Use the persisted `Image.SizeBytes` value for managed image versions.
 - Define the displayed value as the immutable disk artifact's byte length, not
   its virtual capacity or current allocated filesystem blocks.
@@ -50,7 +50,6 @@ The existing command remains unchanged:
 
 ```text
 vm image list
-vm images
 vm image list --quiet
 ```
 

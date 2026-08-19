@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/backend"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/state"
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
-	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
@@ -733,7 +733,7 @@ func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"ls", "-q"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"list", "-q"}); code != 0 {
 		t.Fatalf("ls -q code = %d, stderr = %q", code, stderr.String())
 	}
 	ids := strings.Fields(stdout.String())
@@ -968,7 +968,7 @@ func TestRunValidatesMachineBeforePreparingDisk(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--mac", "not-a-mac", "demo/base"}); code != 2 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--mac", "default:not-a-mac", "demo/base"}); code != 2 {
 		t.Fatalf("run = %d, stderr = %q", code, stderr.String())
 	}
 	if len(cloner.images) != 0 {
@@ -1082,7 +1082,7 @@ func TestRunAcceptsDeterministicMAC(t *testing.T) {
 		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--mac", "02-00-00-00-00-21", "demo/base"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--mac", "default:02-00-00-00-00-21", "demo/base"}); code != 0 {
 		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
 	}
 	machine, err := c.Store.Resolve(t.Context(), "node")
@@ -1098,14 +1098,14 @@ func TestCreateRejectsInvalidOrDuplicateMAC(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
-	if code := c.Run(t.Context(), []string{"create", "--name", "bad", "--mac", "not-a-mac"}); code != 2 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "bad", "--mac", "default:not-a-mac"}); code != 2 {
 		t.Fatalf("invalid MAC code = %d, want 2", code)
 	}
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"create", "--name", "one", "--mac", "02:00:00:00:00:21"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "one", "--mac", "default:02:00:00:00:00:21"}); code != 0 {
 		t.Fatalf("first create code = %d, stderr = %q", code, stderr.String())
 	}
-	if code := c.Run(t.Context(), []string{"create", "--name", "two", "--mac", "02:00:00:00:00:21"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"create", "--name", "two", "--mac", "default:02:00:00:00:00:21"}); code != 1 {
 		t.Fatalf("duplicate MAC code = %d, want 1", code)
 	}
 }
@@ -1148,7 +1148,7 @@ func TestCreatePersistsOrderedNICsWithOptionalMACs(t *testing.T) {
 	}
 }
 
-func TestCreateRejectsUnqualifiedMultiNICIntent(t *testing.T) {
+func TestCreateRejectsUnqualifiedNICIntent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
@@ -1157,11 +1157,17 @@ func TestCreateRejectsUnqualifiedMultiNICIntent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--network", "one", "--network", "two", "--ip", "10.0.0.2/24"}); code != 2 {
-		t.Fatalf("create code = %d, want 2", code)
-	}
-	if !strings.Contains(stderr.String(), "IP address does not identify a network") {
-		t.Fatalf("stderr = %q", stderr.String())
+	for _, args := range [][]string{
+		{"create", "--name", "one-nic", "--network", "one", "--ip", "10.0.0.2/24"},
+		{"create", "--name", "two-nic", "--network", "one", "--network", "two", "--ip", "10.0.0.2/24"},
+	} {
+		stderr.Reset()
+		if code := c.Run(t.Context(), args); code != 2 {
+			t.Fatalf("create %v code = %d, want 2", args, code)
+		}
+		if !strings.Contains(stderr.String(), "IP address does not identify a network") {
+			t.Fatalf("create %v stderr = %q", args, stderr.String())
+		}
 	}
 }
 

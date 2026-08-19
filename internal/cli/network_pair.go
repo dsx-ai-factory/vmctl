@@ -499,7 +499,7 @@ func pairTokenError(kind string, cause error) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInvalidInput, Summary: "network pair token is invalid",
 		Fields: []diagnostic.Field{{Label: "expected token", Value: kind}, {Label: "reason", Value: cause.Error()}},
-		Hint:   "copy the complete token exactly as printed; create a new v2 offer when the token starts with vmp1",
+		Hint:   "copy the complete token exactly as printed",
 		Cause:  cause,
 	}
 }

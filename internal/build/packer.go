@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	toolpacker "github.com/awrenn/vm/internal/clients/packer"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/probe"
-	toolpacker "github.com/awrenn/vm/internal/clients/packer"
 )
 
 const Entrypoint = toolpacker.Entrypoint
@@ -97,7 +97,7 @@ func manifestDiagnostic(err *toolpacker.ManifestError) error {
 	case toolpacker.ManifestNoBuild:
 		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build manifest has no completed build", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}}, Cause: err}
 	case toolpacker.ManifestNoDisk:
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build manifest does not identify a disk artifact", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}}, Hint: "set custom_data vm.disk_path or include a .qcow2 or .raw artifact", Cause: err}
+		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build manifest does not identify a disk artifact", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}}, Hint: "set custom_data vm.disk_path", Cause: err}
 	case toolpacker.ManifestInvalidField:
 		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image build metadata is invalid", Fields: []diagnostic.Field{{Label: "source", Value: err.Path}, {Label: "field", Value: err.Field}, {Label: "received value", Value: err.Received}, {Label: "expected", Value: err.Expected}}, Cause: err}
 	default:

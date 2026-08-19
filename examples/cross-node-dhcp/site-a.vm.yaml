@@ -15,8 +15,8 @@ vms:
       - network: fabric
         mac: "02:00:00:88:00:01"
     env:
-      DHCP_ROLE: server
-      DHCP_SERVER_ADDRESS: 10.88.0.1/24
-      DHCP_RANGE_START: 10.88.0.100
-      DHCP_RANGE_END: 10.88.0.199
+      DHCP_ROLE: {value: server}
+      DHCP_SERVER_ADDRESS: {value: 10.88.0.1/24}
+      DHCP_RANGE_START: {value: 10.88.0.100}
+      DHCP_RANGE_END: {value: 10.88.0.199}
     wait_ready: true

@@ -80,10 +80,10 @@ images:
 networks:
   lab: {mtu: 1400}
 vms:
-  gateway: {image: demo/base, network: lab}
+  gateway: {image: demo/base, nics: [{network: lab}]}
   node:
     image: demo/node
-    network: lab
+    nics: [{network: lab}]
     depends_on: [gateway]
     wait_ready: true
     probes:
@@ -146,7 +146,7 @@ func TestLoadGuestEnvironment(t *testing.T) {
   dhcp:
     image: demo/dhcp
     env:
-      DHCP_CIDR: 10.0.0.0/8
+      DHCP_CIDR: {value: 10.0.0.0/8}
       EMPTY: {value: ""}
       TOKEN:
         valueFrom:
@@ -191,7 +191,7 @@ func TestLoadRejectsInvalidGuestEnvironment(t *testing.T) {
 	}
 }
 
-func TestLoadNormalizesOrderedNICsAndLegacyForm(t *testing.T) {
+func TestLoadNormalizesOrderedNICs(t *testing.T) {
 	config, err := Load(writeConfig(t, `networks:
   admin: {}
   data: {}
@@ -201,10 +201,6 @@ vms:
     nics:
       - {network: admin, ip: "10.0.0.2/24", mac: "02-00-00-00-00-11"}
       - {network: data}
-  legacy:
-    image: demo/node
-    network: admin
-    mac: "02:00:00:00:00:12"
 `))
 	if err != nil {
 		t.Fatal(err)
@@ -212,10 +208,6 @@ vms:
 	multi := config.VMs["multi"]
 	if len(multi.NICs) != 2 || multi.NICs[0].Network != "admin" || multi.NICs[0].MAC != "02:00:00:00:00:11" {
 		t.Fatalf("normalized multi NICs = %#v", multi.NICs)
-	}
-	legacy := config.VMs["legacy"]
-	if len(legacy.NICs) != 1 || legacy.NICs[0].Network != "admin" || legacy.Network != "" || legacy.MAC != "" {
-		t.Fatalf("normalized legacy NIC = %#v", legacy)
 	}
 	data, err := Marshal(config)
 	if err != nil {

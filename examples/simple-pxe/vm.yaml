@@ -15,7 +15,6 @@ vms:
     image: simple-pxe/nat-gateway
     nics:
       - network: default
-        ip: 10.77.0.1/24
     allow_egress: true
     wait_ready: true
   pxe-server:
@@ -28,7 +27,7 @@ vms:
   dhcp-server:
     image: simple-pxe/dhcp-server
     env:
-      DHCP_CIDR: 10.77.0.0/24
+      DHCP_CIDR: {value: 10.77.0.0/24}
     nics:
       - network: default
         ip: 10.77.0.3/24

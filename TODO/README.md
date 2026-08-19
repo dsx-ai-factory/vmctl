@@ -33,13 +33,12 @@ Priorities:
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
 | [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Multi-host capacity; QEMU software emulation for the TCG tier | Select the runner and define the first fast and privileged suites. |
-| [Compatibility-path consolidation](compatibility-path-consolidation.md) | planned | HIGH | Release and compatibility policy | Decide which prerelease formats and aliases are public commitments. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Automated live acceptance | Choose the archive format and privileged-collector boundary. |
 | [External-tool client isolation](external-tool-client-isolation.md) | in progress | HIGH | Focused live acceptance | Revisit the remaining command-integration and live-acceptance boundary. |
 | [Image size in listings](image-list-size.md) | planned | LOW | None | Choose IEC formatting and column placement. |
 | [Wait for machine readiness](machine-wait.md) | planned | MEDIUM | Existing probe and observation contracts | Decide the late cloud-init observation contract. |
 | [QEMU software-emulation mode](qemu-software-emulation.md) | proposed | MEDIUM | Automated live acceptance | Choose the persisted accelerator vocabulary and x86_64 TCG CPU model. |
-| [Releases and compatibility policy](release-and-compatibility.md) | planned | HIGH | Compatibility inventory; state backup; automated acceptance | Select the license and first stable public surfaces. |
+| [Releases and compatibility policy](release-and-compatibility.md) | planned | HIGH | State backup; automated acceptance | Select the license and first stable public surfaces. |
 | [Reusable guest-image build components](reusable-image-build-components.md) | planned | LOW | Stable image-build and release contracts | Choose whether the first prototype is a VM feature or repository authoring aid. |
 | [Shared stack network references](shared-network-reference-counting.md) | proposed | MEDIUM | Stable stack deployment identity | Select the durable owner/reference identity model. |
 | [Stack configuration inputs and diagnostics](stack-config-inputs-and-diagnostics.md) | in progress | HIGH | Canonical path and diagnostic contracts | Define source-location retention and deterministic aggregate errors. |

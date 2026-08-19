@@ -12,7 +12,7 @@ import (
 )
 
 func (c *CLI) publish(ctx context.Context, args []string) int {
-	if len(args) > 0 && (args[0] == "list" || args[0] == "ls") {
+	if len(args) > 0 && args[0] == "list" {
 		return c.publishList(ctx, args[1:])
 	}
 	if len(args) != 1 {

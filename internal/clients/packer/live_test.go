@@ -29,7 +29,7 @@ func (r *recordingRunner) Run(_ context.Context, spec subprocess.Spec) error {
 
 func TestLiveBuildsExactCommandsAndEnvironment(t *testing.T) {
 	directory := t.TempDir()
-	if err := os.WriteFile(filepath.Join(directory, ManifestName), []byte(`{"builds":[{"artifact_id":"disk.qcow2"}]}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(directory, ManifestName), []byte(`{"last_run_uuid":"run","builds":[{"packer_run_uuid":"run","custom_data":{"vm.disk_path":"disk.qcow2"}}]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer

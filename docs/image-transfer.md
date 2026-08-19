@@ -26,9 +26,9 @@ versions with identical disk bytes and functional metadata share one hash and
 one immutable stored disk. Machines continue to pin the exact local version
 resolved when they are created.
 
-Existing identity-version-1 hashes and backing paths remain unchanged. They
-can be exported when they are managed, SHA-256-addressed artifacts. Legacy
-external registrations must be rebuilt before transfer.
+Existing identity-version-1 hashes and backing paths remain unchanged for
+local migrated state, but artifact export and import require identity version
+2. Rebuild an older registration before transfer.
 
 ## Artifact envelope
 

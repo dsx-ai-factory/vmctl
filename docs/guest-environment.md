@@ -8,8 +8,8 @@ vms:
   dhcp-server:
     image: example/dhcp
     env:
-      DHCP_CIDR: 10.0.0.0/8
-      LEASE_TIME: 12h
+      DHCP_CIDR: {value: 10.0.0.0/8}
+      LEASE_TIME: {value: 12h}
 ```
 
 Entries may also use explicit sources:
@@ -23,8 +23,8 @@ env:
       env: NICO_E2E_DEPLOY_TOKEN
 ```
 
-Scalar strings remain a compatibility input and `stack config` normalizes them
-to `value`. Process-environment references are read only by `stack up`, after
+Every entry must use an explicit `value` or `valueFrom` mapping.
+Process-environment references are read only by `stack up`, after
 configuration validation and before any build or state mutation. `stack
 validate` and `stack config` preserve the reference without requiring or
 reading the named variable.
@@ -57,8 +57,9 @@ start before configuration succeeds. The
 [simple-PXE DHCP image](../examples/simple-pxe/dhcp-server/Image.pkr.hcl) is the
 reference implementation.
 
-Environment names match `[A-Za-z_][A-Za-z0-9_]*`. YAML values must be explicit
-strings; booleans and numbers are rejected rather than coerced. NUL, carriage
+Environment names match `[A-Za-z_][A-Za-z0-9_]*`. Literal `value` fields and
+`valueFrom.env` names must be strings; booleans and numbers are rejected rather
+than coerced. NUL, carriage
 return, and newline characters are rejected. A machine may have at most 256
 variables and 64 KiB of encoded environment data.
 

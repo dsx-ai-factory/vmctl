@@ -9,13 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/pairing"
-	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
-	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 )
 
 type gettingStartedHostReadiness struct{}
@@ -161,7 +161,7 @@ func TestGettingStartedSecondNodeJoinsExistingStackNetworkWithDryClients(t *test
     nics:
       - network: lab
     env:
-      DHCP_ROLE: client
+      DHCP_ROLE: {value: client}
     probes:
       readiness:
         provider: ssh

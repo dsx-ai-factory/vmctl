@@ -57,9 +57,8 @@ subset of locally built images.
 The sequence order is the guest NIC order. Omitted MACs are derived from the
 machine and network UUIDs and remain stable across restarts. Explicit MACs are
 normalized and become part of the immutable stack definition. A VM cannot
-attach the same network twice or repeat a MAC. Existing singular `network`,
-`ip`, and `mac` fields remain a one-NIC input compatibility form; mixing them
-with `nics` is rejected, and `stack config` emits the normalized `nics` form.
+attach the same network twice or repeat a MAC. Omitting `nics` attaches the VM
+to the network named `default`; all explicit attachments use the `nics` form.
 
 `env` is a strict map of runtime configuration values. A value may be a literal
 or an explicit process-environment reference:
@@ -73,8 +72,8 @@ env:
       env: NICO_E2E_DEPLOY_TOKEN
 ```
 
-Legacy `LAB_MODE: test` scalar input remains accepted and normalizes to the
-explicit `value` form. `stack validate` and `stack config` never resolve
+Scalar environment entries are rejected; every entry uses `value` or
+`valueFrom`. `stack validate` and `stack config` never resolve
 `valueFrom.env`. `stack up` resolves all references before builds or state
 mutation; a missing variable fails the operation. Resolved values become a
 root-only `/etc/vm/environment` file through a generated NoCloud seed and are
@@ -112,7 +111,8 @@ networks:
 vms:
   node:
     image: demo/node
-    network: fabric
+    nics:
+      - network: fabric
 ```
 
 `stack up` builds missing images, creates missing owned networks, and creates

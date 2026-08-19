@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 )
 
 type manifest struct {
@@ -14,14 +13,8 @@ type manifest struct {
 }
 
 type manifestBuild struct {
-	ArtifactID    string            `json:"artifact_id"`
 	PackerRunUUID string            `json:"packer_run_uuid"`
-	Files         []manifestFile    `json:"files"`
 	CustomData    map[string]string `json:"custom_data"`
-}
-
-type manifestFile struct {
-	Name string `json:"name"`
 }
 
 func ReadManifest(directory string) (Artifact, error) {
@@ -40,25 +33,11 @@ func ReadManifest(directory string) (Artifact, error) {
 			selected = &document.Builds[index]
 		}
 	}
-	if selected == nil && len(document.Builds) > 0 {
-		selected = &document.Builds[len(document.Builds)-1]
-	}
 	if selected == nil {
 		return Artifact{}, &ManifestError{Problem: ManifestNoBuild, Path: path}
 	}
 
 	disk := selected.CustomData["vm.disk_path"]
-	if disk == "" {
-		for _, file := range selected.Files {
-			if strings.HasSuffix(strings.ToLower(file.Name), ".qcow2") || strings.HasSuffix(strings.ToLower(file.Name), ".raw") {
-				disk = file.Name
-				break
-			}
-		}
-	}
-	if disk == "" {
-		disk = selected.ArtifactID
-	}
 	if disk == "" {
 		return Artifact{}, &ManifestError{Problem: ManifestNoDisk, Path: path}
 	}

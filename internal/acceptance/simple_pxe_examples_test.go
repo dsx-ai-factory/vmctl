@@ -24,7 +24,7 @@ func TestSimplePXEExampleUsesStackConfig(t *testing.T) {
 	if _, err := vmstack.Load(filepath.Join("..", "..", "examples", "simple-pxe", "vm.yaml")); err != nil {
 		t.Fatalf("simple-pxe stack does not validate: %v", err)
 	}
-	for _, want := range []string{"nat-gateway:", "pxe-server:", "dhcp-server:", "workload:", "allow_egress: true", "wait_ready: true", "DHCP_CIDR: 10.77.0.0/24", "provider: cloud-init"} {
+	for _, want := range []string{"nat-gateway:", "pxe-server:", "dhcp-server:", "workload:", "allow_egress: true", "wait_ready: true", "DHCP_CIDR: {value: 10.77.0.0/24}", "provider: cloud-init"} {
 		if !strings.Contains(string(config), want) {
 			t.Fatalf("simple-pxe config missing %q", want)
 		}

@@ -10,7 +10,7 @@ import (
 
 var commands = []string{
 	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"health", "host", "image", "images", "inspect", "kill", "list", "logs", "network", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
+	"health", "host", "image", "inspect", "kill", "list", "logs", "network", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
 }
 
 func (c *CLI) completion(_ context.Context, args []string) int {
@@ -109,14 +109,14 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		}
 	case "publish":
 		if len(args) == 2 {
-			for _, command := range []string{"list", "ls"} {
+			for _, command := range []string{"list"} {
 				if strings.HasPrefix(command, prefix) {
 					c.printStdout(command)
 				}
 			}
 			return 0
 		}
-		if len(args) == 3 && (args[1] == "list" || args[1] == "ls") {
+		if len(args) == 3 && args[1] == "list" {
 			machines, err := c.Store.List(ctx)
 			if err != nil {
 				return c.fail(err)
@@ -150,16 +150,16 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 				c.printStdout(image.Tag)
 			}
 		}
-	case "image", "images":
+	case "image":
 		if len(args) == 2 {
-			for _, command := range []string{"delete", "export", "import", "list", "login", "logout", "ls", "pull", "push", "prune", "rm"} {
+			for _, command := range []string{"delete", "export", "import", "list", "login", "logout", "pull", "push", "prune"} {
 				if strings.HasPrefix(command, prefix) {
 					c.printStdout(command)
 				}
 			}
 			return 0
 		}
-		if args[1] == "delete" || args[1] == "rm" || args[1] == "export" || args[1] == "push" {
+		if args[1] == "delete" || args[1] == "export" || args[1] == "push" {
 			images, err := c.Store.ListImages(ctx)
 			if err != nil {
 				return c.fail(err)
@@ -175,7 +175,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		}
 	case "network":
 		if len(args) == 2 {
-			for _, command := range []string{"create", "destroy", "export", "unexport", "hide", "inspect", "list", "pair", "reconcile"} {
+			for _, command := range []string{"create", "destroy", "export", "unexport", "inspect", "list", "pair", "reconcile"} {
 				if strings.HasPrefix(command, prefix) {
 					c.printStdout(command)
 				}
@@ -183,7 +183,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			return 0
 		}
 		if len(args) == 3 && args[1] == "pair" {
-			for _, command := range []string{"accept", "cancel", "complete", "decode", "endpoints", "inspect", "list", "ls", "offer", "reconcile", "remove", "rm"} {
+			for _, command := range []string{"accept", "cancel", "complete", "decode", "endpoints", "inspect", "list", "offer", "reconcile", "remove"} {
 				if strings.HasPrefix(command, prefix) {
 					c.printStdout(command)
 				}
@@ -202,7 +202,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 			return 0
 		}
-		if len(args) == 3 && (args[1] == "destroy" || args[1] == "export" || args[1] == "unexport" || args[1] == "hide" || args[1] == "inspect") {
+		if len(args) == 3 && (args[1] == "destroy" || args[1] == "export" || args[1] == "unexport" || args[1] == "inspect") {
 			networks, err := c.Store.ListNetworks(ctx)
 			if err != nil {
 				return c.fail(err)

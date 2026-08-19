@@ -25,9 +25,9 @@
   unique UUID prefix. Image versions instead have Docker-style SHA-256
   identities; commands accept a full hash or unique hash prefix.
 - An image name has monotonically increasing integer versions and points to its
-  latest successfully published version. `vm image`, `vm images`, and their
-  `list`/`ls` forms list every hash, name, version, creation timestamp, and
-  current-name target. Passing `-q` prints full version hashes.
+  latest successfully published version. `vm image` and `vm image list` list
+  every hash, name, version, creation timestamp, and current-name target.
+  Passing `-q` prints full version hashes.
 - `vm image delete <name>` deletes every version of a name. Deleting by hash
   deletes every name version backed by that content-addressed artifact and
   moves affected names back to their newest remaining versions when possible.
@@ -35,11 +35,11 @@
   the error lists every dependent machine. `--force` kills running dependents,
   removes all dependent machine records and overlays, and then deletes the
   selected version or name. Multi-target deletion is processed left to right.
-- `vm images prune` removes only non-current versions that are not pinned by a
+- `vm image prune` removes only non-current versions that are not pinned by a
   machine. Image deletion and pruning reclaim their exact artifacts;
   already-missing artifacts do not prevent catalog cleanup.
-- `vm ls -q` prints canonical machine UUIDs only. `vm destroy` accepts one or
-  more targets, allowing `vm destroy $(vm ls -q)` for bulk cleanup. Passing
+- `vm list -q` prints canonical machine UUIDs only. `vm destroy` accepts one or
+  more targets, allowing `vm destroy $(vm list -q)` for bulk cleanup. Passing
   `-f` immediately terminates running or frozen targets before removing them.
 - `vm run` is detached. The parser recognizes `--attach`, but the current
   runtime rejects it with an unsupported diagnostic before mutation; there is
@@ -90,8 +90,7 @@
 - `--network <name>` is repeatable and its order is the stable guest NIC order.
   Omitting it creates one attachment to the network named `default`.
 - `--ip <network>:<CIDR>` and `--mac <network>:<MAC>` assign intent to one
-  attachment and are repeatable. Their unqualified legacy forms remain valid
-  for a machine with exactly one managed NIC.
+  attachment and are repeatable. The network qualifier is always required.
 - Each managed attachment has a stable MAC derived from the machine UUID and
   immutable network UUID. `vm create`, `vm run`, and stack `nics` entries may
   override it when a lab protocol needs a predeclared identity. MACs are
@@ -115,9 +114,8 @@
 - `vm network export <network>` publishes one stable host veth for a managed
   bridge. One durable export identity is retained per network in SQLite while
   link presence remains observed runtime. `vm network unexport <network>`
-  removes host access but preserves that identity; `network hide` remains a
-  compatibility alias. Export and unexport require explicit host
-  `CAP_NET_ADMIN`; the CLI never elevates itself. See
+  removes host access but preserves that identity. Export and unexport require
+  explicit host `CAP_NET_ADMIN`; the CLI never elevates itself. See
   [network-exports.md](network-exports.md).
 
 ## Images and extensibility
@@ -157,8 +155,7 @@
   `vm.probes` custom-data value. Missing metadata does not imply SSH support.
 - Build templates emit `packer-manifest.json`. `vm.disk_path` identifies the disk;
   `vm.format`, `vm.arch`, `vm.cpus`, `vm.memory_mib`, and `vm.boot_once` carry
-  optional runtime defaults. Recorded disk files and `artifact_id` are fallback
-  artifact locators when `vm.disk_path` is absent.
+  optional runtime defaults. A manifest without `vm.disk_path` is rejected.
 - Running an image creates a writable qcow2 overlay; the pinned version
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.
@@ -171,7 +168,7 @@
 ## Process boundaries
 
 - `vm` remains daemonless. Ordinary VM lifecycle is unprivileged; host network
-  export and hide are explicit one-time privileged network actions.
+  export and unexport are explicit one-time privileged network actions.
 - Detached QEMU processes are their own lifecycle anchors and expose QMP for
   later commands.
 - Per-machine network release is idempotent and best-effort. Every managed NIC

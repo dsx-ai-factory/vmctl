@@ -19,8 +19,8 @@ type sqlRunner interface {
 }
 
 const machineColumns = `id, name, image, backing_image_id, backing_image_hash, disk_path, arch, machine_type,
-cpu_model, nic_model, firmware, cpus, memory_mib, network_name, mac, ip,
-allow_egress, boot_once_network, vsock_cid, ssh_user, state, created_at, stack,
+cpu_model, nic_model, firmware, cpus, memory_mib, allow_egress, boot_once_network,
+vsock_cid, ssh_user, state, created_at, stack,
 config_drive_path`
 
 var errInvalidStateRow = errors.New("invalid saved state row")
@@ -64,7 +64,6 @@ type scanner interface{ Scan(...any) error }
 
 func scanMachine(row scanner) (domain.Machine, error) {
 	var machine domain.Machine
-	var legacyNetwork, legacyMAC, legacyIP string
 	var backingImageID sql.NullString
 	var allowEgress, bootOnce int
 	var state, createdAt string
@@ -72,8 +71,8 @@ func scanMachine(row scanner) (domain.Machine, error) {
 		&machine.ID, &machine.Name, &machine.Image, &backingImageID, &machine.BackingImageHash,
 		&machine.DiskPath, &machine.Arch,
 		&machine.MachineType, &machine.CPUModel, &machine.NICModel,
-		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB, &legacyNetwork,
-		&legacyMAC, &legacyIP, &allowEgress, &bootOnce, &machine.VsockCID,
+		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
+		&allowEgress, &bootOnce, &machine.VsockCID,
 		&machine.SSHUser, &state, &createdAt, &machine.Stack,
 		&machine.ConfigDrivePath,
 	)
@@ -155,10 +154,9 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		return fmt.Errorf("read NICs for machine %q: %w", machine.Name, err)
 	}
 	var runtime domain.Runtime
-	var legacyTap string
-	err = r.QueryRowContext(ctx, `SELECT pid_file, qmp_path, log_path, tap, boot_id,
+	err = r.QueryRowContext(ctx, `SELECT pid_file, qmp_path, log_path, boot_id,
 guest_agent_path, serial_path, namespace_pid FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
-		&runtime.PIDFile, &runtime.QMPPath, &runtime.LogPath, &legacyTap, &runtime.BootID,
+		&runtime.PIDFile, &runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
 	)
 	if err == nil {
@@ -180,9 +178,6 @@ FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		}
 		if rowsErr := runtimeRows.Err(); rowsErr != nil {
 			return fmt.Errorf("read runtime NICs for machine %q: %w", machine.Name, rowsErr)
-		}
-		if len(runtime.NICs) == 0 && legacyTap != "" {
-			runtime.NICs = []domain.RuntimeNIC{{Tap: legacyTap}}
 		}
 		machine.Runtime = &runtime
 	} else if err != sql.ErrNoRows {
@@ -253,19 +248,13 @@ func closeRows(primary error, rows *sql.Rows) error {
 }
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
-	var legacyNetwork, legacyMAC, legacyIP string
-	if len(machine.NICs) > 0 {
-		legacyNetwork = machine.NICs[0].NetworkName
-		legacyMAC = machine.NICs[0].MAC
-		legacyIP = machine.NICs[0].IP
-	}
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch,
 		machine.MachineType, machine.CPUModel, machine.NICModel,
-		machine.Firmware, machine.CPUs, machine.MemoryMiB, legacyNetwork, legacyMAC,
-		legacyIP, boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
+		machine.Firmware, machine.CPUs, machine.MemoryMiB,
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
 		machine.ConfigDrivePath,
 	)
@@ -276,22 +265,16 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 }
 
 func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
-	var legacyNetwork, legacyMAC, legacyIP string
-	if len(machine.NICs) > 0 {
-		legacyNetwork = machine.NICs[0].NetworkName
-		legacyMAC = machine.NICs[0].MAC
-		legacyIP = machine.NICs[0].IP
-	}
 	result, err := r.ExecContext(ctx, `UPDATE machines SET
 name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?,
 arch = ?, machine_type = ?, cpu_model = ?, nic_model = ?, firmware = ?, cpus = ?,
-memory_mib = ?, network_name = ?, mac = ?, ip = ?, allow_egress = ?,
-boot_once_network = ?, vsock_cid = ?, ssh_user = ?, state = ?, created_at = ?,
+memory_mib = ?, allow_egress = ?, boot_once_network = ?, vsock_cid = ?,
+ssh_user = ?, state = ?, created_at = ?,
 stack = ?, config_drive_path = ?
 WHERE id = ?`,
 		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.NICModel,
-		machine.Firmware, machine.CPUs, machine.MemoryMiB, legacyNetwork, legacyMAC, legacyIP,
+		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), machine.VsockCID,
 		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
 		machine.ConfigDrivePath, machine.ID,
@@ -375,19 +358,15 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 		return err
 	}
 	runtime := machine.Runtime
-	var legacyTap string
-	if len(runtime.NICs) > 0 {
-		legacyTap = runtime.NICs[0].Tap
-	}
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
-machine_id, pid_file, qmp_path, log_path, tap, boot_id, guest_agent_path, serial_path, namespace_pid
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+machine_id, pid_file, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(machine_id) DO UPDATE SET
 pid_file = excluded.pid_file, qmp_path = excluded.qmp_path,
-log_path = excluded.log_path, tap = excluded.tap, boot_id = excluded.boot_id,
+log_path = excluded.log_path, boot_id = excluded.boot_id,
 guest_agent_path = excluded.guest_agent_path, serial_path = excluded.serial_path,
 namespace_pid = excluded.namespace_pid`, machine.ID, runtime.PIDFile, runtime.QMPPath,
-		runtime.LogPath, legacyTap, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
+		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
 		runtime.NamespacePID); err != nil {
 		return err
 	}

@@ -46,3 +46,8 @@ PID may represent several networks, so copying it would preserve the shared
 namespace coupling. A running legacy machine must be stopped before its network
 is realized again; the next consumer then creates the network's isolated
 anchor.
+
+Migration 14 removes the original single-NIC columns from machine and runtime
+rows after migrations 2 and 12 established the canonical ordered NIC tables.
+Normal reads and writes now use only `machine_nics` and
+`machine_runtime_nics`; no dual-read or dual-write path remains.

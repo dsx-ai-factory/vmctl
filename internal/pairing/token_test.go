@@ -154,9 +154,6 @@ func TestGenericDecodeAndFingerprintCoverBothTokenKinds(t *testing.T) {
 	if _, err := Decode("unknown"); err == nil {
 		t.Fatal("Decode accepted unknown prefix")
 	}
-	if _, err := Decode("vmp1o:bGVnYWN5"); err == nil || !strings.Contains(err.Error(), "cannot be used for network pairing") {
-		t.Fatalf("Decode legacy token error = %v", err)
-	}
 	if _, err := Fingerprint(struct{}{}); err == nil {
 		t.Fatal("Fingerprint accepted unsupported value")
 	}

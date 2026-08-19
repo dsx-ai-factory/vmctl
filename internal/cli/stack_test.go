@@ -118,7 +118,7 @@ vms:
   first:
     image: demo/base
     env:
-      DHCP_CIDR: 10.0.0.0/8
+      DHCP_CIDR: {value: 10.0.0.0/8}
       DEPLOY_TOKEN:
         valueFrom:
           env: VM_TEST_STACK_TOKEN
@@ -129,7 +129,7 @@ vms:
       - {network: lab, mac: "02:00:00:00:00:11"}
       - {network: data}
     wait_ready: true
-  second: {image: demo/base, network: lab, depends_on: [first]}
+  second: {image: demo/base, nics: [{network: lab}], depends_on: [first]}
 `
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -182,7 +182,7 @@ vms:
 			t.Fatalf("guest environment = %#v, config drive = %q", machine.Env, machine.ConfigDrivePath)
 		}
 	}
-	changedConfig := strings.Replace(config, "DHCP_CIDR: 10.0.0.0/8", "DHCP_CIDR: 10.1.0.0/16", 1)
+	changedConfig := strings.Replace(config, "DHCP_CIDR: {value: 10.0.0.0/8}", "DHCP_CIDR: {value: 10.1.0.0/16}", 1)
 	if err := os.WriteFile(configPath, []byte(changedConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ networks:
 vms:
   node:
     image: demo/base
-    network: missing
+    nics: [{network: missing}]
 `
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -461,7 +461,7 @@ networks:
 vms:
   tower:
     image: demo/tower
-    network: lab
+    nics: [{network: lab}]
     env:
       DEPLOY_TOKEN:
         valueFrom:
@@ -525,7 +525,7 @@ func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code := c.Run(t.Context(), []string{"stack", "ls", "-f", configPath}); code != 0 {
+	if code := c.Run(t.Context(), []string{"stack", "ps", "-f", configPath}); code != 0 {
 		t.Fatalf("stack ls code = %d, stderr = %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "NAME") || !strings.Contains(stdout.String(), "node") {

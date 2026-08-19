@@ -41,14 +41,14 @@ func TestReadManifestUsesLastRunAndCustomMetadata(t *testing.T) {
 	}
 }
 
-func TestReadManifestSelectsDiskFileAndDefaults(t *testing.T) {
+func TestReadManifestUsesRuntimeDefaults(t *testing.T) {
 	directory := t.TempDir()
-	writeManifest(t, directory, `{"builds":[{"artifact_id":"ignored","files":[{"name":"notes.txt"},{"name":"output/disk.QCOW2"}]}]}`)
+	writeManifest(t, directory, `{"last_run_uuid":"run","builds":[{"packer_run_uuid":"run","custom_data":{"vm.disk_path":"output/disk.qcow2"}}]}`)
 	artifact, err := ReadManifest(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if artifact.DiskPath != filepath.Join(directory, "output/disk.QCOW2") || artifact.Format != "qcow2" || artifact.Architecture != "x86_64" || artifact.CPUs != 2 || artifact.MemoryMiB != 2048 {
+	if artifact.DiskPath != filepath.Join(directory, "output/disk.qcow2") || artifact.Format != "qcow2" || artifact.Architecture != "x86_64" || artifact.CPUs != 2 || artifact.MemoryMiB != 2048 {
 		t.Fatalf("artifact = %#v", artifact)
 	}
 }
@@ -62,9 +62,10 @@ func TestReadManifestClassifiesFailures(t *testing.T) {
 	}{
 		{name: "missing", problem: ManifestNotFound},
 		{name: "malformed", data: pointer("{"), problem: ManifestMalformedJSON},
-		{name: "no build", data: pointer(`{"builds":[]}`), problem: ManifestNoBuild},
-		{name: "no disk", data: pointer(`{"builds":[{}]}`), problem: ManifestNoDisk},
-		{name: "invalid CPUs", data: pointer(`{"builds":[{"artifact_id":"disk.qcow2","custom_data":{"vm.cpus":"zero"}}]}`), problem: ManifestInvalidField, field: "vm.cpus"},
+		{name: "no build", data: pointer(`{"last_run_uuid":"run","builds":[]}`), problem: ManifestNoBuild},
+		{name: "unmatched build", data: pointer(`{"last_run_uuid":"run","builds":[{"packer_run_uuid":"old","custom_data":{"vm.disk_path":"old.qcow2"}}]}`), problem: ManifestNoBuild},
+		{name: "no disk", data: pointer(`{"last_run_uuid":"run","builds":[{"packer_run_uuid":"run","artifact_id":"disk.qcow2","files":[{"name":"disk.qcow2"}]}]}`), problem: ManifestNoDisk},
+		{name: "invalid CPUs", data: pointer(`{"last_run_uuid":"run","builds":[{"packer_run_uuid":"run","custom_data":{"vm.disk_path":"disk.qcow2","vm.cpus":"zero"}}]}`), problem: ManifestInvalidField, field: "vm.cpus"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

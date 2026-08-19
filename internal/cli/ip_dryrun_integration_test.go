@@ -25,7 +25,7 @@ func TestCLINetworkExportLifecycleUsesDryIPWithRealState(t *testing.T) {
 	client := ipdry.New()
 	runtimes := vmnetwork.NewRuntimeServicesWithClients(store, client, wgdry.New())
 
-	for _, command := range [][]string{{"network", "export", network.Name}, {"network", "hide", network.Name}} {
+	for _, command := range [][]string{{"network", "export", network.Name}, {"network", "unexport", network.Name}} {
 		var stdout, stderr bytes.Buffer
 		cli := New(&stdout, &stderr)
 		cli.Store, cli.Network, cli.NetworkExports, cli.Reconciler = store, runtimes.Attachments, runtimes.Exports, nil

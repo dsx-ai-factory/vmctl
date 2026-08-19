@@ -107,20 +107,15 @@ func Write(output io.Writer, image domain.Image) (returnErr error) {
 		Hardware: Hardware{Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork},
 		SSHUser:  image.SSHUser, Probes: image.Probes,
 	}
-	if manifest.IdentityVersion == 0 {
-		manifest.IdentityVersion = 1
-	}
 	if err := validateManifest(manifest); err != nil {
 		return err
 	}
-	if manifest.IdentityVersion == IdentityVersion {
-		calculated, err := Hash(image)
-		if err != nil {
-			return err
-		}
-		if calculated != manifest.Hash {
-			return fmt.Errorf("image identity hash is %s; expected %s", calculated, manifest.Hash)
-		}
+	calculated, err := Hash(image)
+	if err != nil {
+		return err
+	}
+	if calculated != manifest.Hash {
+		return fmt.Errorf("image identity hash is %s; expected %s", calculated, manifest.Hash)
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
@@ -179,16 +174,9 @@ func Read(input io.Reader, diskPath string) (_ domain.Image, _ Source, returnErr
 		return domain.Image{}, Source{}, fmt.Errorf("read image manifest: %w", err)
 	}
 	var manifest Manifest
-	// Accept and discard provenance written by releases that supported VM
-	// profiles. New artifacts never emit this retired field.
-	var retiredProvenance json.RawMessage
-	wire := struct {
-		*Manifest
-		RetiredProvenance *json.RawMessage `json:"profile"`
-	}{Manifest: &manifest, RetiredProvenance: &retiredProvenance}
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&wire); err != nil {
+	if err := decoder.Decode(&manifest); err != nil {
 		return domain.Image{}, Source{}, fmt.Errorf("decode image manifest: %w", err)
 	}
 	if decoder.Decode(&struct{}{}) != io.EOF {
@@ -251,14 +239,12 @@ func Read(input io.Reader, diskPath string) (_ domain.Image, _ Source, returnErr
 		SSHUser: manifest.SSHUser, Probes: manifest.Probes, SizeBytes: written,
 		ContentDigest: digest, Managed: true, IdentityVersion: manifest.IdentityVersion,
 	}
-	if manifest.IdentityVersion == IdentityVersion {
-		calculated, hashErr := Hash(image)
-		if hashErr != nil {
-			return domain.Image{}, Source{}, hashErr
-		}
-		if calculated != manifest.Hash {
-			return domain.Image{}, Source{}, fmt.Errorf("image identity hash is %s; expected %s", calculated, manifest.Hash)
-		}
+	calculated, hashErr := Hash(image)
+	if hashErr != nil {
+		return domain.Image{}, Source{}, hashErr
+	}
+	if calculated != manifest.Hash {
+		return domain.Image{}, Source{}, fmt.Errorf("image identity hash is %s; expected %s", calculated, manifest.Hash)
 	}
 	return image, manifest.Source, nil
 }
@@ -267,7 +253,7 @@ func validateManifest(manifest Manifest) error {
 	if manifest.Schema != Schema {
 		return fmt.Errorf("unsupported image artifact schema %q", manifest.Schema)
 	}
-	if manifest.IdentityVersion != 1 && manifest.IdentityVersion != IdentityVersion {
+	if manifest.IdentityVersion != IdentityVersion {
 		return fmt.Errorf("unsupported image identity version %d", manifest.IdentityVersion)
 	}
 	hashValid, hashErr := validDigest(manifest.Hash)

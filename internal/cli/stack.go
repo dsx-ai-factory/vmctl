@@ -32,9 +32,6 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|up|ps|stop|down> [-f vm.yaml]"}}, Hint: "run 'vm help' to see available commands"})
 	}
 	command := args[0]
-	if command == "ls" {
-		command = "ps"
-	}
 	switch command {
 	case "validate", "config", "build", "up", "ps", "stop", "down":
 	default:

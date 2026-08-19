@@ -72,7 +72,7 @@ func TestNetworkExportAndHidePersistStableIdentity(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"network", "hide", "default"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "unexport", "default"}); code != 0 {
 		t.Fatalf("hide code = %d, stderr = %q", code, stderr.String())
 	}
 	hidden, err := store.NetworkExport(t.Context(), network.ID)

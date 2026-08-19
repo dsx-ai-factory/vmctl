@@ -106,32 +106,6 @@ func TestReadRejectsTruncatedArtifact(t *testing.T) {
 	}
 }
 
-func TestReadDiscardsRetiredProfileProvenance(t *testing.T) {
-	payload := []byte("verified disk")
-	manifest := testManifest(t, payload)
-	encoded, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal(encoded, &fields); err != nil {
-		t.Fatal(err)
-	}
-	fields["profile"] = map[string]any{
-		"suite": "legacy", "name": "node", "protocol": 1,
-		"definitionDigest": "sha256:" + strings.Repeat("a", 64),
-		"buildDigest":      "sha256:" + strings.Repeat("b", 64),
-	}
-	encoded, err = json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
-	archive := testArchive(t, encoded, manifest.Disk.Name, payload, "")
-	if _, _, err := Read(bytes.NewReader(archive), filepath.Join(t.TempDir(), "disk.raw")); err != nil {
-		t.Fatalf("Read legacy artifact: %v", err)
-	}
-}
-
 func TestReadRejectsTrailingData(t *testing.T) {
 	payload := []byte("disk")
 	path := filepath.Join(t.TempDir(), "disk.raw")

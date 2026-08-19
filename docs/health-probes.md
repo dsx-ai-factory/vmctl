@@ -64,8 +64,8 @@ HTTP and SSH use the machine's stable AF_VSOCK CID.
 `vm run --wait-ready` fails before cloning or launch if no readiness probe can
 be resolved. `--ready-timeout` must be greater than zero and bounds the overall
 gate beginning after machine creation and startup complete; the creation
-deadline does not shorten this readiness window. For compatibility, an SSH
-probe on a network-boot machine must observe a banner, transport loss, and a
+deadline does not shorten this readiness window. An SSH probe on a
+network-boot machine must observe a banner, transport loss, and a
 subsequent banner before it reports the installed target ready.
 
 ```sh

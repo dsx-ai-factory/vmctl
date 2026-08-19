@@ -32,11 +32,10 @@ vm network reconcile
 vm network unexport default
 ```
 
-Export and unexport are idempotent. `network hide` remains available as a
-compatibility alias. Unexporting removes the veth without disrupting VM-to-VM
-traffic and retains its identity; exporting again restores the same name, MAC,
-and MTU. It refuses to withdraw a peer that appears to have been moved into a
-live consumer namespace.
+Export and unexport are idempotent. Unexporting removes the veth without
+disrupting VM-to-VM traffic and retains its identity; exporting again restores
+the same name, MAC, and MTU. It refuses to withdraw a peer that appears to have
+been moved into a live consumer namespace.
 
 Exporting an otherwise empty network starts its namespace anchor and realizes
 only that network's bridge. Unexporting stops the anchor when no machine or

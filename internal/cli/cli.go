@@ -275,9 +275,9 @@ func (c *CLI) reconcileRuntimeState(ctx context.Context) error {
 
 func (c *CLI) network(_ context.Context, args []string) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("network command", "vm network", "vm network <create|list|inspect|export|unexport|hide|reconcile|destroy|pair> [options]"))
+		return c.usageFail(requiredInput("network command", "vm network", "vm network <create|list|inspect|export|unexport|reconcile|destroy|pair> [options]"))
 	}
-	return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, unexport, hide, reconcile, destroy, or pair"))
+	return c.usageFail(unknownSubcommand("network", args[0], "create, list, inspect, export, unexport, reconcile, destroy, or pair"))
 }
 
 func (c *CLI) networkCreate(ctx context.Context, args []string, mtu int) int {

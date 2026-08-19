@@ -148,8 +148,6 @@ func Decode(token string) (any, error) {
 		return DecodeOffer(token)
 	case strings.HasPrefix(token, ResponsePrefix):
 		return DecodeResponse(token)
-	case strings.HasPrefix(token, "vmp1o:") || strings.HasPrefix(token, "vmp1r:"):
-		return nil, errors.New("v1 pair tokens refer to stack manifests and cannot be used for network pairing; create a new offer")
 	default:
 		return nil, errors.New("pair token prefix must be vmp2o or vmp2r")
 	}
@@ -333,9 +331,6 @@ func validateNetworkIdentity(network NetworkIdentity) error {
 
 func decodePayload(token, prefix string) ([]byte, error) {
 	if !strings.HasPrefix(token, prefix) {
-		if strings.HasPrefix(token, "vmp1") {
-			return nil, errors.New("v1 pair tokens refer to stack manifests and cannot be used for network pairing; create a new offer")
-		}
 		return nil, fmt.Errorf("token must start with %s", prefix)
 	}
 	encoded := strings.TrimPrefix(token, prefix)

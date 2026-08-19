@@ -15,6 +15,7 @@ import (
 	"time"
 
 	vmbackend "github.com/awrenn/vm/internal/backend"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
@@ -25,7 +26,6 @@ import (
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmshell "github.com/awrenn/vm/internal/shell"
 	"github.com/awrenn/vm/internal/state"
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/vsock"
 )
 
@@ -517,7 +517,7 @@ func requestedMAC(raw, id string) (string, error) {
 }
 
 func invalidIP(value string, cause error) error {
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--ip"}, {Label: "received value", Value: value}, {Label: "expected format", Value: "<CIDR> or <network>:<CIDR>"}}, Cause: cause}
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--ip"}, {Label: "received value", Value: value}, {Label: "expected format", Value: "<network>:<CIDR>"}}, Cause: cause}
 }
 
 func buildMachineNICs(ctx context.Context, store *state.Store, machineID, machineName string, networkNames, ips, macs []string) ([]domain.MachineNIC, error) {
@@ -584,9 +584,6 @@ func attachmentValue(raw string, networkNames []string, byName map[string]int, k
 			}
 			return byName[name], value, nil
 		}
-	}
-	if len(networkNames) == 1 {
-		return 0, raw, nil
 	}
 	if kind == "IP" {
 		return 0, "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address does not identify a network", Fields: []diagnostic.Field{{Label: "received IP", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: "use '--ip <network>:<CIDR>'"}

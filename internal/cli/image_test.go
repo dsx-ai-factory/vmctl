@@ -45,7 +45,7 @@ func TestBuildImagesAndRun(t *testing.T) {
 		t.Fatalf("build code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"images"}); code != 0 || !strings.Contains(stdout.String(), "demo/base") {
+	if code := c.Run(t.Context(), []string{"image"}); code != 0 || !strings.Contains(stdout.String(), "demo/base") {
 		t.Fatalf("images code/output = %d, %q, stderr = %q", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
@@ -297,16 +297,16 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code := c.Run(t.Context(), []string{"images", "ls", "-q"}); code != 0 {
-		t.Fatalf("images ls -q code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"image", "list", "-q"}); code != 0 {
+		t.Fatalf("image list -q code = %d, stderr = %q", code, stderr.String())
 	}
 	ids := strings.Fields(stdout.String())
 	if len(ids) != 3 {
-		t.Fatalf("images ls -q returned %d IDs: %q", len(ids), stdout.String())
+		t.Fatalf("image list -q returned %d IDs: %q", len(ids), stdout.String())
 	}
 	for _, id := range ids {
 		if len(id) != 71 {
-			t.Fatalf("images ls -q returned non-canonical hash %q", id)
+			t.Fatalf("image list -q returned non-canonical hash %q", id)
 		}
 	}
 
@@ -315,7 +315,7 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run(t.Context(), []string{"images", "delete", images[2].Tag}); code != 0 {
+	if code := c.Run(t.Context(), []string{"image", "delete", images[2].Tag}); code != 0 {
 		t.Fatalf("images delete code = %d, stderr = %q", code, stderr.String())
 	}
 	if got := strings.TrimSpace(stdout.String()); got != deleteImage.Hash {
@@ -326,7 +326,7 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"images", "prune"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"image", "prune"}); code != 0 {
 		t.Fatalf("images prune code = %d, stderr = %q", code, stderr.String())
 	}
 	if got := strings.TrimSpace(stdout.String()); got != "" {
@@ -363,14 +363,14 @@ func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run(t.Context(), []string{"images", "delete", "one"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"image", "delete", "one"}); code != 0 {
 		t.Fatalf("delete first shared image code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := os.Stat(artifact); err != nil {
 		t.Fatalf("shared artifact removed with a registration remaining: %v", err)
 	}
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"images", "delete", "two"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"image", "delete", "two"}); code != 0 {
 		t.Fatalf("delete last shared image code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
@@ -391,10 +391,10 @@ func TestImageQuietListFeedsBulkDelete(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run(t.Context(), []string{"images", "list", "-q"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"image", "list", "-q"}); code != 0 {
 		t.Fatalf("images list -q code = %d, stderr = %q", code, stderr.String())
 	}
-	deleteArgs := append([]string{"images", "rm"}, strings.Fields(stdout.String())...)
+	deleteArgs := append([]string{"image", "delete"}, strings.Fields(stdout.String())...)
 	stdout.Reset()
 	if code := c.Run(t.Context(), deleteArgs); code != 0 {
 		t.Fatalf("images rm $(images list -q) code = %d, stderr = %q", code, stderr.String())
@@ -441,7 +441,7 @@ func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *test
 		t.Fatal(err)
 	}
 
-	if code := c.Run(t.Context(), []string{"images", "delete", "base"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"image", "delete", "base"}); code != 1 {
 		t.Fatalf("non-force delete code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := c.Store.Resolve(t.Context(), "node"); err != nil {
@@ -453,7 +453,7 @@ func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *test
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"images", "delete", "--force", "base"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"image", "delete", "--force", "base"}); code != 0 {
 		t.Fatalf("force delete code = %d, stderr = %q", code, stderr.String())
 	}
 	if len(backend.killed) != 1 || backend.killed[0] != machineID {

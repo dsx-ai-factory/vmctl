@@ -306,7 +306,7 @@ func TestNetworkPairOfflineExchange(t *testing.T) {
 	aliasCLI := New(&aliasOut, &aliasErr)
 	aliasCLI.Reconciler = nil
 	aliasCLI.PairRuntime = listCLI.PairRuntime
-	if code := aliasCLI.Run(t.Context(), []string{"--state-dir", offerState, "network", "pair", "ls"}); code != 0 {
+	if code := aliasCLI.Run(t.Context(), []string{"--state-dir", offerState, "network", "pair", "list"}); code != 0 {
 		t.Fatalf("ls code = %d, stderr = %q", code, aliasErr.String())
 	}
 	if aliasOut.String() != listOut.String() {

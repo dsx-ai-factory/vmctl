@@ -11,7 +11,7 @@ vms:
     nics:
       - network: pair
     env:
-      DHCP_ROLE: client
+      DHCP_ROLE: {value: client}
     probes:
       readiness:
         provider: ssh
