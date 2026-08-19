@@ -8,7 +8,7 @@ import (
 )
 
 type Client interface {
-	Available() bool
+	Available() (bool, error)
 	Update(context.Context) error
 	Install(context.Context, []string) error
 }
@@ -16,8 +16,9 @@ type Client interface {
 type Operation string
 
 const (
-	OperationUpdate  Operation = "apt.update"
-	OperationInstall Operation = "apt.install"
+	OperationAvailable Operation = "apt.available"
+	OperationUpdate    Operation = "apt.update"
+	OperationInstall   Operation = "apt.install"
 )
 
 type Action struct {
@@ -29,8 +30,25 @@ type Action struct {
 
 type Error struct {
 	Operation Operation
+	Started   bool
+	Sentinel  error
+	Traits    []error
+	Reason    string
 	Cause     error
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%s: %v", e.Operation, e.Cause) }
-func (e *Error) Unwrap() error { return e.Cause }
+func (e *Error) Unwrap() []error {
+	if e == nil {
+		return nil
+	}
+	result := make([]error, 0, 2+len(e.Traits))
+	if e.Sentinel != nil {
+		result = append(result, e.Sentinel)
+	}
+	result = append(result, e.Traits...)
+	if e.Cause != nil {
+		result = append(result, e.Cause)
+	}
+	return result
+}

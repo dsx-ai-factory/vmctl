@@ -40,7 +40,14 @@ func New() *Client {
 	return &Client{available: true, installed: make(map[string]bool), calls: make(map[apt.Operation]int)}
 }
 
-func (c *Client) Available() bool         { c.mu.Lock(); defer c.mu.Unlock(); return c.available }
+func (c *Client) Available() (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.available {
+		return false, apt.ErrOperationNotSupported
+	}
+	return true, nil
+}
 func (c *Client) SetAvailable(value bool) { c.mu.Lock(); defer c.mu.Unlock(); c.available = value }
 func (c *Client) Updated() bool           { c.mu.Lock(); defer c.mu.Unlock(); return c.updated }
 func (c *Client) Installed() map[string]bool {
@@ -70,16 +77,39 @@ func (c *Client) AddFault(fault Fault) {
 	if fault.Point == "" {
 		fault.Point = BeforeEffect
 	}
-	if fault.Err == nil {
-		fault.Err = errors.New("injected apt failure")
-	}
+	fault.Err = sentinel(fault.Err)
 	c.faults = append(c.faults, fault)
+}
+
+func sentinel(err error) error {
+	var typed *apt.Error
+	if errors.As(err, &typed) {
+		err = typed.Sentinel
+	}
+	switch err {
+	case apt.ErrContextCanceled,
+		apt.ErrPackageStateRecoveryRequired,
+		apt.ErrRepositoryConfiguration,
+		apt.ErrDependencyResolution,
+		apt.ErrOperationNotSupported,
+		apt.ErrNetworkUnavailable,
+		apt.ErrExternalToolFailure,
+		apt.ErrResourceExhausted,
+		apt.ErrLocalResource,
+		apt.ErrRetry,
+		apt.ErrPermissionDenied,
+		apt.ErrInformational,
+		apt.ErrFailure:
+		return err
+	default:
+		return apt.ErrFailure
+	}
 }
 func (c *Client) Update(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return &apt.Error{Operation: apt.OperationUpdate, Sentinel: apt.ErrContextCanceled, Cause: err}
 	}
 	fault := c.begin(apt.OperationUpdate, nil)
 	if err := fault.at(BeforeEffect); err != nil {
@@ -92,7 +122,7 @@ func (c *Client) Install(ctx context.Context, packages []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return &apt.Error{Operation: apt.OperationInstall, Sentinel: apt.ErrContextCanceled, Cause: err}
 	}
 	fault := c.begin(apt.OperationInstall, packages)
 	if err := fault.at(BeforeEffect); err != nil {
