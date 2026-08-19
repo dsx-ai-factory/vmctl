@@ -10,6 +10,7 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/projectconfig"
+	"github.com/awrenn/vm/internal/state"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
@@ -383,8 +384,18 @@ func (c *CLI) harness() *urfavecli.Command {
 				}
 				stateDir = config.StateDir
 			}
-			if stateDir != "" {
-				c.useStateDir(stateDir)
+			if stateDir == "" && c.Store != nil {
+				stateDir = c.Store.Dir()
+			}
+			if stateDir == "" {
+				var err error
+				stateDir, err = state.DefaultDir()
+				if err != nil {
+					return ctx, &commandExit{code: 1, cause: err}
+				}
+			}
+			if err := c.initializeState(stateDir); err != nil {
+				return ctx, &commandExit{code: 1, cause: err}
 			}
 			return ctx, nil
 		},

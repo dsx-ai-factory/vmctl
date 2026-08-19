@@ -203,6 +203,39 @@ func TestDefaultQEMURuntimeDirUsesXDGRuntimeDir(t *testing.T) {
 	}
 }
 
+func TestNewDefersStateDependentServicesUntilEffectivePathIsResolved(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	if c.Store != nil {
+		t.Fatalf("New initialized store before parsing command options: %q", c.Store.Dir())
+	}
+	if c.networkRuntimes != nil {
+		t.Fatal("New initialized network runtimes before parsing command options")
+	}
+	if c.Probes != nil {
+		t.Fatalf("New initialized state-dependent probes before parsing command options: %T", c.Probes)
+	}
+
+	dir := filepath.Join(t.TempDir(), "selected-state")
+	if code := c.Run(t.Context(), []string{"--state-dir", dir, "version"}); code != 0 {
+		t.Fatalf("version code = %d, stderr = %q", code, stderr.String())
+	}
+	if c.Store == nil || c.Store.Dir() != dir {
+		t.Fatalf("initialized store = %#v, want path %q", c.Store, dir)
+	}
+	if c.networkRuntimes == nil {
+		t.Fatal("state-dependent network runtimes were not initialized")
+	}
+	runner, ok := c.Probes.(vmprobe.Runner)
+	if !ok {
+		t.Fatalf("probe runner type = %T", c.Probes)
+	}
+	provider := runner.Providers["ssh"].(vmprobe.SSHProvider)
+	if provider.StateDir != dir {
+		t.Fatalf("SSH probe state dir = %q, want %q", provider.StateDir, dir)
+	}
+}
+
 func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := New(&stdout, &stderr).Run(t.Context(), []string{"version"}); code != 0 {

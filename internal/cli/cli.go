@@ -76,34 +76,36 @@ type runtimeReconcilerFunc func(context.Context) error
 
 func (fn runtimeReconcilerFunc) Reconcile(ctx context.Context) error { return fn(ctx) }
 
+type deferredNetworkManager struct{}
+
+var defaultNetworkManager vmnetwork.Manager = deferredNetworkManager{}
+
+func (deferredNetworkManager) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
+	return domain.NetworkAttachment{}, errors.New("network manager used before state initialization")
+}
+
+func (deferredNetworkManager) Release(context.Context, domain.NetworkAttachment) error {
+	return errors.New("network manager used before state initialization")
+}
+
+func (deferredNetworkManager) Destroy(context.Context, domain.Network) error {
+	return errors.New("network manager used before state initialization")
+}
+
 func New(stdout, stderr io.Writer) *CLI {
-	dir, err := state.DefaultDir()
-	if err != nil {
-		dir = ""
-	}
 	runtimeDir := defaultQEMURuntimeDir()
-	store := state.New(dir)
 	dialer := vsock.Dialer{}
-	networkRuntimes := vmnetwork.NewRuntimeServices(store)
 	c := &CLI{
-		Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, Store: store,
+		Stdin: os.Stdin, Stdout: stdout, Stderr: stderr,
 		Backend: qemubackend.New(runtimeDir),
-		Network: networkRuntimes.Attachments, NetworkExports: networkRuntimes.Exports,
+		Network: defaultNetworkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewCloner(toolqemuimg.NewLive()),
 		Dialer: dialer, ShellSSH: toolssh.NewLive(os.Stdin, stdout, stderr),
 		PairEndpoints:     pairing.HostEndpointDiscoverer{},
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
-		networkRuntimes:   &networkRuntimes,
 	}
-	c.PairRuntime = networkRuntimes.Pairs
 	c.HostSetup = host.NewSetupManager(stdout, stderr)
 	c.HostReadiness = host.NewReadinessService()
-	c.Probes = vmprobe.Runner{Providers: map[string]vmprobe.Provider{
-		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: store.Dir(), SSH: toolssh.NewLive(nil, nil, nil)},
-		"guest-agent": vmprobe.GuestAgentProvider{},
-		"http":        vmprobe.HTTPProvider{Dialer: dialer},
-		"cloud-init":  vmprobe.CloudInitProvider{},
-	}}
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
 		var observers []vmreconcile.RuntimeObserver
 		if observer, ok := c.Backend.(vmreconcile.RuntimeObserver); ok {
@@ -125,6 +127,9 @@ func defaultQEMURuntimeDir() string {
 
 func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	defer func() {
+		if c.Store == nil {
+			return
+		}
 		if err := c.Store.Close(); err != nil && exitCode == 0 {
 			exitCode = c.fail(err)
 		}
@@ -148,23 +153,38 @@ func networkAnchor(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) useStateDir(dir string) {
-	_ = c.Store.Close()
-	store := state.New(dir)
-	c.Store = store
-	if c.networkRuntimes != nil {
-		previous := c.networkRuntimes
-		runtimes := vmnetwork.NewRuntimeServices(store)
-		c.networkRuntimes = &runtimes
-		if c.Network == previous.Attachments {
-			c.Network = runtimes.Attachments
+func (c *CLI) initializeState(dir string) error {
+	requested := state.New(dir)
+	if c.Store != nil && c.Store.Dir() == requested.Dir() {
+		c.initializeStateDependencies(c.Store)
+		return nil
+	}
+	if c.Store != nil {
+		if err := c.Store.Close(); err != nil {
+			return err
 		}
-		if c.NetworkExports == previous.Exports {
-			c.NetworkExports = runtimes.Exports
-		}
-		if c.PairRuntime == previous.Pairs {
-			c.PairRuntime = runtimes.Pairs
-		}
+	}
+	c.Store = requested
+	c.initializeStateDependencies(requested)
+	return nil
+}
+
+func (c *CLI) initializeStateDependencies(store *state.Store) {
+	previous := c.networkRuntimes
+	runtimes := vmnetwork.NewRuntimeServices(store)
+	c.networkRuntimes = &runtimes
+	if c.Network == defaultNetworkManager || previous != nil && c.Network == previous.Attachments {
+		c.Network = runtimes.Attachments
+	}
+	if c.NetworkExports == nil || previous != nil && c.NetworkExports == previous.Exports {
+		c.NetworkExports = runtimes.Exports
+	}
+	if c.PairRuntime == nil || previous != nil && c.PairRuntime == previous.Pairs {
+		c.PairRuntime = runtimes.Pairs
+	}
+	if c.Probes == nil {
+		c.Probes = defaultProbeRunner(c.Dialer, store.Dir())
+		return
 	}
 	switch runner := c.Probes.(type) {
 	case vmprobe.Runner:
@@ -173,6 +193,15 @@ func (c *CLI) useStateDir(dir string) {
 	case *vmprobe.Runner:
 		setSSHProbeStateDir(*runner, store.Dir())
 	}
+}
+
+func defaultProbeRunner(dialer readiness.Dialer, dir string) vmprobe.Runner {
+	return vmprobe.Runner{Providers: map[string]vmprobe.Provider{
+		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: dir, SSH: toolssh.NewLive(nil, nil, nil)},
+		"guest-agent": vmprobe.GuestAgentProvider{},
+		"http":        vmprobe.HTTPProvider{Dialer: dialer},
+		"cloud-init":  vmprobe.CloudInitProvider{},
+	}}
 }
 
 func setSSHProbeStateDir(runner vmprobe.Runner, dir string) {
