@@ -41,6 +41,14 @@ func TestErrorOmitsEmptyHintAndFields(t *testing.T) {
 	}
 }
 
+func TestErrorRendersSystemCauseWhenHintIsUnavailable(t *testing.T) {
+	err := &Error{Code: CodeUnavailable, Summary: "SSH readiness check could not be configured", Cause: errors.New("ssh read deadline could not be configured")}
+	want := "SSH readiness check could not be configured\n  system error: ssh read deadline could not be configured"
+	if got := err.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+}
+
 type debugCause struct {
 	path    string
 	problem string
@@ -52,7 +60,7 @@ func (e debugCause) DebugLogProblem() string { return e.problem }
 
 func TestErrorRendersDebugArtifactFromCause(t *testing.T) {
 	err := &Error{Summary: "image build failed", Cause: debugCause{path: ".state/debug/failure.log"}}
-	want := "image build failed\n  debug log: .state/debug/failure.log"
+	want := "image build failed\n  debug log: .state/debug/failure.log\n  system error: raw subprocess failure"
 	if got := err.Error(); got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
 	}
@@ -60,7 +68,7 @@ func TestErrorRendersDebugArtifactFromCause(t *testing.T) {
 
 func TestErrorRendersSecondaryDebugFailure(t *testing.T) {
 	err := &Error{Summary: "image build failed", Cause: debugCause{problem: "debug directory permissions are not 0700"}}
-	want := "image build failed\n  debug log failure: debug directory permissions are not 0700"
+	want := "image build failed\n  debug log failure: debug directory permissions are not 0700\n  system error: raw subprocess failure"
 	if got := err.Error(); got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
 	}
@@ -82,8 +90,8 @@ func TestErrorRetainsPrimaryAndRelatedCauses(t *testing.T) {
 	if !errors.Is(err, related) {
 		t.Fatal("related cause is not discoverable")
 	}
-	if strings.Contains(err.Error(), primary.Error()) || strings.Contains(err.Error(), related.Error()) {
-		t.Fatalf("rendered error exposes a cause: %q", err.Error())
+	if !strings.Contains(err.Error(), "system error: "+primary.Error()) || strings.Contains(err.Error(), related.Error()) {
+		t.Fatalf("rendered error does not expose only the primary cause: %q", err.Error())
 	}
 }
 
@@ -93,7 +101,7 @@ func TestWithRelatedPreservesStructuredRenderingAndAllCauses(t *testing.T) {
 	primary := &Error{Code: CodeUnavailable, Summary: "resource update failed", Cause: primaryCause}
 
 	combined := WithRelated(primary, cleanupCause)
-	if got, want := combined.Error(), "resource update failed"; got != want {
+	if got, want := combined.Error(), "resource update failed\n  system error: primary"; got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
 	}
 	if !errors.Is(combined, primaryCause) || !errors.Is(combined, cleanupCause) {
@@ -136,6 +144,10 @@ func TestIsPrimaryIgnoresRelatedSentinel(t *testing.T) {
 	}
 	if !IsPrimary(fmt.Errorf("inspect file: %w", fs.ErrPermission), fs.ErrPermission) {
 		t.Fatal("wrapped primary permission error was not matched")
+	}
+	structured := &Error{Summary: "primary failure", Cause: primary, Related: []error{fs.ErrPermission}}
+	if IsPrimary(structured, fs.ErrPermission) {
+		t.Fatal("related structured permission error was mistaken for the primary failure")
 	}
 }
 

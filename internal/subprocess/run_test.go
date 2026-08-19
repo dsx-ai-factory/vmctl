@@ -13,7 +13,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	internalerrors "github.com/awrenn/vm/internal/errors"
 )
+
+type rejectingWriter struct{ err error }
+
+func (w rejectingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestFailureWritesOwnerOnlyDebugLog(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
@@ -98,6 +104,28 @@ func TestUnsetAndSuccessfulCommandsCreateNoLogs(t *testing.T) {
 	}
 }
 
+func TestFailureRecordsSuccessfulProcessWhenOutputCopyFails(t *testing.T) {
+	cause := errors.New("output stream closed")
+	err := Run(t.Context(), Spec{
+		Operation: "test output failure", Executable: "sh", Arguments: []string{"-c", "printf output"},
+		Stdout: rejectingWriter{err: cause},
+	})
+	var failure *Failure
+	if !errors.As(err, &failure) || !failure.ProcessSucceeded || !errors.Is(err, cause) {
+		t.Fatalf("failure = %#v, error = %v", failure, err)
+	}
+}
+
+func TestFailureRecordsExitSignal(t *testing.T) {
+	err := Run(t.Context(), Spec{
+		Operation: "test signal failure", Executable: "sh", Arguments: []string{"-c", "kill -TERM $$"},
+	})
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.ExitSignal != syscall.SIGTERM || failure.ProcessSucceeded {
+		t.Fatalf("failure = %#v, error = %v", failure, err)
+	}
+}
+
 func TestManagedOperationAllowsAcronyms(t *testing.T) {
 	if err := Run(t.Context(), Spec{
 		Operation: "delete TAP interface", Executable: "sh", Arguments: []string{"-c", "exit 0"},
@@ -123,7 +151,7 @@ func TestUnsafeDebugDirectoryDoesNotReplaceCommandFailure(t *testing.T) {
 		t.Fatalf("failure = %#v, err = %v", failure, err)
 	}
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 9 || failure.LogErr == nil {
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 9 || failure.LogErr == nil || !errors.Is(err, internalerrors.ErrInformational) {
 		t.Fatalf("cause chain lost command or log error: %v", err)
 	}
 }
@@ -300,8 +328,12 @@ func TestOutputReturnsSuccessfulStdout(t *testing.T) {
 
 func TestCaptureBoundsOutputAndKeepsBothEnds(t *testing.T) {
 	buffer := newLockedBuffer(10)
-	_, _ = buffer.Write([]byte("0123456789ABC"))
-	_, _ = buffer.Write([]byte("XYZ"))
+	if _, err := buffer.Write([]byte("0123456789ABC")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := buffer.Write([]byte("XYZ")); err != nil {
+		t.Fatal(err)
+	}
 	got := buffer.Snapshot()
 	if string(got.Data) != "01234BCXYZ" || got.Total != 16 || got.PrefixBytes != 5 || !got.Truncated {
 		t.Fatalf("capture = %#v", got)

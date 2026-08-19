@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	internalerrors "github.com/awrenn/vm/internal/errors"
 )
 
 const DebugDirectoryEnvironment = "VM_SUBCOMMAND_DEBUG_DIR"
@@ -45,11 +47,13 @@ type Spec struct {
 // Failure preserves the subprocess error and any independent debug-log write
 // failure. Its Error method deliberately returns only the subprocess error.
 type Failure struct {
-	Err        error
-	Output     string
-	LogPath    string
-	LogProblem string
-	LogErr     error
+	Err              error
+	Output           string
+	ProcessSucceeded bool
+	ExitSignal       syscall.Signal
+	LogPath          string
+	LogProblem       string
+	LogErr           error
 }
 
 func (f *Failure) Error() string {
@@ -65,7 +69,7 @@ func (f *Failure) Unwrap() []error {
 	}
 	result := []error{f.Err}
 	if f.LogErr != nil {
-		result = append(result, f.LogErr)
+		result = append(result, errors.Join(internalerrors.ErrInformational, f.LogErr))
 	}
 	return result
 }
@@ -146,7 +150,12 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 	if err == nil {
 		return stdout.Bytes(), nil
 	}
-	failure := &Failure{Err: err, Output: string(combined.Snapshot().Data)}
+	failure := &Failure{Err: err, Output: string(combined.Snapshot().Data), ProcessSucceeded: command.ProcessState != nil && command.ProcessState.Success()}
+	if command.ProcessState != nil {
+		if status, ok := command.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			failure.ExitSignal = status.Signal()
+		}
+	}
 	if captureDebug {
 		path, problem, logErr := writeDebugLog(debugDirectory, spec, started, finished, command.ProcessState, combined.Snapshot(), err)
 		failure.LogPath, failure.LogProblem, failure.LogErr = path, problem, logErr

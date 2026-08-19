@@ -2,6 +2,7 @@ package diagnostic
 
 import (
 	"errors"
+	"log"
 	"reflect"
 	"strings"
 )
@@ -29,15 +30,20 @@ type Field struct {
 }
 
 // Error carries a user-facing message while retaining its underlying cause.
-// Error intentionally does not render Cause; callers may inspect it with
-// errors.Is/errors.As, and a future debug renderer may expose it explicitly.
+// Without an actionable hint, Error renders the cause as system-error context;
+// callers can suppress that rendering for sensitive causes while preserving
+// errors.Is and errors.As behavior.
 type Error struct {
 	Code    Code
 	Summary string
 	Fields  []Field
 	Hint    string
 	Cause   error
-	Related []error
+	// CauseSensitive suppresses default system-error rendering when the wrapped
+	// cause may contain secrets or resolved credentials. The cause remains
+	// available to errors.Is and errors.As.
+	CauseSensitive bool
+	Related        []error
 }
 
 type relatedError struct {
@@ -63,7 +69,7 @@ func (e *Error) Error() string {
 		return ""
 	}
 	var message strings.Builder
-	message.WriteString(e.Summary)
+	writeString(&message, e.Summary)
 	for _, field := range e.Fields {
 		writeField(&message, field)
 	}
@@ -75,29 +81,50 @@ func (e *Error) Error() string {
 		}
 	}
 	if e.Hint != "" {
-		message.WriteString("\n  hint: ")
-		message.WriteString(e.Hint)
+		writeString(&message, "\n  hint: ")
+		writeString(&message, e.Hint)
+	} else if e.Cause != nil && !e.CauseSensitive {
+		writeSystemError(&message, e.Cause)
 	}
 	return message.String()
+}
+
+func writeSystemError(message *strings.Builder, cause error) {
+	detail := strings.TrimSpace(cause.Error())
+	if detail == "" {
+		return
+	}
+	lines := strings.Split(detail, "\n")
+	if len(lines) == 1 {
+		writeField(message, Field{Label: "system error", Value: lines[0]})
+		return
+	}
+	writeField(message, Field{Label: "system error", Lines: lines})
 }
 
 func writeField(message *strings.Builder, field Field) {
 	if field.Label == "" || (field.Value == "" && len(field.Lines) == 0) {
 		return
 	}
-	message.WriteString("\n  ")
-	message.WriteString(field.Label)
-	message.WriteString(":")
+	writeString(message, "\n  ")
+	writeString(message, field.Label)
+	writeString(message, ":")
 	if field.Value != "" {
-		message.WriteString(" ")
-		message.WriteString(field.Value)
+		writeString(message, " ")
+		writeString(message, field.Value)
 	}
 	for _, line := range field.Lines {
 		if line == "" {
 			continue
 		}
-		message.WriteString("\n    ")
-		message.WriteString(line)
+		writeString(message, "\n    ")
+		writeString(message, line)
+	}
+}
+
+func writeString(message *strings.Builder, value string) {
+	if _, err := message.WriteString(value); err != nil {
+		log.Printf("diagnostic rendering failed: %v", err)
 	}
 }
 
@@ -208,6 +235,13 @@ func IsPrimary(err, target error) bool {
 		value := reflect.ValueOf(err)
 		if value.IsValid() && value.Type().Comparable() && err == target {
 			return true
+		}
+		// Error.Is deliberately exposes Related failures to errors.Is. They are
+		// not part of the primary path, so follow Cause directly here instead of
+		// invoking that matcher.
+		if structured, ok := err.(*Error); ok {
+			err = structured.Cause
+			continue
 		}
 		if wrapped, ok := err.(interface{ Unwrap() []error }); ok {
 			causes := wrapped.Unwrap()
