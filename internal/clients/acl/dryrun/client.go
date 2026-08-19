@@ -65,16 +65,36 @@ func (c *Client) AddFault(fault Fault) {
 	if fault.Point == "" {
 		fault.Point = BeforeEffect
 	}
-	if fault.Err == nil {
-		fault.Err = errors.New("injected ACL failure")
-	}
+	fault.Err = sentinel(fault.Err)
 	c.faults = append(c.faults, fault)
+}
+
+func sentinel(err error) error {
+	var typed *acl.Error
+	if errors.As(err, &typed) {
+		err = typed.Sentinel
+	}
+	switch err {
+	case acl.ErrContextCanceled,
+		acl.ErrExecutableNotFound,
+		acl.ErrInvalidInstallation,
+		acl.ErrResourceExhausted,
+		acl.ErrFailure,
+		acl.ErrPermissionDenied,
+		acl.ErrOperationNotSupported,
+		acl.ErrInformational,
+		acl.ErrLocalResource,
+		acl.ErrRetry:
+		return err
+	default:
+		return acl.ErrFailure
+	}
 }
 func (c *Client) GrantReadWrite(ctx context.Context, userID int, paths []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
-		return err
+		return &acl.Error{Operation: acl.OperationGrantReadWrite, Sentinel: acl.ErrContextCanceled, Cause: err}
 	}
 	c.calls++
 	sequence := len(c.actions) + 1
