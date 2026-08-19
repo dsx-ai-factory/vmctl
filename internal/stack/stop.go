@@ -1,0 +1,63 @@
+package stack
+
+import (
+	"context"
+	"errors"
+
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
+)
+
+// Stop validates the selected stack machines, then stops the running machines
+// in reverse dependency order.
+func (s StackService) Stop(ctx context.Context, config Config, selected []string) (Result, error) {
+	if s.Store == nil {
+		return Result{}, invalidStackOperation("stack store is unavailable")
+	}
+
+	wanted := make(map[string]bool, len(selected))
+	for _, name := range selected {
+		if _, ok := config.VMs[name]; !ok {
+			return Result{}, stackMachineNotFound(config.Name, name)
+		}
+		wanted[name] = true
+	}
+	order, err := config.VMOrder()
+	if err != nil {
+		return Result{}, err
+	}
+
+	machines := make([]domain.Machine, 0, len(order))
+	for index := len(order) - 1; index >= 0; index-- {
+		name := order[index]
+		if len(wanted) != 0 && !wanted[name] {
+			continue
+		}
+		machine, err := s.Store.Resolve(ctx, name)
+		if errors.Is(err, identifier.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		if machine.Stack != config.Name {
+			return Result{}, machineOwnershipError(name, config.Name, machine.Stack)
+		}
+		if machine.State != domain.MachineStopped {
+			machines = append(machines, machine)
+		}
+	}
+
+	if s.Runtime == nil {
+		return Result{}, invalidStackOperation("stack runtime is unavailable")
+	}
+	result := Result{}
+	for _, machine := range machines {
+		stopped, err := s.Runtime.StopMachine(ctx, machine.ID)
+		if err != nil {
+			return result, err
+		}
+		result.ResourceIDs = append(result.ResourceIDs, stopped.ID)
+	}
+	return result, nil
+}

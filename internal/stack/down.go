@@ -1,0 +1,122 @@
+package stack
+
+import (
+	"context"
+	"sort"
+
+	"github.com/awrenn/vm/internal/domain"
+)
+
+// Down validates stack ownership and network dependencies, then stops and
+// destroys owned machines before deleting owned networks.
+func (s StackService) Down(ctx context.Context, config Config, options DownOptions) (Result, error) {
+	if s.Store == nil {
+		return Result{}, invalidStackOperation("stack store is unavailable")
+	}
+	machines, err := s.Store.List(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	networks, err := s.Store.ListNetworks(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+
+	allOwnedMachines := make(map[string]domain.Machine)
+	for _, machine := range machines {
+		if machine.Stack == config.Name {
+			allOwnedMachines[machine.Name] = machine
+		}
+	}
+	allOwnedNetworks := make(map[string]domain.Network)
+	for _, network := range networks {
+		if network.Stack == config.Name {
+			allOwnedNetworks[network.Name] = network
+		}
+	}
+
+	machineScope := make(map[string]struct{}, len(config.VMs)+len(allOwnedMachines))
+	for name := range config.VMs {
+		machineScope[name] = struct{}{}
+	}
+	networkScope := make(map[string]struct{}, len(config.Networks)+len(allOwnedNetworks))
+	for localName, network := range config.Networks {
+		if !network.External {
+			networkScope[NetworkName(localName, network)] = struct{}{}
+		}
+	}
+	if options.RemoveOrphans {
+		for name := range allOwnedMachines {
+			machineScope[name] = struct{}{}
+		}
+		for name := range allOwnedNetworks {
+			networkScope[name] = struct{}{}
+		}
+	}
+
+	ownedMachines := make(map[string]domain.Machine, len(allOwnedMachines))
+	var orphanMachines []string
+	for name, machine := range allOwnedMachines {
+		if _, selected := machineScope[name]; selected {
+			ownedMachines[name] = machine
+		} else {
+			orphanMachines = append(orphanMachines, name)
+		}
+	}
+	ownedNetworks := make(map[string]domain.Network, len(allOwnedNetworks))
+	var orphanNetworks []string
+	for name, network := range allOwnedNetworks {
+		if _, selected := networkScope[name]; selected {
+			ownedNetworks[name] = network
+		} else {
+			orphanNetworks = append(orphanNetworks, name)
+		}
+	}
+	sort.Strings(orphanMachines)
+	sort.Strings(orphanNetworks)
+
+	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines, config.Name, options.RemoveOrphans); err != nil {
+		return Result{}, err
+	}
+	orderedMachines, err := orderedOwnedMachines(config, ownedMachines)
+	if err != nil {
+		return Result{}, err
+	}
+	networkNames := SortedKeys(ownedNetworks)
+	sort.Sort(sort.Reverse(sort.StringSlice(networkNames)))
+
+	if s.Runtime == nil {
+		return Result{}, invalidStackOperation("stack runtime is unavailable")
+	}
+	result := Result{OrphanMachines: orphanMachines, OrphanNetworks: orphanNetworks}
+	for _, machine := range orderedMachines {
+		if machine.State == domain.MachineStopped {
+			continue
+		}
+		var stopped domain.Machine
+		if options.Force {
+			stopped, err = s.Runtime.KillMachine(ctx, machine.ID)
+		} else {
+			stopped, err = s.Runtime.StopMachine(ctx, machine.ID)
+		}
+		if err != nil {
+			return result, err
+		}
+		result.ResourceIDs = append(result.ResourceIDs, stopped.ID)
+	}
+	for _, machine := range orderedMachines {
+		destroyed, err := s.Runtime.DestroyMachine(ctx, machine.ID)
+		if err != nil {
+			return result, err
+		}
+		result.ResourceIDs = append(result.ResourceIDs, destroyed.ID)
+	}
+	for _, name := range networkNames {
+		network := ownedNetworks[name]
+		if err := s.Runtime.DestroyNetwork(ctx, network, options); err != nil {
+			return result, err
+		}
+		result.ResourceIDs = append(result.ResourceIDs, network.ID)
+	}
+	return result, nil
+}

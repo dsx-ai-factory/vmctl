@@ -50,20 +50,21 @@ private operation snapshots.
 
 ## Stack operations
 
-`StackService.Up`, `Stop`, and `Down` resolve the complete affected set before
-their first effect and retain only private action lists.
+`StackService.Up`, `Stop`, and `Down` validate the complete affected set before
+their first effect and then perform their resource operations directly. They do
+not build or execute a separate workflow plan.
 
 - `Up` validates ownership and desired-machine drift, rechecks every expected
   present or absent resource, creates networks, creates or starts machines in
   dependency order, waits when requested, and finally inspects export drift.
 - `Stop` validates every selected machine before stopping machines in reverse
   dependency order.
-- `Down` snapshots the declared owned machines and networks, reports same-stack
+- `Down` selects the declared owned machines and networks, reports same-stack
   resources omitted from the file as retained orphans, validates pair and
-  attachment dependencies, rechecks the selected set, stops or kills machines
-  in reverse dependency order, destroys machines, and deletes networks in
-  deterministic reverse-name order. `--remove-orphans` expands the selected
-  and rechecked set to every resource carrying the stack ownership marker.
+  attachment dependencies, stops or kills machines in reverse dependency
+  order, destroys machines, and deletes networks in deterministic reverse-name
+  order. `--remove-orphans` expands the selected set to every resource carrying
+  the stack ownership marker.
 
 Stack work is intentionally not one transaction. Completed earlier effects
 remain visible when a later effect fails, and retry resumes from current saved
