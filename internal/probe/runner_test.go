@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
 )
 
 type fakeProvider struct {
@@ -264,6 +264,57 @@ type closeFailureConn struct {
 
 func (c closeFailureConn) Close() error { return errors.Join(c.Conn.Close(), c.err) }
 
+func TestSSHProviderReadsBannerWithoutConnectionDeadlineSupport(t *testing.T) {
+	serverErr := make(chan error, 1)
+	provider := SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			_, writeErr := server.Write([]byte("SSH-"))
+			serverErr <- errors.Join(writeErr, server.Close())
+		}()
+		return deadlineFailureConn{Conn: client, err: errors.New("deadline unsupported")}, nil
+	}}}
+
+	observation, err := provider.Check(t.Context(), domain.Machine{Name: "network", VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observation.Status != domain.ProbeHealthy || observation.Detail != "SSH banner received" {
+		t.Fatalf("observation = %#v, want healthy SSH banner", observation)
+	}
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSSHProviderStopsBannerReadAtTimeout(t *testing.T) {
+	client, server := net.Pipe()
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	provider := SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) { return client, nil }}}
+
+	started := time.Now()
+	observation, err := provider.Check(t.Context(), domain.Machine{Name: "network", VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(10 * time.Millisecond)})
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("Check() took %s, want less than 1s", elapsed)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Check() error = %v, want deadline exceeded", err)
+	}
+	if observation.Status != domain.ProbeUnhealthy || observation.Detail != "probe timed out" {
+		t.Fatalf("observation = %#v, want timed-out SSH probe", observation)
+	}
+	want := "SSH readiness response could not be read\n" +
+		"  machine: network\n" +
+		"  system error: context deadline exceeded"
+	if err.Error() != want {
+		t.Fatalf("Check() error = %q, want %q", err, want)
+	}
+}
+
 func TestProbeProvidersReportDeadlineConfigurationFailure(t *testing.T) {
 	deadlineErr := errors.New("deadline unsupported")
 	connection := func() net.Conn {
@@ -284,9 +335,6 @@ func TestProbeProvidersReportDeadlineConfigurationFailure(t *testing.T) {
 		detail  string
 		summary string
 	}{
-		{name: "SSH", check: func() (domain.ProbeObservation, error) {
-			return (SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) { return connection(), nil }}}).Check(ctx, domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
-		}, detail: "SSH readiness check setup failed", summary: "SSH readiness check could not be configured"},
 		{name: "cloud-init", check: func() (domain.ProbeObservation, error) {
 			provider := CloudInitProvider{Dialer: unixDialerFunc(func(context.Context, string, string) (net.Conn, error) { return connection(), nil })}
 			return provider.Check(ctx, domain.Machine{Runtime: &domain.Runtime{SerialPath: "/serial"}}, domain.ProbeSpec{})

@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"time"
 
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identity"
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 )
 
 type Dialer interface {
@@ -41,26 +41,14 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 			detail, cause := connectionReason(ctx, err)
 			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: detail}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "SSH readiness connection failed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: classifyProviderFailure(ErrTransportUnavailable, cause)}
 		}
-		deadline, ok := ctx.Deadline()
-		var deadlineErr error
-		if ok {
-			deadlineErr = conn.SetReadDeadline(deadline)
-		} else {
-			deadlineErr = conn.SetReadDeadline(time.Now().Add(spec.Timeout.Duration()))
-		}
-		if deadlineErr != nil {
-			observation := domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "SSH readiness check setup failed"}
-			cause := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "SSH readiness check could not be configured", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: classifyProviderFailure(ErrDependencyUnavailable, deadlineErr)}
-			return closeProbeResource(observation, cause, conn, "SSH readiness connection")
-		}
-		banner := make([]byte, 4)
-		if _, err := io.ReadFull(conn, banner); err != nil {
+		banner, err := readSSHBanner(ctx, conn, spec.Timeout.Duration())
+		if err != nil {
 			detail, cause := connectionReason(ctx, err)
 			observation := domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: detail}
 			failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "SSH readiness response could not be read", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: classifyProviderFailure(ErrTransportUnavailable, cause)}
 			return closeProbeResource(observation, failure, conn, "SSH readiness connection")
 		}
-		if string(banner) != "SSH-" {
+		if banner != "SSH-" {
 			failure := &diagnostic.Error{
 				Code: diagnostic.CodeUnavailable, Summary: "SSH readiness response is invalid",
 				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
@@ -116,4 +104,28 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 	}
 	code := result.ExitCode
 	return domain.ProbeObservation{Status: domain.ProbeUnhealthy, ExitCode: &code, Detail: fmt.Sprintf("command exited with status %d", code)}, nil
+}
+
+type sshBannerResult struct {
+	banner string
+	err    error
+}
+
+func readSSHBanner(ctx context.Context, conn io.Reader, timeout time.Duration) (string, error) {
+	readCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	result := make(chan sshBannerResult, 1)
+	go func() {
+		banner := make([]byte, 4)
+		_, err := io.ReadFull(conn, banner)
+		result <- sshBannerResult{banner: string(banner), err: err}
+	}()
+
+	select {
+	case <-readCtx.Done():
+		return "", readCtx.Err()
+	case result := <-result:
+		return result.banner, result.err
+	}
 }
