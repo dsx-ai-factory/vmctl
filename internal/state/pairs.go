@@ -132,8 +132,7 @@ func queryNetworkPairs(ctx context.Context, r sqlRunner, query string, args ...a
 	for rows.Next() {
 		pair, scanErr := scanNetworkPair(rows)
 		if scanErr != nil {
-			rows.Close()
-			return nil, scanErr
+			return nil, closeRows(scanErr, rows)
 		}
 		pairs = append(pairs, pair)
 	}
@@ -163,7 +162,7 @@ func scanNetworkPair(row scanner) (domain.NetworkPair, error) {
 		&pair.PersistentKeepalive, &pair.WireGuardMTU, &pair.InterfaceName,
 		&pair.NamespacePID, &exchangeState, &applyState, &pair.OfferDigest, &created, &updated)
 	if err != nil {
-		return pair, fmt.Errorf("decode network pair: %w", err)
+		return pair, stateDecodeError(fmt.Errorf("decode network pair: %w", err))
 	}
 	pair.LocalNetworkID, pair.RemoteNetworkID = localNetwork.String, remoteNetwork.String
 	pair.RemotePublicKey = remoteKey.String
@@ -176,7 +175,7 @@ func scanNetworkPair(row scanner) (domain.NetworkPair, error) {
 		pair.UpdatedAt, err = parseTime(updated)
 	}
 	if err != nil {
-		return pair, fmt.Errorf("decode network pair time: %w", err)
+		return pair, stateDecodeError(fmt.Errorf("decode network pair time: %w", err))
 	}
 	return pair, nil
 }
@@ -187,19 +186,24 @@ segment_id, vni, udp_port, mtu FROM network_pair_segments WHERE pair_id = ? ORDE
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var segments []domain.PairSegment
 	for rows.Next() {
 		var segment domain.PairSegment
 		var networkID sql.NullString
 		if err := rows.Scan(&segment.PairID, &networkID, &segment.NetworkName, &segment.SegmentID,
 			&segment.VNI, &segment.Port, &segment.MTU); err != nil {
-			return nil, err
+			return nil, closeRows(err, rows)
 		}
 		segment.NetworkID = networkID.String
 		segments = append(segments, segment)
 	}
-	return segments, rows.Err()
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close network pair segments: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read network pair segments: %w", err)
+	}
+	return segments, nil
 }
 
 func replacePairSegments(ctx context.Context, r sqlRunner, pairID string, segments []domain.PairSegment) error {

@@ -31,12 +31,16 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 		if err != nil {
 			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: connectionReason(ctx, err)}
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		deadline, ok := ctx.Deadline()
+		var deadlineErr error
 		if ok {
-			_ = conn.SetReadDeadline(deadline)
+			deadlineErr = conn.SetReadDeadline(deadline)
 		} else {
-			_ = conn.SetReadDeadline(time.Now().Add(spec.Timeout.Duration()))
+			deadlineErr = conn.SetReadDeadline(time.Now().Add(spec.Timeout.Duration()))
+		}
+		if deadlineErr != nil {
+			return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "SSH read deadline could not be configured"}
 		}
 		banner := make([]byte, 4)
 		if _, err := io.ReadFull(conn, banner); err != nil {
@@ -49,16 +53,16 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 	}
 	managedIdentity, err := identity.Ensure(filepath.Join(p.StateDir, "ssh"))
 	if err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "managed SSH identity is unavailable"}
 	}
-	executable := "vm"
+	var executable string
 	if p.Executable != nil {
 		executable, err = p.Executable()
 	} else {
 		executable, err = os.Executable()
 	}
 	if err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "vm executable could not be located"}
 	}
 	user := spec.User
 	if user == "" {

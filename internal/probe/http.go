@@ -27,13 +27,13 @@ func (p HTTPProvider) Check(ctx context.Context, machine domain.Machine, spec do
 	}
 	request, err := http.NewRequestWithContext(ctx, spec.Method, "http://vm"+spec.Path, nil)
 	if err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "HTTP probe request is invalid"}
 	}
 	response, err := client.Do(request)
 	if err != nil {
 		return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: connectionReason(ctx, err)}
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	detail := "HTTP " + strconv.Itoa(response.StatusCode)
 	if providerDetail := strings.TrimSpace(response.Header.Get("X-VM-Probe-Detail")); providerDetail != "" {
 		detail += ": " + providerDetail

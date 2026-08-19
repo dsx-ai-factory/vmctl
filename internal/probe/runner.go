@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -48,7 +49,7 @@ func (r Runner) Check(ctx context.Context, machine domain.Machine, kind string) 
 			return observation
 		}
 		if !waitInterval(ctx, spec.Interval.Duration()) {
-			return r.observation(machine, kind, domain.ProbeUnhealthy, ctx.Err().Error(), nil)
+			return r.observation(machine, kind, domain.ProbeUnhealthy, probeContextReason(ctx), nil)
 		}
 	}
 	return observation
@@ -87,7 +88,7 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 			online = false
 		}
 		if !waitInterval(ctx, spec.Interval.Duration()) {
-			observation = r.observation(machine, kind, domain.ProbeUnhealthy, ctx.Err().Error(), nil)
+			observation = r.observation(machine, kind, domain.ProbeUnhealthy, probeContextReason(ctx), nil)
 			summary := "machine did not become " + map[string]string{"readiness": "ready", "health": "healthy"}[kind] + " before the timeout"
 			return observation, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "provider", Value: spec.Provider}, {Label: "last status", Value: observation.Detail}}, Hint: fmt.Sprintf("run 'vm health %s' and inspect the machine console", machine.Name), Cause: ctx.Err()}
 		}
@@ -149,16 +150,21 @@ func BoundDetail(value string) string {
 
 func connectionReason(ctx context.Context, err error) string {
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
-		return "connection timed out"
+		return probeContextReason(ctx)
 	}
-	var op *net.OpError
-	if errors.As(err, &op) {
-		if strings.Contains(strings.ToLower(op.Err.Error()), "refused") {
-			return "connection refused"
-		}
-	}
-	if strings.Contains(strings.ToLower(err.Error()), "refused") {
+	if errors.Is(err, syscall.ECONNREFUSED) {
 		return "connection refused"
 	}
+	var networkError net.Error
+	if errors.As(err, &networkError) && networkError.Timeout() {
+		return "connection timed out"
+	}
 	return "connection unavailable"
+}
+
+func probeContextReason(ctx context.Context) string {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return "probe canceled"
+	}
+	return "probe timed out"
 }

@@ -96,7 +96,7 @@ func (s CredentialStore) read() (credentialFile, error) {
 	return contents, nil
 }
 
-func (s CredentialStore) write(contents credentialFile) error {
+func (s CredentialStore) write(contents credentialFile) (returnErr error) {
 	directory := filepath.Dir(s.Path)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return fmt.Errorf("create registry credential directory: %w", err)
@@ -114,10 +114,14 @@ func (s CredentialStore) write(contents credentialFile) error {
 		return fmt.Errorf("create temporary registry credential file: %w", err)
 	}
 	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
+	defer func() {
+		if cleanupErr := os.Remove(temporaryPath); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("remove temporary registry credential file: %w", cleanupErr))
+		}
+	}()
 	if err := temporary.Chmod(0o600); err != nil {
-		temporary.Close()
-		return fmt.Errorf("secure temporary registry credential file: %w", err)
+		primary := fmt.Errorf("secure temporary registry credential file: %w", err)
+		return errors.Join(primary, temporary.Close())
 	}
 	writeErr := error(nil)
 	if _, err := temporary.Write(data); err != nil {

@@ -20,6 +20,10 @@ State-directory precedence, from highest to lowest, is:
 3. `VM_STATE_DIR` in the process environment.
 4. The platform user configuration directory.
 
+The CLI resolves this precedence before constructing the state store, managed
+network runtimes, or state-bound probe providers. No state-dependent service is
+first constructed against a lower-precedence path and then rebound.
+
 An explicit `--state-dir` bypasses project-config loading, providing a recovery
 path if a project file is invalid. Unknown keys, empty values, malformed YAML,
 and multiple YAML documents fail closed. Paths are not subject to shell or

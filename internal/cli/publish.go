@@ -32,7 +32,7 @@ func (c *CLI) publish(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintf(c.Stdout, "%s:%d -> %s:%d/%s\n", result.Publication.ListenAddress, result.Publication.HostPort, result.Machine.Name, result.Publication.GuestPort, result.Publication.Protocol)
+	_, _ = fmt.Fprintf(c.Stdout, "%s:%d -> %s:%d/%s\n", result.Publication.ListenAddress, result.Publication.HostPort, result.Machine.Name, result.Publication.GuestPort, result.Publication.Protocol)
 	return 0
 }
 
@@ -53,7 +53,7 @@ func (c *CLI) unpublish(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintf(c.Stdout, "%s:%d/%s\n", result.Publication.ListenAddress, result.Publication.HostPort, result.Publication.Protocol)
+	_, _ = fmt.Fprintf(c.Stdout, "%s:%d/%s\n", result.Publication.ListenAddress, result.Publication.HostPort, result.Publication.Protocol)
 	return 0
 }
 
@@ -73,10 +73,10 @@ func (c *CLI) publishList(ctx context.Context, args []string) int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "HOST\tMACHINE\tGUEST\tPROTOCOL")
+	_, _ = fmt.Fprintln(w, "HOST\tMACHINE\tGUEST\tPROTOCOL")
 	for _, result := range publications {
 		publication := result.Publication
-		fmt.Fprintf(w, "%s:%d\t%s\t%d\t%s\n", publication.ListenAddress, publication.HostPort, result.Machine.Name, publication.GuestPort, publication.Protocol)
+		_, _ = fmt.Fprintf(w, "%s:%d\t%s\t%d\t%s\n", publication.ListenAddress, publication.HostPort, result.Machine.Name, publication.GuestPort, publication.Protocol)
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)

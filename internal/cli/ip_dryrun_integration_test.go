@@ -17,7 +17,7 @@ import (
 
 func TestCLINetworkExportLifecycleUsesDryIPWithRealState(t *testing.T) {
 	store := state.New(t.TempDir())
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: time.Now().UTC()}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func TestCLINetworkExportLifecycleUsesDryIPWithRealState(t *testing.T) {
 
 func TestCLIIPFailureBeforeEffectRollsBackIntentAndNamespace(t *testing.T) {
 	store := state.New(t.TempDir())
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: time.Now().UTC()}
 	if err := store.AddNetwork(t.Context(), network); err != nil {
 		t.Fatal(err)

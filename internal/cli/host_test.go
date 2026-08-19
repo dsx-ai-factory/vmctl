@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -15,6 +17,7 @@ type fakeHostSetup struct {
 	setup      host.SetupOptions
 	depsCalls  int
 	setups     int
+	err        error
 }
 
 type fakeHostReadiness struct {
@@ -30,13 +33,46 @@ func (f *fakeHostSetup) Dependencies(_ context.Context, boolValue, buildTools bo
 	f.depsCalls++
 	f.installed = boolValue
 	f.buildTools = buildTools
-	return nil
+	return f.err
 }
 
 func (f *fakeHostSetup) Setup(_ context.Context, options host.SetupOptions) error {
 	f.setups++
 	f.setup = options
-	return nil
+	return f.err
+}
+
+func TestHostCommandClassifiesUnexpectedBackendError(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	backend := &fakeHostSetup{err: diagnostic.WithRelated(
+		fmt.Errorf("inspect custom backend: %w", errors.New("protocol response 57")),
+		&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cleanup failed"},
+	)}
+	c := New(&stdout, &stderr)
+	c.HostSetup = backend
+
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "host", "deps"}); code != 1 {
+		t.Fatalf("Run() code = %d, want 1", code)
+	}
+	want := "vm: inspect custom backend: protocol response 57\n  command: vm host deps\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestSecondaryInvalidInputFailureDoesNotChangeOperationalExitCode(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	primary := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host backend is unavailable"}
+	secondary := &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "cleanup input was invalid"}
+	c := New(&stdout, &stderr)
+	c.HostSetup = &fakeHostSetup{err: diagnostic.WithRelated(primary, secondary)}
+
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "host", "deps"}); code != 1 {
+		t.Fatalf("Run() code = %d, want operational status 1", code)
+	}
+	if got, want := stderr.String(), "vm: host backend is unavailable\n"; got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
+	}
 }
 
 func TestHostDepsAndSetupDispatch(t *testing.T) {

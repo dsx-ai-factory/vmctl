@@ -35,12 +35,16 @@ func (m qmpMonitor) HumanMonitorCommand(ctx context.Context, socket, command str
 	return output, nil
 }
 
-func (m qmpMonitor) execute(ctx context.Context, socket, command string, arguments map[string]any) (json.RawMessage, error) {
+func (m qmpMonitor) execute(ctx context.Context, socket, command string, arguments map[string]any) (_ json.RawMessage, returnErr error) {
 	conn, err := m.dial(ctx, "unix", socket)
 	if err != nil {
 		return nil, fmt.Errorf("connect QMP: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close QMP connection: %w", closeErr))
+		}
+	}()
 	if deadline, ok := ctx.Deadline(); ok {
 		if err := conn.SetDeadline(deadline); err != nil {
 			return nil, fmt.Errorf("set QMP deadline: %w", err)

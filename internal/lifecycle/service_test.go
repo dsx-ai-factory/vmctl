@@ -17,8 +17,6 @@ type fakeBackend struct {
 	unpublishErr error
 }
 
-type fakeNetwork struct{}
-
 type catalogNetwork struct{ store *state.Store }
 
 func (n catalogNetwork) Prepare(ctx context.Context, _ domain.Machine) (domain.NetworkAttachment, error) {
@@ -30,12 +28,6 @@ func (n catalogNetwork) Release(ctx context.Context, _ domain.NetworkAttachment)
 	return err
 }
 func (catalogNetwork) Destroy(context.Context, domain.Network) error { return nil }
-
-func (fakeNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
-	return domain.NetworkAttachment{}, nil
-}
-func (fakeNetwork) Release(context.Context, domain.NetworkAttachment) error { return nil }
-func (fakeNetwork) Destroy(context.Context, domain.Network) error           { return nil }
 
 func (b *fakeBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
 	b.commands = append(b.commands, "start")

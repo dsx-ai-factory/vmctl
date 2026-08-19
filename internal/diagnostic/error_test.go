@@ -2,6 +2,7 @@ package diagnostic
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"strings"
 	"testing"
@@ -86,6 +87,58 @@ func TestErrorRetainsPrimaryAndRelatedCauses(t *testing.T) {
 	}
 }
 
+func TestWithRelatedPreservesStructuredRenderingAndAllCauses(t *testing.T) {
+	primaryCause := errors.New("primary")
+	cleanupCause := errors.New("cleanup")
+	primary := &Error{Code: CodeUnavailable, Summary: "resource update failed", Cause: primaryCause}
+
+	combined := WithRelated(primary, cleanupCause)
+	if got, want := combined.Error(), "resource update failed"; got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	if !errors.Is(combined, primaryCause) || !errors.Is(combined, cleanupCause) {
+		t.Fatalf("combined error does not retain all causes: %v", combined)
+	}
+}
+
+func TestWithRelatedPreservesRawPrimaryRendering(t *testing.T) {
+	primary := errors.New("primary failure")
+	cleanup := &Error{Code: CodeUnavailable, Summary: "cleanup failed"}
+	combined := WithRelated(primary, cleanup)
+
+	if got, want := combined.Error(), primary.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+	if Primary(combined) != nil {
+		t.Fatal("secondary diagnostic was mistaken for the primary failure")
+	}
+	if !errors.Is(combined, primary) || !errors.Is(combined, cleanup) {
+		t.Fatalf("combined error does not retain all causes: %v", combined)
+	}
+}
+
+func TestPrimaryFollowsFirstJoinedCause(t *testing.T) {
+	primary := &Error{Code: CodeConflict, Summary: "primary failure"}
+	cleanup := &Error{Code: CodeUnavailable, Summary: "cleanup failed"}
+	if got := Primary(errors.Join(fmt.Errorf("wrapped: %w", primary), cleanup)); got != primary {
+		t.Fatalf("Primary() = %#v, want %#v", got, primary)
+	}
+	if got := Primary(errors.Join(errors.New("raw primary"), cleanup)); got != nil {
+		t.Fatalf("Primary() selected secondary diagnostic %#v", got)
+	}
+}
+
+func TestIsPrimaryIgnoresRelatedSentinel(t *testing.T) {
+	primary := errors.New("primary failure")
+	combined := errors.Join(primary, fs.ErrPermission)
+	if IsPrimary(combined, fs.ErrPermission) {
+		t.Fatal("secondary permission error was mistaken for the primary failure")
+	}
+	if !IsPrimary(fmt.Errorf("inspect file: %w", fs.ErrPermission), fs.ErrPermission) {
+		t.Fatal("wrapped primary permission error was not matched")
+	}
+}
+
 func TestIsCodeTraversesMultipleCauses(t *testing.T) {
 	err := &Error{
 		Code:    CodeInternal,
@@ -94,6 +147,13 @@ func TestIsCodeTraversesMultipleCauses(t *testing.T) {
 	}
 	if !IsCode(err, CodeTimeout) {
 		t.Fatal("related diagnostic code is not discoverable")
+	}
+}
+
+func TestIsCodeTraversesJoinedErrors(t *testing.T) {
+	err := errors.Join(errors.New("first"), &Error{Code: CodeTimeout, Summary: "timed out"})
+	if !IsCode(err, CodeTimeout) {
+		t.Fatal("joined diagnostic code is not discoverable")
 	}
 }
 

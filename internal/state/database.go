@@ -110,7 +110,7 @@ func (s *Store) database(ctx context.Context) (*sql.DB, error) {
 	return db, nil
 }
 
-func (s *Store) initialize(ctx context.Context) (*sql.DB, error) {
+func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr error) {
 	if s.dir == "" {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path"}}}
 	}
@@ -120,10 +120,41 @@ func (s *Store) initialize(ctx context.Context) (*sql.DB, error) {
 		return nil, err
 	}
 	keepDirectory := false
+	var lock, databaseFile *os.File
+	locked := false
 	defer func() {
-		if !keepDirectory {
-			directory.Close() //nolint:errcheck
+		var cleanupErrors []error
+		if databaseFile != nil {
+			cleanupErrors = append(cleanupErrors, databaseFile.Close())
 		}
+		if locked {
+			cleanupErrors = append(cleanupErrors, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+		}
+		if lock != nil {
+			cleanupErrors = append(cleanupErrors, lock.Close())
+		}
+		if !keepDirectory {
+			cleanupErrors = append(cleanupErrors, directory.Close())
+		}
+		cleanupErr := errors.Join(cleanupErrors...)
+		if cleanupErr == nil {
+			return
+		}
+		cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database initialization cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: s.dir}, {Label: "stage", Value: "close initialization files or release the state lock"}}, Cause: cleanupErr}
+		if returnErr != nil {
+			returnErr = diagnostic.WithRelated(returnErr, cleanup)
+			return
+		}
+		if database != nil {
+			cleanup = diagnostic.WithRelated(cleanup, database.Close()).(*diagnostic.Error)
+			database = nil
+		}
+		if keepDirectory {
+			cleanup = diagnostic.WithRelated(cleanup, directory.Close()).(*diagnostic.Error)
+			keepDirectory = false
+			s.directory = nil
+		}
+		returnErr = cleanup
 	}()
 	if sudo {
 		info, err := directory.Stat()
@@ -135,19 +166,18 @@ func (s *Store) initialize(ctx context.Context) (*sql.DB, error) {
 			return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state directory is not owned by the invoking user", Fields: []diagnostic.Field{{Label: "expected path", Value: s.dir}, {Label: "expected owner", Value: strconv.Itoa(owner.uid)}, {Label: "observed owner", Value: strconv.FormatUint(uint64(stat.Uid), 10)}}, Hint: "correct the directory ownership before running vm with sudo"}
 		}
 	}
-	lock, err := openStateFile(directory, s.dir, lockName, "state lock cannot be opened", syscall.O_CREAT|syscall.O_RDWR, 0o600)
+	lock, err = openStateFile(directory, s.dir, lockName, "state lock cannot be opened", syscall.O_CREAT|syscall.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	if err := lock.Chmod(0o600); err != nil {
-		lock.Close() //nolint:errcheck
 		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state lock permissions cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "expected permissions", Value: "0600"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
 	}
-	defer lock.Close()
 	lockDeadline := time.Now().Add(5 * time.Second)
 	for {
 		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
+			locked = true
 			break
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(lockDeadline) {
@@ -159,17 +189,14 @@ func (s *Store) initialize(ctx context.Context) (*sql.DB, error) {
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN) //nolint:errcheck
-
 	if err := validateOptionalStateFiles(directory, s.dir, databaseName+"-wal", databaseName+"-shm"); err != nil {
 		return nil, err
 	}
 	databasePath := filepath.Join(s.dir, databaseName)
-	databaseFile, err := openStateFile(directory, s.dir, databaseName, "state database cannot be opened", syscall.O_CREAT|syscall.O_RDWR, 0o600)
+	databaseFile, err = openStateFile(directory, s.dir, databaseName, "state database cannot be opened", syscall.O_CREAT|syscall.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	defer databaseFile.Close()
 	if err := databaseFile.Chmod(0o600); err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state database permissions cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: databasePath}, {Label: "expected permissions", Value: "0600"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
 	}
@@ -179,25 +206,23 @@ func (s *Store) initialize(ctx context.Context) (*sql.DB, error) {
 		return nil, err
 	}
 	if err := initializeSchemaAt(ctx, db, databasePath); err != nil {
-		db.Close()
-		var structured *diagnostic.Error
-		if errors.As(err, &structured) {
-			return nil, err
+		closeErr := db.Close()
+		if diagnostic.Primary(err) != nil {
+			return nil, diagnostic.WithRelated(err, closeErr)
 		}
-		return nil, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "state database migration failed", Fields: []diagnostic.Field{{Label: "source", Value: databasePath}}, Hint: "preserve the database and retry with a compatible vm version", Cause: err}
+		primary := &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "state database migration failed", Fields: []diagnostic.Field{{Label: "source", Value: databasePath}}, Hint: "preserve the database and retry with a compatible vm version", Cause: err}
+		return nil, diagnostic.WithRelated(primary, closeErr)
 	}
 	if err := validateOptionalStateFiles(directory, s.dir, databaseName, databaseName+"-wal", databaseName+"-shm"); err != nil {
-		db.Close()
-		return nil, err
+		return nil, diagnostic.WithRelated(err, db.Close())
+	}
+	if err := s.restoreSudoOwnership(); err != nil {
+		return nil, diagnostic.WithRelated(err, db.Close())
 	}
 	s.directory = directory
-	if err := s.restoreSudoOwnership(); err != nil {
-		db.Close()
-		s.directory = nil
-		return nil, err
-	}
 	keepDirectory = true
-	return db, nil
+	database = db
+	return database, nil
 }
 
 func statePathError(summary, path string, cause error) error {
@@ -283,8 +308,8 @@ func (s *Store) restoreSudoOwnership() error {
 			return err
 		}
 		if err := file.Chown(owner.uid, owner.gid); err != nil {
-			file.Close() //nolint:errcheck
-			return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "stage", Value: "restore invoking-user ownership"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
+			primary := &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "stage", Value: "restore invoking-user ownership"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
+			return diagnostic.WithRelated(primary, file.Close())
 		}
 		if err := file.Close(); err != nil {
 			return statePathError("state file cannot be accessed", path, err)
@@ -306,8 +331,7 @@ func openDatabaseAt(ctx context.Context, accessPath, displayPath string) (*sql.D
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
-		return nil, databaseOpenError(displayPath, err)
+		return nil, diagnostic.WithRelated(databaseOpenError(displayPath, err), db.Close())
 	}
 	return db, nil
 }
@@ -385,13 +409,24 @@ func withImmediate(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) (e
 	if err != nil {
 		return stateUpdateError("open transaction", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			cleanup := stateUpdateError("close transaction", closeErr)
+			if err == nil {
+				err = cleanup
+			} else {
+				err = diagnostic.WithRelated(err, cleanup)
+			}
+		}
+	}()
 	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
 		return stateUpdateError("begin transaction", err)
 	}
 	defer func() {
 		if err != nil {
-			_, _ = conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`)
+			if _, rollbackErr := conn.ExecContext(context.WithoutCancel(ctx), `ROLLBACK`); rollbackErr != nil {
+				err = diagnostic.WithRelated(err, stateUpdateError("roll back transaction", rollbackErr))
+			}
 		}
 	}()
 	if err = fn(conn); err != nil {
@@ -408,31 +443,42 @@ func withRead[T any](ctx context.Context, db *sql.DB, fn func(sqlRunner) (T, err
 	if err != nil {
 		return result, stateReadError("begin transaction", err)
 	}
-	defer tx.Rollback() //nolint:errcheck
+	defer func() {
+		if err == nil {
+			return
+		}
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = readRollbackError(err, rollbackErr)
+		}
+	}()
 	result, err = fn(tx)
 	if err != nil {
-		return result, stateReadError("read records", err)
+		err = stateReadError("read records", err)
+		return result, err
 	}
-	if err := tx.Commit(); err != nil {
-		return result, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "saved state read could not be completed", Fields: []diagnostic.Field{{Label: "operation", Value: "finish read transaction"}, {Label: "reason", Value: normalizedDatabaseReason(err)}}, Hint: databaseRecoveryHint(err), Cause: err}
+	if commitErr := tx.Commit(); commitErr != nil {
+		err = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "saved state read could not be completed", Fields: []diagnostic.Field{{Label: "operation", Value: "finish read transaction"}, {Label: "reason", Value: normalizedDatabaseReason(commitErr)}}, Hint: databaseRecoveryHint(commitErr), Cause: commitErr}
+		return result, err
 	}
 	return result, nil
 }
 
+func readRollbackError(primary, rollback error) error {
+	return diagnostic.WithRelated(primary, stateReadError("roll back read transaction", rollback))
+}
+
 func stateUpdateError(operation string, cause error) error {
-	var structured *diagnostic.Error
-	if errors.As(cause, &structured) {
+	if diagnostic.Primary(cause) != nil {
 		return cause
 	}
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "saved state cannot be updated", Fields: []diagnostic.Field{{Label: "operation", Value: operation}, {Label: "reason", Value: normalizedDatabaseReason(cause)}}, Hint: databaseRecoveryHint(cause), Cause: cause}
 }
 
 func stateReadError(operation string, cause error) error {
-	var structured *diagnostic.Error
-	if errors.As(cause, &structured) {
+	if diagnostic.Primary(cause) != nil {
 		return cause
 	}
-	if message := strings.ToLower(cause.Error()); strings.Contains(message, "decode") || strings.Contains(message, "invalid") {
+	if errors.Is(cause, errInvalidStateRow) {
 		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "saved state is invalid", Fields: []diagnostic.Field{{Label: "invalid field", Value: "database row"}}, Hint: "restore the state database from a valid backup", Cause: cause}
 	}
 	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "saved state cannot be read", Fields: []diagnostic.Field{{Label: "operation", Value: operation}, {Label: "reason", Value: normalizedDatabaseReason(cause)}}, Hint: databaseRecoveryHint(cause), Cause: cause}

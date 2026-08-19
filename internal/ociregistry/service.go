@@ -142,8 +142,8 @@ func (s Service) Pull(ctx context.Context, reference name.Reference, destination
 	}
 	destinationFile, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		compressed.Close()
-		return Metadata{}, fmt.Errorf("create downloaded vm image artifact: %w", err)
+		primary := fmt.Errorf("create downloaded vm image artifact: %w", err)
+		return Metadata{}, errors.Join(primary, compressed.Close())
 	}
 	written, copyErr := io.Copy(destinationFile, compressed)
 	if copyErr == nil {

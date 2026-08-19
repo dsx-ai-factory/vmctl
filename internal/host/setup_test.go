@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	acldry "github.com/awrenn/vm/internal/tool/acl/dryrun"
 	apparmordry "github.com/awrenn/vm/internal/tool/apparmor/dryrun"
 	"github.com/awrenn/vm/internal/tool/apt"
@@ -24,6 +25,10 @@ type setupTools struct {
 	modules  *moduledry.Client
 	acl      *acldry.Client
 }
+
+type hostFailWriter struct{ err error }
+
+func (w hostFailWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupManager, setupTools) {
 	t.Helper()
@@ -57,6 +62,51 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	}
 	if len(tools.apt.Actions()) != 0 || !strings.Contains(stdout.String(), "wireguard-tools") || !strings.Contains(stdout.String(), "No changes made") {
 		t.Fatalf("actions = %#v, output = %q", tools.apt.Actions(), stdout.String())
+	}
+}
+
+func TestDependenciesReportsOutputFailure(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("closed output")
+	manager.Stdout = hostFailWriter{err: cause}
+
+	err := manager.Dependencies(t.Context(), false, false)
+	if !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
+		t.Fatalf("Dependencies() error = %v", err)
+	}
+	if got, want := err.Error(), "host setup output could not be written\n  stream: standard output"; got != want {
+		t.Fatalf("error = %q, want %q", got, want)
+	}
+	if len(tools.apt.Actions()) != 0 {
+		t.Fatalf("apt actions = %#v, want none", tools.apt.Actions())
+	}
+}
+
+func TestSetupDoesNotTreatDeviceInspectionFailureAsAbsence(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
+	inspectionErr := errors.New("device metadata unavailable")
+	manager.Stat = func(path string) (os.FileInfo, error) {
+		if strings.HasSuffix(path, "/dev/kvm") {
+			return nil, inspectionErr
+		}
+		return nil, os.ErrNotExist
+	}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true})
+	if !errors.Is(err, inspectionErr) {
+		t.Fatalf("Setup error = %v, want device inspection failure", err)
+	}
+	want := "VM device could not be inspected\n" +
+		"  expected path: /dev/kvm\n" +
+		"  reason: filesystem operation failed\n" +
+		"  hint: inspect the path ownership and permissions before retrying"
+	if got := err.Error(); got != want {
+		t.Fatalf("Setup error = %q, want %q", got, want)
+	}
+	if len(tools.acl.Actions()) != 0 {
+		t.Fatalf("ACL actions = %#v, want none", tools.acl.Actions())
 	}
 }
 

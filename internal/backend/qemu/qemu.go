@@ -35,13 +35,19 @@ func (b *Backend) tool() toolqemu.Client {
 	return toolqemu.NewLive("")
 }
 
-func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
+func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (_ *domain.Runtime, returnErr error) {
+	started := false
 	for _, nic := range attachment.NICs {
 		if nic.TapFile != nil {
-			defer nic.TapFile.Close()
+			defer func(file *os.File) {
+				if closeErr := file.Close(); closeErr != nil && !started && returnErr != nil {
+					returnErr = diagnostic.WithRelated(returnErr, fmt.Errorf("close TAP descriptor: %w", closeErr))
+				}
+				// QEMU duplicates the descriptor before Start returns. Once it is
+				// running, a parent close failure cannot safely make Start fail.
+			}(nic.TapFile)
 		}
 	}
-	started := false
 	holders := make(map[int]struct{})
 	for _, nic := range attachment.NICs {
 		if nic.NamespaceHolderPID > 0 {
@@ -53,7 +59,9 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 			return
 		}
 		for pid := range holders {
-			_ = syscall.Kill(pid, syscall.SIGTERM)
+			if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) && returnErr != nil {
+				returnErr = diagnostic.WithRelated(returnErr, fmt.Errorf("stop network namespace holder %d: %w", pid, err))
+			}
 		}
 	}()
 	request := startRequest(machine, attachment, options)

@@ -87,10 +87,7 @@ func TestLiveObservesTypedPeerStatistics(t *testing.T) {
 	)}
 	client := &Live{links: links, runner: runner}
 	configured := testConfigureRequest()
-	observed, err := client.Observe(t.Context(), ObserveRequest{
-		PairID: configured.PairID, NamespacePID: configured.NamespacePID,
-		Interface: configured.Interface, Peer: configured.Peer, Segments: configured.Segments,
-	})
+	observed, err := client.Observe(t.Context(), ObserveRequest(configured))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,10 +102,7 @@ func TestLiveObservationKeepsLinkFailureWhenPeerIsAbsent(t *testing.T) {
 	links := &recordingLinks{overlay: toolip.OverlayObservation{State: toolip.OverlayPartial, Detail: "vxlan-detached"}}
 	client := &Live{links: links, runner: &recordingRunner{output: []byte("private\tpublic\t51820\toff\n")}}
 	configured := testConfigureRequest()
-	observed, err := client.Observe(t.Context(), ObserveRequest{
-		PairID: configured.PairID, NamespacePID: configured.NamespacePID,
-		Interface: configured.Interface, Peer: configured.Peer, Segments: configured.Segments,
-	})
+	observed, err := client.Observe(t.Context(), ObserveRequest(configured))
 	if err != nil {
 		t.Fatal(err)
 	}

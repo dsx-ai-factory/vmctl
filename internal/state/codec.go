@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"time"
@@ -22,6 +23,12 @@ cpu_model, nic_model, firmware, cpus, memory_mib, network_name, mac, ip,
 allow_egress, boot_once_network, vsock_cid, ssh_user, state, created_at, stack,
 config_drive_path`
 
+var errInvalidStateRow = errors.New("invalid saved state row")
+
+func stateDecodeError(cause error) error {
+	return fmt.Errorf("%w: %w", errInvalidStateRow, cause)
+}
+
 func listMachines(ctx context.Context, r sqlRunner) ([]domain.Machine, error) {
 	return queryMachines(ctx, r, `SELECT `+machineColumns+` FROM machines ORDER BY created_at, id`)
 }
@@ -35,8 +42,7 @@ func queryMachines(ctx context.Context, r sqlRunner, query string, args ...any) 
 	for rows.Next() {
 		machine, err := scanMachine(rows)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return nil, closeRows(err, rows)
 		}
 		machines = append(machines, machine)
 	}
@@ -72,7 +78,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 		&machine.ConfigDrivePath,
 	)
 	if err != nil {
-		return machine, fmt.Errorf("decode machine row: %w", err)
+		return machine, stateDecodeError(fmt.Errorf("decode machine row: %w", err))
 	}
 	if backingImageID.Valid {
 		machine.BackingImageID = backingImageID.String
@@ -82,7 +88,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 	machine.State = domain.MachineState(state)
 	machine.CreatedAt, err = parseTime(createdAt)
 	if err != nil {
-		return machine, fmt.Errorf("decode machine %q creation time: %w", machine.Name, err)
+		return machine, stateDecodeError(fmt.Errorf("decode machine %q creation time: %w", machine.Name, err))
 	}
 	return machine, nil
 }
@@ -96,8 +102,8 @@ FROM machine_environment WHERE machine_id = ? ORDER BY name`, machine.ID)
 	for environmentRows.Next() {
 		var name, value string
 		if err := environmentRows.Scan(&name, &value); err != nil {
-			environmentRows.Close()
-			return fmt.Errorf("decode environment for machine %q: %w", machine.Name, err)
+			primary := stateDecodeError(fmt.Errorf("decode environment for machine %q: %w", machine.Name, err))
+			return closeRows(primary, environmentRows)
 		}
 		if machine.Env == nil {
 			machine.Env = make(map[string]string)
@@ -118,8 +124,8 @@ FROM machine_port_publications WHERE machine_id = ? ORDER BY protocol, host_port
 	for publicationRows.Next() {
 		var publication domain.PortPublication
 		if err := publicationRows.Scan(&publication.ListenAddress, &publication.HostPort, &publication.GuestPort, &publication.Protocol); err != nil {
-			publicationRows.Close()
-			return fmt.Errorf("decode port publication for machine %q: %w", machine.Name, err)
+			primary := stateDecodeError(fmt.Errorf("decode port publication for machine %q: %w", machine.Name, err))
+			return closeRows(primary, publicationRows)
 		}
 		machine.Publications = append(machine.Publications, publication)
 	}
@@ -137,8 +143,8 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	for nicRows.Next() {
 		var nic domain.MachineNIC
 		if err := nicRows.Scan(&nic.NetworkID, &nic.NetworkName, &nic.MAC, &nic.IP); err != nil {
-			nicRows.Close()
-			return fmt.Errorf("decode NIC for machine %q: %w", machine.Name, err)
+			primary := stateDecodeError(fmt.Errorf("decode NIC for machine %q: %w", machine.Name, err))
+			return closeRows(primary, nicRows)
 		}
 		machine.NICs = append(machine.NICs, nic)
 	}
@@ -164,8 +170,8 @@ FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		for runtimeRows.Next() {
 			var nic domain.RuntimeNIC
 			if scanErr := runtimeRows.Scan(&nic.NetworkID, &nic.Tap, &nic.NamespacePID); scanErr != nil {
-				runtimeRows.Close()
-				return fmt.Errorf("decode runtime NIC for machine %q: %w", machine.Name, scanErr)
+				primary := stateDecodeError(fmt.Errorf("decode runtime NIC for machine %q: %w", machine.Name, scanErr))
+				return closeRows(primary, runtimeRows)
 			}
 			runtime.NICs = append(runtime.NICs, nic)
 		}
@@ -188,13 +194,13 @@ FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 FROM machine_probe_configs WHERE machine_id = ?`, machine.ID).Scan(&imageProbes, &override, &probes)
 	if err == nil {
 		if err := decodeOptionalJSON(imageProbes, &machine.ImageProbes); err != nil {
-			return fmt.Errorf("decode image probes for machine %q: %w", machine.Name, err)
+			return stateDecodeError(fmt.Errorf("decode image probes for machine %q: %w", machine.Name, err))
 		}
 		if err := decodeOptionalJSON(override, &machine.ProbeOverride); err != nil {
-			return fmt.Errorf("decode probe override for machine %q: %w", machine.Name, err)
+			return stateDecodeError(fmt.Errorf("decode probe override for machine %q: %w", machine.Name, err))
 		}
 		if err := decodeOptionalJSON(probes, &machine.Probes); err != nil {
-			return fmt.Errorf("decode effective probes for machine %q: %w", machine.Name, err)
+			return stateDecodeError(fmt.Errorf("decode effective probes for machine %q: %w", machine.Name, err))
 		}
 	} else if err != sql.ErrNoRows {
 		return fmt.Errorf("load probes for machine %q: %w", machine.Name, err)
@@ -210,14 +216,14 @@ FROM machine_observations WHERE machine_id = ? ORDER BY slot`, machine.ID)
 		var observation domain.ProbeObservation
 		var exitCode sql.NullInt64
 		if err := rows.Scan(&slot, &observation.Kind, &status, &observedAt, &observation.BootID, &exitCode, &observation.Detail); err != nil {
-			rows.Close()
-			return fmt.Errorf("decode observation for machine %q: %w", machine.Name, err)
+			primary := stateDecodeError(fmt.Errorf("decode observation for machine %q: %w", machine.Name, err))
+			return closeRows(primary, rows)
 		}
 		observation.Status = domain.ProbeStatus(status)
 		observation.ObservedAt, err = parseTime(observedAt)
 		if err != nil {
-			rows.Close()
-			return fmt.Errorf("decode observation time for machine %q: %w", machine.Name, err)
+			primary := stateDecodeError(fmt.Errorf("decode observation time for machine %q: %w", machine.Name, err))
+			return closeRows(primary, rows)
 		}
 		if exitCode.Valid {
 			value := int(exitCode.Int64)
@@ -240,6 +246,10 @@ FROM machine_observations WHERE machine_id = ? ORDER BY slot`, machine.ID)
 		return fmt.Errorf("read observations for machine %q: %w", machine.Name, err)
 	}
 	return nil
+}
+
+func closeRows(primary error, rows *sql.Rows) error {
+	return errors.Join(primary, rows.Close())
 }
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
@@ -472,13 +482,11 @@ FROM networks ORDER BY created_at, id`)
 		var network domain.Network
 		var createdAt string
 		if err := rows.Scan(&network.ID, &network.Name, &network.Bridge, &network.MTU, &network.NamespacePID, &createdAt, &network.Stack); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode network row: %w", err)
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network row: %w", err)), rows)
 		}
 		network.CreatedAt, err = parseTime(createdAt)
 		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode network %q creation time: %w", network.Name, err)
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network %q creation time: %w", network.Name, err)), rows)
 		}
 		networks = append(networks, network)
 	}
@@ -512,20 +520,17 @@ FROM network_exports ORDER BY created_at, id`)
 		if err := rows.Scan(&export.ID, &export.NetworkID, &export.HostInterface,
 			&export.NetworkInterface, &export.HostMAC, &export.MTU, &desired, &operation,
 			&createdAt, &updatedAt); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode network export row: %w", err)
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network export row: %w", err)), rows)
 		}
 		export.DesiredState = domain.ExportDesiredState(desired)
 		export.OperationState = domain.ExportOperationState(operation)
 		export.CreatedAt, err = parseTime(createdAt)
 		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode network export creation time: %w", err)
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network export creation time: %w", err)), rows)
 		}
 		export.UpdatedAt, err = parseTime(updatedAt)
 		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode network export update time: %w", err)
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network export update time: %w", err)), rows)
 		}
 		exports = append(exports, export)
 	}
@@ -569,20 +574,17 @@ ORDER BY v.name, v.version`)
 			&image.Format, &image.Arch, &image.CPUs, &image.MemoryMiB, &bootOnce,
 			&image.SSHUser, &probes, &image.SizeBytes, &image.ContentDigest, &managed,
 			&image.IdentityVersion, &createdAt, &current); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode image row: %w", err)
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode image row: %w", err)), rows)
 		}
 		image.BootOnceNetwork = bootOnce != 0
 		image.Managed = managed != 0
 		image.Current = current != 0
 		if err := decodeOptionalJSON(probes, &image.Probes); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode probes for image %q: %w", image.Tag, err)
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode probes for image %q: %w", image.Tag, err)), rows)
 		}
 		image.CreatedAt, err = parseTime(createdAt)
 		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode image %q creation time: %w", image.Tag, err)
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode image %q creation time: %w", image.Tag, err)), rows)
 		}
 		images = append(images, image)
 	}

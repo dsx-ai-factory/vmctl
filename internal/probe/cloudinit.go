@@ -8,20 +8,25 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 )
 
-type CloudInitProvider struct{}
+type CloudInitProvider struct{ Dialer unixDialer }
 
-func (CloudInitProvider) Check(ctx context.Context, machine domain.Machine, spec domain.ProbeSpec) domain.ProbeObservation {
+func (p CloudInitProvider) Check(ctx context.Context, machine domain.Machine, spec domain.ProbeSpec) domain.ProbeObservation {
 	if machine.Runtime == nil || machine.Runtime.SerialPath == "" {
 		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "cloud-init serial transport is not exposed"}
 	}
-	dialer := net.Dialer{}
+	dialer := p.Dialer
+	if dialer == nil {
+		dialer = &net.Dialer{}
+	}
 	conn, err := dialer.DialContext(ctx, "unix", machine.Runtime.SerialPath)
 	if err != nil {
-		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: err.Error()}
+		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: connectionReason(ctx, err)}
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetReadDeadline(deadline)
+		if err := conn.SetReadDeadline(deadline); err != nil {
+			return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "cloud-init read deadline could not be configured"}
+		}
 	}
 	windowLimit := len(spec.SuccessMarker)
 	if len(spec.FailureMarker) > windowLimit {
@@ -45,7 +50,7 @@ func (CloudInitProvider) Check(ctx context.Context, machine domain.Machine, spec
 		}
 		if readErr != nil {
 			if ctx.Err() != nil {
-				return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: ctx.Err().Error()}
+				return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: probeContextReason(ctx)}
 			}
 			return domain.ProbeObservation{Status: domain.ProbeUnhealthy, Detail: "serial connection closed before a readiness marker"}
 		}

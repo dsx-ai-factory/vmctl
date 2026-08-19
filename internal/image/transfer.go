@@ -136,18 +136,21 @@ func (s ImageService) Import(ctx context.Context, request ImportRequest) (domain
 	}
 	info, statErr := source.Stat()
 	if statErr != nil || !info.Mode().IsRegular() {
-		_ = source.Close()
-		return domain.Image{}, &diagnostic.Error{
+		primary := &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "image artifact must be a regular file",
 			Fields: []diagnostic.Field{{Label: "expected path", Value: request.SourcePath}}, Cause: statErr,
 		}
+		return domain.Image{}, diagnostic.WithRelated(primary, source.Close())
 	}
 	published, importErr := s.ImportArtifact(ctx, ArtifactImportRequest{
 		Source: source, SourceLabel: request.SourcePath, Tag: request.Tag, Replace: request.Replace,
 	})
-	_ = source.Close()
+	closeErr := source.Close()
 	if importErr != nil {
-		return domain.Image{}, importErr
+		return domain.Image{}, diagnostic.WithRelated(importErr, closeErr)
+	}
+	if closeErr != nil {
+		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image artifact could not be closed", Fields: []diagnostic.Field{{Label: "source", Value: request.SourcePath}}, Cause: closeErr}
 	}
 	return published, nil
 }
@@ -155,7 +158,7 @@ func (s ImageService) Import(ctx context.Context, request ImportRequest) (domain
 // ImportArtifact verifies and publishes an already-open image envelope. It is
 // shared by local imports and registry pulls so temporary storage, identity,
 // metadata checks, and catalog publication have one owner.
-func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImportRequest) (domain.Image, error) {
+func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImportRequest) (_ domain.Image, returnErr error) {
 	if s.Store == nil {
 		return domain.Image{}, invalidOperation("image store is unavailable")
 	}
@@ -182,12 +185,21 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 			Fields: []diagnostic.Field{{Label: "expected path", Value: imageDirectory}}, Cause: err,
 		}
 	}
-	defer os.RemoveAll(temporary)
+	defer func() {
+		if cleanupErr := os.RemoveAll(temporary); cleanupErr != nil {
+			cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary image import storage could not be removed", Fields: []diagnostic.Field{{Label: "expected path", Value: temporary}}, Cause: cleanupErr}
+			if returnErr == nil {
+				returnErr = cleanup
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, cleanup)
+			}
+		}
+	}()
 	image, provenance, err := imageartifact.Read(request.Source, filepath.Join(temporary, "disk.import"))
 	if err != nil {
 		return domain.Image{}, &diagnostic.Error{
 			Code: diagnostic.CodeCorrupt, Summary: "image artifact is invalid",
-			Fields: []diagnostic.Field{{Label: "source", Value: request.SourceLabel}, {Label: "problem", Value: err.Error()}},
+			Fields: []diagnostic.Field{{Label: "source", Value: request.SourceLabel}, {Label: "problem", Value: "artifact content could not be decoded"}},
 			Hint:   "obtain a complete artifact exported by a compatible vm version", Cause: err,
 		}
 	}
@@ -220,8 +232,7 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 	}
 	published, err := s.Store.PublishImportedImage(ctx, image, request.Replace)
 	if err != nil {
-		var structured *diagnostic.Error
-		if errors.As(err, &structured) {
+		if diagnostic.Primary(err) != nil {
 			return domain.Image{}, err
 		}
 		return domain.Image{}, &diagnostic.Error{
@@ -232,17 +243,20 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 	return published, nil
 }
 
-func writeArtifactFile(path string, write func(io.Writer) error) error {
+func writeArtifactFile(path string, write func(io.Writer) error) (returnErr error) {
 	directory := filepath.Dir(path)
 	temporary, err := os.CreateTemp(directory, ".vm-image-export-")
 	if err != nil {
 		return err
 	}
 	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
+	defer func() {
+		if cleanupErr := os.Remove(temporaryPath); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
+			returnErr = diagnostic.WithRelated(returnErr, cleanupErr)
+		}
+	}()
 	if err := temporary.Chmod(0o600); err != nil {
-		_ = temporary.Close()
-		return err
+		return diagnostic.WithRelated(err, temporary.Close())
 	}
 	writeErr := write(temporary)
 	if writeErr == nil {
@@ -258,8 +272,11 @@ func writeArtifactFile(path string, write func(io.Writer) error) error {
 		return err
 	}
 	if err := os.Remove(temporaryPath); err != nil {
-		_ = os.Remove(path)
-		return err
+		rollbackErr := os.Remove(path)
+		if errors.Is(rollbackErr, os.ErrNotExist) {
+			rollbackErr = nil
+		}
+		return diagnostic.WithRelated(err, rollbackErr)
 	}
 	directoryFile, err := os.Open(directory)
 	if err != nil {

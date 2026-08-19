@@ -33,21 +33,25 @@ func (c *Live) openMachineRuntimeDirectory(machineID string) (*os.File, string, 
 	if err != nil {
 		return nil, "", err
 	}
-	defer parent.Close() //nolint:errcheck
 	if err := validateOwnerOnlyRuntimeDirectory(parent, parentPath); err != nil {
-		return nil, "", err
+		return nil, "", errors.Join(err, parent.Close())
 	}
 
 	runtimeDirectory, err := openOrCreateRuntimeDirectoryAt(parent, filepath.Base(runtimePath), runtimePath)
 	if err != nil {
-		return nil, "", err
+		return nil, "", errors.Join(err, parent.Close())
 	}
-	defer runtimeDirectory.Close() //nolint:errcheck
+	if err := parent.Close(); err != nil {
+		return nil, "", errors.Join(runtimeValidationError(parentPath, "runtime directory cannot be closed", err), runtimeDirectory.Close())
+	}
 
 	machinePath := filepath.Join(runtimePath, machineID)
 	machineDirectory, err := openOrCreateRuntimeDirectoryAt(runtimeDirectory, machineID, machinePath)
 	if err != nil {
-		return nil, "", err
+		return nil, "", errors.Join(err, runtimeDirectory.Close())
+	}
+	if err := runtimeDirectory.Close(); err != nil {
+		return nil, "", errors.Join(runtimeValidationError(runtimePath, "runtime directory cannot be closed", err), machineDirectory.Close())
 	}
 	return machineDirectory, machinePath, nil
 }
@@ -67,13 +71,18 @@ func openRuntimeDirectoryPath(path string) (*os.File, error) {
 		next, openErr := unix.Openat(fd, component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if openErr != nil {
 			found, exists := runtimePathTypeAt(fd, component)
-			unix.Close(fd) //nolint:errcheck
+			var primary error
 			if exists && found != "directory" {
-				return nil, unsafeRuntimeTypeError(componentPath, found)
+				primary = unsafeRuntimeTypeError(componentPath, found)
+			} else {
+				primary = runtimeValidationError(componentPath, "runtime directory cannot be accessed", openErr)
 			}
-			return nil, runtimeValidationError(componentPath, "runtime directory cannot be accessed", openErr)
+			return nil, errors.Join(primary, unix.Close(fd))
 		}
-		unix.Close(fd) //nolint:errcheck
+		if closeErr := unix.Close(fd); closeErr != nil {
+			primary := runtimeValidationError(currentPath, "runtime directory cannot be closed", closeErr)
+			return nil, errors.Join(primary, unix.Close(next))
+		}
 		fd = next
 		currentPath = componentPath
 	}
@@ -98,13 +107,12 @@ func openOrCreateRuntimeDirectoryAt(parent *os.File, name, displayPath string) (
 	directory := os.NewFile(uintptr(fd), displayPath)
 	if created {
 		if err := unix.Fchmod(fd, runtimeDirectoryMode); err != nil {
-			directory.Close() //nolint:errcheck
-			return nil, &PathError{Operation: PathCreateRuntimeDirectory, Path: displayPath, Cause: err}
+			primary := &PathError{Operation: PathCreateRuntimeDirectory, Path: displayPath, Cause: err}
+			return nil, errors.Join(primary, directory.Close())
 		}
 	}
 	if err := validateOwnerOnlyRuntimeDirectory(directory, displayPath); err != nil {
-		directory.Close() //nolint:errcheck
-		return nil, err
+		return nil, errors.Join(err, directory.Close())
 	}
 	return directory, nil
 }

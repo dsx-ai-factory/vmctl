@@ -463,7 +463,7 @@ created_at, artifact_hash
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer upgraded.Close()
+	defer func() { _ = upgraded.Close() }()
 	for _, table := range []string{"machines", "image_versions"} {
 		var retiredColumns int
 		if err := upgraded.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = 'profile' OR name LIKE 'profile_%'`, table).Scan(&retiredColumns); err != nil {
@@ -670,7 +670,7 @@ VALUES ('bb000000-0000-4000-8000-000000000043',
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var version int
 	if err := db.QueryRow(`SELECT max(version_id) FROM goose_db_version WHERE is_applied = 1`).Scan(&version); err != nil {
 		t.Fatal(err)
@@ -686,7 +686,7 @@ func TestGooseUpgradesVersionElevenWithoutAdoptingSharedNamespace(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	migrationFS, err := migrations()
 	if err != nil {
 		t.Fatal(err)
@@ -1087,7 +1087,7 @@ func TestConcurrentStoresSerializeDuplicateMachineNames(t *testing.T) {
 			ready.Done()
 			<-start
 			store := New(dir)
-			defer store.Close()
+			defer func() { _ = store.Close() }()
 			errorsByWriter <- store.Add(t.Context(), domain.Machine{ID: string(rune('a' + index)), Name: "node", State: domain.MachineStopped})
 		}(index)
 	}

@@ -34,7 +34,13 @@ func (m *ExportRuntime) Observe(ctx context.Context, network domain.Network, exp
 }
 
 func (m *ExportRuntime) observeExport(ctx context.Context, network domain.Network, export domain.NetworkExport) (domain.ExportRuntimeState, bool, error) {
-	anchor, _ := m.exportNamespace(ctx, network)
+	anchor, available, err := m.exportNamespace(ctx, network)
+	if err != nil {
+		return "", false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network export namespace could not be resolved", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stage", Value: "inspect network namespace"}}, Cause: err}
+	}
+	if !available {
+		return domain.ExportRuntimeAbsent, false, nil
+	}
 	observed, err := m.ipClient().ObserveExport(ctx, anchor, ipExport(network, export))
 	if err != nil {
 		return "", false, err
@@ -53,7 +59,7 @@ func (m *ExportRuntime) observeExport(ctx context.Context, network domain.Networ
 	}
 }
 
-func (m *ExportRuntime) Publish(ctx context.Context, network domain.Network, export domain.NetworkExport) error {
+func (m *ExportRuntime) Publish(ctx context.Context, network domain.Network, export domain.NetworkExport) (returnErr error) {
 	published := false
 	observed, err := m.Observe(ctx, network, export)
 	if err != nil {
@@ -67,7 +73,10 @@ func (m *ExportRuntime) Publish(ctx context.Context, network domain.Network, exp
 	case domain.ExportRuntimePartial:
 		return partialExport(network, export)
 	}
-	anchor, ok := m.exportNamespace(ctx, network)
+	anchor, ok, err := m.exportNamespace(ctx, network)
+	if err != nil {
+		return publishError(network.Name, "locate isolated network namespace", err)
+	}
 	if !ok {
 		var holder int
 		var namespaceErr error
@@ -80,13 +89,23 @@ func (m *ExportRuntime) Publish(ctx context.Context, network domain.Network, exp
 				if published {
 					return
 				}
-				_ = m.releaseUnusedNetworkNamespace(context.WithoutCancel(ctx), network.ID, export.ID)
+				if cleanupErr := m.releaseUnusedNetworkNamespace(context.WithoutCancel(ctx), network.ID, export.ID); cleanupErr != nil {
+					cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "unused network namespace could not be released", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "recovery", Value: "an isolated namespace may remain"}}, Hint: "inspect network runtime state before retrying", Cause: cleanupErr}
+					if returnErr == nil {
+						returnErr = cleanup
+					} else {
+						returnErr = diagnostic.WithRelated(returnErr, cleanup)
+					}
+				}
 			}()
 		}
 		if err := m.ensureBridge(ctx, anchor, network); err != nil {
 			return publishError(network.Name, "prepare network bridge", err)
 		}
-		anchor, ok = m.exportNamespace(ctx, network)
+		anchor, ok, err = m.exportNamespace(ctx, network)
+		if err != nil {
+			return publishError(network.Name, "locate isolated network namespace", err)
+		}
 		if !ok {
 			return publishError(network.Name, "locate isolated network namespace", errors.New("network namespace is unavailable"))
 		}
@@ -104,7 +123,11 @@ func (m *ExportRuntime) Hide(ctx context.Context, network domain.Network, export
 		return err
 	}
 	if observed == domain.ExportRuntimeAbsent && inspectionLimited {
-		if _, namespaceExists := m.exportNamespace(ctx, network); namespaceExists {
+		_, namespaceExists, namespaceErr := m.exportNamespace(ctx, network)
+		if namespaceErr != nil {
+			return namespaceErr
+		}
+		if namespaceExists {
 			return &HostPrivilegeError{Network: network.Name, Operation: "inspect VM-side veth", Capability: "CAP_SYS_ADMIN", Err: syscall.EPERM}
 		}
 	}
@@ -133,13 +156,16 @@ func ipExport(network domain.Network, export domain.NetworkExport) toolip.Export
 	}
 }
 
-func (m *ExportRuntime) exportNamespace(ctx context.Context, network domain.Network) (int, bool) {
+func (m *ExportRuntime) exportNamespace(ctx context.Context, network domain.Network) (int, bool, error) {
 	current, err := m.Store.ResolveNetwork(ctx, network.ID)
-	if err != nil || current.NamespacePID < 1 {
-		return 0, false
+	if err != nil {
+		return 0, false, err
+	}
+	if current.NamespacePID < 1 {
+		return 0, false, nil
 	}
 	observation := m.ipClient().ObserveNamespace(current.NamespacePID, current.ID)
-	return current.NamespacePID, observation.Alive && observation.Owned
+	return current.NamespacePID, observation.Alive && observation.Owned, nil
 }
 
 func (m *ExportRuntime) releaseUnusedNetworkNamespace(ctx context.Context, networkID, excludedExport string) error {

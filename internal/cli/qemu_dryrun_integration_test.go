@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -72,14 +71,14 @@ func runWithDryQEMU(t *testing.T, stateDir string, client *qemudryrun.Client, ar
 	command := New(&stdout, &stderr)
 	command.Backend = qemubackend.NewWithClient(client)
 	command.Network = nil
-	code := command.Run(context.Background(), append([]string{"--state-dir", stateDir}, args...))
+	code := command.Run(t.Context(), append([]string{"--state-dir", stateDir}, args...))
 	return stdout.String(), stderr.String(), code
 }
 
 func seedMachine(t *testing.T, stateDir string, machine domain.Machine) {
 	t.Helper()
 	store := state.New(stateDir)
-	if err := store.Add(context.Background(), machine); err != nil {
+	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -90,8 +89,8 @@ func seedMachine(t *testing.T, stateDir string, machine domain.Machine) {
 func resolveMachine(t *testing.T, stateDir, target string) domain.Machine {
 	t.Helper()
 	store := state.New(stateDir)
-	defer store.Close()
-	machine, err := store.Resolve(context.Background(), target)
+	defer func() { _ = store.Close() }()
+	machine, err := store.Resolve(t.Context(), target)
 	if err != nil {
 		t.Fatal(err)
 	}

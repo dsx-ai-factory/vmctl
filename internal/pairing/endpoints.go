@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -31,24 +32,49 @@ type EndpointAvailabilityChecker interface {
 
 type HostEndpointDiscoverer struct{}
 
-type HostEndpointAvailabilityChecker struct{}
+type HostEndpointAvailabilityChecker struct {
+	ListenUDP func(string, *net.UDPAddr) (io.Closer, error)
+}
+
+type endpointSocketCloseError struct{ cause error }
+
+func (e *endpointSocketCloseError) Error() string {
+	return "close endpoint availability socket: " + e.cause.Error()
+}
+func (e *endpointSocketCloseError) Unwrap() error { return e.cause }
 
 // Check verifies that an exact local UDP endpoint can currently be bound. A
 // non-local address is allowed because it may be an external endpoint routed
 // or forwarded to this host and cannot be tested with a local bind.
-func (HostEndpointAvailabilityChecker) Check(endpoint netip.AddrPort) error {
-	listener, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(endpoint))
+func (c HostEndpointAvailabilityChecker) Check(endpoint netip.AddrPort) error {
+	listen := c.ListenUDP
+	if listen == nil {
+		listen = func(network string, address *net.UDPAddr) (io.Closer, error) {
+			return net.ListenUDP(network, address)
+		}
+	}
+	listener, err := listen("udp", net.UDPAddrFromAddrPort(endpoint))
 	if errors.Is(err, syscall.EADDRNOTAVAIL) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	_ = listener.Close()
+	if err := listener.Close(); err != nil {
+		return &endpointSocketCloseError{cause: err}
+	}
 	return nil
 }
 
 func endpointAvailabilityError(endpoint netip.AddrPort, cause error) error {
+	var closeFailure *endpointSocketCloseError
+	if errors.As(cause, &closeFailure) {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "advertised endpoint availability cannot be checked",
+			Fields: []diagnostic.Field{{Label: "advertised endpoint", Value: endpoint.String()}, {Label: "reason", Value: "local UDP socket could not be closed"}},
+			Hint:   "retry after inspecting host UDP socket resources", Cause: cause,
+		}
+	}
 	if errors.Is(cause, syscall.EADDRINUSE) {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "advertised endpoint is already in use",
@@ -77,7 +103,10 @@ func (HostEndpointDiscoverer) Discover(port int) ([]EndpointCandidate, error) {
 	if port < 1 || port > 65535 {
 		return nil, fmt.Errorf("port must be between 1 and 65535")
 	}
-	defaults := defaultRouteInterfaces()
+	defaults, err := defaultRouteInterfaces()
+	if err != nil {
+		return nil, fmt.Errorf("inspect host default routes: %w", err)
+	}
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil, fmt.Errorf("list host interfaces: %w", err)
@@ -89,7 +118,7 @@ func (HostEndpointDiscoverer) Discover(port int) ([]EndpointCandidate, error) {
 		}
 		addresses, addressErr := networkInterface.Addrs()
 		if addressErr != nil {
-			continue
+			return nil, fmt.Errorf("list addresses for interface %q: %w", networkInterface.Name, addressErr)
 		}
 		for _, address := range addresses {
 			prefix, parseErr := netip.ParsePrefix(address.String())
@@ -144,29 +173,33 @@ func scopeRank(scope string) int {
 	}
 }
 
-func defaultRouteInterfaces() map[string]bool {
+func defaultRouteInterfaces() (map[string]bool, error) {
 	result := map[string]bool{}
-	file, err := os.Open("/proc/net/route")
-	if err == nil {
-		scanner := bufio.NewScanner(file)
-		for scanner.Scan() {
-			fields := strings.Fields(scanner.Text())
-			if len(fields) > 2 && fields[1] == "00000000" && fields[2] != "00000000" {
-				result[fields[0]] = true
-			}
+	for _, route := range []struct {
+		path string
+		ipv6 bool
+	}{{path: "/proc/net/route"}, {path: "/proc/net/ipv6_route", ipv6: true}} {
+		if err := readDefaultRouteFile(route.path, route.ipv6, result); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
 		}
-		_ = file.Close()
 	}
-	file, err = os.Open("/proc/net/ipv6_route")
-	if err == nil {
-		scanner := bufio.NewScanner(file)
-		for scanner.Scan() {
-			fields := strings.Fields(scanner.Text())
-			if len(fields) >= 10 && fields[0] == strings.Repeat("0", 32) && fields[1] == "00" {
-				result[fields[len(fields)-1]] = true
-			}
+	return result, nil
+}
+
+func readDefaultRouteFile(path string, ipv6 bool, result map[string]bool) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if !ipv6 && len(fields) > 2 && fields[1] == "00000000" && fields[2] != "00000000" {
+			result[fields[0]] = true
 		}
-		_ = file.Close()
+		if ipv6 && len(fields) >= 10 && fields[0] == strings.Repeat("0", 32) && fields[1] == "00" {
+			result[fields[len(fields)-1]] = true
+		}
 	}
-	return result
+	return errors.Join(scanner.Err(), file.Close())
 }

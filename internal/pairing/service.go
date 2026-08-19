@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -257,12 +258,11 @@ func writePrivateKey(stateDir, pairID, key string) (string, error) {
 		err = closeErr
 	}
 	if err != nil {
-		_ = os.Remove(path)
-		return "", fmt.Errorf("write pair private key: %w", err)
+		primary := fmt.Errorf("write pair private key: %w", err)
+		return "", diagnostic.WithRelated(primary, removePrivateKeyFile(path))
 	}
 	if err := restoreArtifactOwner(pairRoot, directory, path); err != nil {
-		_ = os.Remove(path)
-		return "", err
+		return "", diagnostic.WithRelated(err, removePrivateKeyFile(path))
 	}
 	return path, nil
 }
@@ -302,9 +302,18 @@ func removePrivateKey(path string) error {
 	if path == "" {
 		return nil
 	}
+	if err := removePrivateKeyFile(path); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Dir(path)); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+		return fmt.Errorf("remove pair private key directory: %w", err)
+	}
+	return nil
+}
+
+func removePrivateKeyFile(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove pair private key: %w", err)
 	}
-	_ = os.Remove(filepath.Dir(path))
 	return nil
 }

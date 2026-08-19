@@ -2,6 +2,7 @@ package ociregistry
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -141,11 +142,66 @@ func TestTransferServiceRejectsUninitializedDependency(t *testing.T) {
 	}
 }
 
+func TestTransferServicePushRetainsArtifactCloseFailure(t *testing.T) {
+	reference, err := ParseReference("registry.example.com/team/worker:v1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary := errors.New("artifact export failed")
+	service := NewTransferService(t.TempDir(), &fakeImageTransfer{
+		image:    domain.Image{Tag: "base", Hash: "sha256:vm", Arch: "x86_64"},
+		writeErr: primary,
+	})
+	service.openFile = func(string, int, os.FileMode) (*os.File, error) {
+		file, createErr := os.CreateTemp(t.TempDir(), "closed-artifact-")
+		if createErr != nil {
+			return nil, createErr
+		}
+		if closeErr := file.Close(); closeErr != nil {
+			return nil, closeErr
+		}
+		return file, nil
+	}
+
+	_, err = service.Push(t.Context(), PushRequest{Target: "base", Reference: reference})
+	if !errors.Is(err, primary) || !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Push() error = %v, want export and close failures", err)
+	}
+}
+
+func TestTransferServicePullRetainsArtifactCloseFailure(t *testing.T) {
+	reference, err := ParseReference("registry.example.com/team/worker:v1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary := errors.New("artifact import failed")
+	images := &fakeImageTransfer{importErr: primary}
+	transport := &fakeTransport{}
+	service := NewTransferService(t.TempDir(), images)
+	service.newTransport = func() (Transport, error) { return transport, nil }
+	service.open = func(path string) (*os.File, error) {
+		file, openErr := os.Open(path)
+		if openErr != nil {
+			return nil, openErr
+		}
+		if closeErr := file.Close(); closeErr != nil {
+			return nil, closeErr
+		}
+		return file, nil
+	}
+
+	_, err = service.Pull(t.Context(), PullRequest{Reference: reference})
+	if !errors.Is(err, primary) || !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Pull() error = %v, want import and close failures", err)
+	}
+}
+
 type fakeImageTransfer struct {
 	image         domain.Image
 	imported      domain.Image
 	importRequest vmimage.ArtifactImportRequest
 	writeErr      error
+	importErr     error
 }
 
 func (f *fakeImageTransfer) ResolveExport(context.Context, string) (domain.Image, error) {
@@ -162,6 +218,9 @@ func (f *fakeImageTransfer) WriteArtifact(_ context.Context, _ domain.Image, out
 
 func (f *fakeImageTransfer) ImportArtifact(_ context.Context, request vmimage.ArtifactImportRequest) (domain.Image, error) {
 	f.importRequest = request
+	if f.importErr != nil {
+		return domain.Image{}, f.importErr
+	}
 	_, _ = io.Copy(io.Discard, request.Source)
 	return f.imported, nil
 }

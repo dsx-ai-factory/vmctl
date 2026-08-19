@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -62,11 +63,62 @@ type pipeDialer struct{ dial func() (net.Conn, error) }
 
 func (d pipeDialer) DialContext(context.Context, uint32, uint32) (net.Conn, error) { return d.dial() }
 
+type unixDialerFunc func(context.Context, string, string) (net.Conn, error)
+
+func (f unixDialerFunc) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return f(ctx, network, address)
+}
+
+type deadlineFailureConn struct {
+	net.Conn
+	err error
+}
+
+func (c deadlineFailureConn) SetDeadline(time.Time) error     { return c.err }
+func (c deadlineFailureConn) SetReadDeadline(time.Time) error { return c.err }
+
+func TestProbeProvidersReportDeadlineConfigurationFailure(t *testing.T) {
+	deadlineErr := errors.New("deadline unsupported")
+	connection := func() net.Conn {
+		client, server := net.Pipe()
+		t.Cleanup(func() { _ = server.Close() })
+		return deadlineFailureConn{Conn: client, err: deadlineErr}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	tests := []struct {
+		name   string
+		check  func() domain.ProbeObservation
+		detail string
+	}{
+		{name: "SSH", check: func() domain.ProbeObservation {
+			return (SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) { return connection(), nil }}}).Check(ctx, domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
+		}, detail: "SSH read deadline could not be configured"},
+		{name: "cloud-init", check: func() domain.ProbeObservation {
+			provider := CloudInitProvider{Dialer: unixDialerFunc(func(context.Context, string, string) (net.Conn, error) { return connection(), nil })}
+			return provider.Check(ctx, domain.Machine{Runtime: &domain.Runtime{SerialPath: "/serial"}}, domain.ProbeSpec{})
+		}, detail: "cloud-init read deadline could not be configured"},
+		{name: "guest agent", check: func() domain.ProbeObservation {
+			provider := GuestAgentProvider{Dialer: unixDialerFunc(func(context.Context, string, string) (net.Conn, error) { return connection(), nil })}
+			return provider.Check(ctx, domain.Machine{Runtime: &domain.Runtime{GuestAgentPath: "/agent"}}, domain.ProbeSpec{})
+		}, detail: "guest-agent deadline could not be configured"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			observation := test.check()
+			if observation.Status != domain.ProbeUnavailable || observation.Detail != test.detail {
+				t.Fatalf("observation = %#v", observation)
+			}
+		})
+	}
+}
+
 func TestHTTPProviderUsesVsockDialerAndRejectsRedirect(t *testing.T) {
 	provider := HTTPProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) {
 		client, server := net.Pipe()
 		go func() {
-			defer server.Close()
+			defer func() { _ = server.Close() }()
 			request, _ := http.ReadRequest(bufio.NewReader(server))
 			if request.URL.Path != "/healthz" {
 				t.Errorf("path = %q", request.URL.Path)
@@ -86,7 +138,10 @@ func TestHTTPProviderUsesVsockDialerAndRejectsRedirect(t *testing.T) {
 func TestSSHBannerProvider(t *testing.T) {
 	provider := SSHProvider{Dialer: pipeDialer{dial: func() (net.Conn, error) {
 		client, server := net.Pipe()
-		go func() { defer server.Close(); _, _ = server.Write([]byte("SSH-2.0-test\r\n")) }()
+		go func() {
+			defer func() { _ = server.Close() }()
+			_, _ = server.Write([]byte("SSH-2.0-test\r\n"))
+		}()
 		return client, nil
 	}}}
 	observation := provider.Check(t.Context(), domain.Machine{VsockCID: 42}, domain.ProbeSpec{Timeout: domain.ProbeDuration(time.Second)})
@@ -149,13 +204,13 @@ func TestCloudInitProviderReadsFragmentedCurrentStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	go func() {
 		conn, acceptErr := listener.Accept()
 		if acceptErr != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_, _ = conn.Write([]byte("boot text VM-CLOUD-"))
 		_, _ = conn.Write([]byte("INIT/1 READY\n"))
 	}()
@@ -173,7 +228,7 @@ func TestGuestAgentExecReportsCappedNonzeroOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	go serveFakeAgent(listener, strings.Repeat("failure", 1000))
 	provider := GuestAgentProvider{PollInterval: time.Millisecond}
 	machine := domain.Machine{Runtime: &domain.Runtime{GuestAgentPath: path}}
@@ -191,7 +246,7 @@ func serveFakeAgent(listener net.Listener, output string) {
 	if err != nil {
 		return
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	reader := bufio.NewReader(conn)
 	_, _ = reader.ReadByte()
 	_, _ = reader.ReadBytes('\n')
@@ -223,4 +278,33 @@ func TestCloudInitWithoutCurrentRuntimeIsUnavailable(t *testing.T) {
 	if observation.Status != domain.ProbeUnavailable {
 		t.Fatalf("observation = %#v", observation)
 	}
+}
+
+func TestProbeDetailsDoNotExposeHostErrors(t *testing.T) {
+	t.Run("ssh identity path", func(t *testing.T) {
+		statePath := filepath.Join(t.TempDir(), "not-a-directory")
+		if err := os.WriteFile(statePath, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		observation := (SSHProvider{StateDir: statePath}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Command: []string{"true"}})
+		if observation.Detail != "managed SSH identity is unavailable" || strings.Contains(observation.Detail, statePath) {
+			t.Fatalf("observation = %#v", observation)
+		}
+	})
+
+	t.Run("invalid HTTP request", func(t *testing.T) {
+		observation := (HTTPProvider{}).Check(t.Context(), domain.Machine{}, domain.ProbeSpec{Method: "bad\nmethod", Path: "/"})
+		if observation.Detail != "HTTP probe request is invalid" {
+			t.Fatalf("observation = %#v", observation)
+		}
+	})
+
+	t.Run("cloud-init socket path", func(t *testing.T) {
+		secretPath := filepath.Join(t.TempDir(), "private-serial.sock")
+		machine := domain.Machine{Runtime: &domain.Runtime{SerialPath: secretPath}}
+		observation := (CloudInitProvider{}).Check(t.Context(), machine, domain.ProbeSpec{})
+		if observation.Detail != "connection unavailable" || strings.Contains(observation.Detail, secretPath) {
+			t.Fatalf("observation = %#v", observation)
+		}
+	})
 }

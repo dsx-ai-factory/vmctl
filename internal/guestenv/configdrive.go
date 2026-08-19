@@ -1,6 +1,7 @@
 package guestenv
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -92,7 +93,7 @@ func RenderUserData(values map[string]string) string {
 	return result.String()
 }
 
-func CreateConfigDrive(machineDir, machineID string, values map[string]string) (string, error) {
+func CreateConfigDrive(machineDir, machineID string, values map[string]string) (destination string, returnErr error) {
 	if len(values) == 0 {
 		return "", nil
 	}
@@ -108,13 +109,22 @@ func CreateConfigDrive(machineDir, machineID string, values map[string]string) (
 	}
 	temporaryPath := temporary.Name()
 	if err := temporary.Close(); err != nil {
-		os.Remove(temporaryPath)
-		return "", configDriveError(machineID, "create", temporaryPath, err)
+		primary := configDriveError(machineID, "create", temporaryPath, err)
+		return "", diagnostic.WithRelated(primary, removeConfigDriveTemporary(temporaryPath))
 	}
 	if err := os.Remove(temporaryPath); err != nil {
 		return "", configDriveError(machineID, "create", temporaryPath, err)
 	}
-	defer os.Remove(temporaryPath)
+	defer func() {
+		if cleanupErr := removeConfigDriveTemporary(temporaryPath); cleanupErr != nil {
+			cleanup := configDriveError(machineID, "remove temporary file", temporaryPath, cleanupErr)
+			if returnErr == nil {
+				returnErr = cleanup
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, cleanup)
+			}
+		}
+	}()
 
 	storage, err := filebackend.CreateFromPath(temporaryPath, configDriveSize)
 	if err != nil {
@@ -122,8 +132,8 @@ func CreateConfigDrive(machineDir, machineID string, values map[string]string) (
 	}
 	fs, err := fat12.Create(storage, configDriveSize, 0, 512, "CIDATA", true)
 	if err != nil {
-		storage.Close()
-		return "", configDriveError(machineID, "format filesystem", temporaryPath, err)
+		primary := configDriveError(machineID, "format filesystem", temporaryPath, err)
+		return "", diagnostic.WithRelated(primary, storage.Close())
 	}
 	files := []struct {
 		name, content string
@@ -134,22 +144,21 @@ func CreateConfigDrive(machineDir, machineID string, values map[string]string) (
 	for _, seedFile := range files {
 		file, createErr := fs.OpenFile(seedFile.name, os.O_CREATE|os.O_TRUNC|os.O_RDWR)
 		if createErr != nil {
-			storage.Close()
-			return "", configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, createErr)
+			primary := configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, createErr)
+			return "", diagnostic.WithRelated(primary, storage.Close())
 		}
 		if _, writeErr := file.Write([]byte(seedFile.content)); writeErr != nil {
-			file.Close()
-			storage.Close()
-			return "", configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, writeErr)
+			primary := configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, writeErr)
+			return "", diagnostic.WithRelated(primary, file.Close(), storage.Close())
 		}
 		if closeErr := file.Close(); closeErr != nil {
-			storage.Close()
-			return "", configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, closeErr)
+			primary := configDriveError(machineID, configDriveWriteStage(seedFile.name), temporaryPath, closeErr)
+			return "", diagnostic.WithRelated(primary, storage.Close())
 		}
 	}
 	if err := fs.Close(); err != nil {
-		storage.Close()
-		return "", configDriveError(machineID, "format filesystem", temporaryPath, err)
+		primary := configDriveError(machineID, "format filesystem", temporaryPath, err)
+		return "", diagnostic.WithRelated(primary, storage.Close())
 	}
 	if err := storage.Close(); err != nil {
 		return "", configDriveError(machineID, "create", temporaryPath, err)
@@ -157,11 +166,19 @@ func CreateConfigDrive(machineDir, machineID string, values map[string]string) (
 	if err := os.Chmod(temporaryPath, 0o600); err != nil {
 		return "", configDriveError(machineID, "protect", temporaryPath, err)
 	}
-	destination := filepath.Join(machineDir, ConfigDriveName)
+	destination = filepath.Join(machineDir, ConfigDriveName)
 	if err := os.Rename(temporaryPath, destination); err != nil {
 		return "", configDriveError(machineID, "install", destination, err)
 	}
 	return destination, nil
+}
+
+func removeConfigDriveTemporary(path string) error {
+	err := os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func configDriveWriteStage(path string) string {

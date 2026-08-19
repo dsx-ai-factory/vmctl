@@ -2,11 +2,16 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
 )
+
+type profilerFailWriter struct{ err error }
+
+func (w profilerFailWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestProfilerServesPprofOnLoopback(t *testing.T) {
 	var stderr bytes.Buffer
@@ -20,7 +25,7 @@ func TestProfilerServesPprofOnLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("status = %s", response.Status)
 	}
@@ -35,6 +40,13 @@ func TestProfilerServesPprofOnLoopback(t *testing.T) {
 func TestProfilerRejectsNonLoopbackAddress(t *testing.T) {
 	if _, err := startProfiler("0.0.0.0:0", io.Discard); err == nil {
 		t.Fatal("startProfiler accepted a non-loopback address")
+	}
+}
+
+func TestProfilerReportsListenerStatusWriteFailure(t *testing.T) {
+	cause := errors.New("closed stderr")
+	if _, err := startProfiler("127.0.0.1:0", profilerFailWriter{err: cause}); !errors.Is(err, cause) {
+		t.Fatalf("startProfiler() error = %v, want status write cause", err)
 	}
 }
 

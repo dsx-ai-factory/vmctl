@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 )
 
@@ -110,6 +111,9 @@ func TestResolveReportsCurrentCrossFieldDiagnostics(t *testing.T) {
 			}
 			if test.cause != nil && !errors.Is(err, test.cause) {
 				t.Fatalf("Resolve error = %v, want cause %v", err, test.cause)
+			}
+			if test.name == "resources" && !diagnostic.IsCode(err, diagnostic.CodeCorrupt) {
+				t.Fatalf("Resolve error code = %v, want corrupt image metadata", err)
 			}
 		})
 	}

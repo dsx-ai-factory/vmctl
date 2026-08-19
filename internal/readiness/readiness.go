@@ -2,6 +2,7 @@ package readiness
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -30,10 +31,15 @@ func (s SSH) Wait(ctx context.Context, machine domain.Machine) error {
 	for {
 		conn, err := s.Dialer.DialContext(ctx, machine.VsockCID, 22)
 		if err == nil {
-			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			if deadlineErr := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); deadlineErr != nil {
+				closeErr := conn.Close()
+				return fmt.Errorf("configure SSH readiness deadline: %w", errors.Join(deadlineErr, closeErr))
+			}
 			banner := make([]byte, 4)
 			_, readErr := io.ReadFull(conn, banner)
-			conn.Close()
+			if closeErr := conn.Close(); readErr == nil {
+				readErr = closeErr
+			}
 			if readErr == nil && strings.HasPrefix(string(banner), "SSH-") {
 				if !machine.BootOnceNetwork || seenReboot {
 					return nil

@@ -34,6 +34,7 @@ type Live struct {
 	Monitor    Monitor
 	Process    Process
 	Now        func() time.Time
+	Stat       func(string) (os.FileInfo, error)
 }
 
 var _ Client = (*Live)(nil)
@@ -48,12 +49,19 @@ func (execRunner) Run(ctx context.Context, name string, files []*os.File, args .
 	return subprocess.Run(ctx, subprocess.Spec{Operation: "qemu start", Executable: name, Arguments: args, ExtraFiles: files})
 }
 
-func (c *Live) Start(ctx context.Context, request StartRequest) (Runtime, error) {
+func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, returnErr error) {
 	directory, directoryPath, err := c.openMachineRuntimeDirectory(request.ID)
 	if err != nil {
 		return Runtime{}, err
 	}
-	defer directory.Close() //nolint:errcheck
+	defer func() {
+		if closeErr := directory.Close(); closeErr != nil && returnErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close QEMU runtime directory: %w", closeErr))
+		}
+		// Once QEMU has started, a directory-descriptor close failure cannot
+		// safely turn Start into a failure: callers would tear down state while
+		// the VM is already running.
+	}()
 	now := time.Now
 	if c.Now != nil {
 		now = c.Now
@@ -117,8 +125,14 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (Runtime, error)
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if _, err := os.Stat(runtime.SerialPath); err == nil {
+		stat := c.Stat
+		if stat == nil {
+			stat = os.Stat
+		}
+		if _, err := stat(runtime.SerialPath); err == nil {
 			return runtime, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return Runtime{}, startError(fmt.Errorf("inspect cloud-init serial socket: %w", err))
 		}
 		select {
 		case err := <-runErr:

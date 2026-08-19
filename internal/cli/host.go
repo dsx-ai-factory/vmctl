@@ -61,7 +61,7 @@ func (c *CLI) doctor(ctx context.Context) int {
 		if check.Required {
 			requirement = "required"
 		}
-		fmt.Fprintf(c.Stdout, "%-10s %-8s %-8s %s\n", check.Name, status, requirement, check.Detail)
+		_, _ = fmt.Fprintf(c.Stdout, "%-10s %-8s %-8s %s\n", check.Name, status, requirement, check.Detail)
 	}
 	if inspectErr != nil {
 		return c.fail(inspectErr)

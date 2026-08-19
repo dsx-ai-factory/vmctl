@@ -199,7 +199,7 @@ func fileDigest(t *testing.T, path string) (string, int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func uncompressedFileDigest(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	reader, err := gzip.NewReader(file)
 	if err != nil {
 		t.Fatal(err)
@@ -238,12 +238,12 @@ func vmiManifestHash(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	compressed, err := gzip.NewReader(file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer compressed.Close()
+	defer func() { _ = compressed.Close() }()
 	archive := tar.NewReader(compressed)
 	header, err := archive.Next()
 	if err != nil {
@@ -272,7 +272,7 @@ func uploadBlob(t *testing.T, ctx context.Context, client *http.Client, registry
 	}
 	response := do(t, client, request, http.StatusAccepted)
 	location, err := url.Parse(response.Header.Get("Location"))
-	response.Body.Close()
+	_ = response.Body.Close()
 	if err != nil || location.String() == "" {
 		t.Fatalf("parse blob upload location: %v", err)
 	}
@@ -290,7 +290,7 @@ func uploadBlob(t *testing.T, ctx context.Context, client *http.Client, registry
 	}
 	request.Header.Set("Content-Type", "application/octet-stream")
 	response = do(t, client, request, http.StatusCreated)
-	response.Body.Close()
+	_ = response.Body.Close()
 }
 
 func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, registryURL, repository, blobDigest, path string) {
@@ -301,7 +301,7 @@ func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, regi
 	}
 	response := do(t, client, request, http.StatusAccepted)
 	location, err := url.Parse(response.Header.Get("Location"))
-	response.Body.Close()
+	_ = response.Body.Close()
 	if err != nil || location.String() == "" {
 		t.Fatalf("parse blob upload location: %v", err)
 	}
@@ -317,7 +317,7 @@ func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, regi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		t.Fatal(err)
@@ -329,7 +329,7 @@ func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, regi
 	request.ContentLength = info.Size()
 	request.Header.Set("Content-Type", "application/octet-stream")
 	response = do(t, client, request, http.StatusCreated)
-	response.Body.Close()
+	_ = response.Body.Close()
 }
 
 func putManifest(t *testing.T, ctx context.Context, client *http.Client, registryURL, repository, tag string, manifest []byte) {
@@ -341,7 +341,7 @@ func putManifest(t *testing.T, ctx context.Context, client *http.Client, registr
 	}
 	request.Header.Set("Content-Type", ociManifestMediaType)
 	response := do(t, client, request, http.StatusCreated)
-	response.Body.Close()
+	_ = response.Body.Close()
 }
 
 func getBlob(t *testing.T, ctx context.Context, client *http.Client, registryURL, repository, blobDigest string) []byte {
@@ -352,7 +352,7 @@ func getBlob(t *testing.T, ctx context.Context, client *http.Client, registryURL
 		t.Fatal(err)
 	}
 	response := do(t, client, request, http.StatusOK)
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	content, err := io.ReadAll(response.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -368,7 +368,7 @@ func verifyBlob(t *testing.T, ctx context.Context, client *http.Client, registry
 		t.Fatal(err)
 	}
 	response := do(t, client, request, http.StatusOK)
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	hasher := sha256.New()
 	size, err := io.Copy(hasher, response.Body)
 	if err != nil {
@@ -390,7 +390,7 @@ func waitForRegistry(t *testing.T, ctx context.Context, registryURL string) {
 		}
 		response, err := client.Do(request)
 		if err == nil {
-			response.Body.Close()
+			_ = response.Body.Close()
 			if response.StatusCode == http.StatusOK {
 				return
 			}
@@ -411,7 +411,7 @@ func do(t *testing.T, client *http.Client, request *http.Request, expected int) 
 	}
 	if response.StatusCode != expected {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 4096))
-		response.Body.Close()
+		_ = response.Body.Close()
 		t.Fatalf("%s %s returned %s, want %d: %s", request.Method, request.URL, response.Status, expected, strings.TrimSpace(string(body)))
 	}
 	return response

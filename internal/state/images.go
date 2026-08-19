@@ -30,7 +30,7 @@ func (s *Store) PublishImportedImage(ctx context.Context, image domain.Image, re
 	return s.publishImage(ctx, image, &replace)
 }
 
-func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *bool) (domain.Image, error) {
+func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *bool) (_ domain.Image, returnErr error) {
 	if err := ctx.Err(); err != nil {
 		return domain.Image{}, err
 	}
@@ -38,7 +38,12 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	if err != nil {
 		return domain.Image{}, builtArtifactError(image.DiskPath, "missing or unreadable", err)
 	}
-	defer source.Close()
+	sourceOpen := true
+	defer func() {
+		if sourceOpen {
+			returnErr = diagnostic.WithRelated(returnErr, source.Close())
+		}
+	}()
 	info, err := source.Stat()
 	if err != nil {
 		return domain.Image{}, builtArtifactError(image.DiskPath, "cannot be inspected", err)
@@ -56,7 +61,14 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.RemoveAll(temporary)
+			if cleanupErr := os.RemoveAll(temporary); cleanupErr != nil {
+				failure := imageStorageCleanupError(temporary, cleanupErr)
+				if returnErr == nil {
+					returnErr = failure
+				} else {
+					returnErr = diagnostic.WithRelated(returnErr, failure)
+				}
+			}
 		}
 	}()
 	extension := strings.TrimPrefix(strings.ToLower(image.Format), ".")
@@ -70,6 +82,12 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	}
 	hasher := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(destination, hasher), source)
+	if closeErr := source.Close(); copyErr == nil {
+		copyErr = closeErr
+	} else if closeErr != nil {
+		copyErr = errors.Join(copyErr, closeErr)
+	}
+	sourceOpen = false
 	if copyErr == nil {
 		copyErr = destination.Sync()
 	}
@@ -116,7 +134,7 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	}
 	if err := syncDirectory(filepath.Join(s.dir, "images")); err != nil {
 		if createdArtifact {
-			_ = os.RemoveAll(finalDirectory)
+			err = diagnostic.WithRelated(err, removePublishedImage(finalDirectory))
 		}
 		return domain.Image{}, err
 	}
@@ -128,7 +146,7 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	}
 	if addErr != nil {
 		if createdArtifact {
-			_ = os.RemoveAll(finalDirectory)
+			addErr = diagnostic.WithRelated(addErr, removePublishedImage(finalDirectory))
 		}
 		return domain.Image{}, addErr
 	}
@@ -144,9 +162,13 @@ func verifyDiskFile(path string, expectedSize int64, expectedDigest string) erro
 	if err != nil {
 		return err
 	}
-	defer file.Close()
 	hasher := sha256.New()
 	size, err := io.Copy(hasher, file)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	} else if closeErr != nil {
+		err = errors.Join(err, closeErr)
+	}
 	if err != nil {
 		return err
 	}
@@ -172,9 +194,13 @@ func (s *Store) VerifyImage(image domain.Image) error {
 	if err != nil {
 		return imageArtifactUnavailable(image, "managed image artifact is unavailable", "rebuild the image or recreate this version", err)
 	}
-	defer file.Close()
 	hasher := sha256.New()
 	size, err := io.Copy(hasher, file)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	} else if closeErr != nil {
+		err = errors.Join(err, closeErr)
+	}
 	if err != nil {
 		return imageArtifactUnavailable(image, "managed image artifact could not be verified", "rebuild the image or recreate this version", err)
 	}
@@ -214,9 +240,27 @@ func syncDirectory(path string) error {
 	if err != nil {
 		return fmt.Errorf("open image storage for sync: %w", err)
 	}
-	defer directory.Close()
-	if err := directory.Sync(); err != nil && !errors.Is(err, os.ErrInvalid) {
-		return fmt.Errorf("sync image storage: %w", err)
+	syncErr := directory.Sync()
+	if errors.Is(syncErr, os.ErrInvalid) {
+		syncErr = nil
+	}
+	closeErr := directory.Close()
+	if syncErr != nil {
+		return errors.Join(fmt.Errorf("sync image storage: %w", syncErr), closeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close image storage after sync: %w", closeErr)
+	}
+	return nil
+}
+
+func imageStorageCleanupError(path string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "temporary image storage could not be removed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: cause}
+}
+
+func removePublishedImage(path string) error {
+	if err := os.RemoveAll(path); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "published image rollback failed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "possible artifact state", Value: "present without saved image state"}}, Hint: "inspect image storage before retrying", Cause: err}
 	}
 	return nil
 }
@@ -643,9 +687,9 @@ managed, identity_version FROM image_artifacts WHERE hash = ?`, image.Hash).Scan
 	}
 	existing.BootOnceNetwork, existing.Managed = bootOnce != 0, managed != 0
 	if err := decodeOptionalJSON(probes, &existing.Probes); err != nil {
-		return fmt.Errorf("decode image artifact %q probes: %w", image.Hash, err)
+		return stateDecodeError(fmt.Errorf("decode image artifact %q probes: %w", image.Hash, err))
 	}
-	left, _ := json.Marshal(struct {
+	left, err := json.Marshal(struct {
 		Format          string
 		Arch            string
 		CPUs            int
@@ -659,7 +703,10 @@ managed, identity_version FROM image_artifacts WHERE hash = ?`, image.Hash).Scan
 		IdentityVersion int
 	}{image.Format, image.Arch, image.CPUs, image.MemoryMiB, image.BootOnceNetwork,
 		image.SSHUser, image.Probes, image.SizeBytes, image.ContentDigest, image.Managed, image.IdentityVersion})
-	right, _ := json.Marshal(struct {
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "image artifact identity could not be compared", Fields: []diagnostic.Field{{Label: "hash", Value: image.Hash}, {Label: "side", Value: "requested image"}}, Cause: err}
+	}
+	right, err := json.Marshal(struct {
 		Format          string
 		Arch            string
 		CPUs            int
@@ -673,6 +720,9 @@ managed, identity_version FROM image_artifacts WHERE hash = ?`, image.Hash).Scan
 		IdentityVersion int
 	}{existing.Format, existing.Arch, existing.CPUs, existing.MemoryMiB, existing.BootOnceNetwork,
 		existing.SSHUser, existing.Probes, existing.SizeBytes, existing.ContentDigest, existing.Managed, existing.IdentityVersion})
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "image artifact identity could not be compared", Fields: []diagnostic.Field{{Label: "hash", Value: image.Hash}, {Label: "side", Value: "saved image"}}, Cause: err}
+	}
 	if string(left) != string(right) {
 		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image hash conflicts with different artifact metadata", Fields: []diagnostic.Field{{Label: "hash", Value: image.Hash}}, Hint: "preserve the existing artifact and inspect the import or build metadata"}
 	}

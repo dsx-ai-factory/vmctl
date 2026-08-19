@@ -91,7 +91,7 @@ func defaultTransport() (Transport, error) {
 	return Service{Keychain: StoreKeychain{Store: store, Fallback: authn.DefaultKeychain}}, nil
 }
 
-func (s TransferService) Push(ctx context.Context, request PushRequest) (Metadata, error) {
+func (s TransferService) Push(ctx context.Context, request PushRequest) (_ Metadata, returnErr error) {
 	if err := s.validate(request.Reference); err != nil {
 		return Metadata{}, err
 	}
@@ -108,7 +108,16 @@ func (s TransferService) Push(ctx context.Context, request PushRequest) (Metadat
 	if err != nil {
 		return Metadata{}, err
 	}
-	defer s.removeAll(temporary)
+	defer func() {
+		if cleanupErr := s.removeAll(temporary); cleanupErr != nil {
+			cleanup := transferCleanupError(temporary, cleanupErr)
+			if returnErr == nil {
+				returnErr = cleanup
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, cleanup)
+			}
+		}
+	}()
 	artifactPath := filepath.Join(temporary, "image.vmi")
 	artifact, err := s.openFile(artifactPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -119,9 +128,7 @@ func (s TransferService) Push(ctx context.Context, request PushRequest) (Metadat
 	if writeErr == nil {
 		writeErr = artifact.Sync()
 	}
-	if closeErr := artifact.Close(); writeErr == nil {
-		writeErr = closeErr
-	}
+	writeErr = diagnostic.WithRelated(writeErr, artifact.Close())
 	if writeErr != nil {
 		return Metadata{}, operationError("image could not be prepared for registry push", request.Reference, writeErr)
 	}
@@ -137,7 +144,7 @@ func (s TransferService) Push(ctx context.Context, request PushRequest) (Metadat
 	return metadata, nil
 }
 
-func (s TransferService) Pull(ctx context.Context, request PullRequest) (PullResult, error) {
+func (s TransferService) Pull(ctx context.Context, request PullRequest) (_ PullResult, returnErr error) {
 	if err := s.validate(request.Reference); err != nil {
 		return PullResult{}, err
 	}
@@ -147,7 +154,16 @@ func (s TransferService) Pull(ctx context.Context, request PullRequest) (PullRes
 	if err != nil {
 		return PullResult{}, err
 	}
-	defer s.removeAll(temporary)
+	defer func() {
+		if cleanupErr := s.removeAll(temporary); cleanupErr != nil {
+			cleanup := transferCleanupError(temporary, cleanupErr)
+			if returnErr == nil {
+				returnErr = cleanup
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, cleanup)
+			}
+		}
+	}()
 	transport, err := s.newTransport()
 	if err != nil {
 		return PullResult{}, credentialError("registry credentials could not be loaded", request.Reference.Context().RegistryStr(), err)
@@ -172,7 +188,7 @@ func (s TransferService) Pull(ctx context.Context, request PullRequest) (PullRes
 	})
 	closeErr := artifact.Close()
 	if publishErr != nil {
-		return PullResult{}, publishErr
+		return PullResult{}, diagnostic.WithRelated(publishErr, closeErr)
 	}
 	if closeErr != nil {
 		return PullResult{}, temporaryError(temporary, closeErr)
@@ -241,6 +257,14 @@ func temporaryError(path string, cause error) error {
 		Code: diagnostic.CodeUnavailable, Summary: "temporary registry transfer storage is unavailable",
 		Fields: []diagnostic.Field{{Label: "expected path", Value: path}},
 		Hint:   "verify the state directory permissions and available space", Cause: cause,
+	}
+}
+
+func transferCleanupError(path string, cause error) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "temporary registry transfer storage could not be removed",
+		Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "transfer state", Value: "the registry or local image operation may have completed"}},
+		Hint:   "inspect the reported transfer result before retrying", Cause: cause,
 	}
 }
 

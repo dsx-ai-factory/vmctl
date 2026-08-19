@@ -37,7 +37,7 @@ func (c *CLI) imageLogin(ctx context.Context, args []string, username string, pa
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, result)
+	_, _ = fmt.Fprintln(c.Stdout, result)
 	return 0
 }
 
@@ -53,7 +53,7 @@ func (c *CLI) imageLogout(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, result)
+	_, _ = fmt.Fprintln(c.Stdout, result)
 	return 0
 }
 
@@ -75,7 +75,7 @@ func (c *CLI) imagePush(ctx context.Context, args []string, replace bool) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, metadata.ManifestDigest)
+	_, _ = fmt.Fprintln(c.Stdout, metadata.ManifestDigest)
 	return 0
 }
 
@@ -97,7 +97,7 @@ func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace 
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, result.Image.Hash)
+	_, _ = fmt.Fprintln(c.Stdout, result.Image.Hash)
 	return 0
 }
 
@@ -109,15 +109,15 @@ func registryProgress(output io.Writer) ociregistry.ProgressObserver {
 	return func(progress ociregistry.TransferProgress) {
 		switch progress.Phase {
 		case ociregistry.TransferExporting:
-			fmt.Fprintf(output, "Exporting %s for %s\n", progress.Target, progress.Reference)
+			_, _ = fmt.Fprintf(output, "Exporting %s for %s\n", progress.Target, progress.Reference)
 		case ociregistry.TransferPushing:
-			fmt.Fprintf(output, "Pushing %s\n", progress.Reference)
+			_, _ = fmt.Fprintf(output, "Pushing %s\n", progress.Reference)
 		case ociregistry.TransferPulling:
-			fmt.Fprintf(output, "Pulling %s\n", progress.Reference)
+			_, _ = fmt.Fprintf(output, "Pulling %s\n", progress.Reference)
 		}
 	}
 }
 
 func registryInputError(command, received string, cause error) error {
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry reference is invalid", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "received reference", Value: received}, {Label: "problem", Value: cause.Error()}}}
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry reference is invalid", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "received reference", Value: received}, {Label: "problem", Value: cause.Error()}}, Cause: cause}
 }

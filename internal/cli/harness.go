@@ -43,6 +43,14 @@ type commandExit struct {
 	cause error
 }
 
+type commandNameSinkKey struct{}
+
+func recordCommandName(ctx context.Context, command *urfavecli.Command) {
+	if sink, ok := ctx.Value(commandNameSinkKey{}).(func(string)); ok {
+		sink(command.FullName())
+	}
+}
+
 func (exit *commandExit) Error() string {
 	if exit.cause == nil {
 		return ""
@@ -52,6 +60,7 @@ func (exit *commandExit) Error() string {
 
 func actionFor(operation func(context.Context, []string) int) urfavecli.ActionFunc {
 	return func(ctx context.Context, command *urfavecli.Command) error {
+		recordCommandName(ctx, command)
 		code := operation(ctx, command.Args().Slice())
 		if code == 0 {
 			return nil
@@ -62,6 +71,7 @@ func actionFor(operation func(context.Context, []string) int) urfavecli.ActionFu
 
 func commandActionFor(operation func(context.Context, *urfavecli.Command) int) urfavecli.ActionFunc {
 	return func(ctx context.Context, command *urfavecli.Command) error {
+		recordCommandName(ctx, command)
 		code := operation(ctx, command)
 		if code == 0 {
 			return nil
@@ -401,7 +411,7 @@ func (c *CLI) harness() *urfavecli.Command {
 		},
 		Action: func(_ context.Context, command *urfavecli.Command) error {
 			if command.Bool("version") {
-				fmt.Fprintf(c.Stdout, "vm %s\n", version)
+				_, _ = fmt.Fprintf(c.Stdout, "vm %s\n", version)
 				return nil
 			}
 			if command.Args().Present() {
@@ -468,7 +478,7 @@ func (c *CLI) harness() *urfavecli.Command {
 				if len(args) != 0 {
 					return c.usageFail(unexpectedArguments("vm version", args, "vm version"))
 				}
-				fmt.Fprintf(c.Stdout, "vm %s\n", version)
+				_, _ = fmt.Fprintf(c.Stdout, "vm %s\n", version)
 				return 0
 			}),
 			{Name: "__complete", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.complete)},

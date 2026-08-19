@@ -48,7 +48,7 @@ const (
 	StageBuild      Stage = "build"
 )
 
-var ErrNotInstalled = errors.New("Packer is not installed")
+var ErrNotInstalled = errors.New("packer is not installed")
 
 type CommandError struct {
 	Stage      Stage

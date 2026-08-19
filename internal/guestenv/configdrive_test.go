@@ -73,7 +73,7 @@ func TestCreateConfigDrive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer storage.Close()
+	defer func() { _ = storage.Close() }()
 	fs, err := fat12.Read(storage, configDriveSize, 0, 512)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestCreateConfigDrive(t *testing.T) {
 			t.Fatalf("open %s: %v", name, openErr)
 		}
 		content, readErr := io.ReadAll(file)
-		file.Close()
+		_ = file.Close()
 		if readErr != nil || !strings.Contains(string(content), want) {
 			t.Fatalf("%s = %q, %v", name, content, readErr)
 		}

@@ -5,6 +5,7 @@ package vsock
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -34,25 +35,30 @@ func (Dialer) DialContext(ctx context.Context, cid, port uint32) (net.Conn, erro
 	address := rawSockaddrVM{Family: afVsock, CID: cid, Port: port}
 	_, _, errno := syscall.Syscall(syscall.SYS_CONNECT, uintptr(fd), uintptr(unsafe.Pointer(&address)), unsafe.Sizeof(address))
 	if errno != 0 && errno != syscall.EINPROGRESS {
-		syscall.Close(fd)
-		return nil, fmt.Errorf("connect vsock %d:%d: %w", cid, port, errno)
+		primary := fmt.Errorf("connect vsock %d:%d: %w", cid, port, errno)
+		return nil, errors.Join(primary, closeVsock(fd))
 	}
 	if errno == syscall.EINPROGRESS {
 		if err := waitConnected(ctx, fd); err != nil {
-			syscall.Close(fd)
-			return nil, fmt.Errorf("connect vsock %d:%d: %w", cid, port, err)
+			primary := fmt.Errorf("connect vsock %d:%d: %w", cid, port, err)
+			return nil, errors.Join(primary, closeVsock(fd))
 		}
 	}
 	if err := syscall.SetNonblock(fd, false); err != nil {
-		syscall.Close(fd)
-		return nil, fmt.Errorf("configure vsock: %w", err)
+		return nil, errors.Join(fmt.Errorf("configure vsock: %w", err), closeVsock(fd))
 	}
 	file := os.NewFile(uintptr(fd), fmt.Sprintf("vsock-%d-%d", cid, port))
 	if file == nil {
-		syscall.Close(fd)
-		return nil, fmt.Errorf("wrap vsock file descriptor")
+		return nil, errors.Join(errors.New("wrap vsock file descriptor"), closeVsock(fd))
 	}
 	return &Conn{File: file, remote: Addr{CID: cid, Port: port}}, nil
+}
+
+func closeVsock(fd int) error {
+	if err := syscall.Close(fd); err != nil {
+		return fmt.Errorf("close vsock: %w", err)
+	}
+	return nil
 }
 
 func waitConnected(ctx context.Context, fd int) error {

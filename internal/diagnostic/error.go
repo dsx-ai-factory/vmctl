@@ -40,6 +40,19 @@ type Error struct {
 	Related []error
 }
 
+type relatedError struct {
+	primary error
+	related []error
+}
+
+func (e *relatedError) Error() string { return e.primary.Error() }
+
+func (e *relatedError) Unwrap() []error {
+	causes := make([]error, 0, 1+len(e.related))
+	causes = append(causes, e.primary)
+	return append(causes, e.related...)
+}
+
 type debugArtifact interface {
 	DebugLogPath() string
 	DebugLogProblem() string
@@ -148,8 +161,94 @@ func IsCode(err error, code Code) bool {
 		}
 		return false
 	}
+	if wrapped, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, cause := range wrapped.Unwrap() {
+			if IsCode(cause, code) {
+				return true
+			}
+		}
+		return false
+	}
 	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
 		return IsCode(wrapped.Unwrap(), code)
 	}
 	return false
+}
+
+// Primary returns the first structured diagnostic on the primary error path.
+// For multi-cause errors the first cause is the primary failure; later causes
+// are cleanup or rollback failures and must not replace the user-facing error.
+func Primary(err error) *Error {
+	for err != nil {
+		if structured, ok := err.(*Error); ok {
+			return structured
+		}
+		if wrapped, ok := err.(interface{ Unwrap() []error }); ok {
+			causes := wrapped.Unwrap()
+			if len(causes) == 0 {
+				return nil
+			}
+			err = causes[0]
+			continue
+		}
+		if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+			err = wrapped.Unwrap()
+			continue
+		}
+		return nil
+	}
+	return nil
+}
+
+// IsPrimary reports whether target matches the primary error path. Unlike
+// errors.Is, it does not allow a cleanup or rollback cause in a multi-cause
+// error to change classification of the operation that actually failed.
+func IsPrimary(err, target error) bool {
+	for err != nil {
+		value := reflect.ValueOf(err)
+		if value.IsValid() && value.Type().Comparable() && err == target {
+			return true
+		}
+		if wrapped, ok := err.(interface{ Unwrap() []error }); ok {
+			causes := wrapped.Unwrap()
+			if len(causes) == 0 {
+				return false
+			}
+			err = causes[0]
+			continue
+		}
+		if matcher, ok := err.(interface{ Is(error) bool }); ok && matcher.Is(target) {
+			return true
+		}
+		if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+			err = wrapped.Unwrap()
+			continue
+		}
+		return false
+	}
+	return false
+}
+
+// WithRelated preserves a primary error while attaching cleanup or rollback
+// failures for errors.Is/errors.As traversal. Structured diagnostics retain
+// their user-facing message and classification.
+func WithRelated(primary error, related ...error) error {
+	if primary == nil {
+		return nil
+	}
+	filtered := make([]error, 0, len(related))
+	for _, err := range related {
+		if err != nil {
+			filtered = append(filtered, err)
+		}
+	}
+	if len(filtered) == 0 {
+		return primary
+	}
+	if structured, ok := primary.(*Error); ok {
+		copy := *structured
+		copy.Related = append(append([]error(nil), structured.Related...), filtered...)
+		return &copy
+	}
+	return &relatedError{primary: primary, related: filtered}
 }

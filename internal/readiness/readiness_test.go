@@ -19,7 +19,7 @@ func (d *fakeDialer) DialContext(context.Context, uint32, uint32) (net.Conn, err
 	}
 	client, server := net.Pipe()
 	go func() {
-		defer server.Close()
+		defer func() { _ = server.Close() }()
 		_, _ = server.Write([]byte("SSH-2.0-test\r\n"))
 	}()
 	return client, nil
@@ -30,6 +30,21 @@ type sequenceDialer struct {
 	readyAt  map[int]bool
 }
 
+type deadlineFailureConn struct {
+	net.Conn
+	err error
+}
+
+func (c deadlineFailureConn) SetReadDeadline(time.Time) error { return c.err }
+
+type deadlineFailureDialer struct{ err error }
+
+func (d deadlineFailureDialer) DialContext(context.Context, uint32, uint32) (net.Conn, error) {
+	client, server := net.Pipe()
+	_ = server.Close()
+	return deadlineFailureConn{Conn: client, err: d.err}, nil
+}
+
 func (d *sequenceDialer) DialContext(context.Context, uint32, uint32) (net.Conn, error) {
 	d.attempts++
 	if !d.readyAt[d.attempts] {
@@ -37,7 +52,7 @@ func (d *sequenceDialer) DialContext(context.Context, uint32, uint32) (net.Conn,
 	}
 	client, server := net.Pipe()
 	go func() {
-		defer server.Close()
+		defer func() { _ = server.Close() }()
 		_, _ = server.Write([]byte("SSH-2.0-test\r\n"))
 	}()
 	return client, nil
@@ -53,6 +68,17 @@ func TestWaitRetriesUntilSSHBanner(t *testing.T) {
 	}
 	if dialer.attempts != 2 {
 		t.Fatalf("attempts = %d, want 2", dialer.attempts)
+	}
+}
+
+func TestWaitReportsReadDeadlineConfigurationFailure(t *testing.T) {
+	deadlineErr := errors.New("deadline unsupported")
+	err := (SSH{Dialer: deadlineFailureDialer{err: deadlineErr}, RetryInterval: time.Millisecond}).Wait(t.Context(), domain.Machine{Name: "node", VsockCID: 42})
+	if !errors.Is(err, deadlineErr) {
+		t.Fatalf("Wait error = %v, want deadline failure", err)
+	}
+	if got, want := err.Error(), "configure SSH readiness deadline: deadline unsupported"; got != want {
+		t.Fatalf("Wait error = %q, want %q", got, want)
 	}
 }
 

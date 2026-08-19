@@ -2,6 +2,7 @@ package ip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -11,15 +12,24 @@ import (
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
-func (c *Live) OpenTap(ctx context.Context, namespacePID int, tap string) (*os.File, error) {
+func (c *Live) OpenTap(ctx context.Context, namespacePID int, tap string) (tapFile *os.File, returnErr error) {
 	sockets, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_DGRAM, 0)
 	if err != nil {
 		return nil, err
 	}
 	parent := os.NewFile(uintptr(sockets[0]), "tap-fd-parent")
 	child := os.NewFile(uintptr(sockets[1]), "tap-fd-child")
-	defer parent.Close()
-	defer child.Close()
+	defer func() {
+		cleanupErr := errors.Join(parent.Close(), child.Close())
+		if cleanupErr == nil {
+			return
+		}
+		if tapFile != nil {
+			cleanupErr = errors.Join(cleanupErr, tapFile.Close())
+			tapFile = nil
+		}
+		returnErr = errors.Join(returnErr, fmt.Errorf("close TAP helper descriptors: %w", cleanupErr))
+	}()
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -42,15 +52,23 @@ func (c *Live) OpenTap(ctx context.Context, namespacePID int, tap string) (*os.F
 	if err != nil || len(fds) != 1 {
 		return nil, fmt.Errorf("TAP helper returned invalid file descriptor")
 	}
-	return os.NewFile(uintptr(fds[0]), tap), nil
+	tapFile = os.NewFile(uintptr(fds[0]), tap)
+	if tapFile == nil {
+		return nil, errors.New("TAP helper returned an unusable file descriptor")
+	}
+	return tapFile, nil
 }
 
-func SendTapFile(tap string, socketFD int) error {
+func SendTapFile(tap string, socketFD int) (returnErr error) {
 	file, err := os.OpenFile("/dev/net/tun", os.O_RDWR, 0)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close TAP device: %w", closeErr))
+		}
+	}()
 	request := make([]byte, 40)
 	copy(request[:16], tap)
 	*(*uint16)(unsafe.Pointer(&request[16])) = 0x0002 | 0x1000 // IFF_TAP | IFF_NO_PI

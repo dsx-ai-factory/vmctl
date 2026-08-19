@@ -136,7 +136,20 @@ func (s NetworkService) Destroy(ctx context.Context, request DestructionRequest)
 				Related: []error{rollbackErr, ErrRuntimeStateDisagreement},
 			}
 		}
-		return domain.Network{}, &RuntimeCleanupError{Network: removed, Cause: err}
+		cleanup := &RuntimeCleanupError{Network: removed, Cause: err}
+		fields := []diagnostic.Field{{Label: "network", Value: removed.Name}, {Label: "recovery", Value: "the network record was restored"}}
+		var privilege *HostPrivilegeError
+		if errors.As(err, &privilege) {
+			fields = append(fields, diagnostic.Field{Label: "required capability", Value: privilege.RequiredCapability()})
+			return domain.Network{}, &diagnostic.Error{
+				Code: diagnostic.CodePermission, Summary: "host privileges are required to delete the network",
+				Fields: fields, Hint: "retry network destruction with host-network privileges", Cause: cleanup,
+			}
+		}
+		return domain.Network{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "network runtime cleanup failed",
+			Fields: fields, Hint: "inspect the network runtime before retrying", Cause: cleanup,
+		}
 	}
 	return removed, nil
 }

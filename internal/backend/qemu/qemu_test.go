@@ -74,6 +74,12 @@ type staleRuntimeFailureRunner struct {
 
 type unrelatedPIDFailureRunner struct{ cause error }
 
+type immediateFailureRunner struct{ cause error }
+
+func (r immediateFailureRunner) Run(context.Context, string, []*os.File, ...string) error {
+	return r.cause
+}
+
 func (r unrelatedPIDFailureRunner) Run(_ context.Context, _ string, _ []*os.File, args ...string) error {
 	for index := 0; index+1 < len(args); index++ {
 		if args[index] == "-pidfile" {
@@ -144,7 +150,7 @@ func TestStartClearsStaleRuntimeBeforeLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	cause := errors.New("launch failed")
 	runner := &staleRuntimeFailureRunner{cause: cause}
 	backend := testBackend(t, runtimeDir, runner, &recordingQMP{})
@@ -394,6 +400,23 @@ func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 	}
 	if len(runner.files) != 1 || runtime.NamespacePID != 4242 || len(runtime.NICs) != 1 || runtime.NICs[0].NamespacePID != 4242 {
 		t.Fatalf("runtime/files = %#v/%d, want one TAP and per-network namespace", runtime, len(runner.files))
+	}
+}
+
+func TestStartRetainsTapCloseFailureAfterLaunchFailure(t *testing.T) {
+	launchErr := errors.New("launch failed")
+	backend := testBackend(t, t.TempDir(), immediateFailureRunner{cause: launchErr}, &recordingQMP{})
+	tap, err := os.Open("/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tap.Close(); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}
+	_, err = backend.Start(t.Context(), machine, domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmttest", TapFile: tap}}}, vmbackend.StartOptions{})
+	if !errors.Is(err, launchErr) || !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("Start error = %v, want launch and TAP close failures", err)
 	}
 }
 

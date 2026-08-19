@@ -51,12 +51,21 @@ func Discover(startDir string) (Config, error) {
 	}
 }
 
-func Load(path string) (Config, error) {
+func Load(path string) (_ Config, returnErr error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return Config{}, fileAccessError("project configuration cannot be read", path, err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			cleanup := fileAccessError("project configuration cannot be closed", path, closeErr)
+			if returnErr == nil {
+				returnErr = cleanup
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, cleanup)
+			}
+		}
+	}()
 
 	decoder := yaml.NewDecoder(file)
 	decoder.KnownFields(true)

@@ -39,6 +39,9 @@ const version = "0.0.0-dev"
 type CLI struct {
 	Stdout            io.Writer
 	Stderr            io.Writer
+	stdout            *trackedWriter
+	stderr            *trackedWriter
+	command           string
 	Store             *state.Store
 	Backend           backend.VM
 	Network           vmnetwork.Manager
@@ -95,16 +98,19 @@ func (deferredNetworkManager) Destroy(context.Context, domain.Network) error {
 func New(stdout, stderr io.Writer) *CLI {
 	runtimeDir := defaultQEMURuntimeDir()
 	dialer := vsock.Dialer{}
+	trackedStdout := newTrackedWriter(stdout)
+	trackedStderr := newTrackedWriter(stderr)
 	c := &CLI{
-		Stdin: os.Stdin, Stdout: stdout, Stderr: stderr,
+		Stdin: os.Stdin, Stdout: trackedStdout, Stderr: trackedStderr,
+		stdout: trackedStdout, stderr: trackedStderr,
 		Backend: qemubackend.New(runtimeDir),
 		Network: defaultNetworkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewCloner(toolqemuimg.NewLive()),
-		Dialer: dialer, ShellSSH: toolssh.NewLive(os.Stdin, stdout, stderr),
+		Dialer: dialer, ShellSSH: toolssh.NewLive(os.Stdin, trackedStdout, trackedStderr),
 		PairEndpoints:     pairing.HostEndpointDiscoverer{},
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 	}
-	c.HostSetup = host.NewSetupManager(stdout, stderr)
+	c.HostSetup = host.NewSetupManager(trackedStdout, trackedStderr)
 	c.HostReadiness = host.NewReadinessService()
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
 		var observers []vmreconcile.RuntimeObserver
@@ -126,15 +132,27 @@ func defaultQEMURuntimeDir() string {
 }
 
 func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
+	c.stdout.reset()
+	c.stderr.reset()
+	c.command = "vm"
+	ctx = context.WithValue(ctx, commandNameSinkKey{}, func(command string) { c.command = command })
 	defer func() {
-		if c.Store == nil {
-			return
+		if c.Store != nil {
+			if err := c.Store.Close(); err != nil && exitCode == 0 {
+				exitCode = c.fail(err)
+			}
 		}
-		if err := c.Store.Close(); err != nil && exitCode == 0 {
-			exitCode = c.fail(err)
+		if err := c.stdout.err(); err != nil && exitCode == 0 {
+			exitCode = c.fail(outputWriteError("standard output", err))
+		}
+		if c.stderr.err() != nil && exitCode == 0 {
+			exitCode = 1
 		}
 	}()
 	err := c.harness().Run(ctx, append([]string{"vm"}, args...))
+	if outputErr := c.stdout.err(); outputErr != nil && (err == nil || errors.Is(err, outputErr)) {
+		err = &commandExit{code: 1, cause: outputWriteError("standard output", outputErr)}
+	}
 	exitCode = commandExitCode(err)
 	var commandErr *commandExit
 	if errors.As(err, &commandErr) && commandErr.cause != nil {
@@ -234,8 +252,10 @@ func (c *CLI) reconcileRuntimeState(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if err := c.Reconciler.Reconcile(ctx); err != nil {
-		var structured *diagnostic.Error
-		if errors.As(err, &structured) {
+		if diagnostic.Primary(err) != nil {
+			return err
+		}
+		if diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
 			return err
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
@@ -266,7 +286,7 @@ func (c *CLI) networkCreate(ctx context.Context, args []string, mtu int) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, network.ID)
+	_, _ = fmt.Fprintln(c.Stdout, network.ID)
 	return 0
 }
 
@@ -279,15 +299,15 @@ func (c *CLI) networkList(ctx context.Context, args []string) int {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
+	_, _ = fmt.Fprintln(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
 	for _, observation := range observations {
 		network := observation.Network
 		if observation.Export == nil {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
+			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
 			continue
 		}
 		export := *observation.Export
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", shortID(network.ID), network.Name,
 			network.Bridge, network.MTU, export.DesiredState, observation.Runtime, export.HostInterface, export.HostMAC)
 	}
 	if err := w.Flush(); err != nil {
@@ -309,7 +329,7 @@ func (c *CLI) networkDestroy(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, network.ID)
+	_, _ = fmt.Fprintln(c.Stdout, network.ID)
 	return 0
 }
 
@@ -339,18 +359,18 @@ func (c *CLI) list(ctx context.Context, args []string, quiet bool) int {
 	}
 	if quiet {
 		for _, machine := range machines {
-			fmt.Fprintln(c.Stdout, machine.ID)
+			_, _ = fmt.Fprintln(c.Stdout, machine.ID)
 		}
 		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tSTATE\tHEALTH\tIMAGE\tCPUS\tMEMORY\tNETWORKS\tIPS")
+	_, _ = fmt.Fprintln(w, "ID\tNAME\tSTATE\tHEALTH\tIMAGE\tCPUS\tMEMORY\tNETWORKS\tIPS")
 	for _, machine := range machines {
 		health := "unknown"
 		if machine.HealthObservation != nil {
 			health = fmt.Sprintf("%s (%s ago)", machine.HealthObservation.Status, time.Since(machine.HealthObservation.ObservedAt).Round(time.Second))
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
 			shortID(machine.ID), machine.Name, machine.State, health, valueOrDash(machine.Image),
 			machine.CPUs, machine.MemoryMiB, machineNetworks(machine), machineIPs(machine))
 	}
@@ -391,7 +411,7 @@ func (c *CLI) clone(ctx context.Context, args []string, name string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, clone.ID)
+	_, _ = fmt.Fprintln(c.Stdout, clone.ID)
 	return 0
 }
 
@@ -412,17 +432,16 @@ func (c *CLI) destroy(ctx context.Context, args []string, force bool) int {
 		if err != nil {
 			return c.fail(err)
 		}
-		fmt.Fprintln(c.Stdout, machine.ID)
+		_, _ = fmt.Fprintln(c.Stdout, machine.ID)
 	}
 	return 0
 }
 
-func stackOwnedError(resource, name, stack string) error {
-	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: resource + " is managed by a stack", Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "stack", Value: stack}}, Hint: "use 'vm stack down -f <path>' with the owning stack file"}
-}
-
 func (c *CLI) fail(err error) int {
 	c.printError(err)
+	if structured := diagnostic.Primary(err); structured != nil && structured.Code == diagnostic.CodeInvalidInput {
+		return 2
+	}
 	return 1
 }
 
@@ -479,13 +498,32 @@ func flagParseError(command string, err error) error {
 }
 
 func (c *CLI) printError(err error) {
-	var structured *diagnostic.Error
-	if errors.As(err, &structured) {
-		fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
+	if structured := diagnostic.Primary(err); structured != nil {
+		_, _ = fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
 		return
 	}
-	structured = &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "operation failed", Cause: err}
-	fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
+	var structured *diagnostic.Error
+	fields := []diagnostic.Field(nil)
+	if c.command != "" {
+		fields = append(fields, diagnostic.Field{Label: "command", Value: c.command})
+	}
+	switch {
+	case diagnostic.IsPrimary(err, context.DeadlineExceeded):
+		structured = &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: "operation timed out", Fields: fields, Hint: "retry the command or increase its timeout", Cause: err}
+	case diagnostic.IsPrimary(err, context.Canceled):
+		structured = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "operation was canceled", Fields: fields, Cause: err}
+	case diagnostic.IsPrimary(err, os.ErrPermission):
+		structured = &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "command cannot access a required resource", Fields: fields, Hint: "inspect the resource ownership and permissions before retrying", Cause: err}
+	case diagnostic.IsPrimary(err, os.ErrNotExist):
+		structured = &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "command requires a resource that was not found", Fields: fields, Cause: err}
+	default:
+		summary := err.Error()
+		if summary == "" {
+			summary = "command failed"
+		}
+		structured = &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: summary, Fields: fields, Cause: err}
+	}
+	_, _ = fmt.Fprintf(c.Stderr, "vm: %s\n", structured.Error())
 }
 
 func shortID(id string) string {

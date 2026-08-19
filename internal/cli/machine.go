@@ -131,7 +131,7 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 			}
 		}
 	}
-	fmt.Fprintln(c.Stdout, running.ID)
+	_, _ = fmt.Fprintln(c.Stdout, running.ID)
 	return 0
 }
 
@@ -202,7 +202,7 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 			failed = true
 			continue
 		}
-		status, detail := string(domain.ProbeUnknown), ""
+		var status, detail string
 		if machine.State != domain.MachineRunning {
 			status, detail, failed = string(machine.State), "QEMU is not running", true
 		} else if machine.Probes == nil || machine.Probes.Health == nil {
@@ -227,9 +227,9 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 			}
 		}
 		if options.quiet {
-			fmt.Fprintf(c.Stdout, "%s\t%s\n", machine.Name, status)
+			_, _ = fmt.Fprintf(c.Stdout, "%s\t%s\n", machine.Name, status)
 		} else {
-			fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", machine.Name, status, detail)
+			_, _ = fmt.Fprintf(c.Stdout, "%s\t%s\t%s\n", machine.Name, status, detail)
 		}
 	}
 	if failed {
@@ -274,7 +274,7 @@ func (c *CLI) saveObservation(ctx context.Context, target string, observation do
 	return err
 }
 
-func (c *CLI) vsockConnect(ctx context.Context, args []string) int {
+func (c *CLI) vsockConnect(ctx context.Context, args []string) (exitCode int) {
 	if len(args) != 2 {
 		return 2
 	}
@@ -290,21 +290,25 @@ func (c *CLI) vsockConnect(ctx context.Context, args []string) int {
 	defer cancel()
 	conn, err := c.Dialer.DialContext(ctx, uint32(cid), uint32(port))
 	if err != nil {
-		return c.fail(err)
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock endpoint could not be connected", Fields: []diagnostic.Field{{Label: "CID", Value: args[0]}, {Label: "port", Value: args[1]}}, Cause: err})
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil && exitCode == 0 {
+			exitCode = c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock connection could not be closed", Fields: []diagnostic.Field{{Label: "CID", Value: args[0]}, {Label: "port", Value: args[1]}}, Cause: closeErr})
+		}
+	}()
 	writeDone := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(conn, c.Stdin)
 		writeDone <- err
 	}()
 	if _, err := io.Copy(c.Stdout, conn); err != nil {
-		return c.fail(err)
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock stream failed", Fields: []diagnostic.Field{{Label: "direction", Value: "guest to standard output"}}, Cause: err})
 	}
 	select {
 	case err := <-writeDone:
 		if err != nil {
-			return c.fail(err)
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock stream failed", Fields: []diagnostic.Field{{Label: "direction", Value: "standard input to guest"}}, Cause: err})
 		}
 	default:
 	}
@@ -338,7 +342,7 @@ func (c *CLI) lifecycle(ctx context.Context, command string, args []string, opti
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintf(c.Stdout, "%s\n", machine.ID)
+	_, _ = fmt.Fprintf(c.Stdout, "%s\n", machine.ID)
 	return 0
 }
 
@@ -418,7 +422,7 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 	if err != nil {
 		return c.fail(err)
 	}
-	fmt.Fprintln(c.Stdout, created.ID)
+	_, _ = fmt.Fprintln(c.Stdout, created.ID)
 	return 0
 }
 
@@ -496,7 +500,11 @@ func attachmentValue(raw string, networkNames []string, byName map[string]int, k
 	for _, name := range networkNames {
 		if value, found := strings.CutPrefix(raw, name+":"); found {
 			if value == "" {
-				return 0, "", fmt.Errorf("%s for network %q is empty", kind, name)
+				return 0, "", &diagnostic.Error{
+					Code: diagnostic.CodeInvalidInput, Summary: kind + " value is required",
+					Fields: []diagnostic.Field{{Label: "network", Value: name}, {Label: "received value", Value: raw}},
+					Hint:   fmt.Sprintf("provide a value after '%s:'", name),
+				}
 			}
 			return byName[name], value, nil
 		}

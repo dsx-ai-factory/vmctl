@@ -32,9 +32,24 @@ separate related cleanup or rollback causes; `errors.Is` and `errors.As`
 traverse all of them.
 
 Invocation errors exit with status 2. Operational failures exit with status 1.
-An unexpected error that has not reached a semantic adapter renders only
-`vm: operation failed`; this fail-closed fallback prevents accidental exposure
-of SQL, subprocess output, host paths, or credentials.
+The boundary separately classifies cancellation, deadlines, missing resources,
+and permission failures. An unexpected error that has not reached a semantic
+adapter renders its complete `Error()` message with the exact command name so
+the original failure is not lost. Errors that can contain SQL, subprocess
+output, host paths, credentials, or other sensitive values must therefore be
+converted to a structured diagnostic at their semantic boundary; structured
+diagnostics continue to omit their wrapped cause from normal output.
+
+For errors with multiple causes, the first cause is the primary failure and
+controls rendering and boundary classification. Later cleanup or rollback
+causes remain available through `errors.Is` and `errors.As`, but cannot replace
+the primary message or make a raw primary failure appear to be a timeout,
+permission failure, missing resource, or another structured diagnostic.
+
+Every CLI output writer is tracked. A command that cannot completely write its
+normal output exits with status 1 and reports `command output could not be
+written` on standard error when that stream remains available. Buffered table
+output and framework-generated help/version output follow the same rule.
 
 Raw managed-subcommand capture is available through the opt-in directory-valued
 `VM_SUBCOMMAND_DEBUG_DIR` contract documented in

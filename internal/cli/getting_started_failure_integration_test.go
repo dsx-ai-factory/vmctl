@@ -22,7 +22,7 @@ import (
 
 func TestGettingStartedStackUpRetriesAfterSecondImageBuildFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer fixture.store.Close()
+	defer func() { _ = fixture.store.Close() }()
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.packer.AddFault(toolpacker.Fault{
 		Occurrence: 2,
@@ -57,7 +57,7 @@ func TestGettingStartedStackUpRetriesAfterSecondImageBuildFailure(t *testing.T) 
 
 func TestGettingStartedStackUpRetriesAfterSecondOverlayFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer fixture.store.Close()
+	defer func() { _ = fixture.store.Close() }()
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.image.AddFault(qemuimgdry.Fault{
 		Operation:  toolqemuimg.OperationCreateOverlay,
@@ -84,7 +84,7 @@ func TestGettingStartedStackUpRetriesAfterSecondOverlayFailure(t *testing.T) {
 
 func TestGettingStartedStackUpRetriesAfterSecondQEMUStartFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer fixture.store.Close()
+	defer func() { _ = fixture.store.Close() }()
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.qemu.AddFault(qemudry.Fault{
 		Operation:  toolqemu.OperationStart,
@@ -111,7 +111,7 @@ func TestGettingStartedStackUpRetriesAfterSecondQEMUStartFailure(t *testing.T) {
 
 func TestGettingStartedStackUpReportsCleanupFailureAndRetries(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer fixture.store.Close()
+	defer func() { _ = fixture.store.Close() }()
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.qemu.AddFault(qemudry.Fault{
 		Operation:  toolqemu.OperationStart,
@@ -163,7 +163,7 @@ func TestGettingStartedStackUpReportsCleanupFailureAndRetries(t *testing.T) {
 
 func TestGettingStartedStackUpRetainsSimultaneousCleanupFailuresAndRetries(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer fixture.store.Close()
+	defer func() { _ = fixture.store.Close() }()
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.qemu.AddFault(qemudry.Fault{
 		Operation:  toolqemu.OperationStart,
@@ -225,7 +225,7 @@ func TestGettingStartedStackUpRetainsSimultaneousCleanupFailuresAndRetries(t *te
 
 func TestGettingStartedStackUpRetriesAfterSecondTapFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer fixture.store.Close()
+	defer func() { _ = fixture.store.Close() }()
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.ip.AddFault(ipdry.Fault{
 		Operation:  toolip.OperationEnsureTap,
@@ -249,7 +249,7 @@ func TestGettingStartedStackUpRetriesAfterSecondTapFailure(t *testing.T) {
 
 func TestGettingStartedStackUpRetriesReadinessWithoutRestartingMachines(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer fixture.store.Close()
+	defer func() { _ = fixture.store.Close() }()
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.ssh.AddFault(sshdry.Fault{
 		Operation:  toolssh.OperationRun,
@@ -283,7 +283,7 @@ func TestGettingStartedStackUpRetriesReadinessWithoutRestartingMachines(t *testi
 
 func TestGettingStartedStackDownRetriesAfterPartialStop(t *testing.T) {
 	fixture := newDryToolFixture(t)
-	defer fixture.store.Close()
+	defer func() { _ = fixture.store.Close() }()
 	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
 	fixture.run(t, "stack", "up", "-f", stackPath)
 	fixture.qemu.AddFault(qemudry.Fault{
@@ -317,8 +317,8 @@ func TestGettingStartedStackDownRetriesAfterPartialStop(t *testing.T) {
 
 func TestGettingStartedPairReconcileRetriesAfterWireGuardFailure(t *testing.T) {
 	hostA, hostB := newDryToolFixture(t), newDryToolFixture(t)
-	defer hostA.store.Close()
-	defer hostB.store.Close()
+	defer func() { _ = hostA.store.Close() }()
+	defer func() { _ = hostB.store.Close() }()
 	for _, fixture := range []*dryToolFixture{&hostA, &hostB} {
 		fixture.cli.PairEndpointCheck = gettingStartedEndpointCheck{}
 		fixture.pairs.EffectiveUID = func() int { return 0 }

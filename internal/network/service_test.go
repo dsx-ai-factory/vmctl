@@ -125,6 +125,10 @@ func TestNetworkServiceRestoresStateAfterRuntimeCleanupFailure(t *testing.T) {
 	if cleanup.Network.ID != network.ID {
 		t.Fatalf("cleanup network = %#v", cleanup.Network)
 	}
+	const want = "network runtime cleanup failed\n  network: private\n  recovery: the network record was restored\n  hint: inspect the network runtime before retrying"
+	if got := err.Error(); got != want {
+		t.Fatalf("error = %q, want %q", got, want)
+	}
 	if restored, resolveErr := store.ResolveNetwork(t.Context(), network.ID); resolveErr != nil || !reflect.DeepEqual(restored, network) {
 		t.Fatalf("restored network = %#v, %v", restored, resolveErr)
 	}

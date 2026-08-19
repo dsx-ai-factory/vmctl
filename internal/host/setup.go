@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	toolacl "github.com/awrenn/vm/internal/tool/acl"
 	toolapparmor "github.com/awrenn/vm/internal/tool/apparmor"
 	toolapt "github.com/awrenn/vm/internal/tool/apt"
@@ -66,28 +67,32 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 	if err := m.validatePlatform(); err != nil {
 		return err
 	}
-	fmt.Fprintf(m.Stdout, "Package manager: apt-get\nRequired packages: %s\n", strings.Join(RuntimePackages, " "))
-	fmt.Fprintln(m.Stdout, "Optional dependency: packer (install separately when building images)")
+	if err := m.write("Package manager: apt-get\nRequired packages: %s\n", strings.Join(RuntimePackages, " ")); err != nil {
+		return err
+	}
+	if err := m.write("Optional dependency: packer (install separately when building images)\n"); err != nil {
+		return err
+	}
 	packages := append([]string(nil), RuntimePackages...)
 	if buildTools {
 		packages = append(packages, BuildPackages...)
-		fmt.Fprintf(m.Stdout, "Image-build packages: %s\n", strings.Join(BuildPackages, " "))
+		if err := m.write("Image-build packages: %s\n", strings.Join(BuildPackages, " ")); err != nil {
+			return err
+		}
 	}
 	if !install {
-		fmt.Fprintln(m.Stdout, "No changes made. Run `sudo vm host deps --install` to install required packages.")
-		return nil
+		return m.write("No changes made. Run `sudo vm host deps --install` to install required packages.\n")
 	}
 	if m.effectiveUID() != 0 {
-		return errors.New("host dependency installation requires root; retry with sudo")
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host dependency installation requires root", Hint: "retry with 'sudo vm host deps --install'"}
 	}
 	if err := m.apt().Update(ctx); err != nil {
-		return fmt.Errorf("update host package metadata: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host package metadata could not be updated", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}, Hint: "check repository connectivity and retry", Cause: err}
 	}
 	if err := m.apt().Install(ctx, packages); err != nil {
-		return fmt.Errorf("install host dependencies: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host dependencies could not be installed", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}, Hint: "resolve the package-manager failure and retry", Cause: err}
 	}
-	fmt.Fprintln(m.Stdout, "Host runtime dependencies installed.")
-	return nil
+	return m.write("Host runtime dependencies installed.\n")
 }
 
 func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
@@ -96,11 +101,11 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	}
 	executable, err := m.executable()
 	if err != nil {
-		return fmt.Errorf("locate current vm executable: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "current vm executable could not be located", Fields: []diagnostic.Field{{Label: "stage", Value: "locate executable"}}, Cause: err}
 	}
 	executable, err = filepath.Abs(executable)
 	if err != nil {
-		return fmt.Errorf("resolve current vm executable: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "current vm executable path could not be resolved", Fields: []diagnostic.Field{{Label: "stage", Value: "resolve executable path"}}, Cause: err}
 	}
 	uid, err := m.invokingUID(options.UserID)
 	if err != nil {
@@ -112,18 +117,25 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if options.Development {
 		mode, attachment, profileName = "development", executable, "vm-dev"
 	}
-	fmt.Fprintf(m.Stdout, "Mode: %s\nExecutable attachment: %s\nDevice ACL user: %d\n", mode, attachment, uid)
-	if !options.SkipDeps {
-		fmt.Fprintf(m.Stdout, "Dependencies: %s\n", strings.Join(RuntimePackages, " "))
+	if err := m.write("Mode: %s\nExecutable attachment: %s\nDevice ACL user: %d\n", mode, attachment, uid); err != nil {
+		return err
 	}
-	fmt.Fprintf(m.Stdout, "AppArmor profile: /etc/apparmor.d/%s\n", profileName)
-	fmt.Fprintf(m.Stdout, "Device rule: /etc/udev/rules.d/70-vm-uaccess-%d.rules\n", uid)
+	if !options.SkipDeps {
+		if err := m.write("Dependencies: %s\n", strings.Join(RuntimePackages, " ")); err != nil {
+			return err
+		}
+	}
+	if err := m.write("AppArmor profile: /etc/apparmor.d/%s\n", profileName); err != nil {
+		return err
+	}
+	if err := m.write("Device rule: /etc/udev/rules.d/70-vm-uaccess-%d.rules\n", uid); err != nil {
+		return err
+	}
 	if !options.Apply {
-		fmt.Fprintln(m.Stdout, "No changes made. Re-run with `sudo vm host setup --apply` after reviewing this plan.")
-		return nil
+		return m.write("No changes made. Re-run with `sudo vm host setup --apply` after reviewing this plan.\n")
 	}
 	if m.effectiveUID() != 0 {
-		return errors.New("host setup requires root; retry with sudo")
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host setup requires root", Hint: "retry with 'sudo vm host setup --apply'"}
 	}
 	if !options.SkipDeps {
 		if err := m.Dependencies(ctx, true, false); err != nil {
@@ -133,66 +145,67 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if !options.Development {
 		data, err := os.ReadFile(executable)
 		if err != nil {
-			return fmt.Errorf("read current vm executable: %w", err)
+			return hostPathError("current vm executable cannot be read", executable, err)
 		}
 		if err := m.installFile("/usr/local/bin/vm", data, 0o755); err != nil {
-			return fmt.Errorf("install vm executable: %w", err)
+			return hostPathError("vm executable could not be installed", "/usr/local/bin/vm", err)
 		}
 	}
 	profile := appArmorProfile(profileName, attachment)
 	if err := m.installFile(filepath.Join("/etc/apparmor.d", profileName), []byte(profile), 0o644); err != nil {
-		return fmt.Errorf("install AppArmor profile: %w", err)
+		return hostPathError("AppArmor profile could not be installed", filepath.Join("/etc/apparmor.d", profileName), err)
 	}
 	if !m.appArmor().Available() {
-		return errors.New("apparmor_parser is unavailable after dependency installation")
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader is unavailable", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Hint: "install AppArmor tools and retry"}
 	}
 	if err := m.appArmor().Reload(ctx, m.target(filepath.Join("/etc/apparmor.d", profileName))); err != nil {
-		return fmt.Errorf("load AppArmor profile: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile could not be loaded", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: "inspect the AppArmor policy and retry", Cause: err}
 	}
 	rule := strings.ReplaceAll(udevRule, "@VM_UID@", strconv.Itoa(uid))
 	rulePath := fmt.Sprintf("/etc/udev/rules.d/70-vm-uaccess-%d.rules", uid)
 	if err := m.installFile(rulePath, []byte(rule), 0o644); err != nil {
-		return fmt.Errorf("install device ACL rule: %w", err)
+		return hostPathError("device ACL rule could not be installed", rulePath, err)
 	}
 	if err := m.udev().ReloadRules(ctx); err != nil {
-		return fmt.Errorf("reload udev rules: %w", err)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "udev rules could not be reloaded", Fields: []diagnostic.Field{{Label: "stage", Value: "reload device rules"}}, Hint: "inspect udev and retry", Cause: err}
 	}
 	if m.modules().Available() {
 		if err := m.modules().Load(ctx, "vhost_vsock"); err != nil {
-			return fmt.Errorf("load vhost_vsock: %w", err)
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "required kernel module could not be loaded", Fields: []diagnostic.Field{{Label: "module", Value: "vhost_vsock"}}, Hint: "inspect kernel module availability and retry", Cause: err}
 		}
 	}
 	var devices []string
 	for _, path := range []string{"/dev/kvm", "/dev/vhost-vsock"} {
 		if _, err := m.stat(m.target(path)); err == nil {
 			devices = append(devices, m.target(path))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return hostPathError("VM device could not be inspected", path, err)
 		}
 	}
 	if len(devices) != 0 {
 		if err := m.acl().GrantReadWrite(ctx, uid, devices); err != nil {
-			return fmt.Errorf("grant immediate VM device access: %w", err)
+			return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "VM device access could not be granted", Fields: []diagnostic.Field{{Label: "user ID", Value: strconv.Itoa(uid)}, {Label: "stage", Value: "apply device ACLs"}}, Hint: "inspect device ownership and ACL support before retrying", Cause: err}
 		}
 	}
-	fmt.Fprintln(m.Stdout, "Host setup complete. Run `vm doctor` as the invoking user to verify readiness.")
-	return nil
+	return m.write("Host setup complete. Run `vm doctor` as the invoking user to verify readiness.\n")
 }
 
 func (m *SetupManager) validatePlatform() error {
 	if m.GOOS != "linux" {
-		return fmt.Errorf("host setup supports Linux; current OS is %s", m.GOOS)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this operating system", Fields: []diagnostic.Field{{Label: "expected operating system", Value: "linux"}, {Label: "observed operating system", Value: m.GOOS}}}
 	}
 	if m.GOARCH != "amd64" {
-		return fmt.Errorf("automatic host dependency installation currently supports amd64; current architecture is %s", m.GOARCH)
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this architecture", Fields: []diagnostic.Field{{Label: "expected architecture", Value: "amd64"}, {Label: "observed architecture", Value: m.GOARCH}}}
 	}
 	if !m.apt().Available() {
-		return errors.New("automatic host dependency installation currently requires apt-get")
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "supported host package manager is unavailable", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apt-get"}}, Hint: "install apt-get or configure the host manually"}
 	}
 	return nil
 }
 
 func (m *SetupManager) invokingUID(explicit int) (int, error) {
 	if explicit < 0 {
-		return 0, errors.New("user ID must not be negative")
+		return 0, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "device ACL user ID is invalid", Fields: []diagnostic.Field{{Label: "received user ID", Value: strconv.Itoa(explicit)}, {Label: "expected", Value: "zero or a positive user ID"}}}
 	}
 	if explicit > 0 {
 		return explicit, nil
@@ -206,12 +219,36 @@ func (m *SetupManager) invokingUID(explicit int) (int, error) {
 	value := m.getenv("SUDO_UID")
 	uid, err := strconv.Atoi(value)
 	if err != nil || uid <= 0 {
-		return 0, errors.New("cannot identify the invoking user; run through sudo or pass --user-id")
+		return 0, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "invoking user could not be identified", Fields: []diagnostic.Field{{Label: "expected", Value: "a positive --user-id or SUDO_UID"}}, Hint: "run through sudo or pass '--user-id UID'"}
 	}
 	return uid, nil
 }
 
-func (m *SetupManager) installFile(path string, data []byte, mode os.FileMode) error {
+func (m *SetupManager) write(format string, values ...any) error {
+	if _, err := fmt.Fprintf(m.Stdout, format, values...); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host setup output could not be written", Fields: []diagnostic.Field{{Label: "stream", Value: "standard output"}}, Cause: err}
+	}
+	return nil
+}
+
+func hostPathError(summary, path string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	reason := "filesystem operation failed"
+	if errors.Is(cause, os.ErrPermission) {
+		code = diagnostic.CodePermission
+		reason = "permission denied"
+	} else if errors.Is(cause, os.ErrNotExist) {
+		code = diagnostic.CodeNotFound
+		reason = "not found"
+	}
+	return &diagnostic.Error{
+		Code: code, Summary: summary,
+		Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "reason", Value: reason}},
+		Hint:   "inspect the path ownership and permissions before retrying", Cause: cause,
+	}
+}
+
+func (m *SetupManager) installFile(path string, data []byte, mode os.FileMode) (returnErr error) {
 	path = m.target(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -221,7 +258,11 @@ func (m *SetupManager) installFile(path string, data []byte, mode os.FileMode) e
 		return err
 	}
 	temporary := file.Name()
-	defer os.Remove(temporary)
+	defer func() {
+		if cleanupErr := os.Remove(temporary); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
+			returnErr = diagnostic.WithRelated(returnErr, cleanupErr)
+		}
+	}()
 	if _, err = file.Write(data); err == nil {
 		err = file.Sync()
 	}

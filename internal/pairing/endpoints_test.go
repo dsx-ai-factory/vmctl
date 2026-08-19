@@ -2,18 +2,26 @@ package pairing
 
 import (
 	"errors"
+	"io"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
+
+type failingCloser struct{ err error }
+
+func (c failingCloser) Close() error { return c.err }
 
 func TestHostEndpointAvailabilityCheckerUsesExactAddress(t *testing.T) {
 	listener, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("127.0.0.1")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	occupied := listener.LocalAddr().(*net.UDPAddr).AddrPort()
 	checker := HostEndpointAvailabilityChecker{}
 	if err := checker.Check(occupied); !errors.Is(err, syscall.EADDRINUSE) {
@@ -22,6 +30,25 @@ func TestHostEndpointAvailabilityCheckerUsesExactAddress(t *testing.T) {
 	available := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), occupied.Port())
 	if err := checker.Check(available); err != nil {
 		t.Fatalf("same port on another address check = %v", err)
+	}
+}
+
+func TestHostEndpointAvailabilityCheckerReportsSocketCloseFailure(t *testing.T) {
+	closeErr := errors.New("close UDP socket")
+	checker := HostEndpointAvailabilityChecker{ListenUDP: func(string, *net.UDPAddr) (io.Closer, error) {
+		return failingCloser{err: closeErr}, nil
+	}}
+	err := checker.Check(netip.MustParseAddrPort("127.0.0.1:51820"))
+	if !errors.Is(err, closeErr) {
+		t.Fatalf("Check error = %v, want socket close failure", err)
+	}
+	diagnostic := endpointAvailabilityError(netip.MustParseAddrPort("127.0.0.1:51820"), err)
+	want := "advertised endpoint availability cannot be checked\n" +
+		"  advertised endpoint: 127.0.0.1:51820\n" +
+		"  reason: local UDP socket could not be closed\n" +
+		"  hint: retry after inspecting host UDP socket resources"
+	if diagnostic.Error() != want {
+		t.Fatalf("diagnostic = %q, want %q", diagnostic, want)
 	}
 }
 
@@ -64,5 +91,15 @@ func TestEndpointAvailabilityDiagnostics(t *testing.T) {
 				t.Fatalf("error does not preserve cause: %v", err)
 			}
 		})
+	}
+}
+
+func TestDefaultRouteReaderReportsScannerFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "route")
+	if err := os.WriteFile(path, []byte(strings.Repeat("x", 128*1024)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := readDefaultRouteFile(path, false, map[string]bool{}); err == nil {
+		t.Fatal("readDefaultRouteFile() error = nil")
 	}
 }

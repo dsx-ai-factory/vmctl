@@ -521,7 +521,11 @@ func (s StackService) resolveDownActions(ctx context.Context, config Config, opt
 		machineScope: machineScope, networkScope: networkScope,
 		orphanMachines: orphanMachines, orphanNetworks: orphanNetworks,
 	}
-	for _, machine := range orderedOwnedMachines(config, ownedMachines) {
+	orderedMachines, err := orderedOwnedMachines(config, ownedMachines)
+	if err != nil {
+		return stackChange{}, err
+	}
+	for _, machine := range orderedMachines {
 		action := actionStop
 		if options.Force {
 			action = actionKill
@@ -788,8 +792,11 @@ func (s StackService) validateNetworkDependencies(ctx context.Context, ownedMach
 	return nil
 }
 
-func orderedOwnedMachines(config Config, owned map[string]domain.Machine) []domain.Machine {
-	order, _ := config.VMOrder()
+func orderedOwnedMachines(config Config, owned map[string]domain.Machine) ([]domain.Machine, error) {
+	order, err := config.VMOrder()
+	if err != nil {
+		return nil, err
+	}
 	result := make([]domain.Machine, 0, len(owned))
 	used := make(map[string]bool, len(owned))
 	for index := len(order) - 1; index >= 0; index-- {
@@ -808,7 +815,7 @@ func orderedOwnedMachines(config Config, owned map[string]domain.Machine) []doma
 	for _, name := range extra {
 		result = append(result, owned[name])
 	}
-	return result
+	return result, nil
 }
 
 func pairUsesNetwork(pair domain.NetworkPair, networkID string) bool {

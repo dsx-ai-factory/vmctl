@@ -151,7 +151,7 @@ func Decode(token string) (any, error) {
 	case strings.HasPrefix(token, "vmp1o:") || strings.HasPrefix(token, "vmp1r:"):
 		return nil, errors.New("v1 pair tokens refer to stack manifests and cannot be used for network pairing; create a new offer")
 	default:
-		return nil, errors.New("pair token must start with vmp2o: or vmp2r:")
+		return nil, errors.New("pair token prefix must be vmp2o or vmp2r")
 	}
 }
 

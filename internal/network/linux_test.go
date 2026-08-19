@@ -150,6 +150,26 @@ func TestDestroyRecognizesPermissionFailureInCapturedCommandOutput(t *testing.T)
 	}
 }
 
+func TestDestroyReportsNamespaceStopFailure(t *testing.T) {
+	services, client := dryServices(state.New(t.TempDir()))
+	manager := services.Attachments
+	client.AddNamespace(4242, "network-id")
+	stopErr := errors.New("stop failed")
+	client.AddFault(ipdry.Fault{Operation: toolip.OperationStopNamespace, Err: stopErr})
+
+	err := manager.Destroy(t.Context(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", NamespacePID: 4242})
+	if !errors.Is(err, stopErr) {
+		t.Fatalf("Destroy error = %v, want namespace stop failure", err)
+	}
+	want := "network runtime cleanup failed\n" +
+		"  network: provisioning\n" +
+		"  stage: stop network namespace\n" +
+		"  hint: inspect the network namespace before retrying"
+	if got := err.Error(); got != want {
+		t.Fatalf("Destroy error = %q, want %q", got, want)
+	}
+}
+
 type capturedCommandError struct {
 	err    error
 	output string
@@ -400,6 +420,28 @@ func TestReleaseRetainsAllCleanupFailuresAndConvergesOnRetry(t *testing.T) {
 	}
 	if client.Namespaces()[4242].Alive {
 		t.Fatalf("dry namespace remained alive after retry: %#v", client.Namespaces()[4242])
+	}
+}
+
+func TestCleanupPreparedReportsTapDescriptorCloseFailure(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "tap-descriptor-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	services, _ := dryServices(state.New(t.TempDir()))
+	err = services.Attachments.cleanupPrepared(t.Context(), []domain.NICAttachment{{NetworkID: "network-id", Tap: "vmttarget", TapFile: file}})
+	if err == nil {
+		t.Fatal("cleanupPrepared() error = nil")
+	}
+	want := "machine network cleanup failed\n" +
+		"  failed operations:\n" +
+		"    close TAP descriptor for interface \"vmttarget\" and network ID \"network-id\"\n" +
+		"  hint: inspect the machine network namespace before retrying"
+	if got := err.Error(); got != want {
+		t.Fatalf("cleanupPrepared() error = %q, want %q", got, want)
 	}
 }
 

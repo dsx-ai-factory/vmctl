@@ -102,8 +102,13 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		}
 	}
 	if resolved.CPUs < 1 || resolved.MemoryMiB < 1 {
+		code := diagnostic.CodeInvalidInput
+		if resolved.CPUs < 1 && resolved.Provenance.Fields[FieldCPUs] == SourceImage ||
+			resolved.MemoryMiB < 1 && resolved.Provenance.Fields[FieldMemory] == SourceImage {
+			code = diagnostic.CodeCorrupt
+		}
 		return ResolvedMachineSpec{}, &diagnostic.Error{
-			Code: diagnostic.CodeInvalidInput, Summary: "machine resources are invalid",
+			Code: code, Summary: "machine resources are invalid",
 			Fields: []diagnostic.Field{
 				{Label: "machine", Value: input.Name},
 				{Label: "resolved CPUs", Value: strconv.Itoa(resolved.CPUs)},

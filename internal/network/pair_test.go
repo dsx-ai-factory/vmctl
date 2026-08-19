@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/subprocess"
+	toolip "github.com/awrenn/vm/internal/tool/ip"
 	ipdry "github.com/awrenn/vm/internal/tool/ip/dryrun"
 	toolwireguard "github.com/awrenn/vm/internal/tool/wireguard"
 	wgdry "github.com/awrenn/vm/internal/tool/wireguard/dryrun"
@@ -217,6 +219,36 @@ func TestPairRemovalStopsUnusedNetworkNamespace(t *testing.T) {
 	}
 }
 
+func TestPairRemovalReportsNamespaceStopFailureWithoutClearingSavedPID(t *testing.T) {
+	store := state.New(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	client := ipdry.New()
+	client.AddNamespace(4242, network.ID)
+	stopErr := errors.New("stop namespace")
+	client.AddFault(ipdry.Fault{Operation: toolip.OperationStopNamespace, Err: stopErr})
+	manager, _ := dryPairRuntime(store, client)
+	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: network.ID, NamespacePID: 4242, InterfaceName: "vmppair"}
+
+	err := manager.Remove(t.Context(), pair)
+	if !errors.Is(err, stopErr) {
+		t.Fatalf("Remove error = %v, want namespace stop failure", err)
+	}
+	want := "could not remove network pair runtime\n" +
+		"  pair: pair-id\n" +
+		"  interface: vmppair\n" +
+		"  hint: run `vm --state-dir " + fmt.Sprintf("%q", store.Dir()) + " network pair inspect pair-id` and retry removal"
+	if got := err.Error(); got != want {
+		t.Fatalf("Remove error = %q, want %q", got, want)
+	}
+	got, resolveErr := store.ResolveNetwork(t.Context(), network.ID)
+	if resolveErr != nil || got.NamespacePID != 4242 {
+		t.Fatalf("saved network = %#v, %v", got, resolveErr)
+	}
+}
+
 func TestPairRemovalDoesNotEnterReusedNamespacePID(t *testing.T) {
 	store := state.New(t.TempDir())
 	network := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500}
@@ -232,6 +264,26 @@ func TestPairRemovalDoesNotEnterReusedNamespacePID(t *testing.T) {
 	}
 	if !client.Namespaces()[4242].Alive || len(wireguard.Actions()) != 1 || wireguard.Actions()[0].Operation != toolwireguard.OperationRemove {
 		t.Fatalf("foreign PID handling: actions=%#v namespaces=%#v", wireguard.Actions(), client.Namespaces())
+	}
+}
+
+func TestPairRemovalStopsBeforeMutationWhenLocalNetworkCannotBeResolved(t *testing.T) {
+	store := state.New(t.TempDir())
+	manager, wireguard := dryPairRuntime(store, ipdry.New())
+	pair := domain.NetworkPair{ID: "pair-id", LocalNetworkID: "missing-network", InterfaceName: "vmppair"}
+	err := manager.Remove(t.Context(), pair)
+	if err == nil {
+		t.Fatal("Remove error = nil")
+	}
+	if len(wireguard.Actions()) != 0 {
+		t.Fatalf("WireGuard mutated before network resolution: %#v", wireguard.Actions())
+	}
+	want := "could not remove network pair runtime\n" +
+		"  pair: pair-id\n" +
+		"  interface: vmppair\n" +
+		"  hint: run `vm --state-dir " + fmt.Sprintf("%q", store.Dir()) + " network pair inspect pair-id` and retry removal"
+	if got := err.Error(); got != want {
+		t.Fatalf("Remove error = %q, want %q", got, want)
 	}
 }
 
@@ -270,6 +322,22 @@ func TestPairReconcilePortCollisionHidesRawCommandAndProvidesAction(t *testing.T
 	}
 	if !errors.Is(err, cause) || strings.Contains(err.Error(), "Unable to modify interface") {
 		t.Fatalf("reconcile error did not preserve and hide cause: %q", err)
+	}
+}
+
+func TestPairReconcileRecognizesTypedPortCollision(t *testing.T) {
+	manager := &PairRuntime{namespaceRuntime: &namespaceRuntime{Store: state.New("/var/lib/vm-test")}}
+	err := manager.pairReconcileError(domain.NetworkPair{
+		ID: "pair-id", InterfaceName: "vmppair", ListenPort: 51820,
+	}, syscall.EADDRINUSE)
+	want := "could not reconcile WireGuard pair\n" +
+		"  pair: pair-id\n" +
+		"  interface: vmppair\n" +
+		"  listen port: 51820\n" +
+		"  reason: UDP listen port is already in use\n" +
+		"  hint: remove the pair on both hosts, then create a new offer with an unused '--listen-port' and an '--advertise' endpoint routed to it"
+	if got := err.Error(); got != want {
+		t.Fatalf("reconcile error = %q, want %q", got, want)
 	}
 }
 

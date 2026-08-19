@@ -4,17 +4,22 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
-	"strings"
 	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 )
 
-type GuestAgentProvider struct{ PollInterval time.Duration }
+type unixDialer interface {
+	DialContext(context.Context, string, string) (net.Conn, error)
+}
+
+type GuestAgentProvider struct {
+	PollInterval time.Duration
+	Dialer       unixDialer
+}
 
 type agentResponse struct {
 	Return json.RawMessage `json:"return"`
@@ -28,14 +33,19 @@ func (p GuestAgentProvider) Check(ctx context.Context, machine domain.Machine, s
 	if machine.Runtime == nil || machine.Runtime.GuestAgentPath == "" {
 		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "QEMU guest agent transport is not exposed"}
 	}
-	dialer := net.Dialer{}
+	dialer := p.Dialer
+	if dialer == nil {
+		dialer = &net.Dialer{}
+	}
 	conn, err := dialer.DialContext(ctx, "unix", machine.Runtime.GuestAgentPath)
 	if err != nil {
 		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: connectionReason(ctx, err)}
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
+		if err := conn.SetDeadline(deadline); err != nil {
+			return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "guest-agent deadline could not be configured"}
+		}
 	}
 	client := agentClient{conn: conn, reader: bufio.NewReader(conn)}
 	if err := client.sync(); err != nil {
@@ -155,7 +165,9 @@ func (c agentClient) call(command string, arguments any, result any) error {
 	if err != nil {
 		return fmt.Errorf("guest agent %s: %w", command, err)
 	}
-	line = []byte(strings.TrimLeft(string(line), "\xff"))
+	for len(line) != 0 && line[0] == 0xff {
+		line = line[1:]
+	}
 	var response agentResponse
 	if err := json.Unmarshal(line, &response); err != nil {
 		return fmt.Errorf("guest agent %s response: %w", command, err)
@@ -169,20 +181,4 @@ func (c agentClient) call(command string, arguments any, result any) error {
 		}
 	}
 	return nil
-}
-
-func decodeAgentOutput(stdout, stderr string) string {
-	var values []string
-	for _, raw := range []string{stdout, stderr} {
-		if raw == "" {
-			continue
-		}
-		decoded, err := base64.StdEncoding.DecodeString(raw)
-		if err != nil {
-			values = append(values, "invalid base64 guest output")
-			continue
-		}
-		values = append(values, string(decoded))
-	}
-	return bounded(strings.Join(values, "\n"))
 }

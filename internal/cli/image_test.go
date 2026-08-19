@@ -86,7 +86,7 @@ func TestRunReadinessTimeoutStartsAfterMachineCreation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code := c.Run(context.Background(), []string{"run", "--name", "node", "--wait-ready", "--ready-timeout", "30m", "demo/base"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--wait-ready", "--ready-timeout", "30m", "demo/base"}); code != 0 {
 		t.Fatalf("run code = %d, stderr = %q", code, stderr.String())
 	}
 	if !ready.ok {
@@ -171,6 +171,13 @@ func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 }
 
 func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
+	t.Run("preserves parser cause", func(t *testing.T) {
+		cause := errors.New("invalid registry reference")
+		if err := registryInputError("vm image push", "bad", cause); !errors.Is(err, cause) {
+			t.Fatalf("registryInputError() = %v, want wrapped parser cause", err)
+		}
+	})
+
 	t.Run("invalid reference", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		c := New(&stdout, &stderr)
@@ -193,7 +200,7 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 		c := New(&stdout, &stderr)
 		c.Reconciler = nil
 		c.Stdin = strings.NewReader("first\nsecond\n")
-		if code := c.Run(t.Context(), []string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 1 {
+		if code := c.Run(t.Context(), []string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 2 {
 			t.Fatalf("code = %d", code)
 		}
 		want := "vm: registry secret could not be read\n" +

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -81,12 +82,16 @@ func Hash(image domain.Image) (string, error) {
 	return "sha256:" + hex.EncodeToString(digest[:]), nil
 }
 
-func Write(output io.Writer, image domain.Image) error {
+func Write(output io.Writer, image domain.Image) (returnErr error) {
 	file, err := os.Open(image.DiskPath)
 	if err != nil {
 		return fmt.Errorf("open image disk: %w", err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close image disk: %w", closeErr))
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil {
 		return fmt.Errorf("inspect image disk: %w", err)
@@ -125,8 +130,8 @@ func Write(output io.Writer, image domain.Image) error {
 		return fmt.Errorf("image manifest exceeds %d bytes", maxManifestSize)
 	}
 	gz := gzip.NewWriter(output)
-	gz.Header.ModTime = time.Time{}
-	gz.Header.OS = 255
+	gz.ModTime = time.Time{}
+	gz.OS = 255
 	tw := tar.NewWriter(gz)
 	if err := tw.WriteHeader(&tar.Header{Name: manifestName, Mode: 0o600, Size: int64(len(encoded)), ModTime: time.Unix(0, 0), Format: tar.FormatPAX}); err != nil {
 		return fmt.Errorf("write image manifest header: %w", err)
@@ -149,14 +154,18 @@ func Write(output io.Writer, image domain.Image) error {
 	return nil
 }
 
-func Read(input io.Reader, diskPath string) (domain.Image, Source, error) {
+func Read(input io.Reader, diskPath string) (_ domain.Image, _ Source, returnErr error) {
 	buffered := bufio.NewReader(input)
 	gz, err := gzip.NewReader(buffered)
 	if err != nil {
 		return domain.Image{}, Source{}, fmt.Errorf("open compressed image archive: %w", err)
 	}
 	gz.Multistream(false)
-	defer gz.Close()
+	defer func() {
+		if closeErr := gz.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close compressed image archive: %w", closeErr))
+		}
+	}()
 	tw := tar.NewReader(gz)
 	header, err := tw.Next()
 	if err != nil {

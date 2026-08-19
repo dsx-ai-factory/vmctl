@@ -117,20 +117,26 @@ func writeUint32(buffer *bytes.Buffer, value uint32) {
 	buffer.Write(encoded[:])
 }
 
-func writeAtomic(path string, data []byte, mode os.FileMode) error {
+func writeAtomic(path string, data []byte, mode os.FileMode) (returnErr error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".identity-*")
 	if err != nil {
 		return fmt.Errorf("create temporary identity: %w", err)
 	}
 	name := tmp.Name()
-	defer os.Remove(name)
+	defer func() {
+		if cleanupErr := os.Remove(name); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
+			if returnErr == nil {
+				returnErr = fmt.Errorf("remove temporary identity: %w", cleanupErr)
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, cleanupErr)
+			}
+		}
+	}()
 	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
+		return diagnostic.WithRelated(err, tmp.Close())
 	}
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
+		return diagnostic.WithRelated(err, tmp.Close())
 	}
 	if err := tmp.Close(); err != nil {
 		return err

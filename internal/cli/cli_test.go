@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"github.com/awrenn/vm/internal/state"
 	toolssh "github.com/awrenn/vm/internal/tool/ssh"
 	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
+	urfavecli "github.com/urfave/cli/v3"
 )
 
 func TestNetworkAnchorStopsWhenContextIsCanceled(t *testing.T) {
@@ -140,6 +143,12 @@ type fakeProbeRunner struct {
 	checks, waits int
 }
 
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
 func (r *fakeProbeRunner) Check(_ context.Context, machine domain.Machine, kind string) domain.ProbeObservation {
 	r.checks++
 	result := r.observation
@@ -172,6 +181,25 @@ func TestRunPropagatesCanceledContext(t *testing.T) {
 	if !errors.Is(observed, context.Canceled) {
 		t.Fatalf("reconciler context error = %v, want context cancellation", observed)
 	}
+	if got, want := stderr.String(), "vm: operation was canceled\n  command: vm list\n"; got != want {
+		t.Fatalf("stderr = %q, want %q", got, want)
+	}
+}
+
+func TestRunClassifiesReconciliationDeadline(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
+		return fmt.Errorf("reconcile deadline: %w", context.DeadlineExceeded)
+	})
+
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "list"}); code != 1 {
+		t.Fatalf("Run() code = %d, want 1", code)
+	}
+	want := "vm: operation timed out\n  command: vm list\n  hint: retry the command or increase its timeout\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
 }
 
 func TestRuntimeReconciliationPreservesStructuredDiagnostic(t *testing.T) {
@@ -194,6 +222,77 @@ func TestRuntimeReconciliationPreservesStructuredDiagnostic(t *testing.T) {
 		"  hint: inspect the machine network namespace before retrying\n"
 	if stderr.String() != want {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestSuccessfulCommandFailsWhenStandardOutputCannotBeWritten(t *testing.T) {
+	writeErr := errors.New("closed output")
+	var stderr bytes.Buffer
+	c := New(failingWriter{err: writeErr}, &stderr)
+
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "version"}); code != 1 {
+		t.Fatalf("Run() code = %d, want 1", code)
+	}
+	want := "vm: command output could not be written\n  stream: standard output\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestStructuredFailureStillHidesRawCause(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "custom backend is unavailable",
+			Cause: errors.New("credential=do-not-render"),
+		}
+	})
+
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "list"}); code != 1 {
+		t.Fatalf("Run() code = %d, want 1", code)
+	}
+	want := "vm: custom backend is unavailable\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestEveryVisibleCommandHelpFailsWhenOutputCannotBeWritten(t *testing.T) {
+	var paths [][]string
+	var walk func([]string, []*urfavecli.Command)
+	walk = func(parent []string, commands []*urfavecli.Command) {
+		for _, command := range commands {
+			if command.Hidden {
+				continue
+			}
+			path := append(append([]string(nil), parent...), command.Name)
+			paths = append(paths, path)
+			walk(path, command.Commands)
+		}
+	}
+	walk(nil, New(io.Discard, io.Discard).harness().Commands)
+	paths = append(paths, nil)
+
+	for _, path := range paths {
+		name := "root"
+		if len(path) != 0 {
+			name = strings.Join(path, " ")
+		}
+		t.Run(name, func(t *testing.T) {
+			var stderr bytes.Buffer
+			cause := errors.New("closed output")
+			c := New(failingWriter{err: cause}, &stderr)
+			args := []string{"--state-dir", t.TempDir()}
+			args = append(args, path...)
+			args = append(args, "--help")
+			if code := c.Run(t.Context(), args); code != 1 {
+				t.Fatalf("Run(%q) code = %d, want 1", path, code)
+			}
+			if got := stderr.String(); !strings.Contains(got, "vm: command output could not be written\n  stream: standard output\n") {
+				t.Fatalf("stderr = %q", got)
+			}
+		})
 	}
 }
 
@@ -800,8 +899,8 @@ func TestAmbiguousTargetListsMatches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run(t.Context(), []string{"destroy", "a"}); code != 1 {
-		t.Fatalf("destroy code = %d, want 1", code)
+	if code := c.Run(t.Context(), []string{"destroy", "a"}); code != 2 {
+		t.Fatalf("destroy code = %d, want 2", code)
 	}
 	for _, want := range []string{"aa000000", "one", "ab000000", "two"} {
 		if !strings.Contains(stderr.String(), want) {
@@ -840,7 +939,7 @@ func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
 		t.Fatalf("build = %d: %s", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--wait-ready", "demo/base"}); code != 2 {
 		t.Fatalf("run = %d, stderr = %q", code, stderr.String())
 	}
 	if backend.started {
@@ -862,7 +961,7 @@ func TestRunValidatesMachineBeforePreparingDisk(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--mac", "not-a-mac", "demo/base"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"run", "--name", "node", "--mac", "not-a-mac", "demo/base"}); code != 2 {
 		t.Fatalf("run = %d, stderr = %q", code, stderr.String())
 	}
 	if len(cloner.images) != 0 {
@@ -964,8 +1063,8 @@ func TestCreateRejectsInvalidOrDuplicateMAC(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
 	c.Store = state.New(t.TempDir())
-	if code := c.Run(t.Context(), []string{"create", "--name", "bad", "--mac", "not-a-mac"}); code != 1 {
-		t.Fatalf("invalid MAC code = %d, want 1", code)
+	if code := c.Run(t.Context(), []string{"create", "--name", "bad", "--mac", "not-a-mac"}); code != 2 {
+		t.Fatalf("invalid MAC code = %d, want 2", code)
 	}
 	stderr.Reset()
 	if code := c.Run(t.Context(), []string{"create", "--name", "one", "--mac", "02:00:00:00:00:21"}); code != 0 {
@@ -1023,11 +1122,25 @@ func TestCreateRejectsUnqualifiedMultiNICIntent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--network", "one", "--network", "two", "--ip", "10.0.0.2/24"}); code != 1 {
-		t.Fatalf("create code = %d, want 1", code)
+	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--network", "one", "--network", "two", "--ip", "10.0.0.2/24"}); code != 2 {
+		t.Fatalf("create code = %d, want 2", code)
 	}
 	if !strings.Contains(stderr.String(), "IP address does not identify a network") {
 		t.Fatalf("stderr = %q", stderr.String())
+	}
+}
+
+func TestAttachmentValueRejectsEmptyQualifiedValue(t *testing.T) {
+	_, _, err := attachmentValue("data:", []string{"data"}, map[string]int{"data": 0}, "IP")
+	if err == nil {
+		t.Fatal("attachmentValue() error = nil")
+	}
+	if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) {
+		t.Fatalf("attachmentValue() code = %v, want %v", err, diagnostic.CodeInvalidInput)
+	}
+	want := "IP value is required\n  network: data\n  received value: data:\n  hint: provide a value after 'data:'"
+	if err.Error() != want {
+		t.Fatalf("attachmentValue() error = %q, want %q", err, want)
 	}
 }
 

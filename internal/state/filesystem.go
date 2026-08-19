@@ -37,31 +37,35 @@ func openStateDirectory(path string, owner sudoOwner, restoreOwner bool) (*os.Fi
 		if errors.Is(openErr, unix.ENOENT) {
 			mkdirErr := unix.Mkdirat(fd, component, 0o700)
 			if mkdirErr != nil && !errors.Is(mkdirErr, unix.EEXIST) {
-				unix.Close(fd) //nolint:errcheck
-				return nil, false, statePathError("state directory cannot be created", componentPath, mkdirErr)
+				primary := statePathError("state directory cannot be created", componentPath, mkdirErr)
+				return nil, false, diagnostic.WithRelated(primary, unix.Close(fd))
 			}
 			created = mkdirErr == nil
 			next, openErr = unix.Openat(fd, component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		}
 		if openErr != nil {
 			found, exists := statePathTypeAt(fd, component)
-			unix.Close(fd) //nolint:errcheck
+			var primary error
 			if exists && found != "directory" {
-				return nil, false, unsafeStatePathError("state directory has an unsafe type", componentPath, "directory", found)
+				primary = unsafeStatePathError("state directory has an unsafe type", componentPath, "directory", found)
+			} else {
+				primary = statePathError("state directory cannot be accessed", componentPath, openErr)
 			}
-			return nil, false, statePathError("state directory cannot be accessed", componentPath, openErr)
+			return nil, false, diagnostic.WithRelated(primary, unix.Close(fd))
 		}
 		if created && restoreOwner {
 			if chownErr := unix.Fchown(next, owner.uid, owner.gid); chownErr != nil {
-				unix.Close(next) //nolint:errcheck
-				unix.Close(fd)   //nolint:errcheck
-				return nil, false, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state directory ownership cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: componentPath}, {Label: "reason", Value: normalizedFilesystemReason(chownErr)}}, Cause: chownErr}
+				primary := &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state directory ownership cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: componentPath}, {Label: "reason", Value: normalizedFilesystemReason(chownErr)}}, Cause: chownErr}
+				return nil, false, diagnostic.WithRelated(primary, unix.Close(next), unix.Close(fd))
 			}
 		}
 		if index == len(components)-1 && created {
 			directoryExisted = false
 		}
-		unix.Close(fd) //nolint:errcheck
+		if closeErr := unix.Close(fd); closeErr != nil {
+			primary := statePathError("state directory cannot be accessed", currentPath, closeErr)
+			return nil, false, diagnostic.WithRelated(primary, unix.Close(next))
+		}
 		fd = next
 		currentPath = componentPath
 	}
@@ -81,12 +85,11 @@ func openStateFile(directory *os.File, displayDir, name, summary string, flags i
 	file := os.NewFile(uintptr(fd), displayPath)
 	info, err := file.Stat()
 	if err != nil {
-		file.Close() //nolint:errcheck
-		return nil, statePathError(summary, displayPath, err)
+		return nil, diagnostic.WithRelated(statePathError(summary, displayPath, err), file.Close())
 	}
 	if !info.Mode().IsRegular() {
-		file.Close() //nolint:errcheck
-		return nil, unsafeStatePathError("state file has an unsafe type", displayPath, "regular file", fileType(info))
+		primary := unsafeStatePathError("state file has an unsafe type", displayPath, "regular file", fileType(info))
+		return nil, diagnostic.WithRelated(primary, file.Close())
 	}
 	return file, nil
 }

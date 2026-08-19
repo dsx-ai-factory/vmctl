@@ -3,28 +3,48 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/awrenn/vm/internal/cli"
+	"github.com/awrenn/vm/internal/diagnostic"
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.TODO(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	profiler, err := startProfilerFromEnvironment(os.Args[1:], os.Stderr)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "vm: start pprof server: %v\n", err)
+		_ = writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server could not be started", Fields: []diagnostic.Field{{Label: "stage", Value: "open loopback listener"}}, Hint: "unset VM_PPROF_ADDR or choose an available loopback address", Cause: err})
+		stop()
 		os.Exit(2)
 	}
 
 	code := cli.ExitCode(ctx)
 	if profiler != nil {
-		fmt.Fprintf(os.Stderr, "vm: command completed with exit status %d; blocking to allow pprof connection; send SIGINT or SIGTERM to exit\n", code)
-		<-ctx.Done()
-		_ = profiler.Close()
+		if _, err := fmt.Fprintf(os.Stderr, "vm: command completed with exit status %d; blocking to allow pprof connection; send SIGINT or SIGTERM to exit\n", code); err != nil {
+			code = 1
+		} else {
+			select {
+			case <-ctx.Done():
+			case serveErr := <-profiler.Failures():
+				_ = writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server failed", Fields: []diagnostic.Field{{Label: "stage", Value: "serve profiling requests"}}, Hint: "inspect the loopback listener and retry", Cause: serveErr})
+				code = 1
+			}
+		}
+		if closeErr := profiler.Close(); closeErr != nil {
+			_ = writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "pprof server could not be closed", Fields: []diagnostic.Field{{Label: "stage", Value: "close profiling listener"}}, Cause: closeErr})
+			code = 1
+		}
 	}
+	stop()
 	os.Exit(code)
+}
+
+func writeMainDiagnostic(output io.Writer, err *diagnostic.Error) error {
+	_, writeErr := fmt.Fprintf(output, "vm: %s\n", err.Error())
+	return writeErr
 }

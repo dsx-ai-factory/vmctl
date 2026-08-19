@@ -216,7 +216,7 @@ func (b *lockedBuffer) Snapshot() capturedOutput {
 	return capturedOutput{Data: bytes.Clone(b.data), Total: b.total, PrefixBytes: prefixBytes, Truncated: truncated}
 }
 
-func writeDebugLog(rawDirectory string, spec Spec, started, finished time.Time, processState *os.ProcessState, output capturedOutput, commandErr error) (string, string, error) {
+func writeDebugLog(rawDirectory string, spec Spec, started, finished time.Time, processState *os.ProcessState, output capturedOutput, commandErr error) (path, problem string, returnErr error) {
 	directory, displayDirectory, err := secureDirectory(rawDirectory, os.Geteuid())
 	if err != nil {
 		return "", debugProblem(err), err
@@ -232,16 +232,33 @@ func writeDebugLog(rawDirectory string, spec Spec, started, finished time.Time, 
 	if err != nil {
 		return "", "debug directory could not be opened safely", err
 	}
-	defer root.Close()
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			if returnErr == nil {
+				path, problem, returnErr = "", "debug directory could not be closed", closeErr
+			} else {
+				returnErr = errors.Join(returnErr, closeErr)
+			}
+		}
+	}()
 	file, err := root.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", "debug log could not be created", err
 	}
 	complete := false
+	fileClosed := false
 	defer func() {
-		_ = file.Close()
+		var cleanupErr error
+		if !fileClosed {
+			cleanupErr = file.Close()
+		}
 		if !complete {
-			_ = root.Remove(filename)
+			if removeErr := root.Remove(filename); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				cleanupErr = errors.Join(cleanupErr, removeErr)
+			}
+		}
+		if cleanupErr != nil {
+			returnErr = errors.Join(returnErr, cleanupErr)
 		}
 	}()
 	if err := file.Chmod(0o600); err != nil {
@@ -257,6 +274,7 @@ func writeDebugLog(rawDirectory string, spec Spec, started, finished time.Time, 
 	if err := file.Close(); err != nil {
 		return "", "debug log could not be written", err
 	}
+	fileClosed = true
 	complete = true
 	return displayPath, "", nil
 }

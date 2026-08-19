@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -32,7 +33,7 @@ func (liveRunner) Output(ctx context.Context, spec subprocess.Spec) ([]byte, err
 
 type Live struct {
 	runner commandRunner
-	enter  func(context.Context, int) (int, func(), error)
+	enter  func(context.Context, int) (int, func() error, error)
 }
 
 var _ Client = (*Live)(nil)
@@ -75,11 +76,18 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 		}
 		select {
 		case <-ctx.Done():
-			_ = syscall.Kill(pid, syscall.SIGTERM)
-			return 0, &StartError{Executable: command.Args[0], Cause: ctx.Err()}
+			killErr := syscall.Kill(pid, syscall.SIGTERM)
+			return 0, namespaceStartCancellationError(command.Args[0], ctx.Err(), killErr)
 		case <-ticker.C:
 		}
 	}
+}
+
+func namespaceStartCancellationError(executable string, contextErr, killErr error) error {
+	if errors.Is(killErr, syscall.ESRCH) {
+		killErr = nil
+	}
+	return &StartError{Executable: executable, Cause: errors.Join(contextErr, killErr)}
 }
 
 func invokingUserCredential() (*syscall.Credential, bool) {
@@ -219,8 +227,7 @@ type linkState struct {
 func hostLink(name string) (linkState, bool, error) {
 	link, err := net.InterfaceByName(name)
 	if err != nil {
-		var opErr *net.OpError
-		if errors.As(err, &opErr) || strings.Contains(strings.ToLower(err.Error()), "no such") {
+		if missingHostLinkError(err) {
 			return linkState{}, false, nil
 		}
 		return linkState{}, false, err
@@ -230,6 +237,11 @@ func hostLink(name string) (linkState, bool, error) {
 		return linkState{}, false, err
 	}
 	return linkState{mac: link.HardwareAddr.String(), mtu: link.MTU, alias: strings.TrimSpace(string(alias))}, true, nil
+}
+
+func missingHostLinkError(err error) bool {
+	return errors.Is(err, syscall.ENODEV) || errors.Is(err, os.ErrNotExist) ||
+		strings.Contains(strings.ToLower(err.Error()), "no such network interface")
 }
 
 func (c *Live) namespaceLinkState(ctx context.Context, pid int, name, alias string) (bool, bool, error) {
@@ -261,17 +273,10 @@ esac
 			return true, false, nil
 		}
 	}
-	// subprocess.Failure preserves the ExitError as its wrapped cause.
-	if strings.Contains(err.Error(), "exit status 3") {
-		return false, false, nil
-	}
-	if strings.Contains(err.Error(), "exit status 4") {
-		return true, false, nil
-	}
 	return false, false, err
 }
 
-func (c *Live) PublishExport(ctx context.Context, pid int, export Export) error {
+func (c *Live) PublishExport(ctx context.Context, pid int, export Export) (returnErr error) {
 	runner := c.commandRunner()
 	if err := runner.Run(ctx, subprocess.Spec{Operation: "create network export", Executable: "ip", Arguments: []string{
 		"link", "add", "name", export.HostInterface, "address", export.HostMAC, "mtu", strconv.Itoa(export.MTU),
@@ -282,7 +287,9 @@ func (c *Live) PublishExport(ctx context.Context, pid int, export Export) error 
 	rollback := true
 	defer func() {
 		if rollback {
-			_ = runner.Run(context.WithoutCancel(ctx), subprocess.Spec{Operation: "rollback network export", Executable: "ip", Arguments: []string{"link", "delete", export.HostInterface}})
+			if err := runner.Run(context.WithoutCancel(ctx), subprocess.Spec{Operation: "rollback network export", Executable: "ip", Arguments: []string{"link", "delete", export.HostInterface}}); err != nil {
+				returnErr = diagnostic.WithRelated(returnErr, fmt.Errorf("rollback network export: %w", err))
+			}
 		}
 	}()
 	enter := c.enter
@@ -293,7 +300,12 @@ func (c *Live) PublishExport(ctx context.Context, pid int, export Export) error 
 	if err != nil {
 		return err
 	}
-	defer cleanup()
+	cleaned := false
+	defer func() {
+		if !cleaned {
+			returnErr = diagnostic.WithRelated(returnErr, namespaceEntryCleanupError(cleanup()))
+		}
+	}()
 	commands := []subprocess.Spec{
 		{Operation: "identify host network export", Executable: "ip", Arguments: []string{"link", "set", "dev", export.HostInterface, "alias", export.Alias}},
 		{Operation: "move network export peer", Executable: "ip", Arguments: []string{"link", "set", "dev", export.NetworkInterface, "netns", strconv.Itoa(entryPID)}},
@@ -312,11 +324,23 @@ func (c *Live) PublishExport(ctx context.Context, pid int, export Export) error 
 	if err := runner.Run(ctx, subprocess.Spec{Operation: "enable host network export", Executable: "ip", Arguments: []string{"link", "set", "dev", export.HostInterface, "up"}}); err != nil {
 		return err
 	}
+	if err := cleanup(); err != nil {
+		cleaned = true
+		return namespaceEntryCleanupError(err)
+	}
+	cleaned = true
 	rollback = false
 	return nil
 }
 
-func enterNamespace(ctx context.Context, pid int) (int, func(), error) {
+func namespaceEntryCleanupError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("stop temporary namespace entry process: %w", err)
+}
+
+func enterNamespace(ctx context.Context, pid int) (int, func() error, error) {
 	networkPath := fmt.Sprintf("/proc/%d/ns/net", pid)
 	target, err := os.Readlink(networkPath)
 	if err != nil {
@@ -326,17 +350,24 @@ func enterNamespace(ctx context.Context, pid int) (int, func(), error) {
 	if err := command.Start(); err != nil {
 		return 0, nil, err
 	}
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		_ = command.Wait()
-		close(done)
+		done <- command.Wait()
 	}()
-	cleanup := func() {
-		_ = command.Process.Signal(syscall.SIGTERM)
+	cleanup := func() error {
+		stopErr := command.Process.Signal(syscall.SIGTERM)
+		if errors.Is(stopErr, os.ErrProcessDone) {
+			stopErr = nil
+		}
 		select {
 		case <-done:
+			return stopErr
 		case <-time.After(time.Second):
-			_ = command.Process.Kill()
+			killErr := command.Process.Kill()
+			if errors.Is(killErr, os.ErrProcessDone) {
+				killErr = nil
+			}
+			return errors.Join(stopErr, killErr)
 		}
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -348,10 +379,12 @@ func enterNamespace(ctx context.Context, pid int) (int, func(), error) {
 		}
 		select {
 		case <-ctx.Done():
-			cleanup()
-			return 0, nil, ctx.Err()
-		case <-done:
-			return 0, nil, errors.New("namespace entry process exited")
+			return 0, nil, errors.Join(ctx.Err(), cleanup())
+		case waitErr := <-done:
+			if waitErr == nil {
+				waitErr = errors.New("process exited without entering the namespace")
+			}
+			return 0, nil, fmt.Errorf("namespace entry process exited: %w", waitErr)
 		case <-ticker.C:
 		}
 	}

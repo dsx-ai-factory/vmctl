@@ -14,7 +14,7 @@ func TestQMPMonitorNegotiatesAndSendsCommand(t *testing.T) {
 	monitor := qmpMonitor{dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil }}
 	done := make(chan error, 1)
 	go func() {
-		defer serverConn.Close()
+		defer func() { _ = serverConn.Close() }()
 		writer := json.NewEncoder(serverConn)
 		reader := json.NewDecoder(bufio.NewReader(serverConn))
 		if err := writer.Encode(map[string]any{"QMP": map[string]any{"version": map[string]any{}}}); err != nil {
@@ -51,7 +51,7 @@ func TestQMPMonitorSendsHumanCommandAndReturnsText(t *testing.T) {
 	monitor := qmpMonitor{dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil }}
 	done := make(chan error, 1)
 	go func() {
-		defer serverConn.Close()
+		defer func() { _ = serverConn.Close() }()
 		writer := json.NewEncoder(serverConn)
 		reader := json.NewDecoder(bufio.NewReader(serverConn))
 		_ = writer.Encode(map[string]any{"QMP": map[string]any{}})

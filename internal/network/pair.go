@@ -164,10 +164,7 @@ func (m *PairRuntime) ObservePair(ctx context.Context, pair domain.NetworkPair) 
 		observation.Detail = "pair-private address configuration is invalid"
 		return observation
 	}
-	observed, err := m.wireGuardClient().Observe(ctx, toolwireguard.ObserveRequest{
-		PairID: configured.PairID, NamespacePID: configured.NamespacePID,
-		Interface: configured.Interface, Peer: configured.Peer, Segments: configured.Segments,
-	})
+	observed, err := m.wireGuardClient().Observe(ctx, toolwireguard.ObserveRequest(configured))
 	if err != nil {
 		observation.Runtime = domain.PairRuntimeUnknown
 		observation.Detail = "pair runtime could not be inspected"
@@ -207,7 +204,7 @@ func (m *PairRuntime) pairReconcileError(pair domain.NetworkPair, cause error) e
 		{Label: "interface", Value: pair.InterfaceName},
 		{Label: "listen port", Value: listenPort},
 	}
-	if strings.Contains(strings.ToLower(output), "address already in use") {
+	if errors.Is(cause, syscall.EADDRINUSE) || strings.Contains(strings.ToLower(output), "address already in use") {
 		fields = append(fields, diagnostic.Field{Label: "reason", Value: "UDP listen port is already in use"})
 		hint = "remove the pair on both hosts, then create a new offer with an unused '--listen-port' and an '--advertise' endpoint routed to it"
 	}
@@ -221,11 +218,13 @@ func (m *PairRuntime) Remove(ctx context.Context, pair domain.NetworkPair) error
 	anchor := 0
 	pairOwned := m.ipClient().ObserveNamespace(pair.NamespacePID, "").Alive && ownedPairAnchor(pair.NamespacePID, pair.ID)
 	canonicalAnchor := 0
-	if network, err := m.Store.ResolveNetwork(ctx, pair.LocalNetworkID); err == nil {
-		observed := m.ipClient().ObserveNamespace(network.NamespacePID, network.ID)
-		if network.NamespacePID > 0 && observed.Alive && observed.Owned {
-			canonicalAnchor = network.NamespacePID
-		}
+	network, err := m.Store.ResolveNetwork(ctx, pair.LocalNetworkID)
+	if err != nil {
+		return m.pairRemovalError(pair, fmt.Errorf("resolve local network: %w", err))
+	}
+	observed := m.ipClient().ObserveNamespace(network.NamespacePID, network.ID)
+	if network.NamespacePID > 0 && observed.Alive && observed.Owned {
+		canonicalAnchor = network.NamespacePID
 	}
 	if pairOwned {
 		anchor = pair.NamespacePID
@@ -236,14 +235,18 @@ func (m *PairRuntime) Remove(ctx context.Context, pair domain.NetworkPair) error
 		return m.pairRemovalError(pair, err)
 	}
 	if pairOwned {
-		_ = syscall.Kill(anchor, syscall.SIGTERM)
+		if err := syscall.Kill(anchor, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return m.pairRemovalError(pair, fmt.Errorf("stop legacy pair namespace: %w", err))
+		}
 	}
 	retain, err := m.networkRuntimeInUse(ctx, pair.LocalNetworkID, "", pair.ID, "")
 	if err != nil {
 		return m.pairRemovalError(pair, fmt.Errorf("inspect network namespace consumers: %w", err))
 	}
 	if !retain && canonicalAnchor > 0 {
-		_ = m.ipClient().StopNamespace(canonicalAnchor)
+		if err := m.ipClient().StopNamespace(canonicalAnchor); err != nil {
+			return m.pairRemovalError(pair, fmt.Errorf("stop network namespace: %w", err))
+		}
 		if err := m.Store.ClearNetworkNamespacePID(ctx, pair.LocalNetworkID, canonicalAnchor); err != nil {
 			return m.pairRemovalError(pair, fmt.Errorf("clear network namespace anchor: %w", err))
 		}
@@ -330,10 +333,16 @@ func (m *PairRuntime) pairNamespace(ctx context.Context, pair domain.NetworkPair
 			return 0, fmt.Errorf("remove legacy pair runtime: %w", err)
 		}
 		if pairOwned {
-			_ = syscall.Kill(pair.NamespacePID, syscall.SIGTERM)
+			if err := syscall.Kill(pair.NamespacePID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+				return 0, fmt.Errorf("stop legacy pair namespace: %w", err)
+			}
 		} else {
-			_ = m.ipClient().StopNamespace(pair.NamespacePID)
-			_ = m.Store.ClearNetworkNamespacePID(context.WithoutCancel(ctx), current.ID, pair.NamespacePID)
+			if err := m.ipClient().StopNamespace(pair.NamespacePID); err != nil {
+				return 0, fmt.Errorf("stop legacy network namespace: %w", err)
+			}
+			if err := m.Store.ClearNetworkNamespacePID(context.WithoutCancel(ctx), current.ID, pair.NamespacePID); err != nil {
+				return 0, fmt.Errorf("clear legacy network namespace: %w", err)
+			}
 		}
 	}
 	anchor, _, err := m.networkNamespace(ctx, current)

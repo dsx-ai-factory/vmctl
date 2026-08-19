@@ -3,9 +3,11 @@ package ip
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/awrenn/vm/internal/subprocess"
@@ -15,9 +17,24 @@ type recordingCommandRunner struct {
 	specs  []subprocess.Spec
 	failAt int
 	err    error
+	faults map[int]error
 }
 
 type validatingCommandRunner struct{}
+
+type exitingCommandRunner struct{ code string }
+
+func (r exitingCommandRunner) Run(ctx context.Context, spec subprocess.Spec) error {
+	spec.Executable = "sh"
+	spec.Arguments = []string{"-c", "exit " + r.code}
+	return subprocess.Run(ctx, spec)
+}
+
+func (r exitingCommandRunner) Output(ctx context.Context, spec subprocess.Spec) ([]byte, error) {
+	spec.Executable = "sh"
+	spec.Arguments = []string{"-c", "exit " + r.code}
+	return subprocess.Output(ctx, spec)
+}
 
 func (validatingCommandRunner) Run(ctx context.Context, spec subprocess.Spec) error {
 	spec.Executable = "sh"
@@ -35,6 +52,9 @@ func (validatingCommandRunner) Output(ctx context.Context, spec subprocess.Spec)
 
 func (r *recordingCommandRunner) Run(_ context.Context, spec subprocess.Spec) error {
 	r.specs = append(r.specs, spec)
+	if err := r.faults[len(r.specs)]; err != nil {
+		return err
+	}
 	if len(r.specs) == r.failAt {
 		return r.err
 	}
@@ -43,6 +63,9 @@ func (r *recordingCommandRunner) Run(_ context.Context, spec subprocess.Spec) er
 
 func (r *recordingCommandRunner) Output(_ context.Context, spec subprocess.Spec) ([]byte, error) {
 	r.specs = append(r.specs, spec)
+	if err := r.faults[len(r.specs)]; err != nil {
+		return nil, err
+	}
 	if len(r.specs) == r.failAt {
 		return nil, r.err
 	}
@@ -88,15 +111,59 @@ func TestDeleteTapOperationPassesManagedSubprocessValidation(t *testing.T) {
 	}
 }
 
+func TestNamespaceLinkStateUsesWrappedExitStatus(t *testing.T) {
+	tests := []struct {
+		code    string
+		present bool
+		owned   bool
+	}{
+		{code: "3"},
+		{code: "4", present: true},
+	}
+	for _, test := range tests {
+		t.Run("exit "+test.code, func(t *testing.T) {
+			client := &Live{runner: exitingCommandRunner{code: test.code}}
+			present, owned, err := client.namespaceLinkState(t.Context(), 4242, "vme-test", "vm:test")
+			if err != nil || present != test.present || owned != test.owned {
+				t.Fatalf("namespaceLinkState() = %t, %t, %v", present, owned, err)
+			}
+		})
+	}
+}
+
+func TestMissingHostLinkClassificationDoesNotHideOtherNetworkErrors(t *testing.T) {
+	missing := &net.OpError{Op: "route", Net: "ip+net", Err: errors.New("no such network interface")}
+	if !missingHostLinkError(missing) {
+		t.Fatal("missing interface error was not recognized")
+	}
+	permission := &net.OpError{Op: "route", Net: "ip+net", Err: os.ErrPermission}
+	if missingHostLinkError(permission) {
+		t.Fatal("permission failure was mistaken for an absent interface")
+	}
+}
+
+func TestNamespaceStartCancellationRetainsTerminationFailure(t *testing.T) {
+	terminationErr := errors.New("cannot terminate namespace holder")
+	err := namespaceStartCancellationError("unshare", context.Canceled, terminationErr)
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, terminationErr) {
+		t.Fatalf("cancellation error = %v, want context and termination failures", err)
+	}
+
+	err = namespaceStartCancellationError("unshare", context.Canceled, syscall.ESRCH)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("already-exited cancellation error = %v, want only context failure", err)
+	}
+}
+
 func TestLivePublishesExportThroughSemanticRequest(t *testing.T) {
 	runner := &recordingCommandRunner{}
 	client := &Live{
 		runner: runner,
-		enter: func(_ context.Context, pid int) (int, func(), error) {
+		enter: func(_ context.Context, pid int) (int, func() error, error) {
 			if pid != 4242 {
 				t.Fatalf("namespace PID = %d", pid)
 			}
-			return 5252, func() {}, nil
+			return 5252, func() error { return nil }, nil
 		},
 	}
 	export := Export{
@@ -131,10 +198,43 @@ func TestLivePublishesExportThroughSemanticRequest(t *testing.T) {
 func TestLivePublishRollsBackHostLinkAfterFailure(t *testing.T) {
 	cause := errors.New("move failed")
 	runner := &recordingCommandRunner{failAt: 3, err: cause}
-	client := &Live{runner: runner, enter: func(context.Context, int) (int, func(), error) { return 5252, func() {}, nil }}
+	client := &Live{runner: runner, enter: func(context.Context, int) (int, func() error, error) { return 5252, func() error { return nil }, nil }}
 	err := client.PublishExport(t.Context(), 4242, Export{HostInterface: "vmxhost", NetworkInterface: "vmxpeer", MTU: 1500})
 	if !errors.Is(err, cause) {
 		t.Fatalf("PublishExport error = %v", err)
+	}
+	last := runner.specs[len(runner.specs)-1]
+	if last.Operation != "rollback network export" || strings.Join(last.Arguments, " ") != "link delete vmxhost" {
+		t.Fatalf("rollback command = %#v", last)
+	}
+}
+
+func TestLivePublishRetainsPrimaryAndRollbackFailures(t *testing.T) {
+	primary := errors.New("move failed")
+	rollback := errors.New("delete failed")
+	runner := &recordingCommandRunner{faults: map[int]error{3: primary, 4: rollback}}
+	client := &Live{runner: runner, enter: func(context.Context, int) (int, func() error, error) { return 5252, func() error { return nil }, nil }}
+	err := client.PublishExport(t.Context(), 4242, Export{HostInterface: "vmxhost", NetworkInterface: "vmxpeer", MTU: 1500})
+	if !errors.Is(err, primary) || !errors.Is(err, rollback) {
+		t.Fatalf("PublishExport error = %v, want primary and rollback failures", err)
+	}
+}
+
+func TestLivePublishRollsBackWhenNamespaceEntryCleanupFails(t *testing.T) {
+	cleanupErr := errors.New("cannot terminate namespace entry")
+	runner := &recordingCommandRunner{}
+	client := &Live{
+		runner: runner,
+		enter: func(context.Context, int) (int, func() error, error) {
+			return 5252, func() error { return cleanupErr }, nil
+		},
+	}
+	err := client.PublishExport(t.Context(), 4242, Export{HostInterface: "vmxhost", NetworkInterface: "vmxpeer", MTU: 1500})
+	if !errors.Is(err, cleanupErr) {
+		t.Fatalf("PublishExport() error = %v, want cleanup failure", err)
+	}
+	if got, want := err.Error(), "stop temporary namespace entry process: cannot terminate namespace entry"; got != want {
+		t.Fatalf("PublishExport() error = %q, want %q", got, want)
 	}
 	last := runner.specs[len(runner.specs)-1]
 	if last.Operation != "rollback network export" || strings.Join(last.Arguments, " ") != "link delete vmxhost" {
