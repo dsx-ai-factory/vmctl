@@ -19,6 +19,28 @@ import (
 	sshdry "github.com/awrenn/vm/internal/tool/ssh/dryrun"
 )
 
+func TestNetworkAnchorStopsWhenContextIsCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan int, 1)
+	go func() { result <- networkAnchor(ctx, []string{"network-id"}) }()
+
+	select {
+	case code := <-result:
+		t.Fatalf("network anchor returned %d before cancellation", code)
+	case <-time.After(10 * time.Millisecond):
+	}
+
+	cancel()
+	select {
+	case code := <-result:
+		if code != 0 {
+			t.Fatalf("network anchor exit code = %d, want 0", code)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("network anchor did not stop after cancellation")
+	}
+}
+
 type fakeImageBuilder struct{ image domain.Image }
 
 func (b fakeImageBuilder) Build(context.Context, string, map[string]string) (domain.Image, error) {

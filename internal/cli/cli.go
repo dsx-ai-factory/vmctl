@@ -132,13 +132,12 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	return exitCode
 }
 
-func networkAnchor(_ context.Context, args []string) int {
+func networkAnchor(ctx context.Context, args []string) int {
 	if len(args) != 1 || strings.TrimSpace(args[0]) == "" {
 		return 2
 	}
-	for {
-		time.Sleep(time.Hour)
-	}
+	<-ctx.Done()
+	return 0
 }
 
 func (c *CLI) useStateDir(dir string) {
