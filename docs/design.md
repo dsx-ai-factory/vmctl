@@ -16,6 +16,11 @@
   when the store opens. Unknown future migration versions fail closed. The
   database is not a supported user-editing API. See
   [state-migrations.md](state-migrations.md).
+- Machine updates preserve the UUID-keyed machine row and synchronize its
+  owned environment, NIC, publication, runtime, probe, and observation records
+  in the same transaction. Deleting the parent row is reserved for machine
+  removal, so ordinary lifecycle transitions cannot trigger delete cascades or
+  invalidate independent foreign-key references.
 - Machines and networks receive UUIDs. Commands accept an exact UUID or any
   unique UUID prefix. Image versions instead have Docker-style SHA-256
   identities; commands accept a full hash or unique hash prefix.

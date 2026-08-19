@@ -47,6 +47,74 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 	}
 }
 
+func TestStoreUpdatePreservesMachineRowIdentity(t *testing.T) {
+	store := New(t.TempDir())
+	machine := domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "node",
+		State: domain.MachineStopped, CreatedAt: time.Now(),
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.database(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE machine_extension (
+machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE RESTRICT,
+value TEXT NOT NULL
+)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO machine_extension (machine_id, value) VALUES (?, ?)`, machine.ID, "retained"); err != nil {
+		t.Fatal(err)
+	}
+
+	updated, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+		current.State = domain.MachineRunning
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.State != domain.MachineRunning {
+		t.Fatalf("updated state = %q, want %q", updated.State, domain.MachineRunning)
+	}
+	var extensionValue string
+	if err := db.QueryRow(`SELECT value FROM machine_extension WHERE machine_id = ?`, machine.ID).Scan(&extensionValue); err != nil {
+		t.Fatal(err)
+	}
+	if extensionValue != "retained" {
+		t.Fatalf("extension value = %q, want retained", extensionValue)
+	}
+}
+
+func TestStoreUpdateRejectsMachineIDChange(t *testing.T) {
+	store := New(t.TempDir())
+	machine := domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "node",
+		State: domain.MachineStopped, CreatedAt: time.Now(),
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+		current.ID = "cc000000-0000-4000-8000-000000000000"
+		return nil
+	})
+	if !errors.Is(err, ErrMachineIDChanged) {
+		t.Fatalf("Update() error = %v, want ErrMachineIDChanged", err)
+	}
+	got, resolveErr := store.Resolve(t.Context(), machine.ID)
+	if resolveErr != nil {
+		t.Fatal(resolveErr)
+	}
+	if got.ID != machine.ID {
+		t.Fatalf("stored machine ID = %q, want %q", got.ID, machine.ID)
+	}
+}
+
 func TestGuestEnvironmentPersists(t *testing.T) {
 	dir := t.TempDir()
 	store := New(dir)

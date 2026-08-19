@@ -16,13 +16,14 @@ import (
 )
 
 var (
-	ErrNameExists     = errors.New("machine name already exists")
-	ErrNetworkExists  = errors.New("network name already exists")
-	ErrNetworkInUse   = errors.New("network is in use")
-	ErrMachineRunning = errors.New("machine must be stopped before it can be destroyed")
-	ErrCIDExists      = errors.New("machine vsock CID already exists")
-	ErrMACExists      = errors.New("machine MAC address already exists on network")
-	ErrImageInUse     = errors.New("image is in use")
+	ErrNameExists       = errors.New("machine name already exists")
+	ErrNetworkExists    = errors.New("network name already exists")
+	ErrNetworkInUse     = errors.New("network is in use")
+	ErrMachineRunning   = errors.New("machine must be stopped before it can be destroyed")
+	ErrMachineIDChanged = errors.New("machine ID cannot be changed")
+	ErrCIDExists        = errors.New("machine vsock CID already exists")
+	ErrMACExists        = errors.New("machine MAC address already exists on network")
+	ErrImageInUse       = errors.New("image is in use")
 )
 
 func placeholders(count int) string {
@@ -457,7 +458,7 @@ func (s *Store) Update(ctx context.Context, target string, update func(*domain.M
 			if err := checkMachineConflicts(machine, machines, oldID); err != nil {
 				return err
 			}
-			if err := replaceMachine(ctx, conn, oldID, machine); err != nil {
+			if err := updateMachine(ctx, conn, oldID, machine); err != nil {
 				return fmt.Errorf("update machine %q: %w", machine.Name, err)
 			}
 			result = machine
