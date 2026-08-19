@@ -5,9 +5,8 @@ Each linked plan remains the detailed source for scope, behavior, verification,
 risks, and unresolved decisions. This index is the concise source for current
 status, priority, dependencies, and the next decision.
 
-Completed work does not remain in this index. Its lasting contract belongs in
-`docs/`, and its verification evidence belongs in
-[`docs/implementation-status.md`](../docs/implementation-status.md).
+Completed work does not remain in this index. Its lasting behavior and
+verification requirements belong in the relevant contract under `docs/`.
 
 ## Vocabulary
 
@@ -52,5 +51,5 @@ Priorities:
 Update this index in the same logical change whenever a plan is added, removed,
 renamed, reprioritized, changes status, gains or loses a dependency, or reaches
 a new next decision. The plan and index must agree. When work is accepted,
-move lasting behavior to `docs/`, record its verification in implementation
-status, remove the plan, and remove its index row.
+move lasting behavior to `docs/`, record its verification in tests and the
+relevant durable contract, remove the plan, and remove its index row.

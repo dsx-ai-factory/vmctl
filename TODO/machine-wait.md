@@ -103,8 +103,8 @@ marker as readiness is not acceptable.
    accomplish this.
 6. Exercise SSH, guest-agent, HTTP, cloud-init, reboot-transition, timeout,
    interruption, and concurrent lifecycle cases.
-7. Document the lasting command and observation behavior, record accepted
-   verification in `docs/implementation-status.md`, and remove this TODO.
+7. Document the lasting command, observation behavior, and verification
+   requirements in the readiness contract, and remove this TODO.
 
 ## Verification strategy
 

@@ -116,8 +116,8 @@ implicit effect of `stack down`.
 6. Add reconciliation for stale deployments, missing networks, partially
    failed stack-up/down, and state imported from older versions.
 7. Exercise ordinary, exported, and paired networks in live lifecycle tests,
-   then document the accepted contract in `docs/yaml-stacks.md` and
-   `docs/implementation-status.md`.
+   then document the accepted behavior and verification requirements in
+   `docs/yaml-stacks.md`.
 
 ## Verification strategy
 

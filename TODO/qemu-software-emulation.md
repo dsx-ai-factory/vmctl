@@ -67,8 +67,8 @@ provide a default, but an explicit VM or stack value wins.
    silently retrying another accelerator.
 3. Add CLI flags, YAML, completion, help, and structured diagnostics.
 4. Adjust probe and stack readiness guidance for expected TCG slowness.
-5. Run KVM-disabled acceptance, document the durable contract, update
-   implementation status, and remove this TODO.
+5. Run KVM-disabled acceptance, document the durable contract and verification
+   requirements, and remove this TODO.
 
 ## Verification strategy
 

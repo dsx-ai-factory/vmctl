@@ -77,7 +77,7 @@
   belong in `docs/` after implementation and acceptance.
 - Update an existing TODO file when its design changes instead of creating a
   second plan for the same feature.
-- When a plan is completed, transfer lasting design decisions to `docs/`, add
-  the relevant verification to `docs/implementation-status.md`, remove the
+- When a plan is completed, transfer lasting design decisions and verification
+  requirements to the relevant durable contract in `docs/`, remove the
   completed TODO file, and remove its roadmap-index row in the same logical
   change. Completed work must not remain in `TODO/README.md`.

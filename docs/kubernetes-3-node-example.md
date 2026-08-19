@@ -26,5 +26,4 @@ multi-NIC contract, and persistent storage remains independently scoped in the
 
 Deterministic acceptance validates the four-VM topology, sole-gateway egress,
 dependency ordering, bootstrap roles, and shell-based verification script. A
-standalone live run of this example is not separately recorded in
-[`implementation-status.md`](implementation-status.md).
+standalone live run of this example has not been recorded.

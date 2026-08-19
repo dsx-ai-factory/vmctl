@@ -1,10 +1,8 @@
 # Documentation
 
 This directory contains accepted product and engineering contracts. Runnable
-example-specific instructions stay beside their examples, current verification
-evidence is recorded in [implementation status](implementation-status.md), and
-work not yet implemented and accepted belongs in the
-[roadmap](../TODO/README.md).
+example-specific instructions stay beside their examples, and work not yet
+implemented and accepted belongs in the [roadmap](../TODO/README.md).
 
 ## Product model
 
@@ -37,10 +35,6 @@ work not yet implemented and accepted belongs in the
   [subcommand debug logs](subcommand-debug-logs.md) define user-facing
   diagnostics and sensitive failure artifacts.
 - [Testing](testing.md) defines test layers and required verification.
-- [Code organization](code-organization.md) records package ownership and the
-  current large-file review.
-- [Rootless network prototype](rootless-network-prototype.md) documents the
-  historical kernel substrate test and its relationship to the shipped CLI.
 
 ## Accepted examples
 

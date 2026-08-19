@@ -167,11 +167,10 @@ go test -coverprofile=/tmp/vm.cover ./...
 go tool cover -func=/tmp/vm.cover
 ```
 
-The 2026-08-15 review baseline after targeted additions was 63.1 percent of
-statements. Package percentages are diagnostic signals only. Low coverage in a
-syscall adapter may be acceptable when its construction and live boundary are
-covered; high coverage in a parser does not excuse a missing corruption or
-rollback case. The project does not impose a numeric coverage floor.
+Package percentages are diagnostic signals only. Low coverage in a syscall
+adapter may be acceptable when its construction and live boundary are covered;
+high coverage in a parser does not excuse a missing corruption or rollback
+case. The project does not impose a numeric coverage floor.
 
 ## Required verification
 
@@ -191,4 +190,4 @@ the corresponding Git operation.
 Run the smallest relevant live acceptance whenever a change affects external
 command construction, privilege boundaries, lifecycle ordering, artifact
 compatibility, or guest-visible behavior. Record newly accepted live contracts
-in `docs/implementation-status.md`.
+in the relevant durable feature document.

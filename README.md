@@ -34,11 +34,8 @@ vm stack up -f examples/simple-pxe/vm.yaml
 
 Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) for the runnable CLI
 journey. [`docs/README.md`](docs/README.md) indexes the durable product,
-operations, testing, and acceptance contracts. Current implemented behavior
-and recorded live evidence are summarized in
-[`docs/implementation-status.md`](docs/implementation-status.md); work that is
-agreed but not yet accepted is indexed separately in
-[`TODO/README.md`](TODO/README.md).
+operations, testing, and acceptance contracts. Work that is agreed but not yet
+accepted is indexed separately in [`TODO/README.md`](TODO/README.md).
 
 ## Development
 

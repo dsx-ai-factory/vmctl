@@ -85,8 +85,8 @@ presence representation or a deterministic legacy policy before rendering.
    boundaries and unknown legacy records.
 5. Document that listed size is artifact byte length and not qcow2 virtual or
    allocated size.
-6. Record accepted verification in `docs/implementation-status.md` and remove
-   this TODO in the completing change.
+6. Record the accepted behavior and verification requirements in the image
+   contract, and remove this TODO in the completing change.
 
 ## Verification strategy
 

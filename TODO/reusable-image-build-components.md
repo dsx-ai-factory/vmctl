@@ -97,8 +97,8 @@ particular repository layout or silently recreates cross-example imports.
    duplication remains safer and simpler.
 6. If accepted, implement the smallest public surface and exact validation
    errors, then migrate vsock-backed SSH consumers in reviewable groups.
-7. Move lasting contracts to `docs/`, add accepted verification evidence to
-   `docs/implementation-status.md`, and remove this TODO.
+7. Move lasting contracts and verification requirements to the relevant
+   document under `docs/`, and remove this TODO.
 
 ## Verification strategy
 

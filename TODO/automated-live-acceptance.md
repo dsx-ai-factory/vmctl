@@ -20,7 +20,7 @@ repeatable automation so regressions are found before release.
   plan is implemented.
 - Retain machine-readable results and redacted failure artifacts.
 - Add migration, interruption, restart, and stale-runtime scenarios.
-- Link implementation-status claims to accepted run identities.
+- Link durable acceptance claims to accepted run identities.
 
 ## Non-goals
 
@@ -87,4 +87,4 @@ and artifact paths. Secret values and resolved credentials are never recorded.
 - Which flows gate every commit, merge, prerelease, and final release.
 - How long result manifests and large logs are retained.
 - Whether live examples use prebuilt imported images or rebuild from source.
-- How implementation-status documentation references external run evidence.
+- How durable feature documentation references external run evidence.
