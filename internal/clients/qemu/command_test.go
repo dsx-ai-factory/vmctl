@@ -33,3 +33,22 @@ func TestCommandRejectsUnsupportedArchitecture(t *testing.T) {
 		t.Fatalf("command error = %v", err)
 	}
 }
+
+func TestCommandReservesConfiguredQ35NICSlots(t *testing.T) {
+	_, args, err := command(StartRequest{
+		Name: "node", Architecture: "x86_64", CPUs: 2, MemoryMiB: 1024, MaxNICSlots: 3,
+		NICs: []NIC{{Slot: 2, DeviceID: "nic-device-2", NetdevID: "nic-netdev-2", Tap: "tap-data"}},
+	}, Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"id=nic-slot-0", "id=nic-slot-1", "id=nic-slot-2", "id=nic-device-2,bus=nic-slot-2,addr=0x0,netdev=nic-netdev-2"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("QEMU args missing %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "id=nic-slot-3") {
+		t.Fatalf("QEMU args reserved more than three NIC slots: %s", joined)
+	}
+}

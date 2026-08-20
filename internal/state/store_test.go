@@ -330,7 +330,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	wantMachine := domain.Machine{
 		ID: "machine-id", Name: "node", Image: "demo/base", DiskPath: "/disk", Arch: "x86_64",
 		MachineType: "q35", CPUModel: "host", NICModel: "virtio-net-pci",
-		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048,
+		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048, MaxNICSlots: domain.DefaultMaxNICSlots,
 		NICs: []domain.MachineNIC{
 			{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"},
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02", IP: "10.1.0.2/24"},
@@ -342,7 +342,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		State:                domain.MachineRunning,
 		Runtime: &domain.Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
 			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
-		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123},
+		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, MaxNICSlots: 8},
 		CreatedAt: now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, CreatedAt: now, Stack: "demo"}
@@ -1036,12 +1036,13 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	if err := initializeSchema(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	var networkID, mac string
-	if err := db.QueryRow(`SELECT network_id, mac FROM machine_nics WHERE machine_id = 'machine-id'`).Scan(&networkID, &mac); err != nil {
+	var networkID, mac, attachmentID string
+	var slot int
+	if err := db.QueryRow(`SELECT network_id, mac, attachment_id, slot FROM machine_nics WHERE machine_id = 'machine-id'`).Scan(&networkID, &mac, &attachmentID, &slot); err != nil {
 		t.Fatal(err)
 	}
-	if networkID != "network-id" || mac != "02:00:00:00:00:01" {
-		t.Fatalf("migrated NIC = %q %q", networkID, mac)
+	if networkID != "network-id" || mac != "02:00:00:00:00:01" || attachmentID != "network-id" || slot != 0 {
+		t.Fatalf("migrated NIC = network %q MAC %q attachment %q slot %d", networkID, mac, attachmentID, slot)
 	}
 	var tap string
 	var runtimeNamespacePID int
@@ -1050,6 +1051,16 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	}
 	if tap != "tap0" || runtimeNamespacePID != 0 {
 		t.Fatalf("migrated runtime NIC = tap %q namespace %d", tap, runtimeNamespacePID)
+	}
+	var maxNICSlots, topologyVersion, runtimeMaxNICSlots int
+	if err := db.QueryRow(`SELECT max_nic_slots FROM machines WHERE id = 'machine-id'`).Scan(&maxNICSlots); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT network_topology_version, max_nic_slots FROM machine_runtimes WHERE machine_id = 'machine-id'`).Scan(&topologyVersion, &runtimeMaxNICSlots); err != nil {
+		t.Fatal(err)
+	}
+	if maxNICSlots != 8 || topologyVersion != 0 || runtimeMaxNICSlots != 0 {
+		t.Fatalf("migrated NIC capacity/topology = %d/%d/%d", maxNICSlots, topologyVersion, runtimeMaxNICSlots)
 	}
 	var defaultNetworkID string
 	if err := db.QueryRow(`SELECT network_id FROM machine_nics WHERE machine_id = 'default-machine'`).Scan(&defaultNetworkID); err != nil {
@@ -1261,6 +1272,23 @@ func TestNetworkCannotBeRemovedWhileReferenced(t *testing.T) {
 	}
 	if _, err := store.RemoveNetwork(t.Context(), "aa"); !errors.Is(err, ErrNetworkInUse) {
 		t.Fatalf("RemoveNetwork error = %v, want ErrNetworkInUse", err)
+	}
+}
+
+func TestNetworkCannotBeRemovedWhileOnlyRuntimeAttachmentReferencesIt(t *testing.T) {
+	store := MustNew(t.TempDir())
+	network := domain.Network{ID: "aa000000-0000-4000-8000-000000000000", Name: "cluster", Bridge: "vmbaa", MTU: 9000}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), domain.Machine{
+		ID: "machine", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{QMPPath: "/qmp", NICs: []domain.RuntimeNIC{{AttachmentID: "orphan", NetworkID: network.ID, Tap: "tap-orphan", Phase: domain.RuntimeNICPrepared}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RemoveNetwork(t.Context(), network.ID); !errors.Is(err, ErrNetworkInUse) {
+		t.Fatalf("RemoveNetwork error = %v, want runtime ErrNetworkInUse", err)
 	}
 }
 

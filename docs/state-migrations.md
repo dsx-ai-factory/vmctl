@@ -51,3 +51,10 @@ Migration 14 removes the original single-NIC columns from machine and runtime
 rows after migrations 2 and 12 established the canonical ordered NIC tables.
 Normal reads and writes now use only `machine_nics` and
 `machine_runtime_nics`; no dual-read or dual-write path remains.
+
+Migration 15 adds machine `max_nic_slots`, stable desired/runtime attachment
+identities and slots, QEMU device/netdev locators, runtime attachment phases,
+and the runtime topology version. Existing desired and runtime NIC ordinals
+become stable slots. Existing machines receive capacity 8 or their larger
+current NIC count; running legacy runtimes retain topology version 0 and must
+be stopped and started before live attachment.

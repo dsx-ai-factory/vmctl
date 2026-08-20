@@ -8,7 +8,7 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-const latestSchemaVersion = 14
+const latestSchemaVersion = 15
 
 func migrations() (fs.FS, error) {
 	return fs.Sub(migrationFiles, "migrations")

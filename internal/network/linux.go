@@ -10,13 +10,13 @@ import (
 	"syscall"
 	"time"
 
+	toolip "github.com/awrenn/vm/internal/clients/ip"
+	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/macaddr"
 	"github.com/awrenn/vm/internal/state"
-	toolip "github.com/awrenn/vm/internal/clients/ip"
-	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 )
 
 type namespaceRuntime struct {
@@ -57,39 +57,66 @@ func (m *namespaceRuntime) ipClient() toolip.Client {
 
 func (m *AttachmentService) Prepare(ctx context.Context, machine domain.Machine) (domain.NetworkAttachment, error) {
 	attachment := domain.NetworkAttachment{AllowEgress: machine.AllowEgress}
-	for index, nic := range machine.NICs {
-		network, err := m.resolve(ctx, nic.NetworkName)
+	for _, nic := range machine.NICs {
+		prepared, err := m.prepareNIC(ctx, machine, nic)
 		if err != nil {
-			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, err, m.cleanupPrepared(ctx, attachment.NICs))
+			cleanup := attachment.NICs
+			if prepared.NetworkID != "" {
+				cleanup = append(cleanup, prepared)
+			}
+			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, err, m.cleanupPrepared(ctx, cleanup))
 		}
-		anchor, holder, err := m.networkNamespace(ctx, network)
-		if err != nil {
-			primary := networkPreparationError(machine, "create or recover isolated network namespace", network.Name, "", err)
-			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, primary, m.cleanupPrepared(ctx, attachment.NICs))
-		}
-		if err := m.ensureBridge(ctx, anchor, network); err != nil {
-			prepared := append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, NamespacePID: anchor, NamespaceHolderPID: holder})
-			primary := networkPreparationError(machine, "prepare network bridge", network.Name, "", err)
-			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, primary, m.cleanupPrepared(ctx, prepared))
-		}
-		tap := tapName(machine.ID, network.ID, index)
-		if err := m.prepareTap(ctx, anchor, network, tap); err != nil {
-			prepared := append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, Tap: tap, NamespacePID: anchor, NamespaceHolderPID: holder})
-			primary := networkPreparationError(machine, "attach TAP interface to bridge", network.Name, tap, err)
-			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, primary, m.cleanupPrepared(ctx, prepared))
-		}
-		tapFile, openErr := m.ipClient().OpenTap(ctx, anchor, tap)
-		if openErr != nil {
-			prepared := append(attachment.NICs, domain.NICAttachment{NetworkID: network.ID, Tap: tap, NamespacePID: anchor, NamespaceHolderPID: holder})
-			primary := networkPreparationError(machine, "open TAP interface", network.Name, tap, openErr)
-			return domain.NetworkAttachment{}, networkPreparationCleanupError(machine, primary, m.cleanupPrepared(ctx, prepared))
-		}
-		attachment.NICs = append(attachment.NICs, domain.NICAttachment{
-			NetworkID: network.ID, Bridge: network.Bridge, Tap: tap, MTU: network.MTU,
-			NamespacePID: anchor, NamespaceHolderPID: holder, TapFile: tapFile,
-		})
+		attachment.NICs = append(attachment.NICs, prepared)
 	}
 	return attachment, nil
+}
+
+func (m *AttachmentService) PrepareNIC(ctx context.Context, machine domain.Machine, nic domain.MachineNIC) (domain.NICAttachment, error) {
+	prepared, err := m.prepareNIC(ctx, machine, nic)
+	if err == nil {
+		return prepared, nil
+	}
+	var cleanup error
+	if prepared.NetworkID != "" {
+		cleanup = m.cleanupPrepared(ctx, []domain.NICAttachment{prepared})
+	}
+	return domain.NICAttachment{}, networkPreparationCleanupError(machine, err, cleanup)
+}
+
+func (m *AttachmentService) prepareNIC(ctx context.Context, machine domain.Machine, nic domain.MachineNIC) (domain.NICAttachment, error) {
+	network, err := m.resolve(ctx, nic.NetworkName)
+	if err != nil {
+		return domain.NICAttachment{}, err
+	}
+	anchor, holder, err := m.networkNamespace(ctx, network)
+	if err != nil {
+		return domain.NICAttachment{}, networkPreparationError(machine, "create or recover isolated network namespace", network.Name, "", err)
+	}
+	prepared := domain.NICAttachment{
+		AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: network.ID,
+		NamespacePID: anchor, NamespaceHolderPID: holder,
+	}
+	if err := m.ensureBridge(ctx, anchor, network); err != nil {
+		primary := networkPreparationError(machine, "prepare network bridge", network.Name, "", err)
+		return prepared, primary
+	}
+	prepared.Bridge, prepared.MTU = network.Bridge, network.MTU
+	prepared.Tap = tapName(machine.ID, network.ID, nic.Slot)
+	if err := m.prepareTap(ctx, anchor, network, prepared.Tap); err != nil {
+		primary := networkPreparationError(machine, "attach TAP interface to bridge", network.Name, prepared.Tap, err)
+		return prepared, primary
+	}
+	tapFile, err := m.ipClient().OpenTap(ctx, anchor, prepared.Tap)
+	if err != nil {
+		primary := networkPreparationError(machine, "open TAP interface", network.Name, prepared.Tap, err)
+		return prepared, primary
+	}
+	prepared.TapFile = tapFile
+	return prepared, nil
+}
+
+func (m *AttachmentService) ReleaseNIC(ctx context.Context, nic domain.NICAttachment) error {
+	return m.Release(ctx, domain.NetworkAttachment{NICs: []domain.NICAttachment{nic}})
 }
 
 func networkPreparationError(machine domain.Machine, stage, network, iface string, cause error) error {

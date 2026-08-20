@@ -12,9 +12,9 @@ import (
 	"syscall"
 
 	"github.com/awrenn/vm/internal/backend"
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 )
 
 type Backend struct {
@@ -104,9 +104,13 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 	result := &domain.Runtime{
 		PIDFile: runtime.PIDFile, QMPPath: runtime.QMPPath, LogPath: runtime.LogPath, BootID: runtime.BootID,
 		GuestAgentPath: runtime.GuestAgentPath, SerialPath: runtime.SerialPath, NamespacePID: attachment.NamespacePID,
+		NetworkTopologyVersion: runtime.NetworkTopologyVersion, MaxNICSlots: runtime.MaxNICSlots,
 	}
 	for _, nic := range attachment.NICs {
-		result.NICs = append(result.NICs, domain.RuntimeNIC{NetworkID: nic.NetworkID, Tap: nic.Tap, NamespacePID: nic.NamespacePID})
+		result.NICs = append(result.NICs, domain.RuntimeNIC{
+			AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: nic.Tap,
+			NamespacePID: nic.NamespacePID, DeviceID: deviceID(nic.Slot), NetdevID: netdevID(nic.Slot), Phase: domain.RuntimeNICAttached,
+		})
 		if result.NamespacePID == 0 {
 			result.NamespacePID = nic.NamespacePID
 		}
@@ -115,6 +119,7 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 }
 
 func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) toolqemu.StartRequest {
+	domain.NormalizeMachineNICs(&machine)
 	diskPath := machine.DiskPath
 	if diskPath == "" {
 		diskPath = machine.Image
@@ -122,15 +127,20 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	request := toolqemu.StartRequest{
 		ID: machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
 		CPUModel: machine.CPUModel, NICModel: machine.NICModel, Firmware: machine.Firmware,
-		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
+		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, MaxNICSlots: machine.MaxNICSlots, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		BootOnceNetwork: machine.BootOnceNetwork, VsockCID: machine.VsockCID,
 		GuestAgent: registeredProvider(machine, "guest-agent"), WaitForCloudInit: options.WaitForCloudInit,
 		AllowEgress: attachment.AllowEgress,
 	}
-	for index, attachmentNIC := range attachment.NICs {
-		nic := toolqemu.NIC{Tap: attachmentNIC.Tap, File: attachmentNIC.TapFile, NamespacePID: attachmentNIC.NamespacePID}
-		if index < len(machine.NICs) {
-			nic.MAC = machine.NICs[index].MAC
+	desiredByNetwork := make(map[string]domain.MachineNIC, len(machine.NICs))
+	for _, nic := range machine.NICs {
+		desiredByNetwork[nic.NetworkID] = nic
+	}
+	for _, attachmentNIC := range attachment.NICs {
+		desired := desiredByNetwork[attachmentNIC.NetworkID]
+		nic := toolqemu.NIC{
+			AttachmentID: desired.AttachmentID, Slot: desired.Slot, DeviceID: deviceID(desired.Slot), NetdevID: netdevID(desired.Slot),
+			Model: machine.NICModel, Tap: attachmentNIC.Tap, File: attachmentNIC.TapFile, NamespacePID: attachmentNIC.NamespacePID, MAC: desired.MAC,
 		}
 		request.NICs = append(request.NICs, nic)
 	}
@@ -139,6 +149,50 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	}
 	return request
 }
+
+func (b *Backend) AttachNetwork(ctx context.Context, machine domain.Machine, nic domain.MachineNIC, attachment domain.NICAttachment) (_ domain.RuntimeNIC, returnErr error) {
+	if machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion != toolqemu.NetworkTopologyVersion ||
+		machine.Runtime.MaxNICSlots != machine.MaxNICSlots {
+		return domain.RuntimeNIC{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "machine runtime does not support live network attachment",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "required topology", Value: "reserved Q35 managed-NIC slots"}},
+			Hint:   fmt.Sprintf("stop and start %s once before retrying the attachment", machine.Name),
+		}
+	}
+	if nic.Slot < 0 || nic.Slot >= machine.Runtime.MaxNICSlots {
+		return domain.RuntimeNIC{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "managed NIC slot is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "slot", Value: fmt.Sprint(nic.Slot)}, {Label: "runtime capacity", Value: fmt.Sprint(machine.Runtime.MaxNICSlots)}},
+			Hint:   "recreate the machine with a larger --max-nic-slots value",
+		}
+	}
+	if attachment.TapFile == nil {
+		return domain.RuntimeNIC{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "prepared network attachment is incomplete", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: nic.NetworkName}, {Label: "missing field", Value: "TAP descriptor"}}}
+	}
+	defer func() {
+		if closeErr := attachment.TapFile.Close(); closeErr != nil && returnErr != nil {
+			returnErr = diagnostic.WithRelated(returnErr, fmt.Errorf("close TAP descriptor: %w", closeErr))
+		}
+	}()
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return domain.RuntimeNIC{}, err
+	}
+	request := toolqemu.NIC{
+		AttachmentID: nic.AttachmentID, Slot: nic.Slot, DeviceID: deviceID(nic.Slot), NetdevID: netdevID(nic.Slot),
+		Model: machine.NICModel, Tap: attachment.Tap, File: attachment.TapFile, NamespacePID: attachment.NamespacePID, MAC: nic.MAC,
+	}
+	if err := b.tool().AttachNIC(ctx, target, request); err != nil {
+		return domain.RuntimeNIC{}, controlDiagnostic(machine, err, ctx)
+	}
+	return domain.RuntimeNIC{
+		AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: attachment.Tap,
+		NamespacePID: attachment.NamespacePID, DeviceID: request.DeviceID, NetdevID: request.NetdevID, Phase: domain.RuntimeNICAttached,
+	}, nil
+}
+
+func deviceID(slot int) string { return fmt.Sprintf("nic-device-%d", slot) }
+func netdevID(slot int) string { return fmt.Sprintf("nic-netdev-%d", slot) }
 
 func (b *Backend) Stop(ctx context.Context, machine domain.Machine) error {
 	target, err := runtimeTarget(machine)

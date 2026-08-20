@@ -36,13 +36,18 @@ func (c *CLI) resolveStackMachineSpec(
 	if vm.Probes != nil {
 		probeOverride = vm.Probes.Override
 	}
+	maxNICSlots := 0
+	if vm.MaxNICSlots != nil {
+		maxNICSlots = *vm.MaxNICSlots
+	}
 	return machinespec.Resolve(machinespec.Input{
 		ID: machineID, Name: name, Stack: config.Name, Source: machinespec.SourceStack,
 		VsockCID: vsock.CIDForID(machineID),
 		Image:    image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
-			NICModel: vm.NICModel, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, AllowEgress: vm.AllowEgress,
+			NICModel: vm.NICModel, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB,
+			MaxNICSlots: maxNICSlots, MaxNICSlotsSet: vm.MaxNICSlots != nil, AllowEgress: vm.AllowEgress,
 			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
 		},
 	})

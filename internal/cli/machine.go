@@ -30,18 +30,20 @@ import (
 )
 
 type runOptions struct {
-	name         string
-	networks     []string
-	ips          []string
-	macs         []string
-	publications []string
-	allowEgress  bool
-	probesFile   string
-	waitReady    bool
-	readyTimeout time.Duration
-	attach       bool
-	cpus         int
-	memory       int
+	name           string
+	networks       []string
+	ips            []string
+	macs           []string
+	publications   []string
+	allowEgress    bool
+	probesFile     string
+	waitReady      bool
+	readyTimeout   time.Duration
+	attach         bool
+	cpus           int
+	memory         int
+	maxNICSlots    int
+	maxNICSlotsSet bool
 }
 
 func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
@@ -96,7 +98,7 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 		Image: &image, ImageSource: machinespec.SourceCommand,
 		NICs: nics, Publications: parsedPublications,
 		Overrides: machinespec.Overrides{
-			CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,
+			CPUs: options.cpus, MemoryMiB: options.memory, MaxNICSlots: options.maxNICSlots, MaxNICSlotsSet: options.maxNICSlotsSet, AllowEgress: options.allowEgress,
 			ProbeOverride: probeOverride, Source: machinespec.SourceCommand,
 		},
 	})

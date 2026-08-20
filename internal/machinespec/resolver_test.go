@@ -80,8 +80,41 @@ func TestResolveRetainsImageResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved.CPUs != 2 || resolved.MemoryMiB != 1024 || resolved.Provenance.Fields[FieldCPUs] != SourceImage || resolved.Provenance.Fields[FieldMemory] != SourceImage {
+	if resolved.CPUs != 2 || resolved.MemoryMiB != 1024 || resolved.MaxNICSlots != domain.DefaultMaxNICSlots || resolved.Provenance.Fields[FieldCPUs] != SourceImage || resolved.Provenance.Fields[FieldMemory] != SourceImage {
 		t.Fatalf("resolved resources/sources = %d/%d %#v", resolved.CPUs, resolved.MemoryMiB, resolved.Provenance.Fields)
+	}
+	if resolved.NICs[0].AttachmentID != "default" || resolved.NICs[0].Slot != 0 {
+		t.Fatalf("canonical NIC = %#v", resolved.NICs[0])
+	}
+}
+
+func TestResolveValidatesAndOverridesManagedNICCapacity(t *testing.T) {
+	resolved, err := Resolve(Input{
+		ID: "machine-id", Name: "node", NICs: []domain.MachineNIC{{NetworkID: "lab-id", NetworkName: "lab"}},
+		Overrides: Overrides{MaxNICSlots: 12, Source: SourceCommand},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.MaxNICSlots != 12 || resolved.Provenance.Fields[FieldMaxNICSlots] != SourceCommand {
+		t.Fatalf("max NIC slots/source = %d/%q", resolved.MaxNICSlots, resolved.Provenance.Fields[FieldMaxNICSlots])
+	}
+	_, err = Resolve(Input{
+		ID: "machine-id", Name: "node",
+		NICs:      []domain.MachineNIC{{NetworkName: "admin"}, {NetworkName: "data"}},
+		Overrides: Overrides{MaxNICSlots: 1},
+	})
+	want := "managed NIC slot capacity is invalid\n" +
+		"  machine: node\n" +
+		"  resolved max NIC slots: 1\n" +
+		"  declared managed NICs: 2\n" +
+		"  supported range: 1 through 16, and at least the declared NIC count"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Resolve error = %q, want %q", err, want)
+	}
+	_, err = Resolve(Input{ID: "machine-id", Name: "node", Overrides: Overrides{MaxNICSlotsSet: true}})
+	if err == nil || !strings.Contains(err.Error(), "resolved max NIC slots: 0") {
+		t.Fatalf("explicit zero MaxNICSlots error = %v", err)
 	}
 }
 

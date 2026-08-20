@@ -29,7 +29,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	}
 	resolved := ResolvedMachineSpec{
 		ID: input.ID, Name: input.Name, Stack: input.Stack,
-		Arch: "x86_64", CPUs: 2, MemoryMiB: 2048,
+		Arch: "x86_64", CPUs: 2, MemoryMiB: 2048, MaxNICSlots: domain.DefaultMaxNICSlots,
 		VsockCID: input.VsockCID, SSHUser: "vm",
 		NICs:         append([]domain.MachineNIC(nil), input.NICs...),
 		Publications: append([]domain.PortPublication(nil), input.Publications...),
@@ -39,7 +39,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldImage: SourcePlatform,
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
 				FieldCPUModel: SourcePlatform, FieldCPUs: SourcePlatform,
-				FieldMemory: SourcePlatform, FieldNICModel: SourcePlatform,
+				FieldMemory: SourcePlatform, FieldMaxNICSlots: SourcePlatform, FieldNICModel: SourcePlatform,
 				FieldFirmware: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
 				FieldEnvironment: SourcePlatform, FieldBootOnceNetwork: SourcePlatform,
@@ -86,6 +86,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		resolved.MemoryMiB = input.Overrides.MemoryMiB
 		resolved.Provenance.Fields[FieldMemory] = overrideSource
 	}
+	if input.Overrides.MaxNICSlotsSet || input.Overrides.MaxNICSlots != 0 {
+		resolved.MaxNICSlots = input.Overrides.MaxNICSlots
+		resolved.Provenance.Fields[FieldMaxNICSlots] = overrideSource
+	}
 	if input.Overrides.AllowEgress {
 		resolved.AllowEgress = true
 		resolved.Provenance.Fields[FieldAllowEgress] = overrideSource
@@ -126,6 +130,20 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 			Cause: ErrInvalidResources,
 		}
 	}
+	if resolved.MaxNICSlots < 1 || resolved.MaxNICSlots < len(resolved.NICs) || resolved.MaxNICSlots > domain.MaximumMaxNICSlots {
+		return ResolvedMachineSpec{}, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "managed NIC slot capacity is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "machine", Value: input.Name},
+				{Label: "resolved max NIC slots", Value: strconv.Itoa(resolved.MaxNICSlots)},
+				{Label: "declared managed NICs", Value: strconv.Itoa(len(resolved.NICs))},
+				{Label: "supported range", Value: fmt.Sprintf("%d through %d, and at least the declared NIC count", 1, domain.MaximumMaxNICSlots)},
+			},
+		}
+	}
+	canonical := domain.Machine{MaxNICSlots: resolved.MaxNICSlots, NICs: resolved.NICs}
+	domain.NormalizeMachineNICs(&canonical)
+	resolved.NICs = canonical.NICs
 	environment, err := ResolveEnvironment(input.Overrides.Environment)
 	if err != nil {
 		return ResolvedMachineSpec{}, err

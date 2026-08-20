@@ -17,6 +17,7 @@ type Client interface {
 	Kill(context.Context, Target) error
 	Pause(context.Context, Target) error
 	Resume(context.Context, Target) error
+	AttachNIC(context.Context, Target, NIC) error
 	PublishPort(context.Context, Target, PortForward) error
 	UnpublishPort(context.Context, Target, PortForward) error
 	Observe(context.Context, Target) (Observation, error)
@@ -32,6 +33,7 @@ type StartRequest struct {
 	Firmware         string
 	CPUs             int
 	MemoryMiB        int
+	MaxNICSlots      int
 	DiskPath         string
 	ConfigDrivePath  string
 	BootOnceNetwork  bool
@@ -44,6 +46,11 @@ type StartRequest struct {
 }
 
 type NIC struct {
+	AttachmentID string
+	Slot         int
+	DeviceID     string
+	NetdevID     string
+	Model        string
 	Tap          string
 	MAC          string
 	File         *os.File
@@ -58,12 +65,14 @@ type PortForward struct {
 }
 
 type Runtime struct {
-	PIDFile        string
-	QMPPath        string
-	LogPath        string
-	BootID         string
-	GuestAgentPath string
-	SerialPath     string
+	PIDFile                string
+	QMPPath                string
+	LogPath                string
+	BootID                 string
+	GuestAgentPath         string
+	SerialPath             string
+	NetworkTopologyVersion int
+	MaxNICSlots            int
 }
 
 type Target struct {
@@ -92,6 +101,7 @@ const (
 	OperationKill          Operation = "qemu.kill"
 	OperationPause         Operation = "qemu.pause"
 	OperationResume        Operation = "qemu.resume"
+	OperationAttachNIC     Operation = "qemu.attach-nic"
 	OperationPublishPort   Operation = "qemu.publish-port"
 	OperationUnpublishPort Operation = "qemu.unpublish-port"
 	OperationObserve       Operation = "qemu.observe"
@@ -193,5 +203,19 @@ type Action struct {
 	Operation Operation
 	MachineID string
 	Forward   *PortForward
+	NIC       *NIC
 	At        time.Time
+}
+
+const NetworkTopologyVersion = 1
+
+func SupportsNetworkHotplug(request StartRequest) bool {
+	architecture := request.Architecture
+	if architecture != "" && architecture != "x86_64" && architecture != "amd64" {
+		return false
+	}
+	if request.MachineType != "" && request.MachineType != "q35" {
+		return false
+	}
+	return request.NICModel == "" || request.NICModel == "virtio-net-pci"
 }

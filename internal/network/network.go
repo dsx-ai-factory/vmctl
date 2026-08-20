@@ -13,6 +13,13 @@ type Manager interface {
 	Destroy(context.Context, domain.Network) error
 }
 
+// NICManager exposes the per-attachment primitive used by live machine
+// attachment without expanding the whole-machine lifecycle interface.
+type NICManager interface {
+	PrepareNIC(context.Context, domain.Machine, domain.MachineNIC) (domain.NICAttachment, error)
+	ReleaseNIC(context.Context, domain.NICAttachment) error
+}
+
 type ExportManager interface {
 	Publish(context.Context, domain.Network, domain.NetworkExport) error
 	Hide(context.Context, domain.Network, domain.NetworkExport) error

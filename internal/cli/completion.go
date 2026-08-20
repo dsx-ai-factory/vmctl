@@ -3,15 +3,12 @@ package cli
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/awrenn/vm/internal/diagnostic"
+	urfavecli "github.com/urfave/cli/v3"
 )
-
-var commands = []string{
-	"build", "clone", "completion", "create", "destroy", "doctor", "freeze",
-	"health", "host", "image", "inspect", "kill", "list", "logs", "network", "publish", "run", "shell", "stack", "start", "stop", "unfreeze", "unpublish", "version",
-}
 
 func (c *CLI) completion(_ context.Context, args []string) int {
 	if len(args) != 1 {
@@ -47,21 +44,14 @@ compdef __vm_complete vm
 
 func (c *CLI) complete(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		for _, command := range commands {
-			c.printStdout(command)
-		}
-		return 0
-	}
-	if len(args) == 1 {
-		for _, command := range commands {
-			if strings.HasPrefix(command, args[0]) {
-				c.printStdout(command)
-			}
-		}
+		c.completeCommandNames(nil, "")
 		return 0
 	}
 
 	prefix := args[len(args)-1]
+	if c.completeCommandNames(args[:len(args)-1], prefix) {
+		return 0
+	}
 	if args[0] == "shell" {
 		if len(args) == 3 && strings.HasPrefix("--", prefix) {
 			c.printStdout("--")
@@ -108,14 +98,6 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "publish":
-		if len(args) == 2 {
-			for _, command := range []string{"list"} {
-				if strings.HasPrefix(command, prefix) {
-					c.printStdout(command)
-				}
-			}
-			return 0
-		}
 		if len(args) == 3 && args[1] == "list" {
 			machines, err := c.Store.List(ctx)
 			if err != nil {
@@ -151,14 +133,6 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "image":
-		if len(args) == 2 {
-			for _, command := range []string{"delete", "export", "import", "list", "login", "logout", "pull", "push", "prune"} {
-				if strings.HasPrefix(command, prefix) {
-					c.printStdout(command)
-				}
-			}
-			return 0
-		}
 		if args[1] == "delete" || args[1] == "export" || args[1] == "push" {
 			images, err := c.Store.ListImages(ctx)
 			if err != nil {
@@ -174,22 +148,6 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "network":
-		if len(args) == 2 {
-			for _, command := range []string{"create", "destroy", "export", "unexport", "inspect", "list", "pair", "reconcile"} {
-				if strings.HasPrefix(command, prefix) {
-					c.printStdout(command)
-				}
-			}
-			return 0
-		}
-		if len(args) == 3 && args[1] == "pair" {
-			for _, command := range []string{"accept", "cancel", "complete", "decode", "endpoints", "inspect", "list", "offer", "reconcile", "remove"} {
-				if strings.HasPrefix(command, prefix) {
-					c.printStdout(command)
-				}
-			}
-			return 0
-		}
 		if len(args) == 4 && args[1] == "pair" && (args[2] == "offer" || args[2] == "accept" || args[2] == "complete") {
 			networks, err := c.Store.ListNetworks(ctx)
 			if err != nil {
@@ -213,22 +171,70 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 				}
 			}
 		}
-	case "stack":
-		if len(args) == 2 {
-			for _, command := range []string{"build", "config", "down", "ps", "stop", "up", "validate"} {
-				if strings.HasPrefix(command, prefix) {
-					c.printStdout(command)
+		if len(args) == 3 && (args[1] == "attach" || args[1] == "detach") {
+			networks, err := c.Store.ListNetworks(ctx)
+			if err != nil {
+				return c.fail(err)
+			}
+			for _, network := range networks {
+				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
+					c.printStdout(network.Name)
 				}
 			}
+			return 0
 		}
-	case "host":
-		if len(args) == 2 {
-			for _, command := range []string{"deps", "setup"} {
-				if strings.HasPrefix(command, prefix) {
-					c.printStdout(command)
+		if len(args) == 4 && (args[1] == "attach" || args[1] == "detach") {
+			machines, err := c.Store.List(ctx)
+			if err != nil {
+				return c.fail(err)
+			}
+			for _, machine := range machines {
+				if strings.HasPrefix(machine.Name, prefix) || strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
+					c.printStdout(machine.Name)
 				}
 			}
 		}
 	}
 	return 0
+}
+
+func (c *CLI) completeCommandNames(path []string, prefix string) bool {
+	command := commandAtPath(c.harness(), path)
+	if command == nil {
+		return false
+	}
+	var names []string
+	for _, child := range command.Commands {
+		if !child.Hidden {
+			names = append(names, child.Name)
+		}
+	}
+	if len(names) == 0 {
+		return false
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if strings.HasPrefix(name, prefix) {
+			c.printStdout(name)
+		}
+	}
+	return true
+}
+
+func commandAtPath(root *urfavecli.Command, path []string) *urfavecli.Command {
+	current := root
+	for _, name := range path {
+		var next *urfavecli.Command
+		for _, child := range current.Commands {
+			if child.Name == name {
+				next = child
+				break
+			}
+		}
+		if next == nil {
+			return nil
+		}
+		current = next
+	}
+	return current
 }

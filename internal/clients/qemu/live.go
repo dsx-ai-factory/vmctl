@@ -23,6 +23,10 @@ type Monitor interface {
 	HumanMonitorCommand(context.Context, string, string) (string, error)
 }
 
+type NICMonitor interface {
+	AttachNIC(context.Context, string, NIC) error
+}
+
 type Process interface {
 	Alive(string) (bool, error)
 	Wait(context.Context, string) error
@@ -70,6 +74,13 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		PIDFile: filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
 		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
 		BootID: strconv.FormatInt(now().UTC().UnixNano(), 36),
+	}
+	if SupportsNetworkHotplug(request) {
+		runtime.NetworkTopologyVersion = NetworkTopologyVersion
+		runtime.MaxNICSlots = request.MaxNICSlots
+		if runtime.MaxNICSlots == 0 {
+			runtime.MaxNICSlots = 8
+		}
 	}
 	for _, stale := range []struct {
 		artifact string
@@ -180,6 +191,17 @@ func (c *Live) Pause(ctx context.Context, target Target) error {
 
 func (c *Live) Resume(ctx context.Context, target Target) error {
 	return c.control(ctx, target, "resume", "cont")
+}
+
+func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
+	monitor, ok := c.monitor().(NICMonitor)
+	if !ok {
+		return &ControlError{Operation: "attach network interface", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network attachment")}
+	}
+	if err := monitor.AttachNIC(ctx, target.Runtime.QMPPath, nic); err != nil {
+		return &ControlError{Operation: "attach network interface", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	return nil
 }
 
 func (c *Live) control(ctx context.Context, target Target, operation, command string) error {

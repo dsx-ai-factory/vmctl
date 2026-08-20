@@ -85,6 +85,7 @@ func (c *Client) Machines() map[string]Machine {
 	defer c.mu.Unlock()
 	result := make(map[string]Machine, len(c.machines))
 	for id, machine := range c.machines {
+		machine.Request.NICs = append([]qemu.NIC(nil), machine.Request.NICs...)
 		machine.PortForwards = append([]qemu.PortForward(nil), machine.PortForwards...)
 		result[id] = machine
 	}
@@ -120,6 +121,13 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
 		BootID: fmt.Sprintf("dry-boot-%d", c.nextBoot),
 	}
+	if qemu.SupportsNetworkHotplug(request) {
+		runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion
+		runtime.MaxNICSlots = request.MaxNICSlots
+		if runtime.MaxNICSlots == 0 {
+			runtime.MaxNICSlots = 8
+		}
+	}
 	if request.GuestAgent {
 		runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")
 	}
@@ -147,6 +155,30 @@ func (c *Client) Pause(ctx context.Context, target qemu.Target) error {
 
 func (c *Client) Resume(ctx context.Context, target qemu.Target) error {
 	return c.transition(ctx, qemu.OperationResume, target, []qemu.RuntimeState{qemu.RuntimePaused}, qemu.RuntimeRunning)
+}
+
+func (c *Client) AttachNIC(ctx context.Context, target qemu.Target, nic qemu.NIC) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fault := c.beginNIC(qemu.OperationAttachNIC, target.ID, nic)
+	if err := fault.at(BeforeEffect); err != nil {
+		return err
+	}
+	machine, ok := c.machines[target.ID]
+	if !ok || machine.State != qemu.RuntimeRunning {
+		return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+	}
+	for _, existing := range machine.Request.NICs {
+		if existing.DeviceID == nic.DeviceID || existing.NetdevID == nic.NetdevID {
+			return fmt.Errorf("%w: NIC %s", qemu.ErrRuntimeAlreadyPresent, nic.DeviceID)
+		}
+	}
+	machine.Request.NICs = append(machine.Request.NICs, nic)
+	c.machines[target.ID] = machine
+	return fault.at(AfterEffect)
 }
 
 func (c *Client) transition(ctx context.Context, operation qemu.Operation, target qemu.Target, allowed []qemu.RuntimeState, result qemu.RuntimeState) error {
@@ -255,6 +287,22 @@ func (c *Client) begin(operation qemu.Operation, machineID string, forward *qemu
 		action.Forward = &copy
 	}
 	c.actions = append(c.actions, action)
+	for _, fault := range c.faults {
+		if fault.Operation == operation && fault.Occurrence == c.calls[operation] {
+			return selectedFault{fault: fault, found: true}
+		}
+	}
+	return selectedFault{}
+}
+
+func (c *Client) beginNIC(operation qemu.Operation, machineID string, nic qemu.NIC) selectedFault {
+	c.calls[operation]++
+	sequence := len(c.actions) + 1
+	copy := nic
+	c.actions = append(c.actions, qemu.Action{
+		Sequence: sequence, Operation: operation, MachineID: machineID,
+		NIC: &copy, At: c.now.Add(time.Duration(sequence) * time.Second),
+	})
 	for _, fault := range c.faults {
 		if fault.Operation == operation && fault.Occurrence == c.calls[operation] {
 			return selectedFault{fault: fault, found: true}

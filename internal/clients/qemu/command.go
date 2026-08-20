@@ -60,6 +60,15 @@ func command(request StartRequest, runtime Runtime) (string, []string, error) {
 			"-chardev", "file,id=serial-console,path="+runtime.SerialPath,
 			"-serial", "chardev:serial-console")
 	}
+	if SupportsNetworkHotplug(request) {
+		maxSlots := request.MaxNICSlots
+		if maxSlots == 0 {
+			maxSlots = 8
+		}
+		for slot := 0; slot < maxSlots; slot++ {
+			args = append(args, "-device", rootPort(slot))
+		}
+	}
 	nicModel := request.NICModel
 	if nicModel == "" {
 		nicModel = "virtio-net-pci"
@@ -69,11 +78,21 @@ func command(request StartRequest, runtime Runtime) (string, []string, error) {
 		if nic.Tap == "" {
 			continue
 		}
-		backendID := "l2"
-		if index > 0 {
-			backendID += "-" + strconv.Itoa(index)
+		backendID := nic.NetdevID
+		if backendID == "" {
+			backendID = "l2"
+			if index > 0 {
+				backendID += "-" + strconv.Itoa(index)
+			}
 		}
 		device := nicModel + ",addr=" + pciAddress(index) + ",netdev=" + backendID
+		if SupportsNetworkHotplug(request) {
+			deviceID := nic.DeviceID
+			if deviceID == "" {
+				deviceID = "nic-device-" + strconv.Itoa(nic.Slot)
+			}
+			device = nicModel + ",id=" + deviceID + ",bus=nic-slot-" + strconv.Itoa(nic.Slot) + ",addr=0x0,netdev=" + backendID
+		}
 		if nic.MAC != "" {
 			device += ",mac=" + nic.MAC
 		}
@@ -92,6 +111,16 @@ func command(request StartRequest, runtime Runtime) (string, []string, error) {
 		args = append(args, "-netdev", usernet, "-device", nicModel+",addr="+pciAddress(len(request.NICs))+",netdev=egress")
 	}
 	return executable, args, nil
+}
+
+func rootPort(slot int) string {
+	address := 0x10 + slot/8
+	function := slot % 8
+	device := fmt.Sprintf("pcie-root-port,id=nic-slot-%d,chassis=%d,slot=%d,addr=0x%x.%d", slot, slot+1, slot+1, address, function)
+	if function == 0 {
+		device += ",multifunction=on"
+	}
+	return device
 }
 
 func pciAddress(index int) string {

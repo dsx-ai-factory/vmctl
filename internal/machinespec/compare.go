@@ -36,6 +36,9 @@ func FirstMachineDifference(spec ResolvedMachineSpec, machine domain.Machine) (F
 	if spec.MemoryMiB != machine.MemoryMiB {
 		return FieldMemory, true
 	}
+	if spec.MaxNICSlots != machine.MaxNICSlots {
+		return FieldMaxNICSlots, true
+	}
 	if spec.NICModel != machine.NICModel {
 		return FieldNICModel, true
 	}

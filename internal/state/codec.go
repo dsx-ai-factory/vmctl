@@ -21,7 +21,7 @@ type sqlRunner interface {
 const machineColumns = `id, name, image, backing_image_id, backing_image_hash, disk_path, arch, machine_type,
 cpu_model, nic_model, firmware, cpus, memory_mib, allow_egress, boot_once_network,
 vsock_cid, ssh_user, state, created_at, stack,
-config_drive_path`
+config_drive_path, max_nic_slots`
 
 var errInvalidStateRow = errors.New("invalid saved state row")
 
@@ -74,7 +74,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
 		&allowEgress, &bootOnce, &machine.VsockCID,
 		&machine.SSHUser, &state, &createdAt, &machine.Stack,
-		&machine.ConfigDrivePath,
+		&machine.ConfigDrivePath, &machine.MaxNICSlots,
 	)
 	if err != nil {
 		return machine, stateDecodeError(fmt.Errorf("decode machine row: %w", err))
@@ -134,14 +134,14 @@ FROM machine_port_publications WHERE machine_id = ? ORDER BY protocol, host_port
 	if err := publicationRows.Err(); err != nil {
 		return fmt.Errorf("read port publications for machine %q: %w", machine.Name, err)
 	}
-	nicRows, err := r.QueryContext(ctx, `SELECT network_id, network_name, mac, ip
+	nicRows, err := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, network_name, mac, ip
 FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	if err != nil {
 		return fmt.Errorf("load NICs for machine %q: %w", machine.Name, err)
 	}
 	for nicRows.Next() {
 		var nic domain.MachineNIC
-		if err := nicRows.Scan(&nic.NetworkID, &nic.NetworkName, &nic.MAC, &nic.IP); err != nil {
+		if err := nicRows.Scan(&nic.AttachmentID, &nic.Slot, &nic.NetworkID, &nic.NetworkName, &nic.MAC, &nic.IP); err != nil {
 			primary := stateDecodeError(fmt.Errorf("decode NIC for machine %q: %w", machine.Name, err))
 			return closeRows(primary, nicRows)
 		}
@@ -155,19 +155,20 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	}
 	var runtime domain.Runtime
 	err = r.QueryRowContext(ctx, `SELECT pid_file, qmp_path, log_path, boot_id,
-guest_agent_path, serial_path, namespace_pid FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
 		&runtime.PIDFile, &runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
+		&runtime.NetworkTopologyVersion, &runtime.MaxNICSlots,
 	)
 	if err == nil {
-		runtimeRows, rowsErr := r.QueryContext(ctx, `SELECT network_id, tap, namespace_pid
+		runtimeRows, rowsErr := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, tap, namespace_pid, device_id, netdev_id, phase
 FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		if rowsErr != nil {
 			return fmt.Errorf("load runtime NICs for machine %q: %w", machine.Name, rowsErr)
 		}
 		for runtimeRows.Next() {
 			var nic domain.RuntimeNIC
-			if scanErr := runtimeRows.Scan(&nic.NetworkID, &nic.Tap, &nic.NamespacePID); scanErr != nil {
+			if scanErr := runtimeRows.Scan(&nic.AttachmentID, &nic.Slot, &nic.NetworkID, &nic.Tap, &nic.NamespacePID, &nic.DeviceID, &nic.NetdevID, &nic.Phase); scanErr != nil {
 				primary := stateDecodeError(fmt.Errorf("decode runtime NIC for machine %q: %w", machine.Name, scanErr))
 				return closeRows(primary, runtimeRows)
 			}
@@ -249,14 +250,14 @@ func closeRows(primary error, rows *sql.Rows) error {
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch,
 		machine.MachineType, machine.CPUModel, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath,
+		machine.ConfigDrivePath, machine.MaxNICSlots,
 	)
 	if err != nil {
 		return err
@@ -270,14 +271,14 @@ name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?
 arch = ?, machine_type = ?, cpu_model = ?, nic_model = ?, firmware = ?, cpus = ?,
 memory_mib = ?, allow_egress = ?, boot_once_network = ?, vsock_cid = ?,
 ssh_user = ?, state = ?, created_at = ?,
-stack = ?, config_drive_path = ?
+stack = ?, config_drive_path = ?, max_nic_slots = ?
 WHERE id = ?`,
 		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), machine.VsockCID,
 		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
-		machine.ConfigDrivePath, machine.ID,
+		machine.ConfigDrivePath, machine.MaxNICSlots, machine.ID,
 	)
 	if err != nil {
 		return err
@@ -330,8 +331,8 @@ func syncMachineNICs(ctx context.Context, r sqlRunner, machine domain.Machine) e
 	}
 	for ordinal, nic := range machine.NICs {
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_nics (
-machine_id, ordinal, network_id, network_name, mac, ip) VALUES (?, ?, ?, ?, ?, ?)`,
-			machine.ID, ordinal, nic.NetworkID, nic.NetworkName, nic.MAC, nic.IP); err != nil {
+machine_id, ordinal, attachment_id, slot, network_id, network_name, mac, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			machine.ID, ordinal, nic.AttachmentID, nic.Slot, nic.NetworkID, nic.NetworkName, nic.MAC, nic.IP); err != nil {
 			return err
 		}
 	}
@@ -359,15 +360,18 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 	}
 	runtime := machine.Runtime
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
-machine_id, pid_file, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+machine_id, pid_file, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
+network_topology_version, max_nic_slots
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(machine_id) DO UPDATE SET
 pid_file = excluded.pid_file, qmp_path = excluded.qmp_path,
 log_path = excluded.log_path, boot_id = excluded.boot_id,
 guest_agent_path = excluded.guest_agent_path, serial_path = excluded.serial_path,
-namespace_pid = excluded.namespace_pid`, machine.ID, runtime.PIDFile, runtime.QMPPath,
+namespace_pid = excluded.namespace_pid,
+network_topology_version = excluded.network_topology_version,
+max_nic_slots = excluded.max_nic_slots`, machine.ID, runtime.PIDFile, runtime.QMPPath,
 		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
-		runtime.NamespacePID); err != nil {
+		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots); err != nil {
 		return err
 	}
 	if _, err := r.ExecContext(ctx, `DELETE FROM machine_runtime_nics WHERE machine_id = ?`, machine.ID); err != nil {
@@ -375,8 +379,10 @@ namespace_pid = excluded.namespace_pid`, machine.ID, runtime.PIDFile, runtime.QM
 	}
 	for ordinal, nic := range runtime.NICs {
 		if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtime_nics (
-machine_id, ordinal, network_id, tap, namespace_pid) VALUES (?, ?, ?, ?, ?)`,
-			machine.ID, ordinal, nic.NetworkID, nic.Tap, nic.NamespacePID); err != nil {
+machine_id, ordinal, attachment_id, slot, network_id, tap, namespace_pid, device_id, netdev_id, phase
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			machine.ID, ordinal, nic.AttachmentID, nic.Slot, nic.NetworkID, nic.Tap, nic.NamespacePID,
+			nic.DeviceID, nic.NetdevID, nic.Phase); err != nil {
 			return err
 		}
 	}

@@ -24,6 +24,10 @@ type PortPublisher interface {
 	Unpublish(context.Context, domain.Machine, domain.PortPublication) error
 }
 
+type NetworkAttacher interface {
+	AttachNetwork(context.Context, domain.Machine, domain.MachineNIC, domain.NICAttachment) (domain.RuntimeNIC, error)
+}
+
 type ConsoleOpener interface {
 	OpenConsole(domain.Machine) (io.ReadCloser, error)
 }

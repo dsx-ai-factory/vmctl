@@ -22,8 +22,9 @@ implemented and accepted belongs in the [roadmap](../TODO/README.md).
 - [Readiness and health](health-probes.md) covers probe registration,
   transports, and observations.
 - [Port publishing](port-publishing.md), [network exports](network-exports.md),
-  and [cross-node networks](cross-node-networks.md) cover host and multi-host
-  connectivity.
+  [dynamic network attachments](dynamic-network-attachments.md), and
+  [cross-node networks](cross-node-networks.md) cover machine, host, and
+  multi-host connectivity.
 - [Image transfer](image-transfer.md) covers local `.vmi` artifacts and OCI
   registries.
 

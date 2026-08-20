@@ -25,7 +25,7 @@ peers.
 
 Locally built images are declared under `images`, keyed by their image tag;
 each image requires a `build` directory containing `Image.pkr.hcl`. A VM
-requires `image`; it may also set `nic_model`, `firmware`, `cpus`, `memory_mib`, `nics`,
+requires `image`; it may also set `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
 `vm stack build` explicitly builds images declared by the stack. `stack up`
 builds missing locally declared images, but reports missing external images
@@ -40,6 +40,7 @@ with Ubuntu's OVMF package can request UEFI firmware explicitly:
 vms:
   node:
     image: demo/node
+    max_nic_slots: 8
     firmware: /usr/share/OVMF/OVMF.fd
 ```
 
@@ -77,6 +78,10 @@ machine and network UUIDs and remain stable across restarts. Explicit MACs are
 normalized and become part of the immutable stack definition. A VM cannot
 attach the same network twice or repeat a MAC. Omitting `nics` attaches the VM
 to the network named `default`; all explicit attachments use the `nics` form.
+`max_nic_slots` defaults to 8, must be at least the number of declared NICs,
+and reserves the machine's managed-NIC capacity. Imperative attach and detach
+reject stack-owned machines; stack NIC changes still use stack replacement
+rather than imperative reconciliation.
 
 `env` is a strict map of runtime configuration values. A value may be a literal
 or an explicit process-environment reference:

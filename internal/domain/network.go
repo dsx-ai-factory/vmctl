@@ -59,6 +59,8 @@ type NetworkAttachment struct {
 }
 
 type NICAttachment struct {
+	AttachmentID       string
+	Slot               int
 	NetworkID          string
 	Bridge             string
 	Tap                string

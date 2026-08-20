@@ -44,6 +44,7 @@ type VMConfig struct {
 	Firmware     string                  `yaml:"firmware,omitempty"`
 	CPUs         int                     `yaml:"cpus,omitempty"`
 	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
+	MaxNICSlots  *int                    `yaml:"max_nic_slots,omitempty"`
 	NICs         []NICConfig             `yaml:"nics,omitempty"`
 	AllowEgress  bool                    `yaml:"allow_egress,omitempty"`
 	Publish      []PortPublicationConfig `yaml:"publish,omitempty"`

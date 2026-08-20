@@ -22,6 +22,7 @@ const (
 	FieldCPUModel        Field = "cpu-model"
 	FieldCPUs            Field = "cpus"
 	FieldMemory          Field = "memory"
+	FieldMaxNICSlots     Field = "max-nic-slots"
 	FieldNICModel        Field = "nic-model"
 	FieldFirmware        Field = "firmware"
 	FieldNICs            Field = "nics"
@@ -35,15 +36,17 @@ const (
 )
 
 type Overrides struct {
-	Arch          string
-	NICModel      string
-	Firmware      string
-	CPUs          int
-	MemoryMiB     int
-	AllowEgress   bool
-	Environment   map[string]string
-	ProbeOverride *domain.ProbeOverride
-	Source        Source
+	Arch           string
+	NICModel       string
+	Firmware       string
+	CPUs           int
+	MemoryMiB      int
+	MaxNICSlots    int
+	MaxNICSlotsSet bool
+	AllowEgress    bool
+	Environment    map[string]string
+	ProbeOverride  *domain.ProbeOverride
+	Source         Source
 }
 
 type Input struct {
@@ -84,6 +87,7 @@ type ResolvedMachineSpec struct {
 	CPUModel    string
 	CPUs        int
 	MemoryMiB   int
+	MaxNICSlots int
 	NICModel    string
 	Firmware    string
 

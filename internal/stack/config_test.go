@@ -83,6 +83,7 @@ vms:
   gateway: {image: demo/base, nics: [{network: lab}]}
   node:
     image: demo/node
+    max_nic_slots: 12
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom
     firmware: ./OVMF.fd
     nics: [{network: lab}]
@@ -110,6 +111,9 @@ vms:
 	if got, want := config.VMs["node"].NICModel, "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom"; got != want {
 		t.Fatalf("NIC model = %q, want %q", got, want)
 	}
+	if got := config.VMs["node"].MaxNICSlots; got == nil || *got != 12 {
+		t.Fatalf("max NIC slots = %v, want 12", got)
+	}
 	order, err := config.VMOrder()
 	if err != nil || strings.Join(order, ",") != "gateway,node" {
 		t.Fatalf("order = %v, %v", order, err)
@@ -133,6 +137,9 @@ vms:
 	}
 	if !strings.Contains(string(normalized), "nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom") {
 		t.Fatalf("normalized config did not emit NIC model:\n%s", normalized)
+	}
+	if !strings.Contains(string(normalized), "max_nic_slots: 12") {
+		t.Fatalf("normalized config did not emit max NIC slots:\n%s", normalized)
 	}
 }
 

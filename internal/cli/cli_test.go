@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -1207,6 +1208,46 @@ func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 	}
 }
 
+func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
+	root := New(io.Discard, io.Discard).harness()
+	var check func([]string, *urfavecli.Command)
+	check = func(path []string, command *urfavecli.Command) {
+		var names []string
+		for _, child := range command.Commands {
+			if !child.Hidden {
+				names = append(names, child.Name)
+			}
+		}
+		if len(names) != 0 {
+			name := "root"
+			if len(path) != 0 {
+				name = strings.Join(path, " ")
+			}
+			t.Run(name, func(t *testing.T) {
+				sort.Strings(names)
+				var stdout, stderr bytes.Buffer
+				c := New(&stdout, &stderr)
+				args := append(append([]string(nil), path...), "")
+				if code := c.complete(t.Context(), args); code != 0 {
+					t.Fatalf("complete(%q) code = %d, stderr = %q", args, code, stderr.String())
+				}
+				want := strings.Join(names, "\n") + "\n"
+				if got := stdout.String(); got != want {
+					t.Fatalf("complete(%q) = %q, want %q", args, got, want)
+				}
+			})
+		}
+		for _, child := range command.Commands {
+			if child.Hidden {
+				continue
+			}
+			childPath := append(append([]string(nil), path...), child.Name)
+			check(childPath, child)
+		}
+	}
+	check(nil, root)
+}
+
 func TestShellCompletionOffersCommandSeparatorAfterMachine(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
@@ -1232,6 +1273,26 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 	stdout.Reset()
 	if code := c.Run(t.Context(), []string{"__complete", "network", "export", "pro"}); code != 0 || stdout.String() != "provisioning\n" {
 		t.Fatalf("network name completion = %d, %q", code, stdout.String())
+	}
+}
+
+func TestCompletionIncludesDynamicNetworkAttachmentTargets(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	c.Reconciler = nil
+	if err := c.Store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "dataplane"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run(t.Context(), []string{"__complete", "network", "attach", "data"}); code != 0 || stdout.String() != "dataplane\n" {
+		t.Fatalf("attach network completion = %d, %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"__complete", "network", "detach", "dataplane", "no"}); code != 0 || stdout.String() != "node\n" {
+		t.Fatalf("detach machine completion = %d, %q", code, stdout.String())
 	}
 }
 

@@ -255,11 +255,23 @@ func (s *Store) RemoveNetworkIf(ctx context.Context, target string, check func(d
 			}
 			var attached []string
 			for _, machine := range machines {
+				usesNetwork := false
 				for _, nic := range machine.NICs {
 					if nic.NetworkID == network.ID || nic.NetworkName == network.Name {
-						attached = append(attached, fmt.Sprintf("%s  %s", shortReference(machine.ID), machine.Name))
+						usesNetwork = true
 						break
 					}
+				}
+				if !usesNetwork && machine.Runtime != nil {
+					for _, nic := range machine.Runtime.NICs {
+						if nic.NetworkID == network.ID {
+							usesNetwork = true
+							break
+						}
+					}
+				}
+				if usesNetwork {
+					attached = append(attached, fmt.Sprintf("%s  %s", shortReference(machine.ID), machine.Name))
 				}
 			}
 			if len(attached) != 0 {
@@ -312,6 +324,7 @@ func (s *Store) List(ctx context.Context) ([]domain.Machine, error) {
 }
 
 func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
+	domain.NormalizeMachineNICs(&machine)
 	return s.write(ctx, func(conn *sql.Conn) error {
 		if machine.Image != "" && machine.BackingImageID == "" {
 			images, err := listImages(ctx, conn)
@@ -344,6 +357,7 @@ func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
 // before machine storage is prepared. Add repeats the same check inside its
 // write transaction so a concurrent registration cannot race this preflight.
 func (s *Store) ValidateMachineRegistration(ctx context.Context, machine domain.Machine) error {
+	domain.NormalizeMachineNICs(&machine)
 	machines, err := s.List(ctx)
 	if err != nil {
 		return err
@@ -455,6 +469,7 @@ func (s *Store) Update(ctx context.Context, target string, update func(*domain.M
 			if err := update(&machine); err != nil {
 				return err
 			}
+			domain.NormalizeMachineNICs(&machine)
 			if err := checkMachineConflicts(machine, machines, oldID); err != nil {
 				return err
 			}

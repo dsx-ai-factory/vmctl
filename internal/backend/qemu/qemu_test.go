@@ -12,10 +12,10 @@ import (
 	"time"
 
 	vmbackend "github.com/awrenn/vm/internal/backend"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/subprocess"
 	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 	qemudry "github.com/awrenn/vm/internal/clients/qemu/dryrun"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {
@@ -310,8 +310,15 @@ func (r *recordingRunner) Run(_ context.Context, name string, files []*os.File, 
 type recordingQMP struct {
 	socket  string
 	command string
+	nic     *toolqemu.NIC
 	output  string
 	err     error
+}
+
+func (q *recordingQMP) AttachNIC(_ context.Context, socket string, nic toolqemu.NIC) error {
+	q.socket = socket
+	q.nic = &nic
+	return q.err
 }
 
 func testBackend(t *testing.T, runtimeDir string, runner toolqemu.Runner, monitor toolqemu.Monitor) *Backend {
@@ -354,7 +361,7 @@ func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 		t.Fatalf("executable = %q", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", "file=/machines/id/config-drive.img,if=virtio,format=raw,readonly=on", runtime.QMPPath, "ifname=vmtabcdef", "user,id=egress", "once=n,order=cn", "addr=0x3", "addr=0x4", "addr=0x5,guest-cid=42"} {
+	for _, want := range []string{"q35,accel=kvm", "-smp 4", "-m 4096", "/images/node.qcow2", "file=/machines/id/config-drive.img,if=virtio,format=raw,readonly=on", runtime.QMPPath, "ifname=vmtabcdef", "user,id=egress", "once=n,order=cn", "pcie-root-port,id=nic-slot-0", "id=nic-device-0,bus=nic-slot-0,addr=0x0", "addr=0x4,netdev=egress", "addr=0x5,guest-cid=42"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
@@ -413,12 +420,12 @@ func TestStartPassesTapFileDescriptorAndPersistsNetworkNamespace(t *testing.T) {
 		t.Fatalf("executable = %q, want direct QEMU", runner.name)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"tap,id=l2,fd=3"} {
+	for _, want := range []string{"tap,id=nic-netdev-0,fd=3", "id=nic-device-0,bus=nic-slot-0,addr=0x0,netdev=nic-netdev-0"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("namespaced QEMU args missing %q: %s", want, joined)
 		}
 	}
-	if len(runner.files) != 1 || runtime.NamespacePID != 4242 || len(runtime.NICs) != 1 || runtime.NICs[0].NamespacePID != 4242 {
+	if len(runner.files) != 1 || runtime.NamespacePID != 4242 || len(runtime.NICs) != 1 || runtime.NICs[0].NamespacePID != 4242 || runtime.NetworkTopologyVersion != 1 || runtime.MaxNICSlots != 8 {
 		t.Fatalf("runtime/files = %#v/%d, want one TAP and per-network namespace", runtime, len(runner.files))
 	}
 }
@@ -471,8 +478,8 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 	}
 	joined := strings.Join(runner.args, " ")
 	for _, want := range []string{
-		"tap,id=l2,fd=3", "addr=0x3,netdev=l2,mac=02:00:00:00:00:11",
-		"tap,id=l2-1,fd=4", "addr=0x4,netdev=l2-1,mac=02:00:00:00:00:12", "addr=0x7,netdev=egress",
+		"tap,id=nic-netdev-0,fd=3", "id=nic-device-0,bus=nic-slot-0,addr=0x0,netdev=nic-netdev-0,mac=02:00:00:00:00:11",
+		"tap,id=nic-netdev-1,fd=4", "id=nic-device-1,bus=nic-slot-1,addr=0x0,netdev=nic-netdev-1,mac=02:00:00:00:00:12", "addr=0x7,netdev=egress",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("multi-NIC QEMU args missing %q: %s", want, joined)
@@ -480,6 +487,35 @@ func TestStartPassesOrderedMultiNICFileDescriptors(t *testing.T) {
 	}
 	if len(runner.files) != 2 || len(runtime.NICs) != 2 || runtime.NICs[1].Tap != "tap-data" || runtime.NICs[0].NamespacePID != 4242 || runtime.NICs[1].NamespacePID != 4343 {
 		t.Fatalf("files/runtime = %d %#v", len(runner.files), runtime)
+	}
+}
+
+func TestAttachNetworkPassesStableSlotAndTapDescriptorToQMP(t *testing.T) {
+	q := &recordingQMP{}
+	backend := testBackend(t, "", nil, q)
+	tap, err := os.Open("/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", Arch: "x86_64", MaxNICSlots: 8,
+		Runtime: &domain.Runtime{QMPPath: "/run/qmp.sock", NetworkTopologyVersion: 1, MaxNICSlots: 8},
+	}
+	nic := domain.MachineNIC{AttachmentID: "data-id", Slot: 2, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
+	runtimeNIC, err := backend.AttachNetwork(t.Context(), machine, nic, domain.NICAttachment{
+		AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: "tap-data", NamespacePID: 4242, TapFile: tap,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.socket != "/run/qmp.sock" || q.nic == nil || q.nic.Slot != 2 || q.nic.DeviceID != "nic-device-2" || q.nic.NetdevID != "nic-netdev-2" || q.nic.File != tap {
+		t.Fatalf("QMP attach = socket %q NIC %#v", q.socket, q.nic)
+	}
+	if runtimeNIC.Phase != domain.RuntimeNICAttached || runtimeNIC.Tap != "tap-data" || runtimeNIC.NamespacePID != 4242 {
+		t.Fatalf("runtime NIC = %#v", runtimeNIC)
+	}
+	if _, err := tap.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("TAP descriptor after attach = %v, want closed", err)
 	}
 }
 

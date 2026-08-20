@@ -10,11 +10,6 @@ import (
 
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
 	vmbuild "github.com/awrenn/vm/internal/build"
-	"github.com/awrenn/vm/internal/disk"
-	"github.com/awrenn/vm/internal/domain"
-	vmnetwork "github.com/awrenn/vm/internal/network"
-	vmprobe "github.com/awrenn/vm/internal/probe"
-	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/clients/ip/dryrun"
 	toolpacker "github.com/awrenn/vm/internal/clients/packer"
 	packerdry "github.com/awrenn/vm/internal/clients/packer/dryrun"
@@ -25,6 +20,11 @@ import (
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
 	wgdry "github.com/awrenn/vm/internal/clients/wireguard/dryrun"
+	"github.com/awrenn/vm/internal/disk"
+	"github.com/awrenn/vm/internal/domain"
+	vmnetwork "github.com/awrenn/vm/internal/network"
+	vmprobe "github.com/awrenn/vm/internal/probe"
+	"github.com/awrenn/vm/internal/state"
 )
 
 type dryToolFixture struct {
@@ -145,6 +145,46 @@ func TestCLIDryToolSuiteBuildsRunsAndShellsThroughRealState(t *testing.T) {
 	}
 	if len(fixture.ip.Actions()) == 0 {
 		t.Fatal("IP client recorded no network effects")
+	}
+}
+
+func TestCLIDynamicNetworkAttachAndForcedDetachUseDryClients(t *testing.T) {
+	fixture := newDryToolFixture(t)
+	defer closeTestStore(t, fixture.store)
+	fixture.run(t, "build", "-t", "demo/base", fixture.buildDir)
+	fixture.run(t, "run", "--name", "node", "--max-nic-slots", "8", "demo/base")
+	fixture.run(t, "network", "create", "data")
+	fixture.run(t, "network", "attach", "--ip", "10.80.0.12/24", "data", "node")
+
+	machine, err := fixture.store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(machine.NICs) != 2 || machine.NICs[1].NetworkName != "data" || machine.NICs[1].IP != "10.80.0.12/24" ||
+		machine.Runtime == nil || len(machine.Runtime.NICs) != 2 || machine.Runtime.NICs[1].Phase != domain.RuntimeNICAttached {
+		t.Fatalf("machine after live attach = %#v", machine)
+	}
+	if actions := fixture.qemu.Actions(); actions[len(actions)-1].Operation != toolqemu.OperationAttachNIC {
+		t.Fatalf("QEMU actions after attach = %#v", actions)
+	}
+
+	stdout, stderr, code := fixture.invoke(t, "network", "detach", "data", "node")
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "running guest restart requires confirmation") || !strings.Contains(stderr, "--force") {
+		t.Fatalf("non-interactive detach = code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	machine, err = fixture.store.Resolve(t.Context(), "node")
+	if err != nil || len(machine.NICs) != 2 {
+		t.Fatalf("machine after declined non-interactive detach = %#v, %v", machine, err)
+	}
+
+	fixture.run(t, "network", "detach", "--force", "data", "node")
+	machine, err = fixture.store.Resolve(t.Context(), "node")
+	if err != nil || machine.State != domain.MachineRunning || len(machine.NICs) != 1 || machine.NICs[0].NetworkName != "default" {
+		t.Fatalf("machine after forced detach = %#v, %v", machine, err)
+	}
+	actions := fixture.qemu.Actions()
+	if len(actions) < 2 || actions[len(actions)-2].Operation != toolqemu.OperationKill || actions[len(actions)-1].Operation != toolqemu.OperationStart {
+		t.Fatalf("QEMU actions after forced detach = %#v", actions)
 	}
 }
 

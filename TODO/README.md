@@ -33,6 +33,7 @@ Priorities:
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
 | [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Multi-host capacity; QEMU software emulation for the TCG tier | Select the runner and define the first fast and privileged suites. |
+| [Dynamic machine network attachments](dynamic-network-attachments.md) | in progress | HIGH | Automated live acceptance; persistent-storage PCI topology | Run live guest acceptance, then design stack NIC reconciliation and restart authorization. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Automated live acceptance | Choose the archive format and privileged-collector boundary. |
 | [External-tool client isolation](external-tool-client-isolation.md) | in progress | HIGH | Focused live acceptance | Revisit the remaining command-integration and live-acceptance boundary. |
 | [Image size in listings](image-list-size.md) | planned | LOW | None | Choose IEC formatting and column placement. |

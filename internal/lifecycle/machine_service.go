@@ -17,6 +17,7 @@ type MachineService struct {
 	transitions  transitionService
 	publications publicationService
 	destruction  destructionService
+	attachments  attachmentService
 }
 
 type MachineServiceStore interface {
@@ -29,6 +30,8 @@ type MachineServiceStore interface {
 func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager) MachineService {
 	transitions := transitionService{Store: store, Backend: runtime, Network: networks}
 	publisher, _ := runtime.(backend.PortPublisher)
+	attacher, _ := runtime.(backend.NetworkAttacher)
+	nicManager, _ := networks.(network.NICManager)
 	publications := publicationService{Store: store, Runtime: publisher}
 	return MachineService{
 		creation:     newCreationService(store, disk, transitions),
@@ -38,7 +41,20 @@ func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime back
 		destruction: destructionService{
 			Store: store, Transitions: transitions, Publications: publications,
 		},
+		attachments: attachmentService{Store: store, Runtime: attacher, Networks: nicManager, Transitions: transitions},
 	}
+}
+
+func (s MachineService) AttachNetwork(ctx context.Context, target string, nic domain.MachineNIC) (domain.Machine, error) {
+	return s.attachments.Attach(ctx, target, nic)
+}
+
+func (s MachineService) DetachNetwork(ctx context.Context, target, networkID string, force bool) (domain.Machine, error) {
+	return s.attachments.Detach(ctx, target, networkID, force)
+}
+
+func (s MachineService) NetworkDetachRequiresRestart(ctx context.Context, target, networkID string) (bool, error) {
+	return s.attachments.DetachRequiresRestart(ctx, target, networkID)
 }
 
 func (s MachineService) Clone(ctx context.Context, request CloneRequest) (domain.Machine, error) {

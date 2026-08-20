@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +14,8 @@ import (
 
 type fakeBackend struct {
 	commands     []string
+	startErr     error
+	attachErr    error
 	publishErr   error
 	unpublishErr error
 }
@@ -31,7 +34,7 @@ func (catalogNetwork) Destroy(context.Context, domain.Network) error { return ni
 
 func (b *fakeBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
 	b.commands = append(b.commands, "start")
-	return &domain.Runtime{QMPPath: "/qmp"}, nil
+	return &domain.Runtime{QMPPath: "/qmp"}, b.startErr
 }
 func (b *fakeBackend) Stop(context.Context, domain.Machine) error {
 	b.commands = append(b.commands, "stop")
@@ -48,6 +51,17 @@ func (b *fakeBackend) Freeze(context.Context, domain.Machine) error {
 func (b *fakeBackend) Unfreeze(context.Context, domain.Machine) error {
 	b.commands = append(b.commands, "unfreeze")
 	return nil
+}
+func (b *fakeBackend) AttachNetwork(_ context.Context, _ domain.Machine, nic domain.MachineNIC, attachment domain.NICAttachment) (domain.RuntimeNIC, error) {
+	b.commands = append(b.commands, "attach-network")
+	if b.attachErr != nil {
+		return domain.RuntimeNIC{}, b.attachErr
+	}
+	return domain.RuntimeNIC{
+		AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID,
+		Tap: attachment.Tap, NamespacePID: attachment.NamespacePID,
+		DeviceID: fmt.Sprintf("nic-device-%d", nic.Slot), NetdevID: fmt.Sprintf("nic-netdev-%d", nic.Slot), Phase: domain.RuntimeNICAttached,
+	}, nil
 }
 func (b *fakeBackend) Publish(context.Context, domain.Machine, domain.PortPublication) error {
 	b.commands = append(b.commands, "publish")
