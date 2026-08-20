@@ -4,12 +4,12 @@ Status: in progress
 
 Priority: HIGH
 
-Progress: the imperative v1 is implemented with persisted capacity and stable
-slots, Q35 root-port topology, QMP descriptor passing and live attach,
-guest-recycling detach, migration, dry-client integration, and durable docs.
-Stack-managed machines reject imperative attachment changes. Explicit
-device-level reconciliation, stack NIC deltas, and live guest acceptance
-remain.
+Progress: the imperative v1 and narrow stack membership reconciliation are
+implemented with persisted capacity and stable slots, Q35 root-port topology,
+QMP descriptor passing and live attach, guest-recycling detach, migration,
+dry-client integration, and durable docs. Stack-managed machines reject
+imperative attachment changes. Explicit device-level reconciliation and live
+guest acceptance remain.
 
 ## Motivation
 
@@ -299,29 +299,26 @@ saved phase, observed facts, and one actionable retry or restart hint.
 
 ## Stack behavior
 
-The proposed complete behavior is for `vm stack up` to treat an otherwise
-identical machine's NIC-only difference as reconcilable:
+`vm stack up` now treats an otherwise identical machine's membership-only NIC
+difference as reconcilable. Its private stack-up planner validates all affected
+machines before network or machine mutation, preserves retained attachment
+slots and order, requires additions to be appended, live-attaches supported
+additions, and recycles a guest exactly once when any NIC is removed.
+Interactive use confirms all restarts once; non-interactive `--force`
+force-stops affected guests. A stopped machine receives its complete desired
+set before normal startup, and visible partial progress lets a repeated
+`stack up` converge.
 
-- validate every attachment delta for all affected machines before mutation;
-- preserve the slots and relative order of common attachments;
-- live-attach additions when no removal is required;
-- when any NIC is removed, authorize and recycle that guest exactly once with
-  its complete new desired NIC set rather than restarting once per removal;
-- reject pure reordering that would require moving an existing live NIC;
-- update a stopped machine's saved intent before starting it; and
-- retain visible partial progress if a later machine or attachment fails, so a
-  repeated `stack up` converges.
-
-Stack reconciliation follows the imperative release. Its explicit surface for
-authorizing disruptive restarts remains unresolved. Existing immutable machine drift
-behavior continues for CPU, memory, image, firmware, NIC model, and other
-non-attachment differences.
+Existing NIC MAC/IP changes, insertion before retained NICs, pure reordering,
+and all non-NIC machine drift remain immutable. A saved `prepared` attachment
+uses coarse stop/start convergence during stack-up; explicit device-level QMP
+reconciliation remains separate.
 
 ## Implementation phases
 
-Phases 1 through 8 are complete for the imperative boundary. Remaining work is
-phase 9 stack reconciliation, explicit device-level convergence from the
-reconciliation section, and phase 10 live acceptance and final roadmap cleanup.
+Phases 1 through 9 are complete. Remaining work is explicit device-level
+convergence from the reconciliation section and phase 10 live acceptance and
+final roadmap cleanup.
 
 1. Approve the remaining v1 scope and record the lasting contract targets.
 2. Add `MaxNICSlots` to canonical machine resolution, domain/state encoding,
@@ -338,8 +335,8 @@ reconciliation section, and phase 10 live acceptance and final roadmap cleanup.
    compensation, disagreement diagnostics, and reconciliation.
 8. Add imperative attach/detach commands, completion, inspection, and exact
    output tests.
-9. Teach stack resolution and `stack up` to apply valid
-   NIC-only deltas through the same attachment service.
+9. Teach stack resolution and `stack up` to apply narrow membership-only
+   deltas through stack-authorized attachment effects. Complete.
 10. Add live acceptance and durable documentation, then remove this TODO and
     its roadmap row after acceptance.
 
@@ -364,8 +361,8 @@ reconciliation section, and phase 10 live acceptance and final roadmap cleanup.
 - CLI exact-output tests for stopped, running, frozen, legacy, full-capacity,
   duplicate, stack-owned, declined confirmation, graceful stop, forced kill,
   restart failure, and successful operations.
-- Dry stack tests for add, remove, reorder rejection, partial progress, and
-  retry if stack reconciliation is in v1.
+- Dry stack tests for append, removal, reorder/insertion rejection, partial
+  progress, and retry convergence.
 - Live rootless x86_64/Q35 acceptance through `build/bin/vm`: boot a Linux
   guest, attach a second network, verify its MAC and Ethernet traffic from the
   guest, confirm a detach-triggered guest restart, and verify that the removed
@@ -400,6 +397,9 @@ reconciliation section, and phase 10 live acceptance and final roadmap cleanup.
   becomes hotplug-capable after a normal stop/start.
 - Managed egress, multiple network namespaces, exports, pairs, port
   publications, probes, and ordinary stop/kill cleanup continue to work.
+- `stack up` live-attaches supported appended NICs, preflights all restart
+  requirements, and recycles each affected guest at most once after prompt or
+  `--force` authorization.
 - No implementation or acceptance path invokes QEMU, TAP, or namespace tools
   outside the repository-built `vm` CLI except isolated client unit tests with
   fakes or Unix sockets.
@@ -440,13 +440,8 @@ reconciliation section, and phase 10 live acceptance and final roadmap cleanup.
   `virtio-net-pci`.
 - Which compound `nic_model` properties are supported for live attach and how
   provider-owned properties are rejected.
-- How stack reconciliation obtains explicit authorization to restart one or
-  more running guests: a prompt, an `--allow-restarts` flag, or another
-  non-interactive contract.
 - Whether explicit reconciliation extends `vm network reconcile`, gains a
   machine-scoped argument, or uses a separate command.
-- Whether inserting a new stack NIC between existing entries is rejected as a
-  reorder or accepted while preserving existing stable slots.
 
 ## Primary references
 

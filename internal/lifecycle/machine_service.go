@@ -49,6 +49,19 @@ func (s MachineService) AttachNetwork(ctx context.Context, target string, nic do
 	return s.attachments.Attach(ctx, target, nic)
 }
 
+// AttachStackNetwork executes one stack-up-planned live attachment. Stack
+// ownership is explicit so this path cannot weaken the imperative attachment
+// boundary for stack-managed machines.
+func (s MachineService) AttachStackNetwork(ctx context.Context, target, stack string, nic domain.MachineNIC) (domain.Machine, error) {
+	return s.attachments.AttachStack(ctx, target, stack, nic)
+}
+
+// UpdateStackNetworks replaces the desired NIC set of a stopped stack-owned
+// machine after stack-up has planned and authorized the complete delta.
+func (s MachineService) UpdateStackNetworks(ctx context.Context, target, stack string, expected, desired []domain.MachineNIC) (domain.Machine, error) {
+	return s.attachments.UpdateStack(ctx, target, stack, expected, desired)
+}
+
 func (s MachineService) DetachNetwork(ctx context.Context, target, networkID string, force bool) (domain.Machine, error) {
 	return s.attachments.Detach(ctx, target, networkID, force)
 }

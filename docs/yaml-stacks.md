@@ -80,8 +80,12 @@ attach the same network twice or repeat a MAC. Omitting `nics` attaches the VM
 to the network named `default`; all explicit attachments use the `nics` form.
 `max_nic_slots` defaults to 8, must be at least the number of declared NICs,
 and reserves the machine's managed-NIC capacity. Imperative attach and detach
-reject stack-owned machines; stack NIC changes still use stack replacement
-rather than imperative reconciliation.
+reject stack-owned machines. Repeating `stack up` reconciles membership-only
+NIC changes: retained NIC entries must remain unchanged and ordered, and new
+entries must be appended. Retained NICs keep their stable slots; additions use
+the lowest free slot. Removing a NIC recycles a running guest once. Reordering,
+inserting before a retained NIC, or changing an existing entry's `mac` or `ip`
+remains immutable drift.
 
 `env` is a strict map of runtime configuration values. A value may be a literal
 or an explicit process-environment reference:
@@ -142,6 +146,11 @@ vms:
 or starts machines. Repeating an unchanged `up` does not rebuild or replace
 resources. A conflicting resource or a changed immutable definition fails
 with instructions to run `down`; convergence never silently replaces a disk.
+When network reconciliation requires one or more running guests to restart,
+interactive `stack up` prompts once before network or machine mutation.
+Non-interactive use requires `stack up --force`, which skips confirmation and
+force-stops the affected guests before restarting them. Appended NICs hot-plug
+without a restart when the saved runtime supports live attachment.
 `stack down` stops and deletes only stack-owned machines and networks declared
 by the selected file. A resource carrying the same stack ownership marker but
 absent from the file is retained as an orphan and reported after successful

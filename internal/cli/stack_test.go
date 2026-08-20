@@ -44,6 +44,23 @@ type contextCheckingReadyWaiter struct {
 	waited  bool
 }
 
+func TestStackGuestRestartConfirmationListsAllMachinesOnce(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Stdin = strings.NewReader("yes\n")
+	confirmed, err := c.confirmStackGuestRestarts([]string{"control", "worker"})
+	if err != nil || !confirmed {
+		t.Fatalf("confirmation = %v, %v", confirmed, err)
+	}
+	want := "Stack network changes will stop and restart these guests, discarding their in-memory state:\n" +
+		"  control\n" +
+		"  worker\n" +
+		"Continue? [y/N]: "
+	if stderr.String() != want {
+		t.Fatalf("prompt = %q, want %q", stderr.String(), want)
+	}
+}
+
 func (w *contextCheckingReadyWaiter) Wait(context.Context, domain.Machine) error {
 	w.waited = true
 	select {

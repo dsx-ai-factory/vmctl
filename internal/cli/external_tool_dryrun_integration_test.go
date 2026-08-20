@@ -188,6 +188,72 @@ func TestCLIDynamicNetworkAttachAndForcedDetachUseDryClients(t *testing.T) {
 	}
 }
 
+func TestStackUpReconcilesNetworkMembershipWithDryClients(t *testing.T) {
+	fixture := newDryToolFixture(t)
+	defer closeTestStore(t, fixture.store)
+	fixture.run(t, "build", "-t", "demo/base", fixture.buildDir)
+	stackPath := filepath.Join(t.TempDir(), "vm.yaml")
+	writeStack := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(stackPath, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeStack(`name: demo
+vms:
+  node:
+    image: demo/base
+    nics: [{network: default}]
+`)
+	fixture.run(t, "stack", "up", "-f", stackPath)
+
+	writeStack(`name: demo
+networks:
+  data: {}
+vms:
+  node:
+    image: demo/base
+    nics: [{network: default}, {network: data}]
+`)
+	fixture.run(t, "stack", "up", "-f", stackPath)
+	machine, err := fixture.store.Resolve(t.Context(), "node")
+	if err != nil || len(machine.NICs) != 2 || machine.NICs[1].NetworkName != "data" || machine.State != domain.MachineRunning {
+		t.Fatalf("machine after stack live attach = %#v, %v", machine, err)
+	}
+	actions := fixture.qemu.Actions()
+	if actions[len(actions)-1].Operation != toolqemu.OperationAttachNIC {
+		t.Fatalf("QEMU actions after stack attach = %#v", actions)
+	}
+
+	writeStack(`name: demo
+networks:
+  data: {}
+vms:
+  node:
+    image: demo/base
+    nics: [{network: default}]
+`)
+	stdout, stderr, code := fixture.invoke(t, "stack", "up", "-f", stackPath)
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "stack network changes require guest restart confirmation") ||
+		!strings.Contains(stderr, "guests requiring restart:\n    node") || !strings.Contains(stderr, "--force") {
+		t.Fatalf("non-interactive stack removal = code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	machine, err = fixture.store.Resolve(t.Context(), "node")
+	if err != nil || len(machine.NICs) != 2 {
+		t.Fatalf("unauthorized stack removal changed machine = %#v, %v", machine, err)
+	}
+
+	fixture.run(t, "stack", "up", "--force", "-f", stackPath)
+	machine, err = fixture.store.Resolve(t.Context(), "node")
+	if err != nil || machine.State != domain.MachineRunning || len(machine.NICs) != 1 || machine.NICs[0].NetworkName != "default" {
+		t.Fatalf("machine after forced stack removal = %#v, %v", machine, err)
+	}
+	actions = fixture.qemu.Actions()
+	if len(actions) < 2 || actions[len(actions)-2].Operation != toolqemu.OperationKill || actions[len(actions)-1].Operation != toolqemu.OperationStart {
+		t.Fatalf("QEMU actions after forced stack reconciliation = %#v", actions)
+	}
+}
+
 func TestCLIPackerAmbiguousFailureLeavesNoCatalogEntryAndRetryConverges(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)

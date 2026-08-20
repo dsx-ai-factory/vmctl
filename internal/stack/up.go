@@ -3,7 +3,10 @@ package stack
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/machinespec"
@@ -68,6 +71,8 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		}
 	}
 
+	plans := make(map[string]stackMachineNICPlan, len(order))
+	var restartMachines []string
 	for _, name := range order {
 		target, targetOK := targets.machines[name]
 		resolved, resolvedOK := request.Machines[name]
@@ -75,8 +80,16 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 			return Result{}, invalidStackOperation("resolved machine targets are incomplete or inconsistent")
 		}
 		if target.existing != nil {
-			if field, different := machinespec.FirstMachineDifference(resolved.Spec, *target.existing); different {
+			plan, field, different, planErr := planStackMachineNICs(resolved.Spec, *target.existing)
+			if planErr != nil {
+				return Result{}, planErr
+			}
+			if different {
 				return Result{}, machineChanged(target.existing.Name, machineDriftLabel(field))
+			}
+			plans[name] = plan
+			if plan.recycle {
+				restartMachines = append(restartMachines, name)
 			}
 		}
 
@@ -96,9 +109,17 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		if current.ID != target.ID || current.Stack != config.Name || current.State != target.existing.State {
 			return Result{}, staleStack("machine", name, "saved identity, ownership, or lifecycle state changed")
 		}
-		if _, different := machinespec.FirstMachineDifference(resolved.Spec, current); different {
+		expected := resolved.Spec
+		expected.NICs = append([]domain.MachineNIC(nil), target.existing.NICs...)
+		if _, different := machinespec.FirstMachineDifference(expected, current); different {
 			return Result{}, staleStack("machine", name, "saved machine configuration changed")
 		}
+		if !reflect.DeepEqual(current.Runtime, target.existing.Runtime) {
+			return Result{}, staleStack("machine", name, "saved machine runtime changed")
+		}
+	}
+	if len(restartMachines) != 0 && !request.RestartAuthorized {
+		return Result{}, &GuestRestartRequiredError{Machines: append([]string(nil), restartMachines...)}
 	}
 
 	if s.Runtime == nil {
@@ -125,12 +146,48 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 				return result, err
 			}
 			result.ResourceIDs = append(result.ResourceIDs, machine.ID)
-		} else if target.existing.State == domain.MachineStopped {
-			machine, err := s.Runtime.StartMachine(ctx, target.ID, resolved.WaitReady)
-			if err != nil {
-				return result, err
+		} else {
+			plan := plans[name]
+			machine := *target.existing
+			changed := false
+			if plan.recycle {
+				if request.ForceRestart {
+					machine, err = s.Runtime.KillMachine(ctx, target.ID)
+				} else {
+					machine, err = s.Runtime.StopMachine(ctx, target.ID)
+				}
+				if err != nil {
+					return result, err
+				}
+				changed = true
 			}
-			result.ResourceIDs = append(result.ResourceIDs, machine.ID)
+			if plan.membershipChanged {
+				if machine.State == domain.MachineStopped {
+					machine, err = s.Runtime.UpdateMachineNetworks(ctx, target.ID, config.Name, target.existing.NICs, plan.desired)
+					if err != nil {
+						return result, err
+					}
+					changed = true
+				} else {
+					for _, nic := range plan.additions {
+						machine, err = s.Runtime.AttachMachineNetwork(ctx, target.ID, config.Name, nic)
+						if err != nil {
+							return result, err
+						}
+					}
+					changed = len(plan.additions) != 0
+				}
+			}
+			if machine.State == domain.MachineStopped {
+				machine, err = s.Runtime.StartMachine(ctx, target.ID, resolved.WaitReady)
+				if err != nil {
+					return result, err
+				}
+				changed = true
+			}
+			if changed {
+				result.ResourceIDs = append(result.ResourceIDs, machine.ID)
+			}
 		}
 		if resolved.WaitReady {
 			if err := s.Runtime.WaitMachineReady(ctx, target.ID, resolved.ReadyTimeout); err != nil {
@@ -143,4 +200,126 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		return result, err
 	}
 	return result, nil
+}
+
+type stackMachineNICPlan struct {
+	desired           []domain.MachineNIC
+	additions         []domain.MachineNIC
+	membershipChanged bool
+	recycle           bool
+}
+
+// planStackMachineNICs is intentionally private to stack-up. It accepts only
+// membership changes: retained NICs must remain unchanged and in their saved
+// order, while new NICs must be appended after all retained NICs.
+func planStackMachineNICs(spec machinespec.ResolvedMachineSpec, machine domain.Machine) (stackMachineNICPlan, machinespec.Field, bool, error) {
+	withoutNICChange := spec
+	withoutNICChange.NICs = append([]domain.MachineNIC(nil), machine.NICs...)
+	if field, different := machinespec.FirstMachineDifference(withoutNICChange, machine); different {
+		return stackMachineNICPlan{}, field, true, nil
+	}
+
+	currentByNetwork := make(map[string]int, len(machine.NICs))
+	for index, nic := range machine.NICs {
+		currentByNetwork[nic.NetworkID] = index
+	}
+	plan := stackMachineNICPlan{desired: make([]domain.MachineNIC, 0, len(spec.NICs))}
+	retained := make(map[string]struct{}, len(machine.NICs))
+	usedSlots := make(map[int]struct{}, len(spec.NICs))
+	lastCurrentIndex := -1
+	additionSeen := false
+	for _, requested := range spec.NICs {
+		currentIndex, exists := currentByNetwork[requested.NetworkID]
+		if !exists {
+			additionSeen = true
+			plan.additions = append(plan.additions, requested)
+			continue
+		}
+		current := machine.NICs[currentIndex]
+		if additionSeen {
+			return stackMachineNICPlan{}, "", false, unsupportedStackNICChange(machine.Name, "new NICs must be appended after retained NICs")
+		}
+		if currentIndex <= lastCurrentIndex {
+			return stackMachineNICPlan{}, "", false, unsupportedStackNICChange(machine.Name, "retained NICs were reordered")
+		}
+		if !sameStackNICConfiguration(current, requested) {
+			return stackMachineNICPlan{}, "", false, unsupportedStackNICChange(machine.Name, "an existing NIC's network, MAC, or IP metadata changed")
+		}
+		plan.desired = append(plan.desired, current)
+		retained[current.NetworkID] = struct{}{}
+		usedSlots[current.Slot] = struct{}{}
+		lastCurrentIndex = currentIndex
+	}
+
+	for index := range plan.additions {
+		nic := &plan.additions[index]
+		nic.AttachmentID = nic.NetworkID
+		if nic.AttachmentID == "" {
+			nic.AttachmentID = nic.NetworkName
+		}
+		nic.Slot = lowestFreeStackNICSlot(usedSlots, machine.MaxNICSlots)
+		if nic.Slot < 0 {
+			return stackMachineNICPlan{}, "", false, &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "stack machine has no available managed NIC slots",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "configured capacity", Value: fmt.Sprint(machine.MaxNICSlots)}},
+				Hint:   "run 'vm stack down' before recreating the machine with a larger max_nic_slots value",
+			}
+		}
+		usedSlots[nic.Slot] = struct{}{}
+		plan.desired = append(plan.desired, *nic)
+	}
+
+	removed := len(retained) != len(machine.NICs)
+	plan.membershipChanged = removed || len(plan.additions) != 0
+	active := machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen
+	plan.recycle = active && (removed || hasPreparedStackNIC(machine) || len(plan.additions) != 0 && !stackMachineCanAttachLive(machine))
+	return plan, "", false, nil
+}
+
+func sameStackNICConfiguration(current, requested domain.MachineNIC) bool {
+	return current.NetworkID == requested.NetworkID && current.NetworkName == requested.NetworkName &&
+		current.MAC == requested.MAC && current.IP == requested.IP
+}
+
+func lowestFreeStackNICSlot(used map[int]struct{}, capacity int) int {
+	for slot := 0; slot < capacity; slot++ {
+		if _, exists := used[slot]; !exists {
+			return slot
+		}
+	}
+	return -1
+}
+
+func hasPreparedStackNIC(machine domain.Machine) bool {
+	if machine.Runtime == nil {
+		return false
+	}
+	for _, nic := range machine.Runtime.NICs {
+		if nic.Phase == domain.RuntimeNICPrepared {
+			return true
+		}
+	}
+	return false
+}
+
+func stackMachineCanAttachLive(machine domain.Machine) bool {
+	if machine.State != domain.MachineRunning || machine.Runtime == nil || machine.Runtime.NetworkTopologyVersion == 0 ||
+		machine.Runtime.MaxNICSlots != machine.MaxNICSlots {
+		return false
+	}
+	if machine.Arch != "" && machine.Arch != "x86_64" && machine.Arch != "amd64" {
+		return false
+	}
+	if machine.MachineType != "" && machine.MachineType != "q35" {
+		return false
+	}
+	return machine.NICModel == "" || machine.NICModel == "virtio-net-pci"
+}
+
+func unsupportedStackNICChange(machine, change string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "stack machine network change cannot be reconciled",
+		Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "unsupported change", Value: change}},
+		Hint:   "only append new NICs or remove existing NICs; run 'vm stack down' before applying other network changes",
+	}
 }

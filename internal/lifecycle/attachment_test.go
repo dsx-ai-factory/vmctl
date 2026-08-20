@@ -156,6 +156,36 @@ func TestStackManagedMachineRejectsImperativeAttachment(t *testing.T) {
 	}
 }
 
+func TestStackNetworkEffectsRequireExactOwnerAndStoppedSnapshot(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineStopped, MaxNICSlots: 8,
+		NICs: []domain.MachineNIC{admin},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	service := NewMachineService(store, nil, &fakeBackend{}, attachmentNetwork{events: new([]string)})
+	desired := []domain.MachineNIC{
+		admin,
+		{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"},
+	}
+	if _, err := service.UpdateStackNetworks(t.Context(), machine.ID, "other", machine.NICs, desired); err == nil || !strings.Contains(err.Error(), "ownership changed") {
+		t.Fatalf("wrong-owner update error = %v", err)
+	}
+	updated, err := service.UpdateStackNetworks(t.Context(), machine.ID, "demo", machine.NICs, desired)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated.NICs) != 2 || updated.NICs[0] != admin || updated.NICs[1] != desired[1] {
+		t.Fatalf("updated stack NICs = %#v", updated.NICs)
+	}
+	if _, err := service.UpdateStackNetworks(t.Context(), machine.ID, "demo", machine.NICs, desired); err == nil || !strings.Contains(err.Error(), "changed during stack reconciliation") {
+		t.Fatalf("stale-snapshot update error = %v", err)
+	}
+}
+
 func TestFailedLiveAttachRetainsPreparedStateForRestartReconciliation(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{

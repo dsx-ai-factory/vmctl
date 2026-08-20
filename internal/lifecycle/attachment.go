@@ -32,9 +32,26 @@ func (s attachmentService) DetachRequiresRestart(ctx context.Context, target, ne
 }
 
 func (s attachmentService) Attach(ctx context.Context, target string, nic domain.MachineNIC) (domain.Machine, error) {
-	machine, err := s.prepare(ctx, target)
+	return s.attach(ctx, target, "", nic, false)
+}
+
+func (s attachmentService) AttachStack(ctx context.Context, target, stack string, nic domain.MachineNIC) (domain.Machine, error) {
+	return s.attach(ctx, target, stack, nic, true)
+}
+
+func (s attachmentService) attach(ctx context.Context, target, stack string, nic domain.MachineNIC, plannedSlot bool) (domain.Machine, error) {
+	var machine domain.Machine
+	var err error
+	if stack == "" {
+		machine, err = s.prepare(ctx, target)
+	} else {
+		machine, err = s.prepareStack(ctx, target, stack)
+	}
 	if err != nil {
 		return domain.Machine{}, err
+	}
+	if plannedSlot && machine.State == domain.MachineFrozen {
+		return domain.Machine{}, attachmentRace(&machine, "stack reconciliation", nic.NetworkName)
 	}
 	for _, existing := range machine.NICs {
 		if existing.NetworkID == nic.NetworkID || existing.NetworkName == nic.NetworkName {
@@ -56,7 +73,11 @@ func (s attachmentService) Attach(ctx context.Context, target string, nic domain
 	if nic.AttachmentID == "" {
 		nic.AttachmentID = nic.NetworkName
 	}
-	nic.Slot = availableNICSlot(machine.NICs)
+	availableSlot := availableNICSlot(machine.NICs)
+	if plannedSlot && nic.Slot != availableSlot {
+		return domain.Machine{}, attachmentRace(&machine, "attach", nic.NetworkName)
+	}
+	nic.Slot = availableSlot
 	if machine.State == domain.MachineStopped {
 		return s.saveStoppedAttach(ctx, machine, nic)
 	}
@@ -144,6 +165,79 @@ func (s attachmentService) Attach(ctx context.Context, target string, nic domain
 	return attached, nil
 }
 
+func (s attachmentService) UpdateStack(ctx context.Context, target, stack string, expected, desired []domain.MachineNIC) (domain.Machine, error) {
+	machine, err := s.prepareStack(ctx, target, stack)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if machine.State != domain.MachineStopped {
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "stack machine networks can only be replaced while the guest is stopped",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}},
+			Hint:   "retry 'vm stack up' so it can reconcile the complete network change",
+		}
+	}
+	if machine.Runtime != nil || !slices.Equal(machine.NICs, expected) {
+		return domain.Machine{}, attachmentRace(&machine, "stack reconciliation", stack)
+	}
+	if err := validatePlannedStackNICs(machine, desired); err != nil {
+		return domain.Machine{}, err
+	}
+	return s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		domain.NormalizeMachineNICs(current)
+		if current.Stack != stack || current.State != domain.MachineStopped || current.Runtime != nil ||
+			current.MaxNICSlots != machine.MaxNICSlots || !slices.Equal(current.NICs, expected) {
+			return attachmentRace(current, "stack reconciliation", stack)
+		}
+		current.NICs = append([]domain.MachineNIC(nil), desired...)
+		return nil
+	})
+}
+
+func validatePlannedStackNICs(machine domain.Machine, desired []domain.MachineNIC) error {
+	if len(desired) > machine.MaxNICSlots {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInternal, Summary: "planned stack network change exceeds machine capacity",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "configured capacity", Value: fmt.Sprint(machine.MaxNICSlots)}, {Label: "planned managed NICs", Value: fmt.Sprint(len(desired))}},
+		}
+	}
+	attachments := make(map[string]struct{}, len(desired))
+	networks := make(map[string]struct{}, len(desired))
+	slots := make(map[int]struct{}, len(desired))
+	macs := make(map[string]struct{}, len(desired))
+	for _, nic := range desired {
+		if nic.AttachmentID == "" || nic.NetworkID == "" || nic.NetworkName == "" || nic.Slot < 0 || nic.Slot >= machine.MaxNICSlots {
+			return invalidPlannedStackNIC(machine, nic, "required identity or slot is invalid")
+		}
+		if _, exists := attachments[nic.AttachmentID]; exists {
+			return invalidPlannedStackNIC(machine, nic, "attachment identity is duplicated")
+		}
+		if _, exists := networks[nic.NetworkID]; exists {
+			return invalidPlannedStackNIC(machine, nic, "network is duplicated")
+		}
+		if _, exists := slots[nic.Slot]; exists {
+			return invalidPlannedStackNIC(machine, nic, "slot is duplicated")
+		}
+		if nic.MAC != "" {
+			if _, exists := macs[nic.MAC]; exists {
+				return invalidPlannedStackNIC(machine, nic, "MAC address is duplicated")
+			}
+			macs[nic.MAC] = struct{}{}
+		}
+		attachments[nic.AttachmentID] = struct{}{}
+		networks[nic.NetworkID] = struct{}{}
+		slots[nic.Slot] = struct{}{}
+	}
+	return nil
+}
+
+func invalidPlannedStackNIC(machine domain.Machine, nic domain.MachineNIC, problem string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInternal, Summary: "planned stack network change is invalid",
+		Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: nic.NetworkName}, {Label: "problem", Value: problem}},
+	}
+}
+
 func (s attachmentService) Detach(ctx context.Context, target, networkID string, force bool) (domain.Machine, error) {
 	machine, err := s.prepare(ctx, target)
 	if err != nil {
@@ -225,6 +319,28 @@ func (s attachmentService) prepare(ctx context.Context, target string) (domain.M
 		}
 	}
 	if machine.State != domain.MachineStopped && machine.State != domain.MachineRunning {
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine has an invalid saved state", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}}}
+	}
+	return machine, nil
+}
+
+func (s attachmentService) prepareStack(ctx context.Context, target, stack string) (domain.Machine, error) {
+	if s.Store == nil {
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine network attachment service is unavailable"}
+	}
+	machine, err := s.Store.Resolve(ctx, target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	domain.NormalizeMachineNICs(&machine)
+	if stack == "" || machine.Stack != stack {
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "stack machine ownership changed during network reconciliation",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "expected stack", Value: stack}, {Label: "saved stack", Value: machine.Stack}},
+			Hint:   "inspect the stack and retry 'vm stack up'", Cause: ErrAttachmentChanged,
+		}
+	}
+	if machine.State != domain.MachineStopped && machine.State != domain.MachineRunning && machine.State != domain.MachineFrozen {
 		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine has an invalid saved state", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}}}
 	}
 	return machine, nil

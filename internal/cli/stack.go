@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -20,7 +22,7 @@ import (
 type stackOptions struct {
 	file          string
 	buildImages   bool
-	forceDown     bool
+	force         bool
 	removeOrphans bool
 	checkHealth   bool
 	quiet         bool
@@ -81,13 +83,13 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	case "build":
 		return c.stackBuild(ctx, config, positionals)
 	case "up":
-		return c.stackUp(ctx, config, options.buildImages)
+		return c.stackUp(ctx, config, options.buildImages, options.force)
 	case "ps":
 		return c.stackPS(ctx, config, options.checkHealth, options.quiet, options.checkTimeout)
 	case "stop":
 		return c.stackStop(ctx, config, positionals)
 	case "down":
-		return c.stackDown(ctx, config, options.forceDown, options.removeOrphans)
+		return c.stackDown(ctx, config, options.force, options.removeOrphans)
 	}
 	return 2
 }
@@ -123,7 +125,7 @@ func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []
 	return 0
 }
 
-func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) int {
+func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force bool) int {
 	resolvedEnvironments := make(map[string]map[string]string, len(config.VMs))
 	for _, name := range vmstack.SortedKeys(config.VMs) {
 		resolved, err := config.VMs[name].ResolveEnv(os.LookupEnv)
@@ -157,7 +159,10 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 			}
 		}
 	}
-	request := vmstack.UpRequest{Config: config, Machines: make(map[string]vmstack.ResolvedMachine, len(config.VMs))}
+	request := vmstack.UpRequest{
+		Config: config, Machines: make(map[string]vmstack.ResolvedMachine, len(config.VMs)),
+		RestartAuthorized: force, ForceRestart: force,
+	}
 	plannedNetworks := targets.Networks()
 	for _, name := range vmstack.SortedKeys(config.VMs) {
 		vm := config.VMs[name]
@@ -187,6 +192,29 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 		}
 	}
 	result, err := service.Up(ctx, config, targets, request)
+	var restartRequired *vmstack.GuestRestartRequiredError
+	if errors.As(err, &restartRequired) && !force {
+		interactive, inspectErr := c.interactive()
+		if inspectErr != nil {
+			return c.fail(inspectErr)
+		}
+		if !interactive {
+			return c.usageFail(stackRestartConfirmationRequired(config.Name, restartRequired.Machines))
+		}
+		confirmed, confirmErr := c.confirmStackGuestRestarts(restartRequired.Machines)
+		if confirmErr != nil {
+			return c.fail(confirmErr)
+		}
+		if !confirmed {
+			return c.fail(&diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "stack network reconciliation was cancelled",
+				Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "guests requiring restart", Lines: restartRequired.Machines}},
+				Hint:   "no stack machine or network state was changed",
+			})
+		}
+		request.RestartAuthorized = true
+		result, err = service.Up(ctx, config, targets, request)
+	}
 	if err != nil {
 		return c.fail(err)
 	}
@@ -194,6 +222,34 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild bool) 
 		c.printStdout(id)
 	}
 	return 0
+}
+
+func stackRestartConfirmationRequired(stackName string, machines []string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInvalidInput, Summary: "stack network changes require guest restart confirmation",
+		Fields: []diagnostic.Field{{Label: "stack", Value: stackName}, {Label: "guests requiring restart", Lines: machines}},
+		Hint:   "rerun with '--force' to force-stop and restart the listed guests non-interactively",
+	}
+}
+
+func (c *CLI) confirmStackGuestRestarts(machines []string) (bool, error) {
+	if err := c.writeStderr("Stack network changes will stop and restart these guests, discarding their in-memory state:\n"); err != nil {
+		return false, err
+	}
+	for _, machine := range machines {
+		if err := c.writeStderr("  %s\n", machine); err != nil {
+			return false, err
+		}
+	}
+	if err := c.writeStderr("Continue? [y/N]: "); err != nil {
+		return false, err
+	}
+	line, err := bufio.NewReader(c.Stdin).ReadString('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || line == "") {
+		return false, inputReadError("read stack guest restart confirmation", err)
+	}
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", nil
 }
 
 func (c *CLI) warnStackExportDrift(ctx context.Context, config vmstack.Config) error {

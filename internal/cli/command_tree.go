@@ -127,7 +127,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 		return commandLeaf(name, usage, argsUsage, func(ctx context.Context, command *urfavecli.Command) int {
 			args := append([]string{name}, command.Args().Slice()...)
 			return c.stack(ctx, args, stackOptions{
-				file: command.String("f"), buildImages: command.Bool("build"), forceDown: command.Bool("force"),
+				file: command.String("f"), buildImages: command.Bool("build"), force: command.Bool("force"),
 				removeOrphans: command.Bool("remove-orphans"),
 				checkHealth:   command.Bool("check"), quiet: command.Bool("quiet"), checkTimeout: command.Duration("timeout"),
 			})
@@ -145,7 +145,9 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			stackLeaf("validate", "validate a stack file", ""),
 			stackLeaf("config", "print normalized stack configuration", ""),
 			stackLeaf("build", "build stack images", "[target...]"),
-			stackLeaf("up", "create and start a stack", "", boolOption("build", "rebuild all stack images")),
+			stackLeaf("up", "create and start a stack", "",
+				boolOption("build", "rebuild all stack images"),
+				boolOption("force", "skip confirmation and force-stop guests requiring network reconciliation")),
 			stackLeaf("ps", "list stack machines", "",
 				boolOption("check", "actively check VM health probes"), boolOption("quiet", "print stable name and health fields only", "q"),
 				durationOption("timeout", 2*time.Minute, "overall health-check deadline")),

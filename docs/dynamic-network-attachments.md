@@ -56,5 +56,28 @@ stopped with the network absent and the diagnostic directs the caller to run
 stopped with its original desired NIC set.
 
 Frozen machines must be unfrozen first. Imperative attach and detach reject
-stack-managed machines; edit and redeploy the stack instead. Stack NIC-delta
-reconciliation is not part of the current imperative contract.
+stack-managed machines; edit and redeploy the stack instead. `vm stack up`
+owns stack NIC membership reconciliation.
+
+## Stack reconciliation
+
+For an existing stack machine, `vm stack up` accepts a deliberately narrow
+network change: retained NICs must keep the same network, MAC, IP metadata, and
+relative YAML order, while new NICs must be appended after all retained NICs.
+Retained NICs keep their attachment IDs and slots. Appended NICs receive the
+lowest free slot. Pure reordering, insertion before a retained NIC, and changes
+to an existing NIC's MAC or IP metadata remain immutable drift and require
+stack teardown and recreation.
+
+An appended NIC is attached live when the running runtime supports it. A
+stopped machine receives the complete desired NIC set before normal startup.
+Removing any NIC, reconciling a prepared attachment, or adding to a runtime
+without live-attach support recycles the guest exactly once with the complete
+new desired set.
+
+Interactive `stack up` confirms all required guest restarts once before network
+or machine mutation. Non-interactive use must pass `--force`; that option skips
+confirmation and force-stops each affected guest before restarting it. A
+gracefully confirmed operation uses normal guest shutdown. Successful changes
+to earlier machines remain visible if a later machine fails, and a repeated
+`stack up` continues from saved intent.

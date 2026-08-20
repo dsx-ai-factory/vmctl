@@ -31,6 +31,8 @@ type Store interface {
 type Runtime interface {
 	CreateNetwork(context.Context, domain.Network) error
 	CreateMachine(context.Context, ResolvedMachine) (domain.Machine, error)
+	AttachMachineNetwork(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
+	UpdateMachineNetworks(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
 	StartMachine(context.Context, string, bool) (domain.Machine, error)
 	WaitMachineReady(context.Context, string, string) error
 	StopMachine(context.Context, string) (domain.Machine, error)
@@ -89,8 +91,20 @@ type ResolvedMachine struct {
 }
 
 type UpRequest struct {
-	Config   Config
-	Machines map[string]ResolvedMachine
+	Config            Config
+	Machines          map[string]ResolvedMachine
+	RestartAuthorized bool
+	ForceRestart      bool
+}
+
+// GuestRestartRequiredError is returned only after stack-up has validated all
+// machine network deltas and before it performs a resource mutation.
+type GuestRestartRequiredError struct {
+	Machines []string
+}
+
+func (e *GuestRestartRequiredError) Error() string {
+	return "stack network changes require guest restart authorization"
 }
 
 type DownOptions struct {

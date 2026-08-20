@@ -51,6 +51,18 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 	return running, nil
 }
 
+func (r *stackRuntime) AttachMachineNetwork(ctx context.Context, target, stack string, nic domain.MachineNIC) (domain.Machine, error) {
+	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return r.cli.machineService().AttachStackNetwork(opCtx, target, stack, nic)
+}
+
+func (r *stackRuntime) UpdateMachineNetworks(ctx context.Context, target, stack string, expected, desired []domain.MachineNIC) (domain.Machine, error) {
+	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return r.cli.machineService().UpdateStackNetworks(opCtx, target, stack, expected, desired)
+}
+
 func (r *stackRuntime) StartMachine(ctx context.Context, target string, waitForCloudInit bool) (domain.Machine, error) {
 	opCtx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(15*time.Second, cancel)

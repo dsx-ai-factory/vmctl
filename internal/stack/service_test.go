@@ -24,9 +24,21 @@ func (r *recordingRuntime) CreateMachine(_ context.Context, machine ResolvedMach
 	r.events = append(r.events, "create-machine:"+machine.Spec.Name)
 	return domain.Machine{ID: machine.Spec.ID, Name: machine.Spec.Name}, nil
 }
+func (r *recordingRuntime) AttachMachineNetwork(_ context.Context, target, _ string, nic domain.MachineNIC) (domain.Machine, error) {
+	r.events = append(r.events, "attach-network:"+target+":"+nic.NetworkName)
+	return domain.Machine{ID: target, State: domain.MachineRunning}, nil
+}
+func (r *recordingRuntime) UpdateMachineNetworks(_ context.Context, target, _ string, _, desired []domain.MachineNIC) (domain.Machine, error) {
+	names := make([]string, 0, len(desired))
+	for _, nic := range desired {
+		names = append(names, nic.NetworkName)
+	}
+	r.events = append(r.events, "update-networks:"+target+":"+strings.Join(names, ","))
+	return domain.Machine{ID: target, State: domain.MachineStopped, NICs: append([]domain.MachineNIC(nil), desired...)}, nil
+}
 func (r *recordingRuntime) StartMachine(_ context.Context, target string, _ bool) (domain.Machine, error) {
 	r.events = append(r.events, "start:"+target)
-	return domain.Machine{ID: target}, nil
+	return domain.Machine{ID: target, State: domain.MachineRunning}, nil
 }
 func (r *recordingRuntime) WaitMachineReady(_ context.Context, target, _ string) error {
 	r.events = append(r.events, "wait:"+target)
@@ -34,11 +46,11 @@ func (r *recordingRuntime) WaitMachineReady(_ context.Context, target, _ string)
 }
 func (r *recordingRuntime) StopMachine(_ context.Context, target string) (domain.Machine, error) {
 	r.events = append(r.events, "stop:"+target)
-	return domain.Machine{ID: target}, nil
+	return domain.Machine{ID: target, State: domain.MachineStopped}, nil
 }
 func (r *recordingRuntime) KillMachine(_ context.Context, target string) (domain.Machine, error) {
 	r.events = append(r.events, "kill:"+target)
-	return domain.Machine{ID: target}, nil
+	return domain.Machine{ID: target, State: domain.MachineStopped}, nil
 }
 func (r *recordingRuntime) DestroyMachine(_ context.Context, target string) (domain.Machine, error) {
 	r.events = append(r.events, "destroy-machine:"+target)
@@ -108,6 +120,121 @@ func TestStackUpRejectsMachineDriftBeforeCreatingNetwork(t *testing.T) {
 	}
 	if networks, listErr := store.ListNetworks(t.Context()); listErr != nil || len(networks) != 0 {
 		t.Fatalf("networks after failed operation = %#v, %v", networks, listErr)
+	}
+}
+
+func TestStackUpHotAttachesAppendedNetworkWithoutRestart(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
+	data := domain.MachineNIC{AttachmentID: "data-id", NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
+	machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin})
+	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8, NICs: []domain.RuntimeNIC{{AttachmentID: admin.AttachmentID, Slot: admin.Slot, NetworkID: admin.NetworkID, Phase: domain.RuntimeNICAttached}}}
+	for _, network := range []domain.Network{{ID: "admin-id", Name: "admin", Bridge: "vmbadmin"}, {ID: "data-id", Name: "data", Bridge: "vmbdata"}} {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "admin"}, {Network: "data"}}}}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := matchingResolvedStackMachine(machine, []domain.MachineNIC{admin, data})
+	result, err := service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []string{"attach-network:machine-id:data", "inspect-exports:demo"}
+	if !reflect.DeepEqual(runtime.events, wantEvents) || !reflect.DeepEqual(result.ResourceIDs, []string{"machine-id"}) {
+		t.Fatalf("events/result = %#v/%#v, want %#v/machine ID", runtime.events, result.ResourceIDs, wantEvents)
+	}
+}
+
+func TestStackUpRemovalRequiresAuthorizationThenRecyclesOnce(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		force bool
+		first string
+	}{{name: "graceful", first: "stop:machine-id"}, {name: "forced", force: true, first: "kill:machine-id"}} {
+		t.Run(test.name, func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
+			data := domain.MachineNIC{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
+			machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin, data})
+			machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8}
+			for _, network := range []domain.Network{{ID: "admin-id", Name: "admin", Bridge: "vmbadmin"}, {ID: "data-id", Name: "data", Bridge: "vmbdata"}} {
+				if err := store.AddNetwork(t.Context(), network); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &recordingRuntime{}
+			service := NewStackService(store, runtime)
+			config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "admin"}}}}}
+			targets, err := service.ResolveUp(t.Context(), config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolved := matchingResolvedStackMachine(machine, []domain.MachineNIC{admin})
+			request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}
+			if test.force {
+				request.RestartAuthorized, request.ForceRestart = true, true
+			} else {
+				_, err = service.Up(t.Context(), config, targets, request)
+				var restart *GuestRestartRequiredError
+				if !errors.As(err, &restart) || !reflect.DeepEqual(restart.Machines, []string{"node"}) {
+					t.Fatalf("authorization error = %#v, want node restart", err)
+				}
+				if len(runtime.events) != 0 {
+					t.Fatalf("authorization failure caused effects: %#v", runtime.events)
+				}
+				request.RestartAuthorized = true
+			}
+			if _, err := service.Up(t.Context(), config, targets, request); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{test.first, "update-networks:machine-id:admin", "start:machine-id", "inspect-exports:demo"}
+			if !reflect.DeepEqual(runtime.events, want) {
+				t.Fatalf("events = %#v, want one recycle %#v", runtime.events, want)
+			}
+		})
+	}
+}
+
+func TestStackUpNICPlannerKeepsMembershipRulesNarrow(t *testing.T) {
+	admin := domain.MachineNIC{AttachmentID: "admin-id", Slot: 0, NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:01"}
+	data := domain.MachineNIC{AttachmentID: "data-id", Slot: 2, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}
+	machine := matchingStackMachine(domain.MachineRunning, []domain.MachineNIC{admin, data})
+	machine.Runtime = &domain.Runtime{NetworkTopologyVersion: 1, MaxNICSlots: 8}
+
+	appendNIC := domain.MachineNIC{NetworkID: "storage-id", NetworkName: "storage", MAC: "02:00:00:00:00:03"}
+	plan, _, different, err := planStackMachineNICs(matchingResolvedStackMachine(machine, []domain.MachineNIC{admin, data, appendNIC}).Spec, machine)
+	if err != nil || different || !plan.membershipChanged || plan.recycle || len(plan.additions) != 1 || plan.additions[0].Slot != 1 {
+		t.Fatalf("append plan = %#v, different=%v, err=%v", plan, different, err)
+	}
+
+	for _, test := range []struct {
+		name    string
+		desired []domain.MachineNIC
+		want    string
+	}{
+		{name: "insert", desired: []domain.MachineNIC{admin, appendNIC, data}, want: "must be appended"},
+		{name: "reorder", desired: []domain.MachineNIC{data, admin}, want: "reordered"},
+		{name: "change MAC", desired: []domain.MachineNIC{admin, {NetworkID: data.NetworkID, NetworkName: data.NetworkName, MAC: "02:00:00:00:00:ff"}}, want: "MAC, or IP"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, _, err := planStackMachineNICs(matchingResolvedStackMachine(machine, test.desired).Spec, machine)
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("plan error = %v, want %q", err, test.want)
+			}
+		})
 	}
 }
 
@@ -472,5 +599,29 @@ func resolvedStackMachine(id, name, stackName, environmentValue string) Resolved
 			Environment: environment,
 		},
 		Image: domain.Image{ID: "image-id", Tag: "base", Hash: "hash"},
+	}
+}
+
+func matchingStackMachine(state domain.MachineState, nics []domain.MachineNIC) domain.Machine {
+	return domain.Machine{
+		ID: "machine-id", Name: "node", Stack: "demo", State: state,
+		Arch: "x86_64", MaxNICSlots: 8, NICs: append([]domain.MachineNIC(nil), nics...),
+	}
+}
+
+func matchingResolvedStackMachine(machine domain.Machine, nics []domain.MachineNIC) ResolvedMachine {
+	return ResolvedMachine{
+		Spec: machinespec.ResolvedMachineSpec{
+			ID: machine.ID, Name: machine.Name, Stack: machine.Stack,
+			Image: machinespec.ImageIdentity{ID: machine.BackingImageID, Tag: machine.Image, Hash: machine.BackingImageHash},
+			Arch:  machine.Arch, MachineType: machine.MachineType, CPUModel: machine.CPUModel,
+			CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, MaxNICSlots: machine.MaxNICSlots,
+			NICModel: machine.NICModel, Firmware: machine.Firmware,
+			NICs: append([]domain.MachineNIC(nil), nics...), AllowEgress: machine.AllowEgress,
+			Publications: append([]domain.PortPublication(nil), machine.Publications...), Environment: machine.Env,
+			BootOnceNetwork: machine.BootOnceNetwork, VsockCID: machine.VsockCID, SSHUser: machine.SSHUser,
+			ImageProbes: machine.ImageProbes, ProbeOverride: machine.ProbeOverride, Probes: machine.Probes,
+		},
+		Image: domain.Image{ID: machine.BackingImageID, Tag: machine.Image, Hash: machine.BackingImageHash},
 	}
 }
