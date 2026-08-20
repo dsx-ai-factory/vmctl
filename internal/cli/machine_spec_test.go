@@ -62,13 +62,14 @@ vms:
 	}
 }
 
-func TestStackFirmwareOverrideFlowsToMachine(t *testing.T) {
+func TestStackHardwareOverridesFlowToMachine(t *testing.T) {
 	directory := t.TempDir()
 	configPath := filepath.Join(directory, "vm.yaml")
 	config := `name: firmware
 vms:
   node:
     image: test/node
+    nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom
     firmware: /usr/share/OVMF/OVMF.fd
 `
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
@@ -92,6 +93,9 @@ vms:
 	}
 	if got, want := machine.Firmware, "/usr/share/OVMF/OVMF.fd"; got != want {
 		t.Fatalf("machine firmware = %q, want %q", got, want)
+	}
+	if got, want := machine.NICModel, "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom"; got != want {
+		t.Fatalf("machine NIC model = %q, want %q", got, want)
 	}
 }
 

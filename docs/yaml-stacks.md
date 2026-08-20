@@ -25,7 +25,7 @@ peers.
 
 Locally built images are declared under `images`, keyed by their image tag;
 each image requires a `build` directory containing `Image.pkr.hcl`. A VM
-requires `image`; it may also set `firmware`, `cpus`, `memory_mib`, `nics`,
+requires `image`; it may also set `nic_model`, `firmware`, `cpus`, `memory_mib`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
 `vm stack build` explicitly builds images declared by the stack. `stack up`
 builds missing locally declared images, but reports missing external images
@@ -43,7 +43,11 @@ vms:
     firmware: /usr/share/OVMF/OVMF.fd
 ```
 
-The selected path is immutable machine configuration. Changing it requires
+`nic_model` selects the QEMU NIC device model and may include device properties.
+For example, an OVMF guest can load an installed UEFI iPXE option ROM with
+`nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom`.
+
+The selected firmware and NIC model are immutable machine configuration. Changing either requires
 tearing down and recreating the stack VM.
 `nics` is an ordered sequence whose entries require `network` and may set
 optional `ip` and `mac` values:

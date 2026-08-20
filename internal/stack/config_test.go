@@ -83,6 +83,7 @@ vms:
   gateway: {image: demo/base, nics: [{network: lab}]}
   node:
     image: demo/node
+    nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom
     firmware: ./OVMF.fd
     nics: [{network: lab}]
     depends_on: [gateway]
@@ -106,6 +107,9 @@ vms:
 	if got, want := config.VMs["node"].Firmware, filepath.Join(filepath.Dir(path), "OVMF.fd"); got != want {
 		t.Fatalf("firmware path = %q, want %q", got, want)
 	}
+	if got, want := config.VMs["node"].NICModel, "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom"; got != want {
+		t.Fatalf("NIC model = %q, want %q", got, want)
+	}
 	order, err := config.VMOrder()
 	if err != nil || strings.Join(order, ",") != "gateway,node" {
 		t.Fatalf("order = %v, %v", order, err)
@@ -126,6 +130,9 @@ vms:
 	}
 	if !strings.Contains(string(normalized), "firmware: "+filepath.Join(filepath.Dir(path), "OVMF.fd")) {
 		t.Fatalf("normalized config did not emit resolved firmware path:\n%s", normalized)
+	}
+	if !strings.Contains(string(normalized), "nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom") {
+		t.Fatalf("normalized config did not emit NIC model:\n%s", normalized)
 	}
 }
 

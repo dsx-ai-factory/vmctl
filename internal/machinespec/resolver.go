@@ -74,6 +74,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		resolved.Firmware = input.Overrides.Firmware
 		resolved.Provenance.Fields[FieldFirmware] = overrideSource
 	}
+	if input.Overrides.NICModel != "" {
+		resolved.NICModel = input.Overrides.NICModel
+		resolved.Provenance.Fields[FieldNICModel] = overrideSource
+	}
 	if input.Overrides.CPUs != 0 {
 		resolved.CPUs = input.Overrides.CPUs
 		resolved.Provenance.Fields[FieldCPUs] = overrideSource

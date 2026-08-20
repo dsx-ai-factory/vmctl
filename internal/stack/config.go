@@ -40,6 +40,7 @@ type NetworkConfig struct {
 
 type VMConfig struct {
 	Image        string                  `yaml:"image,omitempty"`
+	NICModel     string                  `yaml:"nic_model,omitempty"`
 	Firmware     string                  `yaml:"firmware,omitempty"`
 	CPUs         int                     `yaml:"cpus,omitempty"`
 	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
@@ -298,7 +299,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name":  true,
 		"build": true, "image": true, "network": true,
-		"ip": true, "mac": true, "firmware": true, "ready_timeout": true, "segment": true,
+		"ip": true, "mac": true, "nic_model": true, "firmware": true, "ready_timeout": true, "segment": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {

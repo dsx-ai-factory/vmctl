@@ -36,6 +36,7 @@ const (
 
 type Overrides struct {
 	Arch          string
+	NICModel      string
 	Firmware      string
 	CPUs          int
 	MemoryMiB     int
