@@ -24,10 +24,12 @@ ip link show nico-vm-fabric >/dev/null 2>&1 || {
   echo "host bridge nico-vm-fabric is missing; run ./export-networks.sh first" >&2
   exit 1
 }
-ip link show nico-vm-host >/dev/null 2>&1 || {
-  echo "host bridge nico-vm-host is missing; run ./export-networks.sh first" >&2
-  exit 1
-}
+for bridge in nico-vm-host-1 nico-vm-host-2 nico-vm-host-3; do
+  ip link show "$bridge" >/dev/null 2>&1 || {
+    echo "host bridge $bridge is missing; run ./export-networks.sh first" >&2
+    exit 1
+  }
+done
 
 site_config=$(kube get configmap nico-api-site-config-files -n nico-system \
   -o jsonpath='{.data.nico-api-site-config\.toml}')
@@ -50,11 +52,18 @@ kube get configmap nico-api-site-config-files -n nico-system -o json |
       else
         sub("(?m)^\\["; $name + " = \"" + $value + "\"\n\n[")
       end;
+    def set_top_level_bool($name; $value):
+      if test("(?m)^" + $name + "[[:space:]]*=") then
+        gsub("(?m)^" + $name + "[[:space:]]*=.*$"; $name + " = " + ($value | tostring))
+      else
+        sub("(?m)^\\["; $name + " = " + ($value | tostring) + "\n\n[")
+      end;
     .data |= with_entries(
       if (.key | endswith("site-config.toml")) then
         .value |= (
           set_top_level("x86_pxe_boot_url_override"; $pxe_boot_url) |
-          set_top_level("initial_dpu_agent_upgrade_policy"; "off")
+          set_top_level("initial_dpu_agent_upgrade_policy"; "off") |
+          set_top_level_bool("tpm_required"; false)
         )
       else . end
     )
@@ -90,7 +99,7 @@ update_attachment() {
 admin_dhcp='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.200/24","192.168.50.200/24"]}]'
 admin_proxy='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.210/24","192.168.50.210/24"]}]'
 admin_pxe='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.202/24"]}]'
-api_networks='[{"name":"vm-fabric","interface":"fabric","ips":["10.120.0.176/24"]},{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.50.176/24"]}]'
+api_networks='[{"name":"vm-fabric","interface":"fabric","ips":["10.120.0.176/24"]},{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.176/24","192.168.50.176/24"]}]'
 
 kube get configmap nico-dhcp-config -n nico-system -o json |
   jq '.data["kea_config.json"] |= (fromjson | .Dhcp4["interfaces-config"].interfaces = ["eth0", "bmcadmin"] | tojson)' |

@@ -42,7 +42,7 @@ esac
 podman pull "$NICO_BMC_IMAGE"
 touch /run/vm-nico-bmc-ready
 set -- \
-  --port 443 \
+  --port 8443 \
   --machine-role "$BMC_MACHINE_ROLE" \
   --state-backend internal \
   --hardware-profile generic_ami \

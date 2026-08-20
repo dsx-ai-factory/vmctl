@@ -21,4 +21,6 @@ export_network() {
 
 export_network bmc-admin nico-vm-admin
 export_network fabric nico-vm-fabric
-export_network host nico-vm-host
+export_network host-link-1 nico-vm-host-1
+export_network host-link-2 nico-vm-host-2
+export_network host-link-3 nico-vm-host-3

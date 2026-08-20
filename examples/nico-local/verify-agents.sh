@@ -10,21 +10,12 @@ WAIT_SECONDS=${NICO_LOCAL_AGENT_WAIT_SECONDS:-1200}
 guest_status() {
   machine=$1
   "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sh -ec '
-    test -f /run/vm-behavioral-dpu-ready
-    systemctl is-active --quiet vm-nico-fnn-adapter.service
+    test -f /run/nico-hardware-shim-ready
+    systemctl is-active --quiet nico-hardware-shim.service
     ip -4 -o address show dev admin0 | grep -F "inet 192.168.49."
-    python3 - <<"PY"
-import ssl
-import urllib.request
-
-request = urllib.request.Request(
-    "https://127.0.0.1:8765/v1/status",
-    headers={"Authorization": "Bearer nico-local-dpu"},
-)
-context = ssl._create_unverified_context()
-with urllib.request.urlopen(request, context=context, timeout=5) as response:
-    print(response.read().decode(), end="")
-PY
+    curl --fail --silent --show-error --insecure \
+      --header "Authorization: Bearer nico-local-dpu" \
+      https://127.0.0.1:8765/v1/status
   '
 }
 

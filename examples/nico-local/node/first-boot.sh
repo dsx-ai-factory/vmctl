@@ -34,10 +34,29 @@ configure_static() {
 }
 
 configure_static "$ENDPOINT_MAC" "$ENDPOINT_INTERFACE" "$ENDPOINT_ADDRESS"
-if [ -n "${ENDPOINT_MANAGEMENT_MAC:-}" ] || [ -n "${ENDPOINT_MANAGEMENT_ADDRESS:-}" ]; then
+if [ -n "${ENDPOINT_MANAGEMENT_MAC:-}" ]; then
   : "${ENDPOINT_MANAGEMENT_MAC:?ENDPOINT_MANAGEMENT_MAC is required}"
-  : "${ENDPOINT_MANAGEMENT_ADDRESS:?ENDPOINT_MANAGEMENT_ADDRESS is required}"
-  configure_static "$ENDPOINT_MANAGEMENT_MAC" admin0 "$ENDPOINT_MANAGEMENT_ADDRESS"
+  management_interface=$(interface_for_mac "$ENDPOINT_MANAGEMENT_MAC") || {
+    echo "management interface with MAC $ENDPOINT_MANAGEMENT_MAC was not found" >&2
+    exit 1
+  }
+  if [ "$management_interface" != admin0 ]; then
+    ip link set dev "$management_interface" down
+    ip link set dev "$management_interface" name admin0
+  fi
+  ip link set dev admin0 up
+  if [ -n "${ENDPOINT_MANAGEMENT_ADDRESS:-}" ]; then
+    ip address flush dev admin0
+    ip address add "$ENDPOINT_MANAGEMENT_ADDRESS" dev admin0
+  elif [ "${ENDPOINT_MANAGEMENT_DHCP:-false}" = true ]; then
+    dhclient -4 -nw admin0
+    : "${NICO_CORE_ADDRESS:?NICO_CORE_ADDRESS is required for host discovery}"
+    ip route replace "$NICO_CORE_ADDRESS/32" dev admin0
+  else
+    echo "ENDPOINT_MANAGEMENT_ADDRESS or ENDPOINT_MANAGEMENT_DHCP=true is required" >&2
+    exit 1
+  fi
 fi
 
+systemctl enable --now nico-host-discovery.service
 touch /run/vm-nico-local-node-ready

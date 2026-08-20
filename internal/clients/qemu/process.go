@@ -23,6 +23,12 @@ func ProcessAlive(pidFile string) (bool, error) { return osProcess{}.Alive(pidFi
 func (osProcess) Alive(pidFile string) (bool, error) {
 	pid, err := readPID(pidFile)
 	if err != nil {
+		// QEMU removes its PID file when it exits. A missing file therefore
+		// describes a stopped runtime and must remain reconcilable; malformed
+		// or unreadable PID files still surface as errors.
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
 		return false, err
 	}
 	return processMatches(pid, pidFile)

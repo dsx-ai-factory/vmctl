@@ -14,6 +14,14 @@ data:
 
     INTERFACE = "bmcadmin"
     ADMIN_CLIENT_MACS = {
+      bytes.fromhex("020000010002"),
+      bytes.fromhex("020000010003"),
+      bytes.fromhex("020000020002"),
+      bytes.fromhex("020000020003"),
+      bytes.fromhex("020000030002"),
+      bytes.fromhex("020000030003"),
+    }
+    BLANK_DPU_CLIENT_MACS = {
       bytes.fromhex("020000010003"),
       bytes.fromhex("020000020003"),
       bytes.fromhex("020000030003"),
@@ -22,7 +30,7 @@ data:
     BMC_LINK_SELECTION = ipaddress.IPv4Address("192.168.50.1").packed
     SERVER = (socket.gethostbyname("nico-dhcp.nico-system.svc.cluster.local"), 67)
     CLIENT_BROADCAST = ("255.255.255.255", 68)
-    PXE_BOOT_URL = b"http://192.168.49.202:8080/api/v0/pxe/boot?buildarch=x86_64"
+    PXE_BOOT_URL = b"http://192.168.49.202:8080/public/blobs/internal/x86_64/scout.efi"
 
     def option_end(message):
       offset = 240
@@ -163,7 +171,7 @@ data:
         message = remove_option(message, 82)
         message[24:28] = b"\x00\x00\x00\x00"
         if (
-          client_mac in ADMIN_CLIENT_MACS
+          client_mac in BLANK_DPU_CLIENT_MACS
           and option_value(message, 53) == b"\x05"
           and option_value(message, 67) is None
         ):

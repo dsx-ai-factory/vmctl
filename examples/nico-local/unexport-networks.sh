@@ -27,5 +27,7 @@ unexport_network() {
 
 unexport_network bmc-admin nico-vm-admin
 unexport_network fabric nico-vm-fabric
-unexport_network host nico-vm-host
-echo "withdrew all three VM network exports"
+unexport_network host-link-1 nico-vm-host-1
+unexport_network host-link-2 nico-vm-host-2
+unexport_network host-link-3 nico-vm-host-3
+echo "withdrew all five VM network exports"

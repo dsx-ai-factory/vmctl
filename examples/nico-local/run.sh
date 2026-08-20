@@ -9,6 +9,7 @@ KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 NICO_LOCAL_BMC_TAG=${NICO_LOCAL_BMC_TAG:-nico-local}
 NICO_LOCAL_DPU_AGENT_TAG=${NICO_LOCAL_DPU_AGENT_TAG:-nico-local}
+NICO_HARDWARE_SHIM_SOURCE=${NICO_HARDWARE_SHIM_SOURCE:-$repo_root/../nico-hardware-shim}
 export NICO_LOCAL_BMC_TAG
 export NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:$NICO_LOCAL_BMC_TAG}
 export NICO_LOCAL_DPU_AGENT_IMAGE=${NICO_LOCAL_DPU_AGENT_IMAGE:-10.0.2.2:5000/nico/forge-dpu-agent:$NICO_LOCAL_DPU_AGENT_TAG}
@@ -18,6 +19,19 @@ export NICO_LOCAL_DPU_AGENT_IMAGE=${NICO_LOCAL_DPU_AGENT_IMAGE:-10.0.2.2:5000/ni
   exit 2
 }
 infra_source=$(CDPATH= cd -- "$1" && pwd)
+
+[ -f "$NICO_HARDWARE_SHIM_SOURCE/go.mod" ] || {
+  echo "NICo hardware shim source is missing: $NICO_HARDWARE_SHIM_SOURCE" >&2
+  echo "set NICO_HARDWARE_SHIM_SOURCE to the standalone Go product checkout" >&2
+  exit 1
+}
+just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-amd64
+export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-hardware-shim"
+export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
+export PKR_VAR_nico_host_discovery_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-host-discovery"
+export PKR_VAR_nico_host_discovery_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-host-discovery.service"
+export PKR_VAR_nico_redfish_overlay_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-redfish-overlay"
+export PKR_VAR_nico_redfish_overlay_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-redfish-overlay.service"
 
 if ! curl -fsS \
   -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
@@ -37,6 +51,8 @@ fi
 "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
 "$example_dir/build-pxe-artifacts.sh" "$infra_source"
 "$VM_BIN" --state-dir "$STATE_DIR" stack up -f "$example_dir/vm.yaml"
+VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" NICO_HARDWARE_SHIM_SOURCE="$NICO_HARDWARE_SHIM_SOURCE" \
+  "$example_dir/start-power-controller.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/export-networks.sh"
 
 if ! "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1; then

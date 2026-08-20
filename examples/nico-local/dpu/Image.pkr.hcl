@@ -18,6 +18,16 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
+variable "nico_hardware_shim_binary" {
+  type    = string
+  default = "../../../../nico-hardware-shim/build/bin/nico-hardware-shim"
+}
+
+variable "nico_hardware_shim_service" {
+  type    = string
+  default = "../../../../nico-hardware-shim/packaging/systemd/nico-hardware-shim.service"
+}
+
 source "qemu" "dpu" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
   iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
@@ -136,12 +146,11 @@ build {
           DPU_ADMIN_GATEWAY=$${DPU_ADMIN_GATEWAY:-10.124.0.1}
           rename_interface "$DPU_ADMIN_MAC" admin0
           ip link set dev admin0 up
-          fabric_address=$(python3 - "$DPU_FABRIC_ADDRESS" <<'PY'
-      import ipaddress
-      import sys
-      print(ipaddress.ip_interface(sys.argv[1]))
-      PY
-          )
+          fabric_address=$DPU_FABRIC_ADDRESS
+          case "$fabric_address" in
+            */*) ;;
+            *) echo "DPU_FABRIC_ADDRESS must include a prefix length" >&2; exit 1 ;;
+          esac
           ip address flush dev fabric0
           ip address add "$fabric_address" dev fabric0
           cat >/etc/systemd/network/00-vm-nico-fabric.network <<EOF
@@ -166,12 +175,14 @@ build {
           systemctl restart systemd-networkd
           grep -q '[[:space:]]carbide-api\.forge\([[:space:]]\|$\)' /etc/hosts ||
             printf '%s\n' '10.120.0.176 carbide-api.forge nico-api.lab.nico' >>/etc/hosts
+          grep -q '[[:space:]]carbide-pxe\.forge\([[:space:]]\|$\)' /etc/hosts ||
+            printf '%s\n' '192.168.49.202 carbide-pxe.forge carbide-pxe' >>/etc/hosts
           ovs-vsctl --if-exists del-br "$DPU_BRIDGE"
           ovs-vsctl --if-exists del-br br-vpc
           export DPU_FABRIC_IP=$${fabric_address%/*}
           printf 'DPU_FABRIC_IP=%s\nDPU_ADMIN_CIDR=%s\nDPU_ADMIN_GATEWAY=%s\n' \
             "$DPU_FABRIC_IP" "$DPU_ADMIN_CIDR" "$DPU_ADMIN_GATEWAY" >>/etc/vm/environment
-          systemctl enable --now vm-nico-fnn-adapter.service
+          systemctl enable --now nico-hardware-shim.service
           ;;
         *)
           echo "unsupported DPU_CONTROL_MODE: $DPU_CONTROL_MODE" >&2
@@ -203,13 +214,13 @@ build {
   }
 
   provisioner "file" {
-    source      = "nico-fnn-adapter.py"
-    destination = "/tmp/vm-nico-fnn-adapter"
+    source      = var.nico_hardware_shim_binary
+    destination = "/tmp/nico-hardware-shim"
   }
 
   provisioner "file" {
-    source      = "vm-nico-fnn-adapter.service"
-    destination = "/tmp/vm-nico-fnn-adapter.service"
+    source      = var.nico_hardware_shim_service
+    destination = "/tmp/nico-hardware-shim.service"
   }
 
   provisioner "file" {
@@ -221,19 +232,19 @@ build {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y openvswitch-switch openssl podman python3 socat",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y curl openvswitch-switch openssl podman socat",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
       "sudo install -d -m 0755 /usr/local/libexec",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
-      "sudo install -m 0755 /tmp/vm-nico-fnn-adapter /usr/local/libexec/vm-nico-fnn-adapter",
+      "sudo install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim",
       "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
-      "sudo install -m 0644 /tmp/vm-nico-fnn-adapter.service /etc/systemd/system/vm-nico-fnn-adapter.service",
+      "sudo install -m 0644 /tmp/nico-hardware-shim.service /etc/systemd/system/nico-hardware-shim.service",
       "sudo install -m 0644 /tmp/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dpu-agent.service",
-      "sudo install -d -m 0700 /etc/vm-nico-hbn",
-      "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=vm-nico-hbn -keyout /etc/vm-nico-hbn/tls.key -out /etc/vm-nico-hbn/tls.crt",
-      "sudo chmod 0600 /etc/vm-nico-hbn/tls.key",
+      "sudo install -d -m 0700 /etc/nico-hardware-shim",
+      "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=nico-hardware-shim -keyout /etc/nico-hardware-shim/tls.key -out /etc/nico-hardware-shim/tls.crt",
+      "sudo chmod 0600 /etc/nico-hardware-shim/tls.key",
       "sudo install -d -m 0755 /etc/containers/registries.conf.d",
       "printf '%s\n' '[[registry]]' 'location = \"10.120.0.1:5000\"' 'insecure = true' | sudo tee /etc/containers/registries.conf.d/nico-lab.conf >/dev/null",
       "sudo systemctl enable vm-vsock-ssh.service",

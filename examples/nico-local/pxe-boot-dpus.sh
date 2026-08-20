@@ -35,7 +35,7 @@ reset_manifest=$(mktemp "${TMPDIR:-/tmp}/nico-local-dpu-reset.XXXXXX.yaml")
 trap 'rm -f "$reset_manifest"' EXIT HUP INT TERM
 printf '%s\n' 'name: nico-local' 'vms:' >"$reset_manifest"
 for machine in $blank_targets; do
-  printf '  %s: {}\n' "$machine" >>"$reset_manifest"
+  printf '  %s:\n    image: nico-local/dpu-target\n' "$machine" >>"$reset_manifest"
 done
 
 "$VM_BIN" --state-dir "$STATE_DIR" stack validate -f "$example_dir/vm.yaml"

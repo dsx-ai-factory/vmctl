@@ -70,39 +70,29 @@ func TestBehavioralDPUExampleOwnsForwardingInsideGuest(t *testing.T) {
 	}
 }
 
-func TestNICoLocalDPUAdapterIsFailClosedAndNICoIdentified(t *testing.T) {
+func TestNICoLocalDPUConsumesStandaloneGoHardwareShim(t *testing.T) {
 	root := filepath.Join("..", "..")
 	image := readBehavioralDPUFile(t, root, "examples", "nico-local", "dpu", "Image.pkr.hcl")
-	adapter := readBehavioralDPUFile(t, root, "examples", "nico-local", "dpu", "nico-fnn-adapter.py")
+	runner := readBehavioralDPUFile(t, root, "examples", "nico-local", "run.sh")
 	agentService := readBehavioralDPUFile(t, root, "examples", "nico-local", "dpu", "vm-nico-dpu-agent.service")
-	for _, want := range []string{"nico-fnn-adapter", "ovs-vsctl --if-exists del-br br-vpc", "DPU_BOOTSTRAP_TOKEN", "DPU_FABRIC_ADDRESS", "DPU_ADMIN_MAC", "DPU_FACTORY_MAC", "rename_interface \"$DPU_ADMIN_MAC\" admin0", "NICO_PXE_URL", "agent_registry=$${NICO_DPU_AGENT_IMAGE%%/*}", "vm-nico-agent.conf", "insecure = true", "00-vm-nico-fabric.network", "Address=$fabric_address", "01-vm-nico-admin.network", "Name=admin0", "DHCP=ipv4", "ClientIdentifier=mac", "UseRoutes=no", "vm-nico-dpu-agent.service"} {
+	for _, want := range []string{"nico_hardware_shim_binary", "nico_hardware_shim_service", "nico-hardware-shim.service", "/usr/local/bin/nico-hardware-shim", "ovs-vsctl --if-exists del-br br-vpc", "DPU_BOOTSTRAP_TOKEN", "DPU_FABRIC_ADDRESS", "DPU_ADMIN_MAC", "DPU_FACTORY_MAC", "rename_interface \"$DPU_ADMIN_MAC\" admin0", "NICO_PXE_URL", "agent_registry=$${NICO_DPU_AGENT_IMAGE%%/*}", "vm-nico-agent.conf", "insecure = true", "00-vm-nico-fabric.network", "Address=$fabric_address", "01-vm-nico-admin.network", "Name=admin0", "DHCP=ipv4", "ClientIdentifier=mac", "UseRoutes=no", "vm-nico-dpu-agent.service"} {
 		if !strings.Contains(image, want) {
-			t.Fatalf("DPU adapter image contract is missing %q", want)
+			t.Fatalf("DPU hardware-shim image contract is missing %q", want)
 		}
 	}
-	for _, want := range []string{"/nvue_v1/revision", "/v1/enroll", "options:key=", "nico-nvue-revision", "ThreadingHTTPServer", "hmac.compare_digest", "pf0hpf_if", `{"build": "HBN 3.2.0"}`, "service_", "journalctl", "recent_log", "enrollment_from_pxe", "configure_bootstrap_routes", "fabric_network", `"dev", "fabric0"`, "admin_nameservers", `run("resolvectl", "dns", "admin0")`, `DATA_DIR / "nameservers"`, "admin0 has no DHCP-provided nameservers", "DPU_ADMIN_CIDR", "DPU_ADMIN_GATEWAY", "NICO_CORE_API", "NICO_PXE_URL", "/api/v0/cloud-init/user-data", "/api/v0/tls/root_ca", "PXE bootstrap pending"} {
-		if !strings.Contains(adapter, want) {
-			t.Fatalf("behavioral FNN adapter is missing %q", want)
-		}
+	if strings.Contains(image, "python3") || strings.Contains(image, "nico-fnn-adapter") {
+		t.Fatal("NICo local DPU image must consume the standalone Go shim without a Python adapter")
 	}
-	for _, want := range []string{
-		"is-fake-dpu = false", "root_ca", "machine_interface_id", "interface-id =", "version-check-secs = 600",
-		`"block_devices": []`, `"infiniband_interfaces": []`, `"gpus": []`,
-		`"memory_devices": []`, `"cpu_info": []`, `"switches": []`,
-		`Unspecified Base Board Serial Number`, `Unspecified Chassis Board Serial Number`,
-		`MACHINE_ID_RE = re.compile(r"spiffe://[^/]+/[^/]+/machine/([a-z0-9]+)")`,
-	} {
-		if !strings.Contains(adapter, want) {
-			t.Fatalf("DPU self-registration contract is missing %q", want)
+	for _, want := range []string{"NICO_HARDWARE_SHIM_SOURCE", "NICO_HARDWARE_SHIM_SOURCE/Justfile", "PKR_VAR_nico_hardware_shim_binary", "PKR_VAR_nico_hardware_shim_service"} {
+		if !strings.Contains(runner, want) {
+			t.Fatalf("NICo local runner is missing standalone shim integration %q", want)
 		}
-	}
-	if strings.Contains(adapter, "machine/([0-9a-fA-F-]{36})") {
-		t.Fatal("DPU certificate parsing must not assume NICo machine IDs are UUIDs")
 	}
 	if strings.Contains(agentService, "--override-machine-id") {
 		t.Fatal("real DPU agent must self-register instead of receiving a tower-selected machine ID")
 	}
-	if !strings.Contains(agentService, "/data:Z,ro") {
+	if !strings.Contains(agentService, "/var/lib/nico-hardware-shim/data:/data:Z,ro") ||
+		!strings.Contains(agentService, "Requires=nico-hardware-shim.service") {
 		t.Fatal("real DPU agent must consume the guest-owned hardware discovery snapshot")
 	}
 }
