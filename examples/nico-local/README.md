@@ -203,7 +203,7 @@ where possible. The individual commands are:
 export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local
 export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
 /usr/local/bin/vm --state-dir .state build -t nico-local/dpu-os \
-  examples/network-services/dpu
+  examples/nico-local/dpu
 /usr/local/bin/vm --state-dir .state stack build -f examples/nico-local/vm.yaml
 
 ./examples/nico-local/build-pxe-artifacts.sh /path/to/infra-controller

@@ -70,11 +70,11 @@ func TestBehavioralDPUExampleOwnsForwardingInsideGuest(t *testing.T) {
 	}
 }
 
-func TestBehavioralDPUAdapterIsFailClosedAndNICoIdentified(t *testing.T) {
+func TestNICoLocalDPUAdapterIsFailClosedAndNICoIdentified(t *testing.T) {
 	root := filepath.Join("..", "..")
-	image := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "Image.pkr.hcl")
-	adapter := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "nico-fnn-adapter.py")
-	agentService := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "vm-nico-dpu-agent.service")
+	image := readBehavioralDPUFile(t, root, "examples", "nico-local", "dpu", "Image.pkr.hcl")
+	adapter := readBehavioralDPUFile(t, root, "examples", "nico-local", "dpu", "nico-fnn-adapter.py")
+	agentService := readBehavioralDPUFile(t, root, "examples", "nico-local", "dpu", "vm-nico-dpu-agent.service")
 	for _, want := range []string{"nico-fnn-adapter", "ovs-vsctl --if-exists del-br br-vpc", "DPU_BOOTSTRAP_TOKEN", "DPU_FABRIC_ADDRESS", "DPU_ADMIN_MAC", "DPU_FACTORY_MAC", "rename_interface \"$DPU_ADMIN_MAC\" admin0", "NICO_PXE_URL", "agent_registry=$${NICO_DPU_AGENT_IMAGE%%/*}", "vm-nico-agent.conf", "insecure = true", "00-vm-nico-fabric.network", "Address=$fabric_address", "01-vm-nico-admin.network", "Name=admin0", "DHCP=ipv4", "ClientIdentifier=mac", "UseRoutes=no", "vm-nico-dpu-agent.service"} {
 		if !strings.Contains(image, want) {
 			t.Fatalf("DPU adapter image contract is missing %q", want)

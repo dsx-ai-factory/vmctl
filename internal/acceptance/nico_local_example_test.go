@@ -76,6 +76,19 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 			t.Fatalf("NICo local runner is missing %q", want)
 		}
 	}
+	if strings.Contains(string(runScript), "network-services/dpu") {
+		t.Fatal("NICo local runner must build its DPU image from inside the example")
+	}
+	for _, name := range []string{
+		"Image.pkr.hcl",
+		"nico-fnn-adapter.py",
+		"vm-nico-dpu-agent.service",
+		"vm-nico-fnn-adapter.service",
+	} {
+		if _, err := os.Stat(filepath.Join(root, "dpu", name)); err != nil {
+			t.Fatalf("NICo local DPU image is missing %s: %v", name, err)
+		}
+	}
 
 	attachScript, err := os.ReadFile(filepath.Join(root, "attach-nico.sh"))
 	if err != nil {
@@ -114,6 +127,9 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 		if !strings.Contains(string(artifactBuildScript), want) {
 			t.Fatalf("NICo local artifact builder is missing %q", want)
 		}
+	}
+	if strings.Contains(string(artifactBuildScript), "network-services/dpu") {
+		t.Fatal("NICo local artifact builder must consume the example-owned DPU image")
 	}
 	diskImager, err := os.ReadFile(filepath.Join(root, "boot-artifacts", "disk-imaging.sh"))
 	if err != nil {

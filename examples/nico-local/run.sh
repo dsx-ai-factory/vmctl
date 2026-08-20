@@ -33,7 +33,7 @@ if ! curl -fsS \
 fi
 
 "$VM_BIN" --state-dir "$STATE_DIR" build -t nico-local/dpu-os \
-  "$example_dir/../network-services/dpu"
+  "$example_dir/dpu"
 "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
 "$example_dir/build-pxe-artifacts.sh" "$infra_source"
 "$VM_BIN" --state-dir "$STATE_DIR" stack up -f "$example_dir/vm.yaml"

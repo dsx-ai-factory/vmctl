@@ -9,7 +9,7 @@ fi
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 source_dir=$(CDPATH= cd -- "$1" && pwd)
 vendor_source=${NICO_LOCAL_PXE_VENDOR_SOURCE:-$source_dir}
-dpu_image=${NICO_LOCAL_DPU_OS_PATH:-$example_dir/../network-services/dpu/output/dpu/dpu.qcow2}
+dpu_image=${NICO_LOCAL_DPU_OS_PATH:-$example_dir/dpu/output/dpu/dpu.qcow2}
 artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:5000/nico/nico-local-pxe-artifacts:nico-local}
 builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-localhost:5000/nico/nvmetal-carbide:dns-bringup-local-20260818}
 builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:nico-local}
