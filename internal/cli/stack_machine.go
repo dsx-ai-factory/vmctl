@@ -42,7 +42,7 @@ func (c *CLI) resolveStackMachineSpec(
 		Image:    image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
-			CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, AllowEgress: vm.AllowEgress,
+			Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, AllowEgress: vm.AllowEgress,
 			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
 		},
 	})

@@ -62,6 +62,39 @@ vms:
 	}
 }
 
+func TestStackFirmwareOverrideFlowsToMachine(t *testing.T) {
+	directory := t.TempDir()
+	configPath := filepath.Join(directory, "vm.yaml")
+	config := `name: firmware
+vms:
+  node:
+    image: test/node
+    firmware: /usr/share/OVMF/OVMF.fd
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(filepath.Join(directory, "state"))
+	c.Reconciler, c.Network = nil, nil
+	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
+	c.Backend = &fakeVMBackend{}
+	publishMachineSpecImage(t, c.Store, "test/node", true)
+
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	machine, err := c.Store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := machine.Firmware, "/usr/share/OVMF/OVMF.fd"; got != want {
+		t.Fatalf("machine firmware = %q, want %q", got, want)
+	}
+}
+
 type comparableResolvedMachine struct {
 	Image            string
 	BackingImageHash string

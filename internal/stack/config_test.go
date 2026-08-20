@@ -83,6 +83,7 @@ vms:
   gateway: {image: demo/base, nics: [{network: lab}]}
   node:
     image: demo/node
+    firmware: ./OVMF.fd
     nics: [{network: lab}]
     depends_on: [gateway]
     wait_ready: true
@@ -102,6 +103,9 @@ vms:
 	if !filepath.IsAbs(config.Images["demo/base"].Build) {
 		t.Fatalf("paths were not resolved: %#v", config.Images["demo/base"])
 	}
+	if got, want := config.VMs["node"].Firmware, filepath.Join(filepath.Dir(path), "OVMF.fd"); got != want {
+		t.Fatalf("firmware path = %q, want %q", got, want)
+	}
 	order, err := config.VMOrder()
 	if err != nil || strings.Join(order, ",") != "gateway,node" {
 		t.Fatalf("order = %v, %v", order, err)
@@ -119,6 +123,9 @@ vms:
 	}
 	if strings.Contains(string(normalized), "1000000000") || !strings.Contains(string(normalized), "interval: 1s") {
 		t.Fatalf("normalized probe durations are not strings:\n%s", normalized)
+	}
+	if !strings.Contains(string(normalized), "firmware: "+filepath.Join(filepath.Dir(path), "OVMF.fd")) {
+		t.Fatalf("normalized config did not emit resolved firmware path:\n%s", normalized)
 	}
 }
 

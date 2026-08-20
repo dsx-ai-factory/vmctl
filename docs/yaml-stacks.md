@@ -25,12 +25,26 @@ peers.
 
 Locally built images are declared under `images`, keyed by their image tag;
 each image requires a `build` directory containing `Image.pkr.hcl`. A VM
-requires `image`; it may also set `cpus`, `memory_mib`, `nics`,
+requires `image`; it may also set `firmware`, `cpus`, `memory_mib`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
 `vm stack build` explicitly builds images declared by the stack. `stack up`
 builds missing locally declared images, but reports missing external images
 without creating stack resources. Explicit stack values override image
 defaults.
+
+`firmware` selects the QEMU firmware file for a stack VM. Relative paths are
+resolved from the directory containing the stack file. For example, a host
+with Ubuntu's OVMF package can request UEFI firmware explicitly:
+
+```yaml
+vms:
+  node:
+    image: demo/node
+    firmware: /usr/share/OVMF/OVMF.fd
+```
+
+The selected path is immutable machine configuration. Changing it requires
+tearing down and recreating the stack VM.
 `nics` is an ordered sequence whose entries require `network` and may set
 optional `ip` and `mac` values:
 

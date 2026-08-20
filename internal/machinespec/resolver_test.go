@@ -26,7 +26,7 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 		NICs:         []domain.MachineNIC{{NetworkID: "network-id", NetworkName: "service", MAC: "02:00:00:00:00:01"}},
 		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80, Protocol: "tcp"}},
 		Overrides: Overrides{
-			Arch: "x86_64", CPUs: 8, MemoryMiB: 4096, AllowEgress: true, Source: SourceStack,
+			Arch: "x86_64", Firmware: "/usr/share/OVMF/OVMF.fd", CPUs: 8, MemoryMiB: 4096, AllowEgress: true, Source: SourceStack,
 			Environment:   map[string]string{"SHARED": "stack-secret", "TOKEN": "guest-secret"},
 			ProbeOverride: &domain.ProbeOverride{Version: 1, Readiness: overrideReady},
 		},
@@ -39,7 +39,7 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 		t.Fatalf("image identity = %#v", resolved.Image)
 	}
 	if resolved.Arch != "x86_64" || resolved.CPUs != 8 || resolved.MemoryMiB != 4096 ||
-		resolved.MachineType != "" || resolved.CPUModel != "" || resolved.NICModel != "" || resolved.Firmware != "" {
+		resolved.MachineType != "" || resolved.CPUModel != "" || resolved.NICModel != "" || resolved.Firmware != "/usr/share/OVMF/OVMF.fd" {
 		t.Fatalf("hardware = %#v", resolved)
 	}
 	if !resolved.AllowEgress || !resolved.BootOnceNetwork || resolved.SSHUser != "image-user" || resolved.VsockCID != 42 {
@@ -53,7 +53,8 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 	}
 	wantSources := map[Field]Source{
 		FieldImage: SourceStack, FieldArch: SourceStack,
-		FieldCPUs: SourceStack, FieldMemory: SourceStack, FieldMachineType: SourcePlatform,
+		FieldFirmware: SourceStack,
+		FieldCPUs:     SourceStack, FieldMemory: SourceStack, FieldMachineType: SourcePlatform,
 		FieldAllowEgress: SourceStack, FieldProbes: SourceStack,
 	}
 	for field, want := range wantSources {

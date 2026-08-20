@@ -36,6 +36,7 @@ const (
 
 type Overrides struct {
 	Arch          string
+	Firmware      string
 	CPUs          int
 	MemoryMiB     int
 	AllowEgress   bool

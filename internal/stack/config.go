@@ -40,6 +40,7 @@ type NetworkConfig struct {
 
 type VMConfig struct {
 	Image        string                  `yaml:"image,omitempty"`
+	Firmware     string                  `yaml:"firmware,omitempty"`
 	CPUs         int                     `yaml:"cpus,omitempty"`
 	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
 	NICs         []NICConfig             `yaml:"nics,omitempty"`
@@ -223,6 +224,9 @@ func decode(abs string, data []byte) (Config, error) {
 		config.Networks[name] = network
 	}
 	for name, vm := range config.VMs {
+		if vm.Firmware != "" {
+			vm.Firmware = resolvePath(base, vm.Firmware)
+		}
 		if len(vm.NICs) == 0 {
 			vm.NICs = []NICConfig{{Network: "default"}}
 		}
@@ -294,7 +298,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name":  true,
 		"build": true, "image": true, "network": true,
-		"ip": true, "mac": true, "ready_timeout": true, "segment": true,
+		"ip": true, "mac": true, "firmware": true, "ready_timeout": true, "segment": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
