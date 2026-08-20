@@ -75,12 +75,12 @@ func TestBehavioralDPUAdapterIsFailClosedAndNICoIdentified(t *testing.T) {
 	image := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "Image.pkr.hcl")
 	adapter := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "nico-fnn-adapter.py")
 	agentService := readBehavioralDPUFile(t, root, "examples", "network-services", "dpu", "vm-nico-dpu-agent.service")
-	for _, want := range []string{"nico-fnn-adapter", "ovs-vsctl --if-exists del-br br-vpc", "DPU_BOOTSTRAP_TOKEN", "DPU_FABRIC_ADDRESS", "DPU_ADMIN_MAC", "DPU_FACTORY_MAC", "rename_interface \"$DPU_ADMIN_MAC\" admin0", "NICO_PXE_URL", "00-vm-nico-fabric.network", "Address=$fabric_address", "01-vm-nico-admin.network", "Name=admin0", "DHCP=ipv4", "ClientIdentifier=mac", "UseRoutes=no", "vm-nico-dpu-agent.service"} {
+	for _, want := range []string{"nico-fnn-adapter", "ovs-vsctl --if-exists del-br br-vpc", "DPU_BOOTSTRAP_TOKEN", "DPU_FABRIC_ADDRESS", "DPU_ADMIN_MAC", "DPU_FACTORY_MAC", "rename_interface \"$DPU_ADMIN_MAC\" admin0", "NICO_PXE_URL", "agent_registry=$${NICO_DPU_AGENT_IMAGE%%/*}", "vm-nico-agent.conf", "insecure = true", "00-vm-nico-fabric.network", "Address=$fabric_address", "01-vm-nico-admin.network", "Name=admin0", "DHCP=ipv4", "ClientIdentifier=mac", "UseRoutes=no", "vm-nico-dpu-agent.service"} {
 		if !strings.Contains(image, want) {
 			t.Fatalf("DPU adapter image contract is missing %q", want)
 		}
 	}
-	for _, want := range []string{"/nvue_v1/revision", "/v1/enroll", "options:key=", "nico-nvue-revision", "ThreadingHTTPServer", "hmac.compare_digest", "pf0hpf_if", `{"build": "HBN 3.2.0"}`, "service_", "journalctl", "recent_log", "enrollment_from_pxe", "configure_bootstrap_routes", "admin_nameservers", `run("resolvectl", "dns", "admin0")`, `DATA_DIR / "nameservers"`, "admin0 has no DHCP-provided nameservers", "NICO_CORE_API", "NICO_PXE_URL", "/api/v0/cloud-init/user-data", "/api/v0/tls/root_ca", "PXE bootstrap pending", "10.124.0.0/24"} {
+	for _, want := range []string{"/nvue_v1/revision", "/v1/enroll", "options:key=", "nico-nvue-revision", "ThreadingHTTPServer", "hmac.compare_digest", "pf0hpf_if", `{"build": "HBN 3.2.0"}`, "service_", "journalctl", "recent_log", "enrollment_from_pxe", "configure_bootstrap_routes", "fabric_network", `"dev", "fabric0"`, "admin_nameservers", `run("resolvectl", "dns", "admin0")`, `DATA_DIR / "nameservers"`, "admin0 has no DHCP-provided nameservers", "DPU_ADMIN_CIDR", "DPU_ADMIN_GATEWAY", "NICO_CORE_API", "NICO_PXE_URL", "/api/v0/cloud-init/user-data", "/api/v0/tls/root_ca", "PXE bootstrap pending"} {
 		if !strings.Contains(adapter, want) {
 			t.Fatalf("behavioral FNN adapter is missing %q", want)
 		}

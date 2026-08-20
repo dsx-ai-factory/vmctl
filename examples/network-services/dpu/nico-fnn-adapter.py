@@ -240,6 +240,7 @@ def admin_nameservers():
 
 
 def admin_address():
+    admin_network = ipaddress.ip_network(os.environ["DPU_ADMIN_CIDR"])
     result = subprocess.run(
         ["ip", "-4", "-o", "address", "show", "dev", "admin0", "scope", "global"],
         check=False, text=True, capture_output=True)
@@ -250,12 +251,16 @@ def admin_address():
                 address = ipaddress.ip_interface(fields[3])
             except ValueError:
                 continue
-            if address.ip in ipaddress.ip_network("10.124.0.0/24"):
+            if address.ip in admin_network:
                 return str(address.ip)
     return None
 
 
 def configure_bootstrap_routes(admin_ip):
+    admin_network = ipaddress.ip_network(os.environ["DPU_ADMIN_CIDR"])
+    fabric_interface = ipaddress.ip_interface(os.environ["DPU_FABRIC_ADDRESS"])
+    fabric_network = fabric_interface.network
+    gateway = str(ipaddress.ip_address(os.environ["DPU_ADMIN_GATEWAY"]))
     destinations = set()
     for variable in ("NICO_CORE_API", "NICO_PXE_URL"):
         parsed = urllib.parse.urlparse(os.environ[variable])
@@ -263,8 +268,16 @@ def configure_bootstrap_routes(admin_ip):
             raise ValueError(f"{variable} has no hostname")
         destinations.add(socket.gethostbyname(parsed.hostname))
     for destination in destinations:
-        run("ip", "route", "replace", f"{destination}/32", "via", "10.124.0.1",
-            "dev", "admin0", "src", admin_ip)
+        address = ipaddress.ip_address(destination)
+        if address in fabric_network:
+            run("ip", "route", "replace", f"{destination}/32",
+                "dev", "fabric0", "src", str(fabric_interface.ip))
+        elif address in admin_network:
+            run("ip", "route", "replace", f"{destination}/32",
+                "dev", "admin0", "src", admin_ip)
+        else:
+            run("ip", "route", "replace", f"{destination}/32", "via", gateway,
+                "dev", "admin0", "src", admin_ip)
 
 
 def fetch_bootstrap_document(url):
@@ -509,7 +522,8 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     for name in ("DPU_BOOTSTRAP_TOKEN", "NVUE_USERNAME", "NVUE_PASSWORD",
                  "DPU_FABRIC_IP", "DPU_FABRIC_PEER_IP", "NICO_CORE_API",
-                 "NICO_PXE_URL"):
+                 "NICO_PXE_URL", "DPU_FABRIC_ADDRESS", "DPU_ADMIN_CIDR",
+                 "DPU_ADMIN_GATEWAY"):
         if not os.environ.get(name):
             raise SystemExit(f"{name} is required")
     threading.Thread(target=bootstrap_agent, name="nico-pxe-bootstrap",

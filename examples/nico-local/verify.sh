@@ -1,0 +1,72 @@
+#!/bin/sh
+set -eu
+
+example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
+VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
+KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
+KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
+export NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:nico-local}
+
+kube() {
+  "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
+}
+
+for network in bmc-admin fabric host; do
+  "$VM_BIN" --state-dir "$STATE_DIR" network inspect --format json "$network" |
+    jq -e '.desired_state == "visible" and .runtime == "present"' >/dev/null
+done
+
+stack_ps=$("$VM_BIN" --state-dir "$STATE_DIR" stack -f "$example_dir/vm.yaml" ps)
+running_count=$(printf '%s\n' "$stack_ps" | awk 'NR > 1 && $1 ~ /^nico-local-/ && $2 == "running" { count++ } END { print count + 0 }')
+[ "$running_count" -eq 12 ] || {
+  echo "NICo local stack has $running_count running VMs, expected 12" >&2
+  printf '%s\n' "$stack_ps" >&2
+  exit 1
+}
+
+for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api; do
+  kube rollout status deployment/"$deployment" -n nico-system --timeout=2m >/dev/null
+done
+kube rollout status deployment/nico-local-dhcp-relay -n nico-system --timeout=2m >/dev/null
+
+[ "$(kube get configmap nico-pxe-env-config -n nico-system -o jsonpath='{.data.CARBIDE_STATIC_PXE_URL}')" = \
+  "http://192.168.49.202:8080" ] || {
+  echo "nico-pxe CARBIDE_STATIC_PXE_URL is not the direct .202 address" >&2
+  exit 1
+}
+
+check_attachment() {
+  deployment=$1
+  interface=$2
+  address=$3
+  pod=$(kube get pods -n nico-system -l "app.kubernetes.io/name=$deployment" -o jsonpath='{.items[0].metadata.name}')
+  kube get pod "$pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
+    jq -e --arg interface "$interface" --arg address "$address" \
+      'any(.[]; .interface == $interface and any(.ips[]?; . == $address))' >/dev/null
+  printf '%s\n' "$pod"
+}
+
+dhcp_pod=$(check_attachment nico-dhcp bmcadmin 192.168.49.200)
+check_attachment nico-dhcp bmcadmin 192.168.50.200 >/dev/null
+proxy_pod=$(check_attachment nico-bmc-proxy bmcadmin 192.168.49.210)
+check_attachment nico-bmc-proxy bmcadmin 192.168.50.210 >/dev/null
+pxe_pod=$(check_attachment nico-pxe bmcadmin 192.168.49.202)
+api_pod=$(check_attachment nico-api fabric 10.120.0.176)
+check_attachment nico-api bmcadmin 192.168.50.176 >/dev/null
+relay_pod=$(check_attachment nico-local-dhcp-relay bmcadmin 192.168.50.1)
+check_attachment nico-local-dhcp-relay bmcadmin 192.168.49.1 >/dev/null
+
+for artifact in ipxe.efi qcow-imager.efi scout.efi nico-local-dpu.qcow2; do
+  kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/x86_64/$artifact"
+done
+
+# DHCP leases, Redfish readiness, the DPU image install, and agent enrollment
+# are intentionally checked after Expected Machines are registered. NICo does
+# not offer the necessary leases before onboarding.
+: "$dhcp_pod"
+: "$proxy_pod"
+: "$api_pod"
+: "$relay_pod"
+echo "12 VMs, three exports, exact Multus addresses, and fake-DPU PXE artifacts are healthy"

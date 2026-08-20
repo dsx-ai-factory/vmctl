@@ -125,6 +125,15 @@ build {
           : "$${NICO_DPU_AGENT_IMAGE:?NICO_DPU_AGENT_IMAGE is required in agent mode}"
           : "$${NVUE_USERNAME:?NVUE_USERNAME is required in agent mode}"
           : "$${NVUE_PASSWORD:?NVUE_PASSWORD is required in agent mode}"
+          agent_registry=$${NICO_DPU_AGENT_IMAGE%%/*}
+          case "$agent_registry" in
+            *.*|*:*|localhost)
+              printf '%s\n' '[[registry]]' "location = \"$agent_registry\"" 'insecure = true' \
+                >/etc/containers/registries.conf.d/vm-nico-agent.conf
+              ;;
+          esac
+          DPU_ADMIN_CIDR=$${DPU_ADMIN_CIDR:-10.124.0.0/24}
+          DPU_ADMIN_GATEWAY=$${DPU_ADMIN_GATEWAY:-10.124.0.1}
           rename_interface "$DPU_ADMIN_MAC" admin0
           ip link set dev admin0 up
           fabric_address=$(python3 - "$DPU_FABRIC_ADDRESS" <<'PY'
@@ -155,12 +164,13 @@ build {
       UseRoutes=no
       EOF
           systemctl restart systemd-networkd
-          grep -q '[[:space:]]nico-api\.lab\.nico\([[:space:]]\|$\)' /etc/hosts ||
-            printf '%s\n' '10.120.0.176 nico-api.lab.nico' >>/etc/hosts
+          grep -q '[[:space:]]carbide-api\.forge\([[:space:]]\|$\)' /etc/hosts ||
+            printf '%s\n' '10.120.0.176 carbide-api.forge nico-api.lab.nico' >>/etc/hosts
           ovs-vsctl --if-exists del-br "$DPU_BRIDGE"
           ovs-vsctl --if-exists del-br br-vpc
           export DPU_FABRIC_IP=$${fabric_address%/*}
-          printf 'DPU_FABRIC_IP=%s\n' "$DPU_FABRIC_IP" >>/etc/vm/environment
+          printf 'DPU_FABRIC_IP=%s\nDPU_ADMIN_CIDR=%s\nDPU_ADMIN_GATEWAY=%s\n' \
+            "$DPU_FABRIC_IP" "$DPU_ADMIN_CIDR" "$DPU_ADMIN_GATEWAY" >>/etc/vm/environment
           systemctl enable --now vm-nico-fnn-adapter.service
           ;;
         *)

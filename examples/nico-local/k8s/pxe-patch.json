@@ -1,0 +1,43 @@
+{
+  "spec": {
+    "template": {
+      "spec": {
+        "initContainers": [
+          {
+            "name": "nico-local-pxe-artifacts",
+            "image": "",
+            "imagePullPolicy": "Always",
+            "command": [
+              "/bin/sh",
+              "-c",
+              "mkdir -p /forge-boot-artifacts/blobs/internal/x86_64 && cp -a /x86_64/. /forge-boot-artifacts/blobs/internal/x86_64/"
+            ],
+            "volumeMounts": [
+              {
+                "name": "nico-local-boot-artifacts",
+                "mountPath": "/forge-boot-artifacts"
+              }
+            ]
+          }
+        ],
+        "containers": [
+          {
+            "name": "nico-pxe",
+            "volumeMounts": [
+              {
+                "name": "nico-local-boot-artifacts",
+                "mountPath": "/forge-boot-artifacts"
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "nico-local-boot-artifacts",
+            "emptyDir": {}
+          }
+        ]
+      }
+    }
+  }
+}

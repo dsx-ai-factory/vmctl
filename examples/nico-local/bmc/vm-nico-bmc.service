@@ -1,0 +1,11 @@
+[Unit]
+Description=NICo local lab Redfish BMC hardware boundary
+After=network.target
+
+[Service]
+ExecStart=/usr/local/libexec/vm-nico-run-bmc
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
