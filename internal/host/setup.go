@@ -52,6 +52,37 @@ type SetupManager struct {
 	Stat         func(string) (os.FileInfo, error)
 }
 
+type aptDependencyOperation struct {
+	action               string
+	stage                string
+	informationalSummary string
+	startedHint          string
+	retrySummary         string
+	failureSummary       string
+	failureHint          string
+}
+
+var (
+	aptUpdateOperation = aptDependencyOperation{
+		action:               "package metadata update",
+		stage:                "update package metadata",
+		informationalSummary: "package metadata was updated, but subprocess reporting failed",
+		startedHint:          "rerun the same host-dependencies command to complete the package metadata update",
+		retrySummary:         "package metadata update should be retried",
+		failureSummary:       "host package metadata could not be updated",
+		failureHint:          "check repository connectivity and retry",
+	}
+	aptInstallOperation = aptDependencyOperation{
+		action:               "host dependency installation",
+		stage:                "install required packages",
+		informationalSummary: "host dependencies were installed, but subprocess reporting failed",
+		startedHint:          "rerun the same host-dependencies command; if apt reports interrupted package configuration, follow its `dpkg --configure -a` recovery instruction",
+		retrySummary:         "host dependency installation should be retried",
+		failureSummary:       "host dependencies could not be installed",
+		failureHint:          "resolve the package-manager failure and retry",
+	}
+)
+
 func NewSetupManager(stdout, stderr io.Writer) *SetupManager {
 	return &SetupManager{
 		Stdout: stdout, Stderr: stderr,
@@ -87,227 +118,99 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 	if m.effectiveUID() != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host dependency installation requires root", Hint: "retry with 'sudo vm host deps --install'"}
 	}
-	updateErr := m.apt().Update(ctx)
-	if diagnostic.IsPrimary(updateErr, toolapt.ErrInformational) {
-		m.warn("package metadata was updated, but subprocess reporting failed", updateErr)
-		updateErr = nil
+	apt := m.apt()
+	if err := m.handleAptDependencyError(apt.Update(ctx), aptUpdateOperation); err != nil {
+		return err
 	}
-	if err := updateErr; err != nil {
-		if diagnostic.IsPrimary(err, toolapt.ErrContextCanceled) {
-			code := diagnostic.CodeUnavailable
-			summary := "package metadata update was canceled before it started"
-			hint := "try the same host-dependencies command again"
-			var aptErr *toolapt.Error
-			started := errors.As(err, &aptErr) && aptErr.Started
-			if errors.Is(err, context.DeadlineExceeded) {
-				code = diagnostic.CodeTimeout
-				summary = "package metadata update timed out before it started"
-			}
-			if started {
-				hint = "rerun the same host-dependencies command to complete the package metadata update"
-				if code == diagnostic.CodeTimeout {
-					summary = "package metadata update timed out after it started"
-				} else {
-					summary = "package metadata update was canceled after it started"
-				}
-			}
-			return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}, Hint: hint, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrResourceExhausted) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "the host is temporarily out of resources", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrLocalResource) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}
-			hint := ""
-			if errors.Is(err, toolapt.ErrRetry) {
-				var aptErr *toolapt.Error
-				if errors.As(err, &aptErr) && aptErr.Reason != "" {
-					fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-				}
-				hint = "retry the same host-dependencies command after the reported condition clears"
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a local host resource failed", Fields: fields, Hint: hint, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrPermissionDenied) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "package metadata update was denied", Fields: fields, Hint: "run host setup as host root outside a restricted container or user namespace", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrNetworkUnavailable) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "package repositories could not be reached", Fields: fields, Hint: "check network connectivity, DNS, and proxy configuration, then retry", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrRetry) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "package metadata update should be retried", Fields: fields, Hint: "retry the same host-dependencies command after the reported condition clears", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrPackageStateRecoveryRequired) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "package-manager recovery is required", Fields: fields, Hint: "run `sudo dpkg --configure -a`, then retry the same host-dependencies command", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrRepositoryConfiguration) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "apt repository configuration is invalid", Fields: fields, Hint: "repair apt sources and signing keys, then retry the same host-dependencies command", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrOperationNotSupported) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "this host OS isn't supported", Fields: fields, Cause: err, CauseSensitive: true}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrDependencyResolution) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "package dependencies are broken", Fields: fields, Hint: "run `sudo apt-get --fix-broken install`, then retry the same host-dependencies command", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrExternalToolFailure) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "apt-get failed", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrFailure) {
-			hint := "set VM_SUBCOMMAND_DEBUG_DIR to an owner-only 0700 directory, reproduce the failure, and send the resulting debug log to the VM developers"
-			var artifact interface{ DebugLogPath() string }
-			if errors.As(err, &artifact) && artifact.DebugLogPath() != "" {
-				hint = "send the attached debug log to the VM developers"
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "this is a VM bug", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}, Hint: hint, Cause: err}
-		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host package metadata could not be updated", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "update package metadata"}}, Hint: "check repository connectivity and retry", Cause: err}
-	}
-	installErr := m.apt().Install(ctx, packages)
-	if diagnostic.IsPrimary(installErr, toolapt.ErrInformational) {
-		m.warn("host dependencies were installed, but subprocess reporting failed", installErr)
-		installErr = nil
-	}
-	if err := installErr; err != nil {
-		if diagnostic.IsPrimary(err, toolapt.ErrContextCanceled) {
-			code := diagnostic.CodeUnavailable
-			summary := "host dependency installation was canceled before it started"
-			hint := "try the same host-dependencies command again"
-			var aptErr *toolapt.Error
-			started := errors.As(err, &aptErr) && aptErr.Started
-			if errors.Is(err, context.DeadlineExceeded) {
-				code = diagnostic.CodeTimeout
-				summary = "host dependency installation timed out before it started"
-			}
-			if started {
-				hint = "rerun the same host-dependencies command; if apt reports interrupted package configuration, follow its `dpkg --configure -a` recovery instruction"
-				if code == diagnostic.CodeTimeout {
-					summary = "host dependency installation timed out after it started"
-				} else {
-					summary = "host dependency installation was canceled after it started"
-				}
-			}
-			return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}, Hint: hint, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrResourceExhausted) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "the host is temporarily out of resources", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrLocalResource) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}
-			hint := ""
-			if errors.Is(err, toolapt.ErrRetry) {
-				var aptErr *toolapt.Error
-				if errors.As(err, &aptErr) && aptErr.Reason != "" {
-					fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-				}
-				hint = "retry the same host-dependencies command after the reported condition clears"
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a local host resource failed", Fields: fields, Hint: hint, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrPermissionDenied) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host dependency installation was denied", Fields: fields, Hint: "run host setup as host root outside a restricted container or user namespace", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrNetworkUnavailable) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "package repositories could not be reached", Fields: fields, Hint: "check network connectivity, DNS, and proxy configuration, then retry", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrRetry) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host dependency installation should be retried", Fields: fields, Hint: "retry the same host-dependencies command after the reported condition clears", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrPackageStateRecoveryRequired) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "package-manager recovery is required", Fields: fields, Hint: "run `sudo dpkg --configure -a`, then retry the same host-dependencies command", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrRepositoryConfiguration) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "apt repository configuration is invalid", Fields: fields, Hint: "repair apt sources and signing keys, then retry the same host-dependencies command", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrOperationNotSupported) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "this host OS isn't supported", Fields: fields, Cause: err, CauseSensitive: true}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrDependencyResolution) {
-			fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}
-			var aptErr *toolapt.Error
-			if errors.As(err, &aptErr) && aptErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "package dependencies are broken", Fields: fields, Hint: "run `sudo apt-get --fix-broken install`, then retry the same host-dependencies command", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrExternalToolFailure) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "apt-get failed", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapt.ErrFailure) {
-			hint := "set VM_SUBCOMMAND_DEBUG_DIR to an owner-only 0700 directory, reproduce the failure, and send the resulting debug log to the VM developers"
-			var artifact interface{ DebugLogPath() string }
-			if errors.As(err, &artifact) && artifact.DebugLogPath() != "" {
-				hint = "send the attached debug log to the VM developers"
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "this is a VM bug", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}, Hint: hint, Cause: err}
-		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host dependencies could not be installed", Fields: []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: "install required packages"}}, Hint: "resolve the package-manager failure and retry", Cause: err}
+	if err := m.handleAptDependencyError(apt.Install(ctx, packages), aptInstallOperation); err != nil {
+		return err
 	}
 	return m.write("Host runtime dependencies installed.\n")
+}
+
+func (m *SetupManager) handleAptDependencyError(err error, operation aptDependencyOperation) error {
+	if err == nil {
+		return nil
+	}
+	if diagnostic.IsPrimary(err, toolapt.ErrInformational) {
+		m.warn(operation.informationalSummary, err)
+		return nil
+	}
+
+	fields := []diagnostic.Field{{Label: "package manager", Value: "apt-get"}, {Label: "stage", Value: operation.stage}}
+	detailedFields := append([]diagnostic.Field(nil), fields...)
+	var aptErr *toolapt.Error
+	if errors.As(err, &aptErr) && aptErr.Reason != "" {
+		detailedFields = append(detailedFields, diagnostic.Field{Label: "reason", Value: aptErr.Reason})
+	}
+
+	result := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Fields: fields, Cause: err}
+	switch {
+	case diagnostic.IsPrimary(err, toolapt.ErrContextCanceled):
+		timing := "before it started"
+		result.Summary = operation.action + " was canceled " + timing
+		result.Hint = "try the same host-dependencies command again"
+		if errors.Is(err, context.DeadlineExceeded) {
+			result.Code = diagnostic.CodeTimeout
+			result.Summary = operation.action + " timed out " + timing
+		}
+		if aptErr != nil && aptErr.Started {
+			timing = "after it started"
+			result.Hint = operation.startedHint
+			if result.Code == diagnostic.CodeTimeout {
+				result.Summary = operation.action + " timed out " + timing
+			} else {
+				result.Summary = operation.action + " was canceled " + timing
+			}
+		}
+	case diagnostic.IsPrimary(err, toolapt.ErrResourceExhausted):
+		result.Summary = "the host is temporarily out of resources"
+	case diagnostic.IsPrimary(err, toolapt.ErrLocalResource):
+		result.Summary = "a local host resource failed"
+		if errors.Is(err, toolapt.ErrRetry) {
+			result.Fields = detailedFields
+			result.Hint = "retry the same host-dependencies command after the reported condition clears"
+		}
+	case diagnostic.IsPrimary(err, toolapt.ErrPermissionDenied):
+		result.Code = diagnostic.CodePermission
+		result.Summary = operation.action + " was denied"
+		result.Fields = detailedFields
+		result.Hint = "run host setup as host root outside a restricted container or user namespace"
+	case diagnostic.IsPrimary(err, toolapt.ErrNetworkUnavailable):
+		result.Summary = "package repositories could not be reached"
+		result.Fields = detailedFields
+		result.Hint = "check network connectivity, DNS, and proxy configuration, then retry"
+	case diagnostic.IsPrimary(err, toolapt.ErrRetry):
+		result.Summary = operation.retrySummary
+		result.Fields = detailedFields
+		result.Hint = "retry the same host-dependencies command after the reported condition clears"
+	case diagnostic.IsPrimary(err, toolapt.ErrPackageStateRecoveryRequired):
+		result.Summary = "package-manager recovery is required"
+		result.Fields = detailedFields
+		result.Hint = "run `sudo dpkg --configure -a`, then retry the same host-dependencies command"
+	case diagnostic.IsPrimary(err, toolapt.ErrRepositoryConfiguration):
+		result.Summary = "apt repository configuration is invalid"
+		result.Fields = detailedFields
+		result.Hint = "repair apt sources and signing keys, then retry the same host-dependencies command"
+	case diagnostic.IsPrimary(err, toolapt.ErrOperationNotSupported):
+		result.Summary = "this host OS isn't supported"
+		result.Fields = detailedFields
+		result.CauseSensitive = true
+	case diagnostic.IsPrimary(err, toolapt.ErrDependencyResolution):
+		result.Summary = "package dependencies are broken"
+		result.Fields = detailedFields
+		result.Hint = "run `sudo apt-get --fix-broken install`, then retry the same host-dependencies command"
+	case diagnostic.IsPrimary(err, toolapt.ErrExternalToolFailure):
+		result.Summary = "apt-get failed"
+	case diagnostic.IsPrimary(err, toolapt.ErrFailure):
+		result.Code = diagnostic.CodeInternal
+		result.Summary = "this is a VM bug"
+		result.Hint = debugLogHint(err)
+	default:
+		result.Summary = operation.failureSummary
+		result.Hint = operation.failureHint
+	}
+	return result
 }
 
 func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
@@ -456,12 +359,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile reload was interrupted", Fields: fields, Hint: "retry the same host setup command", Cause: err}
 		}
 		if diagnostic.IsPrimary(err, toolapparmor.ErrFailure) {
-			hint := "set VM_SUBCOMMAND_DEBUG_DIR to an owner-only 0700 directory, reproduce the failure, and send the resulting debug log to the VM developers"
-			var artifact interface{ DebugLogPath() string }
-			if errors.As(err, &artifact) && artifact.DebugLogPath() != "" {
-				hint = "send the attached debug log to the VM developers"
-			}
-			return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "this is a VM bug", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: hint, Cause: err}
+			return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "this is a VM bug", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: debugLogHint(err), Cause: err}
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile could not be loaded", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: "inspect the AppArmor policy and retry", Cause: err}
 	}
@@ -554,11 +452,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 				case diagnostic.IsPrimary(err, toolacl.ErrFailure):
 					code = diagnostic.CodeInternal
 					summary = "this is a VM bug"
-					hint = "set VM_SUBCOMMAND_DEBUG_DIR to an owner-only 0700 directory, reproduce the failure, and send the resulting debug log to the VM developers"
-					var artifact interface{ DebugLogPath() string }
-					if errors.As(err, &artifact) && artifact.DebugLogPath() != "" {
-						hint = "send the attached debug log to the VM developers"
-					}
+					hint = debugLogHint(err)
 				}
 				return &diagnostic.Error{Code: code, Summary: summary, Fields: fields, Hint: hint, Cause: err}
 			}
@@ -639,6 +533,14 @@ func (m *SetupManager) warn(summary string, err error) {
 		}
 	}
 	log.Printf("warning: %s: %s", summary, detail)
+}
+
+func debugLogHint(err error) string {
+	var artifact interface{ DebugLogPath() string }
+	if errors.As(err, &artifact) && artifact.DebugLogPath() != "" {
+		return "send the attached debug log to the VM developers"
+	}
+	return "set VM_SUBCOMMAND_DEBUG_DIR to an owner-only 0700 directory, reproduce the failure, and send the resulting debug log to the VM developers"
 }
 
 func hostPathError(summary, path string, cause error) error {
