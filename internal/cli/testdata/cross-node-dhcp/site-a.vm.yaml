@@ -1,0 +1,16 @@
+name: cli-cross-node-site-a
+
+images:
+  cli-test/dhcp-server:
+    build: server
+
+networks:
+  fabric:
+    mtu: 1300
+
+vms:
+  l2-dhcp-server:
+    image: cli-test/dhcp-server
+    nics:
+      - network: fabric
+        ip: 10.88.0.1/24

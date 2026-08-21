@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
 	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
 	toolpacker "github.com/awrenn/vm/internal/clients/packer/dryrun"
@@ -18,12 +16,14 @@ import (
 	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
 	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 	wgdry "github.com/awrenn/vm/internal/clients/wireguard/dryrun"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
 )
 
 func TestGettingStartedStackUpRetriesAfterSecondImageBuildFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.packer.AddFault(toolpacker.Fault{
 		Occurrence: 2,
 		Point:      toolpacker.AfterEffect,
@@ -58,7 +58,7 @@ func TestGettingStartedStackUpRetriesAfterSecondImageBuildFailure(t *testing.T) 
 func TestGettingStartedStackUpRetriesAfterSecondOverlayFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.image.AddFault(qemuimgdry.Fault{
 		Operation:  toolqemuimg.OperationCreateOverlay,
 		Occurrence: 2,
@@ -85,7 +85,7 @@ func TestGettingStartedStackUpRetriesAfterSecondOverlayFailure(t *testing.T) {
 func TestGettingStartedStackUpRetriesAfterSecondQEMUStartFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.qemu.AddFault(qemudry.Fault{
 		Operation:  toolqemu.OperationStart,
 		Occurrence: 2,
@@ -112,7 +112,7 @@ func TestGettingStartedStackUpRetriesAfterSecondQEMUStartFailure(t *testing.T) {
 func TestGettingStartedStackUpReportsCleanupFailureAndRetries(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.qemu.AddFault(qemudry.Fault{
 		Operation:  toolqemu.OperationStart,
 		Occurrence: 2,
@@ -165,7 +165,7 @@ func TestGettingStartedStackUpReportsCleanupFailureAndRetries(t *testing.T) {
 func TestGettingStartedStackUpRetainsSimultaneousCleanupFailuresAndRetries(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.qemu.AddFault(qemudry.Fault{
 		Operation:  toolqemu.OperationStart,
 		Occurrence: 1,
@@ -227,7 +227,7 @@ func TestGettingStartedStackUpRetainsSimultaneousCleanupFailuresAndRetries(t *te
 func TestGettingStartedStackUpRetriesAfterSecondTapFailure(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.ip.AddFault(ipdry.Fault{
 		Operation:  toolip.OperationEnsureTap,
 		Occurrence: 2,
@@ -251,7 +251,7 @@ func TestGettingStartedStackUpRetriesAfterSecondTapFailure(t *testing.T) {
 func TestGettingStartedStackUpRetriesReadinessWithoutRestartingMachines(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.ssh.AddFault(sshdry.Fault{
 		Operation:  toolssh.OperationRun,
 		Occurrence: 2,
@@ -285,7 +285,7 @@ func TestGettingStartedStackUpRetriesReadinessWithoutRestartingMachines(t *testi
 func TestGettingStartedStackDownRetriesAfterPartialStop(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.run(t, "stack", "up", "-f", stackPath)
 	fixture.qemu.AddFault(qemudry.Fault{
 		Operation:  toolqemu.OperationStop,

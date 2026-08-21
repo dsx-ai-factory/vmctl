@@ -35,7 +35,7 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
 	fixture.cli.HostReadiness = gettingStartedHostReadiness{}
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 
 	fixture.run(t, "doctor")
 	if !strings.Contains(fixture.stdout.String(), "linux") || !strings.Contains(fixture.stdout.String(), "dry QEMU client") {
@@ -145,7 +145,7 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 func TestGettingStartedSecondNodeJoinsExistingStackNetworkWithDryClients(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
-	stackPath := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	stackPath := testStackPath(t, "getting-started", "stack.yaml")
 	fixture.run(t, "stack", "up", "-f", stackPath)
 
 	data, err := os.ReadFile(stackPath)
@@ -206,7 +206,7 @@ func TestGettingStartedCrossHostCommandsUseDryClients(t *testing.T) {
 		fixture.pairs.EffectiveUID = func() int { return 0 }
 	}
 
-	gettingStarted := repositoryPath(t, "examples", "getting-started", "stack.yaml")
+	gettingStarted := testStackPath(t, "getting-started", "stack.yaml")
 	hostA.run(t, "stack", "up", "-f", gettingStarted)
 	hostA.run(t, "network", "list")
 	assertOutputContains(t, hostA.stdout.String(), "lab")
@@ -215,8 +215,8 @@ func TestGettingStartedCrossHostCommandsUseDryClients(t *testing.T) {
 	assertOutputContains(t, hostB.stdout.String(), "lab")
 	pairGettingStartedNetworks(t, &hostA, &hostB, "lab", "192.0.2.10:51820")
 
-	siteA := repositoryPath(t, "examples", "cross-node-dhcp", "site-a.vm.yaml")
-	siteB := repositoryPath(t, "examples", "cross-node-dhcp", "site-b.vm.yaml")
+	siteA := testStackPath(t, "cross-node-dhcp", "site-a.vm.yaml")
+	siteB := testStackPath(t, "cross-node-dhcp", "site-b.vm.yaml")
 	hostA.run(t, "stack", "up", "-f", siteA)
 	hostB.run(t, "stack", "up", "-f", siteB)
 	pairGettingStartedNetworks(t, &hostA, &hostB, "fabric", "192.0.2.10:51821")
@@ -343,9 +343,9 @@ func assertOutputContains(t *testing.T, output string, values ...string) {
 	}
 }
 
-func repositoryPath(t *testing.T, elements ...string) string {
+func testStackPath(t *testing.T, elements ...string) string {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join(append([]string{"..", ".."}, elements...)...))
+	path, err := filepath.Abs(filepath.Join(append([]string{"testdata"}, elements...)...))
 	if err != nil {
 		t.Fatal(err)
 	}
