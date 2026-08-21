@@ -42,7 +42,7 @@ func TestImageCommandAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, args := range [][]string{{"image"}, {"images"}, {"image", "list"}, {"images", "list"}} {
+	for _, args := range [][]string{{"image"}, {"images"}, {"image", "list"}, {"images", "list"}, {"image", "ls"}, {"images", "ls"}} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			c := New(&stdout, &stderr)

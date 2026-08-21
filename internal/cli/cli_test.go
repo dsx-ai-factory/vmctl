@@ -321,6 +321,28 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestEveryListCommandHasLSAlias(t *testing.T) {
+	root := New(io.Discard, io.Discard).harness()
+	found := 0
+	var visit func([]string, *urfavecli.Command)
+	visit = func(path []string, command *urfavecli.Command) {
+		for _, child := range command.Commands {
+			childPath := append(append([]string(nil), path...), child.Name)
+			if child.Name == "list" {
+				found++
+				if !child.HasName("ls") {
+					t.Errorf("%s does not have alias ls", strings.Join(childPath, " "))
+				}
+			}
+			visit(childPath, child)
+		}
+	}
+	visit([]string{"vm"}, root)
+	if found == 0 {
+		t.Fatal("command tree has no list commands")
+	}
+}
+
 func TestDefaultQEMURuntimeDirUsesXDGRuntimeDir(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", base)
@@ -736,7 +758,7 @@ func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"list", "-q"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"ls", "-q"}); code != 0 {
 		t.Fatalf("ls -q code = %d, stderr = %q", code, stderr.String())
 	}
 	ids := strings.Fields(stdout.String())
@@ -883,7 +905,7 @@ func TestPublishListUnpublishAndForceDestroy(t *testing.T) {
 		t.Fatalf("stored publication = %#v, %v", stored.Publications, err)
 	}
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"publish", "list", "web"}); code != 0 || !strings.Contains(stdout.String(), "127.0.0.1:8888") {
+	if code := c.Run(t.Context(), []string{"publish", "ls", "web"}); code != 0 || !strings.Contains(stdout.String(), "127.0.0.1:8888") {
 		t.Fatalf("publish list code/output = %d %q", code, stdout.String())
 	}
 	if code := c.Run(t.Context(), []string{"destroy", "web"}); code != 1 || !strings.Contains(stderr.String(), "published ports") {
@@ -928,7 +950,7 @@ func TestNetworkCatalogCommands(t *testing.T) {
 		t.Fatalf("network create code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"network", "list"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"network", "ls"}); code != 0 {
 		t.Fatalf("network list code = %d, stderr = %q", code, stderr.String())
 	}
 	for _, want := range []string{"default", "1500", "cluster", "9000"} {
@@ -1267,7 +1289,7 @@ func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
 		var names []string
 		for _, child := range command.Commands {
 			if !child.Hidden {
-				names = append(names, child.Name)
+				names = append(names, child.Names()...)
 			}
 		}
 		if len(names) != 0 {
@@ -1298,6 +1320,22 @@ func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
 		}
 	}
 	check(nil, root)
+}
+
+func TestCompletionFollowsListAliases(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestStore(t, c.Store) })
+	if err := c.Store.Add(t.Context(), domain.Machine{ID: "web-id", Name: "web", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.complete(t.Context(), []string{"publish", "ls", "w"}); code != 0 {
+		t.Fatalf("completion code = %d, stderr = %q", code, stderr.String())
+	}
+	if got, want := stdout.String(), "web\n"; got != want {
+		t.Fatalf("completion = %q, want %q", got, want)
+	}
 }
 
 func TestShellCompletionOffersCommandSeparatorAfterMachine(t *testing.T) {

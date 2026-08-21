@@ -92,6 +92,7 @@ func commandActionFor(operation func(context.Context, *urfavecli.Command) int) u
 func leaf(name, usage, argsUsage string, operation func(context.Context, []string) int, options ...urfavecli.Flag) *urfavecli.Command {
 	return &urfavecli.Command{
 		Name:         name,
+		Aliases:      commandAliases(name),
 		Usage:        usage,
 		ArgsUsage:    argsUsage,
 		Flags:        options,
@@ -103,12 +104,20 @@ func leaf(name, usage, argsUsage string, operation func(context.Context, []strin
 func commandLeaf(name, usage, argsUsage string, operation func(context.Context, *urfavecli.Command) int, options ...urfavecli.Flag) *urfavecli.Command {
 	return &urfavecli.Command{
 		Name:         name,
+		Aliases:      commandAliases(name),
 		Usage:        usage,
 		ArgsUsage:    argsUsage,
 		Flags:        options,
 		Action:       commandActionFor(operation),
 		OnUsageError: frameworkUsageError,
 	}
+}
+
+func commandAliases(name string) []string {
+	if name == "list" {
+		return []string{"ls"}
+	}
+	return nil
 }
 
 func frameworkUsageError(_ context.Context, command *urfavecli.Command, err error, _ bool) error {

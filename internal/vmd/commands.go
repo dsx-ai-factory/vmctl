@@ -3,7 +3,7 @@ package vmd
 import "strings"
 
 var daemonCommands = map[string]struct{}{
-	"create": {}, "list": {}, "clone": {}, "destroy": {},
+	"create": {}, "list": {}, "ls": {}, "clone": {}, "destroy": {},
 	"publish": {}, "unpublish": {}, "run": {},
 	"start": {}, "stop": {}, "restart": {}, "kill": {}, "freeze": {}, "unfreeze": {},
 	"shell": {}, "logs": {}, "health": {}, "inspect": {},

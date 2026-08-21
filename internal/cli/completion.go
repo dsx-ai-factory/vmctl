@@ -98,7 +98,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "publish":
-		if len(args) == 3 && args[1] == "list" {
+		if len(args) == 3 && (args[1] == "list" || args[1] == "ls") {
 			machines, err := c.Store.List(ctx)
 			if err != nil {
 				return c.fail(err)
@@ -206,7 +206,7 @@ func (c *CLI) completeCommandNames(path []string, prefix string) bool {
 	var names []string
 	for _, child := range command.Commands {
 		if !child.Hidden {
-			names = append(names, child.Name)
+			names = append(names, child.Names()...)
 		}
 	}
 	if len(names) == 0 {
@@ -226,7 +226,7 @@ func commandAtPath(root *urfavecli.Command, path []string) *urfavecli.Command {
 	for _, name := range path {
 		var next *urfavecli.Command
 		for _, child := range current.Commands {
-			if child.Name == name {
+			if child.HasName(name) {
 				next = child
 				break
 			}

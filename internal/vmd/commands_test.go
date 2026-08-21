@@ -4,7 +4,7 @@ import "testing"
 
 func TestUsesDaemonSeparatesStatefulAndAdministrativeCommands(t *testing.T) {
 	for _, arguments := range [][]string{
-		{"list"}, {"--state-dir", ".state", "start", "node"},
+		{"list"}, {"ls"}, {"--state-dir", ".state", "start", "node"},
 		{"network", "list", "--state-dir=.state"}, {"stack", "up"}, {"shell", "node"},
 	} {
 		if !UsesDaemon(arguments) {
