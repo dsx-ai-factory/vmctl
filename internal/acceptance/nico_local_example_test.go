@@ -79,7 +79,7 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"network export", "Multus", "Expected Machine", "provision.sh", "12 VMs", "five managed L2 networks", "private point-to-point", "PXE", "scout.efi", "real `dpu-agent`", "standalone Go `nico-hardware-shim`", "verify-agents.sh", "verify-power-control.sh", "192.168.50.0/24", "allow_insecure_discovery", "nico-vm-power-controller"} {
+	for _, want := range []string{"network export", "Multus", "Expected Machine", "provision.sh", "12 VMs", "five managed L2 networks", "private point-to-point", "PXE", "scout.efi", "real `dpu-agent`", "nico-hardware-shim", "nico-dpu-bootstrap", "verify-agents.sh", "verify-power-control.sh", "192.168.50.0/24", "allow_insecure_discovery", "nico-vm-power-controller"} {
 		if !strings.Contains(string(readme), want) {
 			t.Fatalf("NICo local README is missing %q", want)
 		}
@@ -149,7 +149,7 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"build/bin/vm", "shell \"$machine\"", "dd of=\"$staged\"", "for attempt in $(seq 1 60)", "nico-hardware-shim.service", "vm-nico-dpu-agent.service"} {
+	for _, want := range []string{"build/bin/vm", "shell \"$machine\"", "tar -C \"$staged\" -xf -", "for attempt in $(seq 1 60)", "nico-dpu-bootstrap.service", "nico-hardware-shim.service", "vm-nico-dpu-agent.service"} {
 		if !strings.Contains(string(refreshDPUShim), want) {
 			t.Fatalf("NICo local DPU shim refresh is missing %q", want)
 		}

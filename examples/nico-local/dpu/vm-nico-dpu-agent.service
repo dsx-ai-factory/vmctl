@@ -1,8 +1,7 @@
 [Unit]
 Description=Real NICo forge DPU agent (QEMU lab)
-After=network-online.target nico-hardware-shim.service
-Requires=nico-hardware-shim.service
-ConditionPathExists=/var/lib/nico-hardware-shim/agent.env
+After=network-online.target nico-dpu-bootstrap.service nico-hardware-shim.service vm-nico-dhcp-server.service
+Requires=nico-dpu-bootstrap.service nico-hardware-shim.service vm-nico-dhcp-server.service
 
 [Service]
 EnvironmentFile=/etc/vm/environment
@@ -11,13 +10,14 @@ Environment=IGNORE_MGMT_VRF=1
 Environment=NO_DPU_CONTAINERS=true
 Environment=RUST_LOG=info
 ExecStartPre=-/usr/bin/podman rm -f vm-nico-dpu-agent
-ExecStart=/usr/bin/podman run --name vm-nico-dpu-agent --network host --dns 127.0.0.55 --pull=always \
+ExecStart=/usr/bin/podman run --name vm-nico-dpu-agent --network host --pull=always \
   --env IGNORE_MGMT_VRF --env NO_DPU_CONTAINERS --env RUST_LOG \
   --env NVUE_HTTPS_ADDRESS=127.0.0.1:8765 --env NVUE_USERNAME --env NVUE_PASSWORD \
   --volume /var/lib/nico-hardware-shim/forge:/opt/forge:Z \
   --volume /var/lib/nico-hardware-shim/data:/data:Z,ro \
   --volume /var/lib/nico-hardware-shim/hbn:/var/lib/hbn:Z \
   ${NICO_DPU_AGENT_IMAGE} --config-path=/opt/forge/config.toml run \
+  --dhcp-grpc-server=http://127.0.0.1:10079 \
   --hbn-config-mode=nvue-rest \
   --agent-platform-type=containerized --skip-upgrade-check
 ExecStop=-/usr/bin/podman stop -t 10 vm-nico-dpu-agent

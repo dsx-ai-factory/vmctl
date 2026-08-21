@@ -27,11 +27,15 @@ tenant VLAN/VNI behavior.
 ## What really runs, and what is fake
 
 The BMC VMs run NICo's real `bmc-mock` Redfish simulator. The DPU VMs run the
-real `dpu-agent` container built from the pinned NICo Core and runtime images.
+real `dpu-agent` and `forge-dhcp-server` containers built from the pinned NICo
+Core and runtime images.
 The fake boundary is the hardware below that agent:
 
-- the standalone Go `nico-hardware-shim` product implements the HTTPS NVUE
-  calls the agent expects;
+- the standalone Go [`devtech-dpu-shim`](https://github.com/NVIDIA-dev/devtech-dpu-shim)
+  product provides `nico-hardware-shim`, which implements the HTTPS NVUE calls
+  the agent expects;
+- its `nico-dpu-bootstrap` oneshot converts NICo PXE enrollment into the real
+  agent's configuration and synthetic BF3 inventory, then exits;
 - the same Go product's `nico-redfish-overlay` adds the host PXE NIC to the
   Generic AMI BMC, preserves upstream BMC authentication, and routes accepted
   Redfish power actions to the paired vmctl guest;
@@ -43,22 +47,23 @@ The fake boundary is the hardware below that agent:
   inventory;
 - Open vSwitch stands in for HBN and an ASIC dataplane;
 - a stable synthetic hardware-discovery document supplies the DPU inventory;
-- a persistent shim-owned directory tree supplies the real agent's writable
-  `/var/lib/hbn` file boundary; and
+- a DPU-image tmpfiles declaration supplies the real agent's writable
+  `/var/lib/hbn` file layout;
 - VM-provided NoCloud values supply the serial numbers, MACs, NICo endpoints,
   and disposable lab bootstrap credentials.
 
-The hardware shim does not invent a NICo machine identity. On first boot it obtains
-the Core root CA and PXE cloud-init material, enrolls with NICo using the DPU's
-admin lease and interface identity, writes the returned mTLS configuration,
-and starts the real agent under Podman. From that point, registration and agent
-reconciliation cross the real NICo API boundary; only NVUE, hardware, and
-dataplane effects are simulated.
+The bootstrap does not invent a NICo machine identity. On first boot it obtains
+the Core root CA and interface identity from NICo PXE, writes the inputs needed
+by the real agent, and exits. Systemd then starts the agent under Podman. From
+that point, registration and reconciliation cross the real NICo API boundary;
+only NVUE, hardware, and dataplane effects are simulated.
 
 The generated agent configuration sets HBN `skip-reload = true`: the real
-agent still produces the same NICo-owned support files and NVUE requests, but
-does not invoke BlueField `supervisorctl`/`crictl` reload paths that have no
-physical HBN process behind them in this VM.
+agent still emits the same NVUE requests but does not invoke BlueField
+`supervisorctl`/`crictl` reload paths that have no physical HBN process behind
+them in this VM. Instead, the agent sends DHCP configuration and reloads over
+gRPC to the real `forge-dhcp-server`. OVS exposes one internal `pf0hpf_if` port
+so that server can answer only its paired host's DHCP broadcasts.
 
 The host discovery boundary is intentionally smaller than a production Scout
 image. A production Scout inventories GPUs, TPMs, firmware, disks, and PCIe
@@ -87,13 +92,12 @@ VNI. Hosts on different VPCs therefore cannot join each other's L2 domain.
 The image treats the explicit registry in `NICO_DPU_AGENT_IMAGE` as an insecure
 Podman registry, which is appropriate only for this host-local HTTP registry.
 The real agent reaches NICo's TLS gRPC listener at
-`https://carbide-api.forge:1079`. The hardware shim keeps that on-link
-`10.120.0.176` destination on `fabric0`. The Go hardware shim serves the
-agent's `.forge` DNS records on `127.0.0.55`; in particular,
-`carbide-pxe.forge` resolves directly to the PXE pod's static Multus address,
-`192.168.49.202`, because the host-exported bridge does not traverse the
-cluster's DNS LoadBalancer address. Only off-fabric bootstrap destinations are
-routed through the admin gateway.
+`https://carbide-api.forge:1079`, whose `10.120.0.176` address is directly
+connected through `fabric0`. The DPU image supplies static lab-only
+`.forge` host aliases; in particular, `carbide-pxe.forge` resolves directly to
+the PXE pod's static Multus address, `192.168.49.202`, because the host-exported
+bridge does not traverse the cluster's DNS LoadBalancer address. The Go shim
+does not run a DNS server or manage routes.
 
 ## How the PXE trick works
 
@@ -116,7 +120,7 @@ chain:
    Ubuntu's `qemu-block-extra` package, which provides the HTTP block driver.
 5. The installer reboots. QEMU's one-shot network boot then falls through to
    disk, where the behavioral image consumes the still-attached NoCloud seed
-   and starts the Go hardware shim and real agent.
+   and starts the Go bootstrap, hardware shim, and real agent.
 
 That `scout.efi` alias is exclusively a blank-DPU installer. The DHCP relay
 keeps a separate allowlist for its three `…:00:03` DPU MACs, so a host
@@ -233,10 +237,16 @@ neither setting belongs in a production site.
 The host needs Linux/KVM, OVMF at `/usr/share/ovmf/OVMF.fd`, Packer 1.14 or
 newer, Docker Buildx, a registry on host port 5000, MicroK8s, Multus, `jq`,
 `just`, `make`, and roughly 20 GiB of available RAM. A checkout of the
-standalone Go product is expected at the sibling path
-`../nico-hardware-shim`; set `NICO_HARDWARE_SHIM_SOURCE` to use another
-checkout. The NICo source tree is required
-for its iPXE, mkosi qcow-imager profile, `bmc-mock`, and agent packaging files.
+standalone Go [`devtech-dpu-shim`](https://github.com/NVIDIA-dev/devtech-dpu-shim)
+product is expected at the sibling path `../nico-hardware-shim`:
+
+```sh
+git clone https://github.com/NVIDIA-dev/devtech-dpu-shim.git ../nico-hardware-shim
+```
+
+Set `NICO_HARDWARE_SHIM_SOURCE` to use another checkout. The NICo source tree
+is required for its iPXE, mkosi qcow-imager profile, `bmc-mock`, and agent
+packaging files.
 If that checkout has unpopulated vendor submodules, the artifact builder uses
 a populated sibling `infra-controller` checkout, or the path named by
 `NICO_LOCAL_PXE_VENDOR_SOURCE`, for the iPXE and mkosi tool trees only.
@@ -256,9 +266,10 @@ just install-system
 
 ## Build, start, export, and attach
 
-The one-command path builds missing simulator/agent containers, builds all VM
-images through vmctl, builds the PXE artifact container, starts 12 VMs, exports
-five bridges, attaches NICo, and performs the pre-provision checks:
+The one-command path builds missing simulator, agent, and DHCP-server
+containers, builds all VM images through vmctl, builds the PXE artifact
+container, starts 12 VMs, exports five bridges, attaches NICo, and performs the
+pre-provision checks:
 
 ```sh
 VM_BIN=/usr/local/bin/vm \
@@ -273,11 +284,14 @@ artifacts are reused where possible. The individual commands are:
 ```sh
 ./examples/nico-local/build-bmc-mock.sh /path/to/infra-controller
 ./examples/nico-local/build-dpu-agent.sh
+./examples/nico-local/build-dhcp-server.sh
 
 export NICO_HARDWARE_SHIM_SOURCE=/home/awrenn/Projects/nico-hardware-shim
 just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-amd64
 export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-hardware-shim"
 export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
+export PKR_VAR_nico_dpu_bootstrap_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-dpu-bootstrap"
+export PKR_VAR_nico_dpu_bootstrap_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-dpu-bootstrap.service"
 export PKR_VAR_nico_host_discovery_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-host-discovery"
 export PKR_VAR_nico_host_discovery_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-host-discovery.service"
 export PKR_VAR_nico_redfish_overlay_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-redfish-overlay"
@@ -285,6 +299,7 @@ export PKR_VAR_nico_redfish_overlay_service="$NICO_HARDWARE_SHIM_SOURCE/packagin
 
 export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local
 export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
+export NICO_LOCAL_DHCP_SERVER_IMAGE=10.0.2.2:5000/nico/forge-dhcp-server:nico-local
 /usr/local/bin/vm --state-dir .state build -t nico-local/dpu-os \
   examples/nico-local/dpu
 /usr/local/bin/vm --state-dir .state stack build -f examples/nico-local/vm.yaml

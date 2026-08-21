@@ -11,11 +11,17 @@ guest_status() {
   machine=$1
   "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sh -ec '
     test -f /run/nico-hardware-shim-ready
+    systemctl is-active --quiet nico-dpu-bootstrap.service
     systemctl is-active --quiet nico-hardware-shim.service
-    ip -4 -o address show dev admin0 | grep -F "inet 192.168.49."
-    curl --fail --silent --show-error --insecure \
-      --header "Authorization: Bearer nico-local-dpu" \
-      https://127.0.0.1:8765/v1/status
+    systemctl is-active --quiet vm-nico-dhcp-server.service
+    systemctl is-active --quiet vm-nico-dpu-agent.service
+    ip -4 -o address show dev admin0 | grep -F "inet 192.168.49." >/dev/null
+    machine_id=$(sudo -n openssl x509 \
+      -in /var/lib/nico-hardware-shim/forge/machine_cert.pem \
+      -noout -ext subjectAltName |
+      sed -n "s|.*URI:spiffe://[^/]*/[^/]*/machine/\([a-z0-9]*\).*|\1|p")
+    test -n "$machine_id"
+    printf "%s\n" "$machine_id"
   '
 }
 
@@ -24,12 +30,8 @@ for number in 1 2 3; do
   deadline=$(( $(date +%s) + WAIT_SECONDS ))
   while :; do
     status=$(guest_status "$machine" 2>/dev/null || true)
-    json=$(printf '%s\n' "$status" | tail -n 1)
-    if printf '%s' "$json" | jq -e '
-      .agent.active == true and
-      (.agent.machine_id | type == "string" and length > 0)
-    ' >/dev/null 2>&1; then
-      machine_id=$(printf '%s' "$json" | jq -r .agent.machine_id)
+    machine_id=$(printf '%s\n' "$status" | tail -n 1)
+    if [ -n "$machine_id" ]; then
       echo "$machine: real dpu-agent active and enrolled as $machine_id"
       break
     fi

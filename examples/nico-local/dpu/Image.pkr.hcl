@@ -28,6 +28,16 @@ variable "nico_hardware_shim_service" {
   default = "../../../../nico-hardware-shim/packaging/systemd/nico-hardware-shim.service"
 }
 
+variable "nico_dpu_bootstrap_binary" {
+  type    = string
+  default = "../../../../nico-hardware-shim/build/bin/nico-dpu-bootstrap"
+}
+
+variable "nico_dpu_bootstrap_service" {
+  type    = string
+  default = "../../../../nico-hardware-shim/packaging/systemd/nico-dpu-bootstrap.service"
+}
+
 source "qemu" "dpu" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
   iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
@@ -129,10 +139,11 @@ build {
           : "$${DPU_FABRIC_PEER_IP:?DPU_FABRIC_PEER_IP is required in agent mode}"
           : "$${DPU_ADMIN_MAC:?DPU_ADMIN_MAC is required in agent mode}"
           : "$${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required in agent mode}"
-          : "$${DPU_BOOTSTRAP_TOKEN:?DPU_BOOTSTRAP_TOKEN is required in agent mode}"
           : "$${NICO_CORE_API:?NICO_CORE_API is required in agent mode}"
           : "$${NICO_PXE_URL:?NICO_PXE_URL is required in agent mode}"
+          : "$${NICO_DNS_ADDRESSES:?NICO_DNS_ADDRESSES is required in agent mode}"
           : "$${NICO_DPU_AGENT_IMAGE:?NICO_DPU_AGENT_IMAGE is required in agent mode}"
+          : "$${NICO_DHCP_SERVER_IMAGE:?NICO_DHCP_SERVER_IMAGE is required in agent mode}"
           : "$${NVUE_USERNAME:?NVUE_USERNAME is required in agent mode}"
           : "$${NVUE_PASSWORD:?NVUE_PASSWORD is required in agent mode}"
           agent_registry=$${NICO_DPU_AGENT_IMAGE%%/*}
@@ -153,6 +164,27 @@ build {
           esac
           ip address flush dev fabric0
           ip address add "$fabric_address" dev fabric0
+          cat >/etc/systemd/network/00-vm-nico-admin.link <<EOF
+      [Match]
+      MACAddress=$DPU_ADMIN_MAC
+
+      [Link]
+      Name=admin0
+      EOF
+          cat >/etc/systemd/network/00-vm-nico-fabric.link <<EOF
+      [Match]
+      MACAddress=$DPU_FABRIC_MAC
+
+      [Link]
+      Name=fabric0
+      EOF
+          cat >/etc/systemd/network/00-vm-nico-host.link <<EOF
+      [Match]
+      MACAddress=$DPU_HOST_MAC
+
+      [Link]
+      Name=host0
+      EOF
           cat >/etc/systemd/network/00-vm-nico-fabric.network <<EOF
       [Match]
       Name=fabric0
@@ -177,12 +209,17 @@ build {
             printf '%s\n' '10.120.0.176 carbide-api.forge nico-api.lab.nico' >>/etc/hosts
           grep -q '[[:space:]]carbide-pxe\.forge\([[:space:]]\|$\)' /etc/hosts ||
             printf '%s\n' '192.168.49.202 carbide-pxe.forge carbide-pxe' >>/etc/hosts
+          if ! grep -q '[[:space:]]carbide-ntp\.forge\([[:space:]]\|$\)' /etc/hosts; then
+            for ntp_address in $(printf '%s' "$${NICO_NTP_DNS_ADDRESSES:-}" | tr ',' ' '); do
+              printf '%s %s\n' "$ntp_address" carbide-ntp.forge >>/etc/hosts
+            done
+          fi
           ovs-vsctl --if-exists del-br "$DPU_BRIDGE"
           ovs-vsctl --if-exists del-br br-vpc
           export DPU_FABRIC_IP=$${fabric_address%/*}
           printf 'DPU_FABRIC_IP=%s\nDPU_ADMIN_CIDR=%s\nDPU_ADMIN_GATEWAY=%s\n' \
             "$DPU_FABRIC_IP" "$DPU_ADMIN_CIDR" "$DPU_ADMIN_GATEWAY" >>/etc/vm/environment
-          systemctl enable --now nico-hardware-shim.service
+          systemctl enable --now nico-hardware-shim.service nico-dpu-bootstrap.service vm-nico-dpu-agent.service
           ;;
         *)
           echo "unsupported DPU_CONTROL_MODE: $DPU_CONTROL_MODE" >&2
@@ -224,8 +261,28 @@ build {
   }
 
   provisioner "file" {
+    source      = var.nico_dpu_bootstrap_binary
+    destination = "/tmp/nico-dpu-bootstrap"
+  }
+
+  provisioner "file" {
+    source      = var.nico_dpu_bootstrap_service
+    destination = "/tmp/nico-dpu-bootstrap.service"
+  }
+
+  provisioner "file" {
     source      = "vm-nico-dpu-agent.service"
     destination = "/tmp/vm-nico-dpu-agent.service"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-dhcp-server.service"
+    destination = "/tmp/vm-nico-dhcp-server.service"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-agent-filesystem.conf"
+    destination = "/tmp/vm-nico-agent-filesystem.conf"
   }
 
   provisioner "shell" {
@@ -239,9 +296,14 @@ build {
       "sudo install -d -m 0755 /usr/local/libexec",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim",
+      "sudo install -m 0755 /tmp/nico-dpu-bootstrap /usr/local/bin/nico-dpu-bootstrap",
       "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
       "sudo install -m 0644 /tmp/nico-hardware-shim.service /etc/systemd/system/nico-hardware-shim.service",
+      "sudo install -m 0644 /tmp/nico-dpu-bootstrap.service /etc/systemd/system/nico-dpu-bootstrap.service",
       "sudo install -m 0644 /tmp/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dpu-agent.service",
+      "sudo install -m 0644 /tmp/vm-nico-dhcp-server.service /etc/systemd/system/vm-nico-dhcp-server.service",
+      "sudo install -m 0644 /tmp/vm-nico-agent-filesystem.conf /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf",
+      "sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf",
       "sudo install -d -m 0700 /etc/nico-hardware-shim",
       "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=nico-hardware-shim -keyout /etc/nico-hardware-shim/tls.key -out /etc/nico-hardware-shim/tls.crt",
       "sudo chmod 0600 /etc/nico-hardware-shim/tls.key",
