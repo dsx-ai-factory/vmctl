@@ -147,6 +147,7 @@ func (w *fakeReadyWaiter) Wait(_ context.Context, machine domain.Machine) error 
 
 type fakeProbeRunner struct {
 	observation   domain.ProbeObservation
+	err           error
 	checks, waits int
 }
 
@@ -164,7 +165,7 @@ func (r *fakeProbeRunner) Check(_ context.Context, machine domain.Machine, kind 
 		result.BootID = machine.Runtime.BootID
 	}
 	result.ObservedAt = time.Now().UTC()
-	return result, nil
+	return result, r.err
 }
 func (r *fakeProbeRunner) Wait(ctx context.Context, machine domain.Machine, kind string) (domain.ProbeObservation, error) {
 	r.waits++
@@ -1048,6 +1049,56 @@ func TestHealthWaitReportsProgress(t *testing.T) {
 	}
 	if got, want := stderr.String(), "Waiting for vm node to be healthy...\n"; got != want {
 		t.Fatalf("health progress = %q, want %q", got, want)
+	}
+}
+
+func TestHealthRendersProbeErrorAndPersistsObservation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	c.Reconciler = nil
+	probeErr := &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "machine health could not be checked",
+		Fields: []diagnostic.Field{
+			{Label: "machine", Value: "node"},
+			{Label: "check", Value: "SSH"},
+			{Label: "reason", Value: "OpenSSH client is unavailable"},
+		},
+		Hint: "install an OpenSSH client and retry",
+	}
+	c.Probes = &fakeProbeRunner{
+		observation: domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "SSH client could not be started"},
+		err:         probeErr,
+	}
+	machine := domain.Machine{
+		ID: "node-id", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{BootID: "boot"},
+		Probes:  &domain.ProbeRegistration{Health: &domain.ProbeSpec{Provider: "ssh"}},
+	}
+	if err := c.Store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run(t.Context(), []string{"health", "node"}); code != 1 {
+		t.Fatalf("health code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
+	}
+	want := "vm: machine health could not be checked\n" +
+		"  machine: node\n" +
+		"  check: SSH\n" +
+		"  reason: OpenSSH client is unavailable\n" +
+		"  hint: install an OpenSSH client and retry\n"
+	if stderr.String() != want {
+		t.Fatalf("health stderr = %q, want %q", stderr.String(), want)
+	}
+	if stdout.String() != "" {
+		t.Fatalf("health stdout = %q, want no summary after terminal probe error", stdout.String())
+	}
+	saved, err := c.Store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.HealthObservation == nil || saved.HealthObservation.Status != domain.ProbeUnavailable || saved.HealthObservation.Detail != "SSH client could not be started" || saved.HealthObservation.BootID != "boot" {
+		t.Fatalf("saved health observation = %#v", saved.HealthObservation)
 	}
 }
 

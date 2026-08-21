@@ -299,10 +299,16 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 			}
 			cancel()
 			if saveErr := c.saveObservation(ctx, machine.ID, observation); saveErr != nil {
+				if err != nil {
+					return c.fail(diagnostic.WithRelated(err, saveErr))
+				}
 				return c.fail(saveErr)
 			}
+			if err != nil {
+				return c.fail(err)
+			}
 			status, detail = string(observation.Status), observation.Detail
-			if err != nil || observation.Status != domain.ProbeHealthy {
+			if observation.Status != domain.ProbeHealthy {
 				failed = true
 			}
 		}
