@@ -57,12 +57,20 @@ confirmations, binary image streams, exit status, project configuration, and
 relative paths therefore retain the foreground CLI's behavior. Request values
 are neither written to daemon logs nor persisted by the transport.
 
-The daemon re-executes its own binary for each accepted command. Workers are
-bounded by the daemon request and remain in the daemon's user-service cgroup;
-detached QEMU and network-anchor processes survive a daemon restart because the
-unit uses `KillMode=process`. The next command reconciles durable SQLite intent
-against the surviving runtime before mutation. Stopping the whole user service
-manager or user slice can still stop those runtime processes.
+The daemon dispatches each accepted command independently and re-executes its
+own binary for the request. Workers can therefore overlap while they perform
+builds, wait for readiness, follow logs, or run interactive sessions. Each
+SQLite read or write transaction holds the state directory's `state.lock`, so
+database access is serialized across worker processes without holding the lock
+for the worker's entire lifetime. Requests using different state directories
+remain independent.
+
+Workers are bounded by the daemon request and remain in the daemon's
+user-service cgroup; detached QEMU and network-anchor processes survive a
+daemon restart because the unit uses `KillMode=process`. The next command
+reconciles durable SQLite intent against the surviving runtime before mutation.
+Stopping the whole user service manager or user slice can still stop those
+runtime processes.
 
 For BMC control after logout and automatic daemon startup after host reboot,
 the host administrator must explicitly enable lingering for the VM owner:

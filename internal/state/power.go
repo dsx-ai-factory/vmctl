@@ -61,11 +61,7 @@ updated_at = excluded.updated_at`, bmcMachineID, targetMachineID, formatted, for
 // saved BMC CID. The daemon separately reconciles and verifies that this BMC is
 // the live peer before using the result.
 func (s *Store) PowerBindingForCID(ctx context.Context, cid uint32) (domain.PowerBinding, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return domain.PowerBinding{}, err
-	}
-	return withRead(ctx, db, func(r sqlRunner) (domain.PowerBinding, error) {
+	return readStore(ctx, s, func(r sqlRunner) (domain.PowerBinding, error) {
 		var binding domain.PowerBinding
 		var createdAt, updatedAt string
 		err := r.QueryRowContext(ctx, `SELECT binding.bmc_machine_id,
@@ -94,11 +90,7 @@ WHERE bmc.vsock_cid = ?`, cid).Scan(
 }
 
 func (s *Store) ListPowerBindings(ctx context.Context) ([]domain.PowerBinding, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return withRead(ctx, db, func(r sqlRunner) (bindings []domain.PowerBinding, returnErr error) {
+	return readStore(ctx, s, func(r sqlRunner) (bindings []domain.PowerBinding, returnErr error) {
 		rows, err := r.QueryContext(ctx, `SELECT bmc_machine_id, target_machine_id,
 created_at, updated_at FROM power_bindings ORDER BY created_at, bmc_machine_id`)
 		if err != nil {

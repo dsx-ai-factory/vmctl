@@ -108,6 +108,81 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 	}
 }
 
+func TestDaemonDispatchesAcceptedCommandsConcurrently(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	markers := filepath.Join(root, "markers")
+	if err := os.Mkdir(markers, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	worker := filepath.Join(root, "worker")
+	workerScript := "#!/bin/sh\n" +
+		"marker_dir=$VM_DAEMON_CONCURRENCY_MARKERS\n" +
+		": > \"$marker_dir/$2\"\n" +
+		"attempt=0\n" +
+		"while [ ! -e \"$marker_dir/one\" ] || [ ! -e \"$marker_dir/two\" ]; do\n" +
+		"  attempt=$((attempt + 1))\n" +
+		"  if [ \"$attempt\" -ge 100 ]; then exit 9; fi\n" +
+		"  sleep 0.02\n" +
+		"done\n"
+	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	serverContext, cancelServer := context.WithCancel(t.Context())
+	server := &Server{SocketPath: socketPath, Executable: func() (string, error) { return worker, nil }, EffectiveUID: os.Geteuid}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(serverContext) }()
+	defer func() {
+		cancelServer()
+		select {
+		case err := <-serverDone:
+			if err != nil {
+				t.Errorf("server shutdown: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("server did not stop")
+		}
+	}()
+	waitForSocket(t, socketPath)
+
+	input := openTestStream(t, filepath.Join(root, "input"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	output := openTestStream(t, filepath.Join(root, "output"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	errorOutput := openTestStream(t, filepath.Join(root, "error"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	type commandResult struct {
+		name string
+		code int
+		err  error
+	}
+	results := make(chan commandResult, 2)
+	ctx, cancelRequests := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancelRequests()
+	for _, name := range []string{"one", "two"} {
+		go func(name string) {
+			client := &Client{
+				SocketPath:     socketPath,
+				StateDirectory: filepath.Join(root, "state"),
+				Getwd:          func() (string, error) { return root, nil },
+				Environ: func() []string {
+					return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_CONCURRENCY_MARKERS=" + markers}
+				},
+			}
+			code, err := client.Execute(ctx, []string{"list", name}, input, output, errorOutput)
+			results <- commandResult{name: name, code: code, err: err}
+		}(name)
+	}
+	for range 2 {
+		result := <-results
+		if result.err != nil || result.code != 0 {
+			t.Errorf("%s command = exit %d, %v; want success", result.name, result.code, result.err)
+		}
+	}
+}
+
 func TestClientReportsMissingDaemonWithSetupHint(t *testing.T) {
 	root := t.TempDir()
 	client := &Client{SocketPath: filepath.Join(root, "missing.sock")}

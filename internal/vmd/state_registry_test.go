@@ -1,9 +1,11 @@
 package vmd
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 )
 
@@ -31,5 +33,38 @@ func TestFileStateRegistryPersistsSortedOwnerOnlyDirectories(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("registry permissions = %o, want 600", info.Mode().Perm())
+	}
+}
+
+func TestFileStateRegistrySerializesConcurrentRegistrations(t *testing.T) {
+	root := t.TempDir()
+	registry := &FileStateRegistry{Path: filepath.Join(root, "config", "vm", "daemon-state-dirs.json")}
+	const count = 16
+	errorsByRegistration := make(chan error, count)
+	want := make([]string, 0, count)
+	var registrations sync.WaitGroup
+	registrations.Add(count)
+	for index := 0; index < count; index++ {
+		directory := filepath.Join(root, fmt.Sprintf("state-%02d", index))
+		want = append(want, directory)
+		go func() {
+			defer registrations.Done()
+			errorsByRegistration <- registry.Register(directory)
+		}()
+	}
+	registrations.Wait()
+	close(errorsByRegistration)
+	for err := range errorsByRegistration {
+		if err != nil {
+			t.Fatalf("Register() error = %v", err)
+		}
+	}
+
+	directories, err := registry.Directories()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(directories, want) {
+		t.Fatalf("directories = %#v, want %#v", directories, want)
 	}
 }

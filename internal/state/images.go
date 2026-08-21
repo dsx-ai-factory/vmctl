@@ -361,11 +361,7 @@ updated_at = excluded.updated_at`, image.Tag, image.ID, formatTime(image.Created
 }
 
 func (s *Store) ListImages(ctx context.Context) ([]domain.Image, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return withRead(ctx, db, func(r sqlRunner) ([]domain.Image, error) { return listImages(ctx, r) })
+	return readStore(ctx, s, func(r sqlRunner) ([]domain.Image, error) { return listImages(ctx, r) })
 }
 
 func (s *Store) ResolveImage(ctx context.Context, target string) (domain.Image, error) {
@@ -447,15 +443,11 @@ func (s *Store) RemoveImage(ctx context.Context, target string) ([]domain.Image,
 // InspectImageRemoval resolves the exact image versions and dependent machines
 // that removal would affect without mutating the catalog.
 func (s *Store) InspectImageRemoval(ctx context.Context, target string) ([]domain.Image, []identifier.Candidate, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
 	type result struct {
 		images   []domain.Image
 		blockers []identifier.Candidate
 	}
-	inspected, err := withRead(ctx, db, func(runner sqlRunner) (result, error) {
+	inspected, err := readStore(ctx, s, func(runner sqlRunner) (result, error) {
 		images, err := listImages(ctx, runner)
 		if err != nil {
 			return result{}, err
@@ -539,11 +531,7 @@ func (s *Store) PruneImages(ctx context.Context) ([]domain.Image, error) {
 // InspectImagePrune returns the exact unused non-current versions a prune
 // would remove without mutating the catalog.
 func (s *Store) InspectImagePrune(ctx context.Context) ([]domain.Image, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return withRead(ctx, db, func(runner sqlRunner) ([]domain.Image, error) {
+	return readStore(ctx, s, func(runner sqlRunner) ([]domain.Image, error) {
 		images, err := listImages(ctx, runner)
 		if err != nil {
 			return nil, err

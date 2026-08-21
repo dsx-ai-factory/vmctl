@@ -10,11 +10,7 @@ import (
 )
 
 func (s *Store) ListNetworkPairs(ctx context.Context) ([]domain.NetworkPair, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return withRead(ctx, db, func(r sqlRunner) ([]domain.NetworkPair, error) {
+	return readStore(ctx, s, func(r sqlRunner) ([]domain.NetworkPair, error) {
 		return queryNetworkPairs(ctx, r, `SELECT `+networkPairColumns+` FROM network_pairs ORDER BY created_at, id`)
 	})
 }
@@ -41,11 +37,9 @@ func (s *Store) NetworkPair(ctx context.Context, target string) (domain.NetworkP
 }
 
 func (s *Store) NetworkPairForNetwork(ctx context.Context, networkID string) (domain.NetworkPair, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return domain.NetworkPair{}, err
-	}
-	pairs, err := queryNetworkPairs(ctx, db, `SELECT `+networkPairColumns+` FROM network_pairs WHERE local_network_id = ?`, networkID)
+	pairs, err := readStore(ctx, s, func(r sqlRunner) ([]domain.NetworkPair, error) {
+		return queryNetworkPairs(ctx, r, `SELECT `+networkPairColumns+` FROM network_pairs WHERE local_network_id = ?`, networkID)
+	})
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +27,7 @@ type Server struct {
 	Stderr       io.Writer
 	Registry     StateRegistry
 	Power        PowerServer
+	warningMu    sync.Mutex
 }
 
 func NewServer(stderr io.Writer) *Server {
@@ -83,9 +85,14 @@ func (s *Server) Serve(ctx context.Context) (returnErr error) {
 	if err := os.Chmod(socketPath, 0o600); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon socket cannot be protected", Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}, {Label: "expected permissions", Value: "0600"}}, Cause: err}
 	}
+	var handlers sync.WaitGroup
+	defer handlers.Wait()
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
+	requestFailure := make(chan error, 1)
 	var powerResult chan error
 	powerResultRead := false
-	powerCtx, cancelPower := context.WithCancel(ctx)
+	powerCtx, cancelPower := context.WithCancel(serveCtx)
 	defer func() {
 		cancelPower()
 		if powerResult != nil && !powerResultRead {
@@ -108,7 +115,7 @@ func (s *Server) Serve(ctx context.Context) (returnErr error) {
 		}()
 	}
 
-	stopAccept := context.AfterFunc(ctx, func() {
+	stopAccept := context.AfterFunc(serveCtx, func() {
 		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
 			log.Printf("vm daemon: close listener after cancellation: %v", closeErr)
 		}
@@ -117,6 +124,11 @@ func (s *Server) Serve(ctx context.Context) (returnErr error) {
 	for {
 		connection, err := listener.AcceptUnix()
 		if err != nil {
+			select {
+			case requestErr := <-requestFailure:
+				return requestErr
+			default:
+			}
 			if powerResult != nil {
 				select {
 				case powerErr := <-powerResult:
@@ -127,22 +139,50 @@ func (s *Server) Serve(ctx context.Context) (returnErr error) {
 				default:
 				}
 			}
-			if context.Cause(ctx) != nil || errors.Is(err, net.ErrClosed) {
+			if context.Cause(serveCtx) != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon cannot accept requests", Fields: []diagnostic.Field{{Label: "socket", Value: socketPath}}, Cause: err}
 		}
-		if err := s.handleConnection(ctx, connection, uid); err != nil {
-			if s.Stderr != nil {
-				if _, writeErr := fmt.Fprintf(s.Stderr, "vm daemon: warning: request could not be completed: %v\n", err); writeErr != nil {
-					return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon warning cannot be written", Cause: errors.Join(err, writeErr)}
+		handlers.Add(1)
+		go func(connection *net.UnixConn) {
+			defer handlers.Done()
+			if err := s.handleConnection(serveCtx, connection, uid); err != nil {
+				if warningErr := s.writeRequestWarning(err); warningErr != nil {
+					select {
+					case requestFailure <- warningErr:
+						if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+							log.Printf("vm daemon: close listener after warning failure: %v", closeErr)
+						}
+					default:
+						log.Printf("vm daemon: additional request warning failure: %v", warningErr)
+					}
 				}
 			}
-		}
+		}(connection)
 	}
 }
 
+func (s *Server) writeRequestWarning(requestErr error) error {
+	if s.Stderr == nil {
+		log.Printf("vm daemon: warning: request could not be completed: %v", requestErr)
+		return nil
+	}
+	s.warningMu.Lock()
+	defer s.warningMu.Unlock()
+	if _, err := fmt.Fprintf(s.Stderr, "vm daemon: warning: request could not be completed: %v\n", requestErr); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon warning cannot be written", Cause: errors.Join(requestErr, err)}
+	}
+	return nil
+}
+
 func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn, uid int) (returnErr error) {
+	stopCancellation := context.AfterFunc(ctx, func() {
+		if deadlineErr := connection.SetDeadline(time.Now()); deadlineErr != nil && !errors.Is(deadlineErr, net.ErrClosed) {
+			log.Printf("vm daemon: interrupt request after cancellation: %v", deadlineErr)
+		}
+	})
+	defer stopCancellation()
 	defer func() {
 		if closeErr := connection.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
 			returnErr = errors.Join(returnErr, fmt.Errorf("close request connection: %w", closeErr))

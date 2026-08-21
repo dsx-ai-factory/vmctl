@@ -233,9 +233,10 @@ Authority is divided as follows:
 - Passing the caller environment preserves current CLI behavior but expands
   which plaintext values enter a daemon worker. The transport must never log
   or persist them and must retain current secret-handling rules.
-- Whole-command workers do not inherently provide fair scheduling or
-  per-machine locking. A blocked interactive request could starve live power
-  unless the broker has a separate bounded lane.
+- Concurrent whole-command workers do not inherently provide fair scheduling
+  or per-machine locking. The separate BMC lane and transaction-scoped state
+  lock prevent an interactive request from monopolizing dispatch or SQLite,
+  but lifecycle effects still require deterministic per-machine exclusion.
 - AF_VSOCK peer CID is runtime identity, not durable identity. Reconciliation
   must reject ambiguity, stopped/recreated callers, and stale observations.
 - Direct-QEMU restart has unavoidable process-observation races. Operation
@@ -257,8 +258,9 @@ Authority is divided as follows:
   its config drive.
 - Per-machine transient service versus scope layout for QEMU and per-network
   anchors, including names, cleanup, reconciliation, and user-manager restart.
-- Fairness and exclusion implementation between general CLI workers and the
-  live BMC lane.
+- Whether transaction-lock fairness needs an explicit queue or observability
+  beyond the current bounded retry, and how lifecycle exclusion is shared
+  between general CLI workers and the live BMC lane.
 - Whether live acceptance should require lingering and host-reboot coverage in
   its fast tier or only in the privileged tier. Setup reports status and never
   changes lingering policy.

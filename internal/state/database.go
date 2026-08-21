@@ -27,8 +27,10 @@ type Store struct {
 	dir string
 
 	mu        sync.Mutex
+	accessMu  sync.Mutex
 	db        *sql.DB
 	directory *os.File
+	lock      *os.File
 }
 
 type sudoOwner struct {
@@ -67,15 +69,21 @@ func MustNew(dir string) *Store {
 func (s *Store) Dir() string { return s.dir }
 
 func (s *Store) Close() error {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.db == nil {
+		var cleanup []error
 		if s.directory != nil {
-			err := s.directory.Close()
+			cleanup = append(cleanup, s.directory.Close())
 			s.directory = nil
-			return err
 		}
-		return nil
+		if s.lock != nil {
+			cleanup = append(cleanup, s.lock.Close())
+			s.lock = nil
+		}
+		return errors.Join(cleanup...)
 	}
 	err := s.db.Close()
 	s.db = nil
@@ -87,6 +95,12 @@ func (s *Store) Close() error {
 			err = closeErr
 		}
 		s.directory = nil
+	}
+	if s.lock != nil {
+		if closeErr := s.lock.Close(); err == nil {
+			err = closeErr
+		}
+		s.lock = nil
 	}
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, databaseName)}, {Label: "stage", Value: "close database or restore invoking-user ownership"}, {Label: "reason", Value: normalizedDatabaseReason(err)}}, Cause: err}
@@ -147,6 +161,7 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 	}
 	keepDirectory := false
 	var lock, databaseFile *os.File
+	keepLock := false
 	locked := false
 	defer func() {
 		var cleanupErrors []error
@@ -156,7 +171,7 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 		if locked {
 			cleanupErrors = append(cleanupErrors, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
 		}
-		if lock != nil {
+		if lock != nil && !keepLock {
 			cleanupErrors = append(cleanupErrors, lock.Close())
 		}
 		if !keepDirectory {
@@ -245,8 +260,14 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 	if err := s.restoreSudoOwnership(); err != nil {
 		return nil, diagnostic.WithRelated(err, db.Close())
 	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		return nil, diagnostic.WithRelated(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database lock cannot be released after initialization", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}}, Cause: err}, db.Close())
+	}
+	locked = false
 	s.directory = directory
+	s.lock = lock
 	keepDirectory = true
+	keepLock = true
 	database = db
 	return database, nil
 }
@@ -542,5 +563,59 @@ func (s *Store) write(ctx context.Context, fn func(*sql.Conn) error) error {
 	if err != nil {
 		return err
 	}
-	return withImmediate(ctx, db, fn)
+	return s.withDatabaseLock(ctx, func() error { return withImmediate(ctx, db, fn) })
+}
+
+func readStore[T any](ctx context.Context, store *Store, fn func(sqlRunner) (T, error)) (result T, err error) {
+	db, err := store.database(ctx)
+	if err != nil {
+		return result, err
+	}
+	err = store.withDatabaseLock(ctx, func() error {
+		var readErr error
+		result, readErr = withRead(ctx, db, fn)
+		return readErr
+	})
+	return result, err
+}
+
+func (s *Store) withDatabaseLock(ctx context.Context, operation func() error) (returnErr error) {
+	s.accessMu.Lock()
+	defer s.accessMu.Unlock()
+	if s.lock == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "state database lock is unavailable", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}}}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := syscall.Flock(int(s.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database is busy", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "timeout", Value: "5s"}}, Hint: "wait for the other vm operation to finish and retry", Cause: err}
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return statePathError("state database lock wait was canceled", filepath.Join(s.dir, lockName), ctx.Err())
+		case <-timer.C:
+		}
+	}
+	defer func() {
+		if unlockErr := syscall.Flock(int(s.lock.Fd()), syscall.LOCK_UN); unlockErr != nil {
+			cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database lock cannot be released", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}}, Cause: unlockErr}
+			if returnErr == nil {
+				returnErr = cleanup
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, cleanup)
+			}
+		}
+	}()
+	return operation()
 }

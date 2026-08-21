@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 )
@@ -20,6 +21,7 @@ type StateRegistry interface {
 type FileStateRegistry struct {
 	Path          string
 	UserConfigDir func() (string, error)
+	mu            sync.Mutex
 }
 
 type stateRegistryDocument struct {
@@ -32,11 +34,13 @@ func NewFileStateRegistry() *FileStateRegistry {
 }
 
 func (r *FileStateRegistry) Register(directory string) (returnErr error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	absolute, err := filepath.Abs(directory)
 	if err != nil || !filepath.IsAbs(absolute) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "daemon state directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: directory}, {Label: "expected", Value: "an absolute path"}}, Cause: err}
 	}
-	directories, err := r.Directories()
+	directories, err := r.directories()
 	if err != nil {
 		return err
 	}
@@ -100,6 +104,12 @@ func (r *FileStateRegistry) Register(directory string) (returnErr error) {
 }
 
 func (r *FileStateRegistry) Directories() ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.directories()
+}
+
+func (r *FileStateRegistry) directories() ([]string, error) {
 	path, err := r.path()
 	if err != nil {
 		return nil, err

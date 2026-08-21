@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -1146,6 +1147,60 @@ func TestConcurrentStoresSerializeDuplicateMachineNames(t *testing.T) {
 	}
 	if succeeded != 1 || duplicates != count-1 {
 		t.Fatalf("succeeded = %d, duplicates = %d", succeeded, duplicates)
+	}
+}
+
+func TestConcurrentStoresSerializeReadsBehindWriteTransactions(t *testing.T) {
+	dir := t.TempDir()
+	writer := MustNew(dir)
+	reader := MustNew(dir)
+	t.Cleanup(func() { closeTestResource(t, reader) })
+	t.Cleanup(func() { closeTestResource(t, writer) })
+	for _, store := range []*Store{writer, reader} {
+		if _, err := store.List(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	writeStarted := make(chan struct{})
+	releaseWrite := make(chan struct{})
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- writer.write(ctx, func(*sql.Conn) error {
+			close(writeStarted)
+			select {
+			case <-releaseWrite:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+
+	select {
+	case <-writeStarted:
+	case <-ctx.Done():
+		t.Fatalf("write transaction did not start: %v", ctx.Err())
+	}
+	readDone := make(chan error, 1)
+	go func() {
+		_, err := reader.List(ctx)
+		readDone <- err
+	}()
+	select {
+	case err := <-readDone:
+		t.Fatalf("read completed while another store held the state lock: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	close(releaseWrite)
+	if err := <-writeDone; err != nil {
+		t.Fatalf("write transaction failed: %v", err)
+	}
+	if err := <-readDone; err != nil {
+		t.Fatalf("read after write transaction failed: %v", err)
 	}
 }
 

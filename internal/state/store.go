@@ -85,11 +85,7 @@ func (s *Store) EnsureDefaultNetwork(ctx context.Context, network domain.Network
 }
 
 func (s *Store) ListNetworks(ctx context.Context) ([]domain.Network, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return withRead(ctx, db, func(r sqlRunner) ([]domain.Network, error) { return listNetworks(ctx, r) })
+	return readStore(ctx, s, func(r sqlRunner) ([]domain.Network, error) { return listNetworks(ctx, r) })
 }
 
 func (s *Store) CompareAndSwapNetworkNamespacePID(ctx context.Context, id string, expected, desired int) (bool, error) {
@@ -163,11 +159,7 @@ func (s *Store) ResolveNetwork(ctx context.Context, target string) (domain.Netwo
 }
 
 func (s *Store) ListNetworkExports(ctx context.Context) ([]domain.NetworkExport, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return withRead(ctx, db, func(r sqlRunner) ([]domain.NetworkExport, error) { return listNetworkExports(ctx, r) })
+	return readStore(ctx, s, func(r sqlRunner) ([]domain.NetworkExport, error) { return listNetworkExports(ctx, r) })
 }
 
 func (s *Store) NetworkExport(ctx context.Context, networkID string) (domain.NetworkExport, error) {
@@ -316,11 +308,7 @@ ORDER BY p.created_at, p.id LIMIT 1`, network.ID, network.ID).Scan(&pairID)
 }
 
 func (s *Store) List(ctx context.Context) ([]domain.Machine, error) {
-	db, err := s.database(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return withRead(ctx, db, func(r sqlRunner) ([]domain.Machine, error) { return listMachines(ctx, r) })
+	return readStore(ctx, s, func(r sqlRunner) ([]domain.Machine, error) { return listMachines(ctx, r) })
 }
 
 func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
