@@ -1,5 +1,10 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+go_version := "1.27.0"
+go_os := "linux"
+go_arch := "amd64"
+go_archive := "go" + go_version + "." + go_os + "-" + go_arch + ".tar.gz"
+
 default:
     @just --list
 
@@ -10,6 +15,58 @@ build: _require-go
 
 # Install vm into Go's binary directory for development.
 install: install-tools
+
+# Install a versioned Go toolchain under the current user's ~/.local directory.
+install-golang:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    archive="{{ go_archive }}"
+    download_url="https://go.dev/dl/${archive}"
+    install_parent="${HOME:?HOME is not set}/.local"
+    install_dir="${install_parent}/go"
+
+    command -v curl >/dev/null || { echo "curl is required to install Go." >&2; exit 1; }
+    command -v tar >/dev/null || { echo "tar is required to install Go." >&2; exit 1; }
+
+    mkdir -p -- "$install_parent"
+    staging_dir="$(mktemp -d "${install_parent}/.go-install.XXXXXX")"
+    backup_dir="${staging_dir}/previous-go"
+    installed=0
+    cleanup() {
+        status=$?
+        trap - EXIT
+        if [[ "$installed" -eq 0 && ( -e "$backup_dir" || -L "$backup_dir" ) && ! -e "$install_dir" && ! -L "$install_dir" ]]; then
+            if ! mv -- "$backup_dir" "$install_dir"; then
+                echo "Go installation failed and the previous installation could not be restored." >&2
+                echo "Previous installation: $backup_dir" >&2
+                exit 1
+            fi
+        fi
+        rm -rf -- "$staging_dir"
+        exit "$status"
+    }
+    trap cleanup EXIT
+
+    echo "Downloading Go {{ go_version }} for {{ go_os }}/{{ go_arch }}..."
+    curl --fail --location --show-error --silent --retry 3 \
+        --output "${staging_dir}/${archive}" "$download_url"
+    tar -C "$staging_dir" -xzf "${staging_dir}/${archive}"
+    if [[ ! -x "${staging_dir}/go/bin/go" ]]; then
+        echo "Downloaded archive does not contain an executable Go toolchain." >&2
+        exit 1
+    fi
+
+    if [[ -e "$install_dir" || -L "$install_dir" ]]; then
+        mv -- "$install_dir" "$backup_dir"
+    fi
+    mv -- "${staging_dir}/go" "$install_dir"
+    installed=1
+
+    echo "Installed Go {{ go_version }} in $install_dir."
+    echo "Add Go to PATH by placing this line in your shell startup file:"
+    echo
+    echo '  export PATH="$HOME/.local/go/bin:$PATH"'
 
 # Run all Go tests.
 test: _require-go
