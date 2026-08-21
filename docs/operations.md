@@ -105,7 +105,13 @@ from a stale observation.
   namespace/WireGuard/VXLAN runtime, reloads saved state, and then observes it.
 - Cancel and removal recheck the saved pair. Pending removal deletes key and
   row without runtime teardown. Configured removal deletes runtime, then key,
-  then row; runtime failure leaves key and row intact for retry.
+  then row; runtime failure leaves key and row intact for retry. Before any
+  teardown, removal requires the saved private-key path to equal
+  `<state>/pairs/<pair-id>/private.key`. It opens the state and pair
+  directories without following symlinks and removes the key relative to
+  retained directory descriptors. A mismatched saved path is rejected before
+  runtime teardown. An unsafe filesystem component is never followed, and an
+  outside file and the pair row remain unchanged.
 
 Saved exchange and apply markers are not runtime truth. List, inspect, hint,
 and reconcile use fresh bounded observation.

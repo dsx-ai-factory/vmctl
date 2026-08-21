@@ -10,11 +10,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	"golang.org/x/sys/unix"
 )
 
 const vxlanIPv6Overhead = 70
@@ -98,7 +98,7 @@ func (s PairingService) materializePair(pair domain.NetworkPair) (domain.Network
 }
 
 func (s PairingService) cleanupUnregisteredPair(pair domain.NetworkPair, cause error) error {
-	if cleanupErr := removePrivateKey(pair.PrivateKeyPath); cleanupErr != nil {
+	if cleanupErr := removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath); cleanupErr != nil {
 		return pairRegistrationCompensationError(pair.ID, cause, cleanupErr)
 	}
 	return cause
@@ -124,7 +124,7 @@ func (s PairingService) cancel(ctx context.Context, pair domain.NetworkPair) err
 	if pair.ExchangeState != domain.PairOfferPending {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "configured network pair cannot be cancelled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "exchange state", Value: string(pair.ExchangeState)}}, Hint: "use 'sudo vm network pair remove <pair>' to remove a configured pair"}
 	}
-	if err := removePrivateKey(pair.PrivateKeyPath); err != nil {
+	if err := removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath); err != nil {
 		return err
 	}
 	return s.Store.RemoveNetworkPair(ctx, pair.ID)
@@ -139,7 +139,7 @@ func (s PairingService) Remove(ctx context.Context, pair domain.NetworkPair) err
 }
 
 func (s PairingService) remove(ctx context.Context, pair domain.NetworkPair) error {
-	if err := removePrivateKey(pair.PrivateKeyPath); err != nil {
+	if err := removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath); err != nil {
 		return err
 	}
 	return s.Store.RemoveNetworkPair(ctx, pair.ID)
@@ -254,15 +254,19 @@ func writePrivateKey(stateDir, pairID, key string) (string, error) {
 	if _, err = file.WriteString(key + "\n"); err == nil {
 		err = file.Sync()
 	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
+	if closeErr := file.Close(); closeErr != nil {
+		if err == nil {
+			err = closeErr
+		} else {
+			err = diagnostic.WithRelated(err, closeErr)
+		}
 	}
 	if err != nil {
 		primary := fmt.Errorf("write pair private key: %w", err)
-		return "", diagnostic.WithRelated(primary, removePrivateKeyFile(path))
+		return "", diagnostic.WithRelated(primary, removePrivateKey(stateDir, pairID, path))
 	}
 	if err := restoreArtifactOwner(pairRoot, directory, path); err != nil {
-		return "", diagnostic.WithRelated(err, removePrivateKeyFile(path))
+		return "", diagnostic.WithRelated(err, removePrivateKey(stateDir, pairID, path))
 	}
 	return path, nil
 }
@@ -298,22 +302,179 @@ func restoreArtifactOwner(paths ...string) error {
 	return nil
 }
 
-func removePrivateKey(path string) error {
-	if path == "" {
-		return nil
-	}
-	if err := removePrivateKeyFile(path); err != nil {
+func removePrivateKey(stateDir, pairID, savedPath string) (returnErr error) {
+	expectedPath, err := validatePrivateKeyPath(stateDir, pairID, savedPath)
+	if err != nil {
 		return err
 	}
-	if err := os.Remove(filepath.Dir(path)); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
-		return fmt.Errorf("remove pair private key directory: %w", err)
+	stateDirectory, err := openPairStateDirectory(stateDir, pairID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := closePairArtifactDirectory(stateDirectory, stateDir, pairID); closeErr != nil {
+			returnErr = retainPairArtifactCleanup(returnErr, closeErr)
+		}
+	}()
+	pairsPath := filepath.Join(stateDir, "pairs")
+	pairsDirectory, found, err := openPairArtifactDirectoryAt(stateDirectory, "pairs", pairsPath, pairID)
+	if err != nil || !found {
+		return err
+	}
+	defer func() {
+		if closeErr := closePairArtifactDirectory(pairsDirectory, pairsPath, pairID); closeErr != nil {
+			returnErr = retainPairArtifactCleanup(returnErr, closeErr)
+		}
+	}()
+	pairPath := filepath.Dir(expectedPath)
+	pairDirectory, found, err := openPairArtifactDirectoryAt(pairsDirectory, pairID, pairPath, pairID)
+	if err != nil || !found {
+		return err
+	}
+	defer func() {
+		if closeErr := closePairArtifactDirectory(pairDirectory, pairPath, pairID); closeErr != nil {
+			returnErr = retainPairArtifactCleanup(returnErr, closeErr)
+		}
+	}()
+
+	foundType, exists, err := pairArtifactTypeAt(int(pairDirectory.Fd()), "private.key")
+	if err != nil {
+		return pairArtifactAccessError("network pair private key cannot be inspected", pairID, expectedPath, err)
+	}
+	if exists && foundType != "regular file" {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "network pair private key path is unsafe",
+			Fields: []diagnostic.Field{{Label: "pair", Value: pairID}, {Label: "expected path", Value: expectedPath}, {Label: "expected type", Value: "regular file"}, {Label: "found", Value: foundType}},
+			Hint:   "inspect the saved network pair before retrying removal",
+		}
+	}
+	if exists {
+		if err := unix.Unlinkat(int(pairDirectory.Fd()), "private.key", 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return pairArtifactAccessError("network pair private key cannot be removed", pairID, expectedPath, err)
+		}
+	}
+	if err := unix.Unlinkat(int(pairsDirectory.Fd()), pairID, unix.AT_REMOVEDIR); err != nil &&
+		!errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTEMPTY) && !errors.Is(err, unix.EEXIST) {
+		return pairArtifactAccessError("network pair private key directory cannot be removed", pairID, pairPath, err)
 	}
 	return nil
 }
 
-func removePrivateKeyFile(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("remove pair private key: %w", err)
+func validatePrivateKeyPath(stateDir, pairID, savedPath string) (string, error) {
+	if stateDir == "" || !filepath.IsAbs(stateDir) || filepath.Clean(stateDir) != stateDir {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "network pair state directory is invalid",
+			Fields: []diagnostic.Field{{Label: "received path", Value: stateDir}, {Label: "expected", Value: "a clean absolute state directory"}},
+		}
+	}
+	if !singlePairPathComponent(pairID) {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "network pair identity is unsafe",
+			Fields: []diagnostic.Field{{Label: "pair", Value: pairID}, {Label: "expected", Value: "a single path component"}},
+			Hint:   "inspect the saved network pair before retrying removal",
+		}
+	}
+	expectedPath := filepath.Join(stateDir, "pairs", pairID, "private.key")
+	if savedPath != expectedPath {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeCorrupt, Summary: "network pair private key path is invalid",
+			Fields: []diagnostic.Field{{Label: "pair", Value: pairID}, {Label: "saved path", Value: savedPath}, {Label: "expected path", Value: expectedPath}},
+			Hint:   "inspect the saved network pair and repair its private-key path before retrying removal",
+		}
+	}
+	return expectedPath, nil
+}
+
+func singlePairPathComponent(value string) bool {
+	return value != "" && value != "." && value != ".." && filepath.Base(value) == value &&
+		!strings.ContainsRune(value, filepath.Separator) && !strings.ContainsRune(value, 0)
+}
+
+func openPairStateDirectory(path, pairID string) (*os.File, error) {
+	fd, err := unix.Open(string(filepath.Separator), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, pairArtifactAccessError("network pair state directory cannot be opened", pairID, path, err)
+	}
+	currentPath := string(filepath.Separator)
+	components := strings.Split(strings.TrimPrefix(path, string(filepath.Separator)), string(filepath.Separator))
+	for _, component := range components {
+		if component == "" {
+			continue
+		}
+		componentPath := filepath.Join(currentPath, component)
+		next, openErr := unix.Openat(fd, component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if openErr != nil {
+			primary := pairArtifactAccessError("network pair state directory cannot be opened", pairID, componentPath, openErr)
+			return nil, diagnostic.WithRelated(primary, unix.Close(fd))
+		}
+		if closeErr := unix.Close(fd); closeErr != nil {
+			primary := pairArtifactAccessError("network pair state directory cannot be closed", pairID, currentPath, closeErr)
+			return nil, diagnostic.WithRelated(primary, unix.Close(next))
+		}
+		fd = next
+		currentPath = componentPath
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+func openPairArtifactDirectoryAt(parent *os.File, name, path, pairID string) (*os.File, bool, error) {
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, pairArtifactAccessError("network pair private key directory cannot be opened", pairID, path, err)
+	}
+	return os.NewFile(uintptr(fd), path), true, nil
+}
+
+func closePairArtifactDirectory(directory *os.File, path, pairID string) error {
+	if err := directory.Close(); err != nil {
+		return pairArtifactAccessError("network pair private key directory cannot be closed", pairID, path, err)
 	}
 	return nil
+}
+
+func pairArtifactTypeAt(directoryFD int, name string) (string, bool, error) {
+	var stat unix.Stat_t
+	if err := unix.Fstatat(directoryFD, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.ENOENT) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	switch stat.Mode & unix.S_IFMT {
+	case unix.S_IFDIR:
+		return "directory", true, nil
+	case unix.S_IFREG:
+		return "regular file", true, nil
+	case unix.S_IFLNK:
+		return "symbolic link", true, nil
+	default:
+		return "special file", true, nil
+	}
+}
+
+func pairArtifactAccessError(summary, pairID, path string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	hint := "verify ownership and permissions for the state directory"
+	if errors.Is(cause, os.ErrPermission) {
+		code = diagnostic.CodePermission
+	}
+	if errors.Is(cause, unix.ELOOP) || errors.Is(cause, unix.ENOTDIR) {
+		code = diagnostic.CodeCorrupt
+		hint = "inspect the saved network pair before retrying removal"
+	}
+	return &diagnostic.Error{
+		Code: code, Summary: summary,
+		Fields: []diagnostic.Field{{Label: "pair", Value: pairID}, {Label: "expected path", Value: path}},
+		Hint:   hint, Cause: cause,
+	}
+}
+
+func retainPairArtifactCleanup(primary, cleanup error) error {
+	if primary == nil {
+		return cleanup
+	}
+	return diagnostic.WithRelated(primary, cleanup)
 }

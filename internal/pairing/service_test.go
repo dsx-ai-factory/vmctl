@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/state"
@@ -18,6 +20,20 @@ import (
 type endpointCheckFunc func(netip.AddrPort) error
 
 func (fn endpointCheckFunc) Check(endpoint netip.AddrPort) error { return fn(endpoint) }
+
+type privateKeyPathOverrideStore struct {
+	*state.Store
+	privateKeyPath string
+}
+
+func (s *privateKeyPathOverrideStore) NetworkPair(ctx context.Context, target string) (domain.NetworkPair, error) {
+	pair, err := s.Store.NetworkPair(ctx, target)
+	if err != nil {
+		return domain.NetworkPair{}, err
+	}
+	pair.PrivateKeyPath = s.privateKeyPath
+	return pair, nil
+}
 
 func addPairNetwork(t *testing.T, store *state.Store, id, name string, mtu int) domain.Network {
 	t.Helper()
@@ -248,5 +264,109 @@ func TestCancelAndRemoveDeletePairKeysAndState(t *testing.T) {
 	}
 	if _, err := store.NetworkPair(t.Context(), configured.ID); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("removed pair lookup error = %v", err)
+	}
+}
+
+func TestCancelAndRemoveRejectPrivateKeyPathOutsideState(t *testing.T) {
+	tests := []struct {
+		name      string
+		configure bool
+		remove    func(context.Context, PairingService, domain.NetworkPair) error
+	}{
+		{name: "cancel", remove: func(ctx context.Context, service PairingService, pair domain.NetworkPair) error {
+			return service.Cancel(ctx, pair)
+		}},
+		{name: "remove", configure: true, remove: func(ctx context.Context, service PairingService, pair domain.NetworkPair) error {
+			return service.Remove(ctx, pair)
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			store := state.MustNew(filepath.Join(root, "state"))
+			network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
+			pair, _, err := (PairingService{Store: store}).Offer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.configure {
+				pair.ExchangeState = domain.PairConfigured
+				if err := store.UpdateNetworkPair(t.Context(), pair); err != nil {
+					t.Fatal(err)
+				}
+			}
+			victimPath := filepath.Join(root, "unrelated-private.key")
+			if err := os.WriteFile(victimPath, []byte("must remain"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &recordingPairRuntime{}
+			service := PairingService{
+				Store:   &privateKeyPathOverrideStore{Store: store, privateKeyPath: victimPath},
+				Runtime: runtime,
+			}
+
+			err = test.remove(t.Context(), service, pair)
+			expectedPath := filepath.Join(store.Dir(), "pairs", pair.ID, "private.key")
+			want := "network pair private key path is invalid\n" +
+				"  pair: " + pair.ID + "\n" +
+				"  saved path: " + victimPath + "\n" +
+				"  expected path: " + expectedPath + "\n" +
+				"  hint: inspect the saved network pair and repair its private-key path before retrying removal"
+			if err == nil || err.Error() != want || !diagnostic.IsCode(err, diagnostic.CodeCorrupt) {
+				t.Fatalf("%s error = %q, want %q", test.name, err, want)
+			}
+			if runtime.removes != 0 {
+				t.Fatalf("runtime removals = %d, want none before path validation", runtime.removes)
+			}
+			if content, readErr := os.ReadFile(victimPath); readErr != nil || string(content) != "must remain" {
+				t.Fatalf("outside file = %q, %v; want retained", content, readErr)
+			}
+			if _, statErr := os.Stat(pair.PrivateKeyPath); statErr != nil {
+				t.Fatalf("canonical private key was changed: %v", statErr)
+			}
+			if _, lookupErr := store.NetworkPair(t.Context(), pair.ID); lookupErr != nil {
+				t.Fatalf("pair was removed after rejected path: %v", lookupErr)
+			}
+		})
+	}
+}
+
+func TestCancelRejectsSymlinkedPairDirectoryWithoutFollowingIt(t *testing.T) {
+	root := t.TempDir()
+	store := state.MustNew(filepath.Join(root, "state"))
+	network := addPairNetwork(t, store, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab", 1300)
+	service := PairingService{Store: store}
+	pair, _, err := service.Offer(t.Context(), network, OfferOptions{Endpoint: "10.0.0.10:51820"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairDirectory := filepath.Dir(pair.PrivateKeyPath)
+	if err := os.Remove(pair.PrivateKeyPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(pairDirectory); err != nil {
+		t.Fatal(err)
+	}
+	outsideDirectory := filepath.Join(root, "outside")
+	if err := os.Mkdir(outsideDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victimPath := filepath.Join(outsideDirectory, "private.key")
+	if err := os.WriteFile(victimPath, []byte("must remain"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDirectory, pairDirectory); err != nil {
+		t.Fatal(err)
+	}
+
+	err = service.Cancel(t.Context(), pair)
+	if err == nil || !diagnostic.IsCode(err, diagnostic.CodeCorrupt) || !strings.Contains(err.Error(), "private key directory cannot be opened") {
+		t.Fatalf("Cancel error = %v, want unsafe-directory diagnostic", err)
+	}
+	if content, readErr := os.ReadFile(victimPath); readErr != nil || string(content) != "must remain" {
+		t.Fatalf("symlink target = %q, %v; want retained", content, readErr)
+	}
+	if _, lookupErr := store.NetworkPair(t.Context(), pair.ID); lookupErr != nil {
+		t.Fatalf("pair was removed after unsafe directory: %v", lookupErr)
 	}
 }

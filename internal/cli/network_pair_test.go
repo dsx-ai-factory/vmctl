@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -103,12 +104,19 @@ func TestNetworkPairRemovePendingOfferDoesNotTouchRuntime(t *testing.T) {
 	pair := domain.NetworkPair{
 		ID: "bb000000-0000-4000-8000-000000000002", ProtocolVersion: 2,
 		LocalNetworkID: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", Role: domain.PairOfferer,
-		ExchangeState: domain.PairOfferPending, ApplyState: domain.PairNotApplied,
+		PrivateKeyPath: filepath.Join(stateDir, "pairs", "bb000000-0000-4000-8000-000000000002", "private.key"),
+		ExchangeState:  domain.PairOfferPending, ApplyState: domain.PairNotApplied,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		Segments: []domain.PairSegment{{
 			PairID: "bb000000-0000-4000-8000-000000000002", NetworkID: "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d",
 			NetworkName: "fabric", SegmentID: "bb000000-0000-4000-8000-000000000002", VNI: 7700, Port: 4789, MTU: 1300,
 		}},
+	}
+	if err := os.MkdirAll(filepath.Dir(pair.PrivateKeyPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pair.PrivateKeyPath, []byte("private\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)

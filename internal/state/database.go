@@ -31,6 +31,9 @@ type Store struct {
 	db        *sql.DB
 	directory *os.File
 	lock      *os.File
+
+	resolveSudoOwner func() (sudoOwner, bool, error)
+	chownFile        stateFileChown
 }
 
 type sudoOwner struct {
@@ -73,39 +76,34 @@ func (s *Store) Close() error {
 	defer s.accessMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.db == nil {
-		var cleanup []error
-		if s.directory != nil {
-			cleanup = append(cleanup, s.directory.Close())
-			s.directory = nil
+	var cleanup []error
+	if s.db != nil {
+		if err := s.db.Close(); err != nil {
+			cleanup = append(cleanup, stateDatabaseCleanupError("close database", filepath.Join(s.dir, databaseName), err))
 		}
-		if s.lock != nil {
-			cleanup = append(cleanup, s.lock.Close())
-			s.lock = nil
-		}
-		return errors.Join(cleanup...)
-	}
-	err := s.db.Close()
-	s.db = nil
-	if ownershipErr := s.restoreSudoOwnership(); err == nil {
-		err = ownershipErr
+		s.db = nil
 	}
 	if s.directory != nil {
-		if closeErr := s.directory.Close(); err == nil {
-			err = closeErr
+		owner, sudo, ownerErr := s.sudoOwnership()
+		if ownerErr != nil {
+			cleanup = append(cleanup, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "invoking user identity is invalid", Fields: []diagnostic.Field{{Label: "source", Value: "SUDO_UID and SUDO_GID"}}, Cause: ownerErr})
+		} else if ownershipErr := restoreStateOwnership(s.directory, s.dir, owner, sudo, s.stateFileChown()); ownershipErr != nil {
+			cleanup = append(cleanup, ownershipErr)
+		}
+	}
+	if s.directory != nil {
+		if err := s.directory.Close(); err != nil {
+			cleanup = append(cleanup, stateFilesystemCleanupError("close state directory", s.dir, err))
 		}
 		s.directory = nil
 	}
 	if s.lock != nil {
-		if closeErr := s.lock.Close(); err == nil {
-			err = closeErr
+		if err := s.lock.Close(); err != nil {
+			cleanup = append(cleanup, stateFilesystemCleanupError("close state lock", filepath.Join(s.dir, lockName), err))
 		}
 		s.lock = nil
 	}
-	if err != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, databaseName)}, {Label: "stage", Value: "close database or restore invoking-user ownership"}, {Label: "reason", Value: normalizedDatabaseReason(err)}}, Cause: err}
-	}
-	return err
+	return combineStateCleanupErrors(cleanup)
 }
 
 func DefaultDir() (string, error) {
@@ -151,7 +149,7 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 	if s.dir == "" {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path"}}}
 	}
-	owner, sudo, err := invokingSudoOwner()
+	owner, sudo, err := s.sudoOwnership()
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "invoking user identity is invalid", Fields: []diagnostic.Field{{Label: "source", Value: "SUDO_UID and SUDO_GID"}}, Cause: err}
 	}
@@ -163,8 +161,12 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 	var lock, databaseFile *os.File
 	keepLock := false
 	locked := false
+	ownershipRestored := !sudo
 	defer func() {
 		var cleanupErrors []error
+		if !ownershipRestored {
+			cleanupErrors = append(cleanupErrors, restoreStateOwnership(directory, s.dir, owner, true, s.stateFileChown()))
+		}
 		if databaseFile != nil {
 			cleanupErrors = append(cleanupErrors, databaseFile.Close())
 		}
@@ -194,6 +196,11 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 			cleanup = diagnostic.WithRelated(cleanup, directory.Close()).(*diagnostic.Error)
 			keepDirectory = false
 			s.directory = nil
+		}
+		if keepLock {
+			cleanup = diagnostic.WithRelated(cleanup, lock.Close()).(*diagnostic.Error)
+			keepLock = false
+			s.lock = nil
 		}
 		returnErr = cleanup
 	}()
@@ -257,9 +264,10 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 	if err := validateOptionalStateFiles(directory, s.dir, databaseName, databaseName+"-wal", databaseName+"-shm"); err != nil {
 		return nil, diagnostic.WithRelated(err, db.Close())
 	}
-	if err := s.restoreSudoOwnership(); err != nil {
+	if err := restoreStateOwnership(directory, s.dir, owner, sudo, s.stateFileChown()); err != nil {
 		return nil, diagnostic.WithRelated(err, db.Close())
 	}
+	ownershipRestored = true
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
 		return nil, diagnostic.WithRelated(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database lock cannot be released after initialization", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}}, Cause: err}, db.Close())
 	}
@@ -351,32 +359,74 @@ func parseSudoOwner(effectiveUID int, rawUID, rawGID string) (sudoOwner, bool, e
 	return sudoOwner{uid: uid, gid: gid}, true, nil
 }
 
-func (s *Store) restoreSudoOwnership() error {
-	owner, ok, err := invokingSudoOwner()
-	if err != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "invoking user identity is invalid", Fields: []diagnostic.Field{{Label: "source", Value: "SUDO_UID and SUDO_GID"}}, Cause: err}
+type stateFileChown func(*os.File, int, int) error
+
+func chownStateFile(file *os.File, uid, gid int) error {
+	return file.Chown(uid, gid)
+}
+
+func (s *Store) sudoOwnership() (sudoOwner, bool, error) {
+	if s.resolveSudoOwner != nil {
+		return s.resolveSudoOwner()
 	}
-	if !ok || s.dir == "" || s.directory == nil {
+	return invokingSudoOwner()
+}
+
+func (s *Store) stateFileChown() stateFileChown {
+	if s.chownFile != nil {
+		return s.chownFile
+	}
+	return chownStateFile
+}
+
+func restoreStateOwnership(directory *os.File, stateDir string, owner sudoOwner, restore bool, chown stateFileChown) error {
+	if !restore || stateDir == "" || directory == nil {
 		return nil
 	}
+	var failures []error
 	for _, name := range []string{lockName, databaseName, databaseName + "-wal", databaseName + "-shm"} {
-		path := filepath.Join(s.dir, name)
-		file, err := openOptionalStateFile(s.directory, s.dir, name)
+		path := filepath.Join(stateDir, name)
+		file, err := openOptionalStateFile(directory, stateDir, name)
 		if file == nil && err == nil {
 			continue
 		}
 		if err != nil {
-			return err
+			failures = append(failures, err)
+			continue
 		}
-		if err := file.Chown(owner.uid, owner.gid); err != nil {
+		if err := chown(file, owner.uid, owner.gid); err != nil {
 			primary := &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "stage", Value: "restore invoking-user ownership"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
-			return diagnostic.WithRelated(primary, file.Close())
+			failures = append(failures, diagnostic.WithRelated(primary, file.Close()))
+			continue
 		}
 		if err := file.Close(); err != nil {
-			return statePathError("state file cannot be accessed", path, err)
+			failures = append(failures, statePathError("state file cannot be accessed", path, err))
 		}
 	}
-	return nil
+	return combineStateCleanupErrors(failures)
+}
+
+func stateDatabaseCleanupError(stage, path string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	if errors.Is(cause, os.ErrPermission) {
+		code = diagnostic.CodePermission
+	}
+	return &diagnostic.Error{Code: code, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "stage", Value: stage}, {Label: "reason", Value: normalizedDatabaseReason(cause)}}, Cause: cause}
+}
+
+func stateFilesystemCleanupError(stage, path string, cause error) error {
+	code := diagnostic.CodeUnavailable
+	if errors.Is(cause, os.ErrPermission) {
+		code = diagnostic.CodePermission
+	}
+	return &diagnostic.Error{Code: code, Summary: "state database cleanup failed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "stage", Value: stage}, {Label: "reason", Value: normalizedFilesystemReason(cause)}}, Cause: cause}
+}
+
+func combineStateCleanupErrors(cleanup []error) error {
+	if len(cleanup) == 0 {
+		return nil
+	}
+	return diagnostic.WithRelated(cleanup[0], cleanup[1:]...)
 }
 
 func openDatabase(ctx context.Context, path string) (*sql.DB, error) {

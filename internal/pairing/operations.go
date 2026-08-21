@@ -349,6 +349,9 @@ func (s PairingService) prepareCancel(ctx context.Context, target string) (pairi
 	if pair.ExchangeState != domain.PairOfferPending {
 		return pairingChange{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "configured network pair cannot be cancelled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "exchange state", Value: string(pair.ExchangeState)}}, Hint: "use 'sudo vm network pair remove <pair>' to remove a configured pair"}
 	}
+	if _, err := validatePrivateKeyPath(s.Store.Dir(), pair.ID, pair.PrivateKeyPath); err != nil {
+		return pairingChange{}, err
+	}
 	return pairingChange{
 		operation: cancelOperation, pair: pair, before: pair,
 	}, nil
@@ -367,6 +370,9 @@ func (s PairingService) prepareRemove(ctx context.Context, target string) (pairi
 	}
 	pair, err := s.Store.NetworkPair(ctx, target)
 	if err != nil {
+		return pairingChange{}, err
+	}
+	if _, err := validatePrivateKeyPath(s.Store.Dir(), pair.ID, pair.PrivateKeyPath); err != nil {
 		return pairingChange{}, err
 	}
 	if pair.ExchangeState != domain.PairOfferPending && s.Runtime == nil {

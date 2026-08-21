@@ -20,6 +20,11 @@
   when the store opens. Unknown future migration versions fail closed. The
   database is not a supported user-editing API. See
   [state-migrations.md](state-migrations.md).
+- State opened through `sudo` retains the invoking user's ownership. Database,
+  WAL/SHM, and lock ownership is restored through the validated state-directory
+  descriptor before initialization succeeds and is retried during failed
+  initialization cleanup. Close reports the first cleanup failure and retains
+  every later ownership or descriptor-close failure as related context.
 - Machine updates preserve the UUID-keyed machine row and synchronize its
   owned environment, NIC, publication, runtime, probe, and observation records
   in the same transaction. Deleting the parent row is reserved for machine
