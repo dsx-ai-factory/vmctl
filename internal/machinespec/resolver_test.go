@@ -26,7 +26,7 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 		NICs:         []domain.MachineNIC{{NetworkID: "network-id", NetworkName: "service", MAC: "02:00:00:00:00:01"}},
 		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80, Protocol: "tcp"}},
 		Overrides: Overrides{
-			Arch: "x86_64", NICModel: "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom", Firmware: "/usr/share/OVMF/OVMF.fd", CPUs: 8, MemoryMiB: 4096, AllowEgress: true, Source: SourceStack,
+			Arch: "x86_64", SMBIOSManufacturer: "Nvidia", SMBIOSProduct: "BlueField-3 DPU", SMBIOSSerial: "MT020000010003", NICModel: "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom", Firmware: "/usr/share/OVMF/OVMF.fd", CPUs: 8, MemoryMiB: 4096, AllowEgress: true, Source: SourceStack,
 			Environment:   map[string]string{"SHARED": "stack-secret", "TOKEN": "guest-secret"},
 			ProbeOverride: &domain.ProbeOverride{Version: 1, Readiness: overrideReady},
 		},
@@ -39,7 +39,7 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 		t.Fatalf("image identity = %#v", resolved.Image)
 	}
 	if resolved.Arch != "x86_64" || resolved.CPUs != 8 || resolved.MemoryMiB != 4096 ||
-		resolved.MachineType != "" || resolved.CPUModel != "" || resolved.NICModel != "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom" || resolved.Firmware != "/usr/share/OVMF/OVMF.fd" {
+		resolved.MachineType != "" || resolved.CPUModel != "" || resolved.SMBIOSManufacturer != "Nvidia" || resolved.SMBIOSProduct != "BlueField-3 DPU" || resolved.SMBIOSSerial != "MT020000010003" || resolved.NICModel != "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom" || resolved.Firmware != "/usr/share/OVMF/OVMF.fd" {
 		t.Fatalf("hardware = %#v", resolved)
 	}
 	if !resolved.AllowEgress || !resolved.BootOnceNetwork || resolved.SSHUser != "image-user" || resolved.VsockCID != 42 {
@@ -53,7 +53,7 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 	}
 	wantSources := map[Field]Source{
 		FieldImage: SourceStack, FieldArch: SourceStack,
-		FieldNICModel: SourceStack, FieldFirmware: SourceStack,
+		FieldSMBIOSManufacturer: SourceStack, FieldSMBIOSProduct: SourceStack, FieldSMBIOSSerial: SourceStack, FieldNICModel: SourceStack, FieldFirmware: SourceStack,
 		FieldCPUs: SourceStack, FieldMemory: SourceStack, FieldMachineType: SourcePlatform,
 		FieldAllowEgress: SourceStack, FieldProbes: SourceStack,
 	}
@@ -85,6 +85,48 @@ func TestResolveRetainsImageResources(t *testing.T) {
 	}
 	if resolved.NICs[0].AttachmentID != "default" || resolved.NICs[0].Slot != 0 {
 		t.Fatalf("canonical NIC = %#v", resolved.NICs[0])
+	}
+}
+
+func TestResolveRejectsSMBIOSOptionInjection(t *testing.T) {
+	_, err := Resolve(Input{
+		ID: "machine-id", Name: "node",
+		Overrides: Overrides{SMBIOSProduct: "BlueField-3 DPU,serial=forged"},
+	})
+	want := "SMBIOS product is invalid\n" +
+		"  machine: node\n" +
+		"  received product: BlueField-3 DPU,serial=forged\n" +
+		"  hint: use a single SMBIOS product string without commas or newlines"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Resolve error = %q, want %q", err, want)
+	}
+}
+
+func TestResolveRejectsSMBIOSManufacturerOptionInjection(t *testing.T) {
+	_, err := Resolve(Input{
+		ID: "machine-id", Name: "node",
+		Overrides: Overrides{SMBIOSManufacturer: "Nvidia,product=forged"},
+	})
+	want := "SMBIOS manufacturer is invalid\n" +
+		"  machine: node\n" +
+		"  received manufacturer: Nvidia,product=forged\n" +
+		"  hint: use a single SMBIOS manufacturer string without commas or newlines"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Resolve error = %q, want %q", err, want)
+	}
+}
+
+func TestResolveRejectsSMBIOSSerialOptionInjection(t *testing.T) {
+	_, err := Resolve(Input{
+		ID: "machine-id", Name: "node",
+		Overrides: Overrides{SMBIOSSerial: "MT020000010003,uuid=forged"},
+	})
+	want := "SMBIOS serial is invalid\n" +
+		"  machine: node\n" +
+		"  received serial: MT020000010003,uuid=forged\n" +
+		"  hint: use a single SMBIOS serial string without commas or newlines"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Resolve error = %q, want %q", err, want)
 	}
 }
 

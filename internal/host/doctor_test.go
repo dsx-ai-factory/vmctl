@@ -14,6 +14,7 @@ import (
 func availableCommands() []hostcheck.Check {
 	return []hostcheck.Check{
 		{Name: "qemu", Executable: "qemu-system-x86_64", Required: true, Available: true, Path: "/usr/bin/qemu-system-x86_64"},
+		{Name: "qemu-arm64", Executable: "qemu-system-aarch64", Required: true, Available: true, Path: "/usr/bin/qemu-system-aarch64"},
 		{Name: "qemu-img", Executable: "qemu-img", Required: true, Available: true, Path: "/usr/bin/qemu-img"},
 		{Name: "ssh", Executable: "ssh", Required: true, Available: true, Path: "/usr/bin/ssh"},
 		{Name: "ip", Executable: "ip", Required: true, Available: true, Path: "/usr/bin/ip"},
@@ -92,7 +93,7 @@ func TestReadinessServiceReturnsReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Ready || len(report.Checks) != 11 || report.Checks[len(report.Checks)-1].Name != "packer" || report.Checks[len(report.Checks)-1].OK {
+	if !report.Ready || len(report.Checks) != 12 || report.Checks[len(report.Checks)-1].Name != "packer" || report.Checks[len(report.Checks)-1].OK {
 		t.Fatalf("readiness report = %#v", report)
 	}
 }

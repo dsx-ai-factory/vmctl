@@ -36,6 +36,7 @@ func (c *Live) Inspect() ([]Check, error) {
 
 var requirements = []Check{
 	{Name: "qemu", Executable: "qemu-system-x86_64", Required: true},
+	{Name: "qemu-arm64", Executable: "qemu-system-aarch64", Required: true},
 	{Name: "qemu-img", Executable: "qemu-img", Required: true},
 	{Name: "ssh", Executable: "ssh", Required: true},
 	{Name: "ip", Executable: "ip", Required: true},

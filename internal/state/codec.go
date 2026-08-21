@@ -19,7 +19,7 @@ type sqlRunner interface {
 }
 
 const machineColumns = `id, name, image, backing_image_id, backing_image_hash, disk_path, arch, machine_type,
-cpu_model, nic_model, firmware, cpus, memory_mib, allow_egress, boot_once_network,
+cpu_model, smbios_manufacturer, smbios_product, smbios_serial, nic_model, firmware, cpus, memory_mib, allow_egress, boot_once_network,
 vsock_cid, ssh_user, state, created_at, stack,
 config_drive_path, max_nic_slots`
 
@@ -70,7 +70,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 	err := row.Scan(
 		&machine.ID, &machine.Name, &machine.Image, &backingImageID, &machine.BackingImageHash,
 		&machine.DiskPath, &machine.Arch,
-		&machine.MachineType, &machine.CPUModel, &machine.NICModel,
+		&machine.MachineType, &machine.CPUModel, &machine.SMBIOSManufacturer, &machine.SMBIOSProduct, &machine.SMBIOSSerial, &machine.NICModel,
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
 		&allowEgress, &bootOnce, &machine.VsockCID,
 		&machine.SSHUser, &state, &createdAt, &machine.Stack,
@@ -250,10 +250,10 @@ func closeRows(primary error, rows *sql.Rows) error {
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch,
-		machine.MachineType, machine.CPUModel, machine.NICModel,
+		machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
@@ -268,13 +268,13 @@ func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) err
 func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) error {
 	result, err := r.ExecContext(ctx, `UPDATE machines SET
 name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?,
-arch = ?, machine_type = ?, cpu_model = ?, nic_model = ?, firmware = ?, cpus = ?,
+arch = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
 memory_mib = ?, allow_egress = ?, boot_once_network = ?, vsock_cid = ?,
 ssh_user = ?, state = ?, created_at = ?,
 stack = ?, config_drive_path = ?, max_nic_slots = ?
 WHERE id = ?`,
 		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
-		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.NICModel,
+		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
 		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), machine.VsockCID,
 		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,

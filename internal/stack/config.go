@@ -39,20 +39,23 @@ type NetworkConfig struct {
 }
 
 type VMConfig struct {
-	Image        string                  `yaml:"image,omitempty"`
-	NICModel     string                  `yaml:"nic_model,omitempty"`
-	Firmware     string                  `yaml:"firmware,omitempty"`
-	CPUs         int                     `yaml:"cpus,omitempty"`
-	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
-	MaxNICSlots  *int                    `yaml:"max_nic_slots,omitempty"`
-	NICs         []NICConfig             `yaml:"nics,omitempty"`
-	AllowEgress  bool                    `yaml:"allow_egress,omitempty"`
-	Publish      []PortPublicationConfig `yaml:"publish,omitempty"`
-	Env          map[string]EnvValue     `yaml:"env,omitempty"`
-	WaitReady    bool                    `yaml:"wait_ready,omitempty"`
-	ReadyTimeout string                  `yaml:"ready_timeout,omitempty"`
-	Probes       *ProbeConfig            `yaml:"probes,omitempty"`
-	DependsOn    []string                `yaml:"depends_on,omitempty"`
+	Image              string                  `yaml:"image,omitempty"`
+	NICModel           string                  `yaml:"nic_model,omitempty"`
+	SMBIOSManufacturer string                  `yaml:"smbios_manufacturer,omitempty"`
+	SMBIOSProduct      string                  `yaml:"smbios_product,omitempty"`
+	SMBIOSSerial       string                  `yaml:"smbios_serial,omitempty"`
+	Firmware           string                  `yaml:"firmware,omitempty"`
+	CPUs               int                     `yaml:"cpus,omitempty"`
+	MemoryMiB          int                     `yaml:"memory_mib,omitempty"`
+	MaxNICSlots        *int                    `yaml:"max_nic_slots,omitempty"`
+	NICs               []NICConfig             `yaml:"nics,omitempty"`
+	AllowEgress        bool                    `yaml:"allow_egress,omitempty"`
+	Publish            []PortPublicationConfig `yaml:"publish,omitempty"`
+	Env                map[string]EnvValue     `yaml:"env,omitempty"`
+	WaitReady          bool                    `yaml:"wait_ready,omitempty"`
+	ReadyTimeout       string                  `yaml:"ready_timeout,omitempty"`
+	Probes             *ProbeConfig            `yaml:"probes,omitempty"`
+	DependsOn          []string                `yaml:"depends_on,omitempty"`
 }
 
 type PortPublicationConfig struct {
@@ -300,7 +303,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name":  true,
 		"build": true, "image": true, "network": true,
-		"ip": true, "mac": true, "nic_model": true, "firmware": true, "ready_timeout": true, "segment": true,
+		"ip": true, "mac": true, "nic_model": true, "smbios_manufacturer": true, "smbios_product": true, "smbios_serial": true, "firmware": true, "ready_timeout": true, "segment": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {

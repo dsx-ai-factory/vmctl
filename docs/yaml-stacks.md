@@ -25,7 +25,8 @@ peers.
 
 Locally built images are declared under `images`, keyed by their image tag;
 each image requires a `build` directory containing `Image.pkr.hcl`. A VM
-requires `image`; it may also set `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
+requires `image`; it may also set `smbios_manufacturer`, `smbios_product`,
+`smbios_serial`, `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
 `vm stack build` explicitly builds images declared by the stack. `stack up`
 builds missing locally declared images, but reports missing external images
@@ -48,7 +49,15 @@ vms:
 For example, an OVMF guest can load an installed UEFI iPXE option ROM with
 `nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom`.
 
-The selected firmware and NIC model are immutable machine configuration. Changing either requires
+`smbios_manufacturer`, `smbios_product`, and `smbios_serial` set the QEMU
+system and baseboard information exposed to the guest. Mirroring the values
+into both SMBIOS records lets software identify a modeled platform through
+either the DMI system or baseboard fields. For example, manufacturer `Nvidia`
+and product `BlueField-3 DPU` make NICo Scout inventory a DPU, while the serial
+participates in its stable machine identity. Commas and newlines are rejected
+because QEMU uses commas to separate SMBIOS option fields.
+
+The selected SMBIOS manufacturer, product, serial, firmware, and NIC model are immutable machine configuration. Changing any requires
 tearing down and recreating the stack VM.
 `nics` is an ordered sequence whose entries require `network` and may set
 optional `ip` and `mac` values:

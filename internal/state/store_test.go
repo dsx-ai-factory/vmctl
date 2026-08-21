@@ -329,7 +329,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 	override := &domain.ProbeOverride{Version: 1, HealthDisabled: true}
 	wantMachine := domain.Machine{
 		ID: "machine-id", Name: "node", Image: "demo/base", DiskPath: "/disk", Arch: "x86_64",
-		MachineType: "q35", CPUModel: "host", NICModel: "virtio-net-pci",
+		MachineType: "q35", CPUModel: "host", SMBIOSManufacturer: "Nvidia", SMBIOSProduct: "BlueField-3 DPU", SMBIOSSerial: "MT020000010003", NICModel: "virtio-net-pci",
 		Firmware: "/firmware", CPUs: 4, MemoryMiB: 2048, MaxNICSlots: domain.DefaultMaxNICSlots,
 		NICs: []domain.MachineNIC{
 			{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"},

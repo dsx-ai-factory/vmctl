@@ -24,25 +24,28 @@ type Client interface {
 }
 
 type StartRequest struct {
-	ID               string
-	Name             string
-	Architecture     string
-	MachineType      string
-	CPUModel         string
-	NICModel         string
-	Firmware         string
-	CPUs             int
-	MemoryMiB        int
-	MaxNICSlots      int
-	DiskPath         string
-	ConfigDrivePath  string
-	BootOnceNetwork  bool
-	VsockCID         uint32
-	GuestAgent       bool
-	WaitForCloudInit bool
-	NICs             []NIC
-	AllowEgress      bool
-	PortForwards     []PortForward
+	ID                 string
+	Name               string
+	Architecture       string
+	MachineType        string
+	CPUModel           string
+	SMBIOSManufacturer string
+	SMBIOSProduct      string
+	SMBIOSSerial       string
+	NICModel           string
+	Firmware           string
+	CPUs               int
+	MemoryMiB          int
+	MaxNICSlots        int
+	DiskPath           string
+	ConfigDrivePath    string
+	BootOnceNetwork    bool
+	VsockCID           uint32
+	GuestAgent         bool
+	WaitForCloudInit   bool
+	NICs               []NIC
+	AllowEgress        bool
+	PortForwards       []PortForward
 }
 
 type NIC struct {

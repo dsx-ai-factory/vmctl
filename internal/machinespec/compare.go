@@ -30,6 +30,15 @@ func FirstMachineDifference(spec ResolvedMachineSpec, machine domain.Machine) (F
 	if spec.CPUModel != machine.CPUModel {
 		return FieldCPUModel, true
 	}
+	if spec.SMBIOSManufacturer != machine.SMBIOSManufacturer {
+		return FieldSMBIOSManufacturer, true
+	}
+	if spec.SMBIOSProduct != machine.SMBIOSProduct {
+		return FieldSMBIOSProduct, true
+	}
+	if spec.SMBIOSSerial != machine.SMBIOSSerial {
+		return FieldSMBIOSSerial, true
+	}
 	if spec.CPUs != machine.CPUs {
 		return FieldCPUs, true
 	}

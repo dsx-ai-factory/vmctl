@@ -27,6 +27,9 @@ type Machine struct {
 	Arch                 string             `json:"arch"`
 	MachineType          string             `json:"machine_type,omitempty"`
 	CPUModel             string             `json:"cpu_model,omitempty"`
+	SMBIOSManufacturer   string             `json:"smbios_manufacturer,omitempty"`
+	SMBIOSProduct        string             `json:"smbios_product,omitempty"`
+	SMBIOSSerial         string             `json:"smbios_serial,omitempty"`
 	NICModel             string             `json:"nic_model,omitempty"`
 	Firmware             string             `json:"firmware,omitempty"`
 	CPUs                 int                `json:"cpus"`

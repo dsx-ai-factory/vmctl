@@ -595,7 +595,7 @@ func TestDependenciesInstallUsesAptSemantics(t *testing.T) {
 		t.Fatalf("apt actions = %#v", actions)
 	}
 	installed := tools.apt.Installed()
-	for _, name := range []string{"wireguard-tools", "xorriso"} {
+	for _, name := range []string{"wireguard-tools", "xorriso", "qemu-user-static", "gcc-aarch64-linux-gnu"} {
 		if !installed[name] {
 			t.Fatalf("installed packages missing %q: %#v", name, installed)
 		}

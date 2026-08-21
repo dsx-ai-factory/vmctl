@@ -8,11 +8,11 @@ import (
 func TestCommandBuildsHardwareAndCloudInitContract(t *testing.T) {
 	request := StartRequest{
 		ID: "id", Name: "arm", Architecture: "aarch64", MachineType: "virt", CPUModel: "max",
-		NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
+		SMBIOSManufacturer: "Nvidia", SMBIOSProduct: "BlueField-3 DPU", SMBIOSSerial: "MT020000010003", NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
 		WaitForCloudInit: true, NICs: []NIC{{Tap: "vmttest"}},
 	}
 	runtime := Runtime{PIDFile: "/run/qemu.pid", QMPPath: "/run/qmp.sock", LogPath: "/run/qemu.log", SerialPath: "/run/serial.log"}
-	executable, args, err := command(request, runtime)
+	executable, args, err := commandForHost(request, runtime, "amd64")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,10 +20,59 @@ func TestCommandBuildsHardwareAndCloudInitContract(t *testing.T) {
 		t.Fatalf("executable = %q", executable)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"virt,accel=kvm", "-cpu max", "-bios /firmware/aavmf.fd", "e1000,addr=0x3", "file,id=serial-console,path=/run/serial.log", "chardev:serial-console"} {
+	for _, want := range []string{"virt,accel=tcg", "-cpu max", "-smbios type=1,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-smbios type=2,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-bios /firmware/aavmf.fd", "e1000,addr=0x3", "file,id=serial-console,path=/run/serial.log", "chardev:serial-console"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
+	}
+}
+
+func TestCommandSelectsAccelerationForHostAndGuestArchitectures(t *testing.T) {
+	tests := []struct {
+		name             string
+		hostArchitecture string
+		request          StartRequest
+		wantMachine      string
+		wantCPU          string
+	}{
+		{name: "native amd64", hostArchitecture: "amd64", request: StartRequest{Architecture: "x86_64"}, wantMachine: "q35,accel=kvm", wantCPU: "host"},
+		{name: "emulated arm64", hostArchitecture: "amd64", request: StartRequest{Architecture: "aarch64"}, wantMachine: "virt,accel=tcg", wantCPU: "max"},
+		{name: "native arm64", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64"}, wantMachine: "virt,accel=kvm", wantCPU: "host"},
+		{name: "explicit acceleration", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64", MachineType: "virt,accel=tcg"}, wantMachine: "virt,accel=tcg", wantCPU: "max"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			request := test.request
+			request.Name, request.CPUs, request.MemoryMiB = "node", 1, 512
+			_, args, err := commandForHost(request, Runtime{}, test.hostArchitecture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			joined := strings.Join(args, " ")
+			for _, want := range []string{"-machine " + test.wantMachine, "-cpu " + test.wantCPU} {
+				if !strings.Contains(joined, want) {
+					t.Fatalf("QEMU args missing %q: %s", want, joined)
+				}
+			}
+			if strings.Count(joined, "accel=") != 1 {
+				t.Fatalf("QEMU args contain duplicate acceleration: %s", joined)
+			}
+		})
+	}
+}
+
+func TestCommandOmitsUnsupportedBootDeviceListForARM(t *testing.T) {
+	request := StartRequest{
+		Name: "dpu", Architecture: "aarch64", CPUs: 4, MemoryMiB: 4096,
+		DiskPath: "/images/dpu.qcow2", BootOnceNetwork: true,
+		NICs: []NIC{{Tap: "vmtdpu"}},
+	}
+	_, args, err := commandForHost(request, Runtime{}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(args, " "); strings.Contains(joined, "-boot") || strings.Contains(joined, "once=n,order=cn") {
+		t.Fatalf("ARM QEMU args contain unsupported boot device list: %s", joined)
 	}
 }
 

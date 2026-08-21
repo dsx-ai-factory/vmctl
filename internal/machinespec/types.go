@@ -14,39 +14,45 @@ const (
 type Field string
 
 const (
-	FieldIdentity        Field = "identity"
-	FieldStack           Field = "stack"
-	FieldImage           Field = "image"
-	FieldArch            Field = "architecture"
-	FieldMachineType     Field = "machine-type"
-	FieldCPUModel        Field = "cpu-model"
-	FieldCPUs            Field = "cpus"
-	FieldMemory          Field = "memory"
-	FieldMaxNICSlots     Field = "max-nic-slots"
-	FieldNICModel        Field = "nic-model"
-	FieldFirmware        Field = "firmware"
-	FieldNICs            Field = "nics"
-	FieldAllowEgress     Field = "allow-egress"
-	FieldPublications    Field = "publications"
-	FieldEnvironment     Field = "environment"
-	FieldBootOnceNetwork Field = "boot-once-network"
-	FieldVsockCID        Field = "vsock-cid"
-	FieldSSHUser         Field = "ssh-user"
-	FieldProbes          Field = "probes"
+	FieldIdentity           Field = "identity"
+	FieldStack              Field = "stack"
+	FieldImage              Field = "image"
+	FieldArch               Field = "architecture"
+	FieldMachineType        Field = "machine-type"
+	FieldCPUModel           Field = "cpu-model"
+	FieldSMBIOSManufacturer Field = "smbios-manufacturer"
+	FieldSMBIOSProduct      Field = "smbios-product"
+	FieldSMBIOSSerial       Field = "smbios-serial"
+	FieldCPUs               Field = "cpus"
+	FieldMemory             Field = "memory"
+	FieldMaxNICSlots        Field = "max-nic-slots"
+	FieldNICModel           Field = "nic-model"
+	FieldFirmware           Field = "firmware"
+	FieldNICs               Field = "nics"
+	FieldAllowEgress        Field = "allow-egress"
+	FieldPublications       Field = "publications"
+	FieldEnvironment        Field = "environment"
+	FieldBootOnceNetwork    Field = "boot-once-network"
+	FieldVsockCID           Field = "vsock-cid"
+	FieldSSHUser            Field = "ssh-user"
+	FieldProbes             Field = "probes"
 )
 
 type Overrides struct {
-	Arch           string
-	NICModel       string
-	Firmware       string
-	CPUs           int
-	MemoryMiB      int
-	MaxNICSlots    int
-	MaxNICSlotsSet bool
-	AllowEgress    bool
-	Environment    map[string]string
-	ProbeOverride  *domain.ProbeOverride
-	Source         Source
+	Arch               string
+	SMBIOSManufacturer string
+	SMBIOSProduct      string
+	SMBIOSSerial       string
+	NICModel           string
+	Firmware           string
+	CPUs               int
+	MemoryMiB          int
+	MaxNICSlots        int
+	MaxNICSlotsSet     bool
+	AllowEgress        bool
+	Environment        map[string]string
+	ProbeOverride      *domain.ProbeOverride
+	Source             Source
 }
 
 type Input struct {
@@ -82,14 +88,17 @@ type ResolvedMachineSpec struct {
 
 	Image ImageIdentity
 
-	Arch        string
-	MachineType string
-	CPUModel    string
-	CPUs        int
-	MemoryMiB   int
-	MaxNICSlots int
-	NICModel    string
-	Firmware    string
+	Arch               string
+	MachineType        string
+	CPUModel           string
+	SMBIOSManufacturer string
+	SMBIOSProduct      string
+	SMBIOSSerial       string
+	CPUs               int
+	MemoryMiB          int
+	MaxNICSlots        int
+	NICModel           string
+	Firmware           string
 
 	NICs         []domain.MachineNIC
 	AllowEgress  bool

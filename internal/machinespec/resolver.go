@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
@@ -38,7 +39,7 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 				FieldIdentity: intentSource, FieldStack: intentSource,
 				FieldImage: SourcePlatform,
 				FieldArch:  SourcePlatform, FieldMachineType: SourcePlatform,
-				FieldCPUModel: SourcePlatform, FieldCPUs: SourcePlatform,
+				FieldCPUModel: SourcePlatform, FieldSMBIOSManufacturer: SourcePlatform, FieldSMBIOSProduct: SourcePlatform, FieldSMBIOSSerial: SourcePlatform, FieldCPUs: SourcePlatform,
 				FieldMemory: SourcePlatform, FieldMaxNICSlots: SourcePlatform, FieldNICModel: SourcePlatform,
 				FieldFirmware: SourcePlatform, FieldNICs: intentSource,
 				FieldAllowEgress: SourcePlatform, FieldPublications: intentSource,
@@ -73,6 +74,39 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	if input.Overrides.Firmware != "" {
 		resolved.Firmware = input.Overrides.Firmware
 		resolved.Provenance.Fields[FieldFirmware] = overrideSource
+	}
+	if input.Overrides.SMBIOSManufacturer != "" {
+		if strings.ContainsAny(input.Overrides.SMBIOSManufacturer, ",\r\n") {
+			return ResolvedMachineSpec{}, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "SMBIOS manufacturer is invalid",
+				Fields: []diagnostic.Field{{Label: "machine", Value: input.Name}, {Label: "received manufacturer", Value: input.Overrides.SMBIOSManufacturer}},
+				Hint:   "use a single SMBIOS manufacturer string without commas or newlines",
+			}
+		}
+		resolved.SMBIOSManufacturer = input.Overrides.SMBIOSManufacturer
+		resolved.Provenance.Fields[FieldSMBIOSManufacturer] = overrideSource
+	}
+	if input.Overrides.SMBIOSProduct != "" {
+		if strings.ContainsAny(input.Overrides.SMBIOSProduct, ",\r\n") {
+			return ResolvedMachineSpec{}, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "SMBIOS product is invalid",
+				Fields: []diagnostic.Field{{Label: "machine", Value: input.Name}, {Label: "received product", Value: input.Overrides.SMBIOSProduct}},
+				Hint:   "use a single SMBIOS product string without commas or newlines",
+			}
+		}
+		resolved.SMBIOSProduct = input.Overrides.SMBIOSProduct
+		resolved.Provenance.Fields[FieldSMBIOSProduct] = overrideSource
+	}
+	if input.Overrides.SMBIOSSerial != "" {
+		if strings.ContainsAny(input.Overrides.SMBIOSSerial, ",\r\n") {
+			return ResolvedMachineSpec{}, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "SMBIOS serial is invalid",
+				Fields: []diagnostic.Field{{Label: "machine", Value: input.Name}, {Label: "received serial", Value: input.Overrides.SMBIOSSerial}},
+				Hint:   "use a single SMBIOS serial string without commas or newlines",
+			}
+		}
+		resolved.SMBIOSSerial = input.Overrides.SMBIOSSerial
+		resolved.Provenance.Fields[FieldSMBIOSSerial] = overrideSource
 	}
 	if input.Overrides.NICModel != "" {
 		resolved.NICModel = input.Overrides.NICModel

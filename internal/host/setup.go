@@ -21,11 +21,11 @@ import (
 )
 
 var RuntimePackages = []string{
-	"qemu-system-x86", "qemu-utils", "ipxe-qemu", "iproute2", "openssh-client",
+	"qemu-system-x86", "qemu-system-arm", "qemu-efi-aarch64", "qemu-utils", "ipxe-qemu", "iproute2", "openssh-client",
 	"acl", "util-linux", "wireguard-tools", "apparmor",
 }
 
-var BuildPackages = []string{"xorriso"}
+var BuildPackages = []string{"xorriso", "qemu-user-static", "gcc-aarch64-linux-gnu"}
 
 type SetupOptions struct {
 	Apply       bool

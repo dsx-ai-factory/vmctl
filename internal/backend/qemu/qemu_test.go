@@ -606,7 +606,7 @@ func TestCommandAppliesHardwareProfile(t *testing.T) {
 		t.Fatalf("ordinary runtime does not record its serial console: runtime=%#v args=%q", runtime, runner.args)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"virt,accel=kvm", "-cpu max", "-bios /firmware/aavmf.fd", "e1000,addr=0x3"} {
+	for _, want := range []string{"virt,accel=tcg", "-cpu max", "-bios /firmware/aavmf.fd", "e1000,addr=0x3"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("profiled QEMU args missing %q: %s", want, joined)
 		}

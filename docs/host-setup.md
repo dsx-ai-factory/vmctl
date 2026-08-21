@@ -29,7 +29,9 @@ sudo vm host deps --install --build-tools
 
 The runtime set includes QEMU, `qemu-img`, iPXE ROMs, iproute2, OpenSSH,
 ACL, util-linux, WireGuard tools, and AppArmor. `--build-tools` currently adds
-`xorriso`. Packer remains an external image-build dependency and is reported
+`xorriso`, `qemu-user-static`, and the AArch64 cross-compiler for
+cross-architecture image and iPXE builds.
+Packer remains an external image-build dependency and is reported
 separately rather than installed by `vm host deps`.
 
 ## Setup commands

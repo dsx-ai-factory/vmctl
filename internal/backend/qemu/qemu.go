@@ -126,7 +126,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	}
 	request := toolqemu.StartRequest{
 		ID: machine.ID, Name: machine.Name, Architecture: machine.Arch, MachineType: machine.MachineType,
-		CPUModel: machine.CPUModel, NICModel: machine.NICModel, Firmware: machine.Firmware,
+		CPUModel: machine.CPUModel, SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial, NICModel: machine.NICModel, Firmware: machine.Firmware,
 		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, MaxNICSlots: machine.MaxNICSlots, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		BootOnceNetwork: machine.BootOnceNetwork, VsockCID: machine.VsockCID,
 		GuestAgent: registeredProvider(machine, "guest-agent"), WaitForCloudInit: options.WaitForCloudInit,

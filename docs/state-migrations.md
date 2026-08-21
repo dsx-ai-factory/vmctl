@@ -58,3 +58,15 @@ and the runtime topology version. Existing desired and runtime NIC ordinals
 become stable slots. Existing machines receive capacity 8 or their larger
 current NIC count; running legacy runtimes retain topology version 0 and must
 be stopped and started before live attachment.
+
+Migration 16 adds the machine `smbios_product` field. Existing machines receive
+an empty product string, preserving their prior QEMU command line. New stack
+machines may persist a product identity for guest platform detection.
+
+Migration 17 adds the machine `smbios_serial` field. Existing machines receive
+an empty serial, while modeled machines may expose a stable product serial to
+guest discovery software.
+
+Migration 18 adds the machine `smbios_manufacturer` field. Existing machines
+receive an empty manufacturer, while modeled machines may expose a platform
+vendor to guest discovery software.

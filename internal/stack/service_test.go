@@ -615,6 +615,7 @@ func matchingResolvedStackMachine(machine domain.Machine, nics []domain.MachineN
 			ID: machine.ID, Name: machine.Name, Stack: machine.Stack,
 			Image: machinespec.ImageIdentity{ID: machine.BackingImageID, Tag: machine.Image, Hash: machine.BackingImageHash},
 			Arch:  machine.Arch, MachineType: machine.MachineType, CPUModel: machine.CPUModel,
+			SMBIOSManufacturer: machine.SMBIOSManufacturer, SMBIOSProduct: machine.SMBIOSProduct, SMBIOSSerial: machine.SMBIOSSerial,
 			CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, MaxNICSlots: machine.MaxNICSlots,
 			NICModel: machine.NICModel, Firmware: machine.Firmware,
 			NICs: append([]domain.MachineNIC(nil), nics...), AllowEgress: machine.AllowEgress,

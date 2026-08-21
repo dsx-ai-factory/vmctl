@@ -17,7 +17,7 @@ func TestLiveOwnsExecutableInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(checks) != 8 {
+	if len(checks) != 9 {
 		t.Fatalf("checks = %#v", checks)
 	}
 	for _, check := range checks {

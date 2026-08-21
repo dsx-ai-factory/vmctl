@@ -46,7 +46,7 @@ func (c *CLI) resolveStackMachineSpec(
 		Image:    image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
-			NICModel: vm.NICModel, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB,
+			NICModel: vm.NICModel, SMBIOSManufacturer: vm.SMBIOSManufacturer, SMBIOSProduct: vm.SMBIOSProduct, SMBIOSSerial: vm.SMBIOSSerial, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB,
 			MaxNICSlots: maxNICSlots, MaxNICSlotsSet: vm.MaxNICSlots != nil, AllowEgress: vm.AllowEgress,
 			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
 		},

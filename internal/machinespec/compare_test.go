@@ -11,7 +11,7 @@ func TestFirstMachineDifferenceCoversPersistedDesiredFields(t *testing.T) {
 	spec := ResolvedMachineSpec{
 		ID: "machine-id", Name: "node", Stack: "demo",
 		Image: ImageIdentity{ID: "image-id", Tag: "base", Hash: "sha256:image"},
-		Arch:  "x86_64", MachineType: "q35", CPUModel: "host", CPUs: 4, MemoryMiB: 2048,
+		Arch:  "x86_64", MachineType: "q35", CPUModel: "host", SMBIOSManufacturer: "Nvidia", SMBIOSProduct: "BlueField-3 DPU", SMBIOSSerial: "MT020000010003", CPUs: 4, MemoryMiB: 2048,
 		NICModel: "virtio-net-pci", Firmware: "/firmware",
 		NICs:         []domain.MachineNIC{{NetworkID: "network-id", NetworkName: "default", MAC: "02:00:00:00:00:01"}},
 		AllowEgress:  true,
@@ -38,6 +38,9 @@ func TestFirstMachineDifferenceCoversPersistedDesiredFields(t *testing.T) {
 		{name: "architecture", field: FieldArch, mutate: func(machine *domain.Machine) { machine.Arch = "aarch64" }},
 		{name: "machine type", field: FieldMachineType, mutate: func(machine *domain.Machine) { machine.MachineType = "virt" }},
 		{name: "CPU model", field: FieldCPUModel, mutate: func(machine *domain.Machine) { machine.CPUModel = "max" }},
+		{name: "SMBIOS manufacturer", field: FieldSMBIOSManufacturer, mutate: func(machine *domain.Machine) { machine.SMBIOSManufacturer = "other" }},
+		{name: "SMBIOS product", field: FieldSMBIOSProduct, mutate: func(machine *domain.Machine) { machine.SMBIOSProduct = "other" }},
+		{name: "SMBIOS serial", field: FieldSMBIOSSerial, mutate: func(machine *domain.Machine) { machine.SMBIOSSerial = "other" }},
 		{name: "CPUs", field: FieldCPUs, mutate: func(machine *domain.Machine) { machine.CPUs++ }},
 		{name: "memory", field: FieldMemory, mutate: func(machine *domain.Machine) { machine.MemoryMiB++ }},
 		{name: "NIC model", field: FieldNICModel, mutate: func(machine *domain.Machine) { machine.NICModel = "e1000" }},
@@ -66,7 +69,7 @@ func persistedMachine(spec ResolvedMachineSpec) domain.Machine {
 	return domain.Machine{
 		ID: spec.ID, Name: spec.Name, Stack: spec.Stack,
 		Image: spec.Image.Tag, BackingImageID: spec.Image.ID, BackingImageHash: spec.Image.Hash,
-		Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel,
+		Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel, SMBIOSManufacturer: spec.SMBIOSManufacturer, SMBIOSProduct: spec.SMBIOSProduct, SMBIOSSerial: spec.SMBIOSSerial,
 		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, NICModel: spec.NICModel, Firmware: spec.Firmware,
 		NICs: append([]domain.MachineNIC(nil), spec.NICs...), AllowEgress: spec.AllowEgress,
 		Publications:    append([]domain.PortPublication(nil), spec.Publications...),
