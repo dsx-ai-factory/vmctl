@@ -45,17 +45,12 @@ From the repository root, install the host dependencies and build `vm`:
 just install-host
 ```
 
-On Ubuntu 24.04 and newer, authorize the checkout-local executable's use of
-unprivileged namespaces, then check the host:
+Complete the per-user runtime setup, then check the host:
 
 ```sh
-just setup-dev
-build/bin/vm setup
-build/bin/vm --state-dir .state doctor
+vm setup
+vm doctor
 ```
-
-On another supported Linux host, run the `doctor` command directly after the
-host installation.
 
 The executable also provides read-only `vm host deps` and `vm host setup`
 inspection plus explicit root-applied setup. Their supported platform,
@@ -68,15 +63,7 @@ it through the user service manager. See
 [`docs/runtime-daemon.md`](docs/runtime-daemon.md).
 
 `doctor` should report all required checks as `ok`. The commands below use the
-repository-built binary and keep this checkout's state in `.state/`. Define a
-short shell function for the rest of this guide:
-
-```sh
-vm() { build/bin/vm --state-dir .state "$@"; }
-```
-
-This function lasts only for the current shell and makes commands such as
-`vm start` use the checkout-local executable and state.
+installed `vm` executable and its default per-user state directory.
 
 ## 2. Read the first stack
 
