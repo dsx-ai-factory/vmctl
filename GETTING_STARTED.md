@@ -25,7 +25,19 @@ The runtime requires Linux with QEMU and vhost-vsock. KVM is optional but
 strongly preferred: native-ISA guests use it when the current user can open
 `/dev/kvm`, then fall back to slower QEMU software emulation when it is
 unavailable. The checked-in host setup supports Debian and Ubuntu, and building
-`vm` requires `just` and Go 1.25 or newer.
+`vm` requires `just`. Install the repository's default Go toolchain under
+`~/.local/go`, then add it to the current shell's `PATH`:
+
+```sh
+just install-golang
+export PATH="$HOME/.local/go/bin:$PATH"
+go version
+```
+
+The final command should report Go 1.27.0 for Linux on amd64. The installer
+replaces an existing `~/.local/go` installation but does not modify shell
+startup files; add the printed `export` line to the appropriate startup file
+to retain it in future shells.
 
 From the repository root, install the host dependencies and build `vm`:
 

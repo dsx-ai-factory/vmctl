@@ -187,8 +187,8 @@ _require-apt:
     @command -v sudo >/dev/null || { echo "sudo is required to install host packages." >&2; exit 1; }
 
 _require-go:
-    @command -v go >/dev/null || { echo "Go 1.25 or newer is required to build vm." >&2; exit 1; }
-    @required=1.25; installed="$(go env GOVERSION | sed 's/^go//')"; test "$(printf '%s\n%s\n' "$required" "$installed" | sort -V | head -n1)" = "$required" || { echo "Go $required or newer is required; found $installed." >&2; exit 1; }
+    @command -v go >/dev/null || { echo "Go {{ go_version }} or newer is required to build vm." >&2; exit 1; }
+    @required="{{ go_version }}"; installed="$(go env GOVERSION | sed 's/^go//')"; test "$(printf '%s\n%s\n' "$required" "$installed" | sort -V | head -n1)" = "$required" || { echo "Go $required or newer is required; found $installed." >&2; exit 1; }
 
 _require-docker:
     @command -v docker >/dev/null || { echo "Docker is required for the OCI registry compatibility test." >&2; exit 1; }
