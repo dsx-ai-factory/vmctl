@@ -16,7 +16,9 @@ reconciliation, or implement their own polling.
 Add `vm wait <machine>` as the direct imperative counterpart to stack
 readiness waiting. The command should be useful after `vm start`, for a machine
 started by another command, and when a caller wants to separate lifecycle from
-readiness without introducing a daemon.
+readiness without introducing a background readiness monitor. Like other
+stateful commands, it runs through the accepted per-user daemon while the
+foreground client remains attached to the request.
 
 ## Scope
 
@@ -41,7 +43,7 @@ readiness without introducing a daemon.
 
 ## Non-goals
 
-- Adding a daemon, background monitor, watcher, or periodic database updater.
+- Adding a background monitor, watcher, or periodic database updater to vmd.
 - Starting a stopped machine implicitly or waiting for another process to
   start it.
 - Treating health and readiness as the same signal; `vm health --wait` remains

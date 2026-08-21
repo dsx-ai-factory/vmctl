@@ -32,18 +32,18 @@ Priorities:
 
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
-| [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Vmd runtime daemon; multi-host capacity; native and cross-ISA TCG tiers | Select the runner and define the first fast and privileged suites. |
-| [Dynamic machine network attachments](dynamic-network-attachments.md) | in progress | HIGH | Vmd runtime daemon; automated live acceptance; persistent-storage PCI topology | Finish current live evidence, then define daemon-owned live device reconciliation. |
-| [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Vmd runtime daemon; automated live acceptance | Choose the archive format and privileged-collector boundary. |
-| [External-tool client isolation](external-tool-client-isolation.md) | in progress | HIGH | Vmd runtime daemon; focused live acceptance | Finish the accepted direct-QEMU adapter boundaries and daemon worker ownership. |
-| [Native BMC power requests through vmd](vmd-runtime-daemon.md) | in progress | HIGH | External-tool isolation; dynamic attachments; automated acceptance; state backup; releases | Define crash-idempotent power phases and independent QEMU/network supervision, then run live reboot acceptance. |
+| [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Runtime process supervision; multi-host capacity; native and cross-ISA TCG tiers | Select the runner and define the first fast and privileged suites. |
+| [Crash-safe BMC power operations](bmc-power-operation-durability.md) | in progress | HIGH | Runtime process supervision; automated live acceptance; state backup; releases | Define versioned request identity, retention, and action-specific recovery phases. |
+| [Runtime NIC reconciliation and live acceptance](dynamic-network-attachments.md) | in progress | HIGH | Automated live acceptance; persistent-storage PCI topology | Select the machine-scoped recovery command and minimum QMP observation contract. |
+| [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Runtime process supervision; automated live acceptance | Choose the archive format and privileged-collector boundary. |
 | [Wait for machine readiness](machine-wait.md) | planned | MEDIUM | Existing probe and observation contracts | Decide the late cloud-init observation contract. |
-| [Releases and compatibility policy](release-and-compatibility.md) | planned | HIGH | Vmd runtime daemon; state backup; automated acceptance | Select the license and first stable public surfaces. |
+| [Releases and compatibility policy](release-and-compatibility.md) | planned | HIGH | BMC operation durability; runtime process supervision; state backup; automated acceptance | Select the license and first stable public surfaces. |
 | [Reusable guest-image build components](reusable-image-build-components.md) | planned | LOW | Stable image-build and release contracts | Choose whether the first prototype is a VM feature or repository authoring aid. |
 | [Shared stack network references](shared-network-reference-counting.md) | proposed | MEDIUM | Stable stack deployment identity | Select the durable owner/reference identity model. |
-| [Stack configuration inputs and diagnostics](stack-config-inputs-and-diagnostics.md) | in progress | HIGH | Canonical path and diagnostic contracts | Define source-location retention and deterministic aggregate errors. |
-| [State backup and restore](state-backup-and-restore.md) | planned | HIGH | Vmd runtime daemon; release and upgrade policy | Define archive inclusion, daemon quiescing, secret handling, and atomic restore. |
-| [Persistent storage and bind mounts](storage-and-bind-mounts.md) | planned | MEDIUM | Vmd runtime daemon; block topology; `virtiofsd`; stack ownership | Decide whether block volumes and bind mounts become separate deliverables. |
+| [Runtime process supervision](runtime-process-supervision.md) | proposed | HIGH | Automated live acceptance; release compatibility | Select transient user-service versus scope semantics and the logout/lingering/reboot matrix. |
+| [Stack source diagnostics and portable paths](stack-config-inputs-and-diagnostics.md) | in progress | HIGH | Canonical path and diagnostic contracts; persistent-storage path inputs | Define source-span retention and deterministic aggregate errors. |
+| [State backup and restore](state-backup-and-restore.md) | planned | HIGH | BMC operation durability; release and upgrade policy | Define archive inclusion, daemon quiescing, secret handling, and atomic restore. |
+| [Persistent storage and bind mounts](storage-and-bind-mounts.md) | planned | MEDIUM | Runtime process supervision; block topology; `virtiofsd`; stack ownership | Decide whether block volumes and bind mounts become separate deliverables. |
 
 ## Maintenance
 

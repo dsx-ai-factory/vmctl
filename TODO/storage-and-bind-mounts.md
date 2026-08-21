@@ -29,7 +29,7 @@ them behind arbitrary QEMU arguments.
 - Integrate storage declarations into YAML stacks.
 - Define ownership, permissions, symlink, and path-safety behavior.
 
-## Non-goals for the first implementation
+## Non-goals
 
 - Distributed storage, Ceph/RBD, iSCSI, NFS, or cloud volume APIs.
 - Live migration.
@@ -40,7 +40,7 @@ them behind arbitrary QEMU arguments.
 - Automatically mounting or formatting block volumes inside arbitrary guests.
 - Making bind mounts available before the guest loads the appropriate driver.
 
-## Proposed CLI
+## Proposed CLI and data model
 
 ### Named block volumes
 
@@ -93,7 +93,7 @@ Rules:
 Post-creation attach/detach should initially require a stopped machine. Live
 hotplug is later work.
 
-## YAML representation
+### YAML representation
 
 ```yaml
 volumes:
@@ -116,7 +116,7 @@ vms:
 External volumes can reference an existing canonical volume without granting
 the stack permission to destroy it.
 
-## Data model
+### Data model
 
 Named volume state:
 
