@@ -4,22 +4,36 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
-STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.202:8080}
+STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.201:8080}
 
 kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
 }
 
 kube delete deployment/nico-local-dhcp-relay configmap/nico-local-dhcp-relay \
+  configmap/nico-local-pxe-autoexec \
   -n nico-system --ignore-not-found >/dev/null
+
+tftp_port_index=$(kube get service nico-pxe-external -n nico-system -o json |
+  jq -r '.spec.ports | map(.name == "tftp") | index(true) // empty')
+if [ -n "$tftp_port_index" ]; then
+  kube patch service nico-pxe-external -n nico-system --type json \
+    -p "[{\"op\":\"remove\",\"path\":\"/spec/ports/$tftp_port_index\"}]" >/dev/null
+fi
 
 kube patch deployment nico-pxe -n nico-system --type strategic -p '
   {"spec":{"template":{"spec":{
     "initContainers":[{"name":"nico-local-pxe-artifacts","$patch":"delete"}],
-    "containers":[{"name":"nico-pxe","volumeMounts":[{"name":"nico-local-boot-artifacts","$patch":"delete"}]}],
-    "volumes":[{"name":"nico-local-boot-artifacts","$patch":"delete"}]
+    "containers":[
+      {"name":"nico-local-tftp","$patch":"delete"},
+      {"name":"nico-pxe","volumeMounts":[{"name":"nico-local-boot-artifacts","$patch":"delete"}]}
+    ],
+    "volumes":[
+      {"name":"nico-local-boot-artifacts","$patch":"delete"},
+      {"name":"nico-local-pxe-autoexec","$patch":"delete"}
+    ]
   }}}}
-' >/dev/null 2>&1 || true
+' >/dev/null
 
 kube get configmap nico-pxe-env-config -n nico-system -o json |
   jq --arg url "$STATIC_PXE_URL" '

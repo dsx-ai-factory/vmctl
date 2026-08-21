@@ -44,14 +44,18 @@ just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-amd64
 just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-arm64
 export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-hardware-shim"
 export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
-export PKR_VAR_nico_dpu_bootstrap_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-dpu-bootstrap"
-export PKR_VAR_nico_dpu_bootstrap_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-dpu-bootstrap.service"
 export PKR_VAR_nico_flint_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-flint"
 export PKR_VAR_nico_scout_binary="$infra_source/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
-export PKR_VAR_nico_host_discovery_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-host-discovery"
-export PKR_VAR_nico_host_discovery_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-host-discovery.service"
-export PKR_VAR_nico_redfish_overlay_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-redfish-overlay"
-export PKR_VAR_nico_redfish_overlay_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-redfish-overlay.service"
+
+# These lab-integration adapters are intentionally not part of the HBN/flint
+# hardware-shim product. Require their owner to provide explicit build inputs
+# instead of silently reaching back into the slimmed product checkout.
+: "${PKR_VAR_nico_dpu_bootstrap_binary:?set PKR_VAR_nico_dpu_bootstrap_binary to the arm64 lab enrollment adapter}"
+: "${PKR_VAR_nico_dpu_bootstrap_service:?set PKR_VAR_nico_dpu_bootstrap_service to its systemd unit}"
+: "${PKR_VAR_nico_host_discovery_binary:?set PKR_VAR_nico_host_discovery_binary to the x86_64 host lifecycle adapter}"
+: "${PKR_VAR_nico_host_discovery_service:?set PKR_VAR_nico_host_discovery_service to its systemd unit}"
+: "${PKR_VAR_nico_redfish_overlay_binary:?set PKR_VAR_nico_redfish_overlay_binary to the x86_64 BMC power adapter}"
+: "${PKR_VAR_nico_redfish_overlay_service:?set PKR_VAR_nico_redfish_overlay_service to its systemd unit}"
 
 [ -x "$PKR_VAR_nico_scout_binary" ] || {
   echo "real NICo Scout binary is missing: $PKR_VAR_nico_scout_binary" >&2

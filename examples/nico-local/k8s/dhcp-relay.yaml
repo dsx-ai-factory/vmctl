@@ -30,9 +30,9 @@ data:
     BMC_LINK_SELECTION = ipaddress.IPv4Address("192.168.50.1").packed
     SERVER = (socket.gethostbyname("nico-dhcp.nico-system.svc.cluster.local"), 67)
     CLIENT_BROADCAST = ("255.255.255.255", 68)
-    PXE_SERVER = ipaddress.IPv4Address("192.168.49.202").packed
-    PXE_TFTP_SERVER_NAME = b"192.168.49.202"
-    PXE_HTTP_BOOT_URL = b"http://192.168.49.202:8080/public/blobs/internal/aarch64/scout.efi"
+    PXE_SERVER = ipaddress.IPv4Address("192.168.49.201").packed
+    PXE_TFTP_SERVER_NAME = b"192.168.49.201"
+    PXE_HTTP_BOOT_URL = b"http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi"
     PXE_TFTP_BOOT_FILE = b"ipxe.efi"
 
     def option_end(message):

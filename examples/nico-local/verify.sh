@@ -37,8 +37,13 @@ done
 kube rollout status deployment/nico-local-dhcp-relay -n nico-system --timeout=2m >/dev/null
 
 [ "$(kube get configmap nico-pxe-env-config -n nico-system -o jsonpath='{.data.CARBIDE_STATIC_PXE_URL}')" = \
-  "http://192.168.49.202:8080" ] || {
-  echo "nico-pxe CARBIDE_STATIC_PXE_URL is not the direct .202 address" >&2
+  "http://192.168.49.201:8080" ] || {
+  echo "nico-pxe CARBIDE_STATIC_PXE_URL is not the chart PXE .201 VIP" >&2
+  exit 1
+}
+kube get service nico-pxe-external -n nico-system -o json |
+  jq -e 'any(.spec.ports[]; .name == "tftp" and .port == 69 and .protocol == "UDP")' >/dev/null || {
+  echo "nico-pxe-external does not expose the local TFTP sidecar on UDP/69" >&2
   exit 1
 }
 
@@ -64,7 +69,7 @@ dhcp_pod=$(check_attachment nico-dhcp bmcadmin 192.168.49.200)
 check_attachment nico-dhcp bmcadmin 192.168.50.200 >/dev/null
 proxy_pod=$(check_attachment nico-bmc-proxy bmcadmin 192.168.49.210)
 check_attachment nico-bmc-proxy bmcadmin 192.168.50.210 >/dev/null
-pxe_pod=$(check_attachment nico-pxe bmcadmin 192.168.49.202)
+pxe_pod=$(check_attachment nico-pxe bmcadmin 192.168.49.231)
 api_pod=$(check_attachment nico-api fabric 10.120.0.176)
 check_attachment nico-api bmcadmin 192.168.50.176 >/dev/null
 check_attachment nico-api bmcadmin 192.168.49.176 >/dev/null

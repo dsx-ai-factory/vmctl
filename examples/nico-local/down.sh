@@ -9,4 +9,4 @@ STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 "$example_dir/stop-power-controller.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/detach-nico.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/unexport-networks.sh"
-"$VM_BIN" --state-dir "$STATE_DIR" stack down --force -f "$example_dir/vm.yaml"
+"$VM_BIN" --state-dir "$STATE_DIR" stack down --force --remove-orphans -f "$example_dir/vm.yaml"

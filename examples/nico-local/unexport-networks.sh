@@ -30,4 +30,7 @@ unexport_network fabric nico-vm-fabric
 unexport_network host-link-1 nico-vm-host-1
 unexport_network host-link-2 nico-vm-host-2
 unexport_network host-link-3 nico-vm-host-3
-echo "withdrew all five VM network exports"
+# Older revisions exported a shared network named "host". It is not part of
+# the current topology, but full teardown must remove that stack-owned orphan.
+unexport_network host nico-vm-host
+echo "withdrew all current and legacy VM network exports"

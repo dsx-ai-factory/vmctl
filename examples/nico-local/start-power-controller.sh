@@ -21,7 +21,7 @@ STATE_DIR=$(absolute_path "$STATE_DIR")
 
 # Free the compatibility port if an older checkout left the transient
 # controller installed. vm-daemon.service owns this port from now on.
-if systemctl --user is-active --quiet "$legacy_unit"; then
+if [ "$(systemctl --user show "$legacy_unit" --property LoadState --value 2>/dev/null || true)" != not-found ]; then
   systemctl --user stop "$legacy_unit"
 fi
 systemctl --user reset-failed "$legacy_unit" >/dev/null 2>&1 || true

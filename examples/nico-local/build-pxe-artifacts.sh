@@ -15,7 +15,7 @@ artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:5000/nico/nico-l
 builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-localhost:5000/nico/nvmetal-carbide:dns-bringup-local-20260818}
 builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:nico-local}
 artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-$builder_base_image}
-pxe_dpu_url=${NICO_LOCAL_PXE_DPU_URL:-http://192.168.49.202:8080/public/blobs/internal/aarch64/nico-local-dpu.qcow2}
+pxe_dpu_url=${NICO_LOCAL_PXE_DPU_URL:-http://192.168.49.201:8080/public/blobs/internal/aarch64/nico-local-dpu.qcow2}
 mkosi_cache=${NICO_LOCAL_MKOSI_CACHE:-/var/tmp/nico-local-mkosi-cache-$(id -u)}
 
 if [ ! -f "$vendor_source/pxe/ipxe/upstream/src/Makefile" ] ||

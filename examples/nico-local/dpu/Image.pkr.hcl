@@ -225,7 +225,7 @@ build {
           grep -q '[[:space:]]carbide-api\.forge\([[:space:]]\|$\)' /etc/hosts ||
             printf '%s\n' '10.120.0.176 carbide-api.forge nico-api.lab.nico' >>/etc/hosts
           grep -q '[[:space:]]carbide-pxe\.forge\([[:space:]]\|$\)' /etc/hosts ||
-            printf '%s\n' '192.168.49.202 carbide-pxe.forge carbide-pxe' >>/etc/hosts
+            printf '%s\n' '192.168.49.201 carbide-pxe.forge carbide-pxe' >>/etc/hosts
           if ! grep -q '[[:space:]]carbide-ntp\.forge\([[:space:]]\|$\)' /etc/hosts; then
             for ntp_address in $(printf '%s' "$${NICO_NTP_DNS_ADDRESSES:-}" | tr ',' ' '); do
               printf '%s %s\n' "$ntp_address" carbide-ntp.forge >>/etc/hosts

@@ -43,7 +43,15 @@
                 "add": ["NET_BIND_SERVICE"],
                 "drop": ["ALL"]
               }
-            }
+            },
+            "volumeMounts": [
+              {
+                "name": "nico-local-pxe-autoexec",
+                "mountPath": "/aarch64/autoexec.ipxe",
+                "subPath": "autoexec.ipxe",
+                "readOnly": true
+              }
+            ]
           },
           {
             "name": "nico-pxe",
@@ -59,6 +67,12 @@
           {
             "name": "nico-local-boot-artifacts",
             "emptyDir": {}
+          },
+          {
+            "name": "nico-local-pxe-autoexec",
+            "configMap": {
+              "name": "nico-local-pxe-autoexec"
+            }
           }
         ]
       }

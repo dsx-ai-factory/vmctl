@@ -1,4 +1,4 @@
 #!ipxe
 
 dhcp
-chain --autofree http://192.168.49.202:8080/public/blobs/internal/aarch64/scout.efi || shell
+chain --autofree http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi || shell

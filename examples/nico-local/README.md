@@ -31,33 +31,32 @@ real `dpu-agent` and `forge-dhcp-server` containers built from the pinned NICo
 source. Hosts and BMCs remain native x86_64/KVM guests. Each DPU is an arm64
 guest under QEMU TCG, matching the architecture NICo expects from a real
 BlueField while keeping the lab usable on an x86_64 workstation.
-The fake boundary is the hardware below that agent:
+The simulated boundaries are below the production NICo services:
 
 - the standalone Go [`devtech-dpu-shim`](https://github.com/NVIDIA-dev/devtech-dpu-shim)
   product provides `nico-hardware-shim`, which implements the HTTPS NVUE calls
   the agent expects;
-- its `nico-dpu-bootstrap` oneshot converts NICo PXE enrollment into the real
-  agent's configuration and synthetic BF3 inventory, then exits;
+- the same product provides `nico-flint`, installed as `flint`, for the minimum
+  BlueField firmware VPD unavailable from generic QEMU;
 - the real NICo `forge-scout` binary performs the DPU discovery handoff once,
   using its real arm64 architecture, `BlueField-3 DPU` from QEMU SMBIOS, and
   the PXE-issued interface ID;
-- the same Go product's `nico-redfish-overlay` adds the host PXE NIC to the
-  Generic AMI BMC, preserves upstream BMC authentication, and routes accepted
-  Redfish power actions to the paired vmctl guest;
 - the repository-built `vm daemon` accepts the overlay's narrow host-vsock
   power protocol, authenticates each BMC by its kernel-reported CID, and
   resolves the paired host or DPU from a durable `power_target` binding;
-- its `nico-host-discovery` command obtains NICo's DHCP/PXE interface UUID and
-  calls the real Core discovery and mTLS lifecycle APIs with stable QEMU host
-  inventory;
 - Open vSwitch stands in for HBN and an ASIC dataplane;
-- a stable synthetic hardware-discovery document supplies the DPU inventory;
-- a small Go `nico-flint` command exposes the minimal BlueField VPD resource
-  that production Scout reads to classify the VM as a DPU;
 - a DPU-image tmpfiles declaration supplies the real agent's writable
   `/var/lib/hbn` file layout;
 - VM-provided NoCloud values supply the serial numbers, MACs, NICo endpoints,
   and disposable lab bootstrap credentials.
+
+Three VM-lab adapters remain necessary around those production components: a
+one-shot DPU enrollment handoff, a host lifecycle reporter, and a BMC Redfish
+inventory/power adapter. They are not HBN hardware and are intentionally not
+part of `devtech-dpu-shim`. Existing cached VM images contain them, but this
+checkout currently has no source owner for those three adapters. A clean image
+rebuild must provide their six Packer inputs explicitly; do not add them back
+to the HBN/flint product merely to make the build pass.
 
 The bootstrap does not invent a NICo machine identity. On first boot it obtains
 the Core root CA and interface identity from NICo PXE, writes the inputs shared
@@ -114,9 +113,9 @@ Podman registry, which is appropriate only for this host-local HTTP registry.
 The real agent reaches NICo's TLS gRPC listener at
 `https://carbide-api.forge:1079`, whose `10.120.0.176` address is directly
 connected through `fabric0`. The DPU image supplies static lab-only
-`.forge` host aliases; in particular, `carbide-pxe.forge` resolves directly to
-the PXE pod's static Multus address, `192.168.49.202`, because the host-exported
-bridge does not traverse the cluster's DNS LoadBalancer address. The Go shim
+`.forge` host aliases; in particular, `carbide-pxe.forge` resolves to the
+chart's PXE LoadBalancer address, `192.168.49.201`, which exposes HTTP and the
+example's TFTP sidecar onto the host-exported bridge. The Go shim
 does not run a DNS server or manage routes.
 
 ## How the PXE trick works
@@ -134,7 +133,7 @@ chain:
    installer is pinned to that qcow URL and SHA-256 digest.
 4. The artifact container publishes the UKI as both `qcow-imager.efi` and
    `scout.efi`, plus the example's small read-only Go TFTP server. For a blank
-   target, the lab relay supplies `192.168.49.202` and `ipxe.efi` to AAVMF's
+   target, the lab relay supplies `192.168.49.201` and `ipxe.efi` to AAVMF's
    legacy PXE client. The TFTP sidecar transfers only the roughly 1.2 MiB arm64 iPXE
    handoff; embedded iPXE then fetches the NICo-hosted `scout.efi` over HTTP.
    The lab uses full iPXE rather than NICo's physical-hardware `snponly.efi` so
@@ -162,16 +161,17 @@ keeps a separate allowlist for its three `…:00:03` DPU MACs, so a host
 their ordinary node disks and run the Go discovery boundary there.
 
 `attach-nico.sh` injects the artifacts into the existing `nico-pxe` deployment
-under `/forge-boot-artifacts/blobs/internal/aarch64` and directly attaches that
-pod to the isolated admin L2 at `192.168.49.202`. It sets
-`CARBIDE_STATIC_PXE_URL=http://192.168.49.202:8080`, so NICo-generated iPXE
-scripts fetch `scout.efi` from the direct address. It also places these
+under `/forge-boot-artifacts/blobs/internal/aarch64`, attaches that pod to the
+isolated admin L2 at `192.168.49.231`, and exposes the TFTP sidecar on the
+chart's existing `192.168.49.201` PXE LoadBalancer. It sets
+`CARBIDE_STATIC_PXE_URL=http://192.168.49.201:8080`, so NICo-generated iPXE
+scripts fetch `scout.efi` through the same VIP. It also places these
 top-level values into both site-config compatibility copies and restarts the
 NICo API:
 
 ```toml
-x86_pxe_boot_url_override = "http://192.168.49.202:8080/public/blobs/internal/x86_64/ipxe.efi"
-arm_pxe_boot_url_override = "http://192.168.49.202:8080/public/blobs/internal/aarch64/ipxe.efi"
+x86_pxe_boot_url_override = "http://192.168.49.201:8080/public/blobs/internal/x86_64/ipxe.efi"
+arm_pxe_boot_url_override = "http://192.168.49.201:8080/public/blobs/internal/aarch64/ipxe.efi"
 initial_dpu_agent_upgrade_policy = "off"
 tpm_required = false
 ```
@@ -187,16 +187,18 @@ otherwise-missing bootfile, it removes that PXE menu classification so AAVMF
 treats the reply as ordinary DHCP-with-bootfile instead of cancelling before
 TFTP. AAVMF receives `ipxe.efi` over TFTP and that
 example-owned handoff chains to
-`.202:8080/public/blobs/internal/aarch64/scout.efi` over HTTP. Disabling initial
+`.201:8080/public/blobs/internal/aarch64/scout.efi` over HTTP. Disabling initial
 agent upgrade prevents NICo from
 replacing the deliberately pinned lab agent image.
 The qcow-imager waits for `network-online.target`; with the current generic
 UKI this takes about two minutes before the streamed verification begins.
-The direct `.202` address is intentionally distinct from the chart's `.201`
-LoadBalancer address: MetalLB advertises `.201` with the host bridge MAC, which
-cannot hairpin back into this isolated VM L2. Secure Boot is not enabled in
-this example. Install the native and cross-architecture QEMU dependencies
-through vmctl before building:
+The example extends the chart's `.201` LoadBalancer with UDP/69, so MetalLB owns
+one unambiguous PXE address for both TFTP and HTTP. A small ConfigMap-mounted
+`autoexec.ipxe` uses that VIP immediately; future artifact rebuilds embed the
+same handoff. The PXE pod's `.231` Multus address remains useful for direct L2
+diagnostics but is not also claimed by a LoadBalancer. Secure Boot is not
+enabled in this example. Install the native and cross-architecture QEMU
+dependencies through vmctl before building:
 
 ```sh
 sudo ./build/bin/vm host deps --install --build-tools
@@ -208,9 +210,9 @@ The checked-in values match the local NICo deployment:
 
 | Plane | CIDR | NICo attachment |
 |---|---|---|
-| Admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, DHCP `192.168.49.200`, chart PXE LB `192.168.49.201`, direct lab PXE `192.168.49.202` |
+| Admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, DHCP `192.168.49.200`, PXE VIP `192.168.49.201`, SSH-console VIP `192.168.49.202`, PXE Multus diagnostic address `192.168.49.231` |
 | BMC underlay on `bmc-admin` | `192.168.50.0/24` | gateway/relay `192.168.50.1`, API `192.168.50.176`, DHCP return address `192.168.50.200`, BMC proxy `192.168.50.210` |
-| Host admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, PXE `192.168.49.202`, and Core's return-path address `192.168.49.176` |
+| Host admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, PXE `192.168.49.201`, and Core's return-path address `192.168.49.176` |
 | Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
 | Private host links | `10.123.0.0/24` | hosts `.11`-`.13`, each connected only to its paired DPU |
 
@@ -243,11 +245,12 @@ start with blank disks, so NICo correctly leaves them in `dpunotready.init`
 and its ACK has no bootfile. For only the three declared DPU admin MACs, the
 relay fills a missing option 67 in both OFFER and ACK. An HTTP-capable firmware
 receives the direct `scout.efi` URL; AAVMF's legacy PXE client receives
-option 66 plus next-server `192.168.49.202` and `ipxe.efi`, which the Go TFTP sidecar serves
+option 66 plus next-server `192.168.49.201` and `ipxe.efi`, which the Go TFTP sidecar serves
 before embedded iPXE switches to HTTP. The relay never replaces a bootfile
 supplied by NICo and removes PXE vendor options 43/60 only for that injected
-legacy-AAVMF response. This avoids the chart `.201` LoadBalancer address that
-cannot hairpin on this host bridge. This one-time bridge gets the behavioral
+legacy-AAVMF response. The example adds UDP/69 to the chart's `.201` PXE
+LoadBalancer so MetalLB forwards both stages to the same pod. This one-time
+bridge gets the behavioral
 image onto disk so its real `dpu-agent` can satisfy the normal state machine
 afterward.
 
@@ -315,10 +318,10 @@ just install-system
 
 ## Build, start, export, and attach
 
-The one-command path builds missing simulator, agent, and DHCP-server
-containers, builds all VM images through vmctl, builds the PXE artifact
+The orchestration path builds the NICo containers, VM images, and PXE artifact
 container, starts 12 VMs, exports five bridges, attaches NICo, and performs the
-pre-provision checks:
+pre-provision checks. Clean image builds also require explicit paths for the
+three VM-lab adapters described above:
 
 ```sh
 VM_BIN=/usr/local/bin/vm \
@@ -350,14 +353,14 @@ just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-amd64
 just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-arm64
 export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-hardware-shim"
 export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
-export PKR_VAR_nico_dpu_bootstrap_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-dpu-bootstrap"
-export PKR_VAR_nico_dpu_bootstrap_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-dpu-bootstrap.service"
 export PKR_VAR_nico_flint_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-flint"
 export PKR_VAR_nico_scout_binary=/home/awrenn/Projects/infra-controller-dante-lab/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout
-export PKR_VAR_nico_host_discovery_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-host-discovery"
-export PKR_VAR_nico_host_discovery_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-host-discovery.service"
-export PKR_VAR_nico_redfish_overlay_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-redfish-overlay"
-export PKR_VAR_nico_redfish_overlay_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-redfish-overlay.service"
+export PKR_VAR_nico_dpu_bootstrap_binary=/path/to/arm64/nico-dpu-bootstrap
+export PKR_VAR_nico_dpu_bootstrap_service=/path/to/nico-dpu-bootstrap.service
+export PKR_VAR_nico_host_discovery_binary=/path/to/x86_64/nico-host-discovery
+export PKR_VAR_nico_host_discovery_service=/path/to/nico-host-discovery.service
+export PKR_VAR_nico_redfish_overlay_binary=/path/to/x86_64/nico-redfish-overlay
+export PKR_VAR_nico_redfish_overlay_service=/path/to/nico-redfish-overlay.service
 
 export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local
 export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
@@ -409,8 +412,9 @@ VM_BIN=./build/bin/vm ./examples/nico-local/refresh-dpu-shim.sh
 
 Pass DPU numbers to target a subset, for example
 `refresh-dpu-shim.sh 2 3`. The helper builds the standalone Go product, streams
-the shim, bootstrap, modeled `flint` resource, Scout, and systemd units through
-`vm shell`, installs them atomically, and restarts the handoff chain. Scout
+only the HBN shim, modeled `flint` resource, real Scout, and their systemd
+units through `vm shell`, installs them atomically, and restarts the existing
+handoff chain. Scout
 reuses the PXE-issued interface identity and shared certificate directory
 before the unmodified real DPU agent resumes. The VM must already have the
 example's `Nvidia` manufacturer and `BlueField-3 DPU` product in SMBIOS;

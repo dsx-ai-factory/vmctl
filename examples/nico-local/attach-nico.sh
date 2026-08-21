@@ -5,9 +5,10 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-127.0.0.1:5000/nico/nico-local-pxe-artifacts:nico-local}
-X86_PXE_BOOT_URL=${NICO_LOCAL_X86_PXE_BOOT_URL:-http://192.168.49.202:8080/public/blobs/internal/x86_64/ipxe.efi}
-ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-http://192.168.49.202:8080/public/blobs/internal/aarch64/ipxe.efi}
-STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.202:8080}
+X86_PXE_BOOT_URL=${NICO_LOCAL_X86_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/x86_64/ipxe.efi}
+ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/aarch64/ipxe.efi}
+STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.201:8080}
+LEGACY_STATIC_PXE_URL=http://192.168.49.202:8080
 
 kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
@@ -76,6 +77,19 @@ kube get configmap nico-api-site-config-files -n nico-system -o json |
   ' | kube apply -f - >/dev/null
 
 kube apply -f "$example_dir/k8s/networks.yaml"
+kube create configmap nico-local-pxe-autoexec -n nico-system \
+  --from-file="autoexec.ipxe=$example_dir/boot-artifacts/arm64.ipxe" \
+  --dry-run=client -o yaml | kube apply -f - >/dev/null
+
+for service in nico-pxe-external nico-pxe-external-80; do
+  kube annotate service "$service" -n nico-system \
+    metallb.universe.tf/loadBalancerIPs=192.168.49.201 --overwrite >/dev/null
+done
+if ! kube get service nico-pxe-external -n nico-system -o json |
+  jq -e 'any(.spec.ports[]; .name == "tftp" and .port == 69 and .protocol == "UDP")' >/dev/null; then
+  kube patch service nico-pxe-external -n nico-system --type json -p \
+    '[{"op":"add","path":"/spec/ports/-","value":{"name":"tftp","port":69,"protocol":"UDP","targetPort":69}}]' >/dev/null
+fi
 
 pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" \
   '.spec.template.spec.initContainers[0].image = $image |
@@ -85,7 +99,9 @@ kube patch deployment nico-pxe -n nico-system --type strategic -p "$pxe_patch" >
 
 existing_static_pxe_url=$(kube get configmap nico-pxe-env-config -n nico-system \
   -o jsonpath='{.data.CARBIDE_STATIC_PXE_URL}' 2>/dev/null || true)
-if [ -n "$existing_static_pxe_url" ] && [ "$existing_static_pxe_url" != "$STATIC_PXE_URL" ]; then
+if [ -n "$existing_static_pxe_url" ] && \
+   [ "$existing_static_pxe_url" != "$STATIC_PXE_URL" ] && \
+   [ "$existing_static_pxe_url" != "$LEGACY_STATIC_PXE_URL" ]; then
   echo "nico-pxe-env-config already has a different CARBIDE_STATIC_PXE_URL: $existing_static_pxe_url" >&2
   exit 1
 fi
@@ -105,7 +121,7 @@ update_attachment() {
 
 admin_dhcp='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.200/24","192.168.50.200/24"]}]'
 admin_proxy='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.210/24","192.168.50.210/24"]}]'
-admin_pxe='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.202/24"]}]'
+admin_pxe='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.231/24"]}]'
 api_networks='[{"name":"vm-fabric","interface":"fabric","ips":["10.120.0.176/24"]},{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.176/24","192.168.50.176/24"]}]'
 
 kube get configmap nico-dhcp-config -n nico-system -o json |

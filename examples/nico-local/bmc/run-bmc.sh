@@ -51,4 +51,4 @@ set -- \
 if [ "$BMC_MACHINE_ROLE" = dpu ]; then
   set -- "$@" --dpu-index 0
 fi
-exec podman run --rm --name nico-bmc --network host "$NICO_BMC_IMAGE" "$@"
+exec podman run --rm --replace --name nico-bmc --network host "$NICO_BMC_IMAGE" "$@"

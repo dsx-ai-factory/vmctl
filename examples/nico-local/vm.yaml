@@ -52,10 +52,11 @@ vms:
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.241/24
       NICO_PXE_URL:
-        value: http://192.168.49.202:8080
+        value: http://192.168.49.201:8080
 
   nico-local-dpu-1:
     image: nico-local/dpu-target
+    arch: aarch64
     smbios_manufacturer: Nvidia
     smbios_product: BlueField-3 DPU
     smbios_serial: MT020000010003
@@ -97,7 +98,7 @@ vms:
       NICO_NTP_DNS_ADDRESSES:
         value: 192.168.49.203,192.168.49.204,192.168.49.205
       NICO_PXE_URL:
-        value: http://192.168.49.202:8080
+        value: http://192.168.49.201:8080
       NICO_DNS_ADDRESSES:
         value: 192.168.49.222
       NICO_DPU_AGENT_IMAGE:
@@ -186,10 +187,11 @@ vms:
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.242/24
       NICO_PXE_URL:
-        value: http://192.168.49.202:8080
+        value: http://192.168.49.201:8080
 
   nico-local-dpu-2:
     image: nico-local/dpu-target
+    arch: aarch64
     smbios_manufacturer: Nvidia
     smbios_product: BlueField-3 DPU
     smbios_serial: MT020000020003
@@ -231,7 +233,7 @@ vms:
       NICO_NTP_DNS_ADDRESSES:
         value: 192.168.49.203,192.168.49.204,192.168.49.205
       NICO_PXE_URL:
-        value: http://192.168.49.202:8080
+        value: http://192.168.49.201:8080
       NICO_DNS_ADDRESSES:
         value: 192.168.49.222
       NICO_DPU_AGENT_IMAGE:
@@ -320,10 +322,11 @@ vms:
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.243/24
       NICO_PXE_URL:
-        value: http://192.168.49.202:8080
+        value: http://192.168.49.201:8080
 
   nico-local-dpu-3:
     image: nico-local/dpu-target
+    arch: aarch64
     smbios_manufacturer: Nvidia
     smbios_product: BlueField-3 DPU
     smbios_serial: MT020000030003
@@ -365,7 +368,7 @@ vms:
       NICO_NTP_DNS_ADDRESSES:
         value: 192.168.49.203,192.168.49.204,192.168.49.205
       NICO_PXE_URL:
-        value: http://192.168.49.202:8080
+        value: http://192.168.49.201:8080
       NICO_DNS_ADDRESSES:
         value: 192.168.49.222
       NICO_DPU_AGENT_IMAGE:

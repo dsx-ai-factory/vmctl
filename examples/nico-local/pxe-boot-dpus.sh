@@ -7,6 +7,10 @@ VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 DISCOVERY_WAIT_SECONDS=${NICO_LOCAL_DISCOVERY_WAIT_SECONDS:-90}
 DPU_NUMBERS=${NICO_LOCAL_DPU_NUMBERS:-"1 2 3"}
+NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:nico-local}
+NICO_LOCAL_DPU_AGENT_IMAGE=${NICO_LOCAL_DPU_AGENT_IMAGE:-10.0.2.2:5000/nico/forge-dpu-agent:nico-local}
+NICO_LOCAL_DHCP_SERVER_IMAGE=${NICO_LOCAL_DHCP_SERVER_IMAGE:-10.0.2.2:5000/nico/forge-dhcp-server:nico-local}
+export NICO_LOCAL_BMC_IMAGE NICO_LOCAL_DPU_AGENT_IMAGE NICO_LOCAL_DHCP_SERVER_IMAGE
 
 for number in $DPU_NUMBERS; do
   case "$number" in
@@ -41,8 +45,6 @@ for number in $DPU_NUMBERS; do
 done
 
 [ -n "$blank_targets" ] || exit 0
-: "${NICO_LOCAL_BMC_IMAGE:?export NICO_LOCAL_BMC_IMAGE before recreating blank DPUs}"
-: "${NICO_LOCAL_DPU_AGENT_IMAGE:?export NICO_LOCAL_DPU_AGENT_IMAGE before recreating blank DPUs}"
 
 # A process restart is not enough to re-arm every OVMF/iPXE failure mode: the
 # target disk and firmware boot state may already have been consumed. Destroy
