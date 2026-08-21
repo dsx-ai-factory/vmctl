@@ -61,18 +61,33 @@ func (aptAvailabilityClient) Install(context.Context, []string) error {
 }
 
 type aptOperationClient struct {
-	updateErr  error
-	installErr error
+	updateErr     error
+	installErr    error
+	installEffect func() error
 }
 
-func (aptOperationClient) Available() (bool, error)                  { return true, nil }
-func (c aptOperationClient) Update(context.Context) error            { return c.updateErr }
-func (c aptOperationClient) Install(context.Context, []string) error { return c.installErr }
+func (aptOperationClient) Available() (bool, error)       { return true, nil }
+func (c aptOperationClient) Update(context.Context) error { return c.updateErr }
+func (c aptOperationClient) Install(context.Context, []string) error {
+	if c.installEffect != nil {
+		if err := c.installEffect(); err != nil {
+			return err
+		}
+	}
+	return c.installErr
+}
 
 func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupManager, setupTools) {
 	t.Helper()
 	executable := filepath.Join(t.TempDir(), "vm")
 	if err := os.WriteFile(executable, []byte("test-vm-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	abiPath := filepath.Join(root, "etc/apparmor.d/abi/4.0")
+	if err := os.MkdirAll(filepath.Dir(abiPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(abiPath, []byte("test AppArmor ABI 4.0"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	tools := setupTools{apt: aptdry.New(), apparmor: apparmordry.New(), udev: udevdry.New(), modules: moduledry.New(), acl: acldry.New()}
@@ -683,7 +698,7 @@ func TestProductionSetupInstallsCurrentBinaryAndAppliesPolicies(t *testing.T) {
 	}
 	profilePath := filepath.Join(root, "etc/apparmor.d/usr.local.bin.vm")
 	profile, err := os.ReadFile(profilePath)
-	if err != nil || !strings.Contains(string(profile), `profile usr.local.bin.vm "/usr/local/bin/vm"`) {
+	if err != nil || !strings.Contains(string(profile), "abi <abi/4.0>,") || !strings.Contains(string(profile), "  userns,") || !strings.Contains(string(profile), `profile usr.local.bin.vm "/usr/local/bin/vm"`) {
 		t.Fatalf("AppArmor profile = %q, %v", profile, err)
 	}
 	rule, err := os.ReadFile(filepath.Join(root, "etc/udev/rules.d/70-vm-uaccess-1000.rules"))
@@ -696,6 +711,171 @@ func TestProductionSetupInstallsCurrentBinaryAndAppliesPolicies(t *testing.T) {
 	grants := tools.acl.Grants()
 	if len(grants) != 1 || grants[0].UserID != 1000 || len(grants[0].Paths) != 2 {
 		t.Fatalf("ACL grants = %#v", grants)
+	}
+}
+
+func TestProductionSetupSkipsUnsupportedAppArmorPolicyAndRemovesStaleProfile(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, root, &stdout)
+	abiPath := filepath.Join(root, "etc/apparmor.d/abi/4.0")
+	if err := os.Remove(abiPath); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(root, "etc/apparmor.d/usr.local.bin.vm")
+	if err := os.WriteFile(profilePath, []byte(appArmorProfile("usr.local.bin.vm", "/usr/local/bin/vm")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := manager.Setup(t.Context(), SetupOptions{Apply: true, SkipDeps: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(profilePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy AppArmor profile still exists: %v", err)
+	}
+	if len(tools.apparmor.Actions()) != 0 {
+		t.Fatalf("AppArmor actions = %#v, want none", tools.apparmor.Actions())
+	}
+	if tools.udev.Reloads() != 1 || !tools.modules.Loaded()["vhost_vsock"] {
+		t.Fatalf("later host effects = udev reloads %d, modules %#v", tools.udev.Reloads(), tools.modules.Loaded())
+	}
+	if !strings.Contains(stdout.String(), "AppArmor profile: not required (ABI 4.0 unavailable)") {
+		t.Fatalf("setup output = %q", stdout.String())
+	}
+}
+
+func TestProductionSetupDetectsAppArmorFourAfterInstallingDependencies(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, root, &stdout)
+	abiPath := filepath.Join(root, "etc/apparmor.d/abi/4.0")
+	if err := os.Remove(abiPath); err != nil {
+		t.Fatal(err)
+	}
+	restrictionPath := filepath.Join(root, "proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+	if err := os.MkdirAll(filepath.Dir(restrictionPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(restrictionPath, []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manager.Apt = aptOperationClient{installEffect: func() error {
+		return os.WriteFile(abiPath, []byte("installed AppArmor ABI 4.0"), 0o644)
+	}}
+
+	if err := manager.Setup(t.Context(), SetupOptions{Apply: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	profilePath := filepath.Join(root, "etc/apparmor.d/usr.local.bin.vm")
+	if !tools.apparmor.Loaded()[profilePath] {
+		t.Fatalf("loaded AppArmor profiles = %#v", tools.apparmor.Loaded())
+	}
+	profile, err := os.ReadFile(profilePath)
+	if err != nil || !strings.Contains(string(profile), "abi <abi/4.0>,") || !strings.Contains(string(profile), "  userns,") {
+		t.Fatalf("AppArmor profile = %q, %v", profile, err)
+	}
+}
+
+func TestProductionSetupRejectsEnabledRestrictionWithoutAppArmorFour(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, root, &stdout)
+	if err := os.Remove(filepath.Join(root, "etc/apparmor.d/abi/4.0")); err != nil {
+		t.Fatal(err)
+	}
+	restrictionPath := filepath.Join(root, "proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+	if err := os.MkdirAll(filepath.Dir(restrictionPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(restrictionPath, []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, SkipDeps: true})
+
+	want := "AppArmor user namespace policy is unavailable\n" +
+		"  expected path: /etc/apparmor.d/abi/4.0\n" +
+		"  user namespace restriction: enabled\n" +
+		"  hint: reinstall the apparmor package, then retry host setup"
+	if !errors.Is(err, os.ErrNotExist) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+	if len(tools.apparmor.Actions()) != 0 || tools.udev.Reloads() != 0 || len(tools.modules.Actions()) != 0 {
+		t.Fatalf("host effects = AppArmor %#v, udev %d, modules %#v", tools.apparmor.Actions(), tools.udev.Reloads(), tools.modules.Actions())
+	}
+}
+
+func TestSetupReportsAppArmorABIInspectionFailure(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("AppArmor policy directory is unreadable")
+	manager.Stat = func(path string) (os.FileInfo, error) {
+		if strings.HasSuffix(path, "/etc/apparmor.d/abi/4.0") {
+			return nil, cause
+		}
+		return os.Stat(path)
+	}
+
+	err := manager.Setup(t.Context(), SetupOptions{})
+
+	want := "AppArmor policy ABI could not be inspected\n" +
+		"  expected path: /etc/apparmor.d/abi/4.0\n" +
+		"  reason: filesystem operation failed\n" +
+		"  hint: inspect the path ownership and permissions before retrying"
+	if !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsInvalidAppArmorRestriction(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	if err := os.Remove(filepath.Join(root, "etc/apparmor.d/abi/4.0")); err != nil {
+		t.Fatal(err)
+	}
+	restrictionPath := filepath.Join(root, "proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+	if err := os.MkdirAll(filepath.Dir(restrictionPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(restrictionPath, []byte("unexpected\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := manager.Setup(t.Context(), SetupOptions{})
+
+	want := "AppArmor user namespace restriction is invalid\n" +
+		"  expected path: /proc/sys/kernel/apparmor_restrict_unprivileged_userns\n" +
+		"  expected value: 0 or 1\n" +
+		"  system error: unexpected restriction value \"unexpected\""
+	if !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
+	}
+}
+
+func TestSetupReportsStaleAppArmorProfileCleanupFailure(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	if err := os.Remove(filepath.Join(root, "etc/apparmor.d/abi/4.0")); err != nil {
+		t.Fatal(err)
+	}
+	profilePath := filepath.Join(root, "etc/apparmor.d/usr.local.bin.vm")
+	if err := os.MkdirAll(filepath.Join(profilePath, "unexpected-child"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, SkipDeps: true})
+
+	want := "obsolete AppArmor profile could not be removed\n" +
+		"  expected path: /etc/apparmor.d/usr.local.bin.vm\n" +
+		"  reason: filesystem operation failed\n" +
+		"  hint: inspect the path ownership and permissions before retrying"
+	if !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
 	}
 }
 
