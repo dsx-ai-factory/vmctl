@@ -44,9 +44,9 @@ The fake boundary is the hardware below that agent:
 - the same Go product's `nico-redfish-overlay` adds the host PXE NIC to the
   Generic AMI BMC, preserves upstream BMC authentication, and routes accepted
   Redfish power actions to the paired vmctl guest;
-- its host-side `nico-vm-power-controller` maps each BMC's vsock CID to exactly
-  one host or DPU VM and performs the lifecycle operation through the
-  repository-built `vm` CLI;
+- the repository-built `vm daemon` accepts the overlay's narrow host-vsock
+  power protocol, authenticates each BMC by its kernel-reported CID, and
+  resolves the paired host or DPU from a durable `power_target` binding;
 - its `nico-host-discovery` command obtains NICo's DHCP/PXE interface UUID and
   calls the real Core discovery and mTLS lifecycle APIs with stable QEMU host
   inventory;
@@ -393,12 +393,11 @@ export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
 VM_BIN=/usr/local/bin/vm ./examples/nico-local/refresh-bmc-overlay.sh
 ```
 
-The refresh helper restarts the host power controller after recreating the BMC
-VMs because vmctl assigns each recreated BMC a new vsock CID. The controller
-resolves those CIDs from vmctl at startup and accepts no target name from a
-guest request. The launcher also idempotently runs `vm setup`, so controller
-lifecycle calls cross the persistent per-user `vm daemon` boundary instead of
-owning QEMU lifecycle in the controller process.
+The refresh helper reruns the idempotent power setup after recreating the BMC
+VMs. Each request is resolved against the BMC's current saved vsock CID and
+durable UUID binding, so no controller restart or startup-only name map is
+required. The launcher registers the exact repository-built executable and
+state directory with the persistent per-user `vm daemon`.
 
 After changing the Go DPU hardware boundary or the pinned real Scout binary,
 update already-enrolled DPU VMs without replacing their disks or NICo-issued
@@ -539,11 +538,10 @@ exports, and private dataplane links.
 
 NICo continues to address the ordinary HTTPS Redfish endpoint on each BMC VM.
 The overlay first asks `bmc-mock` to authenticate and validate the reset, then
-sends only the allowlisted action over vsock. The host controller derives the
-paired target from the calling BMC VM's CID and invokes the repository-built
-`vm` CLI. A controller or vmctl failure is returned to NICo as an error; the
-overlay never reports simulated success. Redfish `PowerState` is overlaid from
-the actual vmctl guest state.
+sends only the allowlisted action over vsock. `vm daemon` derives the paired
+target from the calling BMC VM's CID and durable `power_target` relationship;
+the guest never selects a target. A broker or lifecycle failure is returned to
+NICo as an error, and Redfish `PowerState` comes from actual VM state.
 
 The Admin UI can issue the operation from an explored endpoint's **Power
 Control** form. For a deterministic command-line proof, capture the host boot
@@ -644,9 +642,10 @@ are NICo installation prerequisites, not credentials this VM example injects.
 
 ## Cleanup
 
-Cleanup stops the host power controller, removes the PXE artifact init
-container, restores NICo's ordinary pod attachments, removes the NADs and all
-five host bridges, withdraws the five exports, and destroys the 12 VMs:
+Cleanup removes any legacy transient power-controller unit, the PXE artifact
+init container, restores NICo's ordinary pod attachments, removes the NADs and
+all five host bridges, withdraws the five exports, and destroys the 12 VMs.
+The shared `vm-daemon.service` remains available for other state directories:
 
 ```sh
 VM_BIN=/usr/local/bin/vm ./examples/nico-local/down.sh

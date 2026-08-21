@@ -28,7 +28,8 @@ Locally built images are declared under `images`, keyed by their image tag;
 each image requires a `build` directory containing `Image.pkr.hcl`. A VM
 requires `image`; it may also set `smbios_manufacturer`, `smbios_product`,
 `smbios_serial`, `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
-`allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, and `depends_on`.
+`allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, `depends_on`,
+and `power_target`.
 `vm stack build` explicitly builds images declared by the stack. `stack up`
 builds missing locally declared images, but reports missing external images
 without creating stack resources. Explicit stack values override image
@@ -122,6 +123,25 @@ lifecycle, and security contract.
 `probes` uses the structured override model documented in
 [health-probes.md](health-probes.md); an SSH readiness probe may set `reboots` to require a
 specific number of availability transitions before dependent VMs start.
+
+`power_target` authorizes a BMC VM to control exactly one other VM in the same
+stack through `vm daemon`'s host-vsock power listener:
+
+```yaml
+vms:
+  host:
+    image: demo/host
+  host-bmc:
+    image: demo/bmc
+    power_target: host
+```
+
+The local key is resolved to immutable BMC and target machine UUIDs. It is also
+an implicit startup dependency: the target is created first, the binding is
+saved, and only then is the BMC started. A BMC cannot target itself, unknown
+keys are rejected, and only one BMC may own a given target. Removing either
+machine removes the binding rather than retargeting a later machine with the
+same name.
 Networks declared under `networks` are owned by the stack by default and accept
 an optional `mtu`. A NIC may instead name an existing managed network directly,
 without declaring it in the stack:
@@ -184,9 +204,9 @@ are diagnostic and do not cause `stack up` to restart or replace machines.
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
 [BMC/Redfish stack](../examples/bmc-redfish/vm.yaml), and
 [dual-plane stack](../examples/dual-plane/vm.yaml) are executable examples.
-There is no special point-to-point network type or BMC lifecycle binding;
-examples compose ordinary L2 networks, guests, and explicit environment
-values. Guest environment values are plaintext rather than protected secrets.
+There is no special point-to-point network type; examples compose ordinary L2
+networks, guests, explicit environment values, and optional `power_target`
+bindings. Guest environment values are plaintext rather than protected secrets.
 Changed immutable machine definitions require an explicit stack teardown and
 recreation. Persistent storage and source-spanned diagnostic work remain
 separately scoped in the [roadmap](../TODO/README.md).

@@ -424,6 +424,23 @@ func (c *CLI) lifecycle(ctx context.Context, command string, args []string, opti
 	return 0
 }
 
+func (c *CLI) restart(ctx context.Context, args []string, force bool) int {
+	if len(args) != 1 {
+		return c.usageFail(requiredInput("machine", "vm restart", "vm restart [--force] <machine>"))
+	}
+	if err := c.reconcileRuntimeState(ctx); err != nil {
+		return c.fail(err)
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	machine, err := c.machineService().Restart(opCtx, args[0], force)
+	if err != nil {
+		return c.fail(err)
+	}
+	c.printStdoutf("%s\n", machine.ID)
+	return 0
+}
+
 func (c *CLI) machineService() lifecycle.MachineService {
 	return lifecycle.NewMachineService(c.Store, c.Disk, c.Backend, c.Network)
 }

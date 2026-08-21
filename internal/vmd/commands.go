@@ -5,7 +5,7 @@ import "strings"
 var daemonCommands = map[string]struct{}{
 	"create": {}, "list": {}, "clone": {}, "destroy": {},
 	"publish": {}, "unpublish": {}, "run": {},
-	"start": {}, "stop": {}, "kill": {}, "freeze": {}, "unfreeze": {},
+	"start": {}, "stop": {}, "restart": {}, "kill": {}, "freeze": {}, "unfreeze": {},
 	"shell": {}, "logs": {}, "health": {}, "inspect": {},
 	"build": {}, "image": {}, "images": {}, "network": {}, "stack": {},
 }

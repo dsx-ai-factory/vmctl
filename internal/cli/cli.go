@@ -29,6 +29,7 @@ import (
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
 	vmprobe "github.com/awrenn/vm/internal/probe"
+	"github.com/awrenn/vm/internal/projectconfig"
 	"github.com/awrenn/vm/internal/readiness"
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	"github.com/awrenn/vm/internal/state"
@@ -570,7 +571,14 @@ func Main(ctx context.Context) {
 func ExitCode(ctx context.Context) int {
 	arguments := os.Args[1:]
 	if shouldUseDaemon(arguments, os.Geteuid(), os.Getenv(vmd.ChildEnvironment)) {
-		code, err := vmd.NewClient().Execute(ctx, arguments, os.Stdin, os.Stdout, os.Stderr)
+		stateDirectory, err := resolveDaemonStateDirectory(arguments)
+		if err != nil {
+			command := New(os.Stdout, os.Stderr)
+			return command.fail(err)
+		}
+		client := vmd.NewClient()
+		client.StateDirectory = stateDirectory
+		code, err := client.Execute(ctx, arguments, os.Stdin, os.Stdout, os.Stderr)
 		if err != nil {
 			command := New(os.Stdout, os.Stderr)
 			return command.fail(err)
@@ -578,6 +586,45 @@ func ExitCode(ctx context.Context) int {
 		return code
 	}
 	return New(os.Stdout, os.Stderr).Run(ctx, arguments)
+}
+
+func resolveDaemonStateDirectory(arguments []string) (string, error) {
+	var directory string
+	for index := 0; index < len(arguments); index++ {
+		argument := arguments[index]
+		switch {
+		case argument == "--state-dir":
+			if index+1 >= len(arguments) || strings.TrimSpace(arguments[index+1]) == "" {
+				return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path after '--state-dir'"}}}
+			}
+			index++
+			directory = arguments[index]
+		case strings.HasPrefix(argument, "--state-dir="):
+			directory = strings.TrimPrefix(argument, "--state-dir=")
+			if strings.TrimSpace(directory) == "" {
+				return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path after '--state-dir='"}}}
+			}
+		}
+	}
+	if directory == "" {
+		config, err := projectconfig.Discover("")
+		if err != nil {
+			return "", err
+		}
+		directory = config.StateDir
+	}
+	if directory == "" {
+		var err error
+		directory, err = state.DefaultDir()
+		if err != nil {
+			return "", err
+		}
+	}
+	absolute, err := filepath.Abs(directory)
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: directory}}, Cause: err}
+	}
+	return filepath.Clean(absolute), nil
 }
 
 func shouldUseDaemon(arguments []string, effectiveUID int, childMarker string) bool {

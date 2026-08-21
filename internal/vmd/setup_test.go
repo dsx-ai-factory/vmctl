@@ -17,6 +17,10 @@ type fakeSystemd struct {
 	disables  int
 }
 
+type fakeLoginctl struct{ enabled bool }
+
+func (f fakeLoginctl) LingerEnabled(context.Context, string) (bool, error) { return f.enabled, nil }
+
 func (f *fakeSystemd) ReloadUser(context.Context) error {
 	f.reloaded = true
 	f.reloads++
@@ -55,6 +59,7 @@ func TestSetupInstallsAndStartsUserUnit(t *testing.T) {
 		Systemd: systemd, Executable: func() (string, error) { return executable, nil },
 		UserConfigDir: func() (string, error) { return filepath.Join(root, "config"), nil },
 		EffectiveUID:  func() int { return 1000 },
+		Loginctl:      fakeLoginctl{enabled: false},
 	}
 	result, err := manager.Install(t.Context())
 	if err != nil {
@@ -79,6 +84,20 @@ func TestSetupInstallsAndStartsUserUnit(t *testing.T) {
 	}
 	if result.SocketPath != filepath.Join(runtimeDir, "vm", SocketName) {
 		t.Fatalf("socket = %q", result.SocketPath)
+	}
+	wantOutput := "Installed user service: " + result.UnitPath + "\n" +
+		"Daemon executable: " + result.Executable + "\n" +
+		"Daemon socket: " + result.SocketPath + "\n" +
+		"Started user service: vm-daemon.service\n" +
+		"User lingering: disabled (" + result.Username + ")\n" +
+		"BMC power control will stop when this user's service manager exits and will not start at boot.\n" +
+		"hint: enable lingering and verify it:\n" +
+		"    sudo loginctl enable-linger " + result.Username + "\n" +
+		"    loginctl show-user " + result.Username + " -p Linger\n" +
+		"  disable it later with:\n" +
+		"    sudo loginctl disable-linger " + result.Username + "\n"
+	if !result.LingerKnown || result.LingerEnabled || result.String() != wantOutput {
+		t.Fatalf("linger setup result = %#v, output %q", result, result.String())
 	}
 }
 
@@ -119,6 +138,8 @@ func TestSetupUninstallStopsAndRemovesManagedUserUnit(t *testing.T) {
 	want := "Removed user service: " + installed.UnitPath + "\n" +
 		"Stopped user service: vm-daemon.service\n" +
 		"Uninstall did not request VM or network runtime teardown.\n" +
+		"User lingering was not changed.\n" +
+		"Disable lingering explicitly if it is no longer needed: sudo loginctl disable-linger " + installed.Username + "\n" +
 		"Run 'vm setup' to register the daemon again.\n"
 	if result.String() != want {
 		t.Fatalf("uninstall output = %q, want %q", result.String(), want)

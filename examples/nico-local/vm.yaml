@@ -113,6 +113,7 @@ vms:
 
   nico-local-host-bmc-1:
     image: nico-local/bmc
+    power_target: nico-local-host-1
     nics:
       - network: bmc-admin
         mac: "02:00:00:01:00:04"
@@ -134,6 +135,7 @@ vms:
 
   nico-local-dpu-bmc-1:
     image: nico-local/bmc
+    power_target: nico-local-dpu-1
     nics:
       - network: bmc-admin
         mac: "02:00:00:01:00:01"
@@ -245,6 +247,7 @@ vms:
 
   nico-local-host-bmc-2:
     image: nico-local/bmc
+    power_target: nico-local-host-2
     nics:
       - network: bmc-admin
         mac: "02:00:00:02:00:04"
@@ -266,6 +269,7 @@ vms:
 
   nico-local-dpu-bmc-2:
     image: nico-local/bmc
+    power_target: nico-local-dpu-2
     nics:
       - network: bmc-admin
         mac: "02:00:00:02:00:01"
@@ -377,6 +381,7 @@ vms:
 
   nico-local-host-bmc-3:
     image: nico-local/bmc
+    power_target: nico-local-host-3
     nics:
       - network: bmc-admin
         mac: "02:00:00:03:00:04"
@@ -398,6 +403,7 @@ vms:
 
   nico-local-dpu-bmc-3:
     image: nico-local/bmc
+    power_target: nico-local-dpu-3
     nics:
       - network: bmc-admin
         mac: "02:00:00:03:00:01"

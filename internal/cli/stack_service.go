@@ -35,20 +35,21 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 	machine := machineFromResolvedSpec(resolved.Spec, time.Now().UTC())
 	image := resolved.Image
 	request := lifecycle.CreationRequest{
-		Machine: machine, Image: &image, Start: true,
+		Machine: machine, Image: &image, Start: false,
 		StartOptions: vmbackend.StartOptions{WaitForCloudInit: resolved.WaitReady},
 	}
 	service := r.cli.machineService()
-	opCtx, cancel := context.WithCancel(ctx)
-	timer := time.AfterFunc(2*time.Minute, cancel)
-	running, err := service.Create(opCtx, request)
-	timer.Stop()
+	opCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	created, err := service.Create(opCtx, request)
 	if err != nil {
-		cancel()
 		return domain.Machine{}, err
 	}
-	r.retainStartContext(running.ID, resolved.WaitReady, cancel)
-	return running, nil
+	return created, nil
+}
+
+func (r *stackRuntime) ConfigurePowerBinding(ctx context.Context, bmcMachineID, targetMachineID string) error {
+	return r.cli.Store.ConfigurePowerBinding(ctx, bmcMachineID, targetMachineID, time.Now().UTC())
 }
 
 func (r *stackRuntime) AttachMachineNetwork(ctx context.Context, target, stack string, nic domain.MachineNIC) (domain.Machine, error) {

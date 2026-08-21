@@ -102,6 +102,22 @@ func (s MachineService) Stop(ctx context.Context, target string) (domain.Machine
 	return s.transitions.execute(ctx, change)
 }
 
+// Restart applies the requested shutdown policy and then starts the same
+// machine. It is the shared lifecycle operation used by both the CLI and BMC
+// power broker.
+func (s MachineService) Restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
+	var err error
+	if force {
+		_, err = s.Kill(ctx, target)
+	} else {
+		_, err = s.Stop(ctx, target)
+	}
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	return s.Start(ctx, target)
+}
+
 // Kill, Freeze, and Unfreeze are machine-specific lifecycle capabilities. They
 // live on MachineService without expanding a cross-resource service interface.
 func (s MachineService) Kill(ctx context.Context, target string) (domain.Machine, error) {

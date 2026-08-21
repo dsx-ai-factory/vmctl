@@ -9,6 +9,7 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/lifecycle"
 	"github.com/awrenn/vm/internal/machinespec"
 )
 
@@ -140,16 +141,18 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	for _, name := range order {
 		target := targets.machines[name]
 		resolved := request.Machines[name]
+		var machine domain.Machine
+		changed := false
 		if target.existing == nil {
-			machine, err := s.Runtime.CreateMachine(ctx, resolved)
+			machine, err = s.Runtime.CreateMachine(ctx, resolved)
 			if err != nil {
 				return result, err
 			}
 			result.ResourceIDs = append(result.ResourceIDs, machine.ID)
+			changed = true
 		} else {
 			plan := plans[name]
-			machine := *target.existing
-			changed := false
+			machine = *target.existing
 			if plan.recycle {
 				if request.ForceRestart {
 					machine, err = s.Runtime.KillMachine(ctx, target.ID)
@@ -178,16 +181,33 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 					changed = len(plan.additions) != 0
 				}
 			}
-			if machine.State == domain.MachineStopped {
-				machine, err = s.Runtime.StartMachine(ctx, target.ID, resolved.WaitReady)
-				if err != nil {
-					return result, err
+		}
+		powerTargetID := ""
+		if powerTargetName := config.VMs[name].PowerTarget; powerTargetName != "" {
+			powerTarget, ok := targets.machines[powerTargetName]
+			if !ok {
+				return result, invalidStackOperation("resolved power target is unavailable")
+			}
+			powerTargetID = powerTarget.ID
+		}
+		if err := s.Runtime.ConfigurePowerBinding(ctx, target.ID, powerTargetID); err != nil {
+			if target.existing == nil {
+				return result, cleanupNewStackMachine(ctx, s.Runtime, machine.ID, err)
+			}
+			return result, err
+		}
+		if machine.State == domain.MachineStopped {
+			machine, err = s.Runtime.StartMachine(ctx, target.ID, resolved.WaitReady)
+			if err != nil {
+				if target.existing == nil && !errors.Is(err, lifecycle.ErrRuntimeStateDisagreement) {
+					return result, cleanupNewStackMachine(ctx, s.Runtime, target.ID, err)
 				}
-				changed = true
+				return result, err
 			}
-			if changed {
-				result.ResourceIDs = append(result.ResourceIDs, machine.ID)
-			}
+			changed = true
+		}
+		if target.existing != nil && changed {
+			result.ResourceIDs = append(result.ResourceIDs, machine.ID)
 		}
 		if resolved.WaitReady {
 			if err := s.Runtime.WaitMachineReady(ctx, target.ID, resolved.ReadyTimeout); err != nil {
@@ -200,6 +220,13 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		return result, err
 	}
 	return result, nil
+}
+
+func cleanupNewStackMachine(ctx context.Context, runtime Runtime, target string, primary error) error {
+	if _, err := runtime.DestroyMachine(ctx, target); err != nil {
+		return diagnostic.WithRelated(primary, fmt.Errorf("remove incomplete stack machine: %w", err))
+	}
+	return primary
 }
 
 type stackMachineNICPlan struct {

@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	protocolVersion    = 1
+	protocolVersion    = 2
 	maximumPacketBytes = 1 << 20
 	ChildEnvironment   = "VM_DAEMON_CHILD"
 )
@@ -17,6 +17,7 @@ type request struct {
 	Arguments   []string `json:"arguments"`
 	Directory   string   `json:"directory"`
 	Environment []string `json:"environment"`
+	StateDir    string   `json:"state_directory"`
 }
 
 type response struct {

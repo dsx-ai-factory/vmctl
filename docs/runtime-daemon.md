@@ -62,12 +62,27 @@ bounded by the daemon request and remain in the daemon's user-service cgroup;
 detached QEMU and network-anchor processes survive a daemon restart because the
 unit uses `KillMode=process`. The next command reconciles durable SQLite intent
 against the surviving runtime before mutation. Stopping the whole user service
-manager or user slice can still stop those runtime processes; unattended hosts
-must configure the login/session lifetime appropriate for their deployment.
+manager or user slice can still stop those runtime processes.
 
-One daemon serves all of the user's state directories. `--state-dir`, nearest
-`.vm.cfg`, `VM_STATE_DIR`, and the default user state directory are resolved by
-the worker in the caller's working-directory and environment context.
+For BMC control after logout and automatic daemon startup after host reboot,
+the host administrator must explicitly enable lingering for the VM owner:
+
+```sh
+sudo loginctl enable-linger <username>
+loginctl show-user <username> -p Linger
+sudo loginctl disable-linger <username>
+```
+
+The last command is the explicit rollback. `vm setup` reports the current
+`Linger` value and these commands when it is disabled, but never changes login
+policy. `vm setup --uninstall` likewise leaves lingering unchanged.
+
+One daemon serves all of the user's state directories. The foreground CLI
+resolves `--state-dir`, nearest `.vm.cfg`, `VM_STATE_DIR`, or the default user
+state directory to an absolute path and sends it with the request. Before the
+worker starts, the daemon records that path in an owner-only registry.
+The BMC broker reloads this registry after daemon or host restart, so a guest
+CID can be resolved without a foreground controller process.
 
 ## Local security boundary
 
@@ -78,10 +93,20 @@ It also verifies the peer UID with `SO_PEERCRED`. Only the same local user can
 submit requests; the socket is not a cross-user privilege boundary and does
 not grant root capabilities.
 
-The current accepted transport is local Unix only. Guest-originated BMC power
-requests, durable BMC-to-target identities, request authorization, and restart
-semantics are active roadmap work. A guest is not given the Unix socket, an
-arbitrary target selector, QMP, or a general daemon command channel.
+Guest-originated BMC power uses a separate host AF_VSOCK listener on port
+`4051`. It accepts the bmc-mock overlay's bounded `state` and `apply` JSON
+requests. The kernel-reported peer CID must identify one running BMC with a
+durable UUID-to-UUID `power_target` binding. The request contains no target;
+the broker derives it from that binding and invokes only the allowlisted power
+operation. A guest is never given the Unix socket, a state path, an arbitrary
+target selector, QMP, or a general daemon command channel.
+
+The power listener is independent of the foreground CLI request lane and
+serializes conflicting operations per target. Supported reset actions are
+`On`, `ForceOn`, `ForceOff`, `GracefulShutdown`, `GracefulRestart`,
+`ForceRestart`, `PowerCycle`, and `ACPowerCycle`. Target state is returned as
+`on` or `off` after a successful semantic operation. Durable request IDs and
+crash-recoverable multi-phase restart remain roadmap work.
 
 ## Recovery
 

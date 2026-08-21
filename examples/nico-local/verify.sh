@@ -13,8 +13,8 @@ kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
 }
 
-systemctl --user is-active --quiet nico-local-vm-power-controller.service || {
-  echo "NICo local VM power controller is not active" >&2
+systemctl --user is-active --quiet vm-daemon.service || {
+  echo "vm user runtime daemon is not active" >&2
   exit 1
 }
 

@@ -66,7 +66,11 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 				t.Fatalf("%s %d must expose Redfish on bmc-admin with pull-only egress: %+v", role, number, bmc)
 			}
 			if bmc.Env["NICO_REDFISH_POWER_VSOCK_PORT"].Value == nil || *bmc.Env["NICO_REDFISH_POWER_VSOCK_PORT"].Value != "4051" {
-				t.Fatalf("%s %d must route authenticated Redfish power through the Go host controller", role, number)
+				t.Fatalf("%s %d must route authenticated Redfish power through vm daemon", role, number)
+			}
+			wantTarget := "nico-local-" + strings.TrimSuffix(role, "-bmc") + "-" + suffix
+			if bmc.PowerTarget != wantTarget {
+				t.Fatalf("%s %d power target = %q, want %q", role, number, bmc.PowerTarget, wantTarget)
 			}
 			if role == "dpu-bmc" && (bmc.Env["NICO_REDFISH_SYSTEM_ID"].Value == nil || *bmc.Env["NICO_REDFISH_SYSTEM_ID"].Value != "Bluefield") {
 				t.Fatalf("DPU BMC %d must target the mock's Bluefield ComputerSystem", number)
@@ -82,7 +86,7 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"network export", "Multus", "Expected Machine", "provision.sh", "12 VMs", "five managed L2 networks", "private point-to-point", "PXE", "scout.efi", "real `dpu-agent`", "nico-hardware-shim", "nico-dpu-bootstrap", "verify-agents.sh", "verify-power-control.sh", "192.168.50.0/24", "allow_insecure_discovery", "nico-vm-power-controller"} {
+	for _, want := range []string{"network export", "Multus", "Expected Machine", "provision.sh", "12 VMs", "five managed L2 networks", "private point-to-point", "PXE", "scout.efi", "real `dpu-agent`", "nico-hardware-shim", "nico-dpu-bootstrap", "verify-agents.sh", "verify-power-control.sh", "192.168.50.0/24", "allow_insecure_discovery", "`power_target`"} {
 		if !strings.Contains(string(readme), want) {
 			t.Fatalf("NICo local README is missing %q", want)
 		}
@@ -172,9 +176,14 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"systemd-run --user", "build/bin/vm", `"$VM_BIN" setup`, "vm-daemon.service", "nico-vm-power-controller", "nico-local-host-bmc-$number=nico-local-host-$number", "nico-local-dpu-bmc-$number=nico-local-dpu-$number"} {
+	for _, want := range []string{"build/bin/vm", `"$VM_BIN" setup`, `"$VM_BIN" --state-dir "$STATE_DIR" list -q`, "vm-daemon.service", "host vsock port"} {
 		if !strings.Contains(string(startPower), want) {
-			t.Fatalf("NICo local power controller launcher is missing %q", want)
+			t.Fatalf("NICo local power daemon launcher is missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{"systemd-run --user", "--pair", "NICO_VM_POWER_CONTROLLER_BIN"} {
+		if strings.Contains(string(startPower), forbidden) {
+			t.Fatalf("NICo local power daemon launcher retains legacy controller contract %q", forbidden)
 		}
 	}
 	verifyPower, err := os.ReadFile(filepath.Join(root, "verify-power-control.sh"))

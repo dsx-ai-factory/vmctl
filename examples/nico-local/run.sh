@@ -75,13 +75,13 @@ if ! registry_has_architecture nico/forge-dpu-agent "$NICO_LOCAL_DPU_AGENT_TAG" 
     "$example_dir/build-dpu-agent.sh" "$infra_source"
 fi
 
+VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" \
+  "$example_dir/start-power-controller.sh"
 "$VM_BIN" --state-dir "$STATE_DIR" build -t nico-local/dpu-os \
   "$example_dir/dpu"
 "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
 "$example_dir/build-pxe-artifacts.sh" "$infra_source"
 "$VM_BIN" --state-dir "$STATE_DIR" stack up -f "$example_dir/vm.yaml"
-VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" NICO_HARDWARE_SHIM_SOURCE="$NICO_HARDWARE_SHIM_SOURCE" \
-  "$example_dir/start-power-controller.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/export-networks.sh"
 
 if ! "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1; then

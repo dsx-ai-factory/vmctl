@@ -16,9 +16,10 @@ import (
 )
 
 type Client struct {
-	SocketPath string
-	Getwd      func() (string, error)
-	Environ    func() []string
+	SocketPath     string
+	StateDirectory string
+	Getwd          func() (string, error)
+	Environ        func() []string
 }
 
 func NewClient() *Client {
@@ -38,7 +39,7 @@ func (c *Client) Execute(ctx context.Context, arguments []string, stdin, stdout,
 	if err != nil {
 		return 1, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
 	}
-	payload, err := json.Marshal(request{Version: protocolVersion, Arguments: arguments, Directory: directory, Environment: c.environment()})
+	payload, err := json.Marshal(request{Version: protocolVersion, Arguments: arguments, Directory: directory, Environment: c.environment(), StateDir: c.StateDirectory})
 	if err != nil {
 		return 1, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "vm daemon request cannot be encoded", Cause: err}
 	}

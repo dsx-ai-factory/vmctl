@@ -183,6 +183,34 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 	}
 }
 
+func TestPowerTargetIsAnImplicitMachineDependency(t *testing.T) {
+	config := Config{Name: "demo", VMs: map[string]VMConfig{
+		"a-bmc":  {Image: "base", PowerTarget: "z-host"},
+		"z-host": {Image: "base"},
+	}}
+	if err := config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	order, err := config.VMOrder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(order, ","); got != "z-host,a-bmc" {
+		t.Fatalf("order = %q", got)
+	}
+}
+
+func TestStackRejectsMultipleBMCsForOnePowerTarget(t *testing.T) {
+	config := Config{Name: "demo", VMs: map[string]VMConfig{
+		"host":  {Image: "base"},
+		"bmc-a": {Image: "base", PowerTarget: "host"},
+		"bmc-b": {Image: "base", PowerTarget: "host"},
+	}}
+	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "both control power_target") {
+		t.Fatalf("validation error = %v", err)
+	}
+}
+
 func TestLoadGuestEnvironment(t *testing.T) {
 	config, err := Load(writeConfig(t, `vms:
   dhcp:

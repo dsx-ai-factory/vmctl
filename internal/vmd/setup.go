@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	toolloginctl "github.com/awrenn/vm/internal/clients/loginctl"
 	toolsystemd "github.com/awrenn/vm/internal/clients/systemd"
 	"github.com/awrenn/vm/internal/diagnostic"
 )
@@ -34,14 +36,18 @@ const serviceUnitSuffix = " daemon\n" +
 	"WantedBy=default.target\n"
 
 type SetupResult struct {
-	UnitPath   string
-	SocketPath string
-	Executable string
+	UnitPath      string
+	SocketPath    string
+	Executable    string
+	Username      string
+	LingerKnown   bool
+	LingerEnabled bool
 }
 
 type UninstallResult struct {
 	UnitPath string
 	Removed  bool
+	Username string
 }
 
 type SetupManager struct {
@@ -49,15 +55,30 @@ type SetupManager struct {
 	Executable    func() (string, error)
 	UserConfigDir func() (string, error)
 	EffectiveUID  func() int
+	CurrentUser   func() (*user.User, error)
+	Loginctl      toolloginctl.Client
 }
 
 func NewSetupManager(systemd toolsystemd.Client) *SetupManager {
-	return &SetupManager{Systemd: systemd, Executable: os.Executable, UserConfigDir: os.UserConfigDir, EffectiveUID: os.Geteuid}
+	return &SetupManager{Systemd: systemd, Executable: os.Executable, UserConfigDir: os.UserConfigDir, EffectiveUID: os.Geteuid, CurrentUser: user.Current, Loginctl: toolloginctl.NewLive()}
 }
 
 func (m *SetupManager) Install(ctx context.Context) (SetupResult, error) {
 	if m.effectiveUID() == 0 {
 		return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "user daemon setup must not run as root", Hint: "run 'vm setup' without sudo from the user account that owns the VMs"}
+	}
+	username, err := m.username()
+	if err != nil {
+		return SetupResult{}, err
+	}
+	lingerKnown := false
+	lingerEnabled := false
+	if m.Loginctl != nil {
+		lingerEnabled, err = m.Loginctl.LingerEnabled(ctx, username)
+		if err != nil {
+			return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "user lingering status cannot be inspected", Fields: []diagnostic.Field{{Label: "user", Value: username}}, Hint: "run 'loginctl show-user " + username + " -p Linger', then retry 'vm setup'", Cause: err}
+		}
+		lingerKnown = true
 	}
 	socketPath, err := RuntimeSocketPath()
 	if err != nil {
@@ -109,12 +130,16 @@ func (m *SetupManager) Install(ctx context.Context) (SetupResult, error) {
 	if err := m.Systemd.RestartUser(ctx, ServiceName); err != nil {
 		return SetupResult{}, systemdSetupError("start the current user daemon executable", unitPath, err)
 	}
-	return SetupResult{UnitPath: unitPath, SocketPath: socketPath, Executable: path}, nil
+	return SetupResult{UnitPath: unitPath, SocketPath: socketPath, Executable: path, Username: username, LingerKnown: lingerKnown, LingerEnabled: lingerEnabled}, nil
 }
 
 func (m *SetupManager) Uninstall(ctx context.Context) (UninstallResult, error) {
 	if m.effectiveUID() == 0 {
 		return UninstallResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "user daemon uninstall must not run as root", Hint: "run 'vm setup --uninstall' without sudo from the user account that owns the VMs"}
+	}
+	username, err := m.username()
+	if err != nil {
+		return UninstallResult{}, err
 	}
 	unitPath, err := m.unitPath()
 	if err != nil {
@@ -122,7 +147,7 @@ func (m *SetupManager) Uninstall(ctx context.Context) (UninstallResult, error) {
 	}
 	info, err := os.Lstat(unitPath)
 	if errors.Is(err, os.ErrNotExist) {
-		return UninstallResult{UnitPath: unitPath}, nil
+		return UninstallResult{UnitPath: unitPath, Username: username}, nil
 	}
 	if err != nil {
 		return UninstallResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon user service cannot be inspected", Fields: []diagnostic.Field{{Label: "expected path", Value: unitPath}}, Cause: err}
@@ -152,7 +177,22 @@ func (m *SetupManager) Uninstall(ctx context.Context) (UninstallResult, error) {
 	if err := m.Systemd.ReloadUser(ctx); err != nil {
 		return UninstallResult{}, systemdUninstallError("reload the user service manager after removal", unitPath, err)
 	}
-	return UninstallResult{UnitPath: unitPath, Removed: true}, nil
+	return UninstallResult{UnitPath: unitPath, Removed: true, Username: username}, nil
+}
+
+func (m *SetupManager) username() (string, error) {
+	current := m.CurrentUser
+	if current == nil {
+		current = user.Current
+	}
+	account, err := current()
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "current user cannot be identified", Cause: err}
+	}
+	if account.Username == "" {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "current user cannot be identified", Fields: []diagnostic.Field{{Label: "reason", Value: "account username is empty"}}}
+	}
+	return account.Username, nil
 }
 
 func (m *SetupManager) effectiveUID() int {
@@ -286,12 +326,23 @@ func systemdUninstallError(stage, unitPath string, cause error) error {
 }
 
 func (r SetupResult) String() string {
-	return fmt.Sprintf("Installed user service: %s\nDaemon executable: %s\nDaemon socket: %s\nStarted user service: %s\n", r.UnitPath, r.Executable, r.SocketPath, ServiceName)
+	output := fmt.Sprintf("Installed user service: %s\nDaemon executable: %s\nDaemon socket: %s\nStarted user service: %s\n", r.UnitPath, r.Executable, r.SocketPath, ServiceName)
+	if !r.LingerKnown {
+		return output
+	}
+	if r.LingerEnabled {
+		return output + fmt.Sprintf("User lingering: enabled (%s)\n", r.Username)
+	}
+	return output + fmt.Sprintf("User lingering: disabled (%s)\nBMC power control will stop when this user's service manager exits and will not start at boot.\nhint: enable lingering and verify it:\n    sudo loginctl enable-linger %s\n    loginctl show-user %s -p Linger\n  disable it later with:\n    sudo loginctl disable-linger %s\n", r.Username, r.Username, r.Username, r.Username)
 }
 
 func (r UninstallResult) String() string {
 	if !r.Removed {
 		return fmt.Sprintf("User service is not installed: %s\n", r.UnitPath)
 	}
-	return fmt.Sprintf("Removed user service: %s\nStopped user service: %s\nUninstall did not request VM or network runtime teardown.\nRun 'vm setup' to register the daemon again.\n", r.UnitPath, ServiceName)
+	output := fmt.Sprintf("Removed user service: %s\nStopped user service: %s\nUninstall did not request VM or network runtime teardown.\nUser lingering was not changed.\n", r.UnitPath, ServiceName)
+	if r.Username != "" {
+		output += fmt.Sprintf("Disable lingering explicitly if it is no longer needed: sudo loginctl disable-linger %s\n", r.Username)
+	}
+	return output + "Run 'vm setup' to register the daemon again.\n"
 }

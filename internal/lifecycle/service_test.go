@@ -102,6 +102,30 @@ func TestLifecycleTransitions(t *testing.T) {
 	}
 }
 
+func TestMachineRestartUsesGracefulOrForcedShutdownPolicy(t *testing.T) {
+	for _, testCase := range []struct {
+		name  string
+		force bool
+		want  string
+	}{{name: "graceful", want: "stop,start"}, {name: "forced", force: true, want: "kill,start"}} {
+		t.Run(testCase.name, func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
+				t.Fatal(err)
+			}
+			backend := &fakeBackend{}
+			service := MachineService{transitions: transitionService{Store: store, Backend: backend}}
+			machine, err := service.Restart(t.Context(), "node", testCase.force)
+			if err != nil || machine.State != domain.MachineRunning {
+				t.Fatalf("Restart = %#v, %v", machine, err)
+			}
+			if got := join(backend.commands); got != testCase.want {
+				t.Fatalf("commands = %q, want %q", got, testCase.want)
+			}
+		})
+	}
+}
+
 func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {

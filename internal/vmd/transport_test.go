@@ -65,9 +65,10 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &Client{
-		SocketPath: socketPath,
-		Getwd:      func() (string, error) { return workingDirectory, nil },
-		Environ:    func() []string { return []string{"PATH=" + os.Getenv("PATH"), ChildEnvironment + "=untrusted"} },
+		SocketPath:     socketPath,
+		StateDirectory: filepath.Join(root, "state"),
+		Getwd:          func() (string, error) { return workingDirectory, nil },
+		Environ:        func() []string { return []string{"PATH=" + os.Getenv("PATH"), ChildEnvironment + "=untrusted"} },
 	}
 	code, err := client.Execute(t.Context(), []string{"list"}, stdin, stdout, stderr)
 	if err != nil {

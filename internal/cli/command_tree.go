@@ -296,6 +296,9 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.runCommand(),
 		c.lifecycleCommand("start", "start a stopped machine"),
 		c.lifecycleCommand("stop", "stop a running machine"),
+		commandLeaf("restart", "restart a running machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
+			return c.restart(ctx, command.Args().Slice(), command.Bool("force"))
+		}, boolOption("force", "force immediate termination before restarting", "f")),
 		c.lifecycleCommand("kill", "force-stop a running or frozen machine"),
 		c.lifecycleCommand("freeze", "freeze a running machine"),
 		c.lifecycleCommand("unfreeze", "resume a frozen machine"),

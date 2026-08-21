@@ -1,8 +1,9 @@
 # Native BMC power requests through vmd
 
-Status: in progress; the local user-service and command transport are
-implemented, while the guest request protocol and durable BMC binding remain
-to be designed and accepted
+Status: in progress; the local service, durable binding, bmc-mock-compatible
+vsock broker, NICo stack migration, and first-class restart command are
+implemented, while crash-idempotent operations, independent runtime
+supervision, and live acceptance remain
 
 Priority: HIGH
 
@@ -13,13 +14,11 @@ VM operations a user-service lifetime independent of the foreground CLI and
 of a NICo power-controller process. The NICo launcher registers that service,
 so its existing lifecycle subprocesses already cross the daemon boundary.
 
-That closes process ownership but not the full product boundary. The adjacent
-controller still resolves BMC vsock CIDs only at startup, maps them to mutable
-target names, and decomposes restart into separate kill and start commands. A
-recreated BMC needs controller restart, a failure between operations can leave
-the host off, and no VM-owned durable record explains which BMC is authorized
-to control which target. Vmd should absorb this narrow live request path while
-remaining rootless and without becoming a general guest-accessible VM API.
+The native broker now replaces the adjacent controller's startup-only CID/name
+map. Stack-owned UUID bindings and a separate host-vsock lane close the first
+live request boundary. The remaining risk is operation durability: a daemon or
+host failure between restart phases can still leave the target off, and QEMU
+and network anchors still depend on the user-manager/cgroup lifetime contract.
 
 ## Scope
 
@@ -88,9 +87,8 @@ vm restart <machine>
 vm restart --force <machine>
 ```
 
-Declarative stacks should express the relationship by local VM key rather than
-CID or mutable runtime name. The proposed field name is intentionally pending
-schema review:
+Declarative stacks express the relationship by local VM key rather than CID or
+mutable runtime name:
 
 ```yaml
 vms:
@@ -111,15 +109,12 @@ vm power unbind <bmc-machine>
 vm power list
 ```
 
-The durable model should be equivalent to:
+The accepted binding model is:
 
 ```go
 type PowerBinding struct {
-    ID              string
-    StateIdentity   string
     BMCMachineID    string
     TargetMachineID string
-    Generation      uint64
     CreatedAt       time.Time
     UpdatedAt       time.Time
 }
@@ -140,12 +135,12 @@ Both machine references use immutable UUID foreign keys. Binding deletion and
 machine teardown must have restrictive or explicit cascading behavior; a stale
 relationship cannot silently retarget a new machine with the same name.
 
-The vsock protocol should carry a version, request ID, semantic action, and
-bounded deadline. The server derives caller identity from the accepted socket,
-finds the running BMC with that CID, resolves its binding, and executes against
-the bound target UUID. Duplicate request IDs return the recorded result or
-continue the same operation; they never repeat a completed destructive effect.
-Responses carry protocol status and bounded non-secret diagnostics.
+The compatibility protocol is the bmc-mock overlay's one-request JSON stream on
+host port 4051: `operation` is `state` or `apply`, `action` is present only for
+apply, and the response contains `power_state` or `error`. The accepted socket
+supplies the CID; no request ID or target selector is trusted. Adding durable
+operation identity and replay handling requires a versioned extension that
+preserves this deployed compatibility surface.
 
 Authority is divided as follows:
 
@@ -254,10 +249,9 @@ Authority is divided as follows:
 
 ## Unresolved decisions
 
-- Final stack field and whether an imperative `vm power bind` command ships in
-  the first native BMC delivery.
-- Exact power protocol action names, response schema, maximum frame size,
-  deadline, replay window, and request-result retention.
+- Whether non-stack machines need imperative `vm power bind` commands.
+- Versioned request IDs, replay window, operation phases, and result retention
+  beyond the accepted bmc-mock compatibility protocol.
 - Whether source CID plus VM-owned binding is sufficient for the local lab or
   whether each BMC also needs a per-machine challenge/key provisioned through
   its config drive.
@@ -265,7 +259,8 @@ Authority is divided as follows:
   anchors, including names, cleanup, reconciliation, and user-manager restart.
 - Fairness and exclusion implementation between general CLI workers and the
   live BMC lane.
-- Whether `vm setup` should check, recommend, or optionally configure user
-  lingering, and what authorization that would require.
-- Compatibility duration and exact removal point for
-  `nico-vm-power-controller`.
+- Whether live acceptance should require lingering and host-reboot coverage in
+  its fast tier or only in the privileged tier. Setup reports status and never
+  changes lingering policy.
+- When the compatibility cleanup script for legacy
+  `nico-vm-power-controller` units can be removed.

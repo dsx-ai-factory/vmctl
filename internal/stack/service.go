@@ -31,6 +31,7 @@ type Store interface {
 type Runtime interface {
 	CreateNetwork(context.Context, domain.Network) error
 	CreateMachine(context.Context, ResolvedMachine) (domain.Machine, error)
+	ConfigurePowerBinding(context.Context, string, string) error
 	AttachMachineNetwork(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
 	UpdateMachineNetworks(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
 	StartMachine(context.Context, string, bool) (domain.Machine, error)

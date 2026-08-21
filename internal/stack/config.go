@@ -56,6 +56,7 @@ type VMConfig struct {
 	ReadyTimeout       string                  `yaml:"ready_timeout,omitempty"`
 	Probes             *ProbeConfig            `yaml:"probes,omitempty"`
 	DependsOn          []string                `yaml:"depends_on,omitempty"`
+	PowerTarget        string                  `yaml:"power_target,omitempty"`
 }
 
 type PortPublicationConfig struct {
@@ -303,7 +304,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name":  true,
 		"build": true, "image": true, "network": true,
-		"ip": true, "mac": true, "nic_model": true, "smbios_manufacturer": true, "smbios_product": true, "smbios_serial": true, "firmware": true, "ready_timeout": true, "segment": true,
+		"ip": true, "mac": true, "nic_model": true, "smbios_manufacturer": true, "smbios_product": true, "smbios_serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
@@ -391,6 +392,7 @@ func (c Config) Validate() error {
 		}
 	}
 	published := make(map[string]string)
+	powerOwners := make(map[string]string)
 	for name, vm := range c.VMs {
 		if vm.Image == "" {
 			return fmt.Errorf("VM %q requires image", name)
@@ -448,6 +450,18 @@ func (c Config) Validate() error {
 				return fmt.Errorf("VM %q references unknown dependency %q", name, dependency)
 			}
 		}
+		if vm.PowerTarget != "" {
+			if vm.PowerTarget == name {
+				return fmt.Errorf("VM %q cannot use itself as power_target", name)
+			}
+			if _, ok := c.VMs[vm.PowerTarget]; !ok {
+				return fmt.Errorf("VM %q references unknown power_target %q", name, vm.PowerTarget)
+			}
+			if owner, exists := powerOwners[vm.PowerTarget]; exists {
+				return fmt.Errorf("VM %q and VM %q both control power_target %q", owner, name, vm.PowerTarget)
+			}
+			powerOwners[vm.PowerTarget] = name
+		}
 	}
 	_, err := c.VMOrder()
 	return err
@@ -457,8 +471,9 @@ func (c Config) VMOrder() ([]string, error) {
 	remaining := make(map[string]int, len(c.VMs))
 	children := make(map[string][]string, len(c.VMs))
 	for name, vm := range c.VMs {
-		remaining[name] = len(vm.DependsOn)
-		for _, dependency := range vm.DependsOn {
+		dependencies := vmDependencies(vm)
+		remaining[name] = len(dependencies)
+		for _, dependency := range dependencies {
 			children[dependency] = append(children[dependency], name)
 		}
 	}
@@ -486,6 +501,24 @@ func (c Config) VMOrder() ([]string, error) {
 		return nil, errors.New("VM dependency graph contains a cycle")
 	}
 	return order, nil
+}
+
+func vmDependencies(vm VMConfig) []string {
+	dependencies := make([]string, 0, len(vm.DependsOn)+1)
+	seen := make(map[string]struct{}, len(vm.DependsOn)+1)
+	for _, dependency := range vm.DependsOn {
+		if _, exists := seen[dependency]; exists {
+			continue
+		}
+		seen[dependency] = struct{}{}
+		dependencies = append(dependencies, dependency)
+	}
+	if vm.PowerTarget != "" {
+		if _, exists := seen[vm.PowerTarget]; !exists {
+			dependencies = append(dependencies, vm.PowerTarget)
+		}
+	}
+	return dependencies
 }
 
 func (c Config) ImageFor(vm VMConfig) string {

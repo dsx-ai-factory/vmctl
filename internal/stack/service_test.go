@@ -14,7 +14,10 @@ import (
 	"github.com/awrenn/vm/internal/state"
 )
 
-type recordingRuntime struct{ events []string }
+type recordingRuntime struct {
+	events        []string
+	createStopped bool
+}
 
 func (r *recordingRuntime) CreateNetwork(_ context.Context, network domain.Network) error {
 	r.events = append(r.events, "create-network:"+network.Name)
@@ -22,7 +25,16 @@ func (r *recordingRuntime) CreateNetwork(_ context.Context, network domain.Netwo
 }
 func (r *recordingRuntime) CreateMachine(_ context.Context, machine ResolvedMachine) (domain.Machine, error) {
 	r.events = append(r.events, "create-machine:"+machine.Spec.Name)
-	return domain.Machine{ID: machine.Spec.ID, Name: machine.Spec.Name}, nil
+	if r.createStopped {
+		return domain.Machine{ID: machine.Spec.ID, Name: machine.Spec.Name, State: domain.MachineStopped}, nil
+	}
+	return domain.Machine{ID: machine.Spec.ID, Name: machine.Spec.Name, State: domain.MachineRunning}, nil
+}
+func (r *recordingRuntime) ConfigurePowerBinding(_ context.Context, bmcMachineID, targetMachineID string) error {
+	if targetMachineID != "" {
+		r.events = append(r.events, "power-binding:"+bmcMachineID+":"+targetMachineID)
+	}
+	return nil
 }
 func (r *recordingRuntime) AttachMachineNetwork(_ context.Context, target, _ string, nic domain.MachineNIC) (domain.Machine, error) {
 	r.events = append(r.events, "attach-network:"+target+":"+nic.NetworkName)
@@ -84,6 +96,35 @@ func TestStackUpCreatesResourcesInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"create-network:lab", "create-machine:node", "inspect-exports:demo"}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+}
+
+func TestStackUpConfiguresPowerBindingBeforeStartingBMC(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	runtime := &recordingRuntime{createStopped: true}
+	service := deterministicStackService(store, runtime, "bmc-id", "host-id")
+	config := Config{Name: "demo", VMs: map[string]VMConfig{
+		"host": {Image: "base"},
+		"bmc":  {Image: "base", PowerTarget: "host"},
+	}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{
+		"host": resolvedStackMachine("host-id", "host", "demo", ""),
+		"bmc":  resolvedStackMachine("bmc-id", "bmc", "demo", ""),
+	}}
+	if _, err := service.Up(t.Context(), config, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"create-machine:host", "start:host-id",
+		"create-machine:bmc", "power-binding:bmc-id:host-id", "start:bmc-id",
+		"inspect-exports:demo",
+	}
 	if !reflect.DeepEqual(runtime.events, want) {
 		t.Fatalf("events = %#v, want %#v", runtime.events, want)
 	}

@@ -24,10 +24,15 @@ type Server struct {
 	Executable   func() (string, error)
 	EffectiveUID func() int
 	Stderr       io.Writer
+	Registry     StateRegistry
+	Power        PowerServer
 }
 
 func NewServer(stderr io.Writer) *Server {
-	return &Server{Executable: os.Executable, EffectiveUID: os.Geteuid, Stderr: stderr}
+	registry := NewFileStateRegistry()
+	server := &Server{Executable: os.Executable, EffectiveUID: os.Geteuid, Stderr: stderr, Registry: registry}
+	server.Power = NewPowerService(registry, server.Executable)
+	return server
 }
 
 func (s *Server) Serve(ctx context.Context) (returnErr error) {
@@ -78,6 +83,30 @@ func (s *Server) Serve(ctx context.Context) (returnErr error) {
 	if err := os.Chmod(socketPath, 0o600); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon socket cannot be protected", Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}, {Label: "expected permissions", Value: "0600"}}, Cause: err}
 	}
+	var powerResult chan error
+	powerResultRead := false
+	powerCtx, cancelPower := context.WithCancel(ctx)
+	defer func() {
+		cancelPower()
+		if powerResult != nil && !powerResultRead {
+			if powerErr := <-powerResult; powerErr != nil && returnErr == nil {
+				returnErr = powerErr
+			}
+		}
+	}()
+	if s.Power != nil {
+		powerResult = make(chan error, 1)
+		go func() {
+			powerErr := s.Power.Serve(powerCtx)
+			if powerErr == nil && context.Cause(powerCtx) == nil {
+				powerErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power service stopped unexpectedly"}
+			}
+			powerResult <- powerErr
+			if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				log.Printf("vm daemon: close command listener after BMC power failure: %v", closeErr)
+			}
+		}()
+	}
 
 	stopAccept := context.AfterFunc(ctx, func() {
 		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
@@ -88,6 +117,16 @@ func (s *Server) Serve(ctx context.Context) (returnErr error) {
 	for {
 		connection, err := listener.AcceptUnix()
 		if err != nil {
+			if powerResult != nil {
+				select {
+				case powerErr := <-powerResult:
+					powerResultRead = true
+					if powerErr != nil {
+						return powerErr
+					}
+				default:
+				}
+			}
 			if context.Cause(ctx) != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
@@ -126,6 +165,12 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 	}()
 	if err := validateRequest(received); err != nil {
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
+	}
+	if s.Registry != nil {
+		if err := s.Registry.Register(received.StateDir); err != nil {
+			failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm command state directory could not be registered with the daemon", Fields: []diagnostic.Field{{Label: "state directory", Value: received.StateDir}}, Hint: "repair the user configuration directory, then run the command again", Cause: err}
+			return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
+		}
 	}
 	executable := s.Executable
 	if executable == nil {
@@ -285,6 +330,9 @@ func validateRequest(received request) error {
 	}
 	if !filepath.IsAbs(received.Directory) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon working directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: received.Directory}, {Label: "expected", Value: "an absolute directory path"}}}
+	}
+	if !filepath.IsAbs(received.StateDir) || filepath.Clean(received.StateDir) != received.StateDir {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon state directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: received.StateDir}, {Label: "expected", Value: "a clean absolute directory path"}}}
 	}
 	info, err := os.Stat(received.Directory)
 	if err != nil {

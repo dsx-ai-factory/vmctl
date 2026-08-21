@@ -1,0 +1,30 @@
+package vmworker
+
+import (
+	"context"
+
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/subprocess"
+)
+
+const childEnvironment = "VM_DAEMON_CHILD=1"
+
+type Client interface {
+	Output(context.Context, string, string, []string) ([]byte, error)
+}
+
+type Live struct{}
+
+func NewLive() *Live { return &Live{} }
+
+func (*Live) Output(ctx context.Context, executable, stateDirectory string, arguments []string) ([]byte, error) {
+	workerArguments := append([]string{"--state-dir", stateDirectory}, arguments...)
+	output, err := subprocess.Output(ctx, subprocess.Spec{
+		Operation: "execute BMC power worker", Executable: executable,
+		Arguments: workerArguments, Environment: []string{childEnvironment},
+	})
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm worker process failed", Fields: []diagnostic.Field{{Label: "operation", Value: "BMC power"}}, Cause: err, CauseSensitive: true}
+	}
+	return output, nil
+}
