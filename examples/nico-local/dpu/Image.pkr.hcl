@@ -48,6 +48,16 @@ variable "nico_scout_binary" {
   default = "../../../../infra-controller-dante-lab/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
 }
 
+variable "nico_dpu_agent_image" {
+  type    = string
+  default = "10.0.2.2:5000/nico/forge-dpu-agent:nico-local"
+}
+
+variable "nico_dhcp_server_image" {
+  type    = string
+  default = "10.0.2.2:5000/nico/forge-dhcp-server:nico-local"
+}
+
 source "qemu" "dpu" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-arm64.img"
   iso_checksum         = "sha256:3e113fdd41f39e13729375173bb2ae793f87dc6db4294e5251ff2476971788ba"
@@ -93,18 +103,35 @@ build {
   sources = ["source.qemu.dpu"]
 
   provisioner "file" {
+    destination = "/tmp/nico-local-defaults"
+    content     = <<-ENVIRONMENT
+      DPU_CONTROL_MODE='nico-dpu-agent'
+      DPU_ADMIN_CIDR='192.168.49.0/24'
+      DPU_ADMIN_GATEWAY='192.168.49.1'
+      NICO_CORE_API='https://carbide-api.forge:1079'
+      NICO_CORE_DNS_ADDRESS='10.120.0.176'
+      NICO_NTP_DNS_ADDRESSES='192.168.49.203,192.168.49.204,192.168.49.205'
+      NICO_PXE_URL='http://192.168.49.201:8080'
+      NICO_DNS_ADDRESSES='192.168.49.222'
+      NICO_DPU_AGENT_IMAGE='${var.nico_dpu_agent_image}'
+      NICO_DHCP_SERVER_IMAGE='${var.nico_dhcp_server_image}'
+      NVUE_USERNAME='carbide'
+      NVUE_PASSWORD='nico-local-nvue'
+    ENVIRONMENT
+  }
+
+  provisioner "file" {
     destination = "/tmp/vm-first-boot"
     content     = <<-SCRIPT
       #!/bin/sh
       set -eu
       trap 'printf "%s\\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/ttyS0' EXIT
+      . /etc/vm/nico-local-defaults
       . /etc/vm/environment
 
-      : "$${DPU_HOST_MAC:?DPU_HOST_MAC is required}"
-      : "$${DPU_FABRIC_MAC:?DPU_FABRIC_MAC is required}"
       DPU_BRIDGE=$${DPU_BRIDGE:-br-fabric}
       DPU_MTU=$${DPU_MTU:-1500}
-      DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-standalone}
+      DPU_CONTROL_MODE=$${DPU_CONTROL_MODE:-nico-dpu-agent}
 
       case "$DPU_BRIDGE" in
         *[!A-Za-z0-9_.-]*|'') echo "invalid DPU_BRIDGE" >&2; exit 1 ;;
@@ -113,29 +140,58 @@ build {
         *[!0-9]*|'') echo "invalid DPU_MTU" >&2; exit 1 ;;
       esac
 
-      interface_for_mac() {
-        wanted=$(printf '%s' "$1" | tr 'A-F' 'a-f')
-        for address_file in /sys/class/net/*/address; do
-          [ "$(cat "$address_file")" = "$wanted" ] || continue
-          basename "$(dirname "$address_file")"
+      interface_for_pci_slot() {
+        for net_path in /sys/bus/pci/devices/*:"$1"/net/*; do
+          [ -e "$net_path" ] || continue
+          basename "$net_path"
           return 0
         done
         return 1
       }
 
       rename_interface() {
-        current=$(interface_for_mac "$1") || {
-          echo "interface with MAC $1 was not found" >&2
-          exit 1
-        }
+        current=$1
         target=$2
         [ "$current" = "$target" ] && return 0
         ip link set dev "$current" down
         ip link set dev "$current" name "$target"
       }
 
-      rename_interface "$DPU_HOST_MAC" host0
-      rename_interface "$DPU_FABRIC_MAC" fabric0
+      append_environment() {
+        while [ "$#" -gt 0 ]; do
+          name=$1
+          value=$2
+          shift 2
+          case "$value" in
+            *[!A-Za-z0-9_./,:=@-]*)
+              echo "unsafe value for $name" >&2
+              exit 1
+              ;;
+          esac
+          printf '%s=%s\\n' "$name" "$value"
+        done >>/etc/vm/environment
+        chmod 0600 /etc/vm/environment
+      }
+
+      admin_interface=$(interface_for_pci_slot 00:03.0) || {
+        echo "DPU admin interface was not found in PCI slot 3" >&2
+        exit 1
+      }
+      fabric_interface=$(interface_for_pci_slot 00:04.0) || {
+        echo "DPU fabric interface was not found in PCI slot 4" >&2
+        exit 1
+      }
+      host_interface=$(interface_for_pci_slot 00:07.0) || {
+        echo "DPU host interface was not found in PCI slot 7" >&2
+        exit 1
+      }
+      DPU_ADMIN_MAC=$(cat "/sys/class/net/$admin_interface/address")
+      DPU_FABRIC_MAC=$(cat "/sys/class/net/$fabric_interface/address")
+      DPU_HOST_MAC=$(cat "/sys/class/net/$host_interface/address")
+      DPU_SERIAL=$(cat /sys/class/dmi/id/product_serial)
+
+      rename_interface "$host_interface" host0
+      rename_interface "$fabric_interface" fabric0
 
       systemctl start openvswitch-switch
       ip link set dev host0 up
@@ -170,9 +226,9 @@ build {
                 >/etc/containers/registries.conf.d/vm-nico-agent.conf
               ;;
           esac
-          DPU_ADMIN_CIDR=$${DPU_ADMIN_CIDR:-10.124.0.0/24}
-          DPU_ADMIN_GATEWAY=$${DPU_ADMIN_GATEWAY:-10.124.0.1}
-          rename_interface "$DPU_ADMIN_MAC" admin0
+          DPU_ADMIN_CIDR=$${DPU_ADMIN_CIDR:-192.168.49.0/24}
+          DPU_ADMIN_GATEWAY=$${DPU_ADMIN_GATEWAY:-192.168.49.1}
+          rename_interface "$admin_interface" admin0
           ip link set dev admin0 up
           fabric_address=$DPU_FABRIC_ADDRESS
           case "$fabric_address" in
@@ -234,8 +290,27 @@ build {
           ovs-vsctl --if-exists del-br "$DPU_BRIDGE"
           ovs-vsctl --if-exists del-br br-vpc
           export DPU_FABRIC_IP=$${fabric_address%/*}
-          printf 'DPU_FABRIC_IP=%s\nDPU_ADMIN_CIDR=%s\nDPU_ADMIN_GATEWAY=%s\n' \
-            "$DPU_FABRIC_IP" "$DPU_ADMIN_CIDR" "$DPU_ADMIN_GATEWAY" >>/etc/vm/environment
+          append_environment \
+            DPU_HOST_MAC "$DPU_HOST_MAC" \
+            DPU_SERIAL "$DPU_SERIAL" \
+            DPU_ADMIN_MAC "$DPU_ADMIN_MAC" \
+            DPU_FACTORY_MAC "$DPU_FACTORY_MAC" \
+            DPU_FABRIC_MAC "$DPU_FABRIC_MAC" \
+            DPU_FABRIC_ADDRESS "$DPU_FABRIC_ADDRESS" \
+            DPU_FABRIC_PEER_IPS "$DPU_FABRIC_PEER_IPS" \
+            DPU_CONTROL_MODE "$DPU_CONTROL_MODE" \
+            DPU_ADMIN_CIDR "$DPU_ADMIN_CIDR" \
+            DPU_ADMIN_GATEWAY "$DPU_ADMIN_GATEWAY" \
+            DPU_FABRIC_IP "$DPU_FABRIC_IP" \
+            NICO_CORE_API "$NICO_CORE_API" \
+            NICO_CORE_DNS_ADDRESS "$NICO_CORE_DNS_ADDRESS" \
+            NICO_NTP_DNS_ADDRESSES "$NICO_NTP_DNS_ADDRESSES" \
+            NICO_PXE_URL "$NICO_PXE_URL" \
+            NICO_DNS_ADDRESSES "$NICO_DNS_ADDRESSES" \
+            NICO_DPU_AGENT_IMAGE "$NICO_DPU_AGENT_IMAGE" \
+            NICO_DHCP_SERVER_IMAGE "$NICO_DHCP_SERVER_IMAGE" \
+            NVUE_USERNAME "$NVUE_USERNAME" \
+            NVUE_PASSWORD "$NVUE_PASSWORD"
           systemctl enable --now nico-hardware-shim.service nico-dpu-bootstrap.service vm-nico-scout.service vm-nico-dhcp-server.service vm-nico-dpu-agent.service
           ;;
         *)
@@ -325,7 +400,8 @@ build {
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
-      "sudo install -d -m 0755 /usr/local/libexec",
+      "sudo install -d -m 0755 /usr/local/libexec /etc/vm",
+      "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim",
       "sudo install -m 0755 /tmp/nico-dpu-bootstrap /usr/local/bin/nico-dpu-bootstrap",

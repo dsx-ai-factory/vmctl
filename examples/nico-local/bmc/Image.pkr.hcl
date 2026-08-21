@@ -26,6 +26,11 @@ variable "nico_redfish_overlay_service" {
   type = string
 }
 
+variable "nico_bmc_image" {
+  type    = string
+  default = "10.0.2.2:5000/nico/bmc-mock:nico-local"
+}
+
 source "qemu" "bmc" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
   iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
@@ -63,6 +68,13 @@ source "qemu" "bmc" {
 build {
   sources = ["source.qemu.bmc"]
 
+  provisioner "file" {
+    destination = "/tmp/nico-local-defaults"
+    content     = <<-ENVIRONMENT
+      NICO_BMC_IMAGE='${var.nico_bmc_image}'
+      NICO_REDFISH_POWER_VSOCK_PORT='4051'
+    ENVIRONMENT
+  }
   provisioner "file" {
     source      = "first-boot.sh"
     destination = "/tmp/vm-first-boot"
@@ -104,7 +116,8 @@ build {
       "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y podman socat",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
-      "sudo install -d -m 0755 /usr/local/bin /usr/local/libexec /etc/containers/registries.conf.d",
+      "sudo install -d -m 0755 /usr/local/bin /usr/local/libexec /etc/containers/registries.conf.d /etc/vm",
+      "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0755 /tmp/run-bmc /usr/local/libexec/vm-nico-run-bmc",
       "sudo install -m 0755 /tmp/nico-redfish-overlay /usr/local/bin/nico-redfish-overlay",

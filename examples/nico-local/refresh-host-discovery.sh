@@ -6,9 +6,6 @@ repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 
-: "${NICO_LOCAL_BMC_IMAGE:?export NICO_LOCAL_BMC_IMAGE before refreshing host discovery}"
-: "${NICO_LOCAL_DPU_AGENT_IMAGE:?export NICO_LOCAL_DPU_AGENT_IMAGE before refreshing host discovery}"
-
 # The host discovery feature changes both the node image and the shared BMC
 # image. Materialize complete definitions for exactly those consumers so
 # mutable image tags on the retained DPU guests are not evaluated.

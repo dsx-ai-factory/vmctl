@@ -47,8 +47,11 @@ The simulated boundaries are below the production NICo services:
 - Open vSwitch stands in for HBN and an ASIC dataplane;
 - a DPU-image tmpfiles declaration supplies the real agent's writable
   `/var/lib/hbn` file layout;
-- VM-provided NoCloud values supply the serial numbers, MACs, NICo endpoints,
-  and disposable lab bootstrap credentials.
+- QEMU SMBIOS supplies product identity and serials, while the image bootstrap
+  discovers each managed NIC from its stable PCI slot and reads the MAC from
+  the guest kernel;
+- a small NoCloud environment carries only per-machine topology that cannot be
+  inferred locally.
 
 Three VM-lab adapters remain necessary around those production components: a
 one-shot DPU enrollment handoff, a host lifecycle reporter, and a BMC Redfish
@@ -235,6 +238,22 @@ DHCPREQUEST cannot bypass link selection. It also removes Kea's echoed option
 82 before forwarding a reply downstream, as required for firmware clients;
 each new client packet gets a fresh link-selection option on the upstream copy.
 
+`vm.yaml` deliberately contains only 21 guest-environment entries. Each host
+receives its dataplane address and post-registration admin fallback. Each DPU
+receives its factory MAC, fabric address, and explicit fabric peers. Every BMC
+gets its mock instance index from SMBIOS; a host BMC receives the host MAC it
+must report through Redfish, while a DPU BMC receives its Redfish system ID.
+Those are cross-machine or topology inputs; deriving them would hide wiring
+assumptions in shell arithmetic.
+
+Everything stable is image-owned. The node image contains the NICo Core and PXE
+endpoints. The DPU image contains its control mode, admin subnet, NICo service
+addresses, disposable NVUE credential, and pinned agent/container image
+references. The BMC image contains its mock image reference and Redfish power
+port. First boot combines those defaults with SMBIOS and PCI inventory, then
+writes the complete environment consumed by the installed services. Runtime
+NoCloud values still override image defaults when deliberately supplied.
+
 There is one intentionally lab-only compatibility behavior in that relay.
 AAVMF's selecting-phase DHCPREQUEST may omit the vendor and architecture fields
 that this NICo DHCP hook uses while resolving relay link-selection, and adds a
@@ -366,6 +385,9 @@ export PKR_VAR_nico_redfish_overlay_service=/path/to/nico-redfish-overlay.servic
 export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local
 export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
 export NICO_LOCAL_DHCP_SERVER_IMAGE=10.0.2.2:5000/nico/forge-dhcp-server:nico-local
+export PKR_VAR_nico_bmc_image="$NICO_LOCAL_BMC_IMAGE"
+export PKR_VAR_nico_dpu_agent_image="$NICO_LOCAL_DPU_AGENT_IMAGE"
+export PKR_VAR_nico_dhcp_server_image="$NICO_LOCAL_DHCP_SERVER_IMAGE"
 /usr/local/bin/vm setup
 /usr/local/bin/vm --state-dir .state build -t nico-local/dpu-os \
   examples/nico-local/dpu
@@ -392,8 +414,6 @@ After changing only the Go Redfish overlay, rebuild `nico-local/bmc` and roll
 the six shared BMC consumers without replacing hosts or DPU-agent VMs:
 
 ```sh
-export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local
-export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
 VM_BIN=/usr/local/bin/vm ./examples/nico-local/refresh-bmc-overlay.sh
 ```
 
@@ -507,8 +527,7 @@ the old x86_64 example as a stale target and recreates it. For only the
 remaining blank or stale targets,
 it uses a scoped stack teardown and the full stack manifest to recreate fresh
 disks and re-arm AAVMF's one-shot network boot; the other nine VMs, all networks,
-and any already-installed DPU remain intact. Keep `NICO_LOCAL_BMC_IMAGE` and
-`NICO_LOCAL_DPU_AGENT_IMAGE` exported as shown above. Set
+and any already-installed DPU remain intact. Set
 `NICO_LOCAL_DISCOVERY_WAIT_SECONDS=0` when the inventory already exists.
 Set `NICO_LOCAL_DPU_NUMBERS=1` for a single-DPU ARM smoke test; the value may
 contain any space-separated subset of `1 2 3`.
@@ -530,9 +549,7 @@ After changing either Go host command, rebuild the standalone product and the
 without disturbing the real DPU-agent VMs:
 
 ```sh
-NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local \
-NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local \
-  ./examples/nico-local/refresh-host-discovery.sh
+VM_BIN=/usr/local/bin/vm ./examples/nico-local/refresh-host-discovery.sh
 ```
 
 The BMC image is shared, so this deliberately recreates all six BMC VMs as

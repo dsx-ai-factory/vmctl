@@ -7,7 +7,6 @@ VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
-export NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:nico-local}
 
 kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"

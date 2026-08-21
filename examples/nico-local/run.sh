@@ -15,6 +15,9 @@ export NICO_LOCAL_BMC_TAG
 export NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:$NICO_LOCAL_BMC_TAG}
 export NICO_LOCAL_DPU_AGENT_IMAGE=${NICO_LOCAL_DPU_AGENT_IMAGE:-10.0.2.2:5000/nico/forge-dpu-agent:$NICO_LOCAL_DPU_AGENT_TAG}
 export NICO_LOCAL_DHCP_SERVER_IMAGE=${NICO_LOCAL_DHCP_SERVER_IMAGE:-10.0.2.2:5000/nico/forge-dhcp-server:$NICO_LOCAL_DHCP_SERVER_TAG}
+export PKR_VAR_nico_bmc_image="$NICO_LOCAL_BMC_IMAGE"
+export PKR_VAR_nico_dpu_agent_image="$NICO_LOCAL_DPU_AGENT_IMAGE"
+export PKR_VAR_nico_dhcp_server_image="$NICO_LOCAL_DHCP_SERVER_IMAGE"
 
 registry_has_architecture() {
   repository=$1

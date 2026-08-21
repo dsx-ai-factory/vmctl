@@ -23,6 +23,10 @@ networks:
 vms:
   nico-local-host-1:
     image: nico-local/node
+    smbios:
+      manufacturer: NICo Local
+      product: Tenant Host
+      serial: "020000010004"
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom
     firmware: /usr/share/ovmf/OVMF.fd
     nics:
@@ -31,28 +35,10 @@ vms:
       - network: host-link-1
         mac: "52:54:00:21:00:11"
     env:
-      ENDPOINT_MAC:
-        value: "52:54:00:21:00:11"
       ENDPOINT_ADDRESS:
         value: 10.123.0.11/24
-      ENDPOINT_INTERFACE:
-        value: host0
-      ENDPOINT_MANAGEMENT_MAC:
-        value: "02:00:00:01:00:02"
-      ENDPOINT_MANAGEMENT_DHCP:
-        value: "true"
-      NICO_HOST_DISCOVERY_MAC:
-        value: "02:00:00:01:00:02"
-      NICO_HOST_DISCOVERY_SERIAL:
-        value: "020000010004"
-      NICO_CORE_API:
-        value: https://carbide-api.forge:1079
-      NICO_CORE_ADDRESS:
-        value: 192.168.49.176
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.241/24
-      NICO_PXE_URL:
-        value: http://192.168.49.201:8080
 
   nico-local-dpu-1:
     image: nico-local/dpu-target
@@ -72,93 +58,49 @@ vms:
         mac: "52:54:00:21:00:21"
     allow_egress: true
     env:
-      DPU_HOST_MAC:
-        value: "52:54:00:21:00:21"
-      DPU_SERIAL:
-        value: MT020000010003
-      DPU_ADMIN_MAC:
-        value: "02:00:00:01:00:03"
       DPU_FACTORY_MAC:
         value: "02:00:00:01:00:02"
-      DPU_FABRIC_MAC:
-        value: "52:54:00:20:00:21"
       DPU_FABRIC_ADDRESS:
         value: 10.120.0.21/24
       DPU_FABRIC_PEER_IPS:
         value: 10.120.0.22,10.120.0.23
-      DPU_CONTROL_MODE:
-        value: nico-dpu-agent
-      DPU_ADMIN_CIDR:
-        value: 192.168.49.0/24
-      DPU_ADMIN_GATEWAY:
-        value: 192.168.49.1
-      NICO_CORE_API:
-        value: https://carbide-api.forge:1079
-      NICO_CORE_DNS_ADDRESS:
-        value: 10.120.0.176
-      NICO_NTP_DNS_ADDRESSES:
-        value: 192.168.49.203,192.168.49.204,192.168.49.205
-      NICO_PXE_URL:
-        value: http://192.168.49.201:8080
-      NICO_DNS_ADDRESSES:
-        value: 192.168.49.222
-      NICO_DPU_AGENT_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_DPU_AGENT_IMAGE
-      NICO_DHCP_SERVER_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_DHCP_SERVER_IMAGE
-      NVUE_USERNAME:
-        value: carbide
-      NVUE_PASSWORD:
-        value: nico-local-nvue
 
   nico-local-host-bmc-1:
     image: nico-local/bmc
+    smbios:
+      manufacturer: NICo Local
+      product: Host BMC
+      serial: "1"
     power_target: nico-local-host-1
     nics:
       - network: bmc-admin
         mac: "02:00:00:01:00:04"
     allow_egress: true
     env:
-      BMC_MAC:
-        value: "02:00:00:01:00:04"
-      BMC_MACHINE_ROLE:
-        value: host
-      BMC_INSTANCE_INDEX:
-        value: "1"
       NICO_REDFISH_HOST_MAC:
         value: "02:00:00:01:00:02"
-      NICO_REDFISH_POWER_VSOCK_PORT:
-        value: "4051"
-      NICO_BMC_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_BMC_IMAGE
 
   nico-local-dpu-bmc-1:
     image: nico-local/bmc
+    smbios:
+      manufacturer: NICo Local
+      product: DPU BMC
+      serial: "1"
     power_target: nico-local-dpu-1
     nics:
       - network: bmc-admin
         mac: "02:00:00:01:00:01"
     allow_egress: true
     env:
-      BMC_MAC:
-        value: "02:00:00:01:00:01"
-      BMC_MACHINE_ROLE:
-        value: dpu
-      BMC_INSTANCE_INDEX:
-        value: "1"
       NICO_REDFISH_SYSTEM_ID:
         value: Bluefield
-      NICO_REDFISH_POWER_VSOCK_PORT:
-        value: "4051"
-      NICO_BMC_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_BMC_IMAGE
 
   nico-local-host-2:
     image: nico-local/node
+    smbios:
+      manufacturer: NICo Local
+      product: Tenant Host
+      serial: "020000020004"
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom
     firmware: /usr/share/ovmf/OVMF.fd
     nics:
@@ -167,28 +109,10 @@ vms:
       - network: host-link-2
         mac: "52:54:00:21:00:12"
     env:
-      ENDPOINT_MAC:
-        value: "52:54:00:21:00:12"
       ENDPOINT_ADDRESS:
         value: 10.123.0.12/24
-      ENDPOINT_INTERFACE:
-        value: host0
-      ENDPOINT_MANAGEMENT_MAC:
-        value: "02:00:00:02:00:02"
-      ENDPOINT_MANAGEMENT_DHCP:
-        value: "true"
-      NICO_HOST_DISCOVERY_MAC:
-        value: "02:00:00:02:00:02"
-      NICO_HOST_DISCOVERY_SERIAL:
-        value: "020000020004"
-      NICO_CORE_API:
-        value: https://carbide-api.forge:1079
-      NICO_CORE_ADDRESS:
-        value: 192.168.49.176
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.242/24
-      NICO_PXE_URL:
-        value: http://192.168.49.201:8080
 
   nico-local-dpu-2:
     image: nico-local/dpu-target
@@ -208,93 +132,49 @@ vms:
         mac: "52:54:00:21:00:22"
     allow_egress: true
     env:
-      DPU_HOST_MAC:
-        value: "52:54:00:21:00:22"
-      DPU_SERIAL:
-        value: MT020000020003
-      DPU_ADMIN_MAC:
-        value: "02:00:00:02:00:03"
       DPU_FACTORY_MAC:
         value: "02:00:00:02:00:02"
-      DPU_FABRIC_MAC:
-        value: "52:54:00:20:00:22"
       DPU_FABRIC_ADDRESS:
         value: 10.120.0.22/24
       DPU_FABRIC_PEER_IPS:
         value: 10.120.0.21,10.120.0.23
-      DPU_CONTROL_MODE:
-        value: nico-dpu-agent
-      DPU_ADMIN_CIDR:
-        value: 192.168.49.0/24
-      DPU_ADMIN_GATEWAY:
-        value: 192.168.49.1
-      NICO_CORE_API:
-        value: https://carbide-api.forge:1079
-      NICO_CORE_DNS_ADDRESS:
-        value: 10.120.0.176
-      NICO_NTP_DNS_ADDRESSES:
-        value: 192.168.49.203,192.168.49.204,192.168.49.205
-      NICO_PXE_URL:
-        value: http://192.168.49.201:8080
-      NICO_DNS_ADDRESSES:
-        value: 192.168.49.222
-      NICO_DPU_AGENT_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_DPU_AGENT_IMAGE
-      NICO_DHCP_SERVER_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_DHCP_SERVER_IMAGE
-      NVUE_USERNAME:
-        value: carbide
-      NVUE_PASSWORD:
-        value: nico-local-nvue
 
   nico-local-host-bmc-2:
     image: nico-local/bmc
+    smbios:
+      manufacturer: NICo Local
+      product: Host BMC
+      serial: "2"
     power_target: nico-local-host-2
     nics:
       - network: bmc-admin
         mac: "02:00:00:02:00:04"
     allow_egress: true
     env:
-      BMC_MAC:
-        value: "02:00:00:02:00:04"
-      BMC_MACHINE_ROLE:
-        value: host
-      BMC_INSTANCE_INDEX:
-        value: "2"
       NICO_REDFISH_HOST_MAC:
         value: "02:00:00:02:00:02"
-      NICO_REDFISH_POWER_VSOCK_PORT:
-        value: "4051"
-      NICO_BMC_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_BMC_IMAGE
 
   nico-local-dpu-bmc-2:
     image: nico-local/bmc
+    smbios:
+      manufacturer: NICo Local
+      product: DPU BMC
+      serial: "2"
     power_target: nico-local-dpu-2
     nics:
       - network: bmc-admin
         mac: "02:00:00:02:00:01"
     allow_egress: true
     env:
-      BMC_MAC:
-        value: "02:00:00:02:00:01"
-      BMC_MACHINE_ROLE:
-        value: dpu
-      BMC_INSTANCE_INDEX:
-        value: "2"
       NICO_REDFISH_SYSTEM_ID:
         value: Bluefield
-      NICO_REDFISH_POWER_VSOCK_PORT:
-        value: "4051"
-      NICO_BMC_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_BMC_IMAGE
 
   nico-local-host-3:
     image: nico-local/node
+    smbios:
+      manufacturer: NICo Local
+      product: Tenant Host
+      serial: "020000030004"
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom
     firmware: /usr/share/ovmf/OVMF.fd
     nics:
@@ -303,28 +183,10 @@ vms:
       - network: host-link-3
         mac: "52:54:00:21:00:13"
     env:
-      ENDPOINT_MAC:
-        value: "52:54:00:21:00:13"
       ENDPOINT_ADDRESS:
         value: 10.123.0.13/24
-      ENDPOINT_INTERFACE:
-        value: host0
-      ENDPOINT_MANAGEMENT_MAC:
-        value: "02:00:00:03:00:02"
-      ENDPOINT_MANAGEMENT_DHCP:
-        value: "true"
-      NICO_HOST_DISCOVERY_MAC:
-        value: "02:00:00:03:00:02"
-      NICO_HOST_DISCOVERY_SERIAL:
-        value: "020000030004"
-      NICO_CORE_API:
-        value: https://carbide-api.forge:1079
-      NICO_CORE_ADDRESS:
-        value: 192.168.49.176
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.243/24
-      NICO_PXE_URL:
-        value: http://192.168.49.201:8080
 
   nico-local-dpu-3:
     image: nico-local/dpu-target
@@ -344,87 +206,39 @@ vms:
         mac: "52:54:00:21:00:23"
     allow_egress: true
     env:
-      DPU_HOST_MAC:
-        value: "52:54:00:21:00:23"
-      DPU_SERIAL:
-        value: MT020000030003
-      DPU_ADMIN_MAC:
-        value: "02:00:00:03:00:03"
       DPU_FACTORY_MAC:
         value: "02:00:00:03:00:02"
-      DPU_FABRIC_MAC:
-        value: "52:54:00:20:00:23"
       DPU_FABRIC_ADDRESS:
         value: 10.120.0.23/24
       DPU_FABRIC_PEER_IPS:
         value: 10.120.0.21,10.120.0.22
-      DPU_CONTROL_MODE:
-        value: nico-dpu-agent
-      DPU_ADMIN_CIDR:
-        value: 192.168.49.0/24
-      DPU_ADMIN_GATEWAY:
-        value: 192.168.49.1
-      NICO_CORE_API:
-        value: https://carbide-api.forge:1079
-      NICO_CORE_DNS_ADDRESS:
-        value: 10.120.0.176
-      NICO_NTP_DNS_ADDRESSES:
-        value: 192.168.49.203,192.168.49.204,192.168.49.205
-      NICO_PXE_URL:
-        value: http://192.168.49.201:8080
-      NICO_DNS_ADDRESSES:
-        value: 192.168.49.222
-      NICO_DPU_AGENT_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_DPU_AGENT_IMAGE
-      NICO_DHCP_SERVER_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_DHCP_SERVER_IMAGE
-      NVUE_USERNAME:
-        value: carbide
-      NVUE_PASSWORD:
-        value: nico-local-nvue
 
   nico-local-host-bmc-3:
     image: nico-local/bmc
+    smbios:
+      manufacturer: NICo Local
+      product: Host BMC
+      serial: "3"
     power_target: nico-local-host-3
     nics:
       - network: bmc-admin
         mac: "02:00:00:03:00:04"
     allow_egress: true
     env:
-      BMC_MAC:
-        value: "02:00:00:03:00:04"
-      BMC_MACHINE_ROLE:
-        value: host
-      BMC_INSTANCE_INDEX:
-        value: "3"
       NICO_REDFISH_HOST_MAC:
         value: "02:00:00:03:00:02"
-      NICO_REDFISH_POWER_VSOCK_PORT:
-        value: "4051"
-      NICO_BMC_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_BMC_IMAGE
 
   nico-local-dpu-bmc-3:
     image: nico-local/bmc
+    smbios:
+      manufacturer: NICo Local
+      product: DPU BMC
+      serial: "3"
     power_target: nico-local-dpu-3
     nics:
       - network: bmc-admin
         mac: "02:00:00:03:00:01"
     allow_egress: true
     env:
-      BMC_MAC:
-        value: "02:00:00:03:00:01"
-      BMC_MACHINE_ROLE:
-        value: dpu
-      BMC_INSTANCE_INDEX:
-        value: "3"
       NICO_REDFISH_SYSTEM_ID:
         value: Bluefield
-      NICO_REDFISH_POWER_VSOCK_PORT:
-        value: "4051"
-      NICO_BMC_IMAGE:
-        valueFrom:
-          env: NICO_LOCAL_BMC_IMAGE

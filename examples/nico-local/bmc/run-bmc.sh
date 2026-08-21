@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 
+. /etc/vm/nico-local-defaults
 . /etc/vm/environment
 : "${BMC_MAC:?BMC_MAC is required}"
 : "${BMC_MACHINE_ROLE:?BMC_MACHINE_ROLE is required}"

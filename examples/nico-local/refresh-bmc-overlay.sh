@@ -6,9 +6,6 @@ repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 
-: "${NICO_LOCAL_BMC_IMAGE:?export NICO_LOCAL_BMC_IMAGE before refreshing the BMC overlay}"
-: "${NICO_LOCAL_DPU_AGENT_IMAGE:?export NICO_LOCAL_DPU_AGENT_IMAGE before refreshing the BMC overlay}"
-
 # Both host and DPU BMCs share nico-local/bmc. Materialize their complete
 # definitions from the authoritative stack so vmctl does not evaluate mutable
 # image tags belonging to the six retained host/DPU guests.

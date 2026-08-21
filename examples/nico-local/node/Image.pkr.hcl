@@ -64,6 +64,14 @@ build {
   sources = ["source.qemu.node"]
 
   provisioner "file" {
+    destination = "/tmp/nico-local-defaults"
+    content     = <<-ENVIRONMENT
+      NICO_CORE_API='https://carbide-api.forge:1079'
+      NICO_CORE_ADDRESS='192.168.49.176'
+      NICO_PXE_URL='http://192.168.49.201:8080'
+    ENVIRONMENT
+  }
+  provisioner "file" {
     source      = "first-boot.sh"
     destination = "/tmp/vm-first-boot"
   }
@@ -97,7 +105,8 @@ build {
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
-      "sudo install -d -m 0755 /usr/local/bin /usr/local/libexec",
+      "sudo install -d -m 0755 /usr/local/bin /usr/local/libexec /etc/vm",
+      "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0755 /tmp/nico-host-discovery /usr/local/bin/nico-host-discovery",
       "sudo install -m 0644 /tmp/nico-host-discovery.service /etc/systemd/system/nico-host-discovery.service",
