@@ -89,6 +89,7 @@ vms:
     nics:
       - network: lab
         ip: 10.78.0.1/24
+        mac: "02:00:00:78:00:01"
     allow_egress: true
     wait_ready: true
     ready_timeout: 10m
@@ -114,7 +115,9 @@ vms:
 ```
 
 The image build paths are relative to `stack.yaml`. This example owns two small
-Ubuntu-based image definitions: a DHCP/NAT gateway and a DHCP client.
+Ubuntu-based image definitions: a DHCP/NAT gateway and a DHCP client. The
+gateway's fixed lab MAC lets its image rename that NIC to `lab0` without
+depending on a guest interface name derived from the QEMU PCI topology.
 `allow_egress` gives only the gateway a second, host-provided egress NIC.
 `depends_on` starts the gateway before the Ubuntu client, and the client's
 readiness command confirms that DHCP assigned an address on the lab subnet.
