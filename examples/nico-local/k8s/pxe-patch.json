@@ -10,7 +10,7 @@
             "command": [
               "/bin/sh",
               "-c",
-              "mkdir -p /forge-boot-artifacts/blobs/internal/x86_64 && cp -a /x86_64/. /forge-boot-artifacts/blobs/internal/x86_64/"
+              "set -eu; destination=/forge-boot-artifacts/blobs/internal/aarch64; mkdir -p \"$destination\"; cp -a /aarch64/. \"$destination/\"; for artifact in ipxe.efi qcow-imager.efi scout.efi nico-local-dpu.qcow2; do test -s \"$destination/$artifact\"; done"
             ],
             "volumeMounts": [
               {
@@ -21,6 +21,30 @@
           }
         ],
         "containers": [
+          {
+            "name": "nico-local-tftp",
+            "image": "",
+            "imagePullPolicy": "Always",
+            "command": [
+              "/usr/local/bin/nico-local-tftpd",
+              "-root",
+              "/aarch64"
+            ],
+            "ports": [
+              {
+                "name": "tftp",
+                "containerPort": 69,
+                "protocol": "UDP"
+              }
+            ],
+            "securityContext": {
+              "allowPrivilegeEscalation": false,
+              "capabilities": {
+                "add": ["NET_BIND_SERVICE"],
+                "drop": ["ALL"]
+              }
+            }
+          },
           {
             "name": "nico-pxe",
             "volumeMounts": [

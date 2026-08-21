@@ -1,7 +1,7 @@
 # Testing contract
 
 The repository uses several test layers because no single layer can establish
-the behavior of a daemonless VM manager. Statement coverage is supporting
+the behavior of a user-daemon VM manager. Statement coverage is supporting
 evidence, not the acceptance target.
 
 ## Required layers
@@ -67,7 +67,10 @@ the simulator's internal implementation as the behavior under test. Dry tool
 implementations are test infrastructure and do not define a public CLI dry-run
 mode.
 
-The QEMU dry client drives machine lifecycle integration. The IP dry client
+The daemon transport tests exercise owner-only Unix sockets, peer identity,
+working-directory and environment forwarding, descriptor-backed standard
+streams, exit status, service-unit rendering, and clean shutdown. The QEMU dry
+client drives machine lifecycle integration. The IP dry client
 drives namespace, bridge, TAP, and network-export lifecycle integration,
 including rollback after injected pre-effect publication failure. Both suites
 use real temporary SQLite state; live adapter tests retain exact command and
@@ -134,6 +137,7 @@ deterministic logic.
 | Probes, shell, and vsock identity | `internal/probe`, `internal/readiness`, `internal/shell`, `internal/vsock` | live shell and health checks |
 | Structured errors and debug artifacts | `internal/diagnostic`, boundary package tests | repository-built CLI error checks |
 | Host setup and dependency inspection | `internal/host`, `internal/acceptance` | explicit setup dry runs |
+| User daemon setup and command transport | `internal/vmd`, `internal/clients/systemd`, `internal/cli` | repository-built user-service acceptance |
 
 The Linux AF_VSOCK dial syscall, privileged namespace realization, and actual
 hypervisor behavior are intentionally not treated as ordinary unit-test

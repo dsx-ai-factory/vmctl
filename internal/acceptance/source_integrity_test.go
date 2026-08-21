@@ -66,6 +66,12 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	legacy := map[string]map[string]bool{
 		"internal/subprocess/run.go": {"os/exec": true},
 	}
+	// vmd is a first-party process supervisor: it re-executes the current vm
+	// binary with caller-owned streams. It does not invoke a third-party tool,
+	// so putting this boundary under internal/clients would misclassify it.
+	firstParty := map[string]map[string]bool{
+		"internal/vmd/server.go": {"os/exec": true},
+	}
 	guarded := map[string]bool{"github.com/awrenn/vm/internal/subprocess": true}
 	seen := make(map[string]map[string]bool)
 	var violations []string
@@ -126,7 +132,7 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 			position := set.Position(spec.Pos())
 			violations = append(violations, filepath.ToSlash(position.Filename)+":"+strconv.Itoa(position.Line)+" imports "+value+" outside internal/clients")
 		}
-		if execAlias != "" && !strings.HasPrefix(relative, "internal/clients/") && !legacy[relative]["os/exec"] {
+		if execAlias != "" && !strings.HasPrefix(relative, "internal/clients/") && !legacy[relative]["os/exec"] && !firstParty[relative]["os/exec"] {
 			if execAlias == "." {
 				violations = append(violations, relative+" dot-imports os/exec outside internal/clients")
 				return nil
@@ -156,6 +162,14 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 				continue
 			}
 			violations = append(violations, path+" no longer imports "+name+"; remove its legacy boundary exception")
+		}
+	}
+	for path, imports := range firstParty {
+		for name := range imports {
+			if seen[path][name] {
+				continue
+			}
+			violations = append(violations, path+" no longer imports "+name+"; remove its first-party supervisor exception")
 		}
 	}
 	sort.Strings(violations)

@@ -15,6 +15,10 @@ import (
 	"github.com/awrenn/vm/internal/backend"
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
 	vmbuild "github.com/awrenn/vm/internal/build"
+	toolip "github.com/awrenn/vm/internal/clients/ip"
+	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
+	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	toolsystemd "github.com/awrenn/vm/internal/clients/systemd"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
@@ -28,9 +32,7 @@ import (
 	"github.com/awrenn/vm/internal/readiness"
 	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	"github.com/awrenn/vm/internal/state"
-	toolip "github.com/awrenn/vm/internal/clients/ip"
-	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	"github.com/awrenn/vm/internal/vmd"
 	"github.com/awrenn/vm/internal/vsock"
 )
 
@@ -42,6 +44,7 @@ type CLI struct {
 	stdout            *trackedWriter
 	stderr            *trackedWriter
 	command           string
+	arguments         []string
 	Store             *state.Store
 	Backend           backend.VM
 	Console           backend.ConsoleOpener
@@ -60,6 +63,8 @@ type CLI struct {
 	PairEndpointCheck pairing.EndpointAvailabilityChecker
 	HostSetup         HostSetupManager
 	HostReadiness     HostReadinessInspector
+	DaemonSetup       UserDaemonSetupManager
+	DaemonServer      UserDaemonServer
 	networkRuntimes   *vmnetwork.RuntimeServices
 }
 
@@ -114,6 +119,8 @@ func New(stdout, stderr io.Writer) *CLI {
 	}
 	c.HostSetup = host.NewSetupManager(trackedStdout, trackedStderr)
 	c.HostReadiness = host.NewReadinessService()
+	c.DaemonSetup = vmd.NewSetupManager(toolsystemd.NewLive())
+	c.DaemonServer = vmd.NewServer(trackedStderr)
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
 		var observers []vmreconcile.RuntimeObserver
 		if observer, ok := c.Backend.(vmreconcile.RuntimeObserver); ok {
@@ -137,6 +144,7 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	c.stdout.reset()
 	c.stderr.reset()
 	c.command = "vm"
+	c.arguments = append(c.arguments[:0], args...)
 	ctx = context.WithValue(ctx, commandNameSinkKey{}, func(command string) { c.command = command })
 	defer func() {
 		if c.Store != nil {
@@ -559,4 +567,19 @@ func Main(ctx context.Context) {
 	os.Exit(ExitCode(ctx))
 }
 
-func ExitCode(ctx context.Context) int { return New(os.Stdout, os.Stderr).Run(ctx, os.Args[1:]) }
+func ExitCode(ctx context.Context) int {
+	arguments := os.Args[1:]
+	if shouldUseDaemon(arguments, os.Geteuid(), os.Getenv(vmd.ChildEnvironment)) {
+		code, err := vmd.NewClient().Execute(ctx, arguments, os.Stdin, os.Stdout, os.Stderr)
+		if err != nil {
+			command := New(os.Stdout, os.Stderr)
+			return command.fail(err)
+		}
+		return code
+	}
+	return New(os.Stdout, os.Stderr).Run(ctx, arguments)
+}
+
+func shouldUseDaemon(arguments []string, effectiveUID int, childMarker string) bool {
+	return effectiveUID != 0 && childMarker != "1" && vmd.UsesDaemon(arguments)
+}

@@ -10,13 +10,36 @@ POWER_CONTROLLER_BIN=${NICO_VM_POWER_CONTROLLER_BIN:-$NICO_HARDWARE_SHIM_SOURCE/
 POWER_CONTROLLER_PORT=${NICO_REDFISH_POWER_VSOCK_PORT:-4051}
 unit=nico-local-vm-power-controller.service
 
+absolute_path() {
+  path=$1
+  directory=$(CDPATH= cd -- "$(dirname -- "$path")" && pwd)
+  printf '%s/%s\n' "$directory" "$(basename -- "$path")"
+}
+
+VM_BIN=$(absolute_path "$VM_BIN")
+STATE_DIR=$(absolute_path "$STATE_DIR")
+POWER_CONTROLLER_BIN=$(absolute_path "$POWER_CONTROLLER_BIN")
+
 [ -x "$VM_BIN" ] || { echo "repository-built vm binary is missing: $VM_BIN" >&2; exit 1; }
 [ -x "$POWER_CONTROLLER_BIN" ] || { echo "Go VM power controller is missing: $POWER_CONTROLLER_BIN" >&2; exit 1; }
+
+# Register this exact vm executable as the long-lived runtime owner before the
+# BMC controller begins issuing lifecycle requests through it. Setup is
+# idempotent and restarts only the daemon; detached guests survive that restart.
+"$VM_BIN" setup
+systemctl --user is-active --quiet vm-daemon.service || {
+  echo "vm user runtime daemon did not become active" >&2
+  exit 1
+}
 
 if systemctl --user is-active --quiet "$unit"; then
   systemctl --user stop "$unit"
 fi
 systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
+for attempt in $(seq 1 30); do
+  [ "$(systemctl --user show "$unit" --property=LoadState --value 2>/dev/null || true)" != loaded ] && break
+  sleep 0.1
+done
 
 set -- \
   "$POWER_CONTROLLER_BIN" \

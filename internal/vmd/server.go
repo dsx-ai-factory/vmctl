@@ -1,0 +1,383 @@
+package vmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/awrenn/vm/internal/diagnostic"
+	"golang.org/x/sys/unix"
+)
+
+type Server struct {
+	SocketPath   string
+	Executable   func() (string, error)
+	EffectiveUID func() int
+	Stderr       io.Writer
+}
+
+func NewServer(stderr io.Writer) *Server {
+	return &Server{Executable: os.Executable, EffectiveUID: os.Geteuid, Stderr: stderr}
+}
+
+func (s *Server) Serve(ctx context.Context) (returnErr error) {
+	socketPath := s.SocketPath
+	if socketPath == "" {
+		var err error
+		socketPath, err = RuntimeSocketPath()
+		if err != nil {
+			return err
+		}
+	}
+	uid := os.Geteuid()
+	if s.EffectiveUID != nil {
+		uid = s.EffectiveUID()
+	}
+	if err := prepareRuntimeDirectory(socketPath, uid); err != nil {
+		return err
+	}
+	lock, err := acquireRuntimeLock(filepath.Join(filepath.Dir(socketPath), LockName))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if unlockErr := releaseRuntimeLock(lock); unlockErr != nil {
+			cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon runtime lock could not be released", Fields: []diagnostic.Field{{Label: "expected path", Value: lock.Name()}}, Cause: unlockErr}
+			returnErr = retainCleanup(returnErr, cleanup)
+		}
+	}()
+	if err := removeStaleSocket(socketPath); err != nil {
+		return err
+	}
+	listener, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: socketPath, Net: "unixpacket"})
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon socket cannot be opened", Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}}, Cause: err}
+	}
+	defer func() {
+		var cleanup []error
+		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			cleanup = append(cleanup, closeErr)
+		}
+		if removeErr := os.Remove(socketPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			cleanup = append(cleanup, removeErr)
+		}
+		if err := errors.Join(cleanup...); err != nil {
+			returnErr = retainCleanup(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon socket cleanup failed", Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}}, Cause: err})
+		}
+	}()
+	if err := os.Chmod(socketPath, 0o600); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon socket cannot be protected", Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}, {Label: "expected permissions", Value: "0600"}}, Cause: err}
+	}
+
+	stopAccept := context.AfterFunc(ctx, func() {
+		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			log.Printf("vm daemon: close listener after cancellation: %v", closeErr)
+		}
+	})
+	defer stopAccept()
+	for {
+		connection, err := listener.AcceptUnix()
+		if err != nil {
+			if context.Cause(ctx) != nil || errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon cannot accept requests", Fields: []diagnostic.Field{{Label: "socket", Value: socketPath}}, Cause: err}
+		}
+		if err := s.handleConnection(ctx, connection, uid); err != nil {
+			if s.Stderr != nil {
+				if _, writeErr := fmt.Fprintf(s.Stderr, "vm daemon: warning: request could not be completed: %v\n", err); writeErr != nil {
+					return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon warning cannot be written", Cause: errors.Join(err, writeErr)}
+				}
+			}
+		}
+	}
+}
+
+func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn, uid int) (returnErr error) {
+	defer func() {
+		if closeErr := connection.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close request connection: %w", closeErr))
+		}
+	}()
+	if err := verifyPeerUID(connection, uid); err != nil {
+		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
+	}
+	received, files, err := readRequest(connection)
+	if err != nil {
+		if closeErr := closeFiles(files); closeErr != nil {
+			err = diagnostic.WithRelated(err, fmt.Errorf("close invalid request streams: %w", closeErr))
+		}
+		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
+	}
+	defer func() {
+		if closeErr := closeFiles(files); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close request streams: %w", closeErr))
+		}
+	}()
+	if err := validateRequest(received); err != nil {
+		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
+	}
+	executable := s.Executable
+	if executable == nil {
+		executable = os.Executable
+	}
+	path, err := executable()
+	if err != nil {
+		failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon executable path cannot be determined", Cause: err}
+		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
+	}
+
+	requestCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	disconnected := make(chan struct{})
+	go watchDisconnect(connection, cancel, disconnected)
+	command := exec.CommandContext(requestCtx, path, received.Arguments...)
+	command.Dir = received.Directory
+	command.Env = childEnvironment(received.Environment)
+	command.Stdin, command.Stdout, command.Stderr = files[0], files[1], files[2]
+	commandErr := command.Run()
+	if deadlineErr := connection.SetReadDeadline(time.Now()); deadlineErr != nil {
+		return errors.Join(commandErr, fmt.Errorf("stop disconnect watcher: %w", deadlineErr))
+	}
+	<-disconnected
+	result := response{Version: protocolVersion}
+	if commandErr != nil {
+		var exit *exec.ExitError
+		switch {
+		case context.Cause(requestCtx) != nil:
+			result.ExitCode = 130
+		case errors.As(commandErr, &exit):
+			result.ExitCode = exit.ExitCode()
+			if status, ok := exit.Sys().(syscall.WaitStatus); ok {
+				result.ExitCode = exitCodeForSignal(status)
+			}
+			if result.ExitCode < 0 {
+				result.ExitCode = 1
+			}
+		default:
+			result.ExitCode = 1
+			result.Error = encodeError(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command process could not be started", Fields: []diagnostic.Field{{Label: "executable", Value: path}}, Cause: commandErr})
+		}
+	}
+	return s.writeResponse(connection, result)
+}
+
+func watchDisconnect(connection *net.UnixConn, cancel context.CancelFunc, done chan<- struct{}) {
+	defer close(done)
+	var packet [1]byte
+	if _, _, _, _, err := connection.ReadMsgUnix(packet[:], nil); err != nil {
+		var networkError net.Error
+		if !errors.As(err, &networkError) || !networkError.Timeout() {
+			cancel()
+		}
+	}
+}
+
+func (s *Server) writeResponse(connection *net.UnixConn, result response) error {
+	payload, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("encode daemon response: %w", err)
+	}
+	written, err := connection.Write(payload)
+	if err != nil {
+		return fmt.Errorf("write daemon response: %w", err)
+	}
+	if written != len(payload) {
+		return fmt.Errorf("write daemon response: %w", io.ErrShortWrite)
+	}
+	return nil
+}
+
+func readRequest(connection *net.UnixConn) (request, []*os.File, error) {
+	packet := make([]byte, maximumPacketBytes+1)
+	control := make([]byte, unix.CmsgSpace(3*4))
+	count, controlCount, flags, _, err := connection.ReadMsgUnix(packet, control)
+	if err != nil {
+		return request{}, nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon request could not be received", Cause: err}
+	}
+	if flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 || count > maximumPacketBytes {
+		return request{}, nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "request data or stream handles were truncated"}}}
+	}
+	rights, err := parseRights(control[:controlCount])
+	if err != nil {
+		return request{}, nil, err
+	}
+	files := make([]*os.File, 0, len(rights))
+	for index, descriptor := range rights {
+		files = append(files, os.NewFile(uintptr(descriptor), fmt.Sprintf("vm-daemon-stream-%d", index)))
+	}
+	if len(files) != 3 {
+		if closeErr := closeFiles(files); closeErr != nil {
+			return request{}, nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon request stream cleanup failed", Cause: closeErr}
+		}
+		return request{}, nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "expected streams", Value: "standard input, standard output, and standard error"}}}
+	}
+	var decoded request
+	if err := json.Unmarshal(packet[:count], &decoded); err != nil {
+		return request{}, files, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "request was not valid JSON"}}, Cause: err}
+	}
+	return decoded, files, nil
+}
+
+func closeFiles(files []*os.File) error {
+	var closeErrors []error
+	for _, file := range files {
+		if file == nil {
+			continue
+		}
+		if closeErr := file.Close(); closeErr != nil {
+			closeErrors = append(closeErrors, closeErr)
+		}
+	}
+	return errors.Join(closeErrors...)
+}
+
+func parseRights(control []byte) ([]int, error) {
+	messages, err := unix.ParseSocketControlMessage(control)
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "stream handles were invalid"}}, Cause: err}
+	}
+	var descriptors []int
+	for _, message := range messages {
+		rights, err := unix.ParseUnixRights(&message)
+		if err != nil {
+			cause := errors.Join(err, closeDescriptors(descriptors))
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "stream handles were invalid"}}, Cause: cause}
+		}
+		descriptors = append(descriptors, rights...)
+	}
+	return descriptors, nil
+}
+
+func closeDescriptors(descriptors []int) error {
+	var closeErrors []error
+	for _, descriptor := range descriptors {
+		if closeErr := unix.Close(descriptor); closeErr != nil {
+			closeErrors = append(closeErrors, closeErr)
+		}
+	}
+	return errors.Join(closeErrors...)
+}
+
+func retainCleanup(primary, cleanup error) error {
+	if primary == nil {
+		return cleanup
+	}
+	return diagnostic.WithRelated(primary, cleanup)
+}
+
+func validateRequest(received request) error {
+	if received.Version != protocolVersion {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "vm daemon protocol version does not match", Hint: "restart vm-daemon.service so it uses the same vm executable"}
+	}
+	if !UsesDaemon(received.Arguments) {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "command cannot be executed by vm daemon", Hint: "run administrative and diagnostic commands through the vm CLI"}
+	}
+	if !filepath.IsAbs(received.Directory) {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon working directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: received.Directory}, {Label: "expected", Value: "an absolute directory path"}}}
+	}
+	info, err := os.Stat(received.Directory)
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon working directory cannot be accessed", Fields: []diagnostic.Field{{Label: "expected path", Value: received.Directory}}, Cause: err}
+	}
+	if !info.IsDir() {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon working directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: received.Directory}, {Label: "expected", Value: "a directory"}}}
+	}
+	for _, entry := range received.Environment {
+		if strings.IndexByte(entry, 0) >= 0 || !strings.Contains(entry, "=") {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon environment is invalid", Fields: []diagnostic.Field{{Label: "expected", Value: "NAME=VALUE entries without NUL bytes"}}}
+		}
+	}
+	return nil
+}
+
+func childEnvironment(environment []string) []string {
+	result := make([]string, 0, len(environment)+1)
+	prefix := ChildEnvironment + "="
+	for _, entry := range environment {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return append(result, ChildEnvironment+"=1")
+}
+
+func verifyPeerUID(connection *net.UnixConn, expected int) error {
+	raw, err := connection.SyscallConn()
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon caller identity cannot be inspected", Cause: err}
+	}
+	var credential *unix.Ucred
+	var credentialErr error
+	if err := raw.Control(func(descriptor uintptr) {
+		credential, credentialErr = unix.GetsockoptUcred(int(descriptor), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon caller identity cannot be inspected", Cause: err}
+	}
+	if credentialErr != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon caller identity cannot be inspected", Cause: credentialErr}
+	}
+	if credential == nil || int(credential.Uid) != expected {
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon request was denied", Fields: []diagnostic.Field{{Label: "expected user ID", Value: fmt.Sprint(expected)}}}
+	}
+	return nil
+}
+
+func acquireRuntimeLock(path string) (*os.File, error) {
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon runtime lock cannot be opened", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
+	}
+	if err := lock.Chmod(0o600); err != nil {
+		return nil, diagnostic.WithRelated(&diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon runtime lock cannot be protected", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}, lock.Close())
+	}
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		code := diagnostic.CodeUnavailable
+		summary := "vm daemon runtime lock cannot be acquired"
+		hint := "inspect the user service and retry"
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			code, summary, hint = diagnostic.CodeConflict, "vm daemon is already running", "use 'systemctl --user status vm-daemon.service' to inspect it"
+		}
+		return nil, diagnostic.WithRelated(&diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Hint: hint, Cause: err}, lock.Close())
+	}
+	return lock, nil
+}
+
+func releaseRuntimeLock(lock *os.File) error {
+	return errors.Join(unix.Flock(int(lock.Fd()), unix.LOCK_UN), lock.Close())
+}
+
+func removeStaleSocket(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon socket cannot be inspected", Fields: []diagnostic.Field{{Label: "expected socket", Value: path}}, Cause: err}
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "vm daemon socket path is occupied", Fields: []diagnostic.Field{{Label: "expected socket", Value: path}, {Label: "found", Value: "a non-socket filesystem entry"}}, Hint: "move the conflicting entry and restart vm-daemon.service"}
+	}
+	if err := os.Remove(path); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "stale vm daemon socket cannot be removed", Fields: []diagnostic.Field{{Label: "expected socket", Value: path}}, Cause: err}
+	}
+	return nil
+}
+
+func exitCodeForSignal(status syscall.WaitStatus) int {
+	if !status.Signaled() {
+		return status.ExitStatus()
+	}
+	return 128 + int(status.Signal())
+}

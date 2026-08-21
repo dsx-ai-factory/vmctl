@@ -1,8 +1,9 @@
 # YAML stacks
 
-`vm stack` is a finite, daemonless orchestration layer over the same image,
-network, and machine state used by the imperative commands. A strict YAML file
-describes builds, flat L2 networks, and VMs with ordered network attachments.
+`vm stack` is a finite orchestration layer over the same image, network, and
+machine state used by the imperative commands. Like other stateful commands,
+it executes through the per-user runtime daemon. A strict YAML file describes
+builds, flat L2 networks, and VMs with ordered network attachments.
 
 ```sh
 vm stack validate -f path/to/vm.yaml

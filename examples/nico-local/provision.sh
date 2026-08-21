@@ -48,16 +48,6 @@ api() {
 sites=$(api GET '/site?pageSize=100')
 site_id=$(printf '%s' "$sites" | jq -er --arg name "$site_name" '.[] | select(.name == $name) | .id' | head -n1)
 
-if [ "${NICO_SKIP_CREDENTIALS:-false}" != true ]; then
-  # These are disposable lab credentials, not production defaults.
-  credential=$(jq -nc --arg site "$site_id" '{siteId:$site,kind:"SiteWideRoot",username:"root",password:"nico-local-rotated"}')
-  api PUT /credential/bmc "$credential" >/dev/null
-  for kind in Host DPU; do
-    credential=$(jq -nc --arg site "$site_id" --arg kind "$kind" '{siteId:$site,kind:$kind,password:"nico-local-uefi"}')
-    api POST /credential/uefi "$credential" true >/dev/null
-  done
-fi
-
 expected=$(api GET "/expected-machine?siteId=$site_id&pageSize=100")
 for number in 1 2 3; do
   host_bmc_mac=$(printf '02:00:00:%02d:00:04' "$number")

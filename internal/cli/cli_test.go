@@ -347,8 +347,9 @@ func TestNewDefersStateDependentServicesUntilEffectivePathIsResolved(t *testing.
 	}
 
 	dir := filepath.Join(t.TempDir(), "selected-state")
-	if code := c.Run(t.Context(), []string{"--state-dir", dir, "version"}); code != 0 {
-		t.Fatalf("version code = %d, stderr = %q", code, stderr.String())
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"--state-dir", dir, "list"}); code != 0 {
+		t.Fatalf("list code = %d, stderr = %q", code, stderr.String())
 	}
 	if c.Store == nil || c.Store.Dir() != dir {
 		t.Fatalf("initialized store = %#v, want path %q", c.Store, dir)

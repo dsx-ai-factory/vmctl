@@ -21,7 +21,7 @@ independent TAP and QEMU supports network-device hotplug.
 Dynamic attachment is useful for network appliances, DPU simulations, staged
 cluster provisioning, failover testing, and labs whose data-plane membership
 changes independently from machine lifecycle. The operation must preserve the
-repository's daemonless and rootless model and must make interrupted QMP,
+repository's rootless, user-daemon model and must make interrupted QMP,
 SQLite, and namespace effects recoverable.
 
 ## Scope

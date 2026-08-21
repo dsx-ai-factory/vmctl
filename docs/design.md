@@ -4,6 +4,10 @@
 
 - The user-facing executable is `vm`.
 - V0 controls QEMU directly and uses QMP for runtime lifecycle operations.
+- Stateful CLI commands cross an owner-only local socket to the per-user
+  `vm daemon` service. The daemon supervises same-binary command workers while
+  keeping the public CLI and direct-QEMU backend semantics unchanged. See
+  [runtime-daemon.md](runtime-daemon.md).
 - Durable state is owned by `vm`; callers do not edit it directly.
 - `vm --state-dir <path> <command>` overrides the persistent state directory
   for that invocation. Otherwise the nearest ancestor `.vm.cfg` may set a
@@ -79,7 +83,7 @@
   not a universal guest requirement. An SSH probe on a network-boot image must
   still observe the installer-to-installed-disk reboot boundary.
 - Readiness and health are explicit, provider-neutral guest observations.
-  Runtime state remains separate, and the daemonless CLI performs no
+  Runtime state remains separate, and the runtime daemon performs no
   background health monitoring. See [health-probes.md](health-probes.md).
 
 ## Networking
@@ -171,10 +175,14 @@
 
 ## Process boundaries
 
-- `vm` remains daemonless. Ordinary VM lifecycle is unprivileged; host network
-  export and unexport are explicit one-time privileged network actions.
-- Detached QEMU processes are their own lifecycle anchors and expose QMP for
-  later commands.
+- `vm setup` registers a user-owned `vm-daemon.service`; the service runs the
+  same executable as `vm daemon`. Ordinary VM lifecycle remains unprivileged;
+  host network export and unexport are explicit privileged network actions.
+  Explicit root invocations stay in the invoking process because the user
+  daemon cannot proxy host capabilities.
+- Detached QEMU processes expose QMP for later commands and remain runtime
+  lifecycle anchors below the daemon. The user service uses `KillMode=process`
+  so those processes survive a daemon restart and can be reconciled.
 - Per-machine network release is idempotent and best-effort. Every managed NIC
   has an independent TAP; TAPs and bridges are disposable kernel state, and
   their namespace may vanish concurrently with VM termination.
@@ -194,10 +202,10 @@
   and log cleanup are descriptor-relative and do not follow symlinks.
 - Durable SQLite state describes networks and machines that should exist.
   SQLite WAL transactions allow concurrent readers while serializing focused
-  mutations; no `vm` daemon or system SQLite installation is required. Kernel
-  namespaces, bridges, TAPs, PIDs, and sockets are disposable runtime state
-  and are recreated or reconciled by later CLI invocations. Namespace PIDs are
-  persisted per network and per running NIC only as owned runtime locators.
+  mutations; no system SQLite installation is required. Kernel namespaces,
+  bridges, TAPs, PIDs, and sockets are disposable runtime state and are
+  recreated or reconciled by daemon-supervised command workers. Namespace PIDs
+  are persisted per network and per running NIC only as owned runtime locators.
 - The userspace egress NIC opens ordinary host sockets, so it follows wired,
   Wi-Fi, VPN, DNS, and route changes without selecting a host interface.
 - On Ubuntu, the root-owned installed `vm` executable has a narrowly scoped

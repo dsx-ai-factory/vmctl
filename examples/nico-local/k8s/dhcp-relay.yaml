@@ -30,7 +30,10 @@ data:
     BMC_LINK_SELECTION = ipaddress.IPv4Address("192.168.50.1").packed
     SERVER = (socket.gethostbyname("nico-dhcp.nico-system.svc.cluster.local"), 67)
     CLIENT_BROADCAST = ("255.255.255.255", 68)
-    PXE_BOOT_URL = b"http://192.168.49.202:8080/public/blobs/internal/x86_64/scout.efi"
+    PXE_SERVER = ipaddress.IPv4Address("192.168.49.202").packed
+    PXE_TFTP_SERVER_NAME = b"192.168.49.202"
+    PXE_HTTP_BOOT_URL = b"http://192.168.49.202:8080/public/blobs/internal/aarch64/scout.efi"
+    PXE_TFTP_BOOT_FILE = b"ipxe.efi"
 
     def option_end(message):
       offset = 240
@@ -172,13 +175,33 @@ data:
         message[24:28] = b"\x00\x00\x00\x00"
         if (
           client_mac in BLANK_DPU_CLIENT_MACS
-          and option_value(message, 53) == b"\x05"
+          and option_value(message, 53) in (b"\x02", b"\x05")
           and option_value(message, 67) is None
         ):
-          message = append_option(message, 67, PXE_BOOT_URL)
+          client_class = metadata_by_client.get(client_mac, {}).get(60, b"")
+          if client_class.startswith(b"HTTPClient"):
+            boot_file = PXE_HTTP_BOOT_URL
+          else:
+            for code in (43, 60):
+              message = remove_option(message, code)
+            message[20:24] = PXE_SERVER
+            if option_value(message, 66) is None:
+              message = append_option(message, 66, PXE_TFTP_SERVER_NAME)
+              if message is None:
+                continue
+            boot_file = PXE_TFTP_BOOT_FILE
+          message = append_option(message, 67, boot_file)
           if message is None:
             continue
-          print(f"added blank-DPU bootstrap URL for {client_mac.hex(':')}", flush=True)
+          print(
+            f"added blank-DPU bootstrap for {client_mac.hex(':')}; "
+            f"class={option_value(message, 60)!r} "
+            f"vendor={option_value(message, 43)!r} "
+            f"next-server={ipaddress.IPv4Address(bytes(message[20:24]))} "
+            f"tftp-server={option_value(message, 66)!r} "
+            f"bootfile={option_value(message, 67)!r}",
+            flush=True,
+          )
         clients.sendto(message, CLIENT_BROADCAST)
         print("forwarded NICo DHCP reply to clients", flush=True)
 ---
@@ -207,7 +230,7 @@ spec:
         - name: relay
           image: NICO_DHCP_IMAGE
           imagePullPolicy: IfNotPresent
-          command: [python3, /relay/relay.py]
+          command: [sh, -c, "exec python3 /relay/relay.py 2>/dev/termination-log"]
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

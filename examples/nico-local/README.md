@@ -28,7 +28,9 @@ tenant VLAN/VNI behavior.
 
 The BMC VMs run NICo's real `bmc-mock` Redfish simulator. The DPU VMs run the
 real `dpu-agent` and `forge-dhcp-server` containers built from the pinned NICo
-Core and runtime images.
+source. Hosts and BMCs remain native x86_64/KVM guests. Each DPU is an arm64
+guest under QEMU TCG, matching the architecture NICo expects from a real
+BlueField while keeping the lab usable on an x86_64 workstation.
 The fake boundary is the hardware below that agent:
 
 - the standalone Go [`devtech-dpu-shim`](https://github.com/NVIDIA-dev/devtech-dpu-shim)
@@ -36,6 +38,9 @@ The fake boundary is the hardware below that agent:
   the agent expects;
 - its `nico-dpu-bootstrap` oneshot converts NICo PXE enrollment into the real
   agent's configuration and synthetic BF3 inventory, then exits;
+- the real NICo `forge-scout` binary performs the DPU discovery handoff once,
+  using its real arm64 architecture, `BlueField-3 DPU` from QEMU SMBIOS, and
+  the PXE-issued interface ID;
 - the same Go product's `nico-redfish-overlay` adds the host PXE NIC to the
   Generic AMI BMC, preserves upstream BMC authentication, and routes accepted
   Redfish power actions to the paired vmctl guest;
@@ -47,16 +52,31 @@ The fake boundary is the hardware below that agent:
   inventory;
 - Open vSwitch stands in for HBN and an ASIC dataplane;
 - a stable synthetic hardware-discovery document supplies the DPU inventory;
+- a small Go `nico-flint` command exposes the minimal BlueField VPD resource
+  that production Scout reads to classify the VM as a DPU;
 - a DPU-image tmpfiles declaration supplies the real agent's writable
   `/var/lib/hbn` file layout;
 - VM-provided NoCloud values supply the serial numbers, MACs, NICo endpoints,
   and disposable lab bootstrap credentials.
 
 The bootstrap does not invent a NICo machine identity. On first boot it obtains
-the Core root CA and interface identity from NICo PXE, writes the inputs needed
-by the real agent, and exits. Systemd then starts the agent under Podman. From
-that point, registration and reconciliation cross the real NICo API boundary;
-only NVUE, hardware, and dataplane effects are simulated.
+the Core root CA and interface identity from NICo PXE, writes the inputs shared
+by Scout and the real agent, and exits. The unmodified Scout then registers the
+DPU, follows the action returned by `ForgeAgentControl`, writes the Core-issued
+machine certificate, and exits. Systemd finally starts the agent under Podman.
+From that point, reconciliation crosses the real NICo API boundary; only NVUE,
+hardware, and dataplane effects are simulated.
+
+vmctl passes each DPU's `Nvidia` manufacturer, `BlueField-3 DPU` product name,
+and modeled `MT...` product serial through QEMU SMBIOS. Production Scout uses
+the guest's real arm64 `uname` result plus its BlueField board name to classify
+it as a DPU. The manufacturer enables BlueField VPD collection through the
+small modeled `flint` resource. The product normalizes the board and chassis
+serials, and all three serial values derive the same stable DPU identity that
+NICo Site Explorer predicted from Redfish. This needs no NICo code patch,
+platform override, or discovery proxy. Scout still inventories the real QEMU
+devices; the synthetic BF3 compatibility inventory remains an explicit
+agent-side input for firmware readiness after the behavioral DPU OS starts.
 
 The generated agent configuration sets HBN `skip-reload = true`: the real
 agent still emits the same NVUE requests but does not invoke BlueField
@@ -105,22 +125,36 @@ Yes, the behavioral DPU qcow can be provisioned through NICo PXE, but a qcow is
 not itself a UEFI network-boot program. The example builds a small artifact
 chain:
 
-1. vmctl builds a blank 12 GiB DPU target with OVMF, the packaged 256 KiB
-   UEFI iPXE virtio option ROM, and one-shot network boot.
+1. vmctl builds a blank 12 GiB arm64 DPU target with AAVMF and a virtio NIC.
+   AAVMF falls through from the empty disk to its network boot device; QEMU's
+   x86-only legacy `-boot once` device list is deliberately not used for ARM.
 2. vmctl separately builds the behavioral DPU qcow.
-3. `build-pxe-artifacts.sh` builds NICo's embedded `ipxe.efi` and a qcow-imager
-   UKI whose installer is pinned to that qcow URL and SHA-256 digest.
+3. `build-pxe-artifacts.sh` builds full arm64 `ipxe.efi` with the example-owned
+   HTTP handoff and NICo's existing `qcow-imager-aarch64` UKI profile, whose
+   installer is pinned to that qcow URL and SHA-256 digest.
 4. The artifact container publishes the UKI as both `qcow-imager.efi` and
-   `scout.efi`. For a blank target, the lab relay supplies that NICo-hosted
-   `scout.efi` as the otherwise-missing bootfile. The UKI verifies the remote
-   qcow as a stream and then
+   `scout.efi`, plus the example's small read-only Go TFTP server. For a blank
+   target, the lab relay supplies `192.168.49.202` and `ipxe.efi` to AAVMF's
+   legacy PXE client. The TFTP sidecar transfers only the roughly 1.2 MiB arm64 iPXE
+   handoff; embedded iPXE then fetches the NICo-hosted `scout.efi` over HTTP.
+   The lab uses full iPXE rather than NICo's physical-hardware `snponly.efi` so
+   iPXE resets and drives QEMU's virtio NIC instead of inheriting AAVMF's SNP
+   state.
+   The UKI verifies the remote qcow as a stream and then
    uses HTTP byte ranges to convert it directly onto `/dev/vda`. The two-pass
    flow preserves the pinned digest without storing the 3 GiB qcow in the
    installer's RAM-backed root filesystem. The UKI explicitly includes
    Ubuntu's `qemu-block-extra` package, which provides the HTTP block driver.
-5. The installer reboots. QEMU's one-shot network boot then falls through to
-   disk, where the behavioral image consumes the still-attached NoCloud seed
-   and starts the Go bootstrap, hardware shim, and real agent.
+   The example replaces the stock imager's all-Ethernet DHCP match with the
+   QEMU admin NIC's stable PCI path. This keeps `network-online.target` from
+   waiting on the deliberately unnumbered fabric and host-link interfaces.
+   An example-owned systemd unit starts the imager after
+   `network-online.target`, sends progress and failures to the serial console,
+   and reboots only after the write and partition-table verification succeed.
+5. The installer reboots. AAVMF now finds the flashed EFI disk before falling
+   through to network, and the behavioral image consumes the still-attached
+   NoCloud seed and starts the Go bootstrap, real Scout one-shot, hardware
+   shim, and real agent.
 
 That `scout.efi` alias is exclusively a blank-DPU installer. The DHCP relay
 keeps a separate allowlist for its three `…:00:03` DPU MACs, so a host
@@ -128,7 +162,7 @@ keeps a separate allowlist for its three `…:00:03` DPU MACs, so a host
 their ordinary node disks and run the Go discovery boundary there.
 
 `attach-nico.sh` injects the artifacts into the existing `nico-pxe` deployment
-under `/forge-boot-artifacts/blobs/internal/x86_64` and directly attaches that
+under `/forge-boot-artifacts/blobs/internal/aarch64` and directly attaches that
 pod to the isolated admin L2 at `192.168.49.202`. It sets
 `CARBIDE_STATIC_PXE_URL=http://192.168.49.202:8080`, so NICo-generated iPXE
 scripts fetch `scout.efi` from the direct address. It also places these
@@ -137,6 +171,7 @@ NICo API:
 
 ```toml
 x86_pxe_boot_url_override = "http://192.168.49.202:8080/public/blobs/internal/x86_64/ipxe.efi"
+arm_pxe_boot_url_override = "http://192.168.49.202:8080/public/blobs/internal/aarch64/ipxe.efi"
 initial_dpu_agent_upgrade_policy = "off"
 tpm_required = false
 ```
@@ -145,17 +180,27 @@ The site override remains useful to ordinary NICo clients. Blank DPU targets
 need an extra bootstrap because NICo correctly assumes a factory agent already
 exists. Before the agent reports hardware, NICo's state-specific iPXE script
 cannot yet advance through platform configuration. The DHCP relay therefore
-fills only a missing bootfile with the direct NICo PXE artifact URL
-`.202/public/blobs/internal/x86_64/scout.efi`. The UEFI iPXE option ROM executes
-that NICo-hosted installer. Disabling initial agent upgrade prevents NICo from
+fills only a missing bootfile. For AAVMF it also supplies the standard TFTP
+server-name option alongside `next-server`. NICo's blank-DPU reply includes a
+PXE discovery-control option that means local boot; when the relay supplies the
+otherwise-missing bootfile, it removes that PXE menu classification so AAVMF
+treats the reply as ordinary DHCP-with-bootfile instead of cancelling before
+TFTP. AAVMF receives `ipxe.efi` over TFTP and that
+example-owned handoff chains to
+`.202:8080/public/blobs/internal/aarch64/scout.efi` over HTTP. Disabling initial
+agent upgrade prevents NICo from
 replacing the deliberately pinned lab agent image.
 The qcow-imager waits for `network-online.target`; with the current generic
 UKI this takes about two minutes before the streamed verification begins.
 The direct `.202` address is intentionally distinct from the chart's `.201`
 LoadBalancer address: MetalLB advertises `.201` with the host bridge MAC, which
 cannot hairpin back into this isolated VM L2. Secure Boot is not enabled in
-this example. The host must provide
-`/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom` (Ubuntu package `ipxe-qemu`).
+this example. Install the native and cross-architecture QEMU dependencies
+through vmctl before building:
+
+```sh
+sudo ./build/bin/vm host deps --install --build-tools
+```
 
 ## Address plan and NIC order
 
@@ -176,7 +221,7 @@ Site Explorer has created that predicted interface, then obtains the real NICo
 lease and PXE user-data identity.
 
 Each DPU declares its NICs in the order `bmc-admin`, `fabric`, then its matching
-`host-link-N`. The first NIC is intentional: OVMF PXE boots the admin MAC that
+`host-link-N`. The first NIC is intentional: AAVMF PXE boots the admin MAC that
 NICo later uses for DPU identity. The local DHCP relay classifies the three DPU
 admin MACs into the admin subnet and the six BMC MACs into the BMC-underlay
 subnet using DHCP Option 82 link-selection. It proxies DHCP server identifier
@@ -186,7 +231,7 @@ DHCPREQUEST cannot bypass link selection. It also removes Kea's echoed option
 each new client packet gets a fresh link-selection option on the upstream copy.
 
 There is one intentionally lab-only compatibility behavior in that relay.
-OVMF's selecting-phase DHCPREQUEST omits the vendor and architecture fields
+AAVMF's selecting-phase DHCPREQUEST may omit the vendor and architecture fields
 that this NICo DHCP hook uses while resolving relay link-selection, and adds a
 bogus legacy name-server option. The relay removes that option and restores
 the exact options 60 and 93 cached from the client's preceding discovery.
@@ -196,10 +241,12 @@ and boot configuration.
 A real DPU reaches NICo with a factory agent already running. These targets
 start with blank disks, so NICo correctly leaves them in `dpunotready.init`
 and its ACK has no bootfile. For only the three declared DPU admin MACs, the
-relay fills a missing option 67 with the site's direct NICo PXE artifact URL,
-`http://192.168.49.202:8080/public/blobs/internal/x86_64/scout.efi`. It never
-replaces a bootfile supplied by NICo. The UEFI iPXE option ROM executes that
-NICo-hosted UKI directly, avoiding the chart `.201` LoadBalancer address that
+relay fills a missing option 67 in both OFFER and ACK. An HTTP-capable firmware
+receives the direct `scout.efi` URL; AAVMF's legacy PXE client receives
+option 66 plus next-server `192.168.49.202` and `ipxe.efi`, which the Go TFTP sidecar serves
+before embedded iPXE switches to HTTP. The relay never replaces a bootfile
+supplied by NICo and removes PXE vendor options 43/60 only for that injected
+legacy-AAVMF response. This avoids the chart `.201` LoadBalancer address that
 cannot hairpin on this host bridge. This one-time bridge gets the behavioral
 image onto disk so its real `dpu-agent` can satisfy the normal state machine
 afterward.
@@ -234,9 +281,11 @@ neither setting belongs in a production site.
 
 ## Requirements
 
-The host needs Linux/KVM, OVMF at `/usr/share/ovmf/OVMF.fd`, Packer 1.14 or
-newer, Docker Buildx, a registry on host port 5000, MicroK8s, Multus, `jq`,
-`just`, `make`, and roughly 20 GiB of available RAM. A checkout of the
+The host needs Linux/KVM for the x86 guests, TCG for the emulated ARM DPU
+guests, OVMF at `/usr/share/ovmf/OVMF.fd`, AAVMF at
+`/usr/share/AAVMF`, `qemu-system-aarch64`, Packer 1.14 or
+newer, Docker Buildx, a registry on host port 5000, MicroK8s, Multus, Rust,
+`jq`, `just`, `make`, and roughly 20 GiB of available RAM. A checkout of the
 standalone Go [`devtech-dpu-shim`](https://github.com/NVIDIA-dev/devtech-dpu-shim)
 product is expected at the sibling path `../nico-hardware-shim`:
 
@@ -278,20 +327,33 @@ VM_BIN=/usr/local/bin/vm \
 ```
 
 The first run is intentionally substantial: it builds an Ubuntu DPU image,
-iPXE, a qcow-imager UKI, the Go hardware shim, and several containers. Finished
-artifacts are reused where possible. The individual commands are:
+real Scout, iPXE, a qcow-imager UKI, the Go hardware shim, and several
+containers. Finished artifacts are reused where possible. Cross-build Scout
+and the two DPU container binaries from the same NICo checkout supplied to
+`run.sh`, using NICo's supported cross-build container:
+
+```sh
+./examples/nico-local/build-arm64-nico.sh \
+  /home/awrenn/Projects/infra-controller-dante-lab
+```
+
+The individual example commands are:
 
 ```sh
 ./examples/nico-local/build-bmc-mock.sh /path/to/infra-controller
-./examples/nico-local/build-dpu-agent.sh
-./examples/nico-local/build-dhcp-server.sh
+./examples/nico-local/build-arm64-nico.sh /path/to/infra-controller
+./examples/nico-local/build-dpu-agent.sh /path/to/infra-controller
+./examples/nico-local/build-dhcp-server.sh /path/to/infra-controller
 
 export NICO_HARDWARE_SHIM_SOURCE=/home/awrenn/Projects/nico-hardware-shim
 just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-amd64
-export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-hardware-shim"
+just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-arm64
+export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-hardware-shim"
 export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
-export PKR_VAR_nico_dpu_bootstrap_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-dpu-bootstrap"
+export PKR_VAR_nico_dpu_bootstrap_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-dpu-bootstrap"
 export PKR_VAR_nico_dpu_bootstrap_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-dpu-bootstrap.service"
+export PKR_VAR_nico_flint_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-flint"
+export PKR_VAR_nico_scout_binary=/home/awrenn/Projects/infra-controller-dante-lab/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout
 export PKR_VAR_nico_host_discovery_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-host-discovery"
 export PKR_VAR_nico_host_discovery_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-host-discovery.service"
 export PKR_VAR_nico_redfish_overlay_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-redfish-overlay"
@@ -300,6 +362,7 @@ export PKR_VAR_nico_redfish_overlay_service="$NICO_HARDWARE_SHIM_SOURCE/packagin
 export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local
 export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
 export NICO_LOCAL_DHCP_SERVER_IMAGE=10.0.2.2:5000/nico/forge-dhcp-server:nico-local
+/usr/local/bin/vm setup
 /usr/local/bin/vm --state-dir .state build -t nico-local/dpu-os \
   examples/nico-local/dpu
 /usr/local/bin/vm --state-dir .state stack build -f examples/nico-local/vm.yaml
@@ -333,20 +396,26 @@ VM_BIN=/usr/local/bin/vm ./examples/nico-local/refresh-bmc-overlay.sh
 The refresh helper restarts the host power controller after recreating the BMC
 VMs because vmctl assigns each recreated BMC a new vsock CID. The controller
 resolves those CIDs from vmctl at startup and accepts no target name from a
-guest request.
+guest request. The launcher also idempotently runs `vm setup`, so controller
+lifecycle calls cross the persistent per-user `vm daemon` boundary instead of
+owning QEMU lifecycle in the controller process.
 
-After changing the Go DPU hardware boundary, update the already-enrolled DPU
-VMs without replacing their disks or NICo-issued identities:
+After changing the Go DPU hardware boundary or the pinned real Scout binary,
+update already-enrolled DPU VMs without replacing their disks or NICo-issued
+identities:
 
 ```sh
 VM_BIN=./build/bin/vm ./examples/nico-local/refresh-dpu-shim.sh
 ```
 
-The helper builds the standalone Go product, streams the binary through
-`vm shell`, installs it atomically, and restarts the shim. On its next pass the
-shim migrates the persisted discovery snapshot to the canonical
-`BlueField-3 DPU` profile
-and restarts the unmodified real DPU agent once.
+Pass DPU numbers to target a subset, for example
+`refresh-dpu-shim.sh 2 3`. The helper builds the standalone Go product, streams
+the shim, bootstrap, modeled `flint` resource, Scout, and systemd units through
+`vm shell`, installs them atomically, and restarts the handoff chain. Scout
+reuses the PXE-issued interface identity and shared certificate directory
+before the unmodified real DPU agent resumes. The VM must already have the
+example's `Nvidia` manufacturer and `BlueField-3 DPU` product in SMBIOS;
+changing either immutable machine field requires recreating the DPU VM.
 
 The exported bridges are `nico-vm-admin`, `nico-vm-fabric`, and
 `nico-vm-host-1` through `nico-vm-host-3`. Bridge CNI is used for the two NICo
@@ -365,13 +434,39 @@ NICo onboarding remains the real supported flow:
 4. Let BMC DHCP and Site Explorer create the host predictions. The Redfish
    overlay supplies the host PXE MAC; the host's Go discovery command obtains
    its NICo lease and promotes the prediction through Core.
-5. Recreate blank DPU targets once so OVMF obtains the now-authorized admin
+5. Recreate blank DPU targets once so AAVMF obtains the now-authorized admin
    lease and enters the PXE flow with a fresh disk and one-shot boot state.
 6. Wait for the flashed image to enroll and start its real `dpu-agent`.
 
-The example automates steps 2 and 3 with disposable lab credentials. It never
-reads a Kubernetes Secret. Put a provider bearer token in a mode-0600 temporary
-file using the local Keycloak flow, then port-forward NICo REST:
+Step 2 is a cluster-operator prerequisite and deliberately does not go through
+NICo REST. Stock Core authorizes `CreateCredential` only for its admin CLI
+identity; the REST Site Manager identity is not allowed to write Core
+credentials. Using the admin mTLS identity and `nico-admin-cli` shipped with
+the deployed NICo image, seed the local-lab values once:
+
+```sh
+nico-admin-cli -a <core-api-url> credential add-bmc \
+  --kind=site-wide-root --username=root --password=nico-local-rotated
+nico-admin-cli -a <core-api-url> credential add-uefi \
+  --kind=host --password=nico-local-uefi
+nico-admin-cli -a <core-api-url> credential add-uefi \
+  --kind=dpu --password=nico-local-uefi
+nico-admin-cli -a <core-api-url> credential add-host-factory-default \
+  --vendor=dell --username=root --password=factory_password
+nico-admin-cli -a <core-api-url> credential add-dpu-factory-default \
+  --model=bf3 --username=root --password=0penBmc
+```
+
+These are disposable lab values, not production defaults. A NICo installation
+may already seed them during deployment; the UEFI defaults are create-once, so
+do not repeat those commands when non-empty values already exist. This uses
+only stock NICo operator interfaces and requires no infra-controller source or
+RBAC changes.
+
+`provision.sh` automates only step 3. It never reads a Kubernetes Secret and
+uses REST only for site lookup and Expected Machine registration. Put a
+provider bearer token in a mode-0600 temporary file using the local Keycloak
+flow, then port-forward NICo REST:
 
 ```sh
 chmod 600 /tmp/nico-provider-token
@@ -403,12 +498,16 @@ registers:
 | 3 | `02:00:00:03:00:04` | `020000030004` | `MT020000030003` |
 
 `pxe-boot-dpus.sh` waits 90 seconds by default for BMC discovery and skips any
-DPU that already finished installation. For only the remaining blank targets,
+aarch64 DPU that already finished installation. It treats a retained VM from
+the old x86_64 example as a stale target and recreates it. For only the
+remaining blank or stale targets,
 it uses a scoped stack teardown and the full stack manifest to recreate fresh
-disks and re-arm OVMF's one-shot network boot; the other nine VMs, all networks,
+disks and re-arm AAVMF's one-shot network boot; the other nine VMs, all networks,
 and any already-installed DPU remain intact. Keep `NICO_LOCAL_BMC_IMAGE` and
 `NICO_LOCAL_DPU_AGENT_IMAGE` exported as shown above. Set
 `NICO_LOCAL_DISCOVERY_WAIT_SECONDS=0` when the inventory already exists.
+Set `NICO_LOCAL_DPU_NUMBERS=1` for a single-DPU ARM smoke test; the value may
+contain any space-separated subset of `1 2 3`.
 `verify-agents.sh` waits up to 20 minutes and requires all three guests to have
 an admin lease, an active Go hardware shim, an active real agent, and a machine
 ID from the NICo-issued certificate.
@@ -522,8 +621,10 @@ already-running host VMs retain their static `10.123.0.11` through
 `10.123.0.13` addresses on `host0`. The real DPU agents receive the resulting
 NICo FNN revisions and the Go shim translates the host VRF's EVPN VNI into OVS
 VXLAN ports. Host-facing frames remain untagged. If NICo withdraws an Instance,
-the Go assignment watcher removes the shim-owned OVS bridge even when the real
-agent has no replacement tenant revision to submit.
+the real agent replaces its tenant revision with NICo's admin-network revision.
+The shim projects that revision onto a different VNI (or removes its OVS bridge
+when the revision contains no host dataplane), without independently polling or
+interpreting Core assignment state.
 
 `verify-vpc.sh` waits for hosts 1 and 2 to report the same VNI and for host 3
 to report either no dataplane or a different VNI. It then proves both sides of

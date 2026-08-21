@@ -16,11 +16,24 @@ export NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:
 export NICO_LOCAL_DPU_AGENT_IMAGE=${NICO_LOCAL_DPU_AGENT_IMAGE:-10.0.2.2:5000/nico/forge-dpu-agent:$NICO_LOCAL_DPU_AGENT_TAG}
 export NICO_LOCAL_DHCP_SERVER_IMAGE=${NICO_LOCAL_DHCP_SERVER_IMAGE:-10.0.2.2:5000/nico/forge-dhcp-server:$NICO_LOCAL_DHCP_SERVER_TAG}
 
+registry_has_architecture() {
+  repository=$1
+  tag=$2
+  architecture=$3
+  curl -fsS \
+    -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+    "http://127.0.0.1:5000/v2/$repository/manifests/$tag" 2>/dev/null |
+    jq -e --arg architecture "$architecture" \
+      'any(.manifests[]?; .platform.architecture == $architecture)' >/dev/null
+}
+
 [ "$#" -eq 1 ] || {
   echo "usage: $0 /path/to/infra-controller" >&2
   exit 2
 }
 infra_source=$(CDPATH= cd -- "$1" && pwd)
+
+"$example_dir/build-arm64-nico.sh" "$infra_source"
 
 [ -f "$NICO_HARDWARE_SHIM_SOURCE/go.mod" ] || {
   echo "NICo hardware shim source is missing: $NICO_HARDWARE_SHIM_SOURCE" >&2
@@ -28,14 +41,23 @@ infra_source=$(CDPATH= cd -- "$1" && pwd)
   exit 1
 }
 just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-amd64
-export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-hardware-shim"
+just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-arm64
+export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-hardware-shim"
 export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
-export PKR_VAR_nico_dpu_bootstrap_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-dpu-bootstrap"
+export PKR_VAR_nico_dpu_bootstrap_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-dpu-bootstrap"
 export PKR_VAR_nico_dpu_bootstrap_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-dpu-bootstrap.service"
+export PKR_VAR_nico_flint_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-flint"
+export PKR_VAR_nico_scout_binary="$infra_source/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
 export PKR_VAR_nico_host_discovery_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-host-discovery"
 export PKR_VAR_nico_host_discovery_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-host-discovery.service"
 export PKR_VAR_nico_redfish_overlay_binary="$NICO_HARDWARE_SHIM_SOURCE/build/bin/nico-redfish-overlay"
 export PKR_VAR_nico_redfish_overlay_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-redfish-overlay.service"
+
+[ -x "$PKR_VAR_nico_scout_binary" ] || {
+  echo "real NICo Scout binary is missing: $PKR_VAR_nico_scout_binary" >&2
+  echo "build it with: $example_dir/build-arm64-nico.sh $infra_source" >&2
+  exit 1
+}
 
 if ! curl -fsS \
   -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
@@ -43,18 +65,14 @@ if ! curl -fsS \
   "$example_dir/build-bmc-mock.sh" "$infra_source"
 fi
 
-if ! curl -fsS \
-  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
-  "http://127.0.0.1:5000/v2/nico/forge-dhcp-server/manifests/$NICO_LOCAL_DHCP_SERVER_TAG" >/dev/null 2>&1; then
+if ! registry_has_architecture nico/forge-dhcp-server "$NICO_LOCAL_DHCP_SERVER_TAG" arm64; then
   NICO_LOCAL_DHCP_SERVER_BUILD_IMAGE="localhost:5000/nico/forge-dhcp-server:$NICO_LOCAL_DHCP_SERVER_TAG" \
-    "$example_dir/build-dhcp-server.sh"
+    "$example_dir/build-dhcp-server.sh" "$infra_source"
 fi
 
-if ! curl -fsS \
-  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
-  "http://127.0.0.1:5000/v2/nico/forge-dpu-agent/manifests/$NICO_LOCAL_DPU_AGENT_TAG" >/dev/null 2>&1; then
+if ! registry_has_architecture nico/forge-dpu-agent "$NICO_LOCAL_DPU_AGENT_TAG" arm64; then
   NICO_LOCAL_DPU_AGENT_BUILD_IMAGE="localhost:5000/nico/forge-dpu-agent:$NICO_LOCAL_DPU_AGENT_TAG" \
-    "$example_dir/build-dpu-agent.sh"
+    "$example_dir/build-dpu-agent.sh" "$infra_source"
 fi
 
 "$VM_BIN" --state-dir "$STATE_DIR" build -t nico-local/dpu-os \

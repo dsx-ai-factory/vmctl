@@ -277,6 +277,10 @@ func (c *CLI) lifecycleCommand(name, usage string) *urfavecli.Command {
 
 func (c *CLI) rootCommands() []*urfavecli.Command {
 	return []*urfavecli.Command{
+		commandLeaf("setup", "install, start, or uninstall the user runtime daemon", "", func(ctx context.Context, command *urfavecli.Command) int {
+			return c.setupDaemon(ctx, command.Args().Slice(), command.Bool("uninstall"))
+		}, boolOption("uninstall", "stop and remove the user runtime daemon service")),
+		leaf("daemon", "run the user runtime daemon", "", c.daemon),
 		c.createCommand(),
 		commandLeaf("list", "list machines", "", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.list(ctx, command.Args().Slice(), command.Bool("quiet"))

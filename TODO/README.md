@@ -32,18 +32,19 @@ Priorities:
 
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
-| [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Multi-host capacity; QEMU software emulation for the TCG tier | Select the runner and define the first fast and privileged suites. |
-| [Dynamic machine network attachments](dynamic-network-attachments.md) | in progress | HIGH | Automated live acceptance; persistent-storage PCI topology | Run live guest acceptance, then select the explicit device-level reconciliation surface. |
-| [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Automated live acceptance | Choose the archive format and privileged-collector boundary. |
-| [External-tool client isolation](external-tool-client-isolation.md) | in progress | HIGH | Focused live acceptance | Revisit the remaining command-integration and live-acceptance boundary. |
+| [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Vmd runtime daemon; multi-host capacity; QEMU software emulation for the TCG tier | Select the runner and define the first fast and privileged suites. |
+| [Dynamic machine network attachments](dynamic-network-attachments.md) | in progress | HIGH | Vmd runtime daemon; automated live acceptance; persistent-storage PCI topology | Finish current live evidence, then define daemon-owned live device reconciliation. |
+| [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Vmd runtime daemon; automated live acceptance | Choose the archive format and privileged-collector boundary. |
+| [External-tool client isolation](external-tool-client-isolation.md) | in progress | HIGH | Vmd runtime daemon; focused live acceptance | Finish the accepted direct-QEMU adapter boundaries and daemon worker ownership. |
+| [Native BMC power requests through vmd](vmd-runtime-daemon.md) | in progress | HIGH | External-tool isolation; dynamic attachments; automated acceptance; state backup; releases | Approve the durable BMC binding schema, vsock authorization, and per-machine supervision model. |
 | [Wait for machine readiness](machine-wait.md) | planned | MEDIUM | Existing probe and observation contracts | Decide the late cloud-init observation contract. |
-| [QEMU software-emulation mode](qemu-software-emulation.md) | proposed | MEDIUM | Automated live acceptance | Choose the persisted accelerator vocabulary and x86_64 TCG CPU model. |
-| [Releases and compatibility policy](release-and-compatibility.md) | planned | HIGH | State backup; automated acceptance | Select the license and first stable public surfaces. |
+| [QEMU software-emulation mode](qemu-software-emulation.md) | proposed | MEDIUM | Vmd runtime daemon; automated live acceptance | Decide how accelerator selection is represented in daemon-owned runtime capabilities. |
+| [Releases and compatibility policy](release-and-compatibility.md) | planned | HIGH | Vmd runtime daemon; state backup; automated acceptance | Select the license and first stable public surfaces. |
 | [Reusable guest-image build components](reusable-image-build-components.md) | planned | LOW | Stable image-build and release contracts | Choose whether the first prototype is a VM feature or repository authoring aid. |
 | [Shared stack network references](shared-network-reference-counting.md) | proposed | MEDIUM | Stable stack deployment identity | Select the durable owner/reference identity model. |
 | [Stack configuration inputs and diagnostics](stack-config-inputs-and-diagnostics.md) | in progress | HIGH | Canonical path and diagnostic contracts | Define source-location retention and deterministic aggregate errors. |
-| [State backup and restore](state-backup-and-restore.md) | planned | HIGH | Release and upgrade policy | Define archive inclusion, secret handling, and atomic restore. |
-| [Persistent storage and bind mounts](storage-and-bind-mounts.md) | planned | MEDIUM | QEMU block topology; `virtiofsd`; stack ownership | Decide whether block volumes and bind mounts become separate deliverables. |
+| [State backup and restore](state-backup-and-restore.md) | planned | HIGH | Vmd runtime daemon; release and upgrade policy | Define archive inclusion, daemon quiescing, secret handling, and atomic restore. |
+| [Persistent storage and bind mounts](storage-and-bind-mounts.md) | planned | MEDIUM | Vmd runtime daemon; block topology; `virtiofsd`; stack ownership | Decide whether block volumes and bind mounts become separate deliverables. |
 
 ## Maintenance
 

@@ -1,7 +1,8 @@
 [Unit]
 Description=Real NICo forge DPU agent (QEMU lab)
-After=network-online.target nico-dpu-bootstrap.service nico-hardware-shim.service vm-nico-dhcp-server.service
-Requires=nico-dpu-bootstrap.service nico-hardware-shim.service vm-nico-dhcp-server.service
+After=network-online.target nico-dpu-bootstrap.service vm-nico-scout.service nico-hardware-shim.service vm-nico-dhcp-server.service
+Requires=nico-dpu-bootstrap.service vm-nico-scout.service nico-hardware-shim.service vm-nico-dhcp-server.service
+PartOf=nico-hardware-shim.service
 
 [Service]
 EnvironmentFile=/etc/vm/environment

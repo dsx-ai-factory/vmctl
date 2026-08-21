@@ -44,6 +44,7 @@ with:
 
 ```sh
 just install-host
+vm setup
 vm doctor
 ```
 
@@ -59,6 +60,7 @@ For development without changing host packages:
 ```sh
 just build
 just check
+build/bin/vm setup
 build/bin/vm --state-dir .state doctor
 ```
 
@@ -91,10 +93,14 @@ Runtime integration requires Linux/KVM plus QEMU. Packer remains an external
 build backend behind an interface. Egress uses QEMU's built-in userspace
 network backend and follows the host routing stack.
 
-Runtime networking is daemonless and rootless. Detached QEMU processes share a
-per-user network namespace containing the managed bridges and TAPs. The first
-QEMU holds a newly created namespace; later launches join it, and the kernel
-removes its network objects when the last QEMU exits.
+Stateful commands cross an owner-only local socket to a per-user runtime daemon
+installed by `vm setup`; the daemon is the same binary running as `vm daemon`.
+The caller's working directory, environment, terminal streams, and exit status
+are retained across that boundary. Runtime networking and ordinary lifecycle
+remain rootless. Detached QEMU processes share per-user network namespaces and
+survive daemon restart; later commands reconcile them with SQLite state. See
+[`docs/runtime-daemon.md`](docs/runtime-daemon.md) for the service, security,
+recovery, and `vm setup --uninstall` contract.
 
 A managed network can be published as one stable host veth while its VMs are
 live. This is an explicit host-network operation:

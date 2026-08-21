@@ -5,11 +5,23 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-127.0.0.1:5000/nico/nico-local-pxe-artifacts:nico-local}
-PXE_BOOT_URL=${NICO_LOCAL_PXE_BOOT_URL:-http://192.168.49.202:8080/public/blobs/internal/x86_64/ipxe.efi}
+X86_PXE_BOOT_URL=${NICO_LOCAL_X86_PXE_BOOT_URL:-http://192.168.49.202:8080/public/blobs/internal/x86_64/ipxe.efi}
+ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-http://192.168.49.202:8080/public/blobs/internal/aarch64/ipxe.efi}
 STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.202:8080}
 
 kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
+}
+
+ready_pod() {
+  deployment=$1
+  kube get pods -n nico-system -l "app.kubernetes.io/name=$deployment" -o json |
+    jq -er '
+      [.items[] |
+        select(.status.phase == "Running") |
+        select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
+      ] | sort_by(.metadata.creationTimestamp) | last | .metadata.name
+    '
 }
 
 kube get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1 || {
@@ -24,13 +36,6 @@ ip link show nico-vm-fabric >/dev/null 2>&1 || {
   echo "host bridge nico-vm-fabric is missing; run ./export-networks.sh first" >&2
   exit 1
 }
-for bridge in nico-vm-host-1 nico-vm-host-2 nico-vm-host-3; do
-  ip link show "$bridge" >/dev/null 2>&1 || {
-    echo "host bridge $bridge is missing; run ./export-networks.sh first" >&2
-    exit 1
-  }
-done
-
 site_config=$(kube get configmap nico-api-site-config-files -n nico-system \
   -o jsonpath='{.data.nico-api-site-config\.toml}')
 printf '%s\n' "$site_config" | grep -F 'prefix = "192.168.50.0/24"' >/dev/null || {
@@ -45,7 +50,7 @@ printf '%s\n' "$site_config" | grep -F 'allow_insecure_discovery = true' >/dev/n
 # These are top-level TOML keys. Insert them immediately before the first table
 # in both compatibility copies rather than appending them inside a table.
 kube get configmap nico-api-site-config-files -n nico-system -o json |
-  jq --arg pxe_boot_url "$PXE_BOOT_URL" '
+  jq --arg x86_pxe_boot_url "$X86_PXE_BOOT_URL" --arg arm_pxe_boot_url "$ARM_PXE_BOOT_URL" '
     def set_top_level($name; $value):
       if test("(?m)^" + $name + "[[:space:]]*=") then
         gsub("(?m)^" + $name + "[[:space:]]*=.*$"; $name + " = \"" + $value + "\"")
@@ -61,7 +66,8 @@ kube get configmap nico-api-site-config-files -n nico-system -o json |
     .data |= with_entries(
       if (.key | endswith("site-config.toml")) then
         .value |= (
-          set_top_level("x86_pxe_boot_url_override"; $pxe_boot_url) |
+          set_top_level("x86_pxe_boot_url_override"; $x86_pxe_boot_url) |
+          set_top_level("arm_pxe_boot_url_override"; $arm_pxe_boot_url) |
           set_top_level("initial_dpu_agent_upgrade_policy"; "off") |
           set_top_level_bool("tpm_required"; false)
         )
@@ -72,7 +78,8 @@ kube get configmap nico-api-site-config-files -n nico-system -o json |
 kube apply -f "$example_dir/k8s/networks.yaml"
 
 pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" \
-  '.spec.template.spec.initContainers[0].image = $image' \
+  '.spec.template.spec.initContainers[0].image = $image |
+   (.spec.template.spec.containers[] | select(.name == "nico-local-tftp") | .image) = $image' \
   "$example_dir/k8s/pxe-patch.json")
 kube patch deployment nico-pxe -n nico-system --type strategic -p "$pxe_patch" >/dev/null
 
@@ -117,21 +124,16 @@ for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api nico-local-dhcp-rel
 done
 
 for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api; do
-  pod=$(kube get pods -n nico-system -l "app.kubernetes.io/name=$deployment" -o jsonpath='{.items[0].metadata.name}')
+  pod=$(ready_pod "$deployment")
   kube get pod "$pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' | jq -e 'length >= 2' >/dev/null
 done
 
-relay_pod=$(kube get pods -n nico-system -l app.kubernetes.io/name=nico-local-dhcp-relay -o jsonpath='{.items[0].metadata.name}')
+relay_pod=$(ready_pod nico-local-dhcp-relay)
 kube get pod "$relay_pod" -n nico-system -o jsonpath='{.metadata.annotations.k8s\.v1\.cni\.cncf\.io/network-status}' |
   jq -e '
     any(.[]; .interface == "bmcadmin" and
       any(.ips[]?; . == "192.168.49.1") and
       any(.ips[]?; . == "192.168.50.1"))
   ' >/dev/null
-
-pxe_pod=$(kube get pods -n nico-system -l app.kubernetes.io/name=nico-pxe -o jsonpath='{.items[0].metadata.name}')
-for artifact in ipxe.efi qcow-imager.efi scout.efi nico-local-dpu.qcow2; do
-  kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/x86_64/$artifact"
-done
 
 echo "NICo is attached to bmc-admin and fabric; the fake-DPU PXE artifacts are live"

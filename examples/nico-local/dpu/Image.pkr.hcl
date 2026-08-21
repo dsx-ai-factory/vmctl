@@ -20,7 +20,7 @@ variable "vm_ssh_private_key_file" {
 
 variable "nico_hardware_shim_binary" {
   type    = string
-  default = "../../../../nico-hardware-shim/build/bin/nico-hardware-shim"
+  default = "../../../../nico-hardware-shim/build/linux-arm64/nico-hardware-shim"
 }
 
 variable "nico_hardware_shim_service" {
@@ -30,7 +30,7 @@ variable "nico_hardware_shim_service" {
 
 variable "nico_dpu_bootstrap_binary" {
   type    = string
-  default = "../../../../nico-hardware-shim/build/bin/nico-dpu-bootstrap"
+  default = "../../../../nico-hardware-shim/build/linux-arm64/nico-dpu-bootstrap"
 }
 
 variable "nico_dpu_bootstrap_service" {
@@ -38,21 +38,38 @@ variable "nico_dpu_bootstrap_service" {
   default = "../../../../nico-hardware-shim/packaging/systemd/nico-dpu-bootstrap.service"
 }
 
+variable "nico_flint_binary" {
+  type    = string
+  default = "../../../../nico-hardware-shim/build/linux-arm64/nico-flint"
+}
+
+variable "nico_scout_binary" {
+  type    = string
+  default = "../../../../infra-controller-dante-lab/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
+}
+
 source "qemu" "dpu" {
-  iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
-  iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
+  iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-arm64.img"
+  iso_checksum         = "sha256:3e113fdd41f39e13729375173bb2ae793f87dc6db4294e5251ff2476971788ba"
   disk_image           = true
-  accelerator          = "kvm"
+  qemu_binary          = "qemu-system-aarch64"
+  accelerator          = "tcg"
+  machine_type         = "virt"
+  cpu_model            = "max"
+  efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
+  efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"
+  efi_drop_efivars     = true
+  qemuargs             = [["-serial", "file:output/dpu/serial.log"]]
   headless             = true
   format               = "qcow2"
   disk_size            = "8G"
   output_directory     = "output/dpu"
   vm_name              = "dpu.qcow2"
-  memory               = 1024
-  cpus                 = 1
+  memory               = 4096
+  cpus                 = 4
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
-  ssh_timeout          = "10m"
+  ssh_timeout          = "30m"
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
@@ -136,7 +153,7 @@ build {
           ;;
         nico-dpu-agent)
           : "$${DPU_FABRIC_ADDRESS:?DPU_FABRIC_ADDRESS is required in agent mode}"
-          : "$${DPU_FABRIC_PEER_IP:?DPU_FABRIC_PEER_IP is required in agent mode}"
+          : "$${DPU_FABRIC_PEER_IPS:?DPU_FABRIC_PEER_IPS is required in agent mode}"
           : "$${DPU_ADMIN_MAC:?DPU_ADMIN_MAC is required in agent mode}"
           : "$${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required in agent mode}"
           : "$${NICO_CORE_API:?NICO_CORE_API is required in agent mode}"
@@ -219,7 +236,7 @@ build {
           export DPU_FABRIC_IP=$${fabric_address%/*}
           printf 'DPU_FABRIC_IP=%s\nDPU_ADMIN_CIDR=%s\nDPU_ADMIN_GATEWAY=%s\n' \
             "$DPU_FABRIC_IP" "$DPU_ADMIN_CIDR" "$DPU_ADMIN_GATEWAY" >>/etc/vm/environment
-          systemctl enable --now nico-hardware-shim.service nico-dpu-bootstrap.service vm-nico-dpu-agent.service
+          systemctl enable --now nico-hardware-shim.service nico-dpu-bootstrap.service vm-nico-scout.service vm-nico-dhcp-server.service vm-nico-dpu-agent.service
           ;;
         *)
           echo "unsupported DPU_CONTROL_MODE: $DPU_CONTROL_MODE" >&2
@@ -271,6 +288,21 @@ build {
   }
 
   provisioner "file" {
+    source      = var.nico_flint_binary
+    destination = "/tmp/nico-flint"
+  }
+
+  provisioner "file" {
+    source      = var.nico_scout_binary
+    destination = "/tmp/forge-scout"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-scout.service"
+    destination = "/tmp/vm-nico-scout.service"
+  }
+
+  provisioner "file" {
     source      = "vm-nico-dpu-agent.service"
     destination = "/tmp/vm-nico-dpu-agent.service"
   }
@@ -289,7 +321,7 @@ build {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y curl openvswitch-switch openssl podman socat",
+      "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y curl libtss2-esys-3.0.2-0t64 libtss2-tctildr0t64 openvswitch-switch openssl podman socat",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
@@ -297,13 +329,17 @@ build {
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim",
       "sudo install -m 0755 /tmp/nico-dpu-bootstrap /usr/local/bin/nico-dpu-bootstrap",
+      "sudo install -m 0755 /tmp/nico-flint /usr/local/bin/flint",
+      "sudo install -m 0755 /tmp/forge-scout /usr/local/bin/forge-scout",
       "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
       "sudo install -m 0644 /tmp/nico-hardware-shim.service /etc/systemd/system/nico-hardware-shim.service",
       "sudo install -m 0644 /tmp/nico-dpu-bootstrap.service /etc/systemd/system/nico-dpu-bootstrap.service",
+      "sudo install -m 0644 /tmp/vm-nico-scout.service /etc/systemd/system/vm-nico-scout.service",
       "sudo install -m 0644 /tmp/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dpu-agent.service",
       "sudo install -m 0644 /tmp/vm-nico-dhcp-server.service /etc/systemd/system/vm-nico-dhcp-server.service",
       "sudo install -m 0644 /tmp/vm-nico-agent-filesystem.conf /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf",
       "sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf",
+      "sudo install -d -m 0700 /opt/forge",
       "sudo install -d -m 0700 /etc/nico-hardware-shim",
       "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=nico-hardware-shim -keyout /etc/nico-hardware-shim/tls.key -out /etc/nico-hardware-shim/tls.crt",
       "sudo chmod 0600 /etc/nico-hardware-shim/tls.key",
@@ -321,7 +357,7 @@ build {
     custom_data = {
       "vm.disk_path"  = "output/dpu/dpu.qcow2"
       "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
+      "vm.arch"       = "aarch64"
       "vm.cpus"       = "4"
       "vm.memory_mib" = "4096"
       "vm.ssh_user"   = "vm"

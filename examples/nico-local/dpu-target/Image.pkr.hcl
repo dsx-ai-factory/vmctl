@@ -36,7 +36,7 @@ build {
       custom_data = {
         "vm.disk_path"  = "output/dpu-target/dpu-target.qcow2"
         "vm.format"     = "qcow2"
-        "vm.arch"       = "x86_64"
+        "vm.arch"       = "aarch64"
         "vm.cpus"       = "4"
         "vm.memory_mib" = "4096"
         "vm.boot_once"  = "network"

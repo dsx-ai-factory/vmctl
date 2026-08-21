@@ -34,6 +34,9 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 		suffix := strconv.Itoa(number)
 		host := config.VMs["nico-local-host-"+suffix]
 		dpu := config.VMs["nico-local-dpu-"+suffix]
+		if dpu.SMBIOSManufacturer != "Nvidia" || dpu.SMBIOSProduct != "BlueField-3 DPU" || dpu.SMBIOSSerial != "MT0200000"+suffix+"0003" {
+			t.Fatalf("DPU %d must expose its modeled platform through SMBIOS: %+v", number, dpu)
+		}
 		hostLink := "host-link-" + suffix
 		if host.Image != "nico-local/node" || host.NICModel != "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom" || host.Firmware != "/usr/share/ovmf/OVMF.fd" ||
 			len(host.NICs) != 2 || host.NICs[0].Network != "bmc-admin" || host.NICs[1].Network != hostLink {
@@ -47,7 +50,7 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 				t.Fatalf("host %d is missing discovery environment contract %q", number, key)
 			}
 		}
-		if dpu.Image != "nico-local/dpu-target" || dpu.NICModel != "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom" || dpu.Firmware != "/usr/share/ovmf/OVMF.fd" ||
+		if dpu.Image != "nico-local/dpu-target" || dpu.NICModel != "virtio-net-pci" || dpu.Firmware != "/usr/share/qemu-efi-aarch64/QEMU_EFI.fd" ||
 			len(dpu.NICs) != 3 || dpu.NICs[0].Network != "bmc-admin" ||
 			dpu.NICs[1].Network != "fabric" || dpu.NICs[2].Network != hostLink || !dpu.AllowEgress {
 			t.Fatalf("DPU %d must PXE boot with admin first and span all three planes: %+v", number, dpu)
@@ -84,6 +87,25 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 			t.Fatalf("NICo local README is missing %q", want)
 		}
 	}
+	for _, want := range []string{"nico-admin-cli", "CreateCredential", "infra-controller source", "RBAC changes"} {
+		if !strings.Contains(string(readme), want) {
+			t.Fatalf("NICo local README is missing the stock Core credential contract %q", want)
+		}
+	}
+	provision, err := os.ReadFile(filepath.Join(root, "provision.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"/credential/bmc", "/credential/uefi", "NICO_SKIP_CREDENTIALS"} {
+		if strings.Contains(string(provision), forbidden) {
+			t.Fatalf("NICo local provisioner must not write Core credentials through REST: found %q", forbidden)
+		}
+	}
+	for _, want := range []string{"api GET '/site?pageSize=100'", "api POST /expected-machine"} {
+		if !strings.Contains(string(provision), want) {
+			t.Fatalf("NICo local provisioner is missing Expected Machine REST operation %q", want)
+		}
+	}
 
 	runScript, err := os.ReadFile(filepath.Join(root, "run.sh"))
 	if err != nil {
@@ -92,7 +114,7 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if !strings.Contains(string(runScript), "application/vnd.oci.image.index.v1+json") {
 		t.Fatal("NICo local registry probe must accept OCI image indexes")
 	}
-	for _, want := range []string{"build-dpu-agent.sh", "build-pxe-artifacts.sh", "NICO_LOCAL_DPU_AGENT_IMAGE", "NICO_HARDWARE_SHIM_SOURCE", "nico-host-discovery", "nico-redfish-overlay", "start-power-controller.sh"} {
+	for _, want := range []string{"build-arm64-nico.sh", "build-dpu-agent.sh", "build-pxe-artifacts.sh", "build-linux-arm64", "NICO_LOCAL_DPU_AGENT_IMAGE", "NICO_HARDWARE_SHIM_SOURCE", "PKR_VAR_nico_scout_binary", "nico-host-discovery", "nico-redfish-overlay", "start-power-controller.sh"} {
 		if !strings.Contains(string(runScript), want) {
 			t.Fatalf("NICo local runner is missing %q", want)
 		}
@@ -102,10 +124,36 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	}
 	for _, name := range []string{
 		"Image.pkr.hcl",
+		"vm-nico-scout.service",
 		"vm-nico-dpu-agent.service",
 	} {
 		if _, err := os.Stat(filepath.Join(root, "dpu", name)); err != nil {
 			t.Fatalf("NICo local DPU image is missing %s: %v", name, err)
+		}
+	}
+	dpuAgentService, err := os.ReadFile(filepath.Join(root, "dpu", "vm-nico-dpu-agent.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(dpuAgentService), "PartOf=nico-hardware-shim.service") {
+		t.Fatal("real DPU agent must restart with its HBN shim dependency")
+	}
+	dpuImage, err := os.ReadFile(filepath.Join(root, "dpu", "Image.pkr.hcl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"cloudimg-arm64.img", `qemu_binary          = "qemu-system-aarch64"`, `accelerator          = "tcg"`, `machine_type         = "virt"`, `memory               = 4096`, `cpus                 = 4`, `efi_firmware_code`, `file:output/dpu/serial.log`, `NEEDRESTART_SUSPEND=1`, `"vm.arch"       = "aarch64"`, "build/linux-arm64", "target-arm64-local"} {
+		if !strings.Contains(string(dpuImage), want) {
+			t.Fatalf("NICo local DPU image is missing arm64 contract %q", want)
+		}
+	}
+	serviceImages, err := os.ReadFile(filepath.Join(root, "arm64-services.Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--platform=$BUILDPLATFORM", "debian:bookworm-slim", "forge-dpu-agent", "forge-dhcp-server", "libudev.so.1"} {
+		if !strings.Contains(string(serviceImages), want) {
+			t.Fatalf("NICo local service image is missing arm64 contract %q", want)
 		}
 	}
 	for _, name := range []string{"nico-fnn-adapter.py", "vm-nico-fnn-adapter.service"} {
@@ -124,7 +172,7 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"systemd-run --user", "build/bin/vm", "nico-vm-power-controller", "nico-local-host-bmc-$number=nico-local-host-$number", "nico-local-dpu-bmc-$number=nico-local-dpu-$number"} {
+	for _, want := range []string{"systemd-run --user", "build/bin/vm", `"$VM_BIN" setup`, "vm-daemon.service", "nico-vm-power-controller", "nico-local-host-bmc-$number=nico-local-host-$number", "nico-local-dpu-bmc-$number=nico-local-dpu-$number"} {
 		if !strings.Contains(string(startPower), want) {
 			t.Fatalf("NICo local power controller launcher is missing %q", want)
 		}
@@ -149,7 +197,33 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"build/bin/vm", "shell \"$machine\"", "tar -C \"$staged\" -xf -", "for attempt in $(seq 1 60)", "nico-dpu-bootstrap.service", "nico-hardware-shim.service", "vm-nico-dpu-agent.service"} {
+
+	pxeBootDPUs, err := os.ReadFile(filepath.Join(root, "pxe-boot-dpus.sh"))
+	if err != nil {
+		t.Fatalf("read pxe-boot-dpus.sh: %v", err)
+	}
+	for _, want := range []string{"uname -m", `guest_arch" = "aarch64"`, "stale $guest_arch VM; recreating it as aarch64"} {
+		if !strings.Contains(string(pxeBootDPUs), want) {
+			t.Fatalf("pxe-boot-dpus.sh does not detect stale non-aarch64 DPUs: missing %q", want)
+		}
+	}
+	imagerNetwork, err := os.ReadFile(filepath.Join(root, "boot-artifacts", "dhcp.network"))
+	if err != nil {
+		t.Fatalf("read imager DHCP profile: %v", err)
+	}
+	for _, want := range []string{"Path=pci-0000:00:03.0", "DHCP=yes", "ClientIdentifier=mac"} {
+		if !strings.Contains(string(imagerNetwork), want) {
+			t.Fatalf("imager DHCP profile does not isolate the admin NIC: missing %q", want)
+		}
+	}
+	buildPXEArtifacts, err := os.ReadFile(filepath.Join(root, "build-pxe-artifacts.sh"))
+	if err != nil {
+		t.Fatalf("read build-pxe-artifacts.sh: %v", err)
+	}
+	if !strings.Contains(string(buildPXEArtifacts), `qcow-extra/etc/systemd/network/dhcp.network`) {
+		t.Fatal("PXE artifact build does not install the admin-only DHCP profile")
+	}
+	for _, want := range []string{"build/bin/vm", "shell \"$machine\"", "uname -m", `guest_arch" = "aarch64"`, "refusing to install the aarch64 DPU boundary", "tar -C \"$staged\" -xf -", "for attempt in $(seq 1 60)", "build-linux-arm64", "build/linux-arm64/nico-hardware-shim", "target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout", "nico-flint", "/usr/local/bin/flint", "nico-dpu-bootstrap.service", "nico-hardware-shim.service", "vm-nico-scout.service", "vm-nico-dpu-agent.service"} {
 		if !strings.Contains(string(refreshDPUShim), want) {
 			t.Fatalf("NICo local DPU shim refresh is missing %q", want)
 		}
@@ -159,13 +233,21 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"nico-local-pxe-artifacts", "x86_pxe_boot_url_override", "initial_dpu_agent_upgrade_policy", "CARBIDE_STATIC_PXE_URL", "nico-vm-host-1", "192.168.49.202/24"} {
+	for _, want := range []string{"nico-local-pxe-artifacts", "x86_pxe_boot_url_override", "arm_pxe_boot_url_override", "initial_dpu_agent_upgrade_policy", "CARBIDE_STATIC_PXE_URL", "nico-vm-admin", "nico-vm-fabric", "192.168.49.202/24"} {
 		if !strings.Contains(string(attachScript), want) {
 			t.Fatalf("NICo local attachment is missing %q", want)
 		}
 	}
+	if strings.Contains(string(attachScript), "nico-vm-host-") {
+		t.Fatal("NICo attachment must not require host-link bridges that are not Multus attachments")
+	}
 	if !strings.Contains(string(attachScript), "rollout restart deployment/nico-pxe") {
 		t.Fatal("NICo local attachment must refresh the mutable local PXE artifact tag")
+	}
+	for _, want := range []string{"ready_pod()", `select(.status.phase == "Running")`, `.type == "Ready"`, "sort_by(.metadata.creationTimestamp)"} {
+		if !strings.Contains(string(attachScript), want) {
+			t.Fatalf("NICo local attachment must select a live pod for verification: missing %q", want)
+		}
 	}
 	pxePatch, err := os.ReadFile(filepath.Join(root, "k8s", "pxe-patch.json"))
 	if err != nil {
@@ -174,6 +256,19 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	var patch map[string]any
 	if err := json.Unmarshal(pxePatch, &patch); err != nil {
 		t.Fatalf("NICo local PXE deployment patch is not valid JSON: %v", err)
+	}
+	if !strings.Contains(string(pxePatch), "cp -a /aarch64/.") || strings.Contains(string(pxePatch), "cp -a /x86_64/.") {
+		t.Fatal("NICo local PXE deployment must stage the ARM64 artifact tree")
+	}
+	for _, artifact := range []string{"ipxe.efi", "qcow-imager.efi", "scout.efi", "nico-local-dpu.qcow2"} {
+		if !strings.Contains(string(pxePatch), `test -s \"$destination/$artifact\"`) || !strings.Contains(string(pxePatch), artifact) {
+			t.Fatalf("NICo local PXE init container must validate %q", artifact)
+		}
+	}
+	for _, want := range []string{"nico-local-tftp", "/usr/local/bin/nico-local-tftpd", `"containerPort": 69`, `"protocol": "UDP"`} {
+		if !strings.Contains(string(pxePatch), want) {
+			t.Fatalf("NICo local PXE deployment must include the ARM iPXE TFTP handoff: missing %q", want)
+		}
 	}
 	pxeBootScript, err := os.ReadFile(filepath.Join(root, "pxe-boot-dpus.sh"))
 	if err != nil {
@@ -203,19 +298,25 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if strings.Contains(string(refreshBMCs), `stack up -f "$example_dir/vm.yaml"`) {
 		t.Fatal("BMC refresh must not evaluate unrelated mutable host/DPU image tags")
 	}
-	for _, want := range []string{"blank_targets", "mktemp", "image: nico-local/dpu-target", "stack validate", "stack down --force", "stack up", "NICO_LOCAL_DPU_AGENT_IMAGE"} {
+	for _, want := range []string{"NICO_LOCAL_DPU_NUMBERS", "blank_targets", "mktemp", "image: nico-local/dpu-target", "awk -v targets=", `stack validate -f "$recreate_manifest"`, "stack down --force", `stack up -f "$recreate_manifest"`, "NICO_LOCAL_DPU_AGENT_IMAGE"} {
 		if !strings.Contains(string(pxeBootScript), want) {
 			t.Fatalf("NICo local PXE recreation helper is missing %q", want)
 		}
+	}
+	if strings.Contains(string(pxeBootScript), `stack up -f "$example_dir/vm.yaml"`) {
+		t.Fatal("NICo local PXE recreation must not evaluate unrelated retained VMs")
 	}
 	artifactBuildScript, err := os.ReadFile(filepath.Join(root, "build-pxe-artifacts.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"boot-artifacts/disk-imaging.sh", "--package=qemu-block-extra"} {
+	for _, want := range []string{"boot-artifacts/disk-imaging.sh", "boot-artifacts/nico-local-disk-imaging.service", "multi-user.target.wants/nico-local-disk-imaging.service", "boot-artifacts/arm64.ipxe", "bin-arm64-efi/ipxe.efi", "CROSS_COMPILE=aarch64-linux-gnu-", "qcow-imager-aarch64", "nico-local-tftpd", "/aarch64/", "--package=qemu-block-extra"} {
 		if !strings.Contains(string(artifactBuildScript), want) {
 			t.Fatalf("NICo local artifact builder is missing %q", want)
 		}
+	}
+	if strings.Contains(string(artifactBuildScript), "bin-arm64-efi/snponly.efi") {
+		t.Fatal("NICo local PXE build must use iPXE's native ARM drivers for emulated virtio-net")
 	}
 	if strings.Contains(string(artifactBuildScript), "network-services/dpu") {
 		t.Fatal("NICo local artifact builder must consume the example-owned DPU image")
@@ -232,17 +333,32 @@ func TestNICoLocalExampleTopology(t *testing.T) {
 	if strings.Contains(string(diskImager), "curl -O") {
 		t.Fatal("NICo local disk imager must not stage the full qcow in its RAM-backed root")
 	}
+	diskImagingService, err := os.ReadFile(filepath.Join(root, "boot-artifacts", "nico-local-disk-imaging.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"After=network-online.target", "ExecStart=/opt/forge/disk_imaging.sh", "StandardOutput=journal+console", "WantedBy=multi-user.target"} {
+		if !strings.Contains(string(diskImagingService), want) {
+			t.Fatalf("NICo local disk imaging service is missing %q", want)
+		}
+	}
 
 	relay, err := os.ReadFile(filepath.Join(root, "k8s", "dhcp-relay.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"ADMIN_CLIENT_MACS", "BLANK_DPU_CLIENT_MACS", "020000010002", "192.168.49.1", "192.168.50.1", "def option_end", "replace_option(message, 54", "remove_option(message, 82)", "metadata_by_client", "for code in (5, 60, 93)", "PXE_BOOT_URL", "option_value(message, 67) is None", "SO_BINDTODEVICE", "select.select"} {
+	if !strings.Contains(string(relay), "2>/dev/termination-log") {
+		t.Fatal("NICo local DHCP relay must preserve startup failures in its container status")
+	}
+	if !strings.Contains(string(relay), `in (b"\x02", b"\x05")`) {
+		t.Fatal("NICo local DHCP relay must advertise the ARM HTTP boot URL in both DHCPOFFER and DHCPACK")
+	}
+	for _, want := range []string{"ADMIN_CLIENT_MACS", "BLANK_DPU_CLIENT_MACS", "020000010002", "192.168.49.1", "192.168.50.1", "def option_end", "replace_option(message, 54", "remove_option(message, 82)", "metadata_by_client", "for code in (5, 60, 93)", "for code in (43, 60)", "PXE_SERVER", "PXE_TFTP_SERVER_NAME", "PXE_HTTP_BOOT_URL", "PXE_TFTP_BOOT_FILE", "message[20:24] = PXE_SERVER", "append_option(message, 66, PXE_TFTP_SERVER_NAME)", "option_value(message, 67) is None", "next-server=", "SO_BINDTODEVICE", "select.select"} {
 		if !strings.Contains(string(relay), want) {
 			t.Fatalf("NICo local DHCP relay is missing %q", want)
 		}
 	}
-	if !strings.Contains(string(relay), "/public/blobs/internal/x86_64/scout.efi") {
+	if !strings.Contains(string(relay), "/public/blobs/internal/aarch64/scout.efi") {
 		t.Fatal("NICo local blank-DPU bootstrap must use the NICo-hosted scout UKI directly")
 	}
 

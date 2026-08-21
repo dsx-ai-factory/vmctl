@@ -8,13 +8,14 @@ fi
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 source_dir=$(CDPATH= cd -- "$1" && pwd)
+repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 vendor_source=${NICO_LOCAL_PXE_VENDOR_SOURCE:-$source_dir}
 dpu_image=${NICO_LOCAL_DPU_OS_PATH:-$example_dir/dpu/output/dpu/dpu.qcow2}
 artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:5000/nico/nico-local-pxe-artifacts:nico-local}
 builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-localhost:5000/nico/nvmetal-carbide:dns-bringup-local-20260818}
 builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:nico-local}
 artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-$builder_base_image}
-pxe_dpu_url=${NICO_LOCAL_PXE_DPU_URL:-http://192.168.49.202:8080/public/blobs/internal/x86_64/nico-local-dpu.qcow2}
+pxe_dpu_url=${NICO_LOCAL_PXE_DPU_URL:-http://192.168.49.202:8080/public/blobs/internal/aarch64/nico-local-dpu.qcow2}
 mkosi_cache=${NICO_LOCAL_MKOSI_CACHE:-/var/tmp/nico-local-mkosi-cache-$(id -u)}
 
 if [ ! -f "$vendor_source/pxe/ipxe/upstream/src/Makefile" ] ||
@@ -28,7 +29,8 @@ if [ ! -f "$vendor_source/pxe/ipxe/upstream/src/Makefile" ] ||
 fi
 
 for required in \
-  "$source_dir/pxe/ipxe/local/embed.ipxe" \
+  "$example_dir/boot-artifacts/arm64.ipxe" \
+  "$example_dir/boot-artifacts/dhcp.network" \
   "$source_dir/pxe/ipxe/local/settings.h" \
   "$source_dir/pxe/ipxe/local/general.h" \
   "$source_dir/pxe/ipxe/local/branding.h" \
@@ -37,6 +39,7 @@ for required in \
   "$vendor_source/pxe/ipxe/upstream/src/Makefile" \
   "$vendor_source/pxe/mkosi/bin/mkosi" \
   "$example_dir/boot-artifacts/disk-imaging.sh" \
+  "$example_dir/boot-artifacts/nico-local-disk-imaging.service" \
   "$dpu_image"; do
   [ -f "$required" ] || {
     echo "required PXE input is missing: $required" >&2
@@ -69,19 +72,32 @@ done
 
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2\n')
 make -C "$ipxe_dir/src" -j "$jobs" \
-  bin-x86_64-efi/snponly.efi \
+  bin-arm64-efi/ipxe.efi \
+  CROSS_COMPILE=aarch64-linux-gnu- \
   VERSION=nico-local \
-  EMBED="$source_dir/pxe/ipxe/local/embed.ipxe" \
+  EMBED="$example_dir/boot-artifacts/arm64.ipxe" \
   DEBUG=tls
 
 dpu_sha=$(sha256sum "$dpu_image" | awk '{print $1}')
-install -d -m 0755 "$work_dir/qcow-extra/opt/forge" "$work_dir/qcow-output" "$mkosi_cache"
+install -d -m 0755 \
+  "$work_dir/qcow-extra/opt/forge" \
+  "$work_dir/qcow-extra/etc/systemd/network" \
+  "$work_dir/qcow-extra/etc/systemd/system/multi-user.target.wants" \
+  "$work_dir/qcow-output" \
+  "$mkosi_cache"
 awk -v image_url="$pxe_dpu_url" -v image_sha="$dpu_sha" '
   $0 == "image_url=NICO_LOCAL_IMAGE_URL" { print "image_url=" image_url; next }
   $0 == "image_sha=NICO_LOCAL_IMAGE_SHA256" { print "image_sha=" image_sha; next }
   { print }
 ' "$example_dir/boot-artifacts/disk-imaging.sh" >"$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
 chmod 0755 "$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
+install -m 0644 "$example_dir/boot-artifacts/dhcp.network" \
+  "$work_dir/qcow-extra/etc/systemd/network/dhcp.network"
+install -m 0644 \
+  "$example_dir/boot-artifacts/nico-local-disk-imaging.service" \
+  "$work_dir/qcow-extra/etc/systemd/system/nico-local-disk-imaging.service"
+ln -s ../nico-local-disk-imaging.service \
+  "$work_dir/qcow-extra/etc/systemd/system/multi-user.target.wants/nico-local-disk-imaging.service"
 
 if ! docker image inspect "$builder_image" >/dev/null 2>&1; then
   prep_container="nico-local-pxe-builder-$(id -u)-$$"
@@ -115,7 +131,7 @@ docker run --rm --privileged \
   -ec '
     trap '\''chown -R "$HOST_UID:$HOST_GID" /work /cache 2>/dev/null || true'\'' EXIT
     /vendor/pxe/mkosi/bin/mkosi \
-      --profile qcow-imager \
+      --profile qcow-imager-aarch64 \
       --output-dir=/work/qcow-output \
       --package-cache-directory=/cache \
       --package=qemu-block-extra \
@@ -124,15 +140,18 @@ docker run --rm --privileged \
   '
 
 context_dir="$work_dir/context"
-install -d -m 0755 "$context_dir/x86_64"
+install -d -m 0755 "$context_dir/aarch64"
+(CDPATH= cd -- "$repo_root" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+  go build -trimpath -o "$context_dir/nico-local-tftpd" \
+  ./examples/nico-local/cmd/nico-local-tftpd)
 install -m 0644 \
-  "$ipxe_dir/src/bin-x86_64-efi/snponly.efi" \
-  "$context_dir/x86_64/ipxe.efi"
+  "$ipxe_dir/src/bin-arm64-efi/ipxe.efi" \
+  "$context_dir/aarch64/ipxe.efi"
 install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
-  "$context_dir/x86_64/qcow-imager.efi"
+  "$context_dir/aarch64/qcow-imager.efi"
 install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
-  "$context_dir/x86_64/scout.efi"
-install -m 0644 "$dpu_image" "$context_dir/x86_64/nico-local-dpu.qcow2"
+  "$context_dir/aarch64/scout.efi"
+install -m 0644 "$dpu_image" "$context_dir/aarch64/nico-local-dpu.qcow2"
 
 docker buildx build --platform linux/amd64 --push \
   --build-arg "ARTIFACT_BASE_IMAGE=$artifact_base_image" \
@@ -140,4 +159,6 @@ docker buildx build --platform linux/amd64 --push \
   --file "$example_dir/boot-artifacts/Dockerfile" \
   --tag "$artifact_image" "$context_dir"
 
+trap - EXIT
+cleanup
 printf '%s\n' "$artifact_image"

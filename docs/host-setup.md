@@ -88,6 +88,12 @@ The repository's `just install-host` and `just setup-dev` recipes remain
 convenience entrypoints for repository development. The `vm host` commands are
 the executable-owned interface for inspecting and applying host setup.
 
+Per-user runtime service registration is deliberately separate. After host or
+development setup, run `vm setup` without `sudo` to install and start
+`vm-daemon.service`; see [runtime-daemon.md](runtime-daemon.md).
+Use `vm setup --uninstall` to unregister only that user service. It does not
+undo administrator-owned host setup or remove VM state and storage.
+
 ## Verification boundary
 
 CLI dispatch, privilege refusal, platform checks, dependency ordering,

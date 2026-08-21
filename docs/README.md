@@ -18,6 +18,8 @@ implemented and accepted belongs in the [roadmap](../TODO/README.md).
 
 - [Host setup](host-setup.md) and [development AppArmor](development-apparmor.md)
   cover supported installation and privilege boundaries.
+- [User runtime daemon](runtime-daemon.md) covers service registration,
+  command transport, local authorization, process lifetime, and recovery.
 - [Guest environment](guest-environment.md) covers first-boot runtime values.
 - [Readiness and health](health-probes.md) covers probe registration,
   transports, and observations.

@@ -72,7 +72,7 @@ relay_pod=$(check_attachment nico-local-dhcp-relay bmcadmin 192.168.50.1)
 check_attachment nico-local-dhcp-relay bmcadmin 192.168.49.1 >/dev/null
 
 for artifact in ipxe.efi qcow-imager.efi scout.efi nico-local-dpu.qcow2; do
-  kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/x86_64/$artifact"
+  kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/aarch64/$artifact"
 done
 
 # DHCP leases, Redfish readiness, the DPU image install, and agent enrollment

@@ -36,6 +36,7 @@ unprivileged namespaces, then check the host:
 
 ```sh
 just setup-dev
+build/bin/vm setup
 build/bin/vm --state-dir .state doctor
 ```
 
@@ -46,6 +47,11 @@ The executable also provides read-only `vm host deps` and `vm host setup`
 inspection plus explicit root-applied setup. Their supported platform,
 security, ownership, and verification boundaries are documented in
 [`docs/host-setup.md`](docs/host-setup.md).
+
+`vm setup` is the separate, non-root setup step for the per-user runtime
+daemon. It registers the current executable as `vm-daemon.service` and starts
+it through the user service manager. See
+[`docs/runtime-daemon.md`](docs/runtime-daemon.md).
 
 `doctor` should report all required checks as `ok`. The commands below use the
 repository-built binary and keep this checkout's state in `.state/`. Define a

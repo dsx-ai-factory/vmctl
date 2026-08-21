@@ -9,6 +9,8 @@ import (
 	httppprof "net/http/pprof"
 	"os"
 	"strings"
+
+	"github.com/awrenn/vm/internal/vmd"
 )
 
 const pprofAddressEnvironment = "VM_PPROF_ADDR"
@@ -21,7 +23,7 @@ type profilerServer struct {
 
 func startProfilerFromEnvironment(args []string, stderr io.Writer) (*profilerServer, error) {
 	address := strings.TrimSpace(os.Getenv(pprofAddressEnvironment))
-	if address == "" || isInternalCommand(args) {
+	if address == "" || isInternalCommand(args) || os.Getenv(vmd.ChildEnvironment) == "1" {
 		return nil, nil
 	}
 	return startProfiler(address, stderr)
