@@ -52,7 +52,7 @@ func (r Runner) Check(ctx context.Context, machine domain.Machine, kind string) 
 	var observation domain.ProbeObservation
 	var checkErr error
 	for attempt := 1; attempt <= spec.Attempts; attempt++ {
-		warnBeforeRetry := false
+		var cleanupWarning error
 		attemptCtx, cancel := context.WithTimeout(ctx, spec.Timeout.Duration())
 		observation, checkErr = provider.Check(attemptCtx, machine, *spec)
 		cancel()
@@ -69,7 +69,7 @@ func (r Runner) Check(ctx context.Context, machine domain.Machine, kind string) 
 			if attempt == spec.Attempts {
 				return observation, checkErr
 			}
-			warnBeforeRetry = isPrimaryProviderFailure(checkErr, ErrCleanupFailed)
+			cleanupWarning = findProviderFailure(checkErr, ErrCleanupFailed)
 		} else if observation.Status == domain.ProbeHealthy || observation.Status == domain.ProbeUnavailable || attempt == spec.Attempts {
 			return observation, checkErr
 		}
@@ -78,8 +78,8 @@ func (r Runner) Check(ctx context.Context, machine domain.Machine, kind string) 
 			observation = r.observation(machine, kind, domain.ProbeUnhealthy, detail, nil)
 			return observation, diagnostic.WithRelated(waitErr, checkErr)
 		}
-		if warnBeforeRetry {
-			if warnErr := r.warn(checkErr); warnErr != nil {
+		if cleanupWarning != nil {
+			if warnErr := r.warn(cleanupWarning); warnErr != nil {
 				return observation, warningWriteError(warnErr, checkErr)
 			}
 		}
@@ -104,14 +104,14 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 	seenReady, online, reboots := false, false, 0
 	var lastCheckErr error
 	for {
-		warnBeforeRetry := false
+		var cleanupWarning error
 		observation, checkErr := r.Check(ctx, machine, kind)
 		if checkErr != nil {
 			if isTerminalProviderFailure(checkErr) || !isRetryableProviderFailure(checkErr) {
 				return observation, checkErr
 			}
 			lastCheckErr = checkErr
-			warnBeforeRetry = isPrimaryProviderFailure(checkErr, ErrCleanupFailed)
+			cleanupWarning = findProviderFailure(checkErr, ErrCleanupFailed)
 		} else if observation.Status == domain.ProbeUnavailable {
 			return observation, unavailableCheckError(machine, kind, spec.Provider, observation.Detail, nil)
 		}
@@ -133,8 +133,8 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 			summary := "machine did not become " + map[string]string{"readiness": "ready", "health": "healthy"}[kind] + " before the timeout"
 			return observation, &diagnostic.Error{Code: diagnostic.CodeTimeout, Summary: summary, Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "provider", Value: spec.Provider}, {Label: "last status", Value: observation.Detail}}, Hint: fmt.Sprintf("run 'vm health %s' and inspect the machine console", machine.Name), Cause: waitErr, Related: []error{lastCheckErr}}
 		}
-		if warnBeforeRetry {
-			if warnErr := r.warn(checkErr); warnErr != nil {
+		if cleanupWarning != nil {
+			if warnErr := r.warn(cleanupWarning); warnErr != nil {
 				return observation, warningWriteError(warnErr, checkErr)
 			}
 		}
@@ -241,6 +241,42 @@ func warningWriteError(writeErr, providerErr error) error {
 
 func isPrimaryProviderFailure(err, target error) bool {
 	return diagnostic.IsPrimary(err, target)
+}
+
+// findProviderFailure returns the diagnostic whose primary path carries the
+// requested provider classification. Related cleanup failures must be passed
+// to the warning sink directly because rendering the combined error preserves
+// the primary transport diagnostic and would hide the cleanup detail.
+func findProviderFailure(err, target error) error {
+	if err == nil {
+		return nil
+	}
+	if isPrimaryProviderFailure(err, target) {
+		return err
+	}
+	if structured, ok := err.(*diagnostic.Error); ok {
+		if failure := findProviderFailure(structured.Cause, target); failure != nil {
+			return failure
+		}
+		for _, related := range structured.Related {
+			if failure := findProviderFailure(related, target); failure != nil {
+				return failure
+			}
+		}
+		return nil
+	}
+	if wrapped, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, cause := range wrapped.Unwrap() {
+			if failure := findProviderFailure(cause, target); failure != nil {
+				return failure
+			}
+		}
+		return nil
+	}
+	if wrapped, ok := err.(interface{ Unwrap() error }); ok {
+		return findProviderFailure(wrapped.Unwrap(), target)
+	}
+	return nil
 }
 
 func waitInterval(ctx context.Context, interval time.Duration) bool {

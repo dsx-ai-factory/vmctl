@@ -146,6 +146,45 @@ func TestRunnerDoesNotLogRelatedCleanupFailureOnTerminalError(t *testing.T) {
 	}
 }
 
+func TestRunnerWarnsAboutRelatedCleanupFailureBeforeRetry(t *testing.T) {
+	transportFailure := classifiedProbeError(ErrTransportUnavailable, errors.New("connection reset"))
+	cleanupFailure := &diagnostic.Error{
+		Code:    diagnostic.CodeUnavailable,
+		Summary: "HTTP probe response body could not be closed",
+		Cause:   classifyProviderFailure(ErrCleanupFailed, errors.New("response body close failed")),
+	}
+	provider := &scriptedProvider{results: []providerResult{
+		{
+			observation: domain.ProbeObservation{Status: domain.ProbeUnavailable},
+			err:         diagnostic.WithRelated(transportFailure, cleanupFailure),
+		},
+		{observation: domain.ProbeObservation{Status: domain.ProbeHealthy}},
+	}}
+	var warning string
+	runner := Runner{Providers: map[string]Provider{"fake": provider}, Warn: func(err error) error {
+		if provider.calls != 1 {
+			t.Fatalf("warning emitted after %d provider calls, want immediately before retry", provider.calls)
+		}
+		if !errors.Is(err, ErrCleanupFailed) || errors.Is(err, ErrTransportUnavailable) {
+			t.Fatalf("warning error = %v, want only cleanup failure", err)
+		}
+		warning = err.Error()
+		return nil
+	}}
+	machine := domain.Machine{Name: "node", Probes: &domain.ProbeRegistration{Health: &domain.ProbeSpec{
+		Provider: "fake", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 2,
+	}}}
+
+	observation, err := runner.Check(t.Context(), machine, "health")
+	if err != nil || observation.Status != domain.ProbeHealthy || provider.calls != 2 {
+		t.Fatalf("observation = %#v, calls = %d, error = %v", observation, provider.calls, err)
+	}
+	want := "HTTP probe response body could not be closed\n  system error: response body close failed"
+	if warning != want {
+		t.Fatalf("warning = %q, want %q", warning, want)
+	}
+}
+
 func TestRunnerReturnsWarningSinkFailureInsteadOfRetrying(t *testing.T) {
 	writeErr := errors.New("standard error is closed")
 	provider := &scriptedProvider{results: []providerResult{
