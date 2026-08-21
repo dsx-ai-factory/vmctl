@@ -9,6 +9,17 @@
 - Every bugfix must include a regression test that fails without the fix and
   passes with it.
 
+## Go tests
+
+- Go tests must test Go code and behavior. Do not use Go tests to inspect,
+  execute, or assert the contents or behavior of the `Justfile` and its recipes.
+- Tests outside `examples/` must not inspect, execute, or assert repository
+  examples. Go packages owned by an example may test their own Go code.
+- Keep required test fixtures local to the package that owns the test, using
+  test-specific files under `testdata/` when file-backed inputs are necessary.
+- Validate examples and development recipes through their own explicit
+  workflows rather than making `go test ./...` depend on them.
+
 ## VM operations
 
 - Perform all image builds, VM lifecycle operations, stack operations, and
