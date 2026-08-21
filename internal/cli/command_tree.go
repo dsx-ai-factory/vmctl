@@ -13,6 +13,7 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 	listOptions := []urfavecli.Flag{boolOption("quiet", "print only image IDs", "q")}
 	return &urfavecli.Command{
 		Name:      "image",
+		Aliases:   []string{"images"},
 		Usage:     "manage versioned images",
 		UsageText: "vm image [--quiet] | vm image <command> [options]",
 		Flags:     listOptions,

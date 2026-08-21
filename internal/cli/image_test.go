@@ -29,6 +29,34 @@ func (w *deadlineReadyWaiter) Wait(ctx context.Context, _ domain.Machine) error 
 	return nil
 }
 
+func TestImageCommandAliases(t *testing.T) {
+	stateDir := t.TempDir()
+	store := state.MustNew(stateDir)
+	if err := store.AddImage(t.Context(), domain.Image{
+		ID: "aa000000-0000-4000-8000-000000000000", Tag: "demo/base",
+		CreatedAt: time.Date(2026, time.August, 21, 12, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"image"}, {"images"}, {"image", "list"}, {"images", "list"}} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			c := New(&stdout, &stderr)
+			c.Reconciler = nil
+			if code := c.Run(t.Context(), append([]string{"--state-dir", stateDir}, args...)); code != 0 {
+				t.Fatalf("Run(%q) code = %d, stderr = %q", args, code, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), "demo/base") {
+				t.Fatalf("Run(%q) output = %q, want image listing", args, stdout.String())
+			}
+		})
+	}
+}
+
 func TestBuildImagesAndRun(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
