@@ -5,28 +5,47 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/awrenn/vm/internal/architecture"
 )
 
 func command(request StartRequest, qemuRuntime Runtime) (string, []string, error) {
-	return commandForHost(request, qemuRuntime, runtime.GOARCH)
+	return commandForHostKVM(request, qemuRuntime, runtime.GOARCH, true)
 }
 
 func commandForHost(request StartRequest, qemuRuntime Runtime, hostArchitecture string) (string, []string, error) {
+	return commandForHostKVM(request, qemuRuntime, hostArchitecture, true)
+}
+
+func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitecture string, kvmAvailable bool) (string, []string, error) {
 	var executable, machineType string
-	guestArchitecture := request.Architecture
-	switch request.Architecture {
-	case "", "x86_64", "amd64":
+	guestISA, err := architecture.Resolve(request.Architecture, hostArchitecture)
+	if err != nil {
+		received := request.Architecture
+		if received == "" || strings.EqualFold(strings.TrimSpace(received), "host") {
+			received = hostArchitecture
+		}
+		return "", nil, &ArchitectureError{Architecture: received, Cause: err}
+	}
+	guestArchitecture, err := architecture.GOARCH(guestISA)
+	if err != nil {
+		return "", nil, &ArchitectureError{Architecture: request.Architecture, Cause: err}
+	}
+	switch guestISA {
+	case architecture.X86_64:
 		executable, machineType, guestArchitecture = "qemu-system-x86_64", "q35", "amd64"
-	case "aarch64", "arm64":
+	case architecture.AArch64:
 		executable, machineType, guestArchitecture = "qemu-system-aarch64", "virt", "arm64"
-	default:
-		return "", nil, &ArchitectureError{Architecture: request.Architecture}
 	}
 	if request.MachineType != "" {
 		machineType = request.MachineType
 	}
 	acceleration := "tcg"
-	if guestArchitecture == hostArchitecture {
+	hostISA, hostErr := architecture.Canonical(hostArchitecture)
+	if hostErr != nil {
+		return "", nil, &ArchitectureError{Architecture: hostArchitecture, Cause: hostErr}
+	}
+	if guestISA == hostISA && kvmAvailable {
 		acceleration = "kvm"
 	}
 	if configured := configuredAcceleration(machineType); configured != "" {
@@ -99,7 +118,7 @@ func commandForHost(request StartRequest, qemuRuntime Runtime, hostArchitecture 
 			"-chardev", "file,id=serial-console,path="+qemuRuntime.SerialPath,
 			"-serial", "chardev:serial-console")
 	}
-	if SupportsNetworkHotplug(request) {
+	if supportsNetworkHotplugForHost(request, hostArchitecture) {
 		maxSlots := request.MaxNICSlots
 		if maxSlots == 0 {
 			maxSlots = 8
@@ -125,7 +144,7 @@ func commandForHost(request StartRequest, qemuRuntime Runtime, hostArchitecture 
 			}
 		}
 		device := nicModel + ",addr=" + pciAddress(index) + ",netdev=" + backendID
-		if SupportsNetworkHotplug(request) {
+		if supportsNetworkHotplugForHost(request, hostArchitecture) {
 			deviceID := nic.DeviceID
 			if deviceID == "" {
 				deviceID = "nic-device-" + strconv.Itoa(nic.Slot)
@@ -150,6 +169,21 @@ func commandForHost(request StartRequest, qemuRuntime Runtime, hostArchitecture 
 		args = append(args, "-netdev", usernet, "-device", nicModel+",addr="+pciAddress(len(request.NICs))+",netdev=egress")
 	}
 	return executable, args, nil
+}
+
+func usesAutomaticNativeKVM(request StartRequest, hostArchitecture string) (bool, error) {
+	if configuredAcceleration(request.MachineType) != "" {
+		return false, nil
+	}
+	guestISA, err := architecture.Resolve(request.Architecture, hostArchitecture)
+	if err != nil {
+		return false, err
+	}
+	hostISA, err := architecture.Canonical(hostArchitecture)
+	if err != nil {
+		return false, err
+	}
+	return guestISA == hostISA, nil
 }
 
 func configuredAcceleration(machineType string) string {

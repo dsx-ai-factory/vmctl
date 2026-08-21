@@ -83,6 +83,7 @@ vms:
   gateway: {image: demo/base, nics: [{network: lab}]}
   node:
     image: demo/node
+    arch: arm64
     max_nic_slots: 12
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom
     smbios_manufacturer: Nvidia
@@ -110,6 +111,9 @@ vms:
 	}
 	if got, want := config.VMs["node"].Firmware, filepath.Join(filepath.Dir(path), "OVMF.fd"); got != want {
 		t.Fatalf("firmware path = %q, want %q", got, want)
+	}
+	if got, want := config.VMs["node"].Arch, "aarch64"; got != want {
+		t.Fatalf("architecture = %q, want %q", got, want)
 	}
 	if got, want := config.VMs["node"].NICModel, "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom"; got != want {
 		t.Fatalf("NIC model = %q, want %q", got, want)
@@ -147,6 +151,9 @@ vms:
 	if !strings.Contains(string(normalized), "firmware: "+filepath.Join(filepath.Dir(path), "OVMF.fd")) {
 		t.Fatalf("normalized config did not emit resolved firmware path:\n%s", normalized)
 	}
+	if !strings.Contains(string(normalized), "arch: aarch64") {
+		t.Fatalf("normalized config did not emit architecture:\n%s", normalized)
+	}
 	if !strings.Contains(string(normalized), "nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom") {
 		t.Fatalf("normalized config did not emit NIC model:\n%s", normalized)
 	}
@@ -166,14 +173,16 @@ vms:
 
 func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 	for name, data := range map[string]string{
-		"unknown":          "vms:\n  node: {image: x, surprise: true}\n",
-		"alias":            "vms:\n  node: &node {image: x}\n",
-		"duplicate":        "vms:\n  one: {image: x}\nvms:\n  two: {image: x}\n",
-		"scalar":           "vms:\n  node: {image: 42}\n",
-		"duration":         "vms:\n  node: {image: x, wait_ready: true, ready_timeout: soon}\n",
-		"cycle":            "vms:\n  one: {image: x, depends_on: [two]}\n  two: {image: x, depends_on: [one]}\n",
-		"old builds block": "builds:\n  base: {directory: ./build, tag: demo/base}\n",
-		"old VM build":     "vms:\n  node: {build: base}\n",
+		"unknown":           "vms:\n  node: {image: x, surprise: true}\n",
+		"alias":             "vms:\n  node: &node {image: x}\n",
+		"duplicate":         "vms:\n  one: {image: x}\nvms:\n  two: {image: x}\n",
+		"scalar":            "vms:\n  node: {image: 42}\n",
+		"duration":          "vms:\n  node: {image: x, wait_ready: true, ready_timeout: soon}\n",
+		"architecture":      "vms:\n  node: {image: x, arch: mips}\n",
+		"architecture type": "vms:\n  node: {image: x, arch: 64}\n",
+		"cycle":             "vms:\n  one: {image: x, depends_on: [two]}\n  two: {image: x, depends_on: [one]}\n",
+		"old builds block":  "builds:\n  base: {directory: ./build, tag: demo/base}\n",
+		"old VM build":      "vms:\n  node: {build: base}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writeConfig(t, data)); err == nil {

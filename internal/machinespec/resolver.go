@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/awrenn/vm/internal/architecture"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/guestenv"
@@ -28,9 +29,25 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	if imageSource == "" {
 		imageSource = intentSource
 	}
+	hostArchitecture := input.HostArchitecture
+	if hostArchitecture == "" {
+		hostArchitecture = architecture.X86_64
+	}
+	resolvedArchitecture, err := architecture.Resolve(input.Overrides.Arch, hostArchitecture)
+	if err != nil {
+		received := input.Overrides.Arch
+		if received == "" || strings.EqualFold(strings.TrimSpace(received), "host") {
+			received = hostArchitecture
+		}
+		return ResolvedMachineSpec{}, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "machine architecture is not supported",
+			Fields: []diagnostic.Field{{Label: "machine", Value: input.Name}, {Label: "received architecture", Value: received}, {Label: "supported architectures", Value: "host, x86_64, aarch64"}},
+			Cause:  err,
+		}
+	}
 	resolved := ResolvedMachineSpec{
 		ID: input.ID, Name: input.Name, Stack: input.Stack,
-		Arch: "x86_64", CPUs: 2, MemoryMiB: 2048, MaxNICSlots: domain.DefaultMaxNICSlots,
+		Arch: resolvedArchitecture, CPUs: 2, MemoryMiB: 2048, MaxNICSlots: domain.DefaultMaxNICSlots,
 		VsockCID: input.VsockCID, SSHUser: "vm",
 		NICs:         append([]domain.MachineNIC(nil), input.NICs...),
 		Publications: append([]domain.PortPublication(nil), input.Publications...),
@@ -56,20 +73,35 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	if input.Image != nil {
 		image := input.Image
 		resolved.Image = ImageIdentity{ID: image.ID, Tag: image.Tag, Hash: image.Hash}
-		resolved.Arch = image.Arch
 		resolved.CPUs = image.CPUs
 		resolved.MemoryMiB = image.MemoryMiB
 		resolved.BootOnceNetwork = image.BootOnceNetwork
 		resolved.SSHUser = image.SSHUser
 		resolved.ImageProbes = cloneRegistration(image.Probes)
-		for _, field := range []Field{FieldArch, FieldCPUs, FieldMemory, FieldBootOnceNetwork, FieldSSHUser, FieldProbes} {
+		for _, field := range []Field{FieldCPUs, FieldMemory, FieldBootOnceNetwork, FieldSSHUser, FieldProbes} {
 			resolved.Provenance.Fields[field] = SourceImage
 		}
 		resolved.Provenance.Fields[FieldImage] = imageSource
 	}
 	if input.Overrides.Arch != "" {
-		resolved.Arch = input.Overrides.Arch
 		resolved.Provenance.Fields[FieldArch] = overrideSource
+	}
+	if input.Image != nil && input.Image.Arch != "" {
+		imageArchitecture, imageArchErr := architecture.Canonical(input.Image.Arch)
+		if imageArchErr != nil {
+			return ResolvedMachineSpec{}, &diagnostic.Error{
+				Code: diagnostic.CodeCorrupt, Summary: "image architecture is not supported",
+				Fields: []diagnostic.Field{{Label: "machine", Value: input.Name}, {Label: "image", Value: input.Image.Tag}, {Label: "received architecture", Value: input.Image.Arch}, {Label: "supported architectures", Value: "x86_64, aarch64"}},
+				Cause:  imageArchErr,
+			}
+		}
+		if imageArchitecture != resolved.Arch {
+			return ResolvedMachineSpec{}, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "machine architecture does not match its image",
+				Fields: []diagnostic.Field{{Label: "machine", Value: input.Name}, {Label: "selected architecture", Value: resolved.Arch}, {Label: "image", Value: input.Image.Tag}, {Label: "image architecture", Value: imageArchitecture}},
+				Hint:   fmt.Sprintf("select %s for this machine or use an image built for %s", imageArchitecture, resolved.Arch),
+			}
+		}
 	}
 	if input.Overrides.Firmware != "" {
 		resolved.Firmware = input.Overrides.Firmware

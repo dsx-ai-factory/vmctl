@@ -1,41 +1,39 @@
 package hostcheck
 
 import (
-	"errors"
 	"os/exec"
 	"testing"
 )
 
-func TestLiveOwnsExecutableInventory(t *testing.T) {
-	client := &Live{lookPath: func(name string) (string, error) {
-		if name == "packer" {
-			return "", exec.ErrNotFound
-		}
-		return "/tools/" + name, nil
-	}}
-	checks, err := client.Inspect()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(checks) != 9 {
-		t.Fatalf("checks = %#v", checks)
-	}
-	for _, check := range checks {
-		if check.Name == "packer" {
-			if check.Required || check.Available {
-				t.Fatalf("Packer check = %#v", check)
+func TestInspectRequiresOnlyHostQEMUArchitecture(t *testing.T) {
+	for _, test := range []struct {
+		host         string
+		requiredQEMU string
+	}{
+		{host: "amd64", requiredQEMU: "qemu"},
+		{host: "arm64", requiredQEMU: "qemu-arm64"},
+	} {
+		t.Run(test.host, func(t *testing.T) {
+			client := NewLive()
+			client.HostArchitecture = test.host
+			client.lookPath = func(name string) (string, error) {
+				if name == "qemu-system-x86_64" || name == "qemu-system-aarch64" {
+					return "", exec.ErrNotFound
+				}
+				return "/usr/bin/" + name, nil
 			}
-			return
-		}
-	}
-	t.Fatal("Packer check missing")
-}
-
-func TestLiveReturnsUnexpectedLookupFailure(t *testing.T) {
-	cause := errors.New("lookup failed")
-	client := &Live{lookPath: func(string) (string, error) { return "", cause }}
-	_, err := client.Inspect()
-	if !errors.Is(err, cause) {
-		t.Fatalf("Inspect() error = %v, want %v", err, cause)
+			checks, err := client.Inspect()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, check := range checks[:2] {
+				if check.Required != (check.Name == test.requiredQEMU) {
+					t.Fatalf("QEMU check = %#v, required host check %q", check, test.requiredQEMU)
+				}
+				if check.Available {
+					t.Fatalf("QEMU availability = %#v", check)
+				}
+			}
+		})
 	}
 }

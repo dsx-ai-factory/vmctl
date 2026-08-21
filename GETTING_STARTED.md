@@ -21,9 +21,11 @@ services like an appliance on a physical lab network.
 
 ## 1. Prepare the host
 
-The runtime requires Linux with KVM and vhost-vsock. The checked-in host setup
-supports Debian and Ubuntu, and building `vm` requires `just` and Go 1.25 or
-newer.
+The runtime requires Linux with QEMU and vhost-vsock. KVM is optional but
+strongly preferred: native-ISA guests use it when the current user can open
+`/dev/kvm`, then fall back to slower QEMU software emulation when it is
+unavailable. The checked-in host setup supports Debian and Ubuntu, and building
+`vm` requires `just` and Go 1.25 or newer.
 
 From the repository root, install the host dependencies and build `vm`:
 
@@ -350,8 +352,8 @@ offer/response exchange is complete. `runtime=ready` means the owned WireGuard,
 VXLAN, and bridge attachments were observed; neither label claims that guest
 traffic works. Inspect the details with `vm network pair inspect PAIR_ID`.
 
-For an end-to-end connectivity check, bring up and pair the site A and site B
-stacks in [`examples/cross-node-dhcp`](examples/cross-node-dhcp). Then run this
+For an end-to-end connectivity check, place a DHCP server VM on host A and a
+client VM on host B, attach both to their local paired networks, and run this
 command on host B:
 
 ```sh

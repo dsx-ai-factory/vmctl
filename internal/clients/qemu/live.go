@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	gort "runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -39,12 +41,17 @@ type Live struct {
 	Process    Process
 	Now        func() time.Time
 	Stat       func(string) (os.FileInfo, error)
+	KVMProbe   func() error
+	Warn       func(error)
 }
 
 var _ Client = (*Live)(nil)
 
 func NewLive(runtimeDir string) *Live {
-	return &Live{RuntimeDir: runtimeDir, Runner: execRunner{}, Monitor: newMonitor(), Process: osProcess{}, Now: time.Now}
+	return &Live{
+		RuntimeDir: runtimeDir, Runner: execRunner{}, Monitor: newMonitor(), Process: osProcess{}, Now: time.Now,
+		KVMProbe: probeKVM, Warn: warnKVMFallback,
+	}
 }
 
 type execRunner struct{}
@@ -96,7 +103,30 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			return Runtime{}, err
 		}
 	}
-	executable, arguments, err := command(request, runtime)
+	kvmAvailable := true
+	probeKVMForRequest, err := usesAutomaticNativeKVM(request, gort.GOARCH)
+	if err != nil {
+		received := request.Architecture
+		if received == "" || strings.EqualFold(strings.TrimSpace(received), "host") {
+			received = gort.GOARCH
+		}
+		return Runtime{}, &ArchitectureError{Architecture: received, Cause: err}
+	}
+	if probeKVMForRequest {
+		probe := c.KVMProbe
+		if probe == nil {
+			probe = probeKVM
+		}
+		if probeErr := probe(); probeErr != nil {
+			warn := c.Warn
+			if warn == nil {
+				warn = warnKVMFallback
+			}
+			warn(probeErr)
+			kvmAvailable = false
+		}
+	}
+	executable, arguments, err := commandForHostKVM(request, runtime, gort.GOARCH, kvmAvailable)
 	if err != nil {
 		return Runtime{}, err
 	}
@@ -163,6 +193,23 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		case <-ticker.C:
 		}
 	}
+}
+
+func probeKVM() (returnErr error) {
+	device, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+	if err != nil {
+		return fmt.Errorf("open /dev/kvm: %w", err)
+	}
+	defer func() {
+		if closeErr := device.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close /dev/kvm: %w", closeErr))
+		}
+	}()
+	return nil
+}
+
+func warnKVMFallback(err error) {
+	log.Printf("vm: warning: KVM is unavailable; using QEMU software emulation: %v", err)
 }
 
 func (c *Live) Stop(ctx context.Context, target Target) error {

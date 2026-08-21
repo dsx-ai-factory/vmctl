@@ -18,11 +18,6 @@ provisioning demonstration with two target nodes, one Redfish BMC appliance per
 target, a PXE controller, and a routing/NAT gateway between isolated admin and
 dataplane networks.
 
-[`examples/kubernetes-3-node`](examples/kubernetes-3-node) builds a private
-DHCP/NAT network, one K3s server, and two agents, then verifies the cluster
-through `vm shell`; its supported boundary is recorded in
-[docs/kubernetes-3-node-example.md](docs/kubernetes-3-node-example.md).
-
 The demonstrations are declared as strict YAML stacks. For example:
 
 ```sh
@@ -52,8 +47,9 @@ The host recipe installs QEMU, its PXE ROMs and image tools, Packer, the ISO
 authoring support used by the build templates, a root-owned
 `/usr/local/bin/vm`, and the Ubuntu AppArmor/device-access policy needed for
 rootless namespaces and vsock. It expects Go 1.25 or newer to already be
-installed. Optional aarch64 QEMU and UEFI firmware are available through
-`just install-aarch64`; run `just --list` for individual recipes.
+installed. On an x86_64 host, optional aarch64 QEMU and UEFI firmware are
+available through `just install-aarch64`; run `just --list` for individual
+recipes.
 
 For development without changing host packages:
 
@@ -89,9 +85,12 @@ fallback; repository-local development uses the ignored `.state/` directory.
 The directory contains the internal `state.db` SQLite database and other
 owned runtime assets; callers should not edit the database directly.
 
-Runtime integration requires Linux/KVM plus QEMU. Packer remains an external
-build backend behind an interface. Egress uses QEMU's built-in userspace
-network backend and follows the host routing stack.
+Runtime integration requires Linux plus QEMU and vhost-vsock. KVM is used when
+it is available for the selected native ISA; otherwise `vm` warns and launches
+that guest with QEMU software emulation. Cross-ISA guests always use software
+emulation. Packer remains an external build backend behind an interface.
+Egress uses QEMU's built-in userspace network backend and follows the host
+routing stack.
 
 Stateful commands cross an owner-only local socket to a per-user runtime daemon
 installed by `vm setup`; the daemon is the same binary running as `vm daemon`.
@@ -120,9 +119,9 @@ Any ordinary managed network—including a stack-owned network—can span exactl
 two hosts through a `vm`-managed WireGuard pair and VXLAN segment. Each host
 selects its local network by name; pairing metadata does not live in stack
 YAML. The offline offer/response workflow needs no control plane, and guests
-remain on one flat Ethernet segment without host VLANs or guest-subnet routes. See
-[docs/cross-node-networks.md](docs/cross-node-networks.md) and the
-[`examples/cross-node-dhcp`](examples/cross-node-dhcp) acceptance stack.
+remain on one flat Ethernet segment without host VLANs or guest-subnet routes.
+See [docs/cross-node-networks.md](docs/cross-node-networks.md) and the
+network-only [`examples/stack-pairing`](examples/stack-pairing) stack.
 
 See [docs/design.md](docs/design.md) and
 [docs/simple-pxe-acceptance.md](docs/simple-pxe-acceptance.md) for the agreed contract. Images
@@ -134,18 +133,15 @@ readiness and health checks as described in
 configuration through `/etc/vm/environment`. See
 [docs/project-config.md](docs/project-config.md) for per-project global defaults.
 
-## Reusable network-service images
+## NICo development lab
 
-Reusable VM roles are ordinary Packer build directories declared as stack
-images. Builds remain explicit and publish normal versioned images.
+The NICo lab combines ordinary stack images, exported L2 networks, Multus,
+real NICo BMC/DPU services, and a deliberately small hardware boundary.
 
 ```sh
-vm stack build -f examples/network-services/vm.yaml
-vm stack up -f examples/behavioral-dpu/vm.yaml
+vm stack validate -f examples/nico-local/vm.yaml
 ```
 
-See [examples/network-services](examples/network-services) for the image build
-directories. The [behavioral DPU example](examples/behavioral-dpu) composes its
-endpoint and OVS DPU images across separate host-facing and fabric networks.
-The behavioral DPU and NICo lab fidelity boundary is recorded in
-[docs/dpu-and-nico.md](docs/dpu-and-nico.md).
+The runnable workflow and its external NICo source requirements live in
+[`examples/nico-local`](examples/nico-local). Its fidelity boundary is recorded
+in [docs/dpu-and-nico.md](docs/dpu-and-nico.md).

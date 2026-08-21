@@ -154,6 +154,71 @@ func TestCreateWithoutImageUsesPlatformResources(t *testing.T) {
 	}
 }
 
+func TestCreateUsesHostArchitectureAndNormalizesOverride(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.HostArchitecture = "arm64"
+	c.Store = state.MustNew(t.TempDir())
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"create", "--name", "native"}); code != 0 {
+		t.Fatalf("native create code = %d, stderr = %q", code, stderr.String())
+	}
+	if code := c.Run(t.Context(), []string{"create", "--name", "emulated", "--arch", "x86"}); code != 0 {
+		t.Fatalf("override create code = %d, stderr = %q", code, stderr.String())
+	}
+	native, err := c.Store.Resolve(t.Context(), "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	emulated, err := c.Store.Resolve(t.Context(), "emulated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if native.Arch != "aarch64" || emulated.Arch != "x86_64" {
+		t.Fatalf("resolved architectures = native %q, override %q", native.Arch, emulated.Arch)
+	}
+}
+
+func TestRunAndStackAcceptArchitectureOverrides(t *testing.T) {
+	directory := t.TempDir()
+	configPath := filepath.Join(directory, "vm.yaml")
+	config := `name: isa
+vms:
+  declarative:
+    image: test/arm
+    arch: aarch64
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.HostArchitecture = "amd64"
+	c.Store = state.MustNew(filepath.Join(directory, "state"))
+	c.Reconciler, c.Network = nil, nil
+	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
+	c.Backend = &fakeVMBackend{}
+	publishMachineSpecImageForArch(t, c.Store, "test/arm", "aarch64", false)
+
+	if code := c.Run(t.Context(), []string{"run", "--name", "imperative", "--arch", "aarch", "test/arm"}); code != 0 {
+		t.Fatalf("imperative run code = %d, stderr = %q", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, name := range []string{"imperative", "declarative"} {
+		machine, err := c.Store.Resolve(t.Context(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if machine.Arch != "aarch64" {
+			t.Fatalf("%s architecture = %q", name, machine.Arch)
+		}
+	}
+}
+
 func TestRunResourceDiagnosticRemainsRuntimeError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)
@@ -271,6 +336,10 @@ vms:
 }
 
 func publishMachineSpecImage(t *testing.T, store *state.Store, tag string, bootOnce bool) domain.Image {
+	return publishMachineSpecImageForArch(t, store, tag, "x86_64", bootOnce)
+}
+
+func publishMachineSpecImageForArch(t *testing.T, store *state.Store, tag, arch string, bootOnce bool) domain.Image {
 	t.Helper()
 	disk := filepath.Join(t.TempDir(), "disk.qcow2")
 	if err := os.WriteFile(disk, []byte("test image"), 0o600); err != nil {
@@ -278,7 +347,7 @@ func publishMachineSpecImage(t *testing.T, store *state.Store, tag string, bootO
 	}
 	image, err := store.PublishImage(t.Context(), domain.Image{
 		ID: "11111111-1111-4111-8111-111111111111", Tag: tag,
-		DiskPath: disk, Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
+		DiskPath: disk, Format: "qcow2", Arch: arch, CPUs: 1, MemoryMiB: 512,
 		BootOnceNetwork: bootOnce, SSHUser: "image-user", CreatedAt: time.Now().UTC(),
 	})
 	if err != nil {

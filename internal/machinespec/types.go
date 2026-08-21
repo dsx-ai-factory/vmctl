@@ -61,6 +61,9 @@ type Input struct {
 	Stack    string
 	Source   Source
 	VsockCID uint32
+	// HostArchitecture is a Go or canonical architecture name. Adapters set it
+	// from the runtime host; empty retains x86_64 for dependency-neutral callers.
+	HostArchitecture string
 
 	Image       *domain.Image
 	ImageSource Source

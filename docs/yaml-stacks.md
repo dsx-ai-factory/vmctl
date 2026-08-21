@@ -26,7 +26,7 @@ peers.
 
 Locally built images are declared under `images`, keyed by their image tag;
 each image requires a `build` directory containing `Image.pkr.hcl`. A VM
-requires `image`; it may also set `smbios_manufacturer`, `smbios_product`,
+requires `image`; it may also set `arch`, `smbios_manufacturer`, `smbios_product`,
 `smbios_serial`, `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, `depends_on`,
 and `power_target`.
@@ -34,6 +34,19 @@ and `power_target`.
 builds missing locally declared images, but reports missing external images
 without creating stack resources. Explicit stack values override image
 defaults.
+
+`arch` accepts `host`, `x86_64`, or `aarch64` (plus the `x86`/`amd64` and
+`aarch`/`arm64` aliases). Omitting it selects the host ISA. The selected ISA
+must match the image architecture. Selecting the non-native ISA runs the guest
+through QEMU software emulation; selecting the native ISA uses KVM when
+available and otherwise falls back to software emulation.
+
+```yaml
+vms:
+  bmc:
+    image: demo/bmc-arm
+    arch: aarch64
+```
 
 `firmware` selects the QEMU firmware file for a stack VM. Relative paths are
 resolved from the directory containing the stack file. For example, a host
@@ -202,8 +215,9 @@ machine. The command exits zero only when all report `healthy`; observations
 are diagnostic and do not cause `stack up` to restart or replace machines.
 
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
-[BMC/Redfish stack](../examples/bmc-redfish/vm.yaml), and
-[dual-plane stack](../examples/dual-plane/vm.yaml) are executable examples.
+[BMC/Redfish stack](../examples/bmc-redfish/vm.yaml),
+[network-pairing stack](../examples/stack-pairing/vm.yaml), and
+[NICo lab](../examples/nico-local/vm.yaml) are executable examples.
 There is no special point-to-point network type; examples compose ordinary L2
 networks, guests, explicit environment values, and optional `power_target`
 bindings. Guest environment values are plaintext rather than protected secrets.

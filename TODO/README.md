@@ -32,13 +32,12 @@ Priorities:
 
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
-| [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Vmd runtime daemon; multi-host capacity; QEMU software emulation for the TCG tier | Select the runner and define the first fast and privileged suites. |
+| [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Vmd runtime daemon; multi-host capacity; native and cross-ISA TCG tiers | Select the runner and define the first fast and privileged suites. |
 | [Dynamic machine network attachments](dynamic-network-attachments.md) | in progress | HIGH | Vmd runtime daemon; automated live acceptance; persistent-storage PCI topology | Finish current live evidence, then define daemon-owned live device reconciliation. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Vmd runtime daemon; automated live acceptance | Choose the archive format and privileged-collector boundary. |
 | [External-tool client isolation](external-tool-client-isolation.md) | in progress | HIGH | Vmd runtime daemon; focused live acceptance | Finish the accepted direct-QEMU adapter boundaries and daemon worker ownership. |
 | [Native BMC power requests through vmd](vmd-runtime-daemon.md) | in progress | HIGH | External-tool isolation; dynamic attachments; automated acceptance; state backup; releases | Define crash-idempotent power phases and independent QEMU/network supervision, then run live reboot acceptance. |
 | [Wait for machine readiness](machine-wait.md) | planned | MEDIUM | Existing probe and observation contracts | Decide the late cloud-init observation contract. |
-| [QEMU software-emulation mode](qemu-software-emulation.md) | proposed | MEDIUM | Vmd runtime daemon; automated live acceptance | Decide how accelerator selection is represented in daemon-owned runtime capabilities. |
 | [Releases and compatibility policy](release-and-compatibility.md) | planned | HIGH | Vmd runtime daemon; state backup; automated acceptance | Select the license and first stable public surfaces. |
 | [Reusable guest-image build components](reusable-image-build-components.md) | planned | LOW | Stable image-build and release contracts | Choose whether the first prototype is a VM feature or repository authoring aid. |
 | [Shared stack network references](shared-network-reference-counting.md) | proposed | MEDIUM | Stable stack deployment identity | Select the durable owner/reference identity model. |

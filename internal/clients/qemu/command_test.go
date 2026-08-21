@@ -32,21 +32,29 @@ func TestCommandSelectsAccelerationForHostAndGuestArchitectures(t *testing.T) {
 		name             string
 		hostArchitecture string
 		request          StartRequest
+		kvmAvailable     bool
+		wantExecutable   string
 		wantMachine      string
 		wantCPU          string
 	}{
-		{name: "native amd64", hostArchitecture: "amd64", request: StartRequest{Architecture: "x86_64"}, wantMachine: "q35,accel=kvm", wantCPU: "host"},
-		{name: "emulated arm64", hostArchitecture: "amd64", request: StartRequest{Architecture: "aarch64"}, wantMachine: "virt,accel=tcg", wantCPU: "max"},
-		{name: "native arm64", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64"}, wantMachine: "virt,accel=kvm", wantCPU: "host"},
-		{name: "explicit acceleration", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64", MachineType: "virt,accel=tcg"}, wantMachine: "virt,accel=tcg", wantCPU: "max"},
+		{name: "host defaults to native amd64", hostArchitecture: "amd64", request: StartRequest{}, kvmAvailable: true, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=kvm", wantCPU: "host"},
+		{name: "host defaults to native arm64", hostArchitecture: "arm64", request: StartRequest{Architecture: "host"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=kvm", wantCPU: "host"},
+		{name: "native amd64 without KVM", hostArchitecture: "amd64", request: StartRequest{Architecture: "x86_64"}, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=tcg", wantCPU: "max"},
+		{name: "emulated arm64", hostArchitecture: "amd64", request: StartRequest{Architecture: "aarch64"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=tcg", wantCPU: "max"},
+		{name: "native arm64", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=kvm", wantCPU: "host"},
+		{name: "explicit acceleration", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64", MachineType: "virt,accel=tcg"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=tcg", wantCPU: "max"},
+		{name: "explicit KVM is not replaced", hostArchitecture: "amd64", request: StartRequest{Architecture: "x86_64", MachineType: "q35,accel=kvm"}, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=kvm", wantCPU: "host"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			request := test.request
 			request.Name, request.CPUs, request.MemoryMiB = "node", 1, 512
-			_, args, err := commandForHost(request, Runtime{}, test.hostArchitecture)
+			executable, args, err := commandForHostKVM(request, Runtime{}, test.hostArchitecture, test.kvmAvailable)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if executable != test.wantExecutable {
+				t.Fatalf("QEMU executable = %q, want %q", executable, test.wantExecutable)
 			}
 			joined := strings.Join(args, " ")
 			for _, want := range []string{"-machine " + test.wantMachine, "-cpu " + test.wantCPU} {

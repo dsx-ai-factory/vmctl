@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -66,6 +67,7 @@ type CLI struct {
 	HostReadiness     HostReadinessInspector
 	DaemonSetup       UserDaemonSetupManager
 	DaemonServer      UserDaemonServer
+	HostArchitecture  string
 	networkRuntimes   *vmnetwork.RuntimeServices
 }
 
@@ -111,7 +113,8 @@ func New(stdout, stderr io.Writer) *CLI {
 	c := &CLI{
 		Stdin: os.Stdin, Stdout: trackedStdout, Stderr: trackedStderr,
 		stdout: trackedStdout, stderr: trackedStderr,
-		Backend: qemuBackend, Console: qemuBackend,
+		HostArchitecture: runtime.GOARCH,
+		Backend:          qemuBackend, Console: qemuBackend,
 		Network: defaultNetworkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewCloner(toolqemuimg.NewLive()),
 		Dialer: dialer, ShellSSH: toolssh.NewLive(os.Stdin, trackedStdout, trackedStderr),

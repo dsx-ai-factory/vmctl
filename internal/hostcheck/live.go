@@ -4,21 +4,24 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 )
 
 type Live struct {
-	lookPath func(string) (string, error)
+	lookPath         func(string) (string, error)
+	HostArchitecture string
 }
 
 var _ Client = (*Live)(nil)
 
-func NewLive() *Live { return &Live{lookPath: exec.LookPath} }
+func NewLive() *Live { return &Live{lookPath: exec.LookPath, HostArchitecture: runtime.GOARCH} }
 
 func (c *Live) Inspect() ([]Check, error) {
 	lookup := c.lookPath
 	if lookup == nil {
 		lookup = exec.LookPath
 	}
+	requirements := requirementsForHost(c.HostArchitecture)
 	checks := make([]Check, 0, len(requirements))
 	for _, requirement := range requirements {
 		path, err := lookup(requirement.Executable)
@@ -34,9 +37,9 @@ func (c *Live) Inspect() ([]Check, error) {
 	return checks, nil
 }
 
-var requirements = []Check{
+var baseRequirements = []Check{
 	{Name: "qemu", Executable: "qemu-system-x86_64", Required: true},
-	{Name: "qemu-arm64", Executable: "qemu-system-aarch64", Required: true},
+	{Name: "qemu-arm64", Executable: "qemu-system-aarch64"},
 	{Name: "qemu-img", Executable: "qemu-img", Required: true},
 	{Name: "ssh", Executable: "ssh", Required: true},
 	{Name: "ip", Executable: "ip", Required: true},
@@ -44,4 +47,14 @@ var requirements = []Check{
 	{Name: "nsenter", Executable: "nsenter", Required: true},
 	{Name: "wireguard", Executable: "wg", Required: true},
 	{Name: "packer", Executable: "packer", Required: false},
+}
+
+func requirementsForHost(hostArchitecture string) []Check {
+	requirements := append([]Check(nil), baseRequirements...)
+	switch hostArchitecture {
+	case "aarch", "aarch64", "arm64":
+		requirements[0].Required = false
+		requirements[1].Required = true
+	}
+	return requirements
 }

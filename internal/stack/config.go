@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/awrenn/vm/internal/architecture"
 	vmbuild "github.com/awrenn/vm/internal/build"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/guestenv"
@@ -40,6 +41,7 @@ type NetworkConfig struct {
 
 type VMConfig struct {
 	Image              string                  `yaml:"image,omitempty"`
+	Arch               string                  `yaml:"arch,omitempty"`
 	NICModel           string                  `yaml:"nic_model,omitempty"`
 	SMBIOSManufacturer string                  `yaml:"smbios_manufacturer,omitempty"`
 	SMBIOSProduct      string                  `yaml:"smbios_product,omitempty"`
@@ -230,6 +232,13 @@ func decode(abs string, data []byte) (Config, error) {
 		config.Networks[name] = network
 	}
 	for name, vm := range config.VMs {
+		if vm.Arch != "" {
+			selectedArchitecture, archErr := architecture.Selection(vm.Arch)
+			if archErr != nil {
+				return Config{}, fmt.Errorf("VM %q architecture: %w", name, archErr)
+			}
+			vm.Arch = selectedArchitecture
+		}
 		if vm.Firmware != "" {
 			vm.Firmware = resolvePath(base, vm.Firmware)
 		}
@@ -304,7 +313,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name":  true,
 		"build": true, "image": true, "network": true,
-		"ip": true, "mac": true, "nic_model": true, "smbios_manufacturer": true, "smbios_product": true, "smbios_serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
+		"ip": true, "mac": true, "arch": true, "nic_model": true, "smbios_manufacturer": true, "smbios_product": true, "smbios_serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
@@ -396,6 +405,9 @@ func (c Config) Validate() error {
 	for name, vm := range c.VMs {
 		if vm.Image == "" {
 			return fmt.Errorf("VM %q requires image", name)
+		}
+		if _, err := architecture.Selection(vm.Arch); err != nil {
+			return fmt.Errorf("VM %q architecture: %w", name, err)
 		}
 		if _, err := vm.ResolveEnv(func(string) (string, bool) { return "", true }); err != nil {
 			return fmt.Errorf("VM %q env: %w", name, err)

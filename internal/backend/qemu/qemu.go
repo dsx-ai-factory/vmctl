@@ -251,7 +251,7 @@ func runtimeTarget(machine domain.Machine) (toolqemu.Target, error) {
 func startDiagnostic(machine domain.Machine, err error) error {
 	var architecture *toolqemu.ArchitectureError
 	if errors.As(err, &architecture) {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine architecture is not supported", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "received architecture", Value: architecture.Architecture}, {Label: "supported architectures", Value: "x86_64, amd64, aarch64, arm64"}}, Cause: err}
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine architecture is not supported", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "received architecture", Value: architecture.Architecture}, {Label: "supported architectures", Value: "host, x86_64, aarch64"}}, Cause: err}
 	}
 	var path *toolqemu.PathError
 	if errors.As(err, &path) {

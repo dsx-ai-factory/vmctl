@@ -40,6 +40,7 @@ type runOptions struct {
 	waitReady      bool
 	readyTimeout   time.Duration
 	attach         bool
+	arch           string
 	cpus           int
 	memory         int
 	maxNICSlots    int
@@ -95,10 +96,11 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 	}
 	resolved, err := machinespec.Resolve(machinespec.Input{
 		ID: id, Name: options.name, Source: machinespec.SourceCommand, VsockCID: vsock.CIDForID(id),
-		Image: &image, ImageSource: machinespec.SourceCommand,
+		HostArchitecture: c.HostArchitecture,
+		Image:            &image, ImageSource: machinespec.SourceCommand,
 		NICs: nics, Publications: parsedPublications,
 		Overrides: machinespec.Overrides{
-			CPUs: options.cpus, MemoryMiB: options.memory, MaxNICSlots: options.maxNICSlots, MaxNICSlotsSet: options.maxNICSlotsSet, AllowEgress: options.allowEgress,
+			Arch: options.arch, CPUs: options.cpus, MemoryMiB: options.memory, MaxNICSlots: options.maxNICSlots, MaxNICSlotsSet: options.maxNICSlotsSet, AllowEgress: options.allowEgress,
 			ProbeOverride: probeOverride, Source: machinespec.SourceCommand,
 		},
 	})
@@ -497,7 +499,8 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 	intentSource := machinespec.SourceCommand
 	resolved, err := machinespec.Resolve(machinespec.Input{
 		ID: id, Name: options.name, Source: intentSource, VsockCID: vsock.CIDForID(id),
-		Image: registeredImage, ImageSource: intentSource,
+		HostArchitecture: c.HostArchitecture,
+		Image:            registeredImage, ImageSource: intentSource,
 		NICs: nics,
 		Overrides: machinespec.Overrides{
 			Arch: options.arch, CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,

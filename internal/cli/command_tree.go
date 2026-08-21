@@ -200,7 +200,7 @@ func machineAttachmentOptions() []urfavecli.Flag {
 func (c *CLI) createCommand() *urfavecli.Command {
 	options := append(machineAttachmentOptions(),
 		stringOption("image", "", "image tag or ID"),
-		stringOption("arch", "", "machine architecture override"),
+		stringOption("arch", "", "machine architecture: host, x86_64, or aarch64"),
 		intOption("cpus", 0, "virtual CPU override"),
 		intOption("memory", 0, "memory override in MiB"),
 		boolOption("allow-egress", "add a host-provided egress NIC"),
@@ -224,6 +224,7 @@ func (c *CLI) runCommand() *urfavecli.Command {
 		boolOption("wait-ready", "wait for guest readiness"),
 		durationOption("ready-timeout", 30*time.Minute, "maximum guest readiness wait"),
 		boolOption("attach", "attach to the machine console"),
+		stringOption("arch", "", "machine architecture: host, x86_64, or aarch64"),
 		intOption("cpus", 0, "virtual CPU override"),
 		intOption("memory", 0, "memory override in MiB"),
 		intOption("max-nic-slots", 0, "maximum managed NIC attachments (default 8)"),
@@ -233,7 +234,7 @@ func (c *CLI) runCommand() *urfavecli.Command {
 			name: command.String("name"), networks: command.StringSlice("network"), ips: command.StringSlice("ip"),
 			macs: command.StringSlice("mac"), publications: command.StringSlice("publish"), allowEgress: command.Bool("allow-egress"),
 			probesFile: command.String("probes-file"), waitReady: command.Bool("wait-ready"), readyTimeout: command.Duration("ready-timeout"),
-			attach: command.Bool("attach"), cpus: command.Int("cpus"), memory: command.Int("memory"),
+			attach: command.Bool("attach"), arch: command.String("arch"), cpus: command.Int("cpus"), memory: command.Int("memory"),
 			maxNICSlots: command.Int("max-nic-slots"), maxNICSlotsSet: command.IsSet("max-nic-slots"),
 		})
 	}, options...)

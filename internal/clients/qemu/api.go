@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"time"
+
+	"github.com/awrenn/vm/internal/architecture"
 )
 
 type Client interface {
@@ -148,12 +151,18 @@ func (e *PathError) Unwrap() error { return e.Cause }
 
 type ArchitectureError struct {
 	Architecture string
+	Cause        error
 }
 
 func (e *ArchitectureError) Error() string {
 	return fmt.Sprintf("%v: %s", ErrUnsupportedArch, e.Architecture)
 }
-func (e *ArchitectureError) Unwrap() error { return ErrUnsupportedArch }
+func (e *ArchitectureError) Unwrap() []error {
+	if e.Cause == nil {
+		return []error{ErrUnsupportedArch}
+	}
+	return []error{ErrUnsupportedArch, e.Cause}
+}
 
 type StartError struct {
 	Executable string
@@ -213,8 +222,12 @@ type Action struct {
 const NetworkTopologyVersion = 1
 
 func SupportsNetworkHotplug(request StartRequest) bool {
-	architecture := request.Architecture
-	if architecture != "" && architecture != "x86_64" && architecture != "amd64" {
+	return supportsNetworkHotplugForHost(request, runtime.GOARCH)
+}
+
+func supportsNetworkHotplugForHost(request StartRequest, hostArchitecture string) bool {
+	guestArchitecture, err := architecture.Resolve(request.Architecture, hostArchitecture)
+	if err != nil || guestArchitecture != architecture.X86_64 {
 		return false
 	}
 	if request.MachineType != "" && request.MachineType != "q35" {

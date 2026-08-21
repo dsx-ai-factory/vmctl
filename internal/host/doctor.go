@@ -78,8 +78,11 @@ func (i Inspector) Checks() ([]Check, error) {
 		Detail:   fmt.Sprintf("host operating system is %s", i.GOOS),
 	}}
 
-	for _, device := range []struct{ name, path string }{{"kvm", "/dev/kvm"}, {"vsock", "/dev/vhost-vsock"}} {
-		check, err := i.device(device.name, device.path, true)
+	for _, device := range []struct {
+		name, path string
+		required   bool
+	}{{"kvm", "/dev/kvm", false}, {"vsock", "/dev/vhost-vsock", true}} {
+		check, err := i.device(device.name, device.path, device.required)
 		if err != nil {
 			return nil, err
 		}

@@ -52,7 +52,10 @@ Production setup installs the currently running executable as
 `/usr/local/bin/vm`, installs the runtime dependency set, writes and reloads an
 executable-specific AppArmor profile, installs a persistent udev ACL rule,
 loads `vhost_vsock` when module loading is available, and grants immediate
-read/write access to existing `/dev/kvm` and `/dev/vhost-vsock` devices.
+read/write access to existing `/dev/kvm` and `/dev/vhost-vsock` devices. KVM is
+an optional acceleration capability: `vm doctor` reports it, but a missing or
+inaccessible `/dev/kvm` does not make the host unready because native guests
+can use QEMU software emulation. The vhost-vsock device remains required.
 
 Development mode authorizes the absolute path of the currently running binary
 without replacing `/usr/local/bin/vm`:

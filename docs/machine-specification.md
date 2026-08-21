@@ -22,8 +22,8 @@ does not erase a lower value unless stated otherwise.
 | --- | --- | --- | --- |
 | machine identity and owner | generated UUID; CLI or stack machine name; stack ownership when applicable | command and stack adapters require a non-empty name; catalog registration rechecks UUID, name, and ownership conflicts | `ID`, `Name`, `Stack`; stack adoption checks ownership before reuse |
 | image identity | explicit CLI or stack selection | the catalog resolves tag, UUID, or hash before canonical resolution | `Image`, `BackingImageID`, `BackingImageHash`; stack drift compares the complete resolved identity and backing hash |
-| architecture | platform `x86_64`; image metadata; `create --arch` | the final resource specification retains the normalized string supplied by the selected source | `Arch`; stack drift compares the resolved value |
-| machine type, CPU model, SMBIOS manufacturer, product, and serial, NIC model, firmware | platform empty; stack `smbios_manufacturer`, `smbios_product`, `smbios_serial`, `nic_model`, and `firmware` overrides | QEMU selects an architecture-appropriate machine and `virtio-net-pci` NIC by default. Native guests use KVM with the `host` CPU; guests whose architecture differs from the vmctl host use TCG with the `max` CPU. An explicit machine `accel=` option takes precedence. SMBIOS values are mirrored into the system and baseboard records and must not contain commas or newlines; relative firmware paths resolve from the stack file directory | matching `domain.Machine` fields; stack drift compares every resolved value |
+| architecture | host ISA; stack `arch`; `create --arch` or `run --arch` | empty or `host` selects the host ISA. `x86`, `x86_64`, and `amd64` normalize to `x86_64`; `aarch`, `aarch64`, and `arm64` normalize to `aarch64`. The selected ISA must match image metadata, so cross-ISA execution is intentional rather than inferred from an image. | canonical `Arch`; stack drift compares the resolved value |
+| machine type, CPU model, SMBIOS manufacturer, product, and serial, NIC model, firmware | platform empty; stack `smbios_manufacturer`, `smbios_product`, `smbios_serial`, `nic_model`, and `firmware` overrides | QEMU selects an architecture-appropriate machine and `virtio-net-pci` NIC by default. Native guests use KVM with the `host` CPU when `/dev/kvm` is usable. A missing or inaccessible KVM device emits a warning and selects TCG with the `max` CPU; cross-ISA guests also use TCG. An explicit machine `accel=` option takes precedence and is never replaced by the automatic probe. SMBIOS values are mirrored into the system and baseboard records and must not contain commas or newlines; relative firmware paths resolve from the stack file directory. | matching `domain.Machine` fields; stack drift compares every resolved value |
 | CPU count and memory | platform 2 CPUs and 2048 MiB; image metadata; non-zero stack/CLI override | both resolved values must be greater than zero; a negative explicit value reaches the same resolved-resource diagnostic | `CPUs`, `MemoryMiB`; stack drift compares effective values whether inherited or explicitly overridden |
 | maximum managed NIC slots | platform 8; stack `max_nic_slots`; `run --max-nic-slots` | must be from 1 through 16 and at least the declared managed NIC count; the egress NIC is excluded | `MaxNICSlots`; stack drift compares the resolved capacity |
 | NIC attachments | CLI or normalized stack NIC order after every network reference is canonicalized | CIDRs and MACs normalize at the adapter; networks cannot repeat; each attachment receives a stable identity and lowest available slot; catalog registration rechecks MAC conflicts | ordered `NICs` with stable `AttachmentID` and `Slot`; stack drift compares the complete canonical attachment values |
@@ -45,6 +45,16 @@ precedence, provenance, and cross-field validation. It depends only on domain
 values and the established guest-environment and probe normalization helpers;
 it does not depend on CLI, stack, lifecycle, or state
 packages.
+
+The imperative architecture override is available on both creation paths:
+
+```sh
+vm create --name arm-node --image demo/arm --arch aarch64
+vm run --name arm-node --arch aarch64 demo/arm
+```
+
+On an x86_64 host these commands use `qemu-system-aarch64` with TCG. On an
+aarch64 host, omitting `--arch` selects aarch64 and uses KVM when available.
 
 The imperative and stack adapters each resolve their surface-specific
 references and network attachments, then invoke the same resolver. One mapper converts the result into the

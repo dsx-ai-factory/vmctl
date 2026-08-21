@@ -16,8 +16,8 @@ repeatable automation so regressions are found before release.
 - Define fast, privileged single-host, nightly, and multi-host acceptance tiers.
 - Run all VM operations through `build/bin/vm --state-dir .state`.
 - Automate disposable state, bounded deadlines, diagnostics, and cleanup.
-- Exercise KVM where available and explicit TCG after the software-emulation
-  plan is implemented.
+- Exercise native KVM where available, native fallback without `/dev/kvm`, and
+  cross-ISA TCG.
 - Retain machine-readable results and redacted failure artifacts.
 - Add migration, interruption, restart, and stale-runtime scenarios.
 - Link durable acceptance claims to accepted run identities.

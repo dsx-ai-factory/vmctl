@@ -88,6 +88,55 @@ func TestResolveRetainsImageResources(t *testing.T) {
 	}
 }
 
+func TestResolveUsesHostArchitectureAndNormalizesOverrides(t *testing.T) {
+	resolved, err := Resolve(Input{ID: "machine-id", Name: "native", HostArchitecture: "arm64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Arch != "aarch64" || resolved.Provenance.Fields[FieldArch] != SourcePlatform {
+		t.Fatalf("host architecture/source = %q/%q", resolved.Arch, resolved.Provenance.Fields[FieldArch])
+	}
+
+	resolved, err = Resolve(Input{
+		ID: "machine-id", Name: "emulated", HostArchitecture: "arm64", Source: SourceCommand,
+		Overrides: Overrides{Arch: "x86", Source: SourceCommand},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Arch != "x86_64" || resolved.Provenance.Fields[FieldArch] != SourceCommand {
+		t.Fatalf("override architecture/source = %q/%q", resolved.Arch, resolved.Provenance.Fields[FieldArch])
+	}
+}
+
+func TestResolveRejectsImageArchitectureMismatch(t *testing.T) {
+	_, err := Resolve(Input{
+		ID: "machine-id", Name: "node", HostArchitecture: "amd64",
+		Image: &domain.Image{Tag: "arm/base", Arch: "aarch64", CPUs: 1, MemoryMiB: 512},
+	})
+	want := "machine architecture does not match its image\n" +
+		"  machine: node\n" +
+		"  selected architecture: x86_64\n" +
+		"  image: arm/base\n" +
+		"  image architecture: aarch64\n" +
+		"  hint: select aarch64 for this machine or use an image built for x86_64"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Resolve error = %q, want %q", err, want)
+	}
+}
+
+func TestResolveRejectsUnsupportedArchitectureExactly(t *testing.T) {
+	_, err := Resolve(Input{ID: "machine-id", Name: "node", HostArchitecture: "amd64", Overrides: Overrides{Arch: "mips"}})
+	want := "machine architecture is not supported\n" +
+		"  machine: node\n" +
+		"  received architecture: mips\n" +
+		"  supported architectures: host, x86_64, aarch64\n" +
+		"  system error: unsupported machine architecture: mips"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Resolve error = %q, want %q", err, want)
+	}
+}
+
 func TestResolveRejectsSMBIOSOptionInjection(t *testing.T) {
 	_, err := Resolve(Input{
 		ID: "machine-id", Name: "node",
