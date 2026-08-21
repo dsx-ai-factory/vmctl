@@ -27,6 +27,17 @@
   readiness, and domain logic outside `internal/clients/`, even when tests use
   mocks or dry-run implementations for that logic.
 
+## Stack YAML schema
+
+- Obtain explicit approval from the repository author before adding, removing,
+  renaming, moving, or nesting any stack YAML field, or changing a field's type,
+  default, required/optional status, validation, or meaning.
+- Present the exact proposed YAML shape and identify where every affected field
+  belongs before implementation. Include compatibility or migration behavior
+  for existing stack files in the approval request.
+- After approval, keep the parser, normalized output, validation, documentation,
+  examples, and tests aligned with the approved schema.
+
 ## Version control
 
 - Do not push commits or branches automatically. Run `git push` only when the

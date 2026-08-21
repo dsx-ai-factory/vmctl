@@ -40,13 +40,17 @@ func (c *CLI) resolveStackMachineSpec(
 	if vm.MaxNICSlots != nil {
 		maxNICSlots = *vm.MaxNICSlots
 	}
+	smbios := vmstack.SMBIOSConfig{}
+	if vm.SMBIOS != nil {
+		smbios = *vm.SMBIOS
+	}
 	return machinespec.Resolve(machinespec.Input{
 		ID: machineID, Name: name, Stack: config.Name, Source: machinespec.SourceStack,
 		VsockCID: vsock.CIDForID(machineID), HostArchitecture: c.HostArchitecture,
 		Image: image, ImageSource: machinespec.SourceStack,
 		NICs: nics, Publications: publications,
 		Overrides: machinespec.Overrides{
-			Arch: vm.Arch, NICModel: vm.NICModel, SMBIOSManufacturer: vm.SMBIOSManufacturer, SMBIOSProduct: vm.SMBIOSProduct, SMBIOSSerial: vm.SMBIOSSerial, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB,
+			Arch: vm.Arch, NICModel: vm.NICModel, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB,
 			MaxNICSlots: maxNICSlots, MaxNICSlotsSet: vm.MaxNICSlots != nil, AllowEgress: vm.AllowEgress,
 			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
 		},

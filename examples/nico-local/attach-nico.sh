@@ -85,11 +85,6 @@ for service in nico-pxe-external nico-pxe-external-80; do
   kube annotate service "$service" -n nico-system \
     metallb.universe.tf/loadBalancerIPs=192.168.49.201 --overwrite >/dev/null
 done
-if ! kube get service nico-pxe-external -n nico-system -o json |
-  jq -e 'any(.spec.ports[]; .name == "tftp" and .port == 69 and .protocol == "UDP")' >/dev/null; then
-  kube patch service nico-pxe-external -n nico-system --type json -p \
-    '[{"op":"add","path":"/spec/ports/-","value":{"name":"tftp","port":69,"protocol":"UDP","targetPort":69}}]' >/dev/null
-fi
 
 pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" \
   '.spec.template.spec.initContainers[0].image = $image |
@@ -111,6 +106,7 @@ kube get configmap nico-pxe-env-config -n nico-system -o json |
 
 dhcp_image=$(kube get deployment nico-dhcp -n nico-system -o jsonpath='{.spec.template.spec.containers[0].image}')
 sed "s|NICO_DHCP_IMAGE|$dhcp_image|" "$example_dir/k8s/dhcp-relay.yaml" | kube apply -f -
+kube rollout restart deployment/nico-local-dhcp-relay -n nico-system >/dev/null
 
 update_attachment() {
   deployment=$1

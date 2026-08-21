@@ -40,25 +40,29 @@ type NetworkConfig struct {
 }
 
 type VMConfig struct {
-	Image              string                  `yaml:"image,omitempty"`
-	Arch               string                  `yaml:"arch,omitempty"`
-	NICModel           string                  `yaml:"nic_model,omitempty"`
-	SMBIOSManufacturer string                  `yaml:"smbios_manufacturer,omitempty"`
-	SMBIOSProduct      string                  `yaml:"smbios_product,omitempty"`
-	SMBIOSSerial       string                  `yaml:"smbios_serial,omitempty"`
-	Firmware           string                  `yaml:"firmware,omitempty"`
-	CPUs               int                     `yaml:"cpus,omitempty"`
-	MemoryMiB          int                     `yaml:"memory_mib,omitempty"`
-	MaxNICSlots        *int                    `yaml:"max_nic_slots,omitempty"`
-	NICs               []NICConfig             `yaml:"nics,omitempty"`
-	AllowEgress        bool                    `yaml:"allow_egress,omitempty"`
-	Publish            []PortPublicationConfig `yaml:"publish,omitempty"`
-	Env                map[string]EnvValue     `yaml:"env,omitempty"`
-	WaitReady          bool                    `yaml:"wait_ready,omitempty"`
-	ReadyTimeout       string                  `yaml:"ready_timeout,omitempty"`
-	Probes             *ProbeConfig            `yaml:"probes,omitempty"`
-	DependsOn          []string                `yaml:"depends_on,omitempty"`
-	PowerTarget        string                  `yaml:"power_target,omitempty"`
+	Image        string                  `yaml:"image,omitempty"`
+	Arch         string                  `yaml:"arch,omitempty"`
+	SMBIOS       *SMBIOSConfig           `yaml:"smbios,omitempty"`
+	NICModel     string                  `yaml:"nic_model,omitempty"`
+	Firmware     string                  `yaml:"firmware,omitempty"`
+	CPUs         int                     `yaml:"cpus,omitempty"`
+	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
+	MaxNICSlots  *int                    `yaml:"max_nic_slots,omitempty"`
+	NICs         []NICConfig             `yaml:"nics,omitempty"`
+	AllowEgress  bool                    `yaml:"allow_egress,omitempty"`
+	Publish      []PortPublicationConfig `yaml:"publish,omitempty"`
+	Env          map[string]EnvValue     `yaml:"env,omitempty"`
+	WaitReady    bool                    `yaml:"wait_ready,omitempty"`
+	ReadyTimeout string                  `yaml:"ready_timeout,omitempty"`
+	Probes       *ProbeConfig            `yaml:"probes,omitempty"`
+	DependsOn    []string                `yaml:"depends_on,omitempty"`
+	PowerTarget  string                  `yaml:"power_target,omitempty"`
+}
+
+type SMBIOSConfig struct {
+	Manufacturer string `yaml:"manufacturer,omitempty"`
+	Product      string `yaml:"product,omitempty"`
+	Serial       string `yaml:"serial,omitempty"`
 }
 
 type PortPublicationConfig struct {
@@ -203,6 +207,9 @@ func decode(abs string, data []byte) (Config, error) {
 	if err := rejectAliases(&document); err != nil {
 		return Config{}, err
 	}
+	if err := validateSMBIOSMappings(&document); err != nil {
+		return Config{}, err
+	}
 	if err := rejectCoercedStrings(&document); err != nil {
 		return Config{}, err
 	}
@@ -309,11 +316,46 @@ func rejectAliases(node *yaml.Node) error {
 	return nil
 }
 
+func validateSMBIOSMappings(document *yaml.Node) error {
+	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+		return nil
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	for index := 0; index+1 < len(root.Content); index += 2 {
+		if root.Content[index].Value != "vms" {
+			continue
+		}
+		vms := root.Content[index+1]
+		if vms.Kind != yaml.MappingNode {
+			return nil
+		}
+		for vmIndex := 0; vmIndex+1 < len(vms.Content); vmIndex += 2 {
+			name, vm := vms.Content[vmIndex].Value, vms.Content[vmIndex+1]
+			if vm.Kind != yaml.MappingNode {
+				continue
+			}
+			for fieldIndex := 0; fieldIndex+1 < len(vm.Content); fieldIndex += 2 {
+				if vm.Content[fieldIndex].Value != "smbios" {
+					continue
+				}
+				value := vm.Content[fieldIndex+1]
+				if value.Tag == "!!null" || value.Kind == yaml.MappingNode && len(value.Content) == 0 {
+					return fmt.Errorf("line %d: VM %q smbios must set at least one of manufacturer, product, or serial", value.Line, name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name":  true,
 		"build": true, "image": true, "network": true,
-		"ip": true, "mac": true, "arch": true, "nic_model": true, "smbios_manufacturer": true, "smbios_product": true, "smbios_serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
+		"ip": true, "mac": true, "arch": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
@@ -405,6 +447,9 @@ func (c Config) Validate() error {
 	for name, vm := range c.VMs {
 		if vm.Image == "" {
 			return fmt.Errorf("VM %q requires image", name)
+		}
+		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" {
+			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, or serial", name)
 		}
 		if _, err := architecture.Selection(vm.Arch); err != nil {
 			return fmt.Errorf("VM %q architecture: %w", name, err)

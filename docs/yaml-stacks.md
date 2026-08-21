@@ -26,8 +26,8 @@ peers.
 
 Locally built images are declared under `images`, keyed by their image tag;
 each image requires a `build` directory containing `Image.pkr.hcl`. A VM
-requires `image`; it may also set `arch`, `smbios_manufacturer`, `smbios_product`,
-`smbios_serial`, `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
+requires `image`; it may also set `arch`, `smbios`, `nic_model`, `firmware`,
+`cpus`, `memory_mib`, `max_nic_slots`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, `depends_on`,
 and `power_target`.
 `vm stack build` explicitly builds images declared by the stack. `stack up`
@@ -64,13 +64,24 @@ vms:
 For example, an OVMF guest can load an installed UEFI iPXE option ROM with
 `nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom`.
 
-`smbios_manufacturer`, `smbios_product`, and `smbios_serial` set the QEMU
-system and baseboard information exposed to the guest. Mirroring the values
+The optional `smbios` mapping accepts `manufacturer`, `product`, and `serial`;
+when present, it must set at least one of them. These values set the QEMU system
+and baseboard information exposed to the guest. Mirroring the values
 into both SMBIOS records lets software identify a modeled platform through
 either the DMI system or baseboard fields. For example, manufacturer `Nvidia`
 and product `BlueField-3 DPU` make NICo Scout inventory a DPU, while the serial
 participates in its stable machine identity. Commas and newlines are rejected
 because QEMU uses commas to separate SMBIOS option fields.
+
+```yaml
+vms:
+  dpu:
+    image: demo/dpu
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000010003
+```
 
 The selected SMBIOS manufacturer, product, serial, firmware, and NIC model are immutable machine configuration. Changing any requires
 tearing down and recreating the stack VM.

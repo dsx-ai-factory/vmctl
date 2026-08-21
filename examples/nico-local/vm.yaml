@@ -57,9 +57,10 @@ vms:
   nico-local-dpu-1:
     image: nico-local/dpu-target
     arch: aarch64
-    smbios_manufacturer: Nvidia
-    smbios_product: BlueField-3 DPU
-    smbios_serial: MT020000010003
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000010003
     nic_model: virtio-net-pci
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     nics:
@@ -192,9 +193,10 @@ vms:
   nico-local-dpu-2:
     image: nico-local/dpu-target
     arch: aarch64
-    smbios_manufacturer: Nvidia
-    smbios_product: BlueField-3 DPU
-    smbios_serial: MT020000020003
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000020003
     nic_model: virtio-net-pci
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     nics:
@@ -327,9 +329,10 @@ vms:
   nico-local-dpu-3:
     image: nico-local/dpu-target
     arch: aarch64
-    smbios_manufacturer: Nvidia
-    smbios_product: BlueField-3 DPU
-    smbios_serial: MT020000030003
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000030003
     nic_model: virtio-net-pci
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     nics:

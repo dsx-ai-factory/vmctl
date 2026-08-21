@@ -41,12 +41,6 @@ kube rollout status deployment/nico-local-dhcp-relay -n nico-system --timeout=2m
   echo "nico-pxe CARBIDE_STATIC_PXE_URL is not the chart PXE .201 VIP" >&2
   exit 1
 }
-kube get service nico-pxe-external -n nico-system -o json |
-  jq -e 'any(.spec.ports[]; .name == "tftp" and .port == 69 and .protocol == "UDP")' >/dev/null || {
-  echo "nico-pxe-external does not expose the local TFTP sidecar on UDP/69" >&2
-  exit 1
-}
-
 site_config=$(kube get configmap nico-api-site-config-files -n nico-system \
   -o jsonpath='{.data.nico-api-site-config\.toml}')
 printf '%s\n' "$site_config" | grep -Eq '^tpm_required[[:space:]]*=[[:space:]]*false$' || {

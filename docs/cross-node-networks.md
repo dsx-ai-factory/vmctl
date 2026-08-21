@@ -22,9 +22,9 @@ vm network create --mtu 1300 fabric
 vm network create --mtu 1300 remote-fabric
 ```
 
-The checked-in [`examples/stack-pairing`](../examples/stack-pairing) stack is a
-network-only alternative. [`examples/cross-node-dhcp`](../examples/cross-node-dhcp)
-provides a full two-host guest acceptance scenario.
+The checked-in [`examples/stack-pairing`](../examples/stack-pairing) stack
+provides the network-only offer/response shape. Guest addressing and traffic
+verification remain explicit operator steps.
 
 Pairing automatically derives a shared segment UUID and collision-checked
 24-bit VNI from the pair identity. VXLAN uses UDP port `4789`. These transport
@@ -164,9 +164,8 @@ indicated. The command prints repair commands but never applies them.
 
 ## Verify guest traffic
 
-For end-to-end proof, bring up the site A and site B stacks in
-[`examples/cross-node-dhcp`](../examples/cross-node-dhcp), pair each local
-`fabric` network, and run on host B:
+For end-to-end proof, attach a DHCP server VM on host A and a client VM on host
+B to their paired `fabric` networks, then run on host B:
 
 ```sh
 vm shell l2-dhcp-client -- ip -4 -o address show

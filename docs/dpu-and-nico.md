@@ -1,61 +1,49 @@
-# Behavioral DPU and NICo acceptance
+# NICo local lab fidelity boundary
 
-The repository supports a behavioral DPU forwarding example and a NICo
-end-to-end virtual lab. These examples validate control-plane ownership,
-failure behavior, and Ethernet forwarding with ordinary QEMU guests. They do
-not claim BlueField hardware emulation.
+[`examples/nico-local`](../examples/nico-local) connects twelve local VMs to
+an existing NICo development cluster. Three systems each contain a host, an
+arm64 DPU, a host BMC, and a DPU BMC. Private host/DPU links prevent a host
+from bypassing its paired DPU, while exported admin and fabric networks attach
+NICo through Multus.
 
-## Behavioral DPU boundary
+## Production components
 
-[`examples/behavioral-dpu`](../examples/behavioral-dpu) places a compute
-endpoint and a fabric endpoint on separate managed L2 networks. The behavioral
-DPU is the only guest attached to both networks, and its Open vSwitch bridge is
-the only dataplane path between them. Management and readiness use vsock, so
-the endpoints have no hidden egress or management-network forwarding bypass.
+The lab runs NICo's real `bmc-mock`, `forge-scout`, `forge-dpu-agent`, and
+`forge-dhcp-server` components. NICo remains authoritative for discovery,
+machine identity, lifecycle, VPC allocation, and VNI selection. The example
+uses the public NICo APIs and does not patch infra-controller or write its
+database directly.
 
-Acceptance proves initial endpoint traffic, loss of connectivity when the DPU
-fabric port is removed from OVS, and recovery after idempotent guest
-reconciliation.
+The repository-built `vm daemon` owns local QEMU lifecycle. A BMC can request
+power only for its stack-declared `power_target`; the host derives that target
+from the calling guest's kernel-reported vsock CID. The BMC never receives a
+state path, QMP socket, arbitrary machine selector, or general daemon API.
 
-## NICo lab boundary
+## Simulated hardware
 
-[`examples/nico-e2e`](../examples/nico-e2e) runs the pinned NICo Core and REST
-control planes, separate BMC discovery and DPU-agent identities, and two
-workload/DPU pairs. Tower drives deployment through supported NICo,
-Kubernetes, Redfish, and agent-facing interfaces; it does not edit NICo's
-database or directly program VNI state.
+Generic QEMU does not emulate BlueField PFs, VFs, representors, firmware VPD,
+HBN, or an accelerated dataplane. The standalone Go `devtech-dpu-shim`
+therefore contains exactly two development boundaries:
 
-The accepted live evidence proves:
+- `nico-hardware-shim` serves the small authenticated HTTPS NVUE surface used
+  by the real DPU agent and projects accepted NICo VNI intent onto OVS;
+- `nico-flint`, installed as `flint`, supplies the minimum BlueField-3 firmware
+  VPD that real NICo hardware enumeration expects.
 
-- three Ready K3s controller nodes and recovery after gateway and controller
-  restarts;
-- NICo DHCP, PXE/scout, BMC discovery, and host/DPU association;
-- a service-account FNN VPC and prefix with a NICo-allocated VNI;
-- two authenticated behavioral DPU adapters projecting NICo intent onto real
-  guest OVS VXLAN bridges;
-- bidirectional workload traffic, fail-closed traffic after complete
-  VPC/prefix/bridge deletion, and restored connectivity after recreation; and
-- tower health and authenticated host-published NICo API behavior.
+Open vSwitch is the HBN/ASIC stand-in. It must fail closed, carry only the VNI
+chosen by NICo, and never create a host-side tenant bypass. The shim does not
+implement NICo discovery, agent bootstrap, DHCP, Redfish, BMC power control,
+or Core behavior.
 
-The checked-in `deploy-nico.sh` base workflow ends after DPU enrollment and
-host/DPU association. PXE/scout host readiness and the VPC
-create/delete/recreate proof were accepted as a separate tower-operated stage;
-the base deployment does not automatically rerun that stage. The
-`verify-vpc-*` host wrappers are observation helpers, not provisioning or
-lifecycle drivers.
+## Acceptance
 
-The detailed operator workflow and source pins remain with the runnable
-example in [`examples/nico-e2e/docs`](../examples/nico-e2e/docs) and
-[`examples/nico-e2e/SOURCES.md`](../examples/nico-e2e/SOURCES.md).
+The runnable checks prove that all twelve VMs and their network attachments
+exist, the real DPU agents enroll, authenticated Redfish restarts reach the
+paired QEMU processes, and a two-host VPC permits hosts 1 and 2 while isolating
+host 3. Detailed build, provisioning, verification, and cleanup commands stay
+with the [example README](../examples/nico-local/README.md).
 
-## Fidelity limits
-
-The accepted behavior does not emulate PFs, VFs, representors, PCIe, DMA,
-BlueField firmware, HBN offload, or production DPF. The NVUE-compatible HTTPS
-adapter is a behavioral boundary that applies real NICo agent intent to OVS;
-it is not a claim that generic QEMU reproduces DPU hardware.
-
-Pair-local add-on enrollment, data-driven arbitrary inventory, N-node
-placement, destructive bare-metal provisioning, and hardware sanitization are
-outside this contract. Those extensions require separately scoped work rather
-than changing the meaning of the accepted lab.
+This contract demonstrates NICo control-plane behavior against behavioral
+QEMU hardware. It is not evidence that QEMU reproduces physical BlueField
+firmware, PCIe, DMA, offload performance, destructive bare-metal provisioning,
+or hardware sanitization.

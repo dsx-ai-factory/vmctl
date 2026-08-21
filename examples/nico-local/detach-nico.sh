@@ -14,13 +14,6 @@ kube delete deployment/nico-local-dhcp-relay configmap/nico-local-dhcp-relay \
   configmap/nico-local-pxe-autoexec \
   -n nico-system --ignore-not-found >/dev/null
 
-tftp_port_index=$(kube get service nico-pxe-external -n nico-system -o json |
-  jq -r '.spec.ports | map(.name == "tftp") | index(true) // empty')
-if [ -n "$tftp_port_index" ]; then
-  kube patch service nico-pxe-external -n nico-system --type json \
-    -p "[{\"op\":\"remove\",\"path\":\"/spec/ports/$tftp_port_index\"}]" >/dev/null
-fi
-
 kube patch deployment nico-pxe -n nico-system --type strategic -p '
   {"spec":{"template":{"spec":{
     "initContainers":[{"name":"nico-local-pxe-artifacts","$patch":"delete"}],

@@ -86,9 +86,10 @@ vms:
     arch: arm64
     max_nic_slots: 12
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom
-    smbios_manufacturer: Nvidia
-    smbios_product: BlueField-3 DPU
-    smbios_serial: MT020000010003
+    smbios:
+      manufacturer: Nvidia
+      product: BlueField-3 DPU
+      serial: MT020000010003
     firmware: ./OVMF.fd
     nics: [{network: lab}]
     depends_on: [gateway]
@@ -118,13 +119,17 @@ vms:
 	if got, want := config.VMs["node"].NICModel, "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom"; got != want {
 		t.Fatalf("NIC model = %q, want %q", got, want)
 	}
-	if got, want := config.VMs["node"].SMBIOSProduct, "BlueField-3 DPU"; got != want {
+	smbios := config.VMs["node"].SMBIOS
+	if smbios == nil {
+		t.Fatal("SMBIOS config is nil")
+	}
+	if got, want := smbios.Product, "BlueField-3 DPU"; got != want {
 		t.Fatalf("SMBIOS product = %q, want %q", got, want)
 	}
-	if got, want := config.VMs["node"].SMBIOSManufacturer, "Nvidia"; got != want {
+	if got, want := smbios.Manufacturer, "Nvidia"; got != want {
 		t.Fatalf("SMBIOS manufacturer = %q, want %q", got, want)
 	}
-	if got, want := config.VMs["node"].SMBIOSSerial, "MT020000010003"; got != want {
+	if got, want := smbios.Serial, "MT020000010003"; got != want {
 		t.Fatalf("SMBIOS serial = %q, want %q", got, want)
 	}
 	if got := config.VMs["node"].MaxNICSlots; got == nil || *got != 12 {
@@ -157,14 +162,9 @@ vms:
 	if !strings.Contains(string(normalized), "nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom") {
 		t.Fatalf("normalized config did not emit NIC model:\n%s", normalized)
 	}
-	if !strings.Contains(string(normalized), "smbios_product: BlueField-3 DPU") {
-		t.Fatalf("normalized config did not emit SMBIOS product:\n%s", normalized)
-	}
-	if !strings.Contains(string(normalized), "smbios_manufacturer: Nvidia") {
-		t.Fatalf("normalized config did not emit SMBIOS manufacturer:\n%s", normalized)
-	}
-	if !strings.Contains(string(normalized), "smbios_serial: MT020000010003") {
-		t.Fatalf("normalized config did not emit SMBIOS serial:\n%s", normalized)
+	wantSMBIOS := "        smbios:\n            manufacturer: Nvidia\n            product: BlueField-3 DPU\n            serial: MT020000010003\n"
+	if !strings.Contains(string(normalized), wantSMBIOS) {
+		t.Fatalf("normalized config did not emit nested SMBIOS config:\n%s", normalized)
 	}
 	if !strings.Contains(string(normalized), "max_nic_slots: 12") {
 		t.Fatalf("normalized config did not emit max NIC slots:\n%s", normalized)
@@ -180,6 +180,8 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 		"duration":          "vms:\n  node: {image: x, wait_ready: true, ready_timeout: soon}\n",
 		"architecture":      "vms:\n  node: {image: x, arch: mips}\n",
 		"architecture type": "vms:\n  node: {image: x, arch: 64}\n",
+		"unknown SMBIOS":    "vms:\n  node: {image: x, smbios: {vendor: Nvidia}}\n",
+		"SMBIOS value type": "vms:\n  node: {image: x, smbios: {manufacturer: 42}}\n",
 		"cycle":             "vms:\n  one: {image: x, depends_on: [two]}\n  two: {image: x, depends_on: [one]}\n",
 		"old builds block":  "builds:\n  base: {directory: ./build, tag: demo/base}\n",
 		"old VM build":      "vms:\n  node: {build: base}\n",
@@ -187,6 +189,34 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(writeConfig(t, data)); err == nil {
 				t.Fatal("Load succeeded, want error")
+			}
+		})
+	}
+}
+
+func TestLoadRejectsLegacyTopLevelSMBIOSFields(t *testing.T) {
+	for _, field := range []string{"smbios_manufacturer", "smbios_product", "smbios_serial"} {
+		t.Run(field, func(t *testing.T) {
+			path := writeConfig(t, "vms:\n  node: {image: demo/node, "+field+": legacy}\n")
+			_, err := Load(path)
+			want := "stack file is invalid\n  source: " + path + "\n  location: line 2\n  problem: field \"" + field + "\" is not supported\n" +
+				"  system error:\n    yaml: unmarshal errors:\n      line 2: field " + field + " not found in type stack.VMConfig"
+			if err == nil || err.Error() != want {
+				t.Fatalf("Load error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsEmptySMBIOSMapping(t *testing.T) {
+	for name, value := range map[string]string{"empty": "{}", "null": "null"} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, "vms:\n  node: {image: demo/node, smbios: "+value+"}\n")
+			_, err := Load(path)
+			problem := "VM \"node\" smbios must set at least one of manufacturer, product, or serial"
+			want := "stack file is invalid\n  source: " + path + "\n  location: line 2\n  problem: " + problem + "\n  system error: line 2: " + problem
+			if err == nil || err.Error() != want {
+				t.Fatalf("Load error = %q, want %q", err, want)
 			}
 		})
 	}

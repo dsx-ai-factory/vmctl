@@ -42,7 +42,6 @@ implemented and accepted belongs in the [roadmap](../TODO/README.md).
 ## Accepted examples
 
 - [Simple PXE acceptance](simple-pxe-acceptance.md)
-- [Three-node Kubernetes example](kubernetes-3-node-example.md)
 - [Behavioral DPU and NICo acceptance](dpu-and-nico.md)
 
 The root [README](../README.md) gives the product overview and

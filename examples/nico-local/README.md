@@ -114,8 +114,8 @@ The real agent reaches NICo's TLS gRPC listener at
 `https://carbide-api.forge:1079`, whose `10.120.0.176` address is directly
 connected through `fabric0`. The DPU image supplies static lab-only
 `.forge` host aliases; in particular, `carbide-pxe.forge` resolves to the
-chart's PXE LoadBalancer address, `192.168.49.201`, which exposes HTTP and the
-example's TFTP sidecar onto the host-exported bridge. The Go shim
+chart's PXE LoadBalancer address, `192.168.49.201`, which exposes HTTP onto the
+host-exported bridge. The Go shim
 does not run a DNS server or manage routes.
 
 ## How the PXE trick works
@@ -133,9 +133,11 @@ chain:
    installer is pinned to that qcow URL and SHA-256 digest.
 4. The artifact container publishes the UKI as both `qcow-imager.efi` and
    `scout.efi`, plus the example's small read-only Go TFTP server. For a blank
-   target, the lab relay supplies `192.168.49.201` and `ipxe.efi` to AAVMF's
-   legacy PXE client. The TFTP sidecar transfers only the roughly 1.2 MiB arm64 iPXE
-   handoff; embedded iPXE then fetches the NICo-hosted `scout.efi` over HTTP.
+   target, the lab relay supplies the PXE pod's direct Multus address,
+   `192.168.49.231`, and `ipxe.efi` to AAVMF's legacy PXE client. The TFTP
+   sidecar transfers only the roughly 1.2 MiB arm64 iPXE handoff; embedded iPXE
+   then fetches the NICo-hosted `scout.efi` over HTTP through the chart's
+   `192.168.49.201` LoadBalancer.
    The lab uses full iPXE rather than NICo's physical-hardware `snponly.efi` so
    iPXE resets and drives QEMU's virtio NIC instead of inheriting AAVMF's SNP
    state.
@@ -162,10 +164,11 @@ their ordinary node disks and run the Go discovery boundary there.
 
 `attach-nico.sh` injects the artifacts into the existing `nico-pxe` deployment
 under `/forge-boot-artifacts/blobs/internal/aarch64`, attaches that pod to the
-isolated admin L2 at `192.168.49.231`, and exposes the TFTP sidecar on the
-chart's existing `192.168.49.201` PXE LoadBalancer. It sets
+isolated admin L2 at `192.168.49.231`, and serves TFTP directly from that
+address. The chart's existing `192.168.49.201` PXE LoadBalancer continues to
+serve HTTP. The script sets
 `CARBIDE_STATIC_PXE_URL=http://192.168.49.201:8080`, so NICo-generated iPXE
-scripts fetch `scout.efi` through the same VIP. It also places these
+scripts fetch `scout.efi` through that VIP. It also places these
 top-level values into both site-config compatibility copies and restarts the
 NICo API:
 
@@ -192,13 +195,13 @@ agent upgrade prevents NICo from
 replacing the deliberately pinned lab agent image.
 The qcow-imager waits for `network-online.target`; with the current generic
 UKI this takes about two minutes before the streamed verification begins.
-The example extends the chart's `.201` LoadBalancer with UDP/69, so MetalLB owns
-one unambiguous PXE address for both TFTP and HTTP. A small ConfigMap-mounted
-`autoexec.ipxe` uses that VIP immediately; future artifact rebuilds embed the
-same handoff. The PXE pod's `.231` Multus address remains useful for direct L2
-diagnostics but is not also claimed by a LoadBalancer. Secure Boot is not
-enabled in this example. Install the native and cross-architecture QEMU
-dependencies through vmctl before building:
+TFTP stays on the PXE pod's direct `.231` Multus address because the server
+correctly chooses a new UDP transfer ID for each file; exposing only UDP/69
+through a Kubernetes Service would not preserve that return path. A small
+ConfigMap-mounted `autoexec.ipxe` switches the boot to HTTP on the `.201` VIP;
+future artifact rebuilds embed the same handoff. Secure Boot is not enabled in
+this example. Install the native and cross-architecture QEMU dependencies
+through vmctl before building:
 
 ```sh
 sudo ./build/bin/vm host deps --install --build-tools
@@ -210,7 +213,7 @@ The checked-in values match the local NICo deployment:
 
 | Plane | CIDR | NICo attachment |
 |---|---|---|
-| Admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, DHCP `192.168.49.200`, PXE VIP `192.168.49.201`, SSH-console VIP `192.168.49.202`, PXE Multus diagnostic address `192.168.49.231` |
+| Admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, DHCP `192.168.49.200`, PXE HTTP VIP `192.168.49.201`, SSH-console VIP `192.168.49.202`, PXE TFTP/diagnostic address `192.168.49.231` |
 | BMC underlay on `bmc-admin` | `192.168.50.0/24` | gateway/relay `192.168.50.1`, API `192.168.50.176`, DHCP return address `192.168.50.200`, BMC proxy `192.168.50.210` |
 | Host admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, PXE `192.168.49.201`, and Core's return-path address `192.168.49.176` |
 | Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
@@ -245,12 +248,10 @@ start with blank disks, so NICo correctly leaves them in `dpunotready.init`
 and its ACK has no bootfile. For only the three declared DPU admin MACs, the
 relay fills a missing option 67 in both OFFER and ACK. An HTTP-capable firmware
 receives the direct `scout.efi` URL; AAVMF's legacy PXE client receives
-option 66 plus next-server `192.168.49.201` and `ipxe.efi`, which the Go TFTP sidecar serves
-before embedded iPXE switches to HTTP. The relay never replaces a bootfile
-supplied by NICo and removes PXE vendor options 43/60 only for that injected
-legacy-AAVMF response. The example adds UDP/69 to the chart's `.201` PXE
-LoadBalancer so MetalLB forwards both stages to the same pod. This one-time
-bridge gets the behavioral
+option 66 plus next-server `192.168.49.231` and `ipxe.efi`, which the Go TFTP
+sidecar serves directly before embedded iPXE switches to HTTP on `.201`. The
+relay never replaces a bootfile supplied by NICo and removes PXE vendor options
+43/60 only for that injected legacy-AAVMF response. This one-time bridge gets the behavioral
 image onto disk so its real `dpu-agent` can satisfy the normal state machine
 afterward.
 
