@@ -375,6 +375,80 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	}
 }
 
+func TestFormatImageSize(t *testing.T) {
+	tests := []struct {
+		name  string
+		image domain.Image
+		want  string
+	}{
+		{name: "unknown legacy size", image: domain.Image{SizeBytes: 4096}, want: "-"},
+		{name: "known empty artifact", image: domain.Image{Managed: true}, want: "0 B"},
+		{name: "bytes", image: domain.Image{Managed: true, SizeBytes: 1023}, want: "1023 B"},
+		{name: "whole kibibyte", image: domain.Image{Managed: true, SizeBytes: 1024}, want: "1 KiB"},
+		{name: "fractional kibibyte", image: domain.Image{Managed: true, SizeBytes: 1536}, want: "1.5 KiB"},
+		{name: "mebibytes", image: domain.Image{Managed: true, SizeBytes: 3 * 1024 * 1024}, want: "3 MiB"},
+		{name: "gibibytes", image: domain.Image{Managed: true, SizeBytes: 21 * (1 << 30) / 8}, want: "2.6 GiB"},
+		{name: "largest size", image: domain.Image{Managed: true, SizeBytes: (1 << 63) - 1}, want: "8 EiB"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := formatImageSize(test.image); got != test.want {
+				t.Fatalf("formatImageSize(%#v) = %q, want %q", test.image, got, test.want)
+			}
+		})
+	}
+}
+
+func TestImageListDisplaysArtifactSizes(t *testing.T) {
+	stateDir := t.TempDir()
+	store := state.MustNew(stateDir)
+	createdAt := time.Date(2026, time.August, 21, 12, 0, 0, 0, time.UTC)
+	images := []domain.Image{
+		{ID: "aa000000-0000-4000-8000-000000000000", Hash: "sha256:" + strings.Repeat("a", 64), Tag: "empty", Managed: true, CreatedAt: createdAt},
+		{ID: "bb000000-0000-4000-8000-000000000000", Hash: "sha256:" + strings.Repeat("b", 64), Tag: "legacy", CreatedAt: createdAt.Add(time.Second)},
+		{ID: "cc000000-0000-4000-8000-000000000000", Hash: "sha256:" + strings.Repeat("c", 64), Tag: "worker", Managed: true, SizeBytes: 1536, CreatedAt: createdAt.Add(2 * time.Second)},
+		{ID: "dd000000-0000-4000-8000-000000000000", Hash: "sha256:" + strings.Repeat("d", 64), Tag: "worker", Managed: true, SizeBytes: 21 * (1 << 30) / 8, CreatedAt: createdAt.Add(3 * time.Second)},
+	}
+	for _, image := range images {
+		if err := store.AddImage(t.Context(), image); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"--state-dir", stateDir, "images", "list"}); code != 0 {
+		t.Fatalf("images list code = %d, stderr = %q", code, stderr.String())
+	}
+	const want = "HASH          NAME    VERSION  SIZE     CREATED               CURRENT\n" +
+		"aaaaaaaaaaaa  empty   1        0 B      2026-08-21T12:00:00Z  yes\n" +
+		"bbbbbbbbbbbb  legacy  1        -        2026-08-21T12:00:01Z  yes\n" +
+		"cccccccccccc  worker  1        1.5 KiB  2026-08-21T12:00:02Z  \n" +
+		"dddddddddddd  worker  2        2.6 GiB  2026-08-21T12:00:03Z  yes\n"
+	if stdout.String() != want {
+		t.Fatalf("images list output = %q, want %q", stdout.String(), want)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	c = New(&stdout, &stderr)
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"--state-dir", stateDir, "images", "list", "--quiet"}); code != 0 {
+		t.Fatalf("images list --quiet code = %d, stderr = %q", code, stderr.String())
+	}
+	const quietWant = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" +
+		"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n" +
+		"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n" +
+		"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\n"
+	if stdout.String() != quietWant {
+		t.Fatalf("images list --quiet output = %q, want %q", stdout.String(), quietWant)
+	}
+}
+
 func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := New(&stdout, &stderr)

@@ -26,8 +26,12 @@
   identities; commands accept a full hash or unique hash prefix.
 - An image name has monotonically increasing integer versions and points to its
   latest successfully published version. `vm image` and `vm image list` list
-  every hash, name, version, creation timestamp, and current-name target.
-  Passing `-q` prints full version hashes.
+  every hash, name, version, artifact size, creation timestamp, and current-name
+  target. Managed sizes are the persisted immutable disk artifact byte length,
+  shown with deterministic IEC units; they are not virtual capacity or allocated
+  filesystem blocks. Unmanaged legacy artifacts show `-` because their size was
+  not recorded. Listing does not inspect artifact files. Passing `-q` prints
+  full version hashes only.
 - `vm image delete <name>` deletes every version of a name. Deleting by hash
   deletes every name version backed by that content-addressed artifact and
   moves affected names back to their newest remaining versions when possible.

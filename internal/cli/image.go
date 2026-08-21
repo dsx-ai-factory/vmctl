@@ -2,10 +2,13 @@ package cli
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
 	vmimage "github.com/awrenn/vm/internal/image"
 )
 
@@ -46,19 +49,43 @@ func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool) int {
 		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTable(w, "HASH\tNAME\tVERSION\tCREATED\tCURRENT")
+	c.printTable(w, "HASH\tNAME\tVERSION\tSIZE\tCREATED\tCURRENT")
 	for _, image := range images {
 		current := ""
 		if image.Current {
 			current = "yes"
 		}
-		c.printTablef(w, "%s\t%s\t%d\t%s\t%s\n", shortHash(image.Hash), image.Tag,
-			image.Version, image.CreatedAt.UTC().Format(time.RFC3339), current)
+		c.printTablef(w, "%s\t%s\t%d\t%s\t%s\t%s\n", shortHash(image.Hash), image.Tag,
+			image.Version, formatImageSize(image), image.CreatedAt.UTC().Format(time.RFC3339), current)
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
 	}
 	return 0
+}
+
+func formatImageSize(image domain.Image) string {
+	if !image.Managed {
+		return "-"
+	}
+	return formatIECBytes(image.SizeBytes)
+}
+
+func formatIECBytes(size int64) string {
+	const base = int64(1024)
+	if size < base {
+		return strconv.FormatInt(size, 10) + " B"
+	}
+	units := [...]string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+	value := float64(size)
+	for index, unit := range units {
+		value /= float64(base)
+		if value < float64(base) || index == len(units)-1 {
+			formatted := strconv.FormatFloat(value, 'f', 1, 64)
+			return strings.TrimSuffix(formatted, ".0") + " " + unit
+		}
+	}
+	return ""
 }
 
 func (c *CLI) imagesDelete(ctx context.Context, args []string, force bool) int {

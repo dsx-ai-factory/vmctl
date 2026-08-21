@@ -36,7 +36,6 @@ Priorities:
 | [Dynamic machine network attachments](dynamic-network-attachments.md) | in progress | HIGH | Automated live acceptance; persistent-storage PCI topology | Run live guest acceptance, then select the explicit device-level reconciliation surface. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Automated live acceptance | Choose the archive format and privileged-collector boundary. |
 | [External-tool client isolation](external-tool-client-isolation.md) | in progress | HIGH | Focused live acceptance | Revisit the remaining command-integration and live-acceptance boundary. |
-| [Image size in listings](image-list-size.md) | planned | LOW | None | Choose IEC formatting and column placement. |
 | [Wait for machine readiness](machine-wait.md) | planned | MEDIUM | Existing probe and observation contracts | Decide the late cloud-init observation contract. |
 | [QEMU software-emulation mode](qemu-software-emulation.md) | proposed | MEDIUM | Automated live acceptance | Choose the persisted accelerator vocabulary and x86_64 TCG CPU model. |
 | [Releases and compatibility policy](release-and-compatibility.md) | planned | HIGH | State backup; automated acceptance | Select the license and first stable public surfaces. |
