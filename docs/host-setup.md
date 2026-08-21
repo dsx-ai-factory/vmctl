@@ -49,13 +49,21 @@ sudo vm host setup --apply
 ```
 
 Production setup installs the currently running executable as
-`/usr/local/bin/vm`, installs the runtime dependency set, writes and reloads an
-executable-specific AppArmor profile, installs a persistent udev ACL rule,
-loads `vhost_vsock` when module loading is available, and grants immediate
-read/write access to existing `/dev/kvm` and `/dev/vhost-vsock` devices. KVM is
-an optional acceleration capability: `vm doctor` reports it, but a missing or
-inaccessible `/dev/kvm` does not make the host unready because native guests
-can use QEMU software emulation. The vhost-vsock device remains required.
+`/usr/local/bin/vm`, installs the runtime dependency set, installs a persistent
+udev ACL rule, loads `vhost_vsock` when module loading is available, and grants
+immediate read/write access to existing `/dev/kvm` and `/dev/vhost-vsock`
+devices. On hosts that provide AppArmor policy ABI 4.0, setup also writes and
+reloads the executable-specific `userns` profile required by Ubuntu 24.04 and
+newer. AppArmor 3 hosts such as Ubuntu 22.04 do not mediate unprivileged user
+namespaces with this policy language, so setup skips the profile and removes a
+stale setup-owned copy if an earlier installation left one behind. If the host
+restriction is enabled but ABI 4.0 is missing, setup stops with package-repair
+guidance instead of claiming success without the required exemption.
+
+KVM is an optional acceleration capability: `vm doctor` reports it, but a
+missing or inaccessible `/dev/kvm` does not make the host unready because
+native guests can use QEMU software emulation. The vhost-vsock device remains
+required.
 
 Development mode authorizes the absolute path of the currently running binary
 without replacing `/usr/local/bin/vm`:
@@ -83,9 +91,9 @@ Depending on mode, setup owns these administrator-visible paths:
 /etc/udev/rules.d/70-vm-uaccess-<uid>.rules
 ```
 
-Reapplying setup reconciles those exact paths and operations. There is no host
-teardown command; removing or customizing administrator-owned policy remains a
-manual operation.
+Reapplying setup reconciles those exact paths and operations. The AppArmor
+profile path is absent on AppArmor 3 hosts. There is no host teardown command;
+removing or customizing administrator-owned policy remains a manual operation.
 
 The repository's `just install-host` and `just setup-dev` recipes remain
 convenience entrypoints for repository development. The `vm host` commands are

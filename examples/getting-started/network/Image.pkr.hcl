@@ -63,17 +63,18 @@ build {
       network:
         version: 2
         ethernets:
-          enp0s3:
+          lab:
+            match:
+              macaddress: "02:00:00:78:00:01"
+            set-name: lab0
             addresses: [10.78.0.1/24]
-          ens3:
-            dhcp4: true
     NETPLAN
   }
 
   provisioner "file" {
     destination = "/tmp/getting-started-dhcp.conf"
     content     = <<-DNSMASQ
-      interface=enp0s3
+      interface=lab0
       bind-interfaces
       dhcp-authoritative
       dhcp-range=10.78.0.100,10.78.0.199,255.255.255.0,12h
@@ -95,7 +96,7 @@ build {
       table inet getting_started {
         chain postrouting {
           type nat hook postrouting priority srcnat; policy accept;
-          oifname "ens3" masquerade
+          ip saddr 10.78.0.0/24 masquerade
         }
       }
     NFT
@@ -127,7 +128,7 @@ build {
       "vm.cpus"       = "1"
       "vm.memory_mib" = "1024"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", timeout = "30s", command = ["sh", "-c", "cloud-init status --wait >/dev/null && systemctl is-active --quiet dnsmasq nftables && test \"$(sysctl -n net.ipv4.ip_forward)\" = 1 && ip -4 -o address show dev lab0 | grep -Fq ' inet 10.78.0.1/24' && ip -4 route show default | grep -q '^default '"] } })
     }
   }
 }

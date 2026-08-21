@@ -87,7 +87,7 @@ install-host: install-runtime install-packer install-system
 # Install QEMU, PXE ROMs, and host networking tools.
 install-runtime: _require-apt
     sudo apt-get update
-    sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu iproute2 openssh-client sudo acl util-linux wireguard-tools
+    sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu iproute2 openssh-client sudo acl util-linux wireguard-tools apparmor
 
 # Install Packer from HashiCorp's apt repository and its ISO authoring dependency.
 install-packer: _require-apt
@@ -127,22 +127,61 @@ setup-dev: build
     set -euo pipefail
 
     command -v sudo >/dev/null || { echo "sudo is required to install the development AppArmor profile." >&2; exit 1; }
-    command -v apparmor_parser >/dev/null || { echo "apparmor_parser is required to install the development AppArmor profile." >&2; exit 1; }
-    [[ -d /etc/apparmor.d ]] || { echo "/etc/apparmor.d is required to install the development AppArmor profile." >&2; exit 1; }
+    if [[ -r /etc/apparmor.d/abi/4.0 ]]; then
+        command -v apparmor_parser >/dev/null || { echo "apparmor_parser is required to install the development AppArmor profile." >&2; exit 1; }
 
-    repo_root="{{ justfile_directory() }}"
-    dev_binary="$repo_root/build/bin/vm"
-    template="$repo_root/packaging/apparmor/vm-dev.in"
-    profile_file="$(mktemp)"
-    trap 'rm -f "$profile_file"' EXIT
+        repo_root="{{ justfile_directory() }}"
+        dev_binary="$repo_root/build/bin/vm"
+        template="$repo_root/packaging/apparmor/vm-dev.in"
+        profile_file="$(mktemp)"
+        trap 'rm -f "$profile_file"' EXIT
 
-    [[ "$dev_binary" != *$'\n'* ]] || { echo "The repository path cannot contain a newline." >&2; exit 1; }
-    escaped_binary="$(printf '%s' "$dev_binary" | sed -e 's/[\\&|\"]/\\&/g')"
-    sed "s|@VM_DEV_BINARY@|$escaped_binary|g" "$template" >"$profile_file"
+        [[ "$dev_binary" != *$'\n'* ]] || { echo "The repository path cannot contain a newline." >&2; exit 1; }
+        escaped_binary="$(printf '%s' "$dev_binary" | sed -e 's/[\\&|\"]/\\&/g')"
+        sed "s|@VM_DEV_BINARY@|$escaped_binary|g" "$template" >"$profile_file"
 
-    sudo install -o root -g root -m 0644 "$profile_file" /etc/apparmor.d/vm-dev
-    sudo apparmor_parser -r /etc/apparmor.d/vm-dev
-    echo "Authorized development vm binary: $dev_binary"
+        apparmor_parser -Q -K "$profile_file"
+        sudo install -o root -g root -m 0644 "$profile_file" /etc/apparmor.d/vm-dev
+        sudo apparmor_parser -r /etc/apparmor.d/vm-dev
+        echo "Authorized development vm binary: $dev_binary"
+    else
+        restriction=0
+        restriction_path=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+        if [[ -e "$restriction_path" ]]; then
+            if [[ ! -r "$restriction_path" ]]; then
+                echo "AppArmor user namespace restriction could not be inspected" >&2
+                echo "  expected path: $restriction_path" >&2
+                echo "  reason: not readable" >&2
+                echo "  hint: inspect the path permissions, then retry development setup" >&2
+                exit 1
+            fi
+            if ! IFS= read -r restriction <"$restriction_path"; then
+                echo "AppArmor user namespace restriction could not be inspected" >&2
+                echo "  expected path: $restriction_path" >&2
+                echo "  reason: read failed" >&2
+                echo "  hint: inspect the host AppArmor configuration, then retry development setup" >&2
+                exit 1
+            fi
+        fi
+        if [[ "$restriction" == 1 ]]; then
+            echo "AppArmor user namespace policy is unavailable" >&2
+            echo "  expected path: /etc/apparmor.d/abi/4.0" >&2
+            echo "  user namespace restriction: enabled" >&2
+            echo "  hint: reinstall the apparmor package, then retry development setup" >&2
+            exit 1
+        elif [[ "$restriction" != 0 ]]; then
+            echo "AppArmor user namespace restriction is invalid" >&2
+            echo "  expected path: $restriction_path" >&2
+            echo "  expected value: 0 or 1" >&2
+            echo "  observed value: $restriction" >&2
+            echo "  hint: inspect the host AppArmor configuration, then retry development setup" >&2
+            exit 1
+        fi
+        if [[ -e /etc/apparmor.d/vm-dev || -L /etc/apparmor.d/vm-dev ]]; then
+            sudo rm -- /etc/apparmor.d/vm-dev
+        fi
+        echo "AppArmor ABI 4.0 is unavailable; no development user namespace profile is required."
+    fi
 
 # Install root-owned vm, its AppArmor userns policy, and device ACL policy.
 install-system: _require-go _require-apt build
@@ -151,9 +190,48 @@ install-system: _require-go _require-apt build
 
     sudo install -o root -g root -m 0755 build/bin/vm /usr/local/bin/vm
 
-    if [[ -d /etc/apparmor.d ]] && command -v apparmor_parser >/dev/null; then
+    if [[ -r /etc/apparmor.d/abi/4.0 ]]; then
+        command -v apparmor_parser >/dev/null || { echo "apparmor_parser is required to install the AppArmor profile." >&2; exit 1; }
+        apparmor_parser -Q -K packaging/apparmor/usr.local.bin.vm
         sudo install -o root -g root -m 0644 packaging/apparmor/usr.local.bin.vm /etc/apparmor.d/usr.local.bin.vm
         sudo apparmor_parser -r /etc/apparmor.d/usr.local.bin.vm
+    else
+        restriction=0
+        restriction_path=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+        if [[ -e "$restriction_path" ]]; then
+            if [[ ! -r "$restriction_path" ]]; then
+                echo "AppArmor user namespace restriction could not be inspected" >&2
+                echo "  expected path: $restriction_path" >&2
+                echo "  reason: not readable" >&2
+                echo "  hint: inspect the path permissions, then retry host installation" >&2
+                exit 1
+            fi
+            if ! IFS= read -r restriction <"$restriction_path"; then
+                echo "AppArmor user namespace restriction could not be inspected" >&2
+                echo "  expected path: $restriction_path" >&2
+                echo "  reason: read failed" >&2
+                echo "  hint: inspect the host AppArmor configuration, then retry host installation" >&2
+                exit 1
+            fi
+        fi
+        if [[ "$restriction" == 1 ]]; then
+            echo "AppArmor user namespace policy is unavailable" >&2
+            echo "  expected path: /etc/apparmor.d/abi/4.0" >&2
+            echo "  user namespace restriction: enabled" >&2
+            echo "  hint: reinstall the apparmor package, then retry host installation" >&2
+            exit 1
+        elif [[ "$restriction" != 0 ]]; then
+            echo "AppArmor user namespace restriction is invalid" >&2
+            echo "  expected path: $restriction_path" >&2
+            echo "  expected value: 0 or 1" >&2
+            echo "  observed value: $restriction" >&2
+            echo "  hint: inspect the host AppArmor configuration, then retry host installation" >&2
+            exit 1
+        fi
+        if [[ -e /etc/apparmor.d/usr.local.bin.vm || -L /etc/apparmor.d/usr.local.bin.vm ]]; then
+            sudo rm -- /etc/apparmor.d/usr.local.bin.vm
+        fi
+        echo "AppArmor ABI 4.0 is unavailable; no user namespace profile is required."
     fi
 
     rule_file="$(mktemp)"

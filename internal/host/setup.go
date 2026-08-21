@@ -27,6 +27,11 @@ var RuntimePackages = []string{
 
 var BuildPackages = []string{"xorriso", "qemu-user-static", "gcc-aarch64-linux-gnu"}
 
+const (
+	appArmorABI4Path        = "/etc/apparmor.d/abi/4.0"
+	appArmorRestrictionPath = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+)
+
 type SetupOptions struct {
 	Apply       bool
 	Development bool
@@ -235,6 +240,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	if options.Development {
 		mode, attachment, profileName = "development", executable, "vm-dev"
 	}
+	profilePath := filepath.Join("/etc/apparmor.d", profileName)
 	if err := m.write("Mode: %s\nExecutable attachment: %s\nDevice ACL user: %d\n", mode, attachment, uid); err != nil {
 		return err
 	}
@@ -243,13 +249,14 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 			return err
 		}
 	}
-	if err := m.write("AppArmor profile: /etc/apparmor.d/%s\n", profileName); err != nil {
-		return err
-	}
-	if err := m.write("Device rule: /etc/udev/rules.d/70-vm-uaccess-%d.rules\n", uid); err != nil {
-		return err
-	}
 	if !options.Apply {
+		appArmorABI4Available, err := m.appArmorABI4Available()
+		if err != nil {
+			return err
+		}
+		if err := m.writeSetupPolicies(profilePath, appArmorABI4Available, uid); err != nil {
+			return err
+		}
 		return m.write("No changes made. Re-run with `sudo vm host setup --apply` after reviewing this plan.\n")
 	}
 	if m.effectiveUID() != 0 {
@@ -260,6 +267,13 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 			return err
 		}
 	}
+	appArmorABI4Available, err := m.appArmorABI4Available()
+	if err != nil {
+		return err
+	}
+	if err := m.writeSetupPolicies(profilePath, appArmorABI4Available, uid); err != nil {
+		return err
+	}
 	if !options.Development {
 		data, err := os.ReadFile(executable)
 		if err != nil {
@@ -269,99 +283,105 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 			return hostPathError("vm executable could not be installed", "/usr/local/bin/vm", err)
 		}
 	}
-	profile := appArmorProfile(profileName, attachment)
-	if err := m.installFile(filepath.Join("/etc/apparmor.d", profileName), []byte(profile), 0o644); err != nil {
-		return hostPathError("AppArmor profile could not be installed", filepath.Join("/etc/apparmor.d", profileName), err)
-	}
-	appArmor := m.appArmor()
-	appArmorAvailable, err := appArmor.Available()
-	if err != nil {
-		if diagnostic.IsPrimary(err, toolapparmor.ErrExecutableNotFound) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader is unavailable", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Hint: "install the apparmor package, which provides apparmor_parser, and retry", Cause: err}
+	if !appArmorABI4Available {
+		if err := m.removeFile(profilePath); err != nil {
+			return hostPathError("obsolete AppArmor profile could not be removed", profilePath, err)
 		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrInvalidInstallation) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader installation is invalid", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Hint: "reinstall the apparmor package, which provides apparmor_parser, and retry", Cause: err}
+	} else {
+		profile := appArmorProfile(profileName, attachment)
+		if err := m.installFile(profilePath, []byte(profile), 0o644); err != nil {
+			return hostPathError("AppArmor profile could not be installed", profilePath, err)
 		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrResourceExhausted) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "the host is temporarily out of resources", Fields: []diagnostic.Field{{Label: "stage", Value: "locate apparmor_parser"}}, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrLocalResource) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a local host resource failed", Fields: []diagnostic.Field{{Label: "stage", Value: "locate apparmor_parser"}}, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrFailure) {
-			return &diagnostic.Error{
-				Code: diagnostic.CodeInternal, Summary: "this is a VM bug",
-				Fields: []diagnostic.Field{{Label: "stage", Value: "locate apparmor_parser"}, {Label: "system error", Value: err.Error()}},
-				Hint:   "send this error and debug output to the VM developers", Cause: err, CauseSensitive: true,
+		appArmor := m.appArmor()
+		appArmorAvailable, err := appArmor.Available()
+		if err != nil {
+			if diagnostic.IsPrimary(err, toolapparmor.ErrExecutableNotFound) {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader is unavailable", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Hint: "install the apparmor package, which provides apparmor_parser, and retry", Cause: err}
 			}
-		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader availability could not be checked", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Cause: err}
-	}
-	if !appArmorAvailable {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader is unavailable", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Hint: "install AppArmor tools and retry"}
-	}
-	err = appArmor.Reload(ctx, m.target(filepath.Join("/etc/apparmor.d", profileName)))
-	if diagnostic.IsPrimary(err, toolapparmor.ErrInformational) {
-		m.warn("AppArmor profile was loaded, but subprocess reporting failed", err)
-		err = nil
-	}
-	if err != nil {
-		if diagnostic.IsPrimary(err, toolapparmor.ErrInvalidInstallation) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader installation is invalid", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}, {Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: "reinstall the apparmor package, which provides apparmor_parser, and retry", Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrContextCanceled) {
-			code := diagnostic.CodeUnavailable
-			summary := "AppArmor profile reload was canceled before it started"
-			hint := "try the same host setup command again"
-			var appArmorErr *toolapparmor.Error
-			started := errors.As(err, &appArmorErr) && appArmorErr.Started
-			if errors.Is(err, context.DeadlineExceeded) {
-				code = diagnostic.CodeTimeout
-				summary = "AppArmor profile reload timed out before it started"
+			if diagnostic.IsPrimary(err, toolapparmor.ErrInvalidInstallation) {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader installation is invalid", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Hint: "reinstall the apparmor package, which provides apparmor_parser, and retry", Cause: err}
 			}
-			if started {
-				hint = "rerun the same host setup command to complete the AppArmor changes"
-				if code == diagnostic.CodeTimeout {
-					summary = "AppArmor profile reload timed out after it started"
-				} else {
-					summary = "AppArmor profile reload was canceled after it started"
+			if diagnostic.IsPrimary(err, toolapparmor.ErrResourceExhausted) {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "the host is temporarily out of resources", Fields: []diagnostic.Field{{Label: "stage", Value: "locate apparmor_parser"}}, Cause: err}
+			}
+			if diagnostic.IsPrimary(err, toolapparmor.ErrLocalResource) {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a local host resource failed", Fields: []diagnostic.Field{{Label: "stage", Value: "locate apparmor_parser"}}, Cause: err}
+			}
+			if diagnostic.IsPrimary(err, toolapparmor.ErrFailure) {
+				return &diagnostic.Error{
+					Code: diagnostic.CodeInternal, Summary: "this is a VM bug",
+					Fields: []diagnostic.Field{{Label: "stage", Value: "locate apparmor_parser"}, {Label: "system error", Value: err.Error()}},
+					Hint:   "send this error and debug output to the VM developers", Cause: err, CauseSensitive: true,
 				}
 			}
-			return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: hint, Cause: err}
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader availability could not be checked", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Cause: err}
 		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrResourceExhausted) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "the host is temporarily out of resources", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Cause: err}
+		if !appArmorAvailable {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader is unavailable", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}}, Hint: "install AppArmor tools and retry"}
 		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrPermissionDenied) {
-			return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "AppArmor profile could not be loaded", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: "run host setup as host root outside a restricted container or user namespace", Cause: err}
+		err = appArmor.Reload(ctx, m.target(profilePath))
+		if diagnostic.IsPrimary(err, toolapparmor.ErrInformational) {
+			m.warn("AppArmor profile was loaded, but subprocess reporting failed", err)
+			err = nil
 		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrOperationNotSupported) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "this host OS isn't supported", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrLocalResource) {
-			fields := []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}
-			hint := ""
-			if errors.Is(err, toolapparmor.ErrRetry) {
+		if err != nil {
+			if diagnostic.IsPrimary(err, toolapparmor.ErrInvalidInstallation) {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile loader installation is invalid", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apparmor_parser"}, {Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: "reinstall the apparmor package, which provides apparmor_parser, and retry", Cause: err}
+			}
+			if diagnostic.IsPrimary(err, toolapparmor.ErrContextCanceled) {
+				code := diagnostic.CodeUnavailable
+				summary := "AppArmor profile reload was canceled before it started"
+				hint := "try the same host setup command again"
+				var appArmorErr *toolapparmor.Error
+				started := errors.As(err, &appArmorErr) && appArmorErr.Started
+				if errors.Is(err, context.DeadlineExceeded) {
+					code = diagnostic.CodeTimeout
+					summary = "AppArmor profile reload timed out before it started"
+				}
+				if started {
+					hint = "rerun the same host setup command to complete the AppArmor changes"
+					if code == diagnostic.CodeTimeout {
+						summary = "AppArmor profile reload timed out after it started"
+					} else {
+						summary = "AppArmor profile reload was canceled after it started"
+					}
+				}
+				return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: hint, Cause: err}
+			}
+			if diagnostic.IsPrimary(err, toolapparmor.ErrResourceExhausted) {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "the host is temporarily out of resources", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Cause: err}
+			}
+			if diagnostic.IsPrimary(err, toolapparmor.ErrPermissionDenied) {
+				return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "AppArmor profile could not be loaded", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: "run host setup as host root outside a restricted container or user namespace", Cause: err}
+			}
+			if diagnostic.IsPrimary(err, toolapparmor.ErrOperationNotSupported) {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "this host OS isn't supported", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Cause: err}
+			}
+			if diagnostic.IsPrimary(err, toolapparmor.ErrLocalResource) {
+				fields := []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}
+				hint := ""
+				if errors.Is(err, toolapparmor.ErrRetry) {
+					var appArmorErr *toolapparmor.Error
+					if errors.As(err, &appArmorErr) && appArmorErr.Reason != "" {
+						fields = append(fields, diagnostic.Field{Label: "reason", Value: appArmorErr.Reason})
+					}
+					hint = "retry the same host setup command"
+				}
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a local host resource failed", Fields: fields, Hint: hint, Cause: err}
+			}
+			if diagnostic.IsPrimary(err, toolapparmor.ErrRetry) {
+				fields := []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}
 				var appArmorErr *toolapparmor.Error
 				if errors.As(err, &appArmorErr) && appArmorErr.Reason != "" {
 					fields = append(fields, diagnostic.Field{Label: "reason", Value: appArmorErr.Reason})
 				}
-				hint = "retry the same host setup command"
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile reload was interrupted", Fields: fields, Hint: "retry the same host setup command", Cause: err}
 			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a local host resource failed", Fields: fields, Hint: hint, Cause: err}
-		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrRetry) {
-			fields := []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}
-			var appArmorErr *toolapparmor.Error
-			if errors.As(err, &appArmorErr) && appArmorErr.Reason != "" {
-				fields = append(fields, diagnostic.Field{Label: "reason", Value: appArmorErr.Reason})
+			if diagnostic.IsPrimary(err, toolapparmor.ErrFailure) {
+				return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "this is a VM bug", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: debugLogHint(err), Cause: err}
 			}
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile reload was interrupted", Fields: fields, Hint: "retry the same host setup command", Cause: err}
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile could not be loaded", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: "inspect the AppArmor policy and retry", Cause: err}
 		}
-		if diagnostic.IsPrimary(err, toolapparmor.ErrFailure) {
-			return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "this is a VM bug", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: debugLogHint(err), Cause: err}
-		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "AppArmor profile could not be loaded", Fields: []diagnostic.Field{{Label: "profile", Value: profileName}, {Label: "stage", Value: "reload AppArmor policy"}}, Hint: "inspect the AppArmor policy and retry", Cause: err}
 	}
 	rule := strings.ReplaceAll(udevRule, "@VM_UID@", strconv.Itoa(uid))
 	rulePath := fmt.Sprintf("/etc/udev/rules.d/70-vm-uaccess-%d.rules", uid)
@@ -523,6 +543,19 @@ func (m *SetupManager) write(format string, values ...any) error {
 	return nil
 }
 
+func (m *SetupManager) writeSetupPolicies(profilePath string, appArmorABI4Available bool, uid int) error {
+	if appArmorABI4Available {
+		if err := m.write("AppArmor profile: %s\n", profilePath); err != nil {
+			return err
+		}
+	} else {
+		if err := m.write("AppArmor profile: not required (ABI 4.0 unavailable)\n"); err != nil {
+			return err
+		}
+	}
+	return m.write("Device rule: /etc/udev/rules.d/70-vm-uaccess-%d.rules\n", uid)
+}
+
 func (m *SetupManager) warn(summary string, err error) {
 	detail := strings.ReplaceAll(err.Error(), "\n", "\n  ")
 	if m.Stderr != nil {
@@ -588,6 +621,70 @@ func (m *SetupManager) installFile(path string, data []byte, mode os.FileMode) (
 		return err
 	}
 	return os.Rename(temporary, path)
+}
+
+func (m *SetupManager) removeFile(path string) error {
+	err := os.Remove(m.target(path))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (m *SetupManager) appArmorABI4Available() (bool, error) {
+	available, err := m.pathExists(appArmorABI4Path)
+	if err != nil {
+		return false, hostPathError("AppArmor policy ABI could not be inspected", appArmorABI4Path, err)
+	}
+	if available {
+		return true, nil
+	}
+	restricted, err := m.appArmorUserNamespaceRestrictionEnabled()
+	if err != nil {
+		return false, err
+	}
+	if restricted {
+		cause := fmt.Errorf("required AppArmor policy ABI is missing: %w", os.ErrNotExist)
+		return false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "AppArmor user namespace policy is unavailable",
+			Fields: []diagnostic.Field{{Label: "expected path", Value: appArmorABI4Path}, {Label: "user namespace restriction", Value: "enabled"}},
+			Hint:   "reinstall the apparmor package, then retry host setup", Cause: cause,
+		}
+	}
+	return false, nil
+}
+
+func (m *SetupManager) appArmorUserNamespaceRestrictionEnabled() (bool, error) {
+	data, err := os.ReadFile(m.target(appArmorRestrictionPath))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, hostPathError("AppArmor user namespace restriction could not be inspected", appArmorRestrictionPath, err)
+	}
+	switch value := strings.TrimSpace(string(data)); value {
+	case "0":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		cause := fmt.Errorf("unexpected restriction value %q", value)
+		return false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "AppArmor user namespace restriction is invalid",
+			Fields: []diagnostic.Field{{Label: "expected path", Value: appArmorRestrictionPath}, {Label: "expected value", Value: "0 or 1"}}, Cause: cause,
+		}
+	}
+}
+
+func (m *SetupManager) pathExists(path string) (bool, error) {
+	_, err := m.stat(m.target(path))
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return false, err
 }
 
 func (m *SetupManager) target(path string) string {
