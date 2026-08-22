@@ -16,6 +16,9 @@ var daemonCommands = map[string]struct{}{
 // available when the daemon is not running.
 func UsesDaemon(arguments []string) bool {
 	for _, argument := range arguments {
+		if argument == "--" {
+			break
+		}
 		if argument == "--help" || argument == "-h" {
 			return false
 		}

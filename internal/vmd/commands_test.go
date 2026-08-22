@@ -6,6 +6,7 @@ func TestUsesDaemonSeparatesStatefulAndAdministrativeCommands(t *testing.T) {
 	for _, arguments := range [][]string{
 		{"list"}, {"ls"}, {"--state-dir", ".state", "start", "node"},
 		{"network", "list", "--state-dir=.state"}, {"stack", "up"}, {"shell", "node"},
+		{"shell", "node", "--", "df", "-h"}, {"shell", "node", "--", "tool", "--help"},
 	} {
 		if !UsesDaemon(arguments) {
 			t.Errorf("UsesDaemon(%q) = false", arguments)
