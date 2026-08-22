@@ -15,8 +15,12 @@ integration_bases() {
 integration_tests() {
   local -a tests
   read -r -a tests \
-    <<<"${VM_INTEGRATION_TESTS:-simple-pxe power-control network-pairing}"
+    <<<"${VM_INTEGRATION_TESTS:-simple-pxe power-control network-pairing registry-transfer}"
   printf '%s\n' "${tests[@]}"
+}
+
+test_runs_in_launcher() {
+  [[ -f "$INTEGRATION_DIR/tests/$1/l1-topology" ]]
 }
 
 require_file() {

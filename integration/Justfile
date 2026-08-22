@@ -9,6 +9,12 @@ default:
 vm-binary:
     just --justfile "{{ justfile_directory() }}/../Justfile" build
 
+# Compile test-only helpers copied into L1 topology hosts.
+test-tools:
+    CGO_ENABLED=0 go build \
+        -o "{{ justfile_directory() }}/../build/bin/vm-integration-registry" \
+        ./tests/registry-transfer/cmd/registry
+
 # Build the non-root container that launches L1 VMs.
 launcher:
     docker build \
@@ -31,9 +37,9 @@ build-push: vm-binary launcher
     "{{ justfile_directory() }}/scripts/build.sh" build-push
 
 # Pull the L1 matrix from NVCR and run every selected test in each L1.
-run: vm-binary launcher
+run: vm-binary test-tools launcher
     "{{ justfile_directory() }}/scripts/run.sh"
 
 # Validate shell syntax, stack files, and the launcher user without starting a VM.
-check: vm-binary launcher
+check: vm-binary test-tools launcher
     "{{ justfile_directory() }}/scripts/check.sh"

@@ -1,0 +1,11 @@
+name: integration-registry-transfer-runner
+
+vms:
+  workload:
+    image: integration/registry-transfer/workload
+    env:
+      VM_INTEGRATION_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
+    wait_ready: true
+    ready_timeout: 10m

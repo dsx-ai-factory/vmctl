@@ -9,10 +9,16 @@ has its own kernel.
 ```text
 dedicated Linux runner
 └── non-root launcher container
-    └── Ubuntu or Rocky L1 host
-        ├── VMs owned by tests/simple-pxe
-        ├── VMs owned by tests/power-control
-        └── two vm state directories owned by tests/network-pairing
+    ├── Ubuntu or Rocky L1 host
+    │   ├── VMs owned by tests/simple-pxe
+    │   ├── VMs owned by tests/power-control
+    │   └── two vm state directories owned by tests/network-pairing
+    └── tests/registry-transfer L1 topology
+        ├── registry host
+        ├── builder host
+        │   └── image build VM
+        └── runner host
+            └── pulled workload VM
 ```
 
 ## Requirements
@@ -89,12 +95,27 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | `simple-pxe` | DHCP, PXE installation, nested guest boot, and vsock SSH |
 | `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
+| `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |
 
 The network-pairing case represents two hosts with two state directories in
 one disposable L1. The pair uses distinct UDP ports on the L1 underlay, while
 each managed network retains its own namespace and bridge. This exercises the
 same offer/accept/complete tokens and privileged kernel runtime as separate
 machines without requiring two L1 guests for every test cell.
+
+The registry-transfer case contains an `l1-topology` marker, so the harness
+runs its lifecycle from the launcher instead of inside the ordinary single L1.
+It boots three sibling L1 machines on an isolated network. The builder builds
+an L2 image and publishes it with `vm image push`; the runner uses `vm image
+pull` and boots that exact image as its own L2. Both clients have only a
+standard `$HOME/.docker/config.json`, proving the Docker credential fallback;
+the test never calls `vm image login` and checks that no vm-owned credential
+file exists. Builder and runner use different managed SSH identities; the
+image's first-boot hook replaces the build-time key with the runner's key,
+which proves that the independently pulled artifact is manageable by its new
+owner. A loopback TCP forwarder on each client carries registry traffic to the
+registry L1, preserving the product rule that plaintext registry connections
+are accepted only through an explicit loopback endpoint.
 
 ## Run the matrix
 
