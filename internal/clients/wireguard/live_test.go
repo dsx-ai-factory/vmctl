@@ -3,12 +3,15 @@ package wireguard
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/subprocess"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type recordingLinks struct {
@@ -38,11 +41,19 @@ func (l *recordingLinks) RemoveOwnedLink(_ context.Context, _ int, link toolip.O
 type recordingRunner struct {
 	specs  []subprocess.Spec
 	output []byte
+	stdin  []byte
 	err    error
 }
 
 func (r *recordingRunner) Run(_ context.Context, spec subprocess.Spec) error {
 	r.specs = append(r.specs, spec)
+	if spec.Stdin != nil {
+		data, err := io.ReadAll(spec.Stdin)
+		if err != nil {
+			return err
+		}
+		r.stdin = data
+	}
 	return r.err
 }
 func (r *recordingRunner) Output(_ context.Context, spec subprocess.Spec) ([]byte, error) {
@@ -55,6 +66,10 @@ func TestLiveConfiguresTypedLinksAndWireGuardPeer(t *testing.T) {
 	runner := &recordingRunner{}
 	client := &Live{links: links, runner: runner}
 	request := testConfigureRequest()
+	request.Interface.PrivateKeyPath = filepath.Join(t.TempDir(), "private.key")
+	if err := os.WriteFile(request.Interface.PrivateKeyPath, []byte("private-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := client.Configure(t.Context(), request); err != nil {
 		t.Fatal(err)
 	}
@@ -70,12 +85,32 @@ func TestLiveConfiguresTypedLinksAndWireGuardPeer(t *testing.T) {
 	command := runner.specs[0]
 	joined := command.Executable + " " + strings.Join(command.Arguments, " ")
 	for _, want := range []string{
-		"nsenter --target 4242 --net -- wg set vmpair", "listen-port 51820", "private-key /keys/pair",
+		"nsenter --target 4242 --net -- wg set vmpair", "listen-port 51820", "private-key /dev/stdin",
 		"peer remote-key", "allowed-ips fd6d::1/128", "endpoint 203.0.113.20:51820", "persistent-keepalive 25",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("WireGuard command missing %q: %q", want, joined)
 		}
+	}
+	if string(runner.stdin) != "private-key\n" {
+		t.Fatalf("WireGuard stdin = %q", runner.stdin)
+	}
+}
+
+func TestLiveReportsPrivateKeyOpenFailureBeforeRunningWireGuard(t *testing.T) {
+	links := &recordingLinks{}
+	runner := &recordingRunner{}
+	client := &Live{links: links, runner: runner}
+	request := testConfigureRequest()
+	request.Interface.PrivateKeyPath = filepath.Join(t.TempDir(), "missing.key")
+
+	err := client.Configure(t.Context(), request)
+
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "open WireGuard private key") {
+		t.Fatalf("Configure() error = %v", err)
+	}
+	if len(runner.specs) != 0 {
+		t.Fatalf("commands = %#v, want none", runner.specs)
 	}
 }
 

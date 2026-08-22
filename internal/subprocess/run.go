@@ -40,6 +40,7 @@ type Spec struct {
 	Directory   string
 	Environment []string
 	ExtraFiles  []*os.File
+	Stdin       io.Reader
 	Stdout      io.Writer
 	Stderr      io.Writer
 }
@@ -119,6 +120,7 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 	command := exec.CommandContext(ctx, spec.Executable, spec.Arguments...)
 	command.Dir = spec.Directory
 	command.ExtraFiles = spec.ExtraFiles
+	command.Stdin = spec.Stdin
 	if len(spec.Environment) != 0 {
 		command.Env = append(os.Environ(), spec.Environment...)
 	}

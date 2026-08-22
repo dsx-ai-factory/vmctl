@@ -1,14 +1,16 @@
 package wireguard
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
-	"github.com/awrenn/vm/internal/subprocess"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
+	"github.com/awrenn/vm/internal/subprocess"
 )
 
 type linkClient interface {
@@ -45,15 +47,22 @@ func (c *Live) Configure(ctx context.Context, request ConfigureRequest) error {
 	if err := c.links.EnsureWireGuardLink(ctx, request.NamespacePID, ipWireGuard(request.Interface)); err != nil {
 		return fmt.Errorf("configure WireGuard link: %w", err)
 	}
+	privateKey, err := os.ReadFile(request.Interface.PrivateKeyPath)
+	if err != nil {
+		return fmt.Errorf("open WireGuard private key: %w", err)
+	}
 	arguments := []string{"--target", strconv.Itoa(request.NamespacePID), "--net", "--", "wg", "set", request.Interface.Name,
-		"listen-port", strconv.Itoa(request.Interface.ListenPort), "private-key", request.Interface.PrivateKeyPath,
+		"listen-port", strconv.Itoa(request.Interface.ListenPort), "private-key", "/dev/stdin",
 		"peer", request.Peer.PublicKey, "allowed-ips", request.Peer.AllowedIP,
 	}
 	if request.Peer.Endpoint != "" {
 		arguments = append(arguments, "endpoint", request.Peer.Endpoint)
 	}
 	arguments = append(arguments, "persistent-keepalive", strconv.Itoa(request.Peer.PersistentKeepalive))
-	if err := c.commandRunner().Run(ctx, subprocess.Spec{Operation: "configure WireGuard peer", Executable: "nsenter", Arguments: arguments}); err != nil {
+	if err := c.commandRunner().Run(ctx, subprocess.Spec{
+		Operation: "configure WireGuard peer", Executable: "nsenter", Arguments: arguments,
+		Stdin: bytes.NewReader(privateKey),
+	}); err != nil {
 		return fmt.Errorf("configure WireGuard peer: %w", err)
 	}
 	for _, segment := range request.Segments {

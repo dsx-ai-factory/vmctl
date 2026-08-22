@@ -104,6 +104,36 @@ func TestUnsetAndSuccessfulCommandsCreateNoLogs(t *testing.T) {
 	}
 }
 
+func TestRunPassesStdinWithoutWritingItToDebugLogs(t *testing.T) {
+	secret := "stdin-canary-do-not-log"
+	if err := Run(t.Context(), Spec{
+		Operation: "test stdin", Executable: "sh",
+		Arguments:   []string{"-c", `IFS= read -r value && test "$value" = "$EXPECTED"`},
+		Environment: []string{"EXPECTED=" + secret}, Stdin: strings.NewReader(secret + "\n"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	directory := filepath.Join(t.TempDir(), "debug")
+	t.Setenv(DebugDirectoryEnvironment, directory)
+	err := Run(t.Context(), Spec{
+		Operation: "test stdin failure", Executable: "sh",
+		Arguments: []string{"-c", "IFS= read -r value; exit 7"},
+		Stdin:     strings.NewReader(secret + "\n"),
+	})
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.LogPath == "" {
+		t.Fatalf("failure = %#v, err = %v", failure, err)
+	}
+	data, err := os.ReadFile(failure.LogPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), secret) {
+		t.Fatalf("debug log contains stdin: %s", data)
+	}
+}
+
 func TestFailureRecordsSuccessfulProcessWhenOutputCopyFails(t *testing.T) {
 	cause := errors.New("output stream closed")
 	err := Run(t.Context(), Spec{
