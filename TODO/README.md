@@ -32,7 +32,7 @@ Priorities:
 
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
-| [Automated live acceptance](automated-live-acceptance.md) | planned | HIGH | Nested KVM; NVCR L1 images; runtime process supervision; multi-host capacity; native and cross-ISA TCG tiers | Select the NVCR repository and implement the non-root launcher-to-Ubuntu-24.04-to-minimal-L2 vertical slice. |
+| [Automated live acceptance](automated-live-acceptance.md) | in progress | HIGH | Nested KVM; NVCR L1 images; runtime process supervision; multi-host capacity; native and cross-ISA TCG tiers | Validate the non-root launcher-to-Ubuntu-24.04-to-simple-PXE vertical slice and select the NVCR repository. |
 | [Crash-safe BMC power operations](bmc-power-operation-durability.md) | in progress | HIGH | Runtime process supervision; automated live acceptance; state backup; releases | Define versioned request identity, retention, and action-specific recovery phases. |
 | [Runtime NIC reconciliation and live acceptance](dynamic-network-attachments.md) | in progress | HIGH | Automated live acceptance; persistent-storage PCI topology | Select the machine-scoped recovery command and minimum QMP observation contract. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Runtime process supervision; automated live acceptance | Choose the archive format and privileged-collector boundary. |

@@ -1,0 +1,100 @@
+# Nested integration acceptance
+
+This directory runs the repository-built `vm` binary inside disposable Ubuntu
+L1 hosts. The L1 hosts then run the VMs owned by each acceptance case. The
+launcher is a non-root process in a privileged container; systemd, AppArmor,
+KVM, and the nested `vm` installation are exercised inside the L1 VM, which
+has its own kernel.
+
+```text
+dedicated Linux runner
+└── non-root launcher container
+    └── Ubuntu L1 host
+        └── VMs owned by tests/simple-pxe
+```
+
+## Requirements
+
+- Linux with nested KVM enabled
+- Docker
+- `just`
+- the repository-built `build/bin/vm`
+- `vm host setup --development --apply` completed for that binary
+- at least 40 GiB of available memory and 100 GiB of thin-provisioned storage
+- an NVCR repository and Docker-compatible credentials for it
+
+The launcher container is deliberately privileged and AppArmor-unconfined so
+it can access KVM, TUN, and vhost-vsock. Run it only on a dedicated acceptance
+worker. Ubuntu's host-level unprivileged-user-namespace policy still applies,
+so the repository is mounted at the same absolute path inside the launcher.
+That preserves the exact executable attachment installed by
+`vm host setup --development`; mounting it as `/workspace` would bypass the
+attachment and break rootless networking.
+
+The physical host's Docker credential directory is mounted read-only.
+Credentials are used only by `vm image push` and `vm image pull`; they are not
+copied into an L1 or written to test artifacts.
+
+## L1 images
+
+Every directory under `bases/` is a normal Packer directory accepted by
+`vm build`:
+
+```sh
+build/bin/vm --state-dir integration/.work/build/state build \
+  -t integration/l1-ubuntu-24.04 integration/bases/ubuntu-24.04
+```
+
+The image build installs the runtime and image-build dependencies needed by a
+nested host, configures DHCP on its runtime Ethernet devices, and makes its
+known `vm` user a member of the `kvm` group. It authorizes the ordinary managed
+SSH key supplied by `vm build`. A first-boot hook replaces that build-time key
+with the ephemeral key of a different acceptance runner, making an NVCR-pulled
+image usable without publishing a shared private key.
+
+Set an immutable tag and the repository that will contain one OCI artifact per
+Ubuntu release:
+
+```sh
+export NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration
+export VM_INTEGRATION_TAG=<immutable-tag>
+just --justfile integration/Justfile build-push
+```
+
+This publishes:
+
+```text
+${NVCR_REPOSITORY}/ubuntu-22.04:${VM_INTEGRATION_TAG}
+${NVCR_REPOSITORY}/ubuntu-24.04:${VM_INTEGRATION_TAG}
+${NVCR_REPOSITORY}/ubuntu-26.04:${VM_INTEGRATION_TAG}
+```
+
+## Run the matrix
+
+The default run pulls all three L1 images and executes every test case in each
+one, sequentially:
+
+```sh
+NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
+VM_INTEGRATION_TAG=<immutable-tag> \
+just --justfile integration/Justfile run
+```
+
+Select one or more space-separated bases or tests while diagnosing a failure:
+
+```sh
+VM_INTEGRATION_BASES=ubuntu-24.04 \
+VM_INTEGRATION_TESTS=simple-pxe \
+just --justfile integration/Justfile run
+```
+
+`VM_INTEGRATION_USE_LOCAL=1` skips the registry pull and uses L1 images already
+present in the isolated integration state. It is intended for the immediate
+build-then-test development loop.
+
+Set `VM_INTEGRATION_PACKER_LOG=1` to include nested Packer debug output while
+diagnosing an L2 image build failure.
+
+Every run uses `integration/.work/<run-id>/`. Cleanup targets only the stack
+and state directory owned by that run. Test teardown is attempted after every
+setup or validation result, and then the disposable L1 stack is destroyed.

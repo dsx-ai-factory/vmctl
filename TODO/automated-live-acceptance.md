@@ -1,6 +1,6 @@
 # Automated live acceptance
 
-Status: planned
+Status: in progress
 
 Priority: HIGH
 

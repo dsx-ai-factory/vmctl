@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly INTEGRATION_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
+readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
+
+integration_bases() {
+  printf '%s\n' ${VM_INTEGRATION_BASES:-ubuntu-22.04 ubuntu-24.04 ubuntu-26.04}
+}
+
+integration_tests() {
+  printf '%s\n' ${VM_INTEGRATION_TESTS:-simple-pxe}
+}
+
+require_file() {
+  local path=$1
+  if [[ ! -f "$path" ]]; then
+    printf 'Required file is missing: %s\n' "$path" >&2
+    return 1
+  fi
+}
+
+require_directory() {
+  local path=$1
+  if [[ ! -d "$path" ]]; then
+    printf 'Required directory is missing: %s\n' "$path" >&2
+    return 1
+  fi
+}
+
+require_command() {
+  local name=$1
+  if ! command -v "$name" >/dev/null 2>&1; then
+    printf 'Required command is unavailable: %s\n' "$name" >&2
+    return 1
+  fi
+}
+
+validate_selection() {
+  local base test
+  while IFS= read -r base; do
+    require_directory "$INTEGRATION_DIR/bases/$base"
+    require_file "$INTEGRATION_DIR/bases/$base/Image.pkr.hcl"
+    require_file "$INTEGRATION_DIR/bases/$base/vm.yaml"
+  done < <(integration_bases)
+  while IFS= read -r test; do
+    require_directory "$INTEGRATION_DIR/tests/$test"
+    require_file "$INTEGRATION_DIR/tests/$test/vm.yaml"
+    require_file "$INTEGRATION_DIR/tests/$test/setup.sh"
+    require_file "$INTEGRATION_DIR/tests/$test/validate.sh"
+    require_file "$INTEGRATION_DIR/tests/$test/destroy.sh"
+  done < <(integration_tests)
+}
+
+docker_config_directory() {
+  if [[ -n "${DOCKER_CONFIG:-}" ]]; then
+    printf '%s\n' "$DOCKER_CONFIG"
+    return
+  fi
+  printf '%s/.docker\n' "${HOME:?HOME is not set}"
+}
+
+container_arguments() {
+  local docker_config kvm_group vsock_group
+  docker_config=$(docker_config_directory)
+  printf '%s\0' run --rm --privileged --security-opt apparmor=unconfined
+  if [[ -e /dev/kvm ]]; then
+    kvm_group=$(stat -c '%g' /dev/kvm)
+    printf '%s\0' --group-add "$kvm_group"
+  fi
+  if [[ -e /dev/vhost-vsock ]]; then
+    vsock_group=$(stat -c '%g' /dev/vhost-vsock)
+    if [[ "${vsock_group:-}" != "${kvm_group:-}" ]]; then
+      printf '%s\0' --group-add "$vsock_group"
+    fi
+  fi
+  printf '%s\0' \
+    --env VM_INTEGRATION_CONTAINER=1 \
+    --env NVCR_REPOSITORY="${NVCR_REPOSITORY:-}" \
+    --env VM_INTEGRATION_TAG="${VM_INTEGRATION_TAG:-}" \
+    --env VM_INTEGRATION_BASES="${VM_INTEGRATION_BASES:-}" \
+    --env VM_INTEGRATION_TESTS="${VM_INTEGRATION_TESTS:-}" \
+    --env VM_INTEGRATION_USE_LOCAL="${VM_INTEGRATION_USE_LOCAL:-}" \
+    --env VM_INTEGRATION_KEEP_FAILED="${VM_INTEGRATION_KEEP_FAILED:-}" \
+    --env VM_INTEGRATION_PACKER_LOG="${VM_INTEGRATION_PACKER_LOG:-}" \
+    --volume "$REPOSITORY_DIR:$REPOSITORY_DIR" \
+    --volume "$INTEGRATION_DIR/.work/cache/packer:/home/runner/.cache/packer" \
+    --volume "$INTEGRATION_DIR/.work/cache/packer-config:/home/runner/.config/packer" \
+    --workdir "$REPOSITORY_DIR"
+  if [[ -d "$docker_config" ]]; then
+    printf '%s\0' --volume "$docker_config:/home/runner/.docker:ro"
+  fi
+  printf '%s\0' "$LAUNCHER_IMAGE"
+}
+
+run_in_launcher() {
+  local -a arguments=()
+  install -d -m 0700 \
+    "$INTEGRATION_DIR/.work/cache/packer" \
+    "$INTEGRATION_DIR/.work/cache/packer-config"
+  while IFS= read -r -d '' argument; do
+    arguments+=("$argument")
+  done < <(container_arguments)
+  exec docker "${arguments[@]}" "$@"
+}
+
+start_vm_daemon() {
+  local vm_binary=$1 log_path=$2
+  install -d -m 0700 "$XDG_RUNTIME_DIR"
+  "$vm_binary" daemon --command-only >"$log_path" 2>&1 &
+  VM_INTEGRATION_DAEMON_PID=$!
+  export VM_INTEGRATION_DAEMON_PID
+  local socket_path="$XDG_RUNTIME_DIR/vm/daemon.sock"
+  for _ in $(seq 1 100); do
+    if [[ -S "$socket_path" ]]; then
+      return
+    fi
+    if ! kill -0 "$VM_INTEGRATION_DAEMON_PID" 2>/dev/null; then
+      printf 'vm daemon exited before creating %s\n' "$socket_path" >&2
+      sed -n '1,200p' "$log_path" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  printf 'vm daemon did not create %s\n' "$socket_path" >&2
+  return 1
+}
+
+stop_vm_daemon() {
+  if [[ -n "${VM_INTEGRATION_DAEMON_PID:-}" ]] \
+      && kill -0 "$VM_INTEGRATION_DAEMON_PID" 2>/dev/null; then
+    kill "$VM_INTEGRATION_DAEMON_PID" 2>/dev/null || true
+    wait "$VM_INTEGRATION_DAEMON_PID" 2>/dev/null || true
+  fi
+}
+
+ensure_vm_identity() {
+  local state_dir=$1 identity_dir="$1/ssh"
+  if [[ -f "$identity_dir/identity" && -f "$identity_dir/identity.pub" ]]; then
+    return
+  fi
+  if [[ -e "$identity_dir/identity" || -e "$identity_dir/identity.pub" ]]; then
+    printf 'Managed SSH identity is incomplete in %s\n' "$identity_dir" >&2
+    return 1
+  fi
+  install -d -m 0700 "$identity_dir"
+  ssh-keygen -q -t ed25519 -N '' -C vm-managed -f "$identity_dir/identity"
+  chmod 0600 "$identity_dir/identity"
+  chmod 0644 "$identity_dir/identity.pub"
+}
+
+local_l1_tag() {
+  printf 'integration/l1-%s\n' "$1"
+}
+
+remote_l1_reference() {
+  local base=$1
+  : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the NVCR repository}"
+  : "${VM_INTEGRATION_TAG:?VM_INTEGRATION_TAG must be an immutable image tag}"
+  printf '%s/%s:%s\n' "${NVCR_REPOSITORY%/}" "$base" "$VM_INTEGRATION_TAG"
+}

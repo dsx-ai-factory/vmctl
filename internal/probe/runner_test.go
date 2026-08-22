@@ -252,6 +252,20 @@ func TestSSHReadinessWaitSupportsMultipleReboots(t *testing.T) {
 	}
 }
 
+func TestSSHCommandReadinessDoesNotInferNetworkBootReboot(t *testing.T) {
+	provider := &fakeProvider{statuses: []domain.ProbeStatus{domain.ProbeHealthy}}
+	runner := Runner{Providers: map[string]Provider{"ssh": provider}}
+	machine := domain.Machine{Name: "node", BootOnceNetwork: true, Probes: &domain.ProbeRegistration{Readiness: &domain.ProbeSpec{
+		Provider: "ssh", Command: []string{"test", "-f", "/etc/installed"},
+		Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1,
+	}}}
+
+	observation, err := runner.Wait(t.Context(), machine, "readiness")
+	if err != nil || observation.Status != domain.ProbeHealthy || provider.calls != 1 {
+		t.Fatalf("observation = %#v, calls = %d, error = %v", observation, provider.calls, err)
+	}
+}
+
 func TestRunnerWaitExplainsUnavailableReadinessCheck(t *testing.T) {
 	runner := Runner{Providers: map[string]Provider{
 		"ssh": unavailableProvider{detail: "SSH client could not be started"},

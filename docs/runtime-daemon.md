@@ -133,5 +133,18 @@ The foreground form is useful for service-manager integration and diagnosis:
 vm daemon
 ```
 
+AF_VSOCK host ports are shared by all processes on one kernel, including
+processes in containers. An isolated container runner can serve its own Unix
+command socket while an existing host daemon retains the guest BMC power port:
+
+```sh
+vm daemon --command-only
+```
+
+This mode omits only the host listener on port `4051`. The Unix command socket,
+same-UID peer check, worker boundary, and state registry remain active. It is
+not used by `vm setup`; the installed user service always starts the full
+daemon so BMC power control remains available.
+
 Only one daemon can hold a user's runtime lock. A second foreground instance
 fails without replacing the active socket.

@@ -1,0 +1,55 @@
+FROM ubuntu:24.04
+
+ARG RUNNER_UID=1000
+ARG RUNNER_GID=1000
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        acl \
+        apparmor \
+        bash \
+        ca-certificates \
+        curl \
+        gcc-aarch64-linux-gnu \
+        gpg \
+        iproute2 \
+        ipxe-qemu \
+        openssh-client \
+        qemu-efi-aarch64 \
+        qemu-system-arm \
+        qemu-system-x86 \
+        qemu-user-static \
+        qemu-utils \
+        socat \
+        sudo \
+        tar \
+        uidmap \
+        util-linux \
+        wireguard-tools \
+        xorriso \
+    && curl -fsSL https://apt.releases.hashicorp.com/gpg \
+        | gpg --dearmor --yes --output /usr/share/keyrings/hashicorp-archive-keyring.gpg \
+    && printf '%s\n' \
+        'deb [arch=amd64 signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com noble main' \
+        >/etc/apt/sources.list.d/hashicorp.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends packer \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --gid "${RUNNER_GID}" runner \
+    && useradd --uid "${RUNNER_UID}" --gid "${RUNNER_GID}" \
+        --create-home --shell /bin/bash runner \
+    && usermod --add-subuids 100000-165535 --add-subgids 100000-165535 runner \
+    && install -d -o runner -g runner -m 0700 /home/runner/.config \
+    && install -d -o runner -g runner -m 0700 /tmp/vm-integration-runtime
+
+ENV HOME=/home/runner
+ENV XDG_CONFIG_HOME=/home/runner/.config
+ENV XDG_RUNTIME_DIR=/tmp/vm-integration-runtime
+
+USER runner
+WORKDIR /home/runner
+
+CMD ["bash"]

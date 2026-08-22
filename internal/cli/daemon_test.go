@@ -45,12 +45,19 @@ func TestSetupUninstallCommandRemovesUserDaemon(t *testing.T) {
 }
 
 type fakeDaemonServer struct {
-	called bool
-	err    error
+	called      bool
+	commandOnly bool
+	err         error
 }
 
 func (f *fakeDaemonServer) Serve(context.Context) error {
 	f.called = true
+	return f.err
+}
+
+func (f *fakeDaemonServer) ServeCommands(context.Context) error {
+	f.called = true
+	f.commandOnly = true
 	return f.err
 }
 
@@ -87,6 +94,19 @@ func TestDaemonCommandRunsForegroundServer(t *testing.T) {
 	}
 	if !server.called {
 		t.Fatal("daemon server was not called")
+	}
+}
+
+func TestDaemonCommandCanOmitHostPowerListener(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	server := &fakeDaemonServer{}
+	command := New(&stdout, &stderr)
+	command.DaemonServer = server
+	if code := command.Run(t.Context(), []string{"--state-dir", t.TempDir(), "daemon", "--command-only"}); code != 0 {
+		t.Fatalf("daemon code = %d, stderr = %q", code, stderr.String())
+	}
+	if !server.called || !server.commandOnly {
+		t.Fatalf("daemon calls = called %t, command-only %t", server.called, server.commandOnly)
 	}
 }
 

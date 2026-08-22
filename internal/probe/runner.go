@@ -98,7 +98,7 @@ func (r Runner) Wait(ctx context.Context, machine domain.Machine, kind string) (
 		return observation, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine has no " + kind + " probe", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: hint}
 	}
 	requiredReboots := spec.Reboots
-	if requiredReboots == 0 && spec.Provider == "ssh" && machine.BootOnceNetwork {
+	if requiredReboots == 0 && spec.Provider == "ssh" && len(spec.Command) == 0 && machine.BootOnceNetwork {
 		requiredReboots = 1
 	}
 	seenReady, online, reboots := false, false, 0

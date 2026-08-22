@@ -37,7 +37,18 @@ func NewServer(stderr io.Writer) *Server {
 	return server
 }
 
+// ServeCommands serves the local command socket without binding the host-wide
+// guest BMC power port. It is intended for an isolated command runner when a
+// full host daemon already owns that AF_VSOCK endpoint.
+func (s *Server) ServeCommands(ctx context.Context) error {
+	return s.serve(ctx, false)
+}
+
 func (s *Server) Serve(ctx context.Context) (returnErr error) {
+	return s.serve(ctx, true)
+}
+
+func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 	socketPath := s.SocketPath
 	if socketPath == "" {
 		var err error
@@ -101,7 +112,7 @@ func (s *Server) Serve(ctx context.Context) (returnErr error) {
 			}
 		}
 	}()
-	if s.Power != nil {
+	if servePower && s.Power != nil {
 		powerResult = make(chan error, 1)
 		go func() {
 			powerErr := s.Power.Serve(powerCtx)

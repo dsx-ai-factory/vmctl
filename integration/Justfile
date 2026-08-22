@@ -1,0 +1,39 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+launcher_image := env_var_or_default("VM_INTEGRATION_LAUNCHER_IMAGE", "vm-integration-launcher:dev")
+
+default:
+    @just --list
+
+# Compile the vm binary that the launcher and L1 hosts exercise.
+vm-binary:
+    just --justfile "{{ justfile_directory() }}/../Justfile" build
+
+# Build the non-root container that launches L1 VMs.
+launcher:
+    docker build \
+        --build-arg RUNNER_UID="$(id -u)" \
+        --build-arg RUNNER_GID="$(id -g)" \
+        --file "{{ justfile_directory() }}/Dockerfile" \
+        --tag "{{ launcher_image }}" \
+        "{{ justfile_directory() }}/.."
+
+# Build every Ubuntu L1 image through the repository-built vm CLI.
+build: vm-binary launcher
+    "{{ justfile_directory() }}/scripts/build.sh" build
+
+# Push already-built Ubuntu L1 images to NVCR.
+push: vm-binary launcher
+    "{{ justfile_directory() }}/scripts/build.sh" push
+
+# Build and push every Ubuntu L1 image to NVCR.
+build-push: vm-binary launcher
+    "{{ justfile_directory() }}/scripts/build.sh" build-push
+
+# Pull the L1 matrix from NVCR and run every selected test in each L1.
+run: vm-binary launcher
+    "{{ justfile_directory() }}/scripts/run.sh"
+
+# Validate shell syntax, stack files, and the launcher user without starting a VM.
+check: vm-binary launcher
+    "{{ justfile_directory() }}/scripts/check.sh"
