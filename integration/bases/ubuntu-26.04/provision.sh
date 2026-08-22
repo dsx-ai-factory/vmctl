@@ -18,7 +18,7 @@ apt-get install -y --no-install-recommends \
   qemu-efi-aarch64 \
   qemu-system-arm \
   qemu-system-x86 \
-  qemu-user-static \
+  qemu-user-binfmt \
   qemu-utils \
   socat \
   sudo \
