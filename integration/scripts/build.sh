@@ -30,7 +30,8 @@ install -d -m 0700 "$BUILD_ROOT" "$STATE_DIR"
 start_vm_daemon "$VM_BINARY" "$BUILD_ROOT/vm-daemon.log"
 trap stop_vm_daemon EXIT
 
-while IFS= read -r base; do
+mapfile -t bases < <(integration_bases)
+for base in "${bases[@]}"; do
   local_tag=$(local_l1_tag "$base")
   if [[ "$action" == build || "$action" == build-push ]]; then
     printf 'Building %s from %s\n' "$local_tag" "$INTEGRATION_DIR/bases/$base"
@@ -43,4 +44,4 @@ while IFS= read -r base; do
     "$VM_BINARY" --state-dir "$STATE_DIR" image push \
       "$local_tag" "$remote_reference"
   fi
-done < <(integration_bases)
+done

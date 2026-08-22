@@ -82,7 +82,9 @@ run_base() {
     sh -ceu 'test -c /dev/kvm; test -r /dev/kvm; test -w /dev/kvm; test -c /dev/vhost-vsock; grep -Eq "(vmx|svm)" /proc/cpuinfo'
 
   local test
-  while IFS= read -r test; do
+  local -a tests
+  mapfile -t tests < <(integration_tests)
+  for test in "${tests[@]}"; do
     local remote_test_dir="/home/vm/integration/tests/$test"
     local remote_state_dir="/home/vm/integration/.state/$RUN_ID/$test"
     printf 'Running %s in %s\n' "$test" "$base"
@@ -106,11 +108,12 @@ run_base() {
     if [[ "$test_status" != 0 ]]; then
       return "$test_status"
     fi
-  done < <(integration_tests)
+  done
 }
 
-while IFS= read -r base; do
+mapfile -t bases < <(integration_bases)
+for base in "${bases[@]}"; do
   run_base "$base"
-done < <(integration_bases)
+done
 
 printf 'Nested integration matrix %s passed.\n' "$RUN_ID"

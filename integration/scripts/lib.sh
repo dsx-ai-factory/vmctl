@@ -6,11 +6,17 @@ readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
 readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
 
 integration_bases() {
-  printf '%s\n' ${VM_INTEGRATION_BASES:-ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2}
+  local -a bases
+  read -r -a bases \
+    <<<"${VM_INTEGRATION_BASES:-ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2}"
+  printf '%s\n' "${bases[@]}"
 }
 
 integration_tests() {
-  printf '%s\n' ${VM_INTEGRATION_TESTS:-simple-pxe}
+  local -a tests
+  read -r -a tests \
+    <<<"${VM_INTEGRATION_TESTS:-simple-pxe power-control network-pairing}"
+  printf '%s\n' "${tests[@]}"
 }
 
 require_file() {
@@ -39,18 +45,21 @@ require_command() {
 
 validate_selection() {
   local base test
-  while IFS= read -r base; do
+  local -a bases tests
+  mapfile -t bases < <(integration_bases)
+  mapfile -t tests < <(integration_tests)
+  for base in "${bases[@]}"; do
     require_directory "$INTEGRATION_DIR/bases/$base"
     require_file "$INTEGRATION_DIR/bases/$base/Image.pkr.hcl"
     require_file "$INTEGRATION_DIR/bases/$base/vm.yaml"
-  done < <(integration_bases)
-  while IFS= read -r test; do
+  done
+  for test in "${tests[@]}"; do
     require_directory "$INTEGRATION_DIR/tests/$test"
     require_file "$INTEGRATION_DIR/tests/$test/vm.yaml"
     require_file "$INTEGRATION_DIR/tests/$test/setup.sh"
     require_file "$INTEGRATION_DIR/tests/$test/validate.sh"
     require_file "$INTEGRATION_DIR/tests/$test/destroy.sh"
-  done < <(integration_tests)
+  done
 }
 
 docker_config_directory() {

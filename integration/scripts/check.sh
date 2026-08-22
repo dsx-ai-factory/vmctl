@@ -27,13 +27,18 @@ validation_root="$INTEGRATION_DIR/.work/check"
 install -d -m 0700 "$validation_root" "$validation_state"
 start_vm_daemon "$REPOSITORY_DIR/build/bin/vm" "$validation_root/vm-daemon.log"
 trap stop_vm_daemon EXIT
-while IFS= read -r base; do
+mapfile -t bases < <(integration_bases)
+mapfile -t tests < <(integration_tests)
+for base in "${bases[@]}"; do
   "$REPOSITORY_DIR/build/bin/vm" --state-dir "$validation_state" \
     stack validate -f "$INTEGRATION_DIR/bases/$base/vm.yaml"
-done < <(integration_bases)
-while IFS= read -r test; do
-  "$REPOSITORY_DIR/build/bin/vm" --state-dir "$validation_state" \
-    stack validate -f "$INTEGRATION_DIR/tests/$test/vm.yaml"
-done < <(integration_tests)
+done
+for test in "${tests[@]}"; do
+  while IFS= read -r stack_file; do
+    "$REPOSITORY_DIR/build/bin/vm" --state-dir "$validation_state" \
+      stack validate -f "$stack_file"
+  done < <(find "$INTEGRATION_DIR/tests/$test" -maxdepth 1 \
+    -type f -name '*.yaml' -print | sort)
+done
 
 printf 'Integration harness validation passed as uid %s.\n' "$(id -u)"
