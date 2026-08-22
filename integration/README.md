@@ -1,6 +1,6 @@
 # Nested integration acceptance
 
-This directory runs the repository-built `vm` binary inside disposable Ubuntu
+This directory runs the repository-built `vm` binary inside disposable Linux
 L1 hosts. The L1 hosts then run the VMs owned by each acceptance case. The
 launcher is a non-root process in a privileged container; systemd, AppArmor,
 KVM, and the nested `vm` installation are exercised inside the L1 VM, which
@@ -9,7 +9,7 @@ has its own kernel.
 ```text
 dedicated Linux runner
 └── non-root launcher container
-    └── Ubuntu L1 host
+    └── Ubuntu or Rocky L1 host
         └── VMs owned by tests/simple-pxe
 ```
 
@@ -53,7 +53,7 @@ with the ephemeral key of a different acceptance runner, making an NVCR-pulled
 image usable without publishing a shared private key.
 
 Set an immutable tag and the repository that will contain one OCI artifact per
-Ubuntu release:
+L1 base:
 
 ```sh
 export NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration
@@ -67,11 +67,19 @@ This publishes:
 ${NVCR_REPOSITORY}/ubuntu-22.04:${VM_INTEGRATION_TAG}
 ${NVCR_REPOSITORY}/ubuntu-24.04:${VM_INTEGRATION_TAG}
 ${NVCR_REPOSITORY}/ubuntu-26.04:${VM_INTEGRATION_TAG}
+${NVCR_REPOSITORY}/rocky-10.2:${VM_INTEGRATION_TAG}
 ```
+
+The Rocky base uses Rocky's native `/usr/libexec/qemu-kvm` package and exposes
+it as `qemu-system-x86_64`, the stable executable name expected by `vm` and the
+Packer QEMU plugin. Its Packer build exposes the physical host CPU because
+Rocky 10 requires the x86-64-v3 baseline. Rocky's repositories do not currently
+ship the `qemu-system-aarch64` system emulator, so this L1 validates native
+x86_64 guests; the Ubuntu L1s retain the cross-architecture tooling.
 
 ## Run the matrix
 
-The default run pulls all three L1 images and executes every test case in each
+The default run pulls all four L1 images and executes every test case in each
 one, sequentially:
 
 ```sh

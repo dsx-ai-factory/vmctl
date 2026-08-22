@@ -6,7 +6,7 @@ readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
 readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
 
 integration_bases() {
-  printf '%s\n' ${VM_INTEGRATION_BASES:-ubuntu-22.04 ubuntu-24.04 ubuntu-26.04}
+  printf '%s\n' ${VM_INTEGRATION_BASES:-ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2}
 }
 
 integration_tests() {
@@ -152,6 +152,10 @@ ensure_vm_identity() {
 
 local_l1_tag() {
   printf 'integration/l1-%s\n' "$1"
+}
+
+base_version() {
+  printf '%s\n' "${1#*-}"
 }
 
 remote_l1_reference() {

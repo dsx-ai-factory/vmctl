@@ -69,7 +69,7 @@ run_base() {
   "$VM_BINARY" --state-dir "$state_dir" stack up -f "$stack_file"
 
   "$VM_BINARY" --state-dir "$state_dir" shell l1 -- \
-    sh -ceu '. /etc/os-release; test "$VERSION_ID" = "$1"' -- "${base#ubuntu-}"
+    sh -ceu '. /etc/os-release; test "$VERSION_ID" = "$1"' -- "$(base_version "$base")"
   tar -C "$REPOSITORY_DIR" -cf - build/bin/vm integration/tests \
     | "$VM_BINARY" --state-dir "$state_dir" shell l1 -- \
         tar -C /home/vm -xf -

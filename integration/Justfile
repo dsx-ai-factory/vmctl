@@ -18,15 +18,15 @@ launcher:
         --tag "{{ launcher_image }}" \
         "{{ justfile_directory() }}/.."
 
-# Build every Ubuntu L1 image through the repository-built vm CLI.
+# Build every L1 image through the repository-built vm CLI.
 build: vm-binary launcher
     "{{ justfile_directory() }}/scripts/build.sh" build
 
-# Push already-built Ubuntu L1 images to NVCR.
+# Push already-built L1 images to NVCR.
 push: vm-binary launcher
     "{{ justfile_directory() }}/scripts/build.sh" push
 
-# Build and push every Ubuntu L1 image to NVCR.
+# Build and push every L1 image to NVCR.
 build-push: vm-binary launcher
     "{{ justfile_directory() }}/scripts/build.sh" build-push
 
