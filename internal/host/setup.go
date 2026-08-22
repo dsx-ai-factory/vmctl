@@ -219,7 +219,11 @@ func (m *SetupManager) handleAptDependencyError(err error, operation aptDependen
 }
 
 func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
-	if err := m.validatePlatform(); err != nil {
+	validate := m.validatePlatform
+	if options.SkipDeps {
+		validate = m.validateHostPlatform
+	}
+	if err := validate(); err != nil {
 		return err
 	}
 	executable, err := m.executable()
@@ -482,11 +486,8 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 }
 
 func (m *SetupManager) validatePlatform() error {
-	if m.GOOS != "linux" {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this operating system", Fields: []diagnostic.Field{{Label: "expected operating system", Value: "linux"}, {Label: "observed operating system", Value: m.GOOS}}}
-	}
-	if m.GOARCH != "amd64" {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this architecture", Fields: []diagnostic.Field{{Label: "expected architecture", Value: "amd64"}, {Label: "observed architecture", Value: m.GOARCH}}}
+	if err := m.validateHostPlatform(); err != nil {
+		return err
 	}
 	apt := m.apt()
 	available, err := apt.Available()
@@ -511,6 +512,16 @@ func (m *SetupManager) validatePlatform() error {
 	}
 	if !available {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "this host OS isn't supported", Fields: []diagnostic.Field{{Label: "expected executable", Value: "apt-get"}, {Label: "stage", Value: "locate apt-get"}}}
+	}
+	return nil
+}
+
+func (m *SetupManager) validateHostPlatform() error {
+	if m.GOOS != "linux" {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this operating system", Fields: []diagnostic.Field{{Label: "expected operating system", Value: "linux"}, {Label: "observed operating system", Value: m.GOOS}}}
+	}
+	if m.GOARCH != "amd64" {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "automatic host setup is not supported on this architecture", Fields: []diagnostic.Field{{Label: "expected architecture", Value: "amd64"}, {Label: "observed architecture", Value: m.GOARCH}}}
 	}
 	return nil
 }

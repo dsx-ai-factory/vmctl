@@ -137,6 +137,21 @@ func TestHostSetupReportsMissingOrInvalidAptGetAsUnsupportedOS(t *testing.T) {
 	}
 }
 
+func TestHostSetupDoesNotRequireAptGetWhenDependenciesAreSkipped(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("apt-get is unavailable")
+	manager.Apt = aptAvailabilityClient{err: &apt.Error{Operation: apt.OperationAvailable, Sentinel: apt.ErrOperationNotSupported, Cause: cause}}
+
+	if err := manager.Setup(t.Context(), SetupOptions{Apply: true, SkipDeps: true}); err != nil {
+		t.Fatalf("Setup() error = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "usr/local/bin/vm")); err != nil {
+		t.Fatalf("installed vm binary: %v", err)
+	}
+}
+
 func TestHostSetupReportsAptLookupResourceAndInternalFailures(t *testing.T) {
 	tests := []struct {
 		name     string
