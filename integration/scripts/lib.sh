@@ -15,7 +15,7 @@ integration_bases() {
 integration_tests() {
   local -a tests
   read -r -a tests \
-    <<<"${VM_INTEGRATION_TESTS:-simple-pxe power-control network-pairing registry-transfer}"
+    <<<"${VM_INTEGRATION_TESTS:-simple-pxe power-control network-pairing network-pairing-multihost registry-transfer}"
   printf '%s\n' "${tests[@]}"
 }
 

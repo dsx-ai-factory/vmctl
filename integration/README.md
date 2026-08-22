@@ -13,6 +13,10 @@ dedicated Linux runner
     │   ├── VMs owned by tests/simple-pxe
     │   ├── VMs owned by tests/power-control
     │   └── two vm state directories owned by tests/network-pairing
+    ├── tests/network-pairing-multihost L1 topology
+    │   ├── site A → node A
+    │   ├── site B → node B
+    │   └── unpaired site C → isolated node C
     └── tests/registry-transfer L1 topology
         ├── registry host
         ├── builder host
@@ -95,6 +99,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | `simple-pxe` | DHCP, PXE installation, nested guest boot, and vsock SSH |
 | `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
+| `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent L1 hosts, distinct host identities, bidirectional L2 traffic, and isolation from a third unpaired L1 host |
 | `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |
 
 The network-pairing case represents two hosts with two state directories in
@@ -102,6 +107,15 @@ one disposable L1. The pair uses distinct UDP ports on the L1 underlay, while
 each managed network retains its own namespace and bridge. This exercises the
 same offer/accept/complete tokens and privileged kernel runtime as separate
 machines without requiring two L1 guests for every test cell.
+
+The network-pairing-multihost case contains an `l1-topology` marker. It boots
+three sibling L1 machines on one underlay, installs `vm` independently on each,
+and gives each nested state directory a distinct managed SSH identity. Site A
+builds the test image and streams it through `vm image export` and `vm image
+import` to sites B and C. A first-boot hook replaces the build-time SSH key with
+the destination site's key. The test pairs only A and B, verifies traffic in
+both directions, and proves C cannot reach either paired guest despite using
+the same tenant address range locally.
 
 The registry-transfer case contains an `l1-topology` marker, so the harness
 runs its lifecycle from the launcher instead of inside the ordinary single L1.
