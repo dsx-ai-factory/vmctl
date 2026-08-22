@@ -10,7 +10,9 @@ has its own kernel.
 dedicated Linux runner
 └── non-root launcher container
     └── Ubuntu or Rocky L1 host
-        └── VMs owned by tests/simple-pxe
+        ├── VMs owned by tests/simple-pxe
+        ├── VMs owned by tests/power-control
+        └── two vm state directories owned by tests/network-pairing
 ```
 
 ## Requirements
@@ -76,6 +78,23 @@ Packer QEMU plugin. Its Packer build exposes the physical host CPU because
 Rocky 10 requires the x86-64-v3 baseline. Rocky's repositories do not currently
 ship the `qemu-system-aarch64` system emulator, so this L1 validates native
 x86_64 guests; the Ubuntu L1s retain the cross-architecture tooling.
+
+## Acceptance cases
+
+Each test directory contains its stack files, Packer image directories, and
+the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
+
+| Test | Live behavior established |
+| --- | --- |
+| `simple-pxe` | DHCP, PXE installation, nested guest boot, and vsock SSH |
+| `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
+| `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
+
+The network-pairing case represents two hosts with two state directories in
+one disposable L1. The pair uses distinct UDP ports on the L1 underlay, while
+each managed network retains its own namespace and bridge. This exercises the
+same offer/accept/complete tokens and privileged kernel runtime as separate
+machines without requiring two L1 guests for every test cell.
 
 ## Run the matrix
 
