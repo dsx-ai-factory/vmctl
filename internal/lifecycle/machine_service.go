@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/awrenn/vm/internal/backend"
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/network"
 )
@@ -12,6 +13,7 @@ import (
 // machines remain passive snapshots; this service owns resolution, execution,
 // recovery, and resource-specific lifecycle operations.
 type MachineService struct {
+	store        MachineServiceStore
 	creation     creationService
 	cloning      cloneService
 	transitions  transitionService
@@ -25,6 +27,7 @@ type MachineServiceStore interface {
 	CloneStore
 	PublicationStore
 	DestructionStore
+	ClaimMachineOperation(context.Context, string) (func() error, error)
 }
 
 func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager) MachineService {
@@ -34,6 +37,7 @@ func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime back
 	nicManager, _ := networks.(network.NICManager)
 	publications := publicationService{Store: store, Runtime: publisher}
 	return MachineService{
+		store:        store,
 		creation:     newCreationService(store, disk, transitions),
 		cloning:      newCloneService(store, disk),
 		transitions:  transitions,
@@ -46,24 +50,32 @@ func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime back
 }
 
 func (s MachineService) AttachNetwork(ctx context.Context, target string, nic domain.MachineNIC) (domain.Machine, error) {
-	return s.attachments.Attach(ctx, target, nic)
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.attachments.Attach(ctx, machineID, nic)
+	})
 }
 
 // AttachStackNetwork executes one stack-up-planned live attachment. Stack
 // ownership is explicit so this path cannot weaken the imperative attachment
 // boundary for stack-managed machines.
 func (s MachineService) AttachStackNetwork(ctx context.Context, target, stack string, nic domain.MachineNIC) (domain.Machine, error) {
-	return s.attachments.AttachStack(ctx, target, stack, nic)
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.attachments.AttachStack(ctx, machineID, stack, nic)
+	})
 }
 
 // UpdateStackNetworks replaces the desired NIC set of a stopped stack-owned
 // machine after stack-up has planned and authorized the complete delta.
 func (s MachineService) UpdateStackNetworks(ctx context.Context, target, stack string, expected, desired []domain.MachineNIC) (domain.Machine, error) {
-	return s.attachments.UpdateStack(ctx, target, stack, expected, desired)
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.attachments.UpdateStack(ctx, machineID, stack, expected, desired)
+	})
 }
 
 func (s MachineService) DetachNetwork(ctx context.Context, target, networkID string, force bool) (domain.Machine, error) {
-	return s.attachments.Detach(ctx, target, networkID, force)
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.attachments.Detach(ctx, machineID, networkID, force)
+	})
 }
 
 func (s MachineService) NetworkDetachRequiresRestart(ctx context.Context, target, networkID string) (bool, error) {
@@ -71,22 +83,36 @@ func (s MachineService) NetworkDetachRequiresRestart(ctx context.Context, target
 }
 
 func (s MachineService) Clone(ctx context.Context, request CloneRequest) (domain.Machine, error) {
-	change, err := s.cloning.prepare(ctx, request)
-	if err != nil {
-		return domain.Machine{}, err
-	}
-	return s.cloning.execute(ctx, change)
+	return withExistingMachineOperationClaim(ctx, s.store, request.Source, func(machineID string) (domain.Machine, error) {
+		request.Source = machineID
+		change, err := s.cloning.prepare(ctx, request)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		return s.cloning.execute(ctx, change)
+	})
 }
 
 func (s MachineService) Create(ctx context.Context, request CreationRequest) (domain.Machine, error) {
-	change, err := s.creation.prepare(ctx, request)
-	if err != nil {
+	if err := s.creation.validateRequest(request); err != nil {
 		return domain.Machine{}, err
 	}
-	return s.creation.execute(ctx, change, request)
+	return withMachineOperationClaim(ctx, s.store, request.Machine.ID, func(string) (domain.Machine, error) {
+		change, err := s.creation.prepare(ctx, request)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		return s.creation.execute(ctx, change, request)
+	})
 }
 
 func (s MachineService) Start(ctx context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.start(ctx, machineID, options...)
+	})
+}
+
+func (s MachineService) start(ctx context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
 	change, err := s.transitions.prepareStart(ctx, target, options...)
 	if err != nil {
 		return domain.Machine{}, err
@@ -95,6 +121,12 @@ func (s MachineService) Start(ctx context.Context, target string, options ...bac
 }
 
 func (s MachineService) Stop(ctx context.Context, target string) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.stop(ctx, machineID)
+	})
+}
+
+func (s MachineService) stop(ctx context.Context, target string) (domain.Machine, error) {
 	change, err := s.transitions.prepareStop(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -106,21 +138,33 @@ func (s MachineService) Stop(ctx context.Context, target string) (domain.Machine
 // machine. It is the shared lifecycle operation used by both the CLI and BMC
 // power broker.
 func (s MachineService) Restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.restart(ctx, machineID, force)
+	})
+}
+
+func (s MachineService) restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
 	var err error
 	if force {
-		_, err = s.Kill(ctx, target)
+		_, err = s.kill(ctx, target)
 	} else {
-		_, err = s.Stop(ctx, target)
+		_, err = s.stop(ctx, target)
 	}
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	return s.Start(ctx, target)
+	return s.start(ctx, target)
 }
 
 // Kill, Freeze, and Unfreeze are machine-specific lifecycle capabilities. They
 // live on MachineService without expanding a cross-resource service interface.
 func (s MachineService) Kill(ctx context.Context, target string) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.kill(ctx, machineID)
+	})
+}
+
+func (s MachineService) kill(ctx context.Context, target string) (domain.Machine, error) {
 	change, err := s.transitions.prepareKill(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -129,6 +173,12 @@ func (s MachineService) Kill(ctx context.Context, target string) (domain.Machine
 }
 
 func (s MachineService) Freeze(ctx context.Context, target string) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.freeze(ctx, machineID)
+	})
+}
+
+func (s MachineService) freeze(ctx context.Context, target string) (domain.Machine, error) {
 	change, err := s.transitions.prepareFreeze(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -137,6 +187,12 @@ func (s MachineService) Freeze(ctx context.Context, target string) (domain.Machi
 }
 
 func (s MachineService) Unfreeze(ctx context.Context, target string) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.unfreeze(ctx, machineID)
+	})
+}
+
+func (s MachineService) unfreeze(ctx context.Context, target string) (domain.Machine, error) {
 	change, err := s.transitions.prepareUnfreeze(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
@@ -145,11 +201,13 @@ func (s MachineService) Unfreeze(ctx context.Context, target string) (domain.Mac
 }
 
 func (s MachineService) Publish(ctx context.Context, target string, publication domain.PortPublication) (PublicationResult, error) {
-	change, err := s.publications.preparePublish(ctx, target, publication)
-	if err != nil {
-		return PublicationResult{}, err
-	}
-	return s.publications.execute(ctx, change)
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (PublicationResult, error) {
+		change, err := s.publications.preparePublish(ctx, machineID, publication)
+		if err != nil {
+			return PublicationResult{}, err
+		}
+		return s.publications.execute(ctx, change)
+	})
 }
 
 func (s MachineService) Unpublish(ctx context.Context, hostPort int) (PublicationResult, error) {
@@ -157,7 +215,17 @@ func (s MachineService) Unpublish(ctx context.Context, hostPort int) (Publicatio
 	if err != nil {
 		return PublicationResult{}, err
 	}
-	return s.publications.execute(ctx, change)
+	claimedMachineID := change.snapshot.MachineID
+	return withMachineOperationClaim(ctx, s.store, claimedMachineID, func(string) (PublicationResult, error) {
+		current, err := s.publications.prepareUnpublish(ctx, hostPort)
+		if err != nil {
+			return PublicationResult{}, err
+		}
+		if current.snapshot.MachineID != claimedMachineID {
+			return PublicationResult{}, publicationChanged(current, "host port owner changed while waiting for the machine operation claim")
+		}
+		return s.publications.execute(ctx, current)
+	})
 }
 
 func (s MachineService) ListPublications(ctx context.Context, target string) ([]PublicationResult, error) {
@@ -165,13 +233,51 @@ func (s MachineService) ListPublications(ctx context.Context, target string) ([]
 }
 
 func (s MachineService) ClearPublications(ctx context.Context, target string) (domain.Machine, error) {
-	return s.publications.Clear(ctx, target)
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.publications.Clear(ctx, machineID)
+	})
 }
 
 func (s MachineService) Destroy(ctx context.Context, request DestructionRequest) (domain.Machine, error) {
-	change, err := s.destruction.prepare(ctx, request)
-	if err != nil {
-		return domain.Machine{}, err
+	return withExistingMachineOperationClaim(ctx, s.store, request.Target, func(machineID string) (domain.Machine, error) {
+		request.Target = machineID
+		change, err := s.destruction.prepare(ctx, request)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		return s.destruction.execute(ctx, change)
+	})
+}
+
+func withExistingMachineOperationClaim[T any](ctx context.Context, store MachineServiceStore, target string, operation func(string) (T, error)) (T, error) {
+	if store == nil {
+		return operation(target)
 	}
-	return s.destruction.execute(ctx, change)
+	machine, err := store.Resolve(ctx, target)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return withMachineOperationClaim(ctx, store, machine.ID, operation)
+}
+
+func withMachineOperationClaim[T any](ctx context.Context, store MachineServiceStore, machineID string, operation func(string) (T, error)) (_ T, returnErr error) {
+	if store == nil {
+		return operation(machineID)
+	}
+	release, err := store.ClaimMachineOperation(ctx, machineID)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			if returnErr == nil {
+				returnErr = releaseErr
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, releaseErr)
+			}
+		}
+	}()
+	return operation(machineID)
 }

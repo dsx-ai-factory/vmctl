@@ -65,6 +65,13 @@ database access is serialized across worker processes without holding the lock
 for the worker's entire lifetime. Requests using different state directories
 remain independent.
 
+Machine mutations add a narrower cross-process claim keyed by canonical
+machine UUID. It spans the selected machine's external effects and catalog
+update, preventing overlapping CLI workers from controlling the same QEMU
+runtime while allowing operations on different machines to proceed. The claim
+uses an owner-only file in the selected state directory and is released by the
+kernel if a worker exits.
+
 Workers are bounded by the daemon request and remain in the daemon's
 user-service cgroup; detached QEMU and network-anchor processes survive a
 daemon restart because the unit uses `KillMode=process`. The next command
@@ -109,12 +116,14 @@ the broker derives it from that binding and invokes only the allowlisted power
 operation. A guest is never given the Unix socket, a state path, an arbitrary
 target selector, QMP, or a general daemon command channel.
 
-The power listener is independent of the foreground CLI request lane and
-serializes conflicting operations per target. Supported reset actions are
-`On`, `ForceOn`, `ForceOff`, `GracefulShutdown`, `GracefulRestart`,
-`ForceRestart`, `PowerCycle`, and `ACPowerCycle`. Target state is returned as
-`on` or `off` after a successful semantic operation. Durable request IDs and
-crash-recoverable multi-phase restart remain roadmap work.
+The power listener is independent of the foreground CLI request lane. Its
+worker enters the same per-machine claim as an ordinary CLI worker, so
+conflicting operations are serialized across both lanes rather than only
+inside the BMC broker. Supported reset actions are `On`, `ForceOn`, `ForceOff`,
+`GracefulShutdown`, `GracefulRestart`, `ForceRestart`, `PowerCycle`, and
+`ACPowerCycle`. Target state is returned as `on` or `off` after a successful
+semantic operation. Durable request IDs and crash-recoverable multi-phase
+restart remain roadmap work.
 
 ## Recovery
 

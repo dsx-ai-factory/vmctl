@@ -20,8 +20,8 @@ leave the caller unable to tell whether retry is safe.
   and terminal result without storing request payloads or secrets.
 - Make power on, shutdown, force off, graceful/forced restart, power cycle, and
   AC power cycle converge after daemon interruption at each effect boundary.
-- Serialize conflicting lifecycle effects per target across the BMC lane and
-  ordinary daemon workers.
+- Retain the shared per-target lifecycle exclusion across the BMC lane and
+  ordinary daemon workers while adding durable phase recovery.
 - Reconcile saved machine state with QEMU observation before resuming or
   declaring a terminal result.
 - Add inspection and backup semantics for incomplete and retained operations.
@@ -69,8 +69,8 @@ returns the retained result or resumes the same operation; it never retargets.
    the action-specific recovery state machines.
 2. Add the operation migration, store invariants, restrictive machine-deletion
    behavior, inspection, pruning, and backup contract.
-3. Add shared per-target lifecycle exclusion and phase-aware broker execution
-   with pre/post-effect observation.
+3. Add phase-aware broker execution with pre/post-effect observation on top of
+   the shared per-target lifecycle exclusion.
 4. Exercise interruption, duplicate delivery, concurrent CLI/BMC requests,
    daemon restart, and malformed protocol cases with dry clients.
 5. Run the full repository-built NICo Redfish matrix, document the accepted
@@ -122,4 +122,3 @@ returns the retained result or resumes the same operation; it never retargets.
 - Whether operation inspection needs a public CLI in the first delivery.
 - Whether CID plus durable binding remains sufficient or a later protocol also
   authenticates a per-BMC challenge.
-

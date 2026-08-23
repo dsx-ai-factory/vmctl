@@ -31,6 +31,15 @@ network, SSH, Packer, or other third-party I/O. Stateful external operations
 must be idempotent, safely compensable, or diagnosably incomplete so retry can
 converge.
 
+Every public `MachineService` mutation holds one owner-only, per-machine
+operation claim from canonical-ID resolution through external effects and the
+final catalog update. The claim is a state-directory `flock`, so ordinary CLI
+workers and guest-originated BMC workers in separate processes share the same
+exclusion boundary. A worker crash releases the kernel claim automatically;
+the empty lock file remains so the same machine ID always selects the same
+inode. Claims for different machines are independent, and composite operations
+such as restart and forced detach retain one claim across all of their phases.
+
 ## Machine operations
 
 | Operation | Ordering and checks | Failure behavior |
@@ -38,7 +47,7 @@ converge.
 | create | Validate the complete registration and catalog conflicts; optionally clone the image disk and create a config drive; transactionally add a stopped machine. | Storage is removed after disk, config-drive, or registration failure. Cleanup failures remain related causes. |
 | run | Perform create, verify the pinned image, prepare networking, start QEMU, and transactionally save runtime and running state. Readiness runs afterward. | A conclusively compensated start failure removes registration and storage. Possible runtime disagreement preserves both for inspection. Readiness failure leaves the machine running. |
 | clone | Resolve a stopped source and new identity; recheck the complete source definition before I/O and inside registration; copy disk/config drive; register the stopped clone. | A source change before I/O has no effect. A change during storage preparation prevents registration and cleans partial storage. |
-| start | Require stopped state and a healthy pinned image; prepare networking; start QEMU; transactionally save runtime and running state. | Backend failure releases networking. State failure stops QEMU and releases networking; incomplete cleanup reports possible disagreement. |
+| start | Claim the canonical machine ID; require stopped state and a healthy pinned image; prepare networking; start QEMU; transactionally save runtime and running state. A concurrent start waits, then rechecks saved state after the claim transfers. | Backend failure releases networking. State failure stops QEMU and releases networking; incomplete cleanup reports possible disagreement. A losing concurrent start never enters QEMU or compensates the winning start. |
 | stop / kill | Require running or frozen state; optionally resume; stop or kill QEMU; release networking; transactionally save stopped state and clear observations. | Runtime mutation is not reversed. Network or state failure reports the possible runtime/saved-state disagreement. |
 | freeze / unfreeze | Recheck the required state, perform QMP control, then transactionally save the result state. | A concurrent state change fails before QMP. A state-write failure after QMP directs runtime inspection. |
 | publish / unpublish | Snapshot machine lifecycle and publications; recheck it; mutate live forwarding when needed; update the saved publication list. | Publish rolls back runtime after a failed save. Unpublish reports disagreement when its save fails after runtime removal. Stopped-machine clearing changes saved state only. |

@@ -155,6 +155,14 @@ focused ambiguous-catalog-commit cases: once the store confirms that removal
 committed, each service completes the already resolved runtime or artifact
 cleanup instead of abandoning it.
 
+Machine lifecycle concurrency uses two independently opened state stores to
+model separate daemon-child processes. The concurrent-start regression holds
+one worker inside the runtime start effect, proves the second worker waits on
+the shared machine claim, and then asserts one QEMU start, no compensating
+stop, one invalid-state loser, and a running catalog record with the winner's
+boot identity. State tests separately prove that claims for different machine
+IDs proceed independently.
+
 Generated single-action cases are supplemented by custom cases for mutations
 with several possible partial states, concurrency and crash windows,
 data-dependent failure branches, filesystem safety failures, and partially

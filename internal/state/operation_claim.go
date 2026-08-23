@@ -1,0 +1,142 @@
+package state
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/awrenn/vm/internal/diagnostic"
+)
+
+const machineOperationLockPrefix = "machine-operation-"
+
+// ClaimMachineOperation serializes external effects and their catalog updates
+// for one machine across every process using the same state directory. The
+// empty owner-only lock file is retained after release so a machine ID always
+// names the same lock inode; the kernel releases the claim if a worker exits.
+func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (func() error, error) {
+	lockName, err := machineOperationLockName(machineID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.database(ctx); err != nil {
+		return nil, err
+	}
+
+	owner, sudo, err := s.sudoOwnership()
+	if err != nil {
+		return nil, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "machine operation claim cannot be prepared",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "reason", Value: "invoking user identity is invalid"}}, Cause: err,
+		}
+	}
+
+	lockPath := filepath.Join(s.dir, lockName)
+	s.accessMu.Lock()
+	if s.directory == nil {
+		s.accessMu.Unlock()
+		return nil, &diagnostic.Error{
+			Code: diagnostic.CodeInternal, Summary: "machine operation claim is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}},
+		}
+	}
+	lock, openErr := openStateFile(s.directory, s.dir, lockName, "machine operation lock cannot be opened", syscall.O_CREAT|syscall.O_RDWR, 0o600)
+	if openErr == nil {
+		openErr = lock.Chmod(0o600)
+		if openErr != nil {
+			openErr = &diagnostic.Error{
+				Code: diagnostic.CodePermission, Summary: "machine operation lock permissions cannot be secured",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}, {Label: "expected permissions", Value: "0600"}}, Cause: openErr,
+			}
+		}
+	}
+	if openErr == nil && sudo {
+		if chownErr := s.stateFileChown()(lock, owner.uid, owner.gid); chownErr != nil {
+			openErr = &diagnostic.Error{
+				Code: diagnostic.CodePermission, Summary: "machine operation lock ownership cannot be secured",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}, {Label: "reason", Value: normalizedFilesystemReason(chownErr)}}, Cause: chownErr,
+			}
+		}
+	}
+	s.accessMu.Unlock()
+	if openErr != nil {
+		if lock != nil {
+			openErr = diagnostic.WithRelated(openErr, lock.Close())
+		}
+		return nil, openErr
+	}
+
+	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctxErr), lock.Close())
+		}
+		claimErr := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if claimErr == nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctxErr), releaseMachineOperationClaim(lock, machineID, lockPath))
+			}
+			var once sync.Once
+			var releaseErr error
+			return func() error {
+				once.Do(func() { releaseErr = releaseMachineOperationClaim(lock, machineID, lockPath) })
+				return releaseErr
+			}, nil
+		}
+		if !errors.Is(claimErr, syscall.EWOULDBLOCK) {
+			failure := &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "machine operation claim cannot be acquired",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}},
+				Hint:   "inspect the machine operation lock and retry", Cause: claimErr,
+			}
+			return nil, diagnostic.WithRelated(failure, lock.Close())
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return nil, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctx.Err()), lock.Close())
+		case <-timer.C:
+		}
+	}
+}
+
+func machineOperationLockName(machineID string) (string, error) {
+	if machineID == "" || strings.TrimSpace(machineID) != machineID {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeInternal, Summary: "machine operation claim is unavailable",
+			Fields: []diagnostic.Field{{Label: "problem", Value: "machine ID is invalid"}},
+		}
+	}
+	digest := sha256.Sum256([]byte(strings.ToLower(machineID)))
+	return fmt.Sprintf("%s%x.lock", machineOperationLockPrefix, digest), nil
+}
+
+func machineOperationClaimWaitError(machineID, lockPath string, cause error) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "machine operation claim wait was canceled",
+		Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}},
+		Hint:   "wait for the current machine operation to finish and retry", Cause: cause,
+	}
+}
+
+func releaseMachineOperationClaim(lock *os.File, machineID, lockPath string) error {
+	claimErr := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	closeErr := lock.Close()
+	if claimErr == nil && closeErr == nil {
+		return nil
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "machine operation claim cannot be released",
+		Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}},
+		Hint:   "inspect the machine before retrying the operation", Cause: errors.Join(claimErr, closeErr),
+	}
+}
