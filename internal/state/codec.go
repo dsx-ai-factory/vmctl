@@ -541,7 +541,8 @@ operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 func listImages(ctx context.Context, r sqlRunner) ([]domain.Image, error) {
 	rows, err := r.QueryContext(ctx, `SELECT v.id, v.name, v.version, a.hash,
 a.disk_path, a.format, a.arch, a.cpus, a.memory_mib, a.boot_once_network, a.ssh_user,
-a.probes_json, a.size_bytes, a.content_digest, a.managed, a.identity_version, v.created_at,
+	a.probes_json, a.size_bytes, a.content_digest, a.parent_hash, a.virtual_size_bytes,
+	a.managed, a.identity_version, v.created_at,
 CASE WHEN t.version_id = v.id THEN 1 ELSE 0 END
 FROM image_versions v JOIN image_artifacts a ON a.hash = v.artifact_hash
 LEFT JOIN image_tags t ON t.name = v.name
@@ -553,16 +554,18 @@ ORDER BY v.name, v.version`)
 	for rows.Next() {
 		var image domain.Image
 		var bootOnce, managed, current int
-		var probes sql.NullString
+		var probes, parentHash sql.NullString
 		var createdAt string
 		if err := rows.Scan(&image.ID, &image.Tag, &image.Version, &image.Hash, &image.DiskPath,
 			&image.Format, &image.Arch, &image.CPUs, &image.MemoryMiB, &bootOnce,
-			&image.SSHUser, &probes, &image.SizeBytes, &image.ContentDigest, &managed,
+			&image.SSHUser, &probes, &image.SizeBytes, &image.ContentDigest, &parentHash,
+			&image.VirtualSizeBytes, &managed,
 			&image.IdentityVersion, &createdAt, &current); err != nil {
 			return nil, closeRows(stateDecodeError(fmt.Errorf("decode image row: %w", err)), rows)
 		}
 		image.BootOnceNetwork = bootOnce != 0
 		image.Managed = managed != 0
+		image.ParentHash = parentHash.String
 		image.Current = current != 0
 		if err := decodeOptionalJSON(probes, &image.Probes); err != nil {
 			return nil, closeRows(stateDecodeError(fmt.Errorf("decode probes for image %q: %w", image.Tag, err)), rows)
@@ -583,17 +586,11 @@ ORDER BY v.name, v.version`)
 }
 
 func insertImage(ctx context.Context, r sqlRunner, image domain.Image) error {
-	probes, err := encodeOptionalJSON(image.Probes)
-	if err != nil {
+	if err := insertImageArtifact(ctx, r, image); err != nil {
 		return err
 	}
-	if _, err = r.ExecContext(ctx, `INSERT INTO image_artifacts (
-hash, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user,
-probes_json, size_bytes, content_digest, managed, identity_version
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING`,
-		image.Hash, image.DiskPath, image.Format, image.Arch, image.CPUs, image.MemoryMiB,
-		boolInt(image.BootOnceNetwork), image.SSHUser, probes, image.SizeBytes,
-		image.ContentDigest, boolInt(image.Managed), image.IdentityVersion); err != nil {
+	probes, err := encodeOptionalJSON(image.Probes)
+	if err != nil {
 		return err
 	}
 	versionKey := image.ID
@@ -605,6 +602,25 @@ ssh_user, probes_json, size_bytes, content_digest, managed, created_at, artifact
 		image.MemoryMiB, boolInt(image.BootOnceNetwork), image.SSHUser, probes,
 		image.SizeBytes, image.ContentDigest, boolInt(image.Managed), formatTime(image.CreatedAt), image.Hash)
 	return err
+}
+
+func insertImageArtifact(ctx context.Context, r sqlRunner, image domain.Image) error {
+	probes, err := encodeOptionalJSON(image.Probes)
+	if err != nil {
+		return err
+	}
+	if _, err = r.ExecContext(ctx, `INSERT INTO image_artifacts (
+hash, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user,
+	probes_json, size_bytes, content_digest, parent_hash, virtual_size_bytes,
+	managed, identity_version
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING`,
+		image.Hash, image.DiskPath, image.Format, image.Arch, image.CPUs, image.MemoryMiB,
+		boolInt(image.BootOnceNetwork), image.SSHUser, probes, image.SizeBytes,
+		image.ContentDigest, nullString(image.ParentHash), image.VirtualSizeBytes,
+		boolInt(image.Managed), image.IdentityVersion); err != nil {
+		return err
+	}
+	return nil
 }
 
 func nullString(value string) any {

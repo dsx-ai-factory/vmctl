@@ -30,8 +30,8 @@ func currentFormats() supportedFormats {
 	return supportedFormats{
 		Stack:         []string{stack.FormatVersion},
 		StateSchema:   state.SchemaVersion(),
-		ImageArtifact: []string{imageartifact.Schema},
-		ImageIdentity: []int{imageartifact.IdentityVersion},
+		ImageArtifact: []string{imageartifact.LegacySchema, imageartifact.Schema},
+		ImageIdentity: []int{imageartifact.LegacyIdentityVersion, imageartifact.IdentityVersion},
 		NetworkPairToken: []string{
 			strings.TrimSuffix(pairing.OfferPrefix, ":"),
 			strings.TrimSuffix(pairing.ResponsePrefix, ":"),

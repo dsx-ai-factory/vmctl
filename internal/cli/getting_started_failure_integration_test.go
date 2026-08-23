@@ -74,7 +74,7 @@ func TestGettingStartedStackUpRetriesAfterSecondOverlayFailure(t *testing.T) {
 
 	fixture.run(t, "stack", "up", "-f", stackPath)
 	assertGettingStartedStack(t, fixture, domain.MachineRunning, "network", "ubuntu")
-	if actions := fixture.image.Actions(); len(actions) != 3 {
+	if actions := fixture.image.Actions(); countQEMUImageActions(actions, toolqemuimg.OperationCreateOverlay) != 3 {
 		t.Fatalf("qemu-img actions after retry = %#v, want two initial overlays and one retry", actions)
 	}
 	if starts := countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationStart); starts != 2 {
@@ -274,7 +274,7 @@ func TestGettingStartedStackUpRetriesReadinessWithoutRestartingMachines(t *testi
 	if starts := countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationStart); starts != 2 {
 		t.Fatalf("retry restarted machines: QEMU starts = %d, actions = %#v", starts, fixture.qemu.Actions())
 	}
-	if overlays := len(fixture.image.Actions()); overlays != 2 {
+	if overlays := countQEMUImageActions(fixture.image.Actions(), toolqemuimg.OperationCreateOverlay); overlays != 2 {
 		t.Fatalf("retry recreated machine storage: qemu-img actions = %#v", fixture.image.Actions())
 	}
 	if actions := fixture.ssh.Actions(); len(actions) != 4 {

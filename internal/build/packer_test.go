@@ -5,12 +5,90 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
 	toolpacker "github.com/awrenn/vm/internal/clients/packer"
 	packerdry "github.com/awrenn/vm/internal/clients/packer/dryrun"
+	"github.com/awrenn/vm/internal/clients/qemuimg"
+	qemuimgdry "github.com/awrenn/vm/internal/clients/qemuimg/dryrun"
+	"github.com/awrenn/vm/internal/domain"
 )
+
+func packerForArtifact(artifact toolpacker.Artifact) Packer {
+	disks := qemuimgdry.New()
+	disks.SetInfo(artifact.DiskPath, qemuimg.Info{Format: artifact.Format, VirtualSizeBytes: 8 << 30})
+	return NewPackerWithClients(packerdry.New(artifact), disks)
+}
+
+func TestPackerBuildCreatesCanonicalChildLayer(t *testing.T) {
+	parentPath := filepath.Join(t.TempDir(), "disk.qcow2")
+	if err := os.WriteFile(parentPath, []byte("parent qcow payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	if err := os.WriteFile(childPath, []byte("child qcow payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent := domain.Image{
+		Hash: "sha256:" + strings.Repeat("a", 64), DiskPath: parentPath,
+		Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 8 << 30, Managed: true,
+	}
+	artifact := toolpacker.Artifact{DiskPath: childPath, Format: "qcow2", Architecture: "x86_64"}
+	packer := packerdry.New(artifact)
+	disks := qemuimgdry.New()
+	disks.SetInfo(parentPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: parent.VirtualSizeBytes})
+	disks.SetInfo(childPath, qemuimg.Info{
+		Format: "qcow2", VirtualSizeBytes: 12 << 30,
+		BackingFilename: parentPath, FullBackingFilename: parentPath,
+	})
+	image, err := NewPackerWithClients(packer, disks).Build(t.Context(), buildDirectory(t), map[string]string{"release": "stable"}, &parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.ParentHash != parent.Hash || image.VirtualSizeBytes != 12<<30 {
+		t.Fatalf("child image = %#v", image)
+	}
+	digest, err := fileDigest(parentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	variables := packer.Actions()[0].Request.Variables
+	if variables["vm_parent_url"] != "file://"+parentPath || variables["vm_parent_checksum"] != digest || variables["vm_parent_virtual_size_bytes"] != strconv.FormatInt(parent.VirtualSizeBytes, 10) {
+		t.Fatalf("Packer parent variables = %#v", variables)
+	}
+	actions := disks.Actions()
+	if len(actions) != 3 || actions[0].Operation != qemuimg.OperationInspect || actions[1].Operation != qemuimg.OperationInspect || actions[2].Rebase == nil {
+		t.Fatalf("qemu-img actions = %#v", actions)
+	}
+	wantBacking := filepath.Join("..", strings.TrimPrefix(parent.Hash, "sha256:"), filepath.Base(parentPath))
+	if actions[2].Rebase.BackingPath != wantBacking || !actions[2].Rebase.Unsafe {
+		t.Fatalf("canonical rebase = %#v", actions[2].Rebase)
+	}
+}
+
+func TestPackerBuildRejectsChildDiskShrink(t *testing.T) {
+	parentPath := filepath.Join(t.TempDir(), "disk.qcow2")
+	if err := os.WriteFile(parentPath, []byte("parent"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	parent := domain.Image{Hash: "sha256:" + strings.Repeat("b", 64), DiskPath: parentPath, Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 8 << 30}
+	disks := qemuimgdry.New()
+	disks.SetInfo(parentPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: parent.VirtualSizeBytes})
+	disks.SetInfo(childPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: 4 << 30, FullBackingFilename: parentPath})
+	_, err := NewPackerWithClients(packerdry.New(toolpacker.Artifact{DiskPath: childPath, Format: "qcow2", Architecture: "x86_64"}), disks).
+		Build(t.Context(), buildDirectory(t), nil, &parent)
+	want := "child image cannot shrink its parent disk\n" +
+		"  parent image: " + parent.Hash + "\n" +
+		"  parent virtual size: 8589934592\n" +
+		"  child virtual size: 4294967296\n" +
+		"  hint: increase disk_size in Image.pkr.hcl to at least the parent virtual size"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Build error = %q, want %q", err, want)
+	}
+}
 
 func buildDirectory(t *testing.T) string {
 	t.Helper()
@@ -30,7 +108,9 @@ func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
 	}
 	client := packerdry.New(artifact)
 	variables := map[string]string{"release": "stable"}
-	image, err := NewPackerWithClient(client).Build(t.Context(), directory, variables)
+	disks := qemuimgdry.New()
+	disks.SetInfo(artifact.DiskPath, qemuimg.Info{Format: "qcow2", VirtualSizeBytes: 8 << 30})
+	image, err := NewPackerWithClients(client, disks).Build(t.Context(), directory, variables, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +130,7 @@ func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
 
 func TestPackerBuildRequiresConventionalEntrypoint(t *testing.T) {
 	client := packerdry.New(toolpacker.Artifact{})
-	_, err := NewPackerWithClient(client).Build(t.Context(), t.TempDir(), nil)
+	_, err := NewPackerWithClient(client).Build(t.Context(), t.TempDir(), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), Entrypoint) {
 		t.Fatalf("error = %v", err)
 	}
@@ -62,7 +142,7 @@ func TestPackerBuildRequiresConventionalEntrypoint(t *testing.T) {
 func TestPackerMapsMissingToolDiagnostic(t *testing.T) {
 	client := packerdry.New(toolpacker.Artifact{})
 	client.AddFault(packerdry.Fault{Err: toolpacker.ErrNotInstalled})
-	_, err := NewPackerWithClient(client).Build(t.Context(), buildDirectory(t), nil)
+	_, err := NewPackerWithClient(client).Build(t.Context(), buildDirectory(t), nil, nil)
 	const want = "image builder is not installed\n  required executable: packer\n  hint: install Packer and retry"
 	if err == nil || err.Error() != want || !errors.Is(err, toolpacker.ErrNotInstalled) {
 		t.Fatalf("error = %v, want %q", err, want)
@@ -75,7 +155,7 @@ func TestPackerBuildDecodesProbeMetadata(t *testing.T) {
 		Format: "qcow2", Architecture: "x86_64", CPUs: 2, MemoryMiB: 2048,
 		HasProbes: true, ProbeRegistration: `{"version":1,"readiness":{"provider":"http","port":8080}}`,
 	}
-	image, err := NewPackerWithClient(packerdry.New(artifact)).Build(t.Context(), buildDirectory(t), nil)
+	image, err := packerForArtifact(artifact).Build(t.Context(), buildDirectory(t), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +166,7 @@ func TestPackerBuildDecodesProbeMetadata(t *testing.T) {
 
 func TestPackerBuildRejectsMalformedProbeMetadataAtomically(t *testing.T) {
 	artifact := toolpacker.Artifact{Source: "/build/packer-manifest.json", DiskPath: "/output/disk.qcow2", HasProbes: true, ProbeRegistration: "{bad"}
-	image, err := NewPackerWithClient(packerdry.New(artifact)).Build(t.Context(), buildDirectory(t), nil)
+	image, err := NewPackerWithClient(packerdry.New(artifact)).Build(t.Context(), buildDirectory(t), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "vm.probes") || image.DiskPath != "" {
 		t.Fatalf("image/error = %#v, %v", image, err)
 	}

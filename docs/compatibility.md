@@ -23,9 +23,9 @@ unknown JSON fields.
 | CLI | Documented commands, options, exit-code classes, and machine-readable output retain their meaning throughout 1.x. New optional fields and commands may be added. Exact prose and help layout may improve. |
 | Stack YAML | Quoted root marker `version: "0.1"` is accepted throughout 1.x. An omitted marker is interpreted as legacy 0.1 throughout 1.x. Unsupported, malformed, numeric, blank, or null markers fail before state opens. |
 | Project config | Documented `.vm.cfg` fields and precedence retain their meaning throughout 1.x. Unknown fields continue to fail closed. |
-| Image artifacts | `.vmi` schema `vm.image/v1` with identity version 2 remains importable throughout 1.x. Migrated local identity-version-1 records remain locally readable but are not transferable. |
+| Image artifacts | Single-disk `.vmi` schema `vm.image/v1` with identity version 2 remains importable throughout 1.x. New `vm.image/v2` bundles use identity version 3 and may contain an ordered QCOW layer chain. Migrated local identity-version-1 records remain locally readable but are not transferable. |
 | Network pairing | Version-2 offer/response tokens and their `vmp2o`/`vmp2r` prefixes remain accepted throughout 1.x. A future protocol uses a new prefix rather than reinterpreting an old token. |
-| State | A newer 1.x binary migrates state created by an older supported 1.x binary. Migrations are transactional and forward-only; downgrade after migration is unsupported. SQLite tables are not a user API. |
+| State | A newer 1.x binary migrates state created by an older supported 1.x binary. Migrations preserve accepted state and are forward-only; downgrade after migration is unsupported. SQLite tables are not a user API. |
 
 Deprecations are announced in the changelog and release notes before a stable
 surface is removed. The stable formats listed above are not removed during

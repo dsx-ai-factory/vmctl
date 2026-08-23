@@ -3,22 +3,24 @@ package domain
 import "time"
 
 type Image struct {
-	ID              string             `json:"id"`
-	Tag             string             `json:"tag"`
-	Hash            string             `json:"hash"`
-	Version         int64              `json:"version"`
-	Current         bool               `json:"current"`
-	DiskPath        string             `json:"disk_path"`
-	Format          string             `json:"format"`
-	Arch            string             `json:"arch"`
-	CPUs            int                `json:"cpus"`
-	MemoryMiB       int                `json:"memory_mib"`
-	BootOnceNetwork bool               `json:"boot_once_network,omitempty"`
-	SSHUser         string             `json:"ssh_user,omitempty"`
-	Probes          *ProbeRegistration `json:"probes,omitempty"`
-	SizeBytes       int64              `json:"size_bytes,omitempty"`
-	ContentDigest   string             `json:"content_digest,omitempty"`
-	Managed         bool               `json:"managed"`
-	IdentityVersion int                `json:"identity_version,omitempty"`
-	CreatedAt       time.Time          `json:"created_at"`
+	ID               string             `json:"id"`
+	Tag              string             `json:"tag"`
+	Hash             string             `json:"hash"`
+	Version          int64              `json:"version"`
+	Current          bool               `json:"current"`
+	DiskPath         string             `json:"disk_path"`
+	Format           string             `json:"format"`
+	Arch             string             `json:"arch"`
+	CPUs             int                `json:"cpus"`
+	MemoryMiB        int                `json:"memory_mib"`
+	BootOnceNetwork  bool               `json:"boot_once_network,omitempty"`
+	SSHUser          string             `json:"ssh_user,omitempty"`
+	Probes           *ProbeRegistration `json:"probes,omitempty"`
+	SizeBytes        int64              `json:"size_bytes,omitempty"`
+	ContentDigest    string             `json:"content_digest,omitempty"`
+	ParentHash       string             `json:"parent_hash,omitempty"`
+	VirtualSizeBytes int64              `json:"virtual_size_bytes,omitempty"`
+	Managed          bool               `json:"managed"`
+	IdentityVersion  int                `json:"identity_version,omitempty"`
+	CreatedAt        time.Time          `json:"created_at"`
 }

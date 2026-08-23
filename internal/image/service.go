@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/action"
+	"github.com/awrenn/vm/internal/clients/qemuimg"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
@@ -28,10 +29,14 @@ type Store interface {
 	Dir() string
 	CheckImageBuild(context.Context, string) error
 	PublishImage(context.Context, domain.Image) (domain.Image, error)
+	PublishImageArtifact(context.Context, domain.Image) (domain.Image, error)
 	PublishImportedImage(context.Context, domain.Image, bool) (domain.Image, error)
 	ListImages(context.Context) ([]domain.Image, error)
+	ListImageArtifacts(context.Context) ([]domain.Image, error)
 	ResolveImage(context.Context, string) (domain.Image, error)
+	ResolveImageChain(context.Context, domain.Image) ([]domain.Image, error)
 	VerifyImage(domain.Image) error
+	PruneImageArtifacts(context.Context) ([]domain.Image, error)
 	InspectImageRemoval(context.Context, string) ([]domain.Image, []identifier.Candidate, error)
 	RemoveImageIf(context.Context, string, func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error)
 	InspectImagePrune(context.Context) ([]domain.Image, error)
@@ -39,7 +44,7 @@ type Store interface {
 }
 
 type Builder interface {
-	Build(context.Context, string, map[string]string) (domain.Image, error)
+	Build(context.Context, string, map[string]string, *domain.Image) (domain.Image, error)
 }
 
 type MachineDestroyer interface {
@@ -50,6 +55,7 @@ type ImageService struct {
 	Store    Store
 	Machines MachineDestroyer
 	Builder  Builder
+	Disks    qemuimg.Client
 
 	MachineTimeout time.Duration
 	ensureIdentity func(context.Context, string) (identity.Identity, error)
@@ -61,7 +67,7 @@ type ImageService struct {
 
 func NewImageService(store Store, machines MachineDestroyer, builder Builder) ImageService {
 	return ImageService{
-		Store: store, Machines: machines, Builder: builder, MachineTimeout: 30 * time.Second,
+		Store: store, Machines: machines, Builder: builder, Disks: qemuimg.NewLive(), MachineTimeout: 30 * time.Second,
 		ensureIdentity: identity.Ensure, newIdentifier: identifier.New,
 		now: time.Now, remove: os.Remove, removeAll: os.RemoveAll,
 	}
@@ -173,27 +179,39 @@ func (s ImageService) Prune(ctx context.Context) ([]domain.Image, error) {
 }
 
 func (s ImageService) removeArtifacts(ctx context.Context, images []domain.Image, pruned bool) error {
-	remaining, err := s.Store.ListImages(ctx)
+	artifacts, err := s.Store.PruneImageArtifacts(ctx)
+	if err != nil {
+		return err
+	}
+	remaining, err := s.Store.ListImageArtifacts(ctx)
 	if err != nil {
 		return err
 	}
 	retainedPaths := make(map[string]struct{}, len(remaining))
-	for _, image := range remaining {
-		if image.DiskPath != "" {
-			retainedPaths[image.DiskPath] = struct{}{}
-		}
+	for _, artifact := range remaining {
+		retainedPaths[artifact.DiskPath] = struct{}{}
 	}
-	removedPaths := make(map[string]struct{}, len(images))
+	metadata := make(map[string]domain.Image, len(images)*2)
 	for _, image := range images {
+		metadata[image.Hash] = image
+		metadata[image.DiskPath] = image
+	}
+	removedPaths := make(map[string]struct{}, len(artifacts))
+	for _, image := range artifacts {
 		path := image.DiskPath
 		if path == "" {
+			continue
+		}
+		if _, removed := removedPaths[path]; removed {
 			continue
 		}
 		if _, retained := retainedPaths[path]; retained {
 			continue
 		}
-		if _, removed := removedPaths[path]; removed {
-			continue
+		if catalog, found := metadata[image.Hash]; found {
+			image.ID, image.Tag, image.Version, image.CreatedAt = catalog.ID, catalog.Tag, catalog.Version, catalog.CreatedAt
+		} else if catalog, found := metadata[path]; found {
+			image.ID, image.Tag, image.Version, image.CreatedAt = catalog.ID, catalog.Tag, catalog.Version, catalog.CreatedAt
 		}
 		if image.Managed {
 			expected := filepath.Join(s.Store.Dir(), "images", strings.TrimPrefix(image.Hash, "sha256:"))

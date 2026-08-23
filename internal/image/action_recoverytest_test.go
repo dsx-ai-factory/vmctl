@@ -29,7 +29,7 @@ func newBuildRecoveryFixture(t *testing.T) buildRecoveryFixture {
 	if err := os.WriteFile(source, []byte("deterministic built image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	builder := imageBuilderFunc(func(ctx context.Context, _ string, _ map[string]string) (domain.Image, error) {
+	builder := imageBuilderFunc(func(ctx context.Context, _ string, _ map[string]string, _ *domain.Image) (domain.Image, error) {
 		return action.DoValue(ctx, "build VM image with Packer", func() (domain.Image, error) {
 			return domain.Image{DiskPath: source, Format: "qcow2", Arch: "x86_64"}, nil
 		})
@@ -92,8 +92,8 @@ func TestImageDeleteCompletesAfterCatalogRemovalAcknowledgementIsLost(t *testing
 	if _, err := os.Stat(image.DiskPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("managed image artifact remains: %v", err)
 	}
-	want := []string{"remove image state", "remove managed image artifact"}
-	if got := controller.Plan(); len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	want := []string{"remove image state", "prune image artifact state", "remove managed image artifact"}
+	if got := controller.Plan(); len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Fatalf("deletion plan = %#v, want %#v", got, want)
 	}
 }

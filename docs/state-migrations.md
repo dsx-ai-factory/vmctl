@@ -11,12 +11,15 @@ Add one sequentially numbered SQL file for each schema change:
 internal/state/migrations/00003_descriptive_name.sql
 ```
 
-Each file uses Goose `Up` and `Down` annotations. An `Up` migration must be
-safe inside one SQLite transaction, preserve accepted existing state, and
-populate new canonical tables before readers depend on them. Destructive
-column or table removal belongs in a later migration after the replacement has
-been exercised and verified. Tests must cover both a fresh database and an
-upgrade fixture from the preceding accepted version.
+Each file uses Goose `Up` and `Down` annotations. An `Up` migration normally
+runs inside one SQLite transaction, preserves accepted existing state, and
+populates new canonical tables before readers depend on them. A table rebuild
+that must temporarily disable SQLite foreign-key enforcement may use Goose
+`NO TRANSACTION`; it must re-enable enforcement, run `foreign_key_check`, and
+have upgrade fixtures covering populated dependent tables. Destructive column
+or table removal belongs in a later migration after the replacement has been
+exercised and verified. Tests must cover both a fresh database and an upgrade
+fixture from the preceding accepted version.
 
 The repository predates Goose migration 1. On first open, a database carrying
 the former `schema_migrations` version 1 marker is validated, baselined, and
@@ -70,3 +73,9 @@ guest discovery software.
 Migration 18 adds the machine `smbios_manufacturer` field. Existing machines
 receive an empty manufacturer, while modeled machines may expose a platform
 vendor to guest discovery software.
+
+Migration 20 adds each immutable image artifact's optional parent hash and
+QCOW virtual size, expands accepted image identities through version 3, and
+indexes parent references. Existing identity-version-1 and identity-version-2
+artifacts become roots with an unknown virtual size of zero. The restrictive
+self-reference retains a parent artifact until its last child is removed.

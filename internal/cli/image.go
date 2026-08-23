@@ -12,18 +12,18 @@ import (
 	vmimage "github.com/awrenn/vm/internal/image"
 )
 
-func (c *CLI) build(ctx context.Context, args []string, tag string) int {
+func (c *CLI) build(ctx context.Context, args []string, tag, parent string) int {
 	if tag == "" || len(args) != 1 {
 		summary := "image tag is required"
-		fields := []diagnostic.Field{{Label: "command", Value: "vm build"}, {Label: "expected option", Value: "-t <tag>"}, {Label: "usage", Value: "vm build -t <tag> <directory>"}}
+		fields := []diagnostic.Field{{Label: "command", Value: "vm build"}, {Label: "expected option", Value: "-t <tag>"}, {Label: "usage", Value: "vm build -t <tag> [--from <image>] <directory>"}}
 		if tag != "" {
-			summary, fields = "build directory is required", []diagnostic.Field{{Label: "command", Value: "vm build"}, {Label: "usage", Value: "vm build -t <tag> <directory>"}}
+			summary, fields = "build directory is required", []diagnostic.Field{{Label: "command", Value: "vm build"}, {Label: "usage", Value: "vm build -t <tag> [--from <image>] <directory>"}}
 		}
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: summary, Fields: fields})
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	image, err := c.imageService().Build(ctx, vmimage.BuildRequest{Tag: tag, Directory: args[0]})
+	image, err := c.imageService().Build(ctx, vmimage.BuildRequest{Tag: tag, Directory: args[0], Parent: parent})
 	if err != nil {
 		return c.fail(err)
 	}

@@ -54,7 +54,7 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 
 	fixture.run(t, "stack", "up", "-f", stackPath)
 	assertGettingStartedStack(t, fixture, domain.MachineRunning, "network", "ubuntu")
-	if len(fixture.packer.Actions()) != 2 || len(fixture.image.Actions()) != 2 {
+	if len(fixture.packer.Actions()) != 2 || countQEMUImageActions(fixture.image.Actions(), "qemu-img.inspect") != 2 || countQEMUImageActions(fixture.image.Actions(), "qemu-img.create-overlay") != 2 {
 		t.Fatalf("initial stack effects: Packer = %#v, qemu-img = %#v", fixture.packer.Actions(), fixture.image.Actions())
 	}
 	if starts := countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationStart); starts != 2 {

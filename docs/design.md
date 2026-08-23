@@ -133,20 +133,23 @@
 
 ## Images and extensibility
 
-- `vm build -t <tag> <directory>` provides a Docker-like workflow and delegates
-  the first build backend to Packer.
+- `vm build -t <tag> <directory>` creates a root image;
+  `vm build -t <tag> --from <image> <directory>` creates an immutable QCOW2
+  layer on a managed parent. Both workflows delegate image authoring to Packer.
+  See [image-layering.md](image-layering.md).
 - Every successful build is copied into a new owner-only directory beneath the
   selected state directory before its name is advanced. Publication records a
   strong content digest, byte size, version identity hash, version counter, and
   timestamp. Published artifact paths are never reused or modified in place.
-- New image hashes cover disk content and functional boot/runtime metadata but
-  exclude the name, local version, timestamp, path, and internal database ID.
+- New image hashes cover disk content, parent identity, QCOW virtual size, and
+  functional boot/runtime metadata but exclude the name, local version,
+  timestamp, path, and internal database ID.
   Identical rebuilds therefore advance the local version while sharing one
   immutable artifact. See [image-transfer.md](image-transfer.md).
-- `vm image export` writes a verified, gzip-compressed `.vmi` artifact by name
-  or hash. `vm image import` verifies and atomically publishes the same hash
-  under a locally allocated name version; moving an existing name requires
-  explicit `--replace`.
+- `vm image export` writes a verified, gzip-compressed `.vmi` chain by name or
+  hash. `vm image import` verifies every layer and atomically publishes the same
+  top hash under a locally allocated name version; moving an existing name
+  requires explicit `--replace`.
 - Creating or running a machine resolves its configured image name to the
   current version once. The machine retains the human-facing name and pins the
   resolved version identity for its qcow2 backing chain. Later rebuilds advance
@@ -172,6 +175,9 @@
 - Running an image creates a writable qcow2 overlay; the pinned version
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.
+- QCOW2, rather than `vm`, captures sectors changed during a layered Packer
+  build. A child may grow virtual capacity but cannot shrink its parent. Guest
+  partition and filesystem growth remains the child build's responsibility.
 - Related VM roles can be grouped as ordinary image build directories and
   declared together in an image-only stack. Explicit builds publish immutable,
   versioned images.

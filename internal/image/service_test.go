@@ -2,6 +2,7 @@ package image
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -31,7 +32,7 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 	}
 	var gotDirectory string
 	var gotVariables map[string]string
-	builder := imageBuilderFunc(func(_ context.Context, directory string, variables map[string]string) (domain.Image, error) {
+	builder := imageBuilderFunc(func(_ context.Context, directory string, variables map[string]string, _ *domain.Image) (domain.Image, error) {
 		gotDirectory = directory
 		gotVariables = variables
 		return domain.Image{DiskPath: source, Format: "qcow2", Arch: "x86_64"}, nil
@@ -62,6 +63,101 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 	}
 }
 
+func TestImageServiceResolvesAndPassesManagedParent(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	parentPath := filepath.Join(t.TempDir(), "parent.qcow2")
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	if err := os.WriteFile(parentPath, []byte("parent"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte("child"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := store.PublishImage(t.Context(), domain.Image{
+		ID: "parent-version", Tag: "base", DiskPath: parentPath, Format: "qcow2",
+		Arch: "x86_64", VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received *domain.Image
+	builder := imageBuilderFunc(func(_ context.Context, _ string, _ map[string]string, selected *domain.Image) (domain.Image, error) {
+		copy := *selected
+		received = &copy
+		return domain.Image{
+			DiskPath: childPath, Format: "qcow2", Arch: "x86_64",
+			ParentHash: selected.Hash, VirtualSizeBytes: 12 << 30,
+		}, nil
+	})
+	service := NewImageService(store, nil, builder)
+	service.ensureIdentity = func(context.Context, string) (identity.Identity, error) { return identity.Identity{}, nil }
+	service.newIdentifier = func() (string, error) { return "child-version", nil }
+	service.now = func() time.Time { return time.Unix(2, 0).UTC() }
+	child, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context", Parent: parent.Tag})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if received == nil || received.Hash != parent.Hash || child.ParentHash != parent.Hash {
+		t.Fatalf("received parent / child = %#v / %#v", received, child)
+	}
+	chain, err := store.ResolveImageChain(t.Context(), child)
+	if err != nil || len(chain) != 2 {
+		t.Fatalf("child chain = %#v, %v", chain, err)
+	}
+}
+
+func TestImageServiceRejectsUnmanagedLayerParent(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	path := filepath.Join(t.TempDir(), "legacy.qcow2")
+	if err := os.WriteFile(path, []byte("legacy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddImage(t.Context(), domain.Image{ID: "legacy-version", Tag: "legacy", DiskPath: path, Format: "qcow2", Arch: "x86_64", CreatedAt: time.Unix(1, 0).UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+		t.Fatal("builder called for unmanaged parent")
+		return domain.Image{}, nil
+	}))
+	_, err := service.Build(t.Context(), BuildRequest{Tag: "child", Directory: "/build/context", Parent: "legacy"})
+	want := "layered image parent must be managed by vm\n" +
+		"  parent image: legacy\n" +
+		"  artifact: " + path + "\n" +
+		"  hint: import or rebuild the parent image before using '--from'"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Build error = %q, want %q", err, want)
+	}
+}
+
+func TestImageServiceRejectsIdentityOneLayerParent(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	payload := []byte("legacy managed")
+	path := filepath.Join(t.TempDir(), "legacy.qcow2")
+	if err := os.WriteFile(path, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	contentDigest := fmt.Sprintf("sha256:%x", sha256.Sum256(payload))
+	if err := store.AddImage(t.Context(), domain.Image{
+		ID: "legacy-version", Tag: "legacy", Hash: "sha256:" + strings.Repeat("a", 64),
+		DiskPath: path, Format: "qcow2", Arch: "x86_64", SizeBytes: int64(len(payload)),
+		ContentDigest: contentDigest, Managed: true, IdentityVersion: 1, CreatedAt: time.Unix(1, 0).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+		t.Fatal("builder called for identity-version-1 parent")
+		return domain.Image{}, nil
+	}))
+	_, err := service.Build(t.Context(), BuildRequest{Tag: "child", Directory: "/build/context", Parent: "legacy"})
+	want := "layered image parent uses a legacy local identity\n" +
+		"  parent image: legacy\n" +
+		"  identity version: 1\n" +
+		"  hint: rebuild the parent image before using '--from'"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Build error = %q, want %q", err, want)
+	}
+}
+
 func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	legacy := addLegacyImage(t, store, "cc000000-0000-4000-8000-000000000000", "legacy/base", filepath.Join(t.TempDir(), "legacy.qcow2"))
@@ -69,7 +165,7 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 	if err := os.WriteFile(source, []byte("built image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	builder := imageBuilderFunc(func(context.Context, string, map[string]string) (domain.Image, error) {
+	builder := imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
 		if err := store.Add(t.Context(), domain.Machine{
 			ID: testMachineID, Name: "late-node", Image: legacy.Tag,
 			BackingImageID: legacy.ID, BackingImageHash: legacy.Hash,
@@ -271,10 +367,10 @@ func TestImageServicePrunesUnusedVersions(t *testing.T) {
 	}
 }
 
-type imageBuilderFunc func(context.Context, string, map[string]string) (domain.Image, error)
+type imageBuilderFunc func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error)
 
-func (fn imageBuilderFunc) Build(ctx context.Context, directory string, variables map[string]string) (domain.Image, error) {
-	return fn(ctx, directory, variables)
+func (fn imageBuilderFunc) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image) (domain.Image, error) {
+	return fn(ctx, directory, variables, parent)
 }
 
 type recordingMachineDestroyer struct {

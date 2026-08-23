@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,11 +19,14 @@ import (
 )
 
 const (
-	Schema          = "vm.image/v1"
-	IdentityVersion = 2
-	manifestName    = "manifest.json"
-	maxManifestSize = 1 << 20
-	maxDiskSize     = int64(16 << 40) // 16 TiB
+	LegacySchema          = "vm.image/v1"
+	Schema                = "vm.image/v2"
+	LegacyIdentityVersion = 2
+	IdentityVersion       = 3
+	manifestName          = "manifest.json"
+	maxManifestSize       = 1 << 20
+	maxDiskSize           = int64(16 << 40) // 16 TiB
+	maxLayerCount         = 128
 )
 
 type Source struct {
@@ -45,6 +49,9 @@ type Hardware struct {
 	BootOnceNetwork bool   `json:"bootOnceNetwork"`
 }
 
+// Manifest is the legacy single-disk vm.image/v1 envelope. It remains public
+// so older artifacts can be decoded and compatibility tests can construct
+// exact v1 input.
 type Manifest struct {
 	Schema          string                    `json:"schema"`
 	IdentityVersion int                       `json:"identityVersion"`
@@ -54,6 +61,32 @@ type Manifest struct {
 	Hardware        Hardware                  `json:"hardware"`
 	SSHUser         string                    `json:"sshUser,omitempty"`
 	Probes          *domain.ProbeRegistration `json:"probes,omitempty"`
+}
+
+// Layer is portable functional metadata for one immutable QCOW artifact. Name
+// is an archive-relative path and never contains a local state or user path.
+type Layer struct {
+	IdentityVersion int                       `json:"identityVersion"`
+	Hash            string                    `json:"hash"`
+	ParentHash      string                    `json:"parentHash,omitempty"`
+	VirtualSize     int64                     `json:"virtualSizeBytes"`
+	Disk            Disk                      `json:"disk"`
+	Hardware        Hardware                  `json:"hardware"`
+	SSHUser         string                    `json:"sshUser,omitempty"`
+	Probes          *domain.ProbeRegistration `json:"probes,omitempty"`
+}
+
+type BundleManifest struct {
+	Schema  string  `json:"schema"`
+	TopHash string  `json:"topHash"`
+	Source  Source  `json:"source"`
+	Layers  []Layer `json:"layers"`
+}
+
+type Bundle struct {
+	Image  domain.Image
+	Source Source
+	Layers []domain.Image
 }
 
 type identity struct {
@@ -68,13 +101,42 @@ type identity struct {
 	Probes          *domain.ProbeRegistration `json:"probes,omitempty"`
 }
 
+type layeredIdentity struct {
+	Version          int                       `json:"version"`
+	ContentDigest    string                    `json:"contentDigest"`
+	ParentHash       string                    `json:"parentHash,omitempty"`
+	VirtualSizeBytes int64                     `json:"virtualSizeBytes"`
+	Format           string                    `json:"format"`
+	Arch             string                    `json:"arch"`
+	CPUs             int                       `json:"cpus"`
+	MemoryMiB        int                       `json:"memoryMiB"`
+	BootOnceNetwork  bool                      `json:"bootOnceNetwork"`
+	SSHUser          string                    `json:"sshUser,omitempty"`
+	Probes           *domain.ProbeRegistration `json:"probes,omitempty"`
+}
+
 func Hash(image domain.Image) (string, error) {
-	encoded, err := json.Marshal(identity{
-		Version: IdentityVersion, ContentDigest: image.ContentDigest,
-		Format: image.Format, Arch: image.Arch, CPUs: image.CPUs,
-		MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork,
-		SSHUser: image.SSHUser, Probes: image.Probes,
-	})
+	var value any
+	switch image.IdentityVersion {
+	case 0, IdentityVersion:
+		value = layeredIdentity{
+			Version: IdentityVersion, ContentDigest: image.ContentDigest,
+			ParentHash: image.ParentHash, VirtualSizeBytes: image.VirtualSizeBytes,
+			Format: image.Format, Arch: image.Arch, CPUs: image.CPUs,
+			MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork,
+			SSHUser: image.SSHUser, Probes: image.Probes,
+		}
+	case LegacyIdentityVersion:
+		value = identity{
+			Version: LegacyIdentityVersion, ContentDigest: image.ContentDigest,
+			Format: image.Format, Arch: image.Arch, CPUs: image.CPUs,
+			MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork,
+			SSHUser: image.SSHUser, Probes: image.Probes,
+		}
+	default:
+		return "", fmt.Errorf("unsupported image identity version %d", image.IdentityVersion)
+	}
+	encoded, err := json.Marshal(value)
 	if err != nil {
 		return "", fmt.Errorf("encode image identity: %w", err)
 	}
@@ -82,40 +144,111 @@ func Hash(image domain.Image) (string, error) {
 	return "sha256:" + hex.EncodeToString(digest[:]), nil
 }
 
-func Write(output io.Writer, image domain.Image) (returnErr error) {
-	file, err := os.Open(image.DiskPath)
-	if err != nil {
-		return fmt.Errorf("open image disk: %w", err)
+func DescribeLayers(chain []domain.Image) ([]Layer, error) {
+	if len(chain) < 1 || len(chain) > maxLayerCount {
+		return nil, fmt.Errorf("image layer count is outside the supported range")
 	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("close image disk: %w", closeErr))
+	layers := make([]Layer, len(chain))
+	for index, image := range chain {
+		layers[index] = Layer{
+			IdentityVersion: image.IdentityVersion, Hash: image.Hash,
+			ParentHash: image.ParentHash, VirtualSize: image.VirtualSizeBytes,
+			Disk: Disk{
+				Name: layerName(image), Format: image.Format,
+				SizeBytes: image.SizeBytes, ContentDigest: image.ContentDigest,
+			},
+			Hardware: Hardware{
+				Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
+				BootOnceNetwork: image.BootOnceNetwork,
+			},
+			SSHUser: image.SSHUser, Probes: image.Probes,
 		}
-	}()
-	info, err := file.Stat()
+	}
+	if err := ValidateLayers(layers, chain[len(chain)-1].Hash); err != nil {
+		return nil, err
+	}
+	return layers, nil
+}
+
+func ValidateLayers(layers []Layer, topHash string) error {
+	if len(layers) < 1 || len(layers) > maxLayerCount {
+		return fmt.Errorf("image layer count is outside the supported range")
+	}
+	if layers[len(layers)-1].Hash != topHash {
+		return fmt.Errorf("image top hash does not match its final layer")
+	}
+	for index, layer := range layers {
+		if valid, err := validDigest(layer.Hash); err != nil || !valid {
+			return fmt.Errorf("image layer contains an invalid SHA-256 hash")
+		}
+		if valid, err := validDigest(layer.Disk.ContentDigest); err != nil || !valid {
+			return fmt.Errorf("image layer contains an invalid SHA-256 disk digest")
+		}
+		if layer.IdentityVersion != LegacyIdentityVersion && layer.IdentityVersion != IdentityVersion {
+			return fmt.Errorf("unsupported image identity version %d", layer.IdentityVersion)
+		}
+		if layer.Disk.Name != layerArchiveName(layer.Hash, layer.Disk.Format) || layer.Disk.SizeBytes < 0 || layer.Disk.SizeBytes > maxDiskSize {
+			return fmt.Errorf("image layer contains an invalid disk description")
+		}
+		if layer.VirtualSize < 0 {
+			return fmt.Errorf("image layer contains an invalid virtual disk size")
+		}
+		if layer.Hardware.Arch == "" || layer.Hardware.CPUs < 0 || layer.Hardware.MemoryMiB < 0 {
+			return fmt.Errorf("image layer contains invalid hardware defaults")
+		}
+		if index == 0 {
+			if layer.ParentHash != "" {
+				return fmt.Errorf("image root layer unexpectedly references a parent")
+			}
+		} else {
+			parent := layers[index-1]
+			if layer.ParentHash != parent.Hash {
+				return fmt.Errorf("image layer parent does not match the preceding layer")
+			}
+			if layer.Disk.Format != "qcow2" || parent.Disk.Format != "qcow2" {
+				return fmt.Errorf("dependent image layers must use qcow2")
+			}
+			if layer.Hardware.Arch != parent.Hardware.Arch {
+				return fmt.Errorf("image layer architecture does not match its parent")
+			}
+			if layer.VirtualSize < parent.VirtualSize {
+				return fmt.Errorf("child image layer cannot shrink its parent disk")
+			}
+		}
+		image := imageFromLayer(layer, "")
+		calculated, err := Hash(image)
+		if err != nil {
+			return err
+		}
+		if calculated != layer.Hash {
+			return fmt.Errorf("image layer identity hash is %s; expected %s", calculated, layer.Hash)
+		}
+	}
+	return nil
+}
+
+func Write(output io.Writer, image domain.Image, supplied ...[]domain.Image) (returnErr error) {
+	chain := []domain.Image{image}
+	if len(supplied) > 1 {
+		return fmt.Errorf("image export accepts at most one layer chain")
+	}
+	if len(supplied) == 1 {
+		chain = supplied[0]
+	}
+	layers, err := DescribeLayers(chain)
 	if err != nil {
-		return fmt.Errorf("inspect image disk: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("image disk is not a regular file")
-	}
-	diskName := "disk." + safeFormat(image.Format)
-	manifest := Manifest{
-		Schema: Schema, IdentityVersion: image.IdentityVersion, Hash: image.Hash,
-		Source:   Source{Name: image.Tag, Version: image.Version, CreatedAt: image.CreatedAt.UTC()},
-		Disk:     Disk{Name: diskName, Format: image.Format, SizeBytes: image.SizeBytes, ContentDigest: image.ContentDigest},
-		Hardware: Hardware{Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork},
-		SSHUser:  image.SSHUser, Probes: image.Probes,
-	}
-	if err := validateManifest(manifest); err != nil {
 		return err
 	}
-	calculated, err := Hash(image)
-	if err != nil {
-		return err
+	if layers[len(layers)-1].Hash != image.Hash {
+		return fmt.Errorf("selected image does not match the exported layer chain")
 	}
-	if calculated != manifest.Hash {
-		return fmt.Errorf("image identity hash is %s; expected %s", calculated, manifest.Hash)
+	manifest := BundleManifest{
+		Schema: Schema, TopHash: image.Hash,
+		Source: Source{Name: image.Tag, Version: image.Version, CreatedAt: image.CreatedAt.UTC()},
+		Layers: layers,
+	}
+	if err := validateBundleManifest(manifest); err != nil {
+		return err
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
@@ -128,132 +261,345 @@ func Write(output io.Writer, image domain.Image) (returnErr error) {
 	gz.ModTime = time.Time{}
 	gz.OS = 255
 	tw := tar.NewWriter(gz)
-	if err := tw.WriteHeader(&tar.Header{Name: manifestName, Mode: 0o600, Size: int64(len(encoded)), ModTime: time.Unix(0, 0), Format: tar.FormatPAX}); err != nil {
-		return fmt.Errorf("write image manifest header: %w", err)
+	twClosed, gzClosed := false, false
+	defer func() {
+		if !twClosed {
+			returnErr = errors.Join(returnErr, tw.Close())
+		}
+		if !gzClosed {
+			returnErr = errors.Join(returnErr, gz.Close())
+		}
+	}()
+	if err := writeEntry(tw, manifestName, int64(len(encoded)), strings.NewReader(string(encoded))); err != nil {
+		return err
 	}
-	if _, err := tw.Write(encoded); err != nil {
-		return fmt.Errorf("write image manifest: %w", err)
-	}
-	if err := tw.WriteHeader(&tar.Header{Name: diskName, Mode: 0o600, Size: info.Size(), ModTime: time.Unix(0, 0), Format: tar.FormatPAX}); err != nil {
-		return fmt.Errorf("write image disk header: %w", err)
-	}
-	if _, err := io.Copy(tw, file); err != nil {
-		return fmt.Errorf("write image disk: %w", err)
+	for index, artifact := range chain {
+		file, err := os.Open(artifact.DiskPath)
+		if err != nil {
+			return fmt.Errorf("open image layer %q: %w", artifact.Hash, err)
+		}
+		info, statErr := file.Stat()
+		if statErr != nil {
+			return diagnosticClose(fmt.Errorf("inspect image layer %q: %w", artifact.Hash, statErr), file)
+		}
+		if !info.Mode().IsRegular() || info.Size() != layers[index].Disk.SizeBytes {
+			return diagnosticClose(fmt.Errorf("image layer %q does not match its manifest size", artifact.Hash), file)
+		}
+		writeErr := writeEntry(tw, layers[index].Disk.Name, info.Size(), file)
+		if closeErr := file.Close(); writeErr == nil {
+			writeErr = closeErr
+		} else if closeErr != nil {
+			writeErr = errors.Join(writeErr, closeErr)
+		}
+		if writeErr != nil {
+			return fmt.Errorf("write image layer %q: %w", artifact.Hash, writeErr)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		return fmt.Errorf("finish image archive: %w", err)
 	}
+	twClosed = true
 	if err := gz.Close(); err != nil {
 		return fmt.Errorf("finish compressed image archive: %w", err)
 	}
+	gzClosed = true
 	return nil
 }
 
-func Read(input io.Reader, diskPath string) (_ domain.Image, _ Source, returnErr error) {
+// WriteLayer writes one deterministic OCI-compatible gzip/tar layer. The
+// chain manifest travels separately in the OCI config, allowing registries to
+// de-duplicate and transfer QCOW layers independently.
+func WriteLayer(output io.Writer, image domain.Image) (returnErr error) {
+	file, err := os.Open(image.DiskPath)
+	if err != nil {
+		return fmt.Errorf("open image layer %q: %w", image.Hash, err)
+	}
+	defer func() { returnErr = errors.Join(returnErr, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("inspect image layer %q: %w", image.Hash, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != image.SizeBytes {
+		return fmt.Errorf("image layer %q does not match its recorded size", image.Hash)
+	}
+	gz := gzip.NewWriter(output)
+	gz.ModTime = time.Time{}
+	gz.OS = 255
+	tw := tar.NewWriter(gz)
+	twClosed, gzClosed := false, false
+	defer func() {
+		if !twClosed {
+			returnErr = errors.Join(returnErr, tw.Close())
+		}
+		if !gzClosed {
+			returnErr = errors.Join(returnErr, gz.Close())
+		}
+	}()
+	if err := writeEntry(tw, layerName(image), info.Size(), file); err != nil {
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		return fmt.Errorf("finish image layer archive: %w", err)
+	}
+	twClosed = true
+	if err := gz.Close(); err != nil {
+		return fmt.Errorf("finish compressed image layer: %w", err)
+	}
+	gzClosed = true
+	return nil
+}
+
+// ReadLayer verifies one independently downloaded OCI layer and extracts it
+// into the same relative layout used by a complete image bundle.
+func ReadLayer(input io.Reader, layer Layer, root string) (_ domain.Image, returnErr error) {
 	buffered := bufio.NewReader(input)
 	gz, err := gzip.NewReader(buffered)
 	if err != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("open compressed image archive: %w", err)
+		return domain.Image{}, fmt.Errorf("open compressed image layer: %w", err)
 	}
 	gz.Multistream(false)
+	closed := false
 	defer func() {
-		if closeErr := gz.Close(); closeErr != nil {
-			returnErr = errors.Join(returnErr, fmt.Errorf("close compressed image archive: %w", closeErr))
+		if !closed {
+			returnErr = errors.Join(returnErr, gz.Close())
 		}
 	}()
 	tw := tar.NewReader(gz)
 	header, err := tw.Next()
 	if err != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("read image manifest header: %w", err)
+		return domain.Image{}, fmt.Errorf("read image layer header: %w", err)
+	}
+	if header.Name != layer.Disk.Name || !header.FileInfo().Mode().IsRegular() || header.Size != layer.Disk.SizeBytes {
+		return domain.Image{}, fmt.Errorf("image layer entry does not match its manifest")
+	}
+	diskPath := filepath.Join(root, filepath.FromSlash(layer.Disk.Name))
+	if err := os.MkdirAll(filepath.Dir(diskPath), 0o700); err != nil {
+		return domain.Image{}, fmt.Errorf("create imported image layer directory: %w", err)
+	}
+	if err := extractDisk(tw, diskPath, layer.Disk); err != nil {
+		return domain.Image{}, err
+	}
+	if extra, err := tw.Next(); err != io.EOF {
+		if err != nil {
+			return domain.Image{}, fmt.Errorf("finish image layer archive: %w", err)
+		}
+		return domain.Image{}, fmt.Errorf("image layer archive contains unexpected entry %q", extra.Name)
+	}
+	if _, err := io.Copy(io.Discard, gz); err != nil {
+		return domain.Image{}, fmt.Errorf("finish compressed image layer: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		return domain.Image{}, fmt.Errorf("close compressed image layer: %w", err)
+	}
+	closed = true
+	if _, err := buffered.ReadByte(); err != io.EOF {
+		if err != nil {
+			return domain.Image{}, fmt.Errorf("inspect image layer trailer: %w", err)
+		}
+		return domain.Image{}, fmt.Errorf("image layer archive contains trailing data")
+	}
+	return imageFromLayer(layer, diskPath), nil
+}
+
+func Read(input io.Reader, diskPath string) (_ domain.Image, _ Source, returnErr error) {
+	root, err := os.MkdirTemp(filepath.Dir(diskPath), ".vm-image-read-")
+	if err != nil {
+		return domain.Image{}, Source{}, fmt.Errorf("create image extraction directory: %w", err)
+	}
+	defer func() { returnErr = errors.Join(returnErr, os.RemoveAll(root)) }()
+	bundle, err := ReadBundle(input, root)
+	if err != nil {
+		return domain.Image{}, Source{}, err
+	}
+	if len(bundle.Layers) != 1 {
+		return domain.Image{}, Source{}, fmt.Errorf("single-disk reader cannot import %d image layers", len(bundle.Layers))
+	}
+	if err := os.Rename(bundle.Image.DiskPath, diskPath); err != nil {
+		return domain.Image{}, Source{}, fmt.Errorf("publish imported image disk: %w", err)
+	}
+	bundle.Image.DiskPath = diskPath
+	return bundle.Image, bundle.Source, nil
+}
+
+func ReadBundle(input io.Reader, root string) (_ Bundle, returnErr error) {
+	buffered := bufio.NewReader(input)
+	gz, err := gzip.NewReader(buffered)
+	if err != nil {
+		return Bundle{}, fmt.Errorf("open compressed image archive: %w", err)
+	}
+	gz.Multistream(false)
+	closed := false
+	defer func() {
+		if !closed {
+			returnErr = errors.Join(returnErr, gz.Close())
+		}
+	}()
+	tw := tar.NewReader(gz)
+	header, err := tw.Next()
+	if err != nil {
+		return Bundle{}, fmt.Errorf("read image manifest header: %w", err)
 	}
 	if header.Name != manifestName || !header.FileInfo().Mode().IsRegular() || header.Size < 1 || header.Size > maxManifestSize {
-		return domain.Image{}, Source{}, fmt.Errorf("image archive must begin with a bounded regular %s", manifestName)
+		return Bundle{}, fmt.Errorf("image archive must begin with a bounded regular %s", manifestName)
 	}
 	data, err := io.ReadAll(io.LimitReader(tw, maxManifestSize+1))
 	if err != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("read image manifest: %w", err)
+		return Bundle{}, fmt.Errorf("read image manifest: %w", err)
 	}
-	var manifest Manifest
-	decoder := json.NewDecoder(strings.NewReader(string(data)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&manifest); err != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("decode image manifest: %w", err)
+	var envelope struct {
+		Schema string `json:"schema"`
 	}
-	if decoder.Decode(&struct{}{}) != io.EOF {
-		return domain.Image{}, Source{}, fmt.Errorf("decode image manifest: trailing JSON value")
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return Bundle{}, fmt.Errorf("decode image manifest: %w", err)
 	}
-	if err := validateManifest(manifest); err != nil {
-		return domain.Image{}, Source{}, err
+	var bundle Bundle
+	switch envelope.Schema {
+	case LegacySchema:
+		bundle, err = readLegacyBundle(tw, data, root)
+	case Schema:
+		bundle, err = readLayeredBundle(tw, data, root)
+	default:
+		err = fmt.Errorf("unsupported image artifact schema %q", envelope.Schema)
 	}
-	header, err = tw.Next()
 	if err != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("read image disk header: %w", err)
-	}
-	if header.Name != manifest.Disk.Name || !header.FileInfo().Mode().IsRegular() || header.Size != manifest.Disk.SizeBytes {
-		return domain.Image{}, Source{}, fmt.Errorf("image disk entry does not match its manifest")
-	}
-	destination, err := os.OpenFile(diskPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("create imported image disk: %w", err)
-	}
-	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(destination, hasher), tw)
-	if copyErr == nil {
-		copyErr = destination.Sync()
-	}
-	if closeErr := destination.Close(); copyErr == nil {
-		copyErr = closeErr
-	}
-	if copyErr != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("write imported image disk: %w", copyErr)
-	}
-	if written != manifest.Disk.SizeBytes {
-		return domain.Image{}, Source{}, fmt.Errorf("imported image disk size is %d; expected %d", written, manifest.Disk.SizeBytes)
-	}
-	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
-	if digest != manifest.Disk.ContentDigest {
-		return domain.Image{}, Source{}, fmt.Errorf("imported image disk digest is %s; expected %s", digest, manifest.Disk.ContentDigest)
-	}
-	if extra, nextErr := tw.Next(); nextErr != io.EOF {
-		if nextErr != nil {
-			return domain.Image{}, Source{}, fmt.Errorf("finish image archive: %w", nextErr)
-		}
-		return domain.Image{}, Source{}, fmt.Errorf("image archive contains unexpected entry %q", extra.Name)
+		return Bundle{}, err
 	}
 	if _, err := io.Copy(io.Discard, gz); err != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("finish compressed image archive: %w", err)
+		return Bundle{}, fmt.Errorf("finish compressed image archive: %w", err)
 	}
 	if err := gz.Close(); err != nil {
-		return domain.Image{}, Source{}, fmt.Errorf("close compressed image archive: %w", err)
+		return Bundle{}, fmt.Errorf("close compressed image archive: %w", err)
 	}
+	closed = true
 	if _, err := buffered.ReadByte(); err != io.EOF {
 		if err != nil {
-			return domain.Image{}, Source{}, fmt.Errorf("inspect image archive trailer: %w", err)
+			return Bundle{}, fmt.Errorf("inspect image archive trailer: %w", err)
 		}
-		return domain.Image{}, Source{}, fmt.Errorf("image archive contains trailing data")
+		return Bundle{}, fmt.Errorf("image archive contains trailing data")
+	}
+	return bundle, nil
+}
+
+func readLayeredBundle(tw *tar.Reader, data []byte, root string) (Bundle, error) {
+	var manifest BundleManifest
+	if err := strictJSON(data, &manifest); err != nil {
+		return Bundle{}, fmt.Errorf("decode image manifest: %w", err)
+	}
+	if err := validateBundleManifest(manifest); err != nil {
+		return Bundle{}, err
+	}
+	chain := make([]domain.Image, len(manifest.Layers))
+	for index, layer := range manifest.Layers {
+		header, err := tw.Next()
+		if err != nil {
+			return Bundle{}, fmt.Errorf("read image layer %q header: %w", layer.Hash, err)
+		}
+		if header.Name != layer.Disk.Name || !header.FileInfo().Mode().IsRegular() || header.Size != layer.Disk.SizeBytes {
+			return Bundle{}, fmt.Errorf("image layer %q entry does not match its manifest", layer.Hash)
+		}
+		diskPath := filepath.Join(root, filepath.FromSlash(layer.Disk.Name))
+		if err := os.MkdirAll(filepath.Dir(diskPath), 0o700); err != nil {
+			return Bundle{}, fmt.Errorf("create imported image layer directory: %w", err)
+		}
+		if err := extractDisk(tw, diskPath, layer.Disk); err != nil {
+			return Bundle{}, err
+		}
+		chain[index] = imageFromLayer(layer, diskPath)
+	}
+	if extra, err := tw.Next(); err != io.EOF {
+		if err != nil {
+			return Bundle{}, fmt.Errorf("finish image archive: %w", err)
+		}
+		return Bundle{}, fmt.Errorf("image archive contains unexpected entry %q", extra.Name)
+	}
+	return Bundle{Image: chain[len(chain)-1], Source: manifest.Source, Layers: chain}, nil
+}
+
+func readLegacyBundle(tw *tar.Reader, data []byte, root string) (Bundle, error) {
+	var manifest Manifest
+	if err := strictJSON(data, &manifest); err != nil {
+		return Bundle{}, fmt.Errorf("decode image manifest: %w", err)
+	}
+	if err := validateLegacyManifest(manifest); err != nil {
+		return Bundle{}, err
+	}
+	header, err := tw.Next()
+	if err != nil {
+		return Bundle{}, fmt.Errorf("read image disk header: %w", err)
+	}
+	if header.Name != manifest.Disk.Name || !header.FileInfo().Mode().IsRegular() || header.Size != manifest.Disk.SizeBytes {
+		return Bundle{}, fmt.Errorf("image disk entry does not match its manifest")
+	}
+	diskPath := filepath.Join(root, "disk.import")
+	if err := extractDisk(tw, diskPath, manifest.Disk); err != nil {
+		return Bundle{}, err
+	}
+	if extra, err := tw.Next(); err != io.EOF {
+		if err != nil {
+			return Bundle{}, fmt.Errorf("finish image archive: %w", err)
+		}
+		return Bundle{}, fmt.Errorf("image archive contains unexpected entry %q", extra.Name)
 	}
 	image := domain.Image{
 		Hash: manifest.Hash, DiskPath: diskPath, Format: manifest.Disk.Format,
 		Arch: manifest.Hardware.Arch, CPUs: manifest.Hardware.CPUs,
 		MemoryMiB: manifest.Hardware.MemoryMiB, BootOnceNetwork: manifest.Hardware.BootOnceNetwork,
-		SSHUser: manifest.SSHUser, Probes: manifest.Probes, SizeBytes: written,
-		ContentDigest: digest, Managed: true, IdentityVersion: manifest.IdentityVersion,
+		SSHUser: manifest.SSHUser, Probes: manifest.Probes, SizeBytes: manifest.Disk.SizeBytes,
+		ContentDigest: manifest.Disk.ContentDigest, Managed: true, IdentityVersion: manifest.IdentityVersion,
 	}
-	calculated, hashErr := Hash(image)
-	if hashErr != nil {
-		return domain.Image{}, Source{}, hashErr
+	calculated, err := Hash(image)
+	if err != nil {
+		return Bundle{}, err
 	}
 	if calculated != manifest.Hash {
-		return domain.Image{}, Source{}, fmt.Errorf("image identity hash is %s; expected %s", calculated, manifest.Hash)
+		return Bundle{}, fmt.Errorf("image identity hash is %s; expected %s", calculated, manifest.Hash)
 	}
-	return image, manifest.Source, nil
+	return Bundle{Image: image, Source: manifest.Source, Layers: []domain.Image{image}}, nil
 }
 
-func validateManifest(manifest Manifest) error {
+func extractDisk(input io.Reader, diskPath string, disk Disk) error {
+	destination, err := os.OpenFile(diskPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("create imported image disk: %w", err)
+	}
+	hasher := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(destination, hasher), input)
+	if copyErr == nil {
+		copyErr = destination.Sync()
+	}
+	if closeErr := destination.Close(); copyErr == nil {
+		copyErr = closeErr
+	} else if closeErr != nil {
+		copyErr = errors.Join(copyErr, closeErr)
+	}
+	if copyErr != nil {
+		return fmt.Errorf("write imported image disk: %w", copyErr)
+	}
+	if written != disk.SizeBytes {
+		return fmt.Errorf("imported image disk size is %d; expected %d", written, disk.SizeBytes)
+	}
+	digest := "sha256:" + hex.EncodeToString(hasher.Sum(nil))
+	if digest != disk.ContentDigest {
+		return fmt.Errorf("imported image disk digest is %s; expected %s", digest, disk.ContentDigest)
+	}
+	return nil
+}
+
+func validateBundleManifest(manifest BundleManifest) error {
 	if manifest.Schema != Schema {
 		return fmt.Errorf("unsupported image artifact schema %q", manifest.Schema)
 	}
-	if manifest.IdentityVersion != IdentityVersion {
+	if manifest.Source.Name == "" || manifest.Source.Version < 1 || manifest.Source.CreatedAt.IsZero() {
+		return fmt.Errorf("image manifest contains invalid source provenance")
+	}
+	return ValidateLayers(manifest.Layers, manifest.TopHash)
+}
+
+func validateLegacyManifest(manifest Manifest) error {
+	if manifest.Schema != LegacySchema {
+		return fmt.Errorf("unsupported image artifact schema %q", manifest.Schema)
+	}
+	if manifest.IdentityVersion != LegacyIdentityVersion {
 		return fmt.Errorf("unsupported image identity version %d", manifest.IdentityVersion)
 	}
 	hashValid, hashErr := validDigest(manifest.Hash)
@@ -277,6 +623,55 @@ func validateManifest(manifest Manifest) error {
 		return fmt.Errorf("image manifest contains invalid hardware defaults")
 	}
 	return nil
+}
+
+func strictJSON(data []byte, target any) error {
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return err
+	}
+	if decoder.Decode(&struct{}{}) != io.EOF {
+		return fmt.Errorf("trailing JSON value")
+	}
+	return nil
+}
+
+func imageFromLayer(layer Layer, diskPath string) domain.Image {
+	return domain.Image{
+		Hash: layer.Hash, ParentHash: layer.ParentHash, DiskPath: diskPath,
+		Format: layer.Disk.Format, Arch: layer.Hardware.Arch,
+		CPUs: layer.Hardware.CPUs, MemoryMiB: layer.Hardware.MemoryMiB,
+		BootOnceNetwork: layer.Hardware.BootOnceNetwork, SSHUser: layer.SSHUser,
+		Probes: layer.Probes, SizeBytes: layer.Disk.SizeBytes,
+		VirtualSizeBytes: layer.VirtualSize, ContentDigest: layer.Disk.ContentDigest,
+		Managed: true, IdentityVersion: layer.IdentityVersion,
+	}
+}
+
+func layerName(image domain.Image) string {
+	return layerArchiveName(image.Hash, image.Format)
+}
+
+func layerArchiveName(hash, format string) string {
+	return "layers/" + strings.TrimPrefix(hash, "sha256:") + "/disk." + safeFormat(format)
+}
+
+func writeEntry(tw *tar.Writer, name string, size int64, input io.Reader) error {
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: size, ModTime: time.Unix(0, 0), Format: tar.FormatPAX}); err != nil {
+		return fmt.Errorf("write %s header: %w", name, err)
+	}
+	if _, err := io.Copy(tw, input); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	return nil
+}
+
+func diagnosticClose(primary error, file *os.File) error {
+	if err := file.Close(); err != nil {
+		return errors.Join(primary, err)
+	}
+	return primary
 }
 
 func safeFormat(format string) string {

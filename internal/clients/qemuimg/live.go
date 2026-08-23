@@ -1,8 +1,12 @@
 package qemuimg
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 
@@ -41,10 +45,51 @@ func (c *Live) Convert(ctx context.Context, request ConvertRequest) error {
 	})
 }
 
+func (c *Live) Inspect(ctx context.Context, path string) (Info, error) {
+	var stdout bytes.Buffer
+	err := c.runWithOutput(ctx, OperationInspect, []string{"info", "--output=json", path}, &stdout)
+	if err != nil {
+		return Info{}, err
+	}
+	var value struct {
+		Filename            string `json:"filename"`
+		Format              string `json:"format"`
+		VirtualSize         int64  `json:"virtual-size"`
+		ActualSize          int64  `json:"actual-size"`
+		BackingFilename     string `json:"backing-filename"`
+		FullBackingFilename string `json:"full-backing-filename"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &value); err != nil {
+		return Info{}, &CommandError{Operation: OperationInspect, Executable: "qemu-img", Cause: fmt.Errorf("decode qemu-img info: %w", err)}
+	}
+	if value.Format == "" || value.VirtualSize < 1 {
+		return Info{}, &CommandError{Operation: OperationInspect, Executable: "qemu-img", Cause: errors.New("qemu-img info omitted the disk format or virtual size")}
+	}
+	return Info{
+		Path: value.Filename, Format: value.Format, VirtualSizeBytes: value.VirtualSize,
+		ActualSizeBytes: value.ActualSize, BackingFilename: value.BackingFilename,
+		FullBackingFilename: value.FullBackingFilename,
+	}, nil
+}
+
+func (c *Live) Rebase(ctx context.Context, request RebaseRequest) error {
+	arguments := []string{"rebase"}
+	if request.Unsafe {
+		arguments = append(arguments, "-u")
+	}
+	arguments = append(arguments, "-f", request.Format, "-F", request.BackingFormat,
+		"-b", request.BackingPath, request.Path)
+	return c.run(ctx, OperationRebase, arguments)
+}
+
 func (c *Live) run(ctx context.Context, operation Operation, arguments []string) error {
+	return c.runWithOutput(ctx, operation, arguments, nil)
+}
+
+func (c *Live) runWithOutput(ctx context.Context, operation Operation, arguments []string, stdout io.Writer) error {
 	err := action.Do(ctx, operationDescription(operation), func() error {
 		return c.commandRunner().Run(ctx, subprocess.Spec{
-			Operation: operationName(operation), Executable: "qemu-img", Arguments: arguments,
+			Operation: operationName(operation), Executable: "qemu-img", Arguments: arguments, Stdout: stdout,
 		})
 	})
 	if err == nil {
@@ -63,6 +108,10 @@ func operationDescription(operation Operation) string {
 		return "create QEMU image overlay"
 	case OperationConvert:
 		return "convert QEMU image"
+	case OperationInspect:
+		return "inspect QEMU image"
+	case OperationRebase:
+		return "canonicalize QEMU image backing reference"
 	default:
 		return "run mutating QEMU image command"
 	}
@@ -81,6 +130,10 @@ func operationName(operation Operation) string {
 		return "qemu-img create"
 	case OperationConvert:
 		return "qemu-img convert"
+	case OperationInspect:
+		return "qemu-img info"
+	case OperationRebase:
+		return "qemu-img rebase"
 	default:
 		return "qemu-img command"
 	}

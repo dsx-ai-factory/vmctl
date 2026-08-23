@@ -3,11 +3,14 @@ package image
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/awrenn/vm/internal/action"
+	"github.com/awrenn/vm/internal/clients/qemuimg"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/imageartifact"
@@ -102,20 +105,33 @@ func (s ImageService) ResolveExport(ctx context.Context, target string) (domain.
 	if err != nil {
 		return domain.Image{}, err
 	}
-	if err := s.Store.VerifyImage(image); err != nil {
+	chain, err := s.Store.ResolveImageChain(ctx, image)
+	if err != nil {
 		return domain.Image{}, err
+	}
+	for _, layer := range chain {
+		if err := s.Store.VerifyImage(layer); err != nil {
+			return domain.Image{}, err
+		}
 	}
 	return image, nil
 }
 
 func (s ImageService) WriteArtifact(ctx context.Context, image domain.Image, output io.Writer) error {
+	if s.Store == nil {
+		return invalidOperation("image store is unavailable")
+	}
 	if output == nil {
 		return invalidOperation("image export stream is unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return imageartifact.Write(output, image)
+	chain, err := s.Store.ResolveImageChain(ctx, image)
+	if err != nil {
+		return err
+	}
+	return imageartifact.Write(output, image, chain)
 }
 
 func (s ImageService) Import(ctx context.Context, request ImportRequest) (domain.Image, error) {
@@ -196,7 +212,7 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 			}
 		}
 	}()
-	image, provenance, err := imageartifact.Read(request.Source, filepath.Join(temporary, "disk.import"))
+	bundle, err := imageartifact.ReadBundle(request.Source, temporary)
 	if err != nil {
 		return domain.Image{}, &diagnostic.Error{
 			Code: diagnostic.CodeCorrupt, Summary: "image artifact is invalid",
@@ -204,6 +220,10 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 			Hint:   "obtain a complete artifact exported by a compatible vm version", Cause: err,
 		}
 	}
+	if err := s.validateImportedLayers(ctx, bundle.Layers); err != nil {
+		return domain.Image{}, importedLayerError(request.SourceLabel, err)
+	}
+	image, provenance := bundle.Image, bundle.Source
 	if request.ExpectedHash != "" && image.Hash != request.ExpectedHash {
 		return domain.Image{}, &diagnostic.Error{
 			Code: diagnostic.CodeCorrupt, Summary: "remote image metadata does not match its artifact",
@@ -231,6 +251,17 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 	if err := ctx.Err(); err != nil {
 		return domain.Image{}, err
 	}
+	for _, layer := range bundle.Layers[:len(bundle.Layers)-1] {
+		if _, err := s.Store.PublishImageArtifact(ctx, layer); err != nil {
+			if diagnostic.Primary(err) != nil {
+				return domain.Image{}, err
+			}
+			return domain.Image{}, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "image parent layer could not be published",
+				Fields: []diagnostic.Field{{Label: "source", Value: request.SourceLabel}, {Label: "layer hash", Value: layer.Hash}}, Cause: err,
+			}
+		}
+	}
 	published, err := s.Store.PublishImportedImage(ctx, image, request.Replace)
 	if err != nil {
 		if diagnostic.Primary(err) != nil {
@@ -242,6 +273,54 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 		}
 	}
 	return published, nil
+}
+
+func (s ImageService) validateImportedLayers(ctx context.Context, layers []domain.Image) error {
+	if len(layers) < 2 {
+		return nil
+	}
+	if s.Disks == nil {
+		return invalidOperation("image layer inspection is unavailable")
+	}
+	for index, layer := range layers {
+		info, err := s.Disks.Inspect(ctx, layer.DiskPath)
+		if err != nil {
+			return fmt.Errorf("inspect image layer %q: %w", layer.Hash, err)
+		}
+		if info.Format != layer.Format {
+			return fmt.Errorf("image layer %q disk format is %q; expected %q", layer.Hash, info.Format, layer.Format)
+		}
+		if layer.VirtualSizeBytes > 0 && info.VirtualSizeBytes != layer.VirtualSizeBytes {
+			return fmt.Errorf("image layer %q virtual size is %d; expected %d", layer.Hash, info.VirtualSizeBytes, layer.VirtualSizeBytes)
+		}
+		if index == 0 {
+			if info.BackingFilename != "" {
+				return fmt.Errorf("image root layer %q unexpectedly has backing file %q", layer.Hash, info.BackingFilename)
+			}
+			continue
+		}
+		parent := layers[index-1]
+		canonical := filepath.Join("..", strings.TrimPrefix(parent.Hash, "sha256:"), filepath.Base(parent.DiskPath))
+		if filepath.Clean(info.BackingFilename) != filepath.Clean(canonical) {
+			return fmt.Errorf("image layer %q backing reference is %q; expected %q", layer.Hash, info.BackingFilename, canonical)
+		}
+		if filepath.Clean(info.FullBackingFilename) != filepath.Clean(parent.DiskPath) {
+			return fmt.Errorf("image layer %q resolves backing file %q; expected %q", layer.Hash, info.FullBackingFilename, parent.DiskPath)
+		}
+	}
+	return nil
+}
+
+func importedLayerError(source string, cause error) error {
+	code := diagnostic.CodeCorrupt
+	summary := "image artifact layer chain is invalid"
+	hint := "obtain a complete artifact exported by a compatible vm version"
+	if errors.Is(cause, qemuimg.ErrNotInstalled) {
+		code = diagnostic.CodeUnavailable
+		summary = "image artifact layer chain could not be inspected"
+		hint = "install qemu-utils and retry"
+	}
+	return &diagnostic.Error{Code: code, Summary: summary, Fields: []diagnostic.Field{{Label: "source", Value: source}}, Hint: hint, Cause: cause}
 }
 
 func writeArtifactFile(ctx context.Context, path string, write func(io.Writer) error) (returnErr error) {

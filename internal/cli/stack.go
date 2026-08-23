@@ -97,7 +97,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []string) int {
 	if len(selected) == 0 {
 		for _, tag := range vmstack.SortedKeys(config.Images) {
-			if code := c.build(ctx, []string{config.Images[tag].Build}, tag); code != 0 {
+			if code := c.build(ctx, []string{config.Images[tag].Build}, tag, ""); code != 0 {
 				return code
 			}
 		}
@@ -105,7 +105,7 @@ func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []
 	}
 	for _, target := range selected {
 		if image, ok := config.Images[target]; ok {
-			if code := c.build(ctx, []string{image.Build}, target); code != 0 {
+			if code := c.build(ctx, []string{image.Build}, target, ""); code != 0 {
 				return code
 			}
 			continue
@@ -115,7 +115,7 @@ func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []
 			if !declared {
 				return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target has no declared build", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}, {Label: "image", Value: vm.Image}}, Hint: "select an image declared in the stack's images section"})
 			}
-			if code := c.build(ctx, []string{image.Build}, vm.Image); code != 0 {
+			if code := c.build(ctx, []string{image.Build}, vm.Image, ""); code != 0 {
 				return code
 			}
 			continue

@@ -56,7 +56,7 @@ func TestNetworkAnchorStopsWhenContextIsCanceled(t *testing.T) {
 
 type fakeImageBuilder struct{ image domain.Image }
 
-func (b fakeImageBuilder) Build(context.Context, string, map[string]string) (domain.Image, error) {
+func (b fakeImageBuilder) Build(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
 	if _, err := os.Stat(b.image.DiskPath); errors.Is(err, os.ErrNotExist) {
 		file, createErr := os.CreateTemp("", "vm-test-image-")
 		if createErr != nil {
@@ -74,13 +74,22 @@ func (b fakeImageBuilder) Build(context.Context, string, map[string]string) (dom
 }
 
 type countingImageBuilder struct {
-	image domain.Image
-	count int
+	image      domain.Image
+	count      int
+	parentHash string
 }
 
-func (b *countingImageBuilder) Build(ctx context.Context, _ string, _ map[string]string) (domain.Image, error) {
+func (b *countingImageBuilder) Build(ctx context.Context, _ string, _ map[string]string, parent *domain.Image) (domain.Image, error) {
 	b.count++
-	return fakeImageBuilder{image: b.image}.Build(ctx, "", nil)
+	image, err := fakeImageBuilder{image: b.image}.Build(ctx, "", nil, nil)
+	if err != nil {
+		return domain.Image{}, err
+	}
+	if parent != nil {
+		b.parentHash = parent.Hash
+		image.ParentHash = parent.Hash
+	}
+	return image, nil
 }
 
 type fakeDiskCloner struct{ path string }
@@ -399,7 +408,7 @@ func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1\nstate schema: 19\nimage artifacts: vm.image/v1\nimage identities: 2\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1\nstate schema: 20\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -417,7 +426,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\"],\"stateSchema\":19,\"imageArtifact\":[\"vm.image/v1\"],\"imageIdentity\":[2],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\"],\"stateSchema\":20,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageIdentity\":[2,3],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -435,7 +444,7 @@ func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1\nstate schema: 19\nimage artifacts: vm.image/v1\nimage identities: 2\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1\nstate schema: 20\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -516,6 +525,29 @@ func TestHarnessDispatchesCommandOnce(t *testing.T) {
 	}
 	if builder.count != 1 {
 		t.Fatalf("build count = %d, want 1", builder.count)
+	}
+}
+
+func TestHarnessBuildFromPassesSelectedParent(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	builder := &countingImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	c.Builder = builder
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"build", "-t", "demo/base", "."}); code != 0 {
+		t.Fatalf("base build code = %d, stderr = %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"build", "-t", "demo/app", "--from", "demo/base", "."}); code != 0 {
+		t.Fatalf("child build code = %d, stderr = %q", code, stderr.String())
+	}
+	base, err := c.Store.ResolveImage(t.Context(), "demo/base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if builder.count != 2 || builder.parentHash != base.Hash {
+		t.Fatalf("builder count / parent = %d / %q, want %q", builder.count, builder.parentHash, base.Hash)
 	}
 }
 

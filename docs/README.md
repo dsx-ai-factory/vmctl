@@ -39,6 +39,8 @@ qualification and is published. The remaining release gates are explicit in the
   multi-host connectivity.
 - [Image transfer](image-transfer.md) covers local `.vmi` artifacts and OCI
   registries.
+- [QCOW image layers](image-layering.md) covers parent-aware Packer builds,
+  virtual sizing, reference retention, and parallel registry layers.
 
 ## Reliability and development
 

@@ -10,9 +10,49 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/clients/qemuimg"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
 )
+
+type bundleLayerInspector struct {
+	rootHash  string
+	childHash string
+	rootSize  int64
+	childSize int64
+	invalid   bool
+}
+
+func (i bundleLayerInspector) Inspect(_ context.Context, path string) (qemuimg.Info, error) {
+	hash := filepath.Base(filepath.Dir(path))
+	switch hash {
+	case strings.TrimPrefix(i.rootHash, "sha256:"):
+		return qemuimg.Info{Path: path, Format: "qcow2", VirtualSizeBytes: i.rootSize}, nil
+	case strings.TrimPrefix(i.childHash, "sha256:"):
+		rootDirectory := filepath.Join(filepath.Dir(filepath.Dir(path)), strings.TrimPrefix(i.rootHash, "sha256:"))
+		backing := filepath.Join("..", strings.TrimPrefix(i.rootHash, "sha256:"), "disk.qcow2")
+		if i.invalid {
+			backing = filepath.Join("..", "wrong-parent", "disk.qcow2")
+		}
+		return qemuimg.Info{
+			Path: path, Format: "qcow2", VirtualSizeBytes: i.childSize,
+			BackingFilename:     backing,
+			FullBackingFilename: filepath.Join(rootDirectory, "disk.qcow2"),
+		}, nil
+	default:
+		return qemuimg.Info{}, errors.New("unexpected image layer path")
+	}
+}
+
+func (bundleLayerInspector) CreateOverlay(context.Context, qemuimg.OverlayRequest) error {
+	return errors.New("unexpected overlay creation")
+}
+func (bundleLayerInspector) Convert(context.Context, qemuimg.ConvertRequest) error {
+	return errors.New("unexpected conversion")
+}
+func (bundleLayerInspector) Rebase(context.Context, qemuimg.RebaseRequest) error {
+	return errors.New("unexpected rebase")
+}
 
 func TestImageServiceExportsAndImportsFile(t *testing.T) {
 	sourceStore := state.MustNew(t.TempDir())
@@ -100,6 +140,67 @@ func TestImageServiceStreamsExportAndImport(t *testing.T) {
 	}
 	if imported.Tag != sourceImage.Tag || imported.Hash != sourceImage.Hash {
 		t.Fatalf("streamed import = %#v", imported)
+	}
+}
+
+func TestImageServiceExportsAndImportsCompleteLayerChain(t *testing.T) {
+	sourceStore := state.MustNew(t.TempDir())
+	rootPath := filepath.Join(t.TempDir(), "root.qcow2")
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	if err := os.WriteFile(rootPath, []byte("root sectors"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte("child sectors"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := sourceStore.PublishImage(t.Context(), domain.Image{
+		ID: "root-version", Tag: "base", DiskPath: rootPath, Format: "qcow2", Arch: "x86_64",
+		VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := sourceStore.PublishImage(t.Context(), domain.Image{
+		ID: "child-version", Tag: "app", ParentHash: root.Hash, DiskPath: childPath,
+		Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 12 << 30,
+		CreatedAt: time.Unix(2, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var artifact bytes.Buffer
+	exporter := NewImageService(sourceStore, nil, nil)
+	if _, err := exporter.ExportArtifact(t.Context(), child.Tag, &artifact); err != nil {
+		t.Fatal(err)
+	}
+	destinationStore := state.MustNew(t.TempDir())
+	importer := NewImageService(destinationStore, nil, nil)
+	importer.Disks = bundleLayerInspector{rootHash: root.Hash, childHash: child.Hash, rootSize: root.VirtualSizeBytes, childSize: child.VirtualSizeBytes}
+	importer.newIdentifier = func() (string, error) { return "imported-child", nil }
+	published, err := importer.ImportArtifact(t.Context(), ArtifactImportRequest{
+		Source: bytes.NewReader(artifact.Bytes()), SourceLabel: "layered.vmi", Tag: "copied/app",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := destinationStore.ResolveImageChain(t.Context(), published)
+	if err != nil || len(chain) != 2 || chain[0].Hash != root.Hash || chain[1].Hash != child.Hash {
+		t.Fatalf("imported chain = %#v, %v", chain, err)
+	}
+	for _, layer := range chain {
+		if _, err := os.Stat(layer.DiskPath); err != nil {
+			t.Fatalf("imported layer %s: %v", layer.Hash, err)
+		}
+	}
+	invalidStore := state.MustNew(t.TempDir())
+	invalidImporter := NewImageService(invalidStore, nil, nil)
+	invalidImporter.Disks = bundleLayerInspector{rootHash: root.Hash, childHash: child.Hash, rootSize: root.VirtualSizeBytes, childSize: child.VirtualSizeBytes, invalid: true}
+	_, err = invalidImporter.ImportArtifact(t.Context(), ArtifactImportRequest{Source: bytes.NewReader(artifact.Bytes()), SourceLabel: "invalid-layered.vmi", Tag: "bad/app"})
+	want := "image artifact layer chain is invalid\n" +
+		"  source: invalid-layered.vmi\n" +
+		"  hint: obtain a complete artifact exported by a compatible vm version"
+	if err == nil || err.Error() != want {
+		t.Fatalf("invalid layer error = %q, want %q", err, want)
 	}
 }
 

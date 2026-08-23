@@ -83,6 +83,56 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWriteReadLayeredBundleRoundTrip(t *testing.T) {
+	rootPayload := []byte("root qcow")
+	childPayload := []byte("child differing sectors")
+	rootPath := filepath.Join(t.TempDir(), "root.qcow2")
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	if err := os.WriteFile(rootPath, rootPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, childPayload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := domain.Image{
+		DiskPath: rootPath, Format: "qcow2", Arch: "x86_64",
+		SizeBytes: int64(len(rootPayload)), VirtualSizeBytes: 8 << 30,
+		ContentDigest: digest(rootPayload), IdentityVersion: IdentityVersion,
+	}
+	var err error
+	root.Hash, err = Hash(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := domain.Image{
+		Tag: "demo/app", Version: 2, CreatedAt: time.Unix(10, 0).UTC(),
+		ParentHash: root.Hash, DiskPath: childPath, Format: "qcow2", Arch: "x86_64",
+		SizeBytes: int64(len(childPayload)), VirtualSizeBytes: 12 << 30,
+		ContentDigest: digest(childPayload), IdentityVersion: IdentityVersion,
+	}
+	child.Hash, err = Hash(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if err := Write(&archive, child, []domain.Image{root, child}); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := ReadBundle(bytes.NewReader(archive.Bytes()), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Image.Hash != child.Hash || len(bundle.Layers) != 2 || bundle.Layers[1].ParentHash != root.Hash {
+		t.Fatalf("bundle = %#v", bundle)
+	}
+	for index, payload := range [][]byte{rootPayload, childPayload} {
+		data, err := os.ReadFile(bundle.Layers[index].DiskPath)
+		if err != nil || !bytes.Equal(data, payload) {
+			t.Fatalf("layer %d = %q, %v", index, data, err)
+		}
+	}
+}
+
 func TestReadRejectsTruncatedArtifact(t *testing.T) {
 	payload := []byte("disk")
 	path := filepath.Join(t.TempDir(), "disk.raw")
@@ -197,13 +247,13 @@ func TestReadCreatesOwnerOnlyDisk(t *testing.T) {
 
 func testManifest(t *testing.T, payload []byte) Manifest {
 	t.Helper()
-	image := domain.Image{Format: "raw", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, ContentDigest: digest(payload)}
+	image := domain.Image{Format: "raw", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, ContentDigest: digest(payload), IdentityVersion: LegacyIdentityVersion}
 	hash, err := Hash(image)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return Manifest{
-		Schema: Schema, IdentityVersion: IdentityVersion, Hash: hash,
+		Schema: LegacySchema, IdentityVersion: LegacyIdentityVersion, Hash: hash,
 		Source:   Source{Name: "base", Version: 1, CreatedAt: time.Now().UTC()},
 		Disk:     Disk{Name: "disk.raw", Format: "raw", SizeBytes: int64(len(payload)), ContentDigest: image.ContentDigest},
 		Hardware: Hardware{Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB},

@@ -35,6 +35,55 @@ func TestStoreListHonorsCanceledContext(t *testing.T) {
 	}
 }
 
+func TestLayerParentArtifactIsRetainedUntilLastChildIsRemoved(t *testing.T) {
+	store := MustNew(t.TempDir())
+	rootPath := filepath.Join(t.TempDir(), "root.qcow2")
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	if err := os.WriteFile(rootPath, []byte("root sectors"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte("child sectors"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := store.PublishImage(t.Context(), domain.Image{
+		ID: "root-version", Tag: "base", DiskPath: rootPath, Format: "qcow2", Arch: "x86_64",
+		VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := store.PublishImage(t.Context(), domain.Image{
+		ID: "child-version", Tag: "app", ParentHash: root.Hash, DiskPath: childPath,
+		Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 12 << 30,
+		CreatedAt: time.Unix(2, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := store.ResolveImageChain(t.Context(), child)
+	if err != nil || len(chain) != 2 || chain[0].Hash != root.Hash || chain[1].Hash != child.Hash {
+		t.Fatalf("chain = %#v, %v", chain, err)
+	}
+	if _, err := store.RemoveImage(t.Context(), root.Tag); err != nil {
+		t.Fatal(err)
+	}
+	pruned, err := store.PruneImageArtifacts(t.Context())
+	if err != nil || len(pruned) != 0 {
+		t.Fatalf("pruned referenced parent = %#v, %v", pruned, err)
+	}
+	artifacts, err := store.ListImageArtifacts(t.Context())
+	if err != nil || len(artifacts) != 2 {
+		t.Fatalf("retained artifacts = %#v, %v", artifacts, err)
+	}
+	if _, err := store.RemoveImage(t.Context(), child.Tag); err != nil {
+		t.Fatal(err)
+	}
+	pruned, err = store.PruneImageArtifacts(t.Context())
+	if err != nil || len(pruned) != 2 || pruned[0].Hash != child.Hash || pruned[1].Hash != root.Hash {
+		t.Fatalf("pruned chain = %#v, %v", pruned, err)
+	}
+}
+
 func TestNewReturnsPathResolutionFailure(t *testing.T) {
 	cause := errors.New("working directory is unavailable")
 	store, err := newStore("relative", func(string) (string, error) { return "", cause })
@@ -915,6 +964,56 @@ boot_once_network, ssh_user, size_bytes, content_digest, managed, created_at
 	}
 	if image.IdentityVersion != 1 || image.Hash != "sha256:"+strings.Repeat("a", 64) || image.DiskPath != "/state/images/aa/disk.qcow2" {
 		t.Fatalf("migrated artifact = %#v", image)
+	}
+}
+
+func TestGooseUpgradesVersionNineteenImageArtifactsForLayers(t *testing.T) {
+	dir := t.TempDir()
+	db, err := openDatabase(t.Context(), filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationFS, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider, err := stateMigrationProvider(db, migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(t.Context(), 19); err != nil {
+		t.Fatal(err)
+	}
+	hash := "sha256:" + strings.Repeat("a", 64)
+	digest := "sha256:" + strings.Repeat("b", 64)
+	if _, err := db.Exec(`INSERT INTO image_artifacts (
+hash, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user,
+probes_json, size_bytes, content_digest, managed, identity_version
+) VALUES (?, '/state/images/a/disk.qcow2', 'qcow2', 'x86_64', 2, 1024, 0, 'vm', NULL, 4, ?, 1, 2)`, hash, digest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO image_versions (
+id, name, version, hash, disk_path, format, arch, cpus, memory_mib,
+boot_once_network, ssh_user, probes_json, size_bytes, content_digest, managed,
+created_at, artifact_hash
+) VALUES ('version-id', 'base', 1, 'version-id', '/state/images/a/disk.qcow2',
+'qcow2', 'x86_64', 2, 1024, 0, 'vm', NULL, 4, ?, 1,
+'2026-08-14T00:00:00Z', ?)`, digest, hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO image_tags VALUES ('base', 'version-id', '2026-08-14T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store := MustNew(dir)
+	image, err := store.ResolveImage(t.Context(), "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.Hash != hash || image.IdentityVersion != 2 || image.ParentHash != "" || image.VirtualSizeBytes != 0 {
+		t.Fatalf("upgraded image = %#v", image)
 	}
 }
 

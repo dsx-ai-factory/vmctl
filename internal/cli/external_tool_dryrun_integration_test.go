@@ -61,6 +61,7 @@ func newDryToolFixture(t *testing.T) dryToolFixture {
 		ProbeRegistration: `{"version":1,"readiness":{"provider":"ssh","user":"vm","command":["true"]}}`,
 	})
 	image := qemuimgdry.New()
+	image.SetInfo(artifactPath, toolqemuimg.Info{Format: "qcow2", VirtualSizeBytes: 8 << 30})
 	qemu := qemudry.New(filepath.Join(stateDir, "runtime"))
 	ip := dryrun.New()
 	ssh := sshdry.New()
@@ -69,7 +70,7 @@ func newDryToolFixture(t *testing.T) dryToolFixture {
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 	c := New(stdout, stderr)
 	c.Store = store
-	c.Builder = vmbuild.NewPackerWithClient(packer)
+	c.Builder = vmbuild.NewPackerWithClients(packer, image)
 	c.Disk = disk.NewCloner(image)
 	qemuBackend := qemubackend.NewWithClient(qemu)
 	c.Backend, c.Console = qemuBackend, qemuBackend
@@ -134,7 +135,7 @@ func TestCLIDryToolSuiteBuildsRunsAndShellsThroughRealState(t *testing.T) {
 	if actions := fixture.packer.Actions(); len(actions) != 1 || actions[0].Operation != toolpacker.OperationBuild {
 		t.Fatalf("Packer actions = %#v", actions)
 	}
-	if actions := fixture.image.Actions(); len(actions) != 1 || actions[0].Operation != toolqemuimg.OperationCreateOverlay {
+	if actions := fixture.image.Actions(); countQEMUImageActions(actions, toolqemuimg.OperationInspect) != 1 || countQEMUImageActions(actions, toolqemuimg.OperationCreateOverlay) != 1 {
 		t.Fatalf("qemu-img actions = %#v", actions)
 	}
 	if actions := fixture.qemu.Actions(); len(actions) == 0 || actions[0].Operation != toolqemu.OperationStart {
@@ -146,6 +147,16 @@ func TestCLIDryToolSuiteBuildsRunsAndShellsThroughRealState(t *testing.T) {
 	if len(fixture.ip.Actions()) == 0 {
 		t.Fatal("IP client recorded no network effects")
 	}
+}
+
+func countQEMUImageActions(actions []toolqemuimg.Action, operation toolqemuimg.Operation) int {
+	count := 0
+	for _, action := range actions {
+		if action.Operation == operation {
+			count++
+		}
+	}
+	return count
 }
 
 func TestCLIDynamicNetworkAttachAndForcedDetachUseDryClients(t *testing.T) {

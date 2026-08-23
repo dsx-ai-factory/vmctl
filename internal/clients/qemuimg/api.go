@@ -13,6 +13,8 @@ import (
 type Client interface {
 	CreateOverlay(context.Context, OverlayRequest) error
 	Convert(context.Context, ConvertRequest) error
+	Inspect(context.Context, string) (Info, error)
+	Rebase(context.Context, RebaseRequest) error
 }
 
 type OverlayRequest struct {
@@ -28,11 +30,30 @@ type ConvertRequest struct {
 	Format      string
 }
 
+type Info struct {
+	Path                string
+	Format              string
+	VirtualSizeBytes    int64
+	ActualSizeBytes     int64
+	BackingFilename     string
+	FullBackingFilename string
+}
+
+type RebaseRequest struct {
+	Path          string
+	Format        string
+	BackingPath   string
+	BackingFormat string
+	Unsafe        bool
+}
+
 type Operation string
 
 const (
 	OperationCreateOverlay Operation = "qemu-img.create-overlay"
 	OperationConvert       Operation = "qemu-img.convert"
+	OperationInspect       Operation = "qemu-img.inspect"
+	OperationRebase        Operation = "qemu-img.rebase"
 )
 
 var ErrNotInstalled = errors.New("qemu-img is not installed")
@@ -59,5 +80,7 @@ type Action struct {
 	Operation Operation
 	Overlay   *OverlayRequest
 	Convert   *ConvertRequest
+	Inspect   string
+	Rebase    *RebaseRequest
 	At        time.Time
 }

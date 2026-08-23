@@ -13,12 +13,18 @@ import (
 )
 
 type recordingRunner struct {
-	specs []subprocess.Spec
-	err   error
+	specs  []subprocess.Spec
+	err    error
+	stdout string
 }
 
 func (r *recordingRunner) Run(_ context.Context, spec subprocess.Spec) error {
 	r.specs = append(r.specs, spec)
+	if r.err == nil && spec.Stdout != nil {
+		if _, err := spec.Stdout.Write([]byte(r.stdout)); err != nil {
+			return err
+		}
+	}
 	return r.err
 }
 
@@ -47,6 +53,36 @@ func TestLiveBuildsConvertCommand(t *testing.T) {
 	want := subprocess.Spec{Operation: "qemu-img convert", Executable: "qemu-img", Arguments: []string{
 		"convert", "-O", "qcow2", "/machines/source.qcow2", "/machines/copy/disk.qcow2",
 	}}
+	if len(runner.specs) != 1 || !reflect.DeepEqual(runner.specs[0], want) {
+		t.Fatalf("specs = %#v, want %#v", runner.specs, want)
+	}
+}
+
+func TestLiveInspectsQcowMetadata(t *testing.T) {
+	runner := &recordingRunner{stdout: `{"filename":"/images/child.qcow2","format":"qcow2","virtual-size":12884901888,"actual-size":1048576,"backing-filename":"../base/disk.qcow2","full-backing-filename":"/images/base/disk.qcow2"}`}
+	client := &Live{runner: runner}
+	info, err := client.Inspect(t.Context(), "/images/child.qcow2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Info{Path: "/images/child.qcow2", Format: "qcow2", VirtualSizeBytes: 12 << 30, ActualSizeBytes: 1 << 20, BackingFilename: "../base/disk.qcow2", FullBackingFilename: "/images/base/disk.qcow2"}
+	if !reflect.DeepEqual(info, want) {
+		t.Fatalf("info = %#v, want %#v", info, want)
+	}
+	wantSpec := subprocess.Spec{Operation: "qemu-img info", Executable: "qemu-img", Arguments: []string{"info", "--output=json", "/images/child.qcow2"}, Stdout: runner.specs[0].Stdout}
+	if len(runner.specs) != 1 || !reflect.DeepEqual(runner.specs[0], wantSpec) {
+		t.Fatalf("specs = %#v, want %#v", runner.specs, wantSpec)
+	}
+}
+
+func TestLiveBuildsUnsafeRebaseCommand(t *testing.T) {
+	runner := &recordingRunner{}
+	client := &Live{runner: runner}
+	request := RebaseRequest{Path: "/images/child/disk.qcow2", Format: "qcow2", BackingPath: "../base/disk.qcow2", BackingFormat: "qcow2", Unsafe: true}
+	if err := client.Rebase(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	want := subprocess.Spec{Operation: "qemu-img rebase", Executable: "qemu-img", Arguments: []string{"rebase", "-u", "-f", "qcow2", "-F", "qcow2", "-b", "../base/disk.qcow2", "/images/child/disk.qcow2"}}
 	if len(runner.specs) != 1 || !reflect.DeepEqual(runner.specs[0], want) {
 		t.Fatalf("specs = %#v, want %#v", runner.specs, want)
 	}

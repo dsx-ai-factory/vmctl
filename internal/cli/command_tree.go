@@ -312,8 +312,8 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.healthCommand(),
 		leaf("inspect", "show machine diagnostics", "<machine>", c.inspect),
 		commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
-			return c.build(ctx, command.Args().Slice(), command.String("t"))
-		}, stringOption("t", "", "image tag")),
+			return c.build(ctx, command.Args().Slice(), command.String("t"), command.String("from"))
+		}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash")),
 		c.imageCommand(),
 		c.networkCommand(),
 		c.stackCommand(),
