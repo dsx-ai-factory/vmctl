@@ -1,7 +1,7 @@
 # Simple PXE acceptance
 
-The simple-PXE example is accepted when the checked-in declarative stack can build and start four
-detached VMs on the implicit `default` flat L2 network.
+The simple-PXE example is accepted when the checked-in declarative stack can
+build and start four detached VMs on the implicit `default` flat L2 network.
 
 ```sh
 vm stack validate -f examples/simple-pxe/vm.yaml
@@ -21,6 +21,6 @@ After `stack up`, this acceptance probe must succeed:
 vm shell workload
 ```
 
-Stack `wait_ready` waits without attaching. The demo script must not invoke QEMU,
-image tools, bridge tools, firewall tools, download tools, sleeps, or polling
-loops directly.
+Stack `wait_ready` waits without attaching. The demo script must not invoke
+QEMU, image tools, bridge tools, firewall tools, download tools, sleeps, or
+polling loops directly.

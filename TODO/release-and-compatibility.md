@@ -6,17 +6,17 @@ Priority: HIGH
 
 ## Motivation
 
-The repository source now reports `1.0.0`, but it does not yet have release
-artifacts, an explicit license file, or a defined compatibility lifetime for
-persisted state, stack files, image artifacts, and network-pair protocols.
-Those remaining release-engineering contracts must be completed before a
-public GitHub release is represented as reproducible and supported.
+The repository source reports `1.0.0`, is licensed under Apache-2.0, defines the
+1.x compatibility lifetime, embeds deterministic build identity, and can build
+checksummed amd64/arm64 archives with GitHub/Sigstore provenance attestations.
+The remaining release work is qualification of one exact prerelease revision
+and confirmation of repository release/security settings. NICo and all other
+examples exercise the tool but are not core release gates.
 
 ## Scope
 
-- Select and add an explicit project license.
 - Derive semantic version and source-revision information at build time.
-- Publish checksummed, signed Linux binaries and reproducible release notes.
+- Publish checksummed, attested Linux binaries and reproducible release notes.
 - Define compatibility promises for SQLite state, stack YAML, `.vm.cfg`, `.vmi`
   artifacts and network-pair tokens.
 - Publish a supported host matrix covering distributions, kernels, QEMU,
@@ -31,9 +31,27 @@ public GitHub release is represented as reproducible and supported.
 - Building a hosted update service or package repository in the first release.
 - Guaranteeing downgrade after a state migration without a verified backup.
 
+## Current release gate
+
+The checked-in version string is a development marker. The source defines the
+intended 1.x contract, but it does not authorize a `v1.0.0` tag or imply that
+the contract has been publicly released. The current gaps are explicit:
+
+| Area | Current repository state | Required release decision or evidence |
+| --- | --- | --- |
+| License | Apache-2.0 is recorded in `LICENSE`. | Include the license in every source and binary distribution. |
+| Binary identity | `vm version` reports linked version, revision, build time, dirty state, and every supported persisted/wire format in text or JSON. | Confirm the tagged binary identifies the exact qualified revision. |
+| Stack compatibility | Format 0.1 has an explicit quoted marker; legacy unversioned files remain 0.1 throughout 1.x. | Enforce the documented deprecation policy for any later format. |
+| State upgrade and rollback | SQLite migrations are automatic; there is no supported backup command. | Document backup/rollback as a non-blocking 1.0 limitation and retain supported backup as post-1.0 work. |
+| Runtime lifetime | QEMU survives an ordinary vmd restart but not every user-manager teardown or host-reboot case. | Document supervision as post-1.0 work rather than a release blocker. |
+| BMC replay | Shared machine exclusion is accepted; crash-safe multi-effect request replay is not. | Keep the stronger BMC guarantee with non-core example work; it does not gate 1.0. |
+| Artifacts | Deterministic Linux amd64/arm64 archives include `vm`, `LICENSE`, and `README.md`; a verifier checks contents, modes, architecture, provenance, and `SHA256SUMS`; the tag workflow attests and publishes them. | Reproduce the candidate twice and verify its GitHub attestation after publication. |
+| Qualification | Required host-safe CI and the tag workflow run unit, recovery, race, vet, and build gates on the exact revision; scheduled L1 manifests are retained supplemental evidence. | Run the final prerelease installation/upgrade smoke matrix on clean supported hosts. |
+| Examples | NICo and every checked-in example build on the tool. | Exclude example components, external repositories, and example acceptance from the core 1.0 support and release gate. |
+
 ## Proposed CLI and data model
 
-`vm version` should report a stable semantic version. An explicit structured
+`vm version` reports deterministic build identity, and an explicit structured
 form supports automation:
 
 ```sh
@@ -47,20 +65,32 @@ No release metadata belongs in the mutable state database.
 
 ## Implementation phases
 
-1. Resolve the license and document the initial compatibility surface.
-2. Inject deterministic build metadata and add exact version-output tests.
-3. Define the supported host and dependency matrix.
-4. Add release archives, checksums, signatures, changelog, and checklist.
-5. Cut a prerelease and exercise installation, upgrade, and rollback guidance
-   on clean supported hosts.
+1. Completed: define stable core surfaces and explicitly exclude examples.
+2. Completed: define 1.x stack, state, artifact, project-config, and pair-token
+   compatibility plus forward-only migration and manual rollback limits.
+3. Completed: inject deterministic metadata and test exact text/JSON output.
+4. Completed: define supported, manual/best-effort, and unsupported host tiers.
+5. Completed in source: add deterministic archives, checksums, GitHub/Sigstore
+   attestations, changelog, security-setting checklist, and release procedure.
+6. Cut a prerelease and exercise installation, upgrade, and core workflows in
+   a clean supported physical or virtual environment with faithful kernel,
+   service-manager, security-policy, and device boundaries, while recording
+   backup and rollback limitations.
+7. Publish a final release only from the exact qualified revision with retained
+   unit, recovery, race, vet, build, checksum, and attestation evidence. L1
+   manifests remain supplemental example evidence.
 
 ## Verification strategy
 
 - Exact text and JSON version-output tests for development and release builds.
-- Archive-content, checksum, signature, executable-mode, and architecture tests.
+- Archive-content, checksum, attestation, executable-mode, and architecture tests.
 - Upgrade fixtures from every supported released state schema.
-- Clean-host installation and accepted-flow runs for the supported matrix.
+- Clean-environment installation and accepted-flow runs for the supported
+  matrix; a capability-faithful VM and physical host are equivalent evidence.
 - Documentation review proving each public format has an owner and policy.
+- A release-candidate audit proving the README version status, roadmap, tag,
+  artifact metadata, release notes, and binary output all identify the same
+  revision and support level.
 
 ## Acceptance criteria
 
@@ -71,19 +101,22 @@ No release metadata belongs in the mutable state database.
 - Release notes identify migrations, deprecations, known limitations, and
   verification completed.
 - A documented process can reproduce the release without editing source files.
+- The source tree never presents an unreleased development version as a
+  published compatibility guarantee.
 
 ## Risks
 
 - An overly broad compatibility promise can freeze immature interfaces.
-- Signing-key custody can become a release bottleneck or security liability.
-- Host matrices can imply confidence that acceptance coverage does not justify.
+- Attestation-service or repository-setting availability can block publication.
+- Environment matrices can imply confidence that acceptance coverage does not
+  justify when a VM or container lacks a required real boundary.
 - Semantic versioning does not by itself prevent behavioral incompatibility.
 
 ## Unresolved decisions
 
-- Which license matches the intended contributor and distribution model.
-- Which public surfaces become stable in the first prerelease.
-- Whether binaries are signed directly, through provenance attestations, or
-  both.
-- Which distributions and QEMU versions receive full versus best-effort support.
+- Whether a future release also needs direct offline signatures in addition to
+  the accepted GitHub/Sigstore provenance attestation.
 - Whether packaging beyond release archives belongs in this repository.
+- Which exact clean physical or virtual environment and upgrade fixture
+  constitute the final 1.0 prerelease smoke matrix within the documented
+  support tiers.

@@ -1,0 +1,71 @@
+# Release process
+
+Only the exact tagged revision is eligible for release. Core release gates are
+host-safe unit, recovery, race, vet, and build checks. NICo and every other
+example are supplemental and cannot block the release.
+
+## Before tagging
+
+- Confirm `CHANGELOG.md` has a dated entry for the version with migrations,
+  deprecations, security changes, and known limitations.
+- Confirm the [compatibility policy](docs/compatibility.md), supported host
+  table, [security policy](SECURITY.md), README release status, and installation
+  documentation are current.
+- Run `just check-ci` on the intended revision.
+- Confirm every required GitHub check is green for that exact revision.
+- Build the candidate archives and exercise installation, `vm version`,
+  `vm doctor`, daemon setup, image import, and a basic lifecycle in a clean
+  supported Debian/Ubuntu amd64 environment. It may be a physical host or a VM
+  that owns its kernel and systemd user manager and exposes the real AppArmor,
+  KVM, vhost-vsock, namespace, and networking boundaries under test.
+- Confirm the worktree contains no uncommitted release changes.
+- Confirm the repository has immutable releases enabled and private
+  vulnerability reporting configured.
+
+## Reproduce artifacts locally
+
+The builder accepts all source identity as explicit input and never derives it
+from a mutable checkout:
+
+```sh
+revision=$(git rev-parse HEAD)
+source_epoch=$(git show -s --format=%ct "$revision")
+build_time=$(date -u -d "@$source_epoch" +%Y-%m-%dT%H:%M:%SZ)
+just release-build 1.0.0 "$revision" "$build_time" "$source_epoch"
+just release-check 1.0.0 "$revision"
+```
+
+The output is two deterministic Linux archives and `SHA256SUMS` in `dist/`.
+Each archive contains only `vm`, `LICENSE`, and `README.md`. Building the same
+revision, version, timestamp, Go toolchain, and dependency graph produces the
+same bytes.
+
+## Publish
+
+Push an annotated `v<version>` tag only after the checklist passes. The release
+workflow repeats every core gate, derives build time from the tagged commit,
+builds amd64 and arm64 archives, verifies them, creates a signed GitHub/Sigstore
+provenance attestation from `SHA256SUMS`, and publishes the assets with generated
+release notes. No long-lived signing key is stored in this repository.
+
+Verify a downloaded archive with both mechanisms:
+
+```sh
+sha256sum --check SHA256SUMS
+gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R awrenn/vm
+```
+
+## After publishing
+
+- In a clean supported Debian/Ubuntu amd64 environment, confirm
+  `vm version --format json`, `vm doctor`, daemon setup, image import, and a
+  basic machine lifecycle. A physical host and a capability-faithful VM are
+  equivalent for this check. Smoke-test the arm64 binary on a clean arm64
+  environment when available; that manual/best-effort host tier does not gate
+  1.0.
+- Confirm the GitHub release, tag, changelog, archive names, checksum, binary
+  metadata, and attestation all identify the same version and revision.
+- Move the changelog heading from `Unreleased` to the release date, then open a
+  new `Unreleased` section for subsequent development.
+- Retain the required workflow results and release attestation. Scheduled L1
+  manifests remain useful supplemental evidence, not a release requirement.

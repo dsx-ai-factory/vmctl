@@ -25,6 +25,7 @@ jobs:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
       VM_INTEGRATION_TAG: ${{ vars.VM_INTEGRATION_L1_TAG }}
       VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}
+      VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
     steps:
       - name: Check out main
         uses: actions/checkout@v7
@@ -65,6 +66,15 @@ jobs:
 
       - name: Run nested L1 acceptance
         run: just test-l1
+
+      - name: Retain L1 result manifests
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: l1-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: integration/.work/${{ env.VM_INTEGRATION_RUN_ID }}/results
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Log out of NVCR
         if: always()

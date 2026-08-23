@@ -1,8 +1,6 @@
 # Wait for machine readiness
 
-Status: planned; the existing foreground readiness runner and persisted
-same-boot observations can support most of the command, but late attachment to
-cloud-init serial markers needs a reliable design.
+Status: planned
 
 Priority: MEDIUM
 
@@ -10,6 +8,9 @@ Priority: MEDIUM
 
 `vm run --wait-ready` and stack `wait_ready: true` can block while starting a
 machine, but there is no equivalent command for a machine that already exists.
+The existing foreground readiness runner and persisted same-boot observations
+can support most of the command, but late attachment to cloud-init serial
+markers still needs a reliable design.
 Scripts currently have to repeat `vm shell`, inspect `vm list`, rerun stack
 reconciliation, or implement their own polling.
 

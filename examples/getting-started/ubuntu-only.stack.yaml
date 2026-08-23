@@ -1,4 +1,5 @@
 # Create and pair the managed `pair` network before bringing up this stack.
+version: "0.1"
 name: getting-started-ubuntu
 
 images:

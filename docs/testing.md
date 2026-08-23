@@ -191,6 +191,18 @@ QEMU, `qemu-img`, namespace tools, or hypervisor helpers directly to bypass the
 CLI. Live evidence complements unit tests and does not excuse missing tests for
 deterministic logic.
 
+The maintained nested harness, base images, test cases, runner requirements,
+and commands are documented in the
+[integration guide](../integration/README.md). The daily workflow is scheduled,
+non-gating example evidence from `main`; the core 1.0 release does not depend
+on those examples. Every run atomically publishes a versioned JSON summary and
+per-cell records containing the source revision, complete `vm version` document,
+L1 reference and image identity, topology, timing, phase outcome, acceleration,
+and cleanup outcome. The scheduled workflow retains that result directory for
+30 days even when the matrix fails. Bounded redacted failure bundles, explicit
+deadlines, and cross-ISA result cells remain tracked in the
+[automated acceptance plan](../TODO/automated-live-acceptance.md).
+
 ## Critical contract map
 
 | Contract | Primary tests | Additional evidence |

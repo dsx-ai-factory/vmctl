@@ -74,7 +74,8 @@ func writeConfig(t *testing.T, data string) string {
 }
 
 func TestLoadStrictConfigAndResolvePaths(t *testing.T) {
-	path := writeConfig(t, `name: demo
+	path := writeConfig(t, `version: "0.1"
+name: demo
 images:
   demo/base: {build: ./build}
 networks:
@@ -147,6 +148,9 @@ vms:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasPrefix(string(normalized), "version: \"0.1\"\n") {
+		t.Fatalf("normalized config did not emit quoted stack version:\n%s", normalized)
+	}
 	if !strings.Contains(string(normalized), "images:\n") || strings.Contains(string(normalized), "builds:\n") {
 		t.Fatalf("normalized config did not emit image-owned builds:\n%s", normalized)
 	}
@@ -168,6 +172,59 @@ vms:
 	}
 	if !strings.Contains(string(normalized), "max_nic_slots: 12") {
 		t.Fatalf("normalized config did not emit max NIC slots:\n%s", normalized)
+	}
+}
+
+func TestLoadStackFormatVersionCompatibility(t *testing.T) {
+	t.Run("explicit", func(t *testing.T) {
+		config, err := Load(writeConfig(t, "version: \"0.1\"\nnetworks:\n  lab: {}\n"))
+		if err != nil || config.Version != FormatVersion {
+			t.Fatalf("Load() version = %q, error = %v", config.Version, err)
+		}
+	})
+
+	t.Run("legacy unversioned", func(t *testing.T) {
+		config, err := Load(writeConfig(t, "networks:\n  lab: {}\n"))
+		if err != nil || config.Version != FormatVersion {
+			t.Fatalf("Load() legacy version = %q, error = %v", config.Version, err)
+		}
+		normalized, marshalErr := Marshal(config)
+		if marshalErr != nil || !strings.HasPrefix(string(normalized), "version: \"0.1\"\n") {
+			t.Fatalf("Marshal() legacy config = %q, error = %v", normalized, marshalErr)
+		}
+	})
+
+	for name, declaration := range map[string]string{
+		"numeric":     "version: 0.1",
+		"null":        "version:",
+		"blank":       "version: \"\"",
+		"malformed":   "version: \"0.1.0\"",
+		"unsupported": "version: \"2\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := writeConfig(t, declaration+"\nnetworks:\n  lab: {}\n")
+			_, err := Load(path)
+			if err == nil {
+				t.Fatal("Load() succeeded, want version error")
+			}
+			if !strings.Contains(err.Error(), "source: "+path) || !strings.Contains(err.Error(), "location: line 1") {
+				t.Fatalf("Load() error lacks source location: %v", err)
+			}
+			if name == "numeric" || name == "null" {
+				if !strings.Contains(err.Error(), `problem: field "version" must be a string`) {
+					t.Fatalf("Load() error = %v", err)
+				}
+			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported version is "0.1"`) {
+				t.Fatalf("Load() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestMarshalRejectsUnsupportedStackFormatVersion(t *testing.T) {
+	_, err := Marshal(Config{Version: "2"})
+	if err == nil || err.Error() != `stack format version "2" is unsupported; supported version is "0.1"` {
+		t.Fatalf("Marshal() error = %v", err)
 	}
 }
 

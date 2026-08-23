@@ -4,6 +4,12 @@ This directory contains accepted product and engineering contracts. Runnable
 example-specific instructions stay beside their examples, and work not yet
 implemented and accepted belongs in the [roadmap](../TODO/README.md).
 
+The source currently prints version `1.0.0`, is Apache-2.0 licensed, and has
+defined compatibility, artifact, and provenance contracts. It remains a
+development version until one exact prerelease revision completes the clean-host
+qualification and is published. The remaining release gates are explicit in the
+[release and compatibility plan](../TODO/release-and-compatibility.md).
+
 ## Product model
 
 - [Design contract](design.md): product shape, networking, images, process
@@ -15,6 +21,8 @@ implemented and accepted belongs in the [roadmap](../TODO/README.md).
 - [YAML stacks](yaml-stacks.md): stack lifecycle and operator workflows.
 - [Project configuration](project-config.md): repository-local state defaults.
 - [State migrations](state-migrations.md): internal SQLite upgrade contract.
+- [Version 1 compatibility and support](compatibility.md): stable surfaces,
+  host tiers, upgrade, and rollback promises.
 
 ## Host and runtime capabilities
 
@@ -40,11 +48,17 @@ implemented and accepted belongs in the [roadmap](../TODO/README.md).
   [subcommand debug logs](subcommand-debug-logs.md) define user-facing
   diagnostics and sensitive failure artifacts.
 - [Testing](testing.md) defines test layers and required verification.
+- The root [release process](../RELEASE.md) defines reproducible archives,
+  provenance attestations, and the exact core release gate.
 
 ## Accepted examples
 
 - [Simple PXE acceptance](simple-pxe-acceptance.md)
 - [Behavioral DPU and NICo acceptance](dpu-and-nico.md)
+
+These documents record accepted behavior; they are not a complete example
+catalog. The root [README](../README.md#examples) indexes every maintained
+runnable example, including smaller image-only and focused demonstrations.
 
 The root [README](../README.md) gives the product overview and
 [Getting Started](../GETTING_STARTED.md) is the primary hands-on walkthrough.

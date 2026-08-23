@@ -109,6 +109,17 @@ check-l1:
 test-l1:
     just --justfile "{{ justfile_directory() }}/integration/Justfile" run
 
+# Build deterministic Linux release archives from explicit source metadata.
+release-build version revision build_time source_date_epoch:
+    VERSION="{{ version }}" REVISION="{{ revision }}" BUILD_TIME="{{ build_time }}" \
+        SOURCE_DATE_EPOCH="{{ source_date_epoch }}" DIRTY=false \
+        "{{ justfile_directory() }}/scripts/build-release.sh"
+
+# Verify release contents, checksums, executable modes, architectures, and provenance.
+release-check version revision:
+    VERSION="{{ version }}" REVISION="{{ revision }}" \
+        "{{ justfile_directory() }}/scripts/check-release.sh"
+
 # Install the x86 host dependencies and root-owned production vm binary.
 install-host: install-runtime install-packer install-system
     @echo "Host installation complete. Run 'vm doctor' to verify device access."

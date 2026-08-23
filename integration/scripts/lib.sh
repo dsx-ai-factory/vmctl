@@ -53,11 +53,13 @@ validate_selection() {
   mapfile -t bases < <(integration_bases)
   mapfile -t tests < <(integration_tests)
   for base in "${bases[@]}"; do
+    [[ "$base" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { printf 'Invalid integration base name: %s\n' "$base" >&2; return 1; }
     require_directory "$INTEGRATION_DIR/bases/$base"
     require_file "$INTEGRATION_DIR/bases/$base/Image.pkr.hcl"
     require_file "$INTEGRATION_DIR/bases/$base/vm.yaml"
   done
   for test in "${tests[@]}"; do
+    [[ "$test" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { printf 'Invalid integration test name: %s\n' "$test" >&2; return 1; }
     require_directory "$INTEGRATION_DIR/tests/$test"
     require_file "$INTEGRATION_DIR/tests/$test/vm.yaml"
     require_file "$INTEGRATION_DIR/tests/$test/setup.sh"
@@ -97,6 +99,8 @@ container_arguments() {
     --env VM_INTEGRATION_USE_LOCAL="${VM_INTEGRATION_USE_LOCAL:-}" \
     --env VM_INTEGRATION_KEEP_FAILED="${VM_INTEGRATION_KEEP_FAILED:-}" \
     --env VM_INTEGRATION_PACKER_LOG="${VM_INTEGRATION_PACKER_LOG:-}" \
+    --env VM_INTEGRATION_RUN_ID="${VM_INTEGRATION_RUN_ID:-}" \
+    --env VM_INTEGRATION_SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-${GITHUB_SHA:-unknown}}" \
     --volume "$REPOSITORY_DIR:$REPOSITORY_DIR" \
     --volume "$INTEGRATION_DIR/.work/cache/packer:/home/runner/.cache/packer" \
     --volume "$INTEGRATION_DIR/.work/cache/packer-config:/home/runner/.config/packer" \

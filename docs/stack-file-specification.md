@@ -9,11 +9,11 @@ This document is the normative field reference for files consumed by
 operator workflows; this specification defines the accepted document shape,
 defaults, normalization, and reference rules.
 
-Stack files do not currently contain a top-level format-version field. The
-`0.1` above versions this specification and the existing unversioned format.
-Adding `version: "0.1"` to a stack file currently fails strict validation. An
-embedded version marker and its compatibility policy are proposed separately
-in the [roadmap](../TODO/stack-file-versioning.md).
+Stack files may declare the format with the top-level string
+`version: "0.1"`. Throughout the 1.x release line, an omitted version is
+accepted as legacy format 0.1. `vm stack config` always emits the explicit
+quoted marker. Numeric, blank, malformed, and unsupported versions fail before
+state access, environment resolution, image builds, or runtime mutation.
 
 ## Document rules
 
@@ -39,6 +39,7 @@ This example shows every top-level resource type and the main nested forms. It
 is illustrative; values remain subject to the rules in the following sections.
 
 ```yaml
+version: "0.1"
 name: lab
 
 images:
@@ -100,6 +101,7 @@ vms:
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
+| `version` | string | no throughout 1.x | `"0.1"` | Stack format version. The only accepted explicit value is the quoted string `"0.1"`. |
 | `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
 | `images` | mapping of image tag to image | no | empty | Locally buildable image declarations. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
@@ -285,14 +287,21 @@ implicit pruning.
 
 ## Compatibility
 
-Format 0.1 names the strict grammar implemented before stack files carried a
-self-declared version. Within 0.1:
+Format 0.1 names the strict grammar implemented before and after stack files
+gained a self-declared version. An omitted marker is legacy 0.1; an explicit
+marker must be the quoted string `"0.1"`. Normalized output always carries the
+explicit marker so generated files are self-describing. Within 0.1:
 
 - normalization may make defaults and canonical forms explicit;
 - unknown fields remain errors rather than forward-compatible extensions;
 - a field's type, default, validation, or meaning is part of the format; and
 - incompatible changes require a new format version and a documented migration
   policy.
+
+Unsupported versions fail before the command opens managed state or performs
+external effects. A later release may require the marker after a separately
+documented deprecation period; 1.0 continues to accept existing unversioned
+files.
 
 The project-wide duration of compatibility guarantees remains part of the
 [release and compatibility plan](../TODO/release-and-compatibility.md).

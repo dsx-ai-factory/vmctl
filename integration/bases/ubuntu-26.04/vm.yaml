@@ -1,3 +1,4 @@
+version: "0.1"
 name: integration-l1-ubuntu-26-04
 
 vms:

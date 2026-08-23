@@ -38,10 +38,10 @@ dedicated Linux runner
 
 ## Daily GitHub workflow
 
-`.github/workflows/l1-acceptance.yml` runs the complete matrix every day from
-the current `main` branch and also supports manual dispatch. Because GitHub's
-hosted runners do not provide nested KVM or the required capacity, the
-repository needs a dedicated runner with these labels:
+`.github/workflows/l1-acceptance.yml` is configured to run the complete matrix
+every day from the current `main` branch and also supports manual dispatch.
+Because GitHub's hosted runners do not provide nested KVM or the required
+capacity, an actual run requires a dedicated runner with these labels:
 
 ```text
 self-hosted, linux, x64, vm-l1
@@ -189,3 +189,29 @@ diagnosing an L2 image build failure.
 Every run uses `integration/.work/<run-id>/`. Cleanup targets only the stack
 and state directory owned by that run. Test teardown is attempted after every
 setup or validation result, and then the disposable L1 stack is destroyed.
+
+The harness writes owner-only evidence under
+`integration/.work/<run-id>/results/`. Each `<base>--<test>.json` record uses
+schema `vm.integration.result/v1` and identifies the source revision, complete
+structured `vm` build identity and supported formats, L1 source reference,
+imported vm image identity, topology, acceleration, start/finish time, failed
+phase, and cleanup result. `manifest.json` uses schema
+`vm.integration.run/v1`, records the requested matrix and overall outcome, and
+embeds the sorted per-cell records. Publication uses a temporary file, file and
+directory sync, and atomic rename.
+
+Scheduled GitHub runs supply the exact source revision and retain the result
+directory as a workflow artifact for 30 days, including after a failed matrix.
+Manual runs without `VM_INTEGRATION_SOURCE_REVISION` explicitly record
+`unknown`; callers that need auditable evidence must provide it. An immutable
+NVCR reference and the verified imported image identity are both retained.
+
+## Evidence boundary
+
+The current harness reports through command output and the versioned result
+manifests above. `VM_INTEGRATION_KEEP_FAILED=1` may retain the exact failed
+run for diagnosis. It does not yet upload bounded redacted failure bundles or
+make explicit cross-ISA TCG cells. A green scheduled or manual run is useful
+non-gating example evidence, but it is not part of core vm 1.0 qualification.
+Those remaining evidence contracts are tracked in the
+[automated live-acceptance plan](../TODO/automated-live-acceptance.md).

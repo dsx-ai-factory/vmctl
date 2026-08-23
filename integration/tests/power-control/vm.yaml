@@ -1,3 +1,4 @@
+version: "0.1"
 name: integration-power-control
 
 images:

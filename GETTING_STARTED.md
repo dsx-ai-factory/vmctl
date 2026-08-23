@@ -71,6 +71,7 @@ The runnable first stack is
 [`examples/getting-started/stack.yaml`](examples/getting-started/stack.yaml):
 
 ```yaml
+version: "0.1"
 name: getting-started
 
 images:

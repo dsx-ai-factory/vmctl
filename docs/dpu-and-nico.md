@@ -37,11 +37,20 @@ or Core behavior.
 
 ## Acceptance
 
-The runnable checks prove that all twelve VMs and their network attachments
+The recorded checks prove that all twelve VMs and their network attachments
 exist, the real DPU agents enroll, authenticated Redfish restarts reach the
 paired QEMU processes, and a two-host VPC permits hosts 1 and 2 while isolating
 host 3. Detailed build, provisioning, verification, and cleanup commands stay
 with the [example README](../examples/nico-local/README.md).
+
+That behavioral result is accepted, but a clean checkout cannot currently
+rebuild all three VM-lab adapters named by the example. Existing cached images
+are not reproducible release evidence. Source ownership, versioning, and a
+clean-build acceptance run are tracked in the
+[NICo adapter roadmap](../TODO/nico-lab-adapter-ownership.md).
+The entire NICo lab is example work built on vm; none of its components,
+adapters, external repositories, or acceptance results are part of the core vm
+1.0 support or release gate.
 
 This contract demonstrates NICo control-plane behavior against behavioral
 QEMU hardware. It is not evidence that QEMU reproduces physical BlueField

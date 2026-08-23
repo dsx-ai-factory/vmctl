@@ -22,12 +22,15 @@ import (
 )
 
 type Config struct {
+	Version  string                   `yaml:"version"`
 	Name     string                   `yaml:"name,omitempty"`
 	Images   map[string]ImageConfig   `yaml:"images,omitempty"`
 	Networks map[string]NetworkConfig `yaml:"networks,omitempty"`
 	VMs      map[string]VMConfig      `yaml:"vms,omitempty"`
 	Source   string                   `yaml:"-"`
 }
+
+const FormatVersion = "0.1"
 
 type ImageConfig struct {
 	Build string `yaml:"build"`
@@ -207,6 +210,10 @@ func decode(abs string, data []byte) (Config, error) {
 	if err := rejectAliases(&document); err != nil {
 		return Config{}, err
 	}
+	declaredVersion, versionDeclared, err := declaredStackVersion(&document)
+	if err != nil {
+		return Config{}, err
+	}
 	if err := validateSMBIOSMappings(&document); err != nil {
 		return Config{}, err
 	}
@@ -218,6 +225,11 @@ func decode(abs string, data []byte) (Config, error) {
 	var config Config
 	if err := decoder.Decode(&config); err != nil {
 		return Config{}, err
+	}
+	if versionDeclared {
+		config.Version = declaredVersion
+	} else {
+		config.Version = FormatVersion
 	}
 	var extra any
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -295,6 +307,30 @@ func decode(abs string, data []byte) (Config, error) {
 		return Config{}, err
 	}
 	return config, nil
+}
+
+func declaredStackVersion(document *yaml.Node) (string, bool, error) {
+	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+		return "", false, nil
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return "", false, nil
+	}
+	for index := 0; index+1 < len(root.Content); index += 2 {
+		key, value := root.Content[index], root.Content[index+1]
+		if key.Value != "version" {
+			continue
+		}
+		if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
+			return "", true, fmt.Errorf("line %d: field %q must be a string", value.Line, "version")
+		}
+		if value.Value != FormatVersion {
+			return "", true, fmt.Errorf("line %d: stack format version %q is unsupported; supported version is %q", value.Line, value.Value, FormatVersion)
+		}
+		return value.Value, true, nil
+	}
+	return "", false, nil
 }
 
 func resolvePath(base, path string) string {
@@ -592,6 +628,10 @@ func SortedKeys[V any](items map[string]V) []string {
 }
 
 func Marshal(config Config) ([]byte, error) {
+	if config.Version != "" && config.Version != FormatVersion {
+		return nil, fmt.Errorf("stack format version %q is unsupported; supported version is %q", config.Version, FormatVersion)
+	}
+	config.Version = FormatVersion
 	config.Source = ""
 	return yaml.Marshal(config)
 }

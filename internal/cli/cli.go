@@ -16,6 +16,7 @@ import (
 	"github.com/awrenn/vm/internal/backend"
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
 	vmbuild "github.com/awrenn/vm/internal/build"
+	"github.com/awrenn/vm/internal/buildinfo"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
 	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
@@ -37,8 +38,6 @@ import (
 	"github.com/awrenn/vm/internal/vmd"
 	"github.com/awrenn/vm/internal/vsock"
 )
-
-const version = "1.0.0"
 
 type CLI struct {
 	Stdout            io.Writer
@@ -68,6 +67,7 @@ type CLI struct {
 	DaemonSetup       UserDaemonSetupManager
 	DaemonServer      UserDaemonServer
 	HostArchitecture  string
+	BuildInfo         buildinfo.Info
 	networkRuntimes   *vmnetwork.RuntimeServices
 }
 
@@ -114,6 +114,7 @@ func New(stdout, stderr io.Writer) *CLI {
 		Stdin: os.Stdin, Stdout: trackedStdout, Stderr: trackedStderr,
 		stdout: trackedStdout, stderr: trackedStderr,
 		HostArchitecture: runtime.GOARCH,
+		BuildInfo:        buildinfo.Current(),
 		Backend:          qemuBackend, Console: qemuBackend,
 		Network: defaultNetworkManager,
 		Builder: vmbuild.NewPacker(), Disk: disk.NewCloner(toolqemuimg.NewLive()),

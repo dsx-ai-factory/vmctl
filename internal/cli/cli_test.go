@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/backend"
+	"github.com/awrenn/vm/internal/buildinfo"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -391,18 +392,66 @@ func TestNewDefersStateDependentServicesUntilEffectivePathIsResolved(t *testing.
 }
 
 func TestHarnessDispatchesVersionOnce(t *testing.T) {
-	if version != "1.0.0" {
-		t.Fatalf("version = %q, want 1.0.0", version)
-	}
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run(t.Context(), []string{"version"}); code != 0 {
+	c := New(&stdout, &stderr)
+	dirty := false
+	c.BuildInfo = buildinfo.Info{Version: "1.0.0", Revision: "abc123", BuildTime: "2026-08-22T12:00:00Z", Dirty: &dirty}
+	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	if want := "vm " + version + "\n"; stdout.String() != want {
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1\nstate schema: 19\nimage artifacts: vm.image/v1\nimage identities: 2\nnetwork pair tokens: vmp2o, vmp2r\n"
+	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
+func TestHarnessPrintsVersionAsJSON(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	dirty := true
+	c.BuildInfo = buildinfo.Info{Version: "1.0.0", Revision: "abc123", BuildTime: "2026-08-22T12:00:00Z", Dirty: &dirty}
+
+	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
+	}
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\"],\"stateSchema\":19,\"imageArtifact\":[\"vm.image/v1\"],\"imageIdentity\":[2],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	if stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
+func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	dirty := false
+	c.BuildInfo = buildinfo.Info{Version: "1.0.0", Revision: "abc123", BuildTime: "2026-08-22T12:00:00Z", Dirty: &dirty}
+
+	if code := c.Run(t.Context(), []string{"--version"}); code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
+	}
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1\nstate schema: 19\nimage artifacts: vm.image/v1\nimage identities: 2\nnetwork pair tokens: vmp2o, vmp2r\n"
+	if stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("unexpected stderr: %q", stderr.String())
+	}
+}
+
+func TestHarnessRejectsUnknownVersionFormat(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := New(&stdout, &stderr).Run(t.Context(), []string{"version", "--format", "yaml"})
+	if code != 2 {
+		t.Fatalf("code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "version output format is invalid") {
+		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
 

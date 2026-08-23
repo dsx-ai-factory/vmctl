@@ -1,7 +1,6 @@
 # Reusable guest-image build components
 
-Status: planned; investigate a reusable, explicit mechanism before changing
-the image-build contract or moving existing scripts.
+Status: planned
 
 Priority: LOW
 
@@ -12,6 +11,9 @@ support. The clearest example is `vm-vsock-ssh.service`, which installs `socat`
 and forwards guest vsock port 22 to SSH on `127.0.0.1:22` so `vm shell` and SSH
 readiness probes do not depend on a guest network address. At least 22 current
 image definitions repeat some form of this setup.
+
+The first step remains investigation of a reusable, explicit mechanism; it
+must not change the image-build contract or move existing scripts implicitly.
 
 This duplication makes a small runtime contract look like unexplained image
 magic, invites implementations to drift, and makes new examples copy service

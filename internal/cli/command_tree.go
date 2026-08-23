@@ -325,13 +325,12 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 			return c.doctor(ctx)
 		}),
 		c.hostCommand(),
-		leaf("version", "print the version", "", func(_ context.Context, args []string) int {
-			if len(args) != 0 {
-				return c.usageFail(unexpectedArguments("vm version", args, "vm version"))
+		commandLeaf("version", "print build provenance and supported formats", "", func(_ context.Context, command *urfavecli.Command) int {
+			if command.Args().Len() != 0 {
+				return c.usageFail(unexpectedArguments("vm version", command.Args().Slice(), "vm version [--format text|json]"))
 			}
-			c.printStdoutf("vm %s\n", version)
-			return 0
-		}),
+			return c.printVersion(command.String("format"))
+		}, stringOption("format", "text", "output format: text or json")),
 		{Name: "__complete", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.complete)},
 		{Name: "_network-anchor", Hidden: true, SkipFlagParsing: true, Action: actionFor(networkAnchor)},
 		{Name: "_vsock-connect", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.vsockConnect)},

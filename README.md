@@ -9,9 +9,22 @@ Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) to build a two-VM Ubuntu
 lab, exercise `vm start` and `vm stop`, create networks, and connect a network
 across two hosts.
 
-The current CLI version is 1.0.0. The simple-PXE demonstration builds
-and runs four machines: a NAT gateway, a PXE server, a DHCP server, and a workload
-machine that installs minimal Ubuntu 26.04 over PXE.
+The source tree currently identifies the CLI as `1.0.0`, but no supported
+public release has been cut yet. The core compatibility policy, reproducible
+release archives, and provenance workflow are now defined; final qualification
+remains tracked in the [release roadmap](TODO/release-and-compatibility.md).
+Until a release is published, treat `1.0.0` as a development version rather
+than a compatibility guarantee.
+
+The project is licensed under the [Apache License 2.0](LICENSE).
+The [version 1 compatibility policy](docs/compatibility.md) defines the core
+support boundary. NICo and all other examples build on `vm`; they are not core
+product surfaces or release gates.
+Security reports follow the private process in [SECURITY.md](SECURITY.md).
+
+The simple-PXE demonstration builds and runs four machines: a NAT gateway, a
+PXE server, a DHCP server, and a workload machine that installs minimal Ubuntu
+26.04 over PXE.
 
 [`examples/bmc-redfish`](examples/bmc-redfish) adds a six-VM, dual-plane
 provisioning demonstration with two target nodes, one Redfish BMC appliance per
@@ -31,6 +44,39 @@ Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) for the runnable CLI
 journey. [`docs/README.md`](docs/README.md) indexes the durable product,
 operations, testing, and acceptance contracts. Work that is agreed but not yet
 accepted is indexed separately in [`TODO/README.md`](TODO/README.md).
+
+## Examples
+
+| Example | Purpose |
+| --- | --- |
+| [`getting-started`](examples/getting-started) | Two-VM DHCP/NAT lab used by the primary walkthrough. |
+| [`ubuntu-worker`](examples/ubuntu-worker) | Minimal reusable Ubuntu worker image. |
+| [`simple-pxe`](examples/simple-pxe) | Four-VM DHCP, PXE, autoinstall, and vsock demonstration. |
+| [`port-publish`](examples/port-publish) | Host-loopback TCP publication to nginx in a guest. |
+| [`stack-pairing`](examples/stack-pairing) | Offline two-host WireGuard/VXLAN network pairing. |
+| [`bmc-redfish`](examples/bmc-redfish) | Dual-plane PXE and Redfish provisioning demonstration. |
+| [`network-services`](examples/network-services) | Reusable DHCP, PXE, endpoint, and behavioral-DPU images. |
+| [`nico-local`](examples/nico-local) | Twelve-VM NICo development lab with explicit simulation boundaries. |
+
+## Release installation
+
+Published releases provide checksummed Linux amd64 and arm64 archives. After
+downloading the archive and `SHA256SUMS` from one release, verify both its bytes
+and build provenance before installing it:
+
+```sh
+grep 'vm-1.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
+gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R awrenn/vm
+tar -xzf vm-1.0.0-linux-amd64.tar.gz
+sudo install -m 0755 vm-1.0.0-linux-amd64/vm /usr/local/bin/vm
+vm setup
+vm doctor
+```
+
+Use the archive matching the host architecture. Linux arm64 is a published
+manual/best-effort tier in 1.0; automatic dependency and host setup currently
+support Debian and Ubuntu on amd64. See the
+[compatibility policy](docs/compatibility.md) and [release process](RELEASE.md).
 
 ## Development
 

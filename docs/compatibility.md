@@ -1,0 +1,75 @@
+# Version 1 compatibility and support
+
+Version 1 stabilizes the documented core `vm` interfaces. Examples—including
+the complete NICo lab—are consumers of those interfaces, not core product
+surfaces or release gates.
+
+## Semantic versioning
+
+The project follows Semantic Versioning for documented core behavior. Within
+the 1.x line, releases may add commands, flags, YAML fields, JSON fields, state
+migrations, and new explicitly versioned formats. They do not remove or change
+the meaning of the stable surfaces below without a major release.
+
+Undocumented Go packages, exact human-readable prose, internal SQLite tables,
+temporary paths, QEMU command-line details, and example-specific contracts are
+not stable APIs. Stable structured fields remain additive: callers must ignore
+unknown JSON fields.
+
+## Stable surfaces
+
+| Surface | Version 1 promise |
+| --- | --- |
+| CLI | Documented commands, options, exit-code classes, and machine-readable output retain their meaning throughout 1.x. New optional fields and commands may be added. Exact prose and help layout may improve. |
+| Stack YAML | Quoted root marker `version: "0.1"` is accepted throughout 1.x. An omitted marker is interpreted as legacy 0.1 throughout 1.x. Unsupported, malformed, numeric, blank, or null markers fail before state opens. |
+| Project config | Documented `.vm.cfg` fields and precedence retain their meaning throughout 1.x. Unknown fields continue to fail closed. |
+| Image artifacts | `.vmi` schema `vm.image/v1` with identity version 2 remains importable throughout 1.x. Migrated local identity-version-1 records remain locally readable but are not transferable. |
+| Network pairing | Version-2 offer/response tokens and their `vmp2o`/`vmp2r` prefixes remain accepted throughout 1.x. A future protocol uses a new prefix rather than reinterpreting an old token. |
+| State | A newer 1.x binary migrates state created by an older supported 1.x binary. Migrations are transactional and forward-only; downgrade after migration is unsupported. SQLite tables are not a user API. |
+
+Deprecations are announced in the changelog and release notes before a stable
+surface is removed. The stable formats listed above are not removed during
+1.x. Security fixes may reject inputs that were previously accepted when
+continued acceptance would be unsafe or corrupt state.
+
+## Host support
+
+Release archives are published for Linux amd64 and arm64. Archive availability
+does not imply that automatic setup supports both architectures.
+
+A supported host may be physical or virtual. Qualification depends on the
+observed interfaces, not the chassis: a clean VM is valid when it owns its
+kernel and systemd user manager and exposes the real AppArmor, KVM,
+vhost-vsock, namespace, and networking boundaries under test. A container that
+shares its host kernel can validate packaging and host-safe behavior, but it
+cannot by itself qualify kernel- or service-manager integration.
+
+| Host | Support level | Notes |
+| --- | --- | --- |
+| Debian or Ubuntu, amd64, systemd user manager | Supported core host | `vm host deps --install`, `vm host setup --apply`, and `vm setup` own the installation path. Distribution QEMU and networking packages are used. |
+| Other Linux amd64 hosts | Manual / best effort | The runtime can work when equivalent QEMU, vhost-vsock, iproute2, ACL, WireGuard, and service dependencies are installed, but automatic host setup is unavailable. |
+| Linux arm64 hosts | Binary provided; manual / best effort | The native binary is published and the runtime model supports aarch64, but the automatic dependency/setup path and clean-host matrix are not qualified for 1.0. |
+| Non-Linux hosts | Unsupported | Runtime networking, devices, namespaces, and service ownership are Linux-specific. |
+
+KVM is optional; native guests fall back to QEMU TCG when it is unavailable.
+`/dev/vhost-vsock` is required for the supported runtime. Packer is required
+only to build images, not to run or transfer an existing image. `vm doctor`
+reports the effective host capabilities before mutation.
+
+Nested L1 acceptance on the checked-in Ubuntu and Rocky images supplies useful
+example and integration evidence. A clean L1 VM can also qualify core host
+behavior when it satisfies the capability boundary above. Its example matrix
+still does not expand the core host support table or block a core release.
+
+## Upgrade and rollback
+
+Before opening durable state with a newer binary, stop machines and make an
+operator-managed copy of the entire state directory. Version 1.0 does not ship
+a quiesced backup command. If an upgrade must be rolled back, restore that
+pre-upgrade directory before running the older binary. Do not copy only
+`state.db`, edit migration tables, or run two binary versions against one state
+directory.
+
+Run `vm version --format json` to compare binary provenance and supported
+formats before an upgrade. Release notes identify migrations, deprecations,
+known limitations, and the exact qualified revision.

@@ -14,6 +14,9 @@ test-tools:
     CGO_ENABLED=0 go build \
         -o "{{ justfile_directory() }}/../build/bin/vm-integration-registry" \
         ./tests/registry-transfer/cmd/registry
+    CGO_ENABLED=0 go build \
+        -o "{{ justfile_directory() }}/../build/bin/vm-integration-result" \
+        ./cmd/result
 
 # Build the non-root container that launches L1 VMs.
 launcher:

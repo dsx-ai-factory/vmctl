@@ -199,7 +199,9 @@ func (c *CLI) harness() *urfavecli.Command {
 		},
 		Action: func(_ context.Context, command *urfavecli.Command) error {
 			if command.Bool("version") {
-				c.printStdoutf("vm %s\n", version)
+				if code := c.printVersion("text"); code != 0 {
+					return &commandExit{code: code}
+				}
 				return nil
 			}
 			if command.Args().Present() {

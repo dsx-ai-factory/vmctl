@@ -7,9 +7,9 @@ builds, flat L2 networks, and VMs with ordered network attachments.
 
 This guide explains lifecycle and operator workflows. The normative field
 reference is [stack file specification 0.1](stack-file-specification.md).
-Current stack files do not contain a top-level version marker; the proposed
-embedded marker and transition policy are tracked in the
-[roadmap](../TODO/stack-file-versioning.md).
+New stack files declare `version: "0.1"` at the document root. Existing
+unversioned files remain accepted as legacy 0.1 throughout the 1.x release
+line, and `vm stack config` emits the explicit quoted marker.
 
 ```sh
 vm stack validate -f path/to/vm.yaml
