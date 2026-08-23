@@ -10,7 +10,9 @@ implemented and accepted belongs in the [roadmap](../TODO/README.md).
   boundaries, and mutation rules.
 - [Canonical machine specification](machine-specification.md): effective
   machine inputs, precedence, persistence, and drift comparison.
-- [YAML stacks](yaml-stacks.md): strict stack schema and lifecycle behavior.
+- [Stack file specification](stack-file-specification.md): normative format
+  0.1 fields, defaults, validation, and compatibility.
+- [YAML stacks](yaml-stacks.md): stack lifecycle and operator workflows.
 - [Project configuration](project-config.md): repository-local state defaults.
 - [State migrations](state-migrations.md): internal SQLite upgrade contract.
 

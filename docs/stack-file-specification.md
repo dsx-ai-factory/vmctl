@@ -1,0 +1,298 @@
+# Stack file specification
+
+Specification version: 0.1
+
+Status: accepted description of the current implementation
+
+This document is the normative field reference for files consumed by
+`vm stack`. The [YAML stacks guide](yaml-stacks.md) explains lifecycle and
+operator workflows; this specification defines the accepted document shape,
+defaults, normalization, and reference rules.
+
+Stack files do not currently contain a top-level format-version field. The
+`0.1` above versions this specification and the existing unversioned format.
+Adding `version: "0.1"` to a stack file currently fails strict validation. An
+embedded version marker and its compatibility policy are proposed separately
+in the [roadmap](../TODO/stack-file-versioning.md).
+
+## Document rules
+
+A stack file is one YAML document whose root is a mapping. The parser rejects:
+
+- unknown fields at every defined mapping;
+- duplicate YAML keys;
+- YAML anchors and aliases;
+- additional YAML documents; and
+- implicit YAML conversion of declared string fields from numbers or booleans.
+
+At least one image, network, or VM must be declared. Map iteration order has no
+semantic meaning. List order is meaningful where this specification says so.
+
+`vm stack validate` parses, normalizes, and validates the file without changing
+managed state. `vm stack config` emits the normalized form, including defaults
+applied by the stack parser and absolute resolved paths. Neither command
+resolves guest environment references.
+
+## Complete shape
+
+This example shows every top-level resource type and the main nested forms. It
+is illustrative; values remain subject to the rules in the following sections.
+
+```yaml
+name: lab
+
+images:
+  lab/node:
+    build: ./images/node
+
+networks:
+  admin:
+    mtu: 1500
+  fabric:
+    external: true
+    name: shared-fabric
+
+vms:
+  database:
+    image: lab/node
+
+  controller:
+    image: lab/node
+    arch: x86_64
+    smbios:
+      manufacturer: Example
+      product: Controller
+      serial: CTRL-001
+    nic_model: virtio-net-pci
+    firmware: ./firmware/OVMF.fd
+    cpus: 4
+    memory_mib: 4096
+    max_nic_slots: 8
+    nics:
+      - network: admin
+        ip: 10.20.0.10/24
+        mac: "02:00:00:20:00:10"
+      - network: fabric
+    allow_egress: true
+    publish:
+      - host_port: 8443
+        guest_port: 443
+        protocol: tcp
+    env:
+      ROLE:
+        value: controller
+      DEPLOY_TOKEN:
+        valueFrom:
+          env: LAB_DEPLOY_TOKEN
+    wait_ready: true
+    ready_timeout: 30m
+    probes:
+      version: 1
+      readiness:
+        provider: ssh
+        user: ubuntu
+    depends_on:
+      - database
+    power_target: database
+```
+
+## Top-level fields
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
+| `images` | mapping of image tag to image | no | empty | Locally buildable image declarations. |
+| `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
+| `vms` | mapping of local name to VM | no | empty | Machines managed by the stack. |
+
+The source path is not a YAML field. Relative paths are resolved from the
+directory containing the stack file, not from the caller's working directory.
+
+## Images
+
+Each `images` key is the image tag produced by its build. Empty tags are
+invalid.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `build` | string path | yes | none | Packer build directory. It must exist and contain a regular `Image.pkr.hcl` entrypoint. |
+
+Relative `build` paths become absolute during normalization. A VM may name an
+image already present in the catalog without declaring it under `images`.
+`vm stack build` only builds declared images. `vm stack up` builds a declared
+image when it is missing, but does not rebuild one that already exists.
+
+## Networks
+
+Each `networks` key is the local name used by VM NICs.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `name` | string | for external networks | local map key | Actual managed-network name. It permits a local alias for an external network. |
+| `mtu` | integer | no | `1500` for owned networks | Owned-network MTU, from 576 through 65535. |
+| `external` | boolean | no | `false` | When true, use an existing managed network and never create or delete it. |
+
+An undeclared NIC network is also an external reference: validation accepts it
+without reading state, and `stack up` requires a managed network of that name to
+exist before mutation. An explicit `external: true` declaration is needed only
+to use an alias or to make the dependency visible in the file.
+
+## Virtual machines
+
+Each `vms` key is the stack-local VM name.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `image` | string | yes | none | Image catalog tag. |
+| `arch` | string | no | `host` | Guest ISA selection. |
+| `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
+| `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
+| `firmware` | string path | no | runtime platform default | QEMU firmware file. |
+| `cpus` | integer | no | image or runtime defaults | Positive virtual CPU override; zero means unset. |
+| `memory_mib` | integer | no | image or runtime defaults | Positive memory override in MiB; zero means unset. |
+| `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
+| `nics` | ordered list of NICs | no | one NIC on `default` | Guest network attachments in PCI/device order. |
+| `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
+| `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
+| `env` | mapping of name to environment value | no | empty | First-boot guest environment values. |
+| `wait_ready` | boolean | no | `false` | Block `stack up` on the effective readiness probe. |
+| `ready_timeout` | Go duration string | no | `30m` when `wait_ready` is true | Overall readiness deadline. |
+| `probes` | probe override mapping | no | image probe registration | VM-specific readiness and health overrides. |
+| `depends_on` | list of VM names | no | empty | Explicit startup dependencies. |
+| `power_target` | VM name | no | empty | VM this BMC is authorized to power-control. |
+
+`arch` accepts `host`, `x86_64`, and `aarch64`. The aliases `x86`, `amd64`,
+`aarch`, and `arm64` normalize to their canonical values. Relative `firmware`
+paths become absolute during normalization.
+
+CPU and memory values cannot be negative. Their effective values after image
+defaults and stack overrides must be positive. Effective machine properties
+are resolved through the [canonical machine specification](machine-specification.md)
+and reconciled as described in the [lifecycle guide](yaml-stacks.md).
+
+## SMBIOS
+
+When `smbios` is present, at least one field must be non-empty.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `manufacturer` | string | no | empty | System and baseboard manufacturer. |
+| `product` | string | no | empty | System and baseboard product name. |
+| `serial` | string | no | empty | System and baseboard serial number. |
+
+Commas and newlines are invalid because these values are encoded into QEMU
+SMBIOS arguments.
+
+## NICs
+
+NIC list order defines stable guest attachment order. A VM cannot attach the
+same network more than once.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `network` | string | yes | none | Local network key or direct managed-network name. |
+| `ip` | CIDR prefix string | no | empty | Declarative guest address used by supported networking and readiness flows. |
+| `mac` | unicast MAC string | no | stable derived address | Explicit guest MAC address. |
+
+IP prefixes and MAC addresses are canonicalized. Explicit multicast MACs and
+duplicate explicit MACs on one VM are invalid. Omitted MACs are derived from
+machine and network identities and remain stable across restarts.
+
+Membership-only reconciliation preserves retained NIC order and values. New
+NICs may be appended and can be hot-attached when supported. Removal requires a
+guest recycle; reordering, insertion before a retained NIC, or changing a
+retained NIC's IP or MAC is immutable drift.
+
+## Port publications
+
+Publications require `allow_egress: true`. Host endpoints must be unique across
+the entire stack.
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `host_port` | integer | yes | none | Host TCP port, from 1 through 65535. |
+| `guest_port` | integer | yes | none | Guest TCP port, from 1 through 65535. |
+| `protocol` | string | no | `tcp` | Transport protocol. Only `tcp` is accepted in 0.1. |
+
+Normalized publications are sorted by protocol and then host port.
+
+## Guest environment
+
+Environment names must be valid shell variable names. A value is exactly one
+of a literal string or a host-process environment reference.
+
+```yaml
+env:
+  MODE:
+    value: test
+  TOKEN:
+    valueFrom:
+      env: VM_TEST_TOKEN
+```
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `value` | string | exactly one value form | none | Literal guest value. |
+| `valueFrom.env` | string | exactly one value form | none | Host environment variable resolved by `stack up`. |
+
+At most 256 entries and 64 KiB of encoded data are accepted. Names and values
+cannot contain NUL; values also cannot contain carriage returns or newlines.
+Resolved values are plaintext immutable machine configuration, not a secret
+store. The complete delivery and security contract is in
+[Guest environment](guest-environment.md).
+
+## Probes
+
+`probes` is itself a strict, versioned mapping. Its `version` defaults to `1`
+when omitted and, when present, must equal `1`. At least one of `readiness` or
+`health` must be present. Either slot is a provider mapping or the scalar
+`disabled`.
+
+Provider mappings accept the fields `provider`, `timeout`, `interval`,
+`attempts`, `reboots`, `user`, `command`, `transport`, `port`, `path`, `method`,
+`success_statuses`, `success_marker`, and `failure_marker`. Field compatibility,
+defaults, limits, and effective image/stack precedence are defined by the
+[readiness and health specification](health-probes.md).
+
+`wait_ready: true` conflicts with an explicitly disabled readiness probe. If no
+effective readiness probe exists, `stack up` cannot satisfy a readiness wait.
+
+## Dependencies and power control
+
+Every `depends_on` entry and `power_target` must name a VM in the same file. A
+VM cannot depend on or target itself, and the combined dependency graph must be
+acyclic. Duplicate dependencies have no additional effect.
+
+`power_target` creates an implicit startup dependency and an authorization
+binding from the BMC VM to its target. Only one VM may control a particular
+target. Ready VMs start in topological order, with alphabetical ordering among
+peers whose dependencies are satisfied.
+
+## Reconciliation and ownership
+
+An unchanged `stack up` is idempotent. It does not rebuild existing images or
+replace existing disks. Conflicting ownership or immutable drift fails instead
+of silently replacing resources.
+
+Omitting a previously owned resource from a later file does not prune it.
+`stack down` removes declared owned machines and networks, reports omitted
+owned resources as orphans, and retains external resources and images.
+`stack down --remove-orphans` also removes omitted owned machines and networks.
+
+This ownership behavior is part of format 0.1 because the meaning of a stack
+file includes both its desired resources and the deliberate absence of
+implicit pruning.
+
+## Compatibility
+
+Format 0.1 names the strict grammar implemented before stack files carried a
+self-declared version. Within 0.1:
+
+- normalization may make defaults and canonical forms explicit;
+- unknown fields remain errors rather than forward-compatible extensions;
+- a field's type, default, validation, or meaning is part of the format; and
+- incompatible changes require a new format version and a documented migration
+  policy.
+
+The project-wide duration of compatibility guarantees remains part of the
+[release and compatibility plan](../TODO/release-and-compatibility.md).

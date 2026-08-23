@@ -5,6 +5,12 @@ machine state used by the imperative commands. Like other stateful commands,
 it executes through the per-user runtime daemon. A strict YAML file describes
 builds, flat L2 networks, and VMs with ordered network attachments.
 
+This guide explains lifecycle and operator workflows. The normative field
+reference is [stack file specification 0.1](stack-file-specification.md).
+Current stack files do not contain a top-level version marker; the proposed
+embedded marker and transition policy are tracked in the
+[roadmap](../TODO/stack-file-versioning.md).
+
 ```sh
 vm stack validate -f path/to/vm.yaml
 vm stack config -f path/to/vm.yaml
