@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # NICo local lab fidelity boundary
 
 [`examples/nico-local`](../examples/nico-local) connects twelve local VMs to

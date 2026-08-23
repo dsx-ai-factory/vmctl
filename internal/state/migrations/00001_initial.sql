@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 CREATE TABLE IF NOT EXISTS machines (
     id TEXT PRIMARY KEY,

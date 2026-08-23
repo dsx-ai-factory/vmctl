@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package ip isolates Linux network namespace and iproute2 behavior behind a
 // semantic interface. Callers describe links and namespaces; only this package
 // constructs ip, nsenter, or unshare command lines.

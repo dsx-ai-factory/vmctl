@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 go_version := "1.27.0"
@@ -96,6 +99,7 @@ vet: _require-go
 
 # Run the pull-request gate locally.
 check-ci: _require-go
+    "{{ justfile_directory() }}/scripts/check-license-headers.sh"
     go test ./...
     go test -tags recoverytest ./...
     go test -race ./...
@@ -103,6 +107,10 @@ check-ci: _require-go
     go vet -tags recoverytest ./...
     mkdir -p build/bin
     go build -o build/bin/ ./...
+
+# Verify Apache-2.0 SPDX headers on first-party source and documentation.
+check-license:
+    "{{ justfile_directory() }}/scripts/check-license-headers.sh"
 
 # Validate the nested-L1 harness without booting an L1 VM.
 check-l1:

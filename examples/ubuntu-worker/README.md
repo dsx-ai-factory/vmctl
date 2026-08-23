@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Ubuntu worker image
 
 This example builds `ubuntu/worker`, a minimal Ubuntu 26.04 worker image with a

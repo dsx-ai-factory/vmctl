@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 set -eu
 
 trap 'printf "%s\n" "VM-GUEST-ENV/1 ERROR" >/dev/ttyS0' EXIT

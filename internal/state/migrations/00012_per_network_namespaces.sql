@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 ALTER TABLE networks ADD COLUMN namespace_pid INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE machine_runtime_nics ADD COLUMN namespace_pid INTEGER NOT NULL DEFAULT 0;

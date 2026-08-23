@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # Dual-plane BMC/Redfish PXE example
 
 This example creates isolated `admin` and `dataplane` L2 networks and starts

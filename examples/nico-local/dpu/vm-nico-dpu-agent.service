@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 [Unit]
 Description=Real NICo forge DPU agent (QEMU lab)
 After=network-online.target nico-dpu-bootstrap.service vm-nico-scout.service nico-hardware-shim.service vm-nico-dhcp-server.service

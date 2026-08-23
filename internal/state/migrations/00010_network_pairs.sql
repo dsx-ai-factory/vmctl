@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 ALTER TABLE stack_pair_segments RENAME TO legacy_stack_pair_segments;
 ALTER TABLE stack_pairs RENAME TO legacy_stack_pairs;

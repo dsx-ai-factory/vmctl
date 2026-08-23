@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 CREATE TABLE machine_port_publications (
     machine_id TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,

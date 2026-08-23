@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 ARG ARTIFACT_BASE_IMAGE=localhost:5000/nico/nvmetal-carbide:dns-bringup-local-20260818
 FROM ${ARTIFACT_BASE_IMAGE}
 

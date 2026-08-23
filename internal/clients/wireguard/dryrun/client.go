@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package dryrun provides a deterministic, stateful WireGuard implementation
 // for pair-service and CLI integration tests. It never changes host links.
 package dryrun

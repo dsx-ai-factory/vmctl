@@ -1,4 +1,7 @@
 #!ipxe
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 
 dhcp
 chain --autofree http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi || shell

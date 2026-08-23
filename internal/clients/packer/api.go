@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package packer isolates Packer execution and manifest semantics behind a
 // semantic interface. Callers request an image build; only this package knows
 // Packer commands, environment variables, and manifest layout.

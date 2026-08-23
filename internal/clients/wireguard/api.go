@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package wireguard isolates WireGuard peer configuration and paired VXLAN
 // runtime behavior behind a semantic interface.
 package wireguard

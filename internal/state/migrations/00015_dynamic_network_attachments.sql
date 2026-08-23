@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 ALTER TABLE machines ADD COLUMN max_nic_slots INTEGER NOT NULL DEFAULT 8;
 UPDATE machines

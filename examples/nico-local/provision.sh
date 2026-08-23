@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 set -eu
 
 : "${NICO_REST_TOKEN_FILE:?set NICO_REST_TOKEN_FILE to a mode-0600 token file, or - to read the token from stdin}"

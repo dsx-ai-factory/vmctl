@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 DROP INDEX IF EXISTS machines_network_mac_unique;
 ALTER TABLE machines DROP COLUMN network_name;

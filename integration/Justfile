@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 launcher_image := env_var_or_default("VM_INTEGRATION_LAUNCHER_IMAGE", "vm-integration-launcher:dev")

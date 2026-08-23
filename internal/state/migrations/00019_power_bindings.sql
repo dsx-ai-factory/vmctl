@@ -1,3 +1,6 @@
+-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+-- SPDX-License-Identifier: Apache-2.0
+
 -- +goose Up
 CREATE TABLE power_bindings (
     bmc_machine_id TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,

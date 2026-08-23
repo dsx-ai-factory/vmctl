@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 [Unit]
 Description=Behavioral NVUE/HBN boundary for the real NICo DPU agent
 After=openvswitch-switch.service

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
 """QEMU lab implementation of the NVUE/HBN hardware boundary.
 
 NICo Core remains the source of network intent and the real forge-dpu-agent is

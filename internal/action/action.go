@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
 // Package action marks individual durable and external mutation boundaries.
 // Production builds execute effects directly. Recovery-test builds may attach
 // a controller that observes and interrupts them. Descriptions are static,
