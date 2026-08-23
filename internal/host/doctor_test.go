@@ -21,7 +21,7 @@ func availableCommands() []hostcheck.Check {
 		{Name: "unshare", Executable: "unshare", Required: true, Available: true, Path: "/usr/bin/unshare"},
 		{Name: "nsenter", Executable: "nsenter", Required: true, Available: true, Path: "/usr/bin/nsenter"},
 		{Name: "wireguard", Executable: "wg", Required: true, Available: true, Path: "/usr/bin/wg"},
-		{Name: "packer", Executable: "packer", Required: false, Available: true, Path: "/usr/bin/packer"},
+		{Name: "packer", Executable: "packer", Required: true, Available: true, Path: "/usr/bin/packer"},
 	}
 }
 
@@ -42,11 +42,11 @@ func requireChecks(t *testing.T, inspector Inspector) []Check {
 	return checks
 }
 
-func TestInspectorAndReadiness(t *testing.T) {
+func TestMissingPackerMakesHostUnready(t *testing.T) {
 	commands := availableCommands()
 	commands[len(commands)-1].Available, commands[len(commands)-1].Path = false, ""
-	if !Ready(requireChecks(t, testInspector(commands))) {
-		t.Fatal("optional missing tools made host unready")
+	if Ready(requireChecks(t, testInspector(commands))) {
+		t.Fatal("missing required Packer left host ready")
 	}
 }
 
@@ -106,13 +106,12 @@ func TestMissingRequiredToolIsNotReady(t *testing.T) {
 
 func TestReadinessServiceReturnsReport(t *testing.T) {
 	commands := availableCommands()
-	commands[len(commands)-1].Available, commands[len(commands)-1].Path = false, ""
 	service := ReadinessService{Inspector: testInspector(commands)}
 	report, err := service.Inspect(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Ready || len(report.Checks) != 12 || report.Checks[len(report.Checks)-1].Name != "packer" || report.Checks[len(report.Checks)-1].OK {
+	if !report.Ready || len(report.Checks) != 12 || report.Checks[len(report.Checks)-1].Name != "packer" || !report.Checks[len(report.Checks)-1].OK || !report.Checks[len(report.Checks)-1].Required {
 		t.Fatalf("readiness report = %#v", report)
 	}
 }

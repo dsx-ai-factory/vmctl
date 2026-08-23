@@ -7,7 +7,7 @@ Priority: HIGH
 ## Motivation
 
 The repository now has a non-root launcher container, four disposable L1 host
-images, six self-contained acceptance cases, a `just test-l1` entrypoint, and a
+images, seven self-contained acceptance cases, a `just test-full` entrypoint, and a
 scheduled GitHub workflow. That baseline exercises real QEMU, Packer, PXE,
 systemd, AppArmor, power control, host-network export, WireGuard/VXLAN, and OCI
 registry transfer without sharing the developer's ordinary vm state.
@@ -69,7 +69,7 @@ Keep the accepted repository entrypoints:
 
 ```sh
 just check-l1
-just test-l1
+just test-full
 just --justfile integration/Justfile build-push
 just --justfile integration/Justfile run
 ```

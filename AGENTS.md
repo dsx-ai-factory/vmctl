@@ -9,6 +9,14 @@
 - Every bugfix must include a regression test that fails without the fix and
   passes with it.
 
+## User-facing documentation
+
+- Assume that `vm` is in `PATH` for all user-facing documentation and command
+  examples. Invoke it as `vm`; do not expose checkout-specific executable paths
+  such as `build/bin/vm`.
+- This presentation rule does not change the local-development and VM-operation
+  rules for agents working inside the repository.
+
 ## Go tests
 
 - Go tests must test Go code and behavior. Do not use Go tests to inspect,

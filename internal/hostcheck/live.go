@@ -46,7 +46,7 @@ var baseRequirements = []Check{
 	{Name: "unshare", Executable: "unshare", Required: true},
 	{Name: "nsenter", Executable: "nsenter", Required: true},
 	{Name: "wireguard", Executable: "wg", Required: true},
-	{Name: "packer", Executable: "packer", Required: false},
+	{Name: "packer", Executable: "packer", Required: true},
 }
 
 func requirementsForHost(hostArchitecture string) []Check {

@@ -16,6 +16,7 @@ import (
 	toolacl "github.com/awrenn/vm/internal/clients/acl"
 	toolapparmor "github.com/awrenn/vm/internal/clients/apparmor"
 	toolapt "github.com/awrenn/vm/internal/clients/apt"
+	toolaptrepository "github.com/awrenn/vm/internal/clients/aptrepository"
 	toolmodule "github.com/awrenn/vm/internal/clients/module"
 	tooludev "github.com/awrenn/vm/internal/clients/udev"
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -23,7 +24,7 @@ import (
 
 var RuntimePackages = []string{
 	"qemu-system-x86", "qemu-system-arm", "qemu-efi-aarch64", "qemu-utils", "ipxe-qemu", "iproute2", "openssh-client",
-	"acl", "util-linux", "wireguard-tools", "apparmor",
+	"acl", "util-linux", "wireguard-tools", "apparmor", "packer",
 }
 
 var BuildPackages = []string{"xorriso", "qemu-user-static", "gcc-aarch64-linux-gnu"}
@@ -41,21 +42,22 @@ type SetupOptions struct {
 }
 
 type SetupManager struct {
-	Stdout       io.Writer
-	Stderr       io.Writer
-	Apt          toolapt.Client
-	AppArmor     toolapparmor.Client
-	Udev         tooludev.Client
-	Modules      toolmodule.Client
-	ACL          toolacl.Client
-	GOOS         string
-	GOARCH       string
-	Root         string
-	Executable   func() (string, error)
-	EffectiveUID func() int
-	RealUID      func() int
-	Getenv       func(string) string
-	Stat         func(string) (os.FileInfo, error)
+	Stdout        io.Writer
+	Stderr        io.Writer
+	Apt           toolapt.Client
+	AptRepository toolaptrepository.Client
+	AppArmor      toolapparmor.Client
+	Udev          tooludev.Client
+	Modules       toolmodule.Client
+	ACL           toolacl.Client
+	GOOS          string
+	GOARCH        string
+	Root          string
+	Executable    func() (string, error)
+	EffectiveUID  func() int
+	RealUID       func() int
+	Getenv        func(string) string
+	Stat          func(string) (os.FileInfo, error)
 }
 
 type aptDependencyOperation struct {
@@ -92,8 +94,9 @@ var (
 func NewSetupManager(stdout, stderr io.Writer) *SetupManager {
 	return &SetupManager{
 		Stdout: stdout, Stderr: stderr,
-		Apt: toolapt.NewLive(stdout, stderr), AppArmor: toolapparmor.NewLive(stdout, stderr),
-		Udev: tooludev.NewLive(stdout, stderr), Modules: toolmodule.NewLive(stdout, stderr),
+		Apt: toolapt.NewLive(stdout, stderr), AptRepository: toolaptrepository.NewLive(""),
+		AppArmor: toolapparmor.NewLive(stdout, stderr),
+		Udev:     tooludev.NewLive(stdout, stderr), Modules: toolmodule.NewLive(stdout, stderr),
 		ACL:  toolacl.NewLive(stdout, stderr),
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Executable: os.Executable,
 		EffectiveUID: os.Geteuid, RealUID: os.Getuid, Getenv: os.Getenv,
@@ -108,7 +111,11 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 	if err := m.write("Package manager: apt-get\nRequired packages: %s\n", strings.Join(RuntimePackages, " ")); err != nil {
 		return err
 	}
-	if err := m.write("Optional dependency: packer (install separately when building images)\n"); err != nil {
+	repository, err := m.packerRepository()
+	if err != nil {
+		return err
+	}
+	if err := m.write("Required package repository: %s (%s)\n", repository.Name, repository.URI); err != nil {
 		return err
 	}
 	packages := append([]string(nil), RuntimePackages...)
@@ -124,6 +131,9 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 	if m.effectiveUID() != 0 {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host dependency installation requires root", Hint: "retry with 'sudo vm host deps --install'"}
 	}
+	if err := m.configurePackerRepository(ctx, repository); err != nil {
+		return err
+	}
 	apt := m.apt()
 	if err := m.handleAptDependencyError(apt.Update(ctx), aptUpdateOperation); err != nil {
 		return err
@@ -131,7 +141,83 @@ func (m *SetupManager) Dependencies(ctx context.Context, install, buildTools boo
 	if err := m.handleAptDependencyError(apt.Install(ctx, packages), aptInstallOperation); err != nil {
 		return err
 	}
-	return m.write("Host runtime dependencies installed.\n")
+	return m.write("Required host dependencies installed.\n")
+}
+
+func (m *SetupManager) packerRepository() (toolaptrepository.Repository, error) {
+	const osReleasePath = "/etc/os-release"
+	data, err := os.ReadFile(m.target(osReleasePath))
+	if err != nil {
+		return toolaptrepository.Repository{}, hostPathError("host release metadata could not be read", osReleasePath, err)
+	}
+	values := make(map[string]string)
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'')) {
+			value = value[1 : len(value)-1]
+		}
+		values[strings.TrimSpace(key)] = value
+	}
+	suite := values["UBUNTU_CODENAME"]
+	if suite == "" {
+		suite = values["VERSION_CODENAME"]
+	}
+	repository := toolaptrepository.Repository{
+		Name: "hashicorp", KeyURL: "https://apt.releases.hashicorp.com/gpg",
+		KeyPath: "/etc/apt/keyrings/hashicorp.asc", SourcePath: "/etc/apt/sources.list.d/hashicorp.sources",
+		ObsoleteSourcePaths: []string{"/etc/apt/sources.list.d/hashicorp.list"},
+		URI:                 "https://apt.releases.hashicorp.com", Suite: suite, Component: "main", Architecture: "amd64",
+	}
+	if err := repository.Validate(); err != nil {
+		return toolaptrepository.Repository{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "host release metadata is unsupported",
+			Fields: []diagnostic.Field{{Label: "expected path", Value: osReleasePath}, {Label: "expected field", Value: "UBUNTU_CODENAME or VERSION_CODENAME"}},
+			Hint:   "use a supported Debian or Ubuntu release", Cause: err,
+		}
+	}
+	return repository, nil
+}
+
+func (m *SetupManager) configurePackerRepository(ctx context.Context, repository toolaptrepository.Repository) error {
+	err := m.aptRepository().Configure(ctx, repository)
+	if err == nil {
+		return nil
+	}
+	fields := []diagnostic.Field{{Label: "repository", Value: repository.Name}, {Label: "repository URI", Value: repository.URI}}
+	result := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "required package repository could not be configured", Fields: fields, Cause: err}
+	switch {
+	case diagnostic.IsPrimary(err, toolaptrepository.ErrContextCanceled):
+		result.Summary = "required package repository configuration was canceled"
+		if errors.Is(err, context.DeadlineExceeded) {
+			result.Code = diagnostic.CodeTimeout
+			result.Summary = "required package repository configuration timed out"
+		}
+		result.Hint = "retry the same host setup command"
+	case diagnostic.IsPrimary(err, toolaptrepository.ErrNetworkUnavailable):
+		result.Summary = "required package repository could not be reached"
+		result.Hint = "check network connectivity, DNS, and proxy configuration, then retry"
+	case diagnostic.IsPrimary(err, toolaptrepository.ErrPermissionDenied):
+		result.Code = diagnostic.CodePermission
+		result.Summary = "required package repository configuration was denied"
+		result.Hint = "run host setup as host root outside a restricted container or user namespace"
+	case diagnostic.IsPrimary(err, toolaptrepository.ErrResourceExhausted):
+		result.Summary = "the host is temporarily out of resources"
+	case diagnostic.IsPrimary(err, toolaptrepository.ErrLocalResource):
+		result.Summary = "a local host resource failed"
+	case diagnostic.IsPrimary(err, toolaptrepository.ErrInvalidSigningKey):
+		result.Summary = "required package repository returned an invalid signing key"
+		result.Hint = "check the repository status and retry"
+	case diagnostic.IsPrimary(err, toolaptrepository.ErrInvalidConfiguration):
+		result.Code = diagnostic.CodeInternal
+		result.Summary = "this is a VM bug"
+		result.Fields = append(fields, diagnostic.Field{Label: "stage", Value: "configure required package repository"})
+		result.Hint = "send this error to the VM developers"
+	}
+	return result
 }
 
 func (m *SetupManager) handleAptDependencyError(err error, operation aptDependencyOperation) error {
@@ -251,6 +337,13 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	}
 	if !options.SkipDeps {
 		if err := m.write("Dependencies: %s\n", strings.Join(RuntimePackages, " ")); err != nil {
+			return err
+		}
+		repository, err := m.packerRepository()
+		if err != nil {
+			return err
+		}
+		if err := m.write("Required package repository: %s (%s)\n", repository.Name, repository.URI); err != nil {
 			return err
 		}
 	}
@@ -719,6 +812,13 @@ func (m *SetupManager) apt() toolapt.Client {
 		return m.Apt
 	}
 	return toolapt.NewLive(m.Stdout, m.Stderr)
+}
+
+func (m *SetupManager) aptRepository() toolaptrepository.Client {
+	if m.AptRepository != nil {
+		return m.AptRepository
+	}
+	return toolaptrepository.NewLive(m.Root)
 }
 
 func (m *SetupManager) appArmor() toolapparmor.Client {

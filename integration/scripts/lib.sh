@@ -4,19 +4,39 @@ set -euo pipefail
 readonly INTEGRATION_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
 readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
+readonly DEFAULT_INTEGRATION_BASES="ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
+readonly DEFAULT_INTEGRATION_TESTS="simple-pxe power-control network-export network-pairing network-pairing-multihost registry-transfer release-install"
 
 integration_bases() {
   local -a bases
   read -r -a bases \
-    <<<"${VM_INTEGRATION_BASES:-ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2}"
+    <<<"${VM_INTEGRATION_BASES:-$DEFAULT_INTEGRATION_BASES}"
   printf '%s\n' "${bases[@]}"
 }
 
 integration_tests() {
   local -a tests
   read -r -a tests \
-    <<<"${VM_INTEGRATION_TESTS:-simple-pxe power-control network-export network-pairing network-pairing-multihost registry-transfer}"
+    <<<"${VM_INTEGRATION_TESTS:-$DEFAULT_INTEGRATION_TESTS}"
   printf '%s\n' "${tests[@]}"
+}
+
+integration_test_selected() {
+  local selected
+  while IFS= read -r selected; do
+    if [[ "$selected" == "$1" ]]; then
+      return 0
+    fi
+  done < <(integration_tests)
+  return 1
+}
+
+validate_run_id() {
+  local run_id=$1
+  if [[ ! "$run_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+    printf 'Invalid integration run ID: %s\n' "$run_id" >&2
+    return 1
+  fi
 }
 
 test_runs_in_launcher() {

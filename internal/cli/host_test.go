@@ -101,7 +101,7 @@ func TestDoctorRendersServiceReportAndDiagnostic(t *testing.T) {
 	c.HostReadiness = fakeHostReadiness{
 		report: host.ReadinessReport{Checks: []host.Check{
 			{Name: "linux", Required: true, OK: true, Detail: "host operating system is linux"},
-			{Name: "packer", Detail: "packer not found on PATH"},
+			{Name: "packer", Required: true, Detail: "packer not found on PATH"},
 		}},
 		err: &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "host is not ready",
@@ -112,7 +112,7 @@ func TestDoctorRendersServiceReportAndDiagnostic(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"doctor"}); code != 1 {
 		t.Fatalf("doctor code = %d", code)
 	}
-	wantOutput := "linux      ok       required host operating system is linux\npacker     missing  optional packer not found on PATH\n"
+	wantOutput := "linux      ok       required host operating system is linux\npacker     missing  required packer not found on PATH\n"
 	if stdout.String() != wantOutput {
 		t.Fatalf("doctor stdout = %q, want %q", stdout.String(), wantOutput)
 	}

@@ -65,7 +65,7 @@ jobs:
           printf '%s' "$NVCR_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
 
       - name: Run nested L1 acceptance
-        run: just test-l1
+        run: just test-full
 
       - name: Retain L1 result manifests
         if: always()

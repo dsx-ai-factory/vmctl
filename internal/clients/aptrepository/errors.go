@@ -1,0 +1,18 @@
+package aptrepository
+
+import (
+	"errors"
+
+	internalerrors "github.com/awrenn/vm/internal/errors"
+)
+
+var (
+	ErrInvalidConfiguration = errors.New("apt repository configuration is invalid")
+	ErrInvalidSigningKey    = errors.New("apt repository signing key is invalid")
+	ErrContextCanceled      = errors.New("apt repository operation context canceled")
+	ErrNetworkUnavailable   = internalerrors.ErrNetworkUnavailable
+	ErrPermissionDenied     = internalerrors.ErrPermissionDenied
+	ErrResourceExhausted    = internalerrors.ErrResourceExhausted
+	ErrLocalResource        = internalerrors.ErrLocalResource
+	ErrFailure              = internalerrors.ErrFailure
+)

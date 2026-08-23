@@ -27,12 +27,16 @@ Add the system packages used by checked-in image builds:
 sudo vm host deps --install --build-tools
 ```
 
-The runtime set includes QEMU, `qemu-img`, iPXE ROMs, iproute2, OpenSSH,
-ACL, util-linux, WireGuard tools, and AppArmor. `--build-tools` currently adds
-`xorriso`, `qemu-user-static`, and the AArch64 cross-compiler for
+The required set includes QEMU, `qemu-img`, iPXE ROMs, iproute2, OpenSSH,
+ACL, util-linux, WireGuard tools, AppArmor, and Packer. Before updating package
+metadata, `vm` installs HashiCorp's HTTPS APT source with a repository-specific
+ASCII signing key under `/etc/apt/keyrings` and a deb822 source under
+`/etc/apt/sources.list.d`. It does not use the deprecated `apt-key` command or
+trust the key for unrelated repositories. Setup removes the legacy
+`hashicorp.list` source previously created by the repository Justfile before
+installing the owned deb822 source. `--build-tools` additionally installs
+`xorriso`, `qemu-user-static`, and the AArch64 cross-compiler used by checked-in
 cross-architecture image and iPXE builds.
-Packer remains an external image-build dependency and is reported
-separately rather than installed by `vm host deps`.
 
 ## Setup commands
 
@@ -49,7 +53,8 @@ sudo vm host setup --apply
 ```
 
 Production setup installs the currently running executable as
-`/usr/local/bin/vm`, installs the runtime dependency set, installs a persistent
+`/usr/local/bin/vm`, installs the required dependency set including Packer,
+configures Packer's signed package repository, installs a persistent
 udev ACL rule, loads `vhost_vsock` when module loading is available, and grants
 immediate read/write access to existing `/dev/kvm` and `/dev/vhost-vsock`
 devices. On hosts that provide AppArmor policy ABI 4.0, setup also writes and
@@ -89,6 +94,8 @@ Depending on mode, setup owns these administrator-visible paths:
 /etc/apparmor.d/usr.local.bin.vm
 /etc/apparmor.d/vm-dev
 /etc/udev/rules.d/70-vm-uaccess-<uid>.rules
+/etc/apt/keyrings/hashicorp.asc
+/etc/apt/sources.list.d/hashicorp.sources
 ```
 
 Reapplying setup reconciles those exact paths and operations. The AppArmor

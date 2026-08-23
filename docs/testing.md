@@ -6,7 +6,7 @@ evidence, not the acceptance target.
 
 ## Test levels at a glance
 
-The phrase **unit tests** means the complete host-safe Go suite. It does not
+The internal and host-safe integration suites are both Go suites. They do not
 mean literally zero system calls: these tests may use temporary files, local
 SQLite databases, loopback or Unix sockets, and child test processes. They do
 not invoke QEMU, Packer, `ip`, `wg`, `systemctl`, AppArmor, Docker, or a remote
@@ -15,11 +15,25 @@ policy, or ambient VM state.
 
 | Level | Purpose | Real effects | Local command | Automation |
 | --- | --- | --- | --- | --- |
-| Host-safe unit | Package, state, service, CLI, adapter-construction, and simulated workflow behavior | Temporary per-test files, SQLite, local sockets, and controlled child helpers only | `just test-unit` | Every pull request and `main` push |
-| Recovery | Fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as unit tests | `just test-recovery` | Every pull request and `main` push |
+| Internal | Package, state, service, CLI, adapter-construction, and simulated workflow behavior in the normal production build | Temporary per-test files, SQLite, local sockets, and controlled child helpers only | `just test` | Every pull request and `main` push |
+| Host-safe integration | The internal suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as internal tests | `just test-integration` | Every pull request and `main` push |
 | Race and static | Concurrency diagnostics, vet, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just vet`, `just build` | Every pull request and `main` push |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
-| Nested L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, and registry transfer inside disposable L1 hosts | Dedicated nested-virtualization worker and disposable L1/L2 machines | `just test-l1` | Daily from `main` and manual dispatch |
+| Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, and registry transfer inside disposable L1 hosts | Dedicated nested-virtualization worker and disposable L1/L2 machines | `just test-full` | Daily from `main` and manual dispatch |
+
+The three canonical suite entrypoints are:
+
+```sh
+just test
+just test-integration
+just test-full
+```
+
+Each step increases scope. `test` exercises the normal production build,
+`test-integration` recompiles the host-safe suite with recovery instrumentation,
+and `test-full` exercises the real product through nested L1 and L2 machines.
+The compatibility aliases `test-unit`, `test-recovery`, and `test-l1` remain
+available but are not the documented interface.
 
 The pull-request gate is equivalent to:
 
@@ -195,7 +209,10 @@ The maintained nested harness, base images, test cases, runner requirements,
 and commands are documented in the
 [integration guide](../integration/README.md). The daily workflow is scheduled,
 non-gating example evidence from `main`; the core 1.0 release does not depend
-on those examples. Every run atomically publishes a versioned JSON summary and
+on those examples. The `release-install` case is the exception in purpose, not
+in scheduling: it automates the core clean-artifact qualification flow, but only
+an accepted run from the exact release-candidate revision supplies release
+evidence. Every run atomically publishes a versioned JSON summary and
 per-cell records containing the source revision, complete `vm version` document,
 L1 reference and image identity, topology, timing, phase outcome, acceleration,
 and cleanup outcome. The scheduled workflow retains that result directory for

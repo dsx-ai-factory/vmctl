@@ -68,16 +68,19 @@ install-golang:
     echo
     echo '  export PATH="$HOME/.local/go/bin:$PATH"'
 
-# Run every host-safe Go test. Live external integrations remain opt-in.
-test-unit: _require-go
+# Run the normal internal Go test suite. Live external integrations remain opt-in.
+test: _require-go
     go test ./...
 
-# Preserve the short historical test command as the host-safe unit tier.
-test: test-unit
+# Preserve the former granular name as a compatibility alias.
+test-unit: test
 
-# Exercise fault discovery and retry convergence in the non-production build.
-test-recovery: _require-go
+# Run the host-safe integration suite with recovery instrumentation enabled.
+test-integration: _require-go
     go test -tags recoverytest ./...
+
+# Preserve the recovery-specific name as a compatibility alias.
+test-recovery: test-integration
 
 # Run the host-safe Go suite with the race detector.
 test-race: _require-go
@@ -106,8 +109,11 @@ check-l1:
     just --justfile "{{ justfile_directory() }}/integration/Justfile" check
 
 # Pull the configured L1 bases and run the complete nested acceptance matrix.
-test-l1:
+test-full:
     just --justfile "{{ justfile_directory() }}/integration/Justfile" run
+
+# Preserve the topology-specific name as a compatibility alias.
+test-l1: test-full
 
 # Build deterministic Linux release archives from explicit source metadata.
 release-build version revision build_time source_date_epoch:
@@ -120,41 +126,16 @@ release-check version revision:
     VERSION="{{ version }}" REVISION="{{ revision }}" \
         "{{ justfile_directory() }}/scripts/check-release.sh"
 
-# Install the x86 host dependencies and root-owned production vm binary.
-install-host: install-runtime install-packer install-system
+# Install host dependencies and the root-owned production vm binary through vm.
+install-host: build
+    sudo build/bin/vm host deps --install --build-tools
+    sudo build/bin/vm host setup --apply --skip-deps --user-id "$(id -u)"
     @echo "Host installation complete. Run 'vm doctor' to verify device access."
 
 # Install QEMU, PXE ROMs, and host networking tools.
 install-runtime: _require-apt
     sudo apt-get update
     sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu iproute2 openssh-client sudo acl util-linux wireguard-tools apparmor
-
-# Install Packer from HashiCorp's apt repository and its ISO authoring dependency.
-install-packer: _require-apt
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    sudo apt-get update
-    sudo apt-get install -y ca-certificates curl gpg xorriso
-
-    key_file="$(mktemp)"
-    trap 'rm -f "$key_file"' EXIT
-    curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor --yes --output "$key_file"
-    sudo install -m 0644 "$key_file" /usr/share/keyrings/hashicorp-archive-keyring.gpg
-
-    . /etc/os-release
-    codename="${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}"
-    if [[ -z "$codename" ]]; then
-        echo "Could not determine the Debian or Ubuntu release codename." >&2
-        exit 1
-    fi
-
-    architecture="$(dpkg --print-architecture)"
-    repository="deb [arch=$architecture signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $codename main"
-    printf '%s\n' "$repository" | sudo tee /etc/apt/sources.list.d/hashicorp.list >/dev/null
-
-    sudo apt-get update
-    sudo apt-get install -y packer
 
 # Build and install vm into Go's binary directory.
 install-tools: _require-go
@@ -298,7 +279,7 @@ install-aarch64: _require-apt
     sudo apt-get install -y qemu-system-arm qemu-efi-aarch64
 
 # Run the local checks without installing host packages.
-check: test-unit vet
+check: test vet
 
 _require-apt:
     @command -v apt-get >/dev/null || { echo "These recipes currently support Debian and Ubuntu hosts with apt-get." >&2; exit 1; }

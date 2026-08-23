@@ -16,6 +16,8 @@ import (
 	apparmordry "github.com/awrenn/vm/internal/clients/apparmor/dryrun"
 	"github.com/awrenn/vm/internal/clients/apt"
 	aptdry "github.com/awrenn/vm/internal/clients/apt/dryrun"
+	"github.com/awrenn/vm/internal/clients/aptrepository"
+	aptrepositorydry "github.com/awrenn/vm/internal/clients/aptrepository/dryrun"
 	moduledry "github.com/awrenn/vm/internal/clients/module/dryrun"
 	udevdry "github.com/awrenn/vm/internal/clients/udev/dryrun"
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -23,11 +25,12 @@ import (
 )
 
 type setupTools struct {
-	apt      *aptdry.Client
-	apparmor *apparmordry.Client
-	udev     *udevdry.Client
-	modules  *moduledry.Client
-	acl      *acldry.Client
+	apt        *aptdry.Client
+	repository *aptrepositorydry.Client
+	apparmor   *apparmordry.Client
+	udev       *udevdry.Client
+	modules    *moduledry.Client
+	acl        *acldry.Client
 }
 
 type hostFailWriter struct{ err error }
@@ -90,10 +93,17 @@ func testSetupManager(t *testing.T, root string, stdout *bytes.Buffer) (*SetupMa
 	if err := os.WriteFile(abiPath, []byte("test AppArmor ABI 4.0"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tools := setupTools{apt: aptdry.New(), apparmor: apparmordry.New(), udev: udevdry.New(), modules: moduledry.New(), acl: acldry.New()}
+	osReleasePath := filepath.Join(root, "etc/os-release")
+	if err := os.MkdirAll(filepath.Dir(osReleasePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(osReleasePath, []byte("ID=ubuntu\nVERSION_CODENAME=noble\nUBUNTU_CODENAME=noble\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tools := setupTools{apt: aptdry.New(), repository: aptrepositorydry.New(), apparmor: apparmordry.New(), udev: udevdry.New(), modules: moduledry.New(), acl: acldry.New()}
 	manager := &SetupManager{
 		Stdout: stdout, Stderr: &bytes.Buffer{},
-		Apt: tools.apt, AppArmor: tools.apparmor, Udev: tools.udev, Modules: tools.modules, ACL: tools.acl,
+		Apt: tools.apt, AptRepository: tools.repository, AppArmor: tools.apparmor, Udev: tools.udev, Modules: tools.modules, ACL: tools.acl,
 		GOOS: "linux", GOARCH: "amd64", Root: root,
 		Executable:   func() (string, error) { return executable, nil },
 		EffectiveUID: func() int { return 0 }, RealUID: func() int { return 0 },
@@ -114,8 +124,9 @@ func TestDependenciesReportDoesNotMutate(t *testing.T) {
 	if err := manager.Dependencies(t.Context(), false, false); err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.apt.Actions()) != 0 || !strings.Contains(stdout.String(), "wireguard-tools") || !strings.Contains(stdout.String(), "No changes made") {
-		t.Fatalf("actions = %#v, output = %q", tools.apt.Actions(), stdout.String())
+	if len(tools.apt.Actions()) != 0 || len(tools.repository.Actions()) != 0 || !strings.Contains(stdout.String(), "wireguard-tools") ||
+		!strings.Contains(stdout.String(), "packer") || !strings.Contains(stdout.String(), "Required package repository: hashicorp") || !strings.Contains(stdout.String(), "No changes made") {
+		t.Fatalf("apt actions = %#v, repository actions = %#v, output = %q", tools.apt.Actions(), tools.repository.Actions(), stdout.String())
 	}
 }
 
@@ -382,7 +393,7 @@ func TestDependenciesWarnsAndContinuesAfterInformationalAptFailure(t *testing.T)
 
 			wantWarning := "warning: " + test.summary + "\n" +
 				"  " + string(test.operation) + ": output stream closed\n"
-			if err != nil || stderr.String() != wantWarning || !strings.Contains(stdout.String(), "Host runtime dependencies installed") {
+			if err != nil || stderr.String() != wantWarning || !strings.Contains(stdout.String(), "Required host dependencies installed") {
 				t.Fatalf("Dependencies() error = %v, stderr = %q, stdout = %q", err, stderr.String(), stdout.String())
 			}
 		})
@@ -625,10 +636,19 @@ func TestDependenciesInstallUsesAptSemantics(t *testing.T) {
 		t.Fatalf("apt actions = %#v", actions)
 	}
 	installed := tools.apt.Installed()
-	for _, name := range []string{"wireguard-tools", "xorriso", "qemu-user-static", "gcc-aarch64-linux-gnu"} {
+	for _, name := range []string{"wireguard-tools", "packer", "xorriso", "qemu-user-static", "gcc-aarch64-linux-gnu"} {
 		if !installed[name] {
 			t.Fatalf("installed packages missing %q: %#v", name, installed)
 		}
+	}
+	repositoryActions := tools.repository.Actions()
+	if len(repositoryActions) != 4 || repositoryActions[0].Operation != aptrepository.OperationDownloadKey ||
+		repositoryActions[1].Operation != aptrepository.OperationInstallKey || repositoryActions[2].Operation != aptrepository.OperationRemoveSource ||
+		repositoryActions[3].Operation != aptrepository.OperationInstallSource {
+		t.Fatalf("repository actions = %#v", repositoryActions)
+	}
+	if repository := tools.repository.Configured()["hashicorp"]; repository.Suite != "noble" || repository.Architecture != "amd64" {
+		t.Fatalf("configured repository = %#v", repository)
 	}
 }
 
@@ -640,6 +660,41 @@ func TestDependenciesInstallRequiresRoot(t *testing.T) {
 	err := manager.Dependencies(t.Context(), true, false)
 	if err == nil || !strings.Contains(err.Error(), "sudo") || len(tools.apt.Actions()) != 0 {
 		t.Fatalf("Dependencies error = %v, actions = %#v", err, tools.apt.Actions())
+	}
+}
+
+func TestDependenciesStopBeforeAptWhenRequiredRepositoryFails(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
+	tools.repository.AddFault(aptrepositorydry.Fault{
+		Operation: aptrepository.OperationDownloadKey,
+		Err:       aptrepository.ErrNetworkUnavailable,
+	})
+
+	err := manager.Dependencies(t.Context(), true, false)
+
+	want := "required package repository could not be reached\n" +
+		"  repository: hashicorp\n" +
+		"  repository URI: https://apt.releases.hashicorp.com\n" +
+		"  hint: check network connectivity, DNS, and proxy configuration, then retry"
+	if !errors.Is(err, aptrepository.ErrNetworkUnavailable) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want ||
+		len(tools.apt.Actions()) != 0 || len(tools.repository.Actions()) != 1 {
+		t.Fatalf("error = %q, apt actions = %#v, repository actions = %#v", err, tools.apt.Actions(), tools.repository.Actions())
+	}
+}
+
+func TestDependenciesRejectUnsupportedReleaseMetadataBeforeMutation(t *testing.T) {
+	root := t.TempDir()
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, root, &stdout)
+	if err := os.WriteFile(filepath.Join(root, "etc/os-release"), []byte("ID=ubuntu\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := manager.Dependencies(t.Context(), true, false)
+
+	if err == nil || !strings.Contains(err.Error(), "host release metadata is unsupported") || len(tools.apt.Actions()) != 0 || len(tools.repository.Actions()) != 0 {
+		t.Fatalf("error = %v, apt actions = %#v, repository actions = %#v", err, tools.apt.Actions(), tools.repository.Actions())
 	}
 }
 

@@ -18,12 +18,15 @@ dedicated Linux runner
     │   ├── site A → node A
     │   ├── site B → node B
     │   └── unpaired site C → isolated node C
-    └── tests/registry-transfer L1 topology
-        ├── registry host
-        ├── builder host
-        │   └── image build VM
-        └── runner host
-            └── pulled workload VM
+    ├── tests/registry-transfer L1 topology
+    │   ├── registry host
+    │   ├── builder host
+    │   │   └── image build VM
+    │   └── runner host
+    │       └── pulled workload VM
+    └── tests/release-install L1 topology
+        └── clean release-candidate host
+            └── imported workload VM
 ```
 
 ## Requirements
@@ -130,6 +133,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
 | `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent L1 hosts, distinct host identities, bidirectional L2 traffic, and isolation from a third unpaired L1 host |
 | `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |
+| `release-install` | A fresh L1 host installs only the checksummed amd64 release archive, verifies build provenance, runs host and daemon setup plus `vm doctor`, exports and imports an L2 image between independent state directories, and force-stops and restarts the imported workload |
 
 The network-pairing case represents two hosts with two state directories in
 one disposable L1. The pair uses distinct UDP ports on the L1 underlay, while
@@ -160,6 +164,25 @@ owner. A loopback TCP forwarder on each client carries registry traffic to the
 registry L1, preserving the product rule that plaintext registry connections
 are accepted only through an explicit loopback endpoint.
 
+The release-install case also contains an `l1-topology` marker. Before entering
+the launcher container, the harness uses the production release builder and
+verifier to create deterministic `1.0.0-integration` amd64 and arm64 archives
+under the current run directory. A fresh L1 receives only those release files
+and the case-owned image fixtures—never `build/bin/vm`. It verifies
+`SHA256SUMS`, extracts the amd64 archive, installs that binary through
+`vm host setup`, registers its user daemon, runs `vm doctor`, builds and exports
+one image, imports it into an independent state directory, and exercises the
+imported VM lifecycle with explicit force-stop and restart operations. The
+checked-in case automates the release-artifact smoke
+contract; an accepted run from the exact release-candidate revision remains the
+qualification evidence.
+
+The harness uses `VM_INTEGRATION_SOURCE_REVISION` as the candidate's linked
+revision when it is a hexadecimal source ID; otherwise it uses an explicit
+integration sentinel. Release qualification may override
+`VM_INTEGRATION_RELEASE_VERSION`, `VM_INTEGRATION_RELEASE_BUILD_TIME`, and
+`VM_INTEGRATION_RELEASE_SOURCE_EPOCH` with the exact candidate metadata.
+
 ## Run the matrix
 
 The default run pulls all four L1 images and executes every test case in each
@@ -168,7 +191,7 @@ one, sequentially:
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
 VM_INTEGRATION_TAG=<immutable-tag> \
-just --justfile integration/Justfile run
+just test-full
 ```
 
 Select one or more space-separated bases or tests while diagnosing a failure:
@@ -176,7 +199,7 @@ Select one or more space-separated bases or tests while diagnosing a failure:
 ```sh
 VM_INTEGRATION_BASES=ubuntu-24.04 \
 VM_INTEGRATION_TESTS=simple-pxe \
-just --justfile integration/Justfile run
+just test-full
 ```
 
 `VM_INTEGRATION_USE_LOCAL=1` skips the registry pull and uses L1 images already

@@ -69,14 +69,83 @@ grep 'vm-1.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
 gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R awrenn/vm
 tar -xzf vm-1.0.0-linux-amd64.tar.gz
 sudo install -m 0755 vm-1.0.0-linux-amd64/vm /usr/local/bin/vm
+vm host deps
+vm host setup
+sudo vm host setup --apply
 vm setup
 vm doctor
 ```
+
+The two unprivileged `vm host` commands show the packages and host changes
+before anything is applied. The explicit `sudo` command installs the required
+packages, reconciles the host policy and device access, and installs the
+currently running executable at `/usr/local/bin/vm`. `vm` never invokes
+`sudo` or elevates itself. Run `vm setup` without `sudo` so the runtime daemon
+is registered for the current user.
 
 Use the archive matching the host architecture. Linux arm64 is a published
 manual/best-effort tier in 1.0; automatic dependency and host setup currently
 support Debian and Ubuntu on amd64. See the
 [compatibility policy](docs/compatibility.md) and [release process](RELEASE.md).
+
+### Operator-managed Debian or Ubuntu packages
+
+Administrators who do not want `vm` to configure repositories or install
+packages can reproduce the supported amd64 dependency setup entirely through
+APT. This recipe uses `curl` only as an operator-facing download command; the
+`vm` executable uses its Go HTTP client and does not execute `curl`, `gpg`, or
+`apt-key`:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+
+. /etc/os-release
+suite="${UBUNTU_CODENAME:-${VERSION_CODENAME}}"
+test "$(dpkg --print-architecture)" = amd64
+
+key_file="$(mktemp)"
+trap 'rm -f "$key_file"' EXIT
+curl --fail --location --show-error --silent \
+  --output "$key_file" https://apt.releases.hashicorp.com/gpg
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo install -o root -g root -m 0644 \
+  "$key_file" /etc/apt/keyrings/hashicorp.asc
+
+sudo tee /etc/apt/sources.list.d/hashicorp.sources >/dev/null <<EOF
+Types: deb
+URIs: https://apt.releases.hashicorp.com
+Suites: ${suite}
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/hashicorp.asc
+EOF
+sudo rm -f /etc/apt/sources.list.d/hashicorp.list
+
+sudo apt-get update
+sudo apt-get install -y \
+  qemu-system-x86 qemu-system-arm qemu-efi-aarch64 qemu-utils ipxe-qemu \
+  iproute2 openssh-client acl util-linux wireguard-tools apparmor packer
+```
+
+With dependencies under administrator control, apply only `vm`'s host policy
+and then register the per-user daemon from the installed release:
+
+```sh
+sudo vm host setup --apply --skip-deps
+vm setup
+vm doctor
+```
+
+Checked-in image builds additionally need the build-tool package set:
+
+```sh
+sudo apt-get install -y xorriso qemu-user-static gcc-aarch64-linux-gnu
+```
+
+The HashiCorp key is scoped to that one deb822 source through `Signed-By`; it is
+not added to APT's global trust. See the complete command and ownership
+contract in [`docs/host-setup.md`](docs/host-setup.md).
 
 ## Development
 
@@ -89,8 +158,8 @@ vm setup
 vm doctor
 ```
 
-The host recipe installs QEMU, its PXE ROMs and image tools, Packer, the ISO
-authoring support used by the build templates, a root-owned
+The host recipe installs QEMU, its PXE ROMs and image tools, required Packer,
+the ISO authoring support used by the build templates, a root-owned
 `/usr/local/bin/vm`, and the Ubuntu AppArmor/device-access policy needed for
 rootless namespaces and vsock. The AppArmor user-namespace profile is installed
 only when the host provides policy ABI 4.0 (Ubuntu 24.04 and newer); Ubuntu
@@ -102,20 +171,20 @@ for individual recipes.
 For development without changing host packages:
 
 ```sh
-just build
+just install
 just check
-build/bin/vm setup
-build/bin/vm --state-dir .state doctor
+vm setup
+vm --state-dir .state doctor
 ```
 
 On Ubuntu 24.04 and newer, live VM operations from the checkout additionally
 need an executable-specific AppArmor opt-in:
 
 ```sh
-just setup-dev
+sudo vm host setup --apply --development --skip-deps
 ```
 
-This builds `build/bin/vm` and authorizes that exact checkout-local path. See
+This authorizes the exact `vm` executable resolved from `PATH`. See
 [`docs/development-apparmor.md`](docs/development-apparmor.md) for the security
 contract and relocation behavior. The executable-owned dependency and setup
 interface is documented in [`docs/host-setup.md`](docs/host-setup.md).
@@ -136,7 +205,9 @@ owned runtime assets; callers should not edit the database directly.
 Runtime integration requires Linux plus QEMU and vhost-vsock. KVM is used when
 it is available for the selected native ISA; otherwise `vm` warns and launches
 that guest with QEMU software emulation. Cross-ISA guests always use software
-emulation. Packer remains an external build backend behind an interface.
+emulation. Packer remains an external build backend behind an interface, but it
+is a required host dependency because image construction is a core `vm`
+operation.
 Egress uses QEMU's built-in userspace network backend and follows the host
 routing stack.
 

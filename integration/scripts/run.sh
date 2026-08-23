@@ -7,6 +7,12 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
   require_command docker
+  validate_selection
+  export VM_INTEGRATION_RUN_ID="${VM_INTEGRATION_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+  validate_run_id "$VM_INTEGRATION_RUN_ID"
+  if integration_test_selected release-install; then
+    "$INTEGRATION_DIR/scripts/prepare-release.sh" "$VM_INTEGRATION_RUN_ID"
+  fi
   run_in_launcher "$REPOSITORY_DIR/integration/scripts/run.sh"
 fi
 
@@ -21,10 +27,7 @@ fi
 readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
 readonly RESULT_BINARY="$REPOSITORY_DIR/build/bin/vm-integration-result"
 readonly RUN_ID="${VM_INTEGRATION_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
-if [[ ! "$RUN_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
-  printf 'Invalid integration run ID: %s\n' "$RUN_ID" >&2
-  exit 2
-fi
+validate_run_id "$RUN_ID"
 readonly RUN_ROOT="$INTEGRATION_DIR/.work/$RUN_ID"
 readonly RESULTS_DIR="$RUN_ROOT/results"
 readonly VM_VERSION_FILE="$RUN_ROOT/vm-version.json"
@@ -47,8 +50,8 @@ finalize_run() {
       --run-id "$RUN_ID" \
       --source-revision "$SOURCE_REVISION" \
       --vm-version-file "$VM_VERSION_FILE" \
-      --bases "${VM_INTEGRATION_BASES:-ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2}" \
-      --tests "${VM_INTEGRATION_TESTS:-simple-pxe power-control network-export network-pairing network-pairing-multihost registry-transfer}" \
+      --bases "${VM_INTEGRATION_BASES:-$DEFAULT_INTEGRATION_BASES}" \
+      --tests "${VM_INTEGRATION_TESTS:-$DEFAULT_INTEGRATION_TESTS}" \
       --started-at "$RUN_STARTED_AT" \
       --finished-at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
       --result "$result"; then
@@ -314,11 +317,15 @@ run_l1_topology_test() {
   env VM_INTEGRATION_STATE_DIR="$state_dir" \
     VM_INTEGRATION_VM_BINARY="$VM_BINARY" \
     VM_INTEGRATION_REGISTRY_BINARY="$REPOSITORY_DIR/build/bin/vm-integration-registry" \
+    VM_INTEGRATION_RELEASE_DIR="$RUN_ROOT/release" \
+    VM_INTEGRATION_SOURCE_REVISION="$SOURCE_REVISION" \
     VM_INTEGRATION_PACKER_LOG="${VM_INTEGRATION_PACKER_LOG:-}" \
     "$test_dir/setup.sh" || { test_status=$?; failed_phase=setup; }
   if [[ "$test_status" == 0 ]]; then
     env VM_INTEGRATION_STATE_DIR="$state_dir" \
       VM_INTEGRATION_VM_BINARY="$VM_BINARY" \
+      VM_INTEGRATION_RELEASE_DIR="$RUN_ROOT/release" \
+      VM_INTEGRATION_SOURCE_REVISION="$SOURCE_REVISION" \
       "$test_dir/validate.sh" || { test_status=$?; failed_phase=validate; }
   fi
   if [[ "$test_status" != 0 && "${VM_INTEGRATION_KEEP_FAILED:-}" == 1 ]]; then
@@ -329,6 +336,8 @@ run_l1_topology_test() {
   fi
   env VM_INTEGRATION_STATE_DIR="$state_dir" \
     VM_INTEGRATION_VM_BINARY="$VM_BINARY" \
+    VM_INTEGRATION_RELEASE_DIR="$RUN_ROOT/release" \
+    VM_INTEGRATION_SOURCE_REVISION="$SOURCE_REVISION" \
     "$test_dir/destroy.sh" || {
       cleanup_result=failed
       if [[ "$test_status" == 0 ]]; then
