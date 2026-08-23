@@ -100,11 +100,28 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 		}
 	}()
 	request := startRequest(machine, attachment, options)
-	runtime, err := b.tool().Start(ctx, request)
+	client := b.tool()
+	runtime, err := client.Start(ctx, request)
+	result := runtimeResult(runtime, attachment)
 	if err != nil {
+		if result != nil {
+			observation, observeErr := client.Observe(ctx, toolqemu.Target{ID: machine.ID, Name: machine.Name, Runtime: runtime})
+			if observeErr == nil && (observation.State == toolqemu.RuntimeRunning || observation.State == toolqemu.RuntimePaused) {
+				started = true
+				return result, nil
+			}
+			err = errors.Join(err, observeErr)
+		}
 		return nil, startDiagnostic(machine, err)
 	}
 	started = true
+	return result, nil
+}
+
+func runtimeResult(runtime toolqemu.Runtime, attachment domain.NetworkAttachment) *domain.Runtime {
+	if runtime.PIDFile == "" && runtime.QMPPath == "" && runtime.BootID == "" {
+		return nil
+	}
 	result := &domain.Runtime{
 		PIDFile: runtime.PIDFile, QMPPath: runtime.QMPPath, LogPath: runtime.LogPath, BootID: runtime.BootID,
 		GuestAgentPath: runtime.GuestAgentPath, SerialPath: runtime.SerialPath, NamespacePID: attachment.NamespacePID,
@@ -119,7 +136,7 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 			result.NamespacePID = nic.NamespacePID
 		}
 	}
-	return result, nil
+	return result
 }
 
 func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) toolqemu.StartRequest {
@@ -199,35 +216,62 @@ func deviceID(slot int) string { return fmt.Sprintf("nic-device-%d", slot) }
 func netdevID(slot int) string { return fmt.Sprintf("nic-netdev-%d", slot) }
 
 func (b *Backend) Stop(ctx context.Context, machine domain.Machine) error {
-	target, err := runtimeTarget(machine)
-	if err != nil {
-		return err
-	}
-	return controlDiagnostic(machine, b.tool().Stop(ctx, target), ctx)
+	return b.transition(ctx, machine, toolqemu.RuntimeStopped, b.tool().Stop)
 }
 
 func (b *Backend) Kill(ctx context.Context, machine domain.Machine) error {
-	target, err := runtimeTarget(machine)
-	if err != nil {
-		return err
-	}
-	return controlDiagnostic(machine, b.tool().Kill(ctx, target), ctx)
+	return b.transition(ctx, machine, toolqemu.RuntimeStopped, b.tool().Kill)
 }
 
 func (b *Backend) Freeze(ctx context.Context, machine domain.Machine) error {
-	target, err := runtimeTarget(machine)
-	if err != nil {
-		return err
-	}
-	return controlDiagnostic(machine, b.tool().Pause(ctx, target), ctx)
+	return b.transition(ctx, machine, toolqemu.RuntimePaused, b.tool().Pause)
 }
 
 func (b *Backend) Unfreeze(ctx context.Context, machine domain.Machine) error {
+	return b.transition(ctx, machine, toolqemu.RuntimeRunning, b.tool().Resume)
+}
+
+func (b *Backend) transition(ctx context.Context, machine domain.Machine, desired toolqemu.RuntimeState, mutate func(context.Context, toolqemu.Target) error) error {
 	target, err := runtimeTarget(machine)
 	if err != nil {
 		return err
 	}
-	return controlDiagnostic(machine, b.tool().Resume(ctx, target), ctx)
+	client := b.tool()
+	mutationErr := mutate(ctx, target)
+	if mutationErr == nil {
+		return nil
+	}
+	if observed, observeErr := observedRuntimeState(ctx, client, target); observeErr == nil && observed == desired {
+		return nil
+	}
+	return controlDiagnostic(machine, mutationErr, ctx)
+}
+
+func observedRuntimeState(ctx context.Context, client toolqemu.Client, target toolqemu.Target) (toolqemu.RuntimeState, error) {
+	if observer, ok := client.(toolqemu.RuntimeStateObserver); ok {
+		return observer.RuntimeState(ctx, target)
+	}
+	observation, err := client.Observe(ctx, target)
+	return observation.State, err
+}
+
+func (b *Backend) PublicationPresent(ctx context.Context, machine domain.Machine, publication domain.PortPublication) (bool, error) {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return false, err
+	}
+	observer, ok := b.tool().(toolqemu.PortForwardObserver)
+	if !ok {
+		return false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine port publications cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+		}
+	}
+	present, err := observer.PortForwardPresent(ctx, target, portForward(publication))
+	if err != nil {
+		return false, controlDiagnostic(machine, err, ctx)
+	}
+	return present, nil
 }
 
 func (b *Backend) Alive(ctx context.Context, machine domain.Machine) (bool, error) {

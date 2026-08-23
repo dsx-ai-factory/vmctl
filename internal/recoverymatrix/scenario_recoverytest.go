@@ -1,0 +1,127 @@
+//go:build recoverytest
+
+package recoverymatrix
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"testing"
+
+	"github.com/awrenn/vm/internal/action"
+)
+
+// Scenario describes one retryable service operation over a fresh fixture.
+// Run must perform the same user operation on both the first attempt and the
+// clean retry. Verify compares the fixture's canonical state with the intended
+// converged outcome.
+type Scenario[Fixture any] struct {
+	New              func(*testing.T) Fixture
+	Run              func(context.Context, Fixture) error
+	Verify           func(*testing.T, Fixture)
+	AcceptRetryError func(error) bool
+	WantPlan         []string
+}
+
+type scenarioCase struct {
+	path      []Injection
+	reference []string
+	depth     int
+}
+
+// Exercise discovers a successful action plan, injects before and after every
+// action, retries the identical operation, and verifies convergence. Actions
+// reached only by a failing path are recursively explored to depth three.
+func Exercise[Fixture any](t *testing.T, scenario Scenario[Fixture]) {
+	t.Helper()
+	if scenario.New == nil || scenario.Run == nil || scenario.Verify == nil {
+		t.Fatal("recovery scenario requires New, Run, and Verify")
+	}
+
+	baseline := scenario.New(t)
+	discovery := NewRecorder()
+	if err := scenario.Run(action.WithController(t.Context(), discovery), baseline); err != nil {
+		t.Fatalf("discover successful action plan: %v; trace = %#v", err, discovery.Events())
+	}
+	scenario.Verify(t, baseline)
+	plan := discovery.Plan()
+	if scenario.WantPlan != nil && !reflect.DeepEqual(plan, scenario.WantPlan) {
+		t.Fatalf("discovered plan = %#v, want %#v", plan, scenario.WantPlan)
+	}
+	if len(plan) == 0 {
+		t.Fatal("mutating recovery scenario discovered no actions")
+	}
+
+	queue := initialCases(plan)
+	for len(queue) != 0 {
+		current := queue[0]
+		queue = queue[1:]
+		injection := current.path[len(current.path)-1]
+		description := current.reference[injection.Occurrence-1]
+		name := fmt.Sprintf("depth-%d/%02d-%s-%s", current.depth, injection.Occurrence, description, injection.Phase)
+		t.Run(name, func(t *testing.T) {
+			fixture := scenario.New(t)
+			controller := NewPathInjector(current.path)
+			firstErr := scenario.Run(action.WithController(t.Context(), controller), fixture)
+			if firstErr != nil && !errors.Is(firstErr, ErrInjected) {
+				t.Fatalf("first attempt error = %v, want injected failure; trace = %#v", firstErr, controller.Events())
+			}
+			if firstErr == nil {
+				scenario.Verify(t, fixture)
+			}
+
+			if current.depth < MaximumDiscoveryDepth {
+				queue = append(queue, recoveryCases(current, controller.Plan())...)
+			} else if gaps := recoveryActions(current, controller.Plan()); len(gaps) != 0 {
+				t.Fatalf("recovery discovery exceeded maximum depth %d at actions %#v", MaximumDiscoveryDepth, gaps)
+			}
+
+			retry := NewRecorder()
+			if err := scenario.Run(action.WithController(t.Context(), retry), fixture); err != nil &&
+				(scenario.AcceptRetryError == nil || !scenario.AcceptRetryError(err)) {
+				t.Fatalf("retry operation: %v; first trace = %#v; retry trace = %#v", err, controller.Events(), retry.Events())
+			}
+			scenario.Verify(t, fixture)
+		})
+	}
+}
+
+func initialCases(plan []string) []scenarioCase {
+	cases := make([]scenarioCase, 0, len(plan)*2)
+	for occurrence := range plan {
+		for _, phase := range []Phase{Before, After} {
+			cases = append(cases, scenarioCase{
+				path:      []Injection{{Occurrence: occurrence + 1, Phase: phase}},
+				reference: append([]string(nil), plan...), depth: 1,
+			})
+		}
+	}
+	return cases
+}
+
+func recoveryCases(parent scenarioCase, observed []string) []scenarioCase {
+	actions := recoveryActions(parent, observed)
+	cases := make([]scenarioCase, 0, len(actions)*2)
+	for _, occurrence := range actions {
+		for _, phase := range []Phase{Before, After} {
+			path := append([]Injection(nil), parent.path...)
+			path = append(path, Injection{Occurrence: occurrence, Phase: phase})
+			cases = append(cases, scenarioCase{
+				path: path, reference: append([]string(nil), observed...), depth: parent.depth + 1,
+			})
+		}
+	}
+	return cases
+}
+
+func recoveryActions(parent scenarioCase, observed []string) []int {
+	last := parent.path[len(parent.path)-1].Occurrence
+	var occurrences []int
+	for index := last; index < len(observed); index++ {
+		if index >= len(parent.reference) || observed[index] != parent.reference[index] {
+			occurrences = append(occurrences, index+1)
+		}
+	}
+	return occurrences
+}

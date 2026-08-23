@@ -37,20 +37,30 @@ type Event struct {
 }
 
 type Controller struct {
-	mu        sync.Mutex
-	injection Injection
-	next      int
-	active    []Event
-	events    []Event
+	mu         sync.Mutex
+	injections []Injection
+	next       int
+	active     []Event
+	events     []Event
 }
 
 func NewRecorder() *Controller { return &Controller{} }
 
 func NewInjector(injection Injection) *Controller {
-	if injection.Err == nil {
-		injection.Err = ErrInjected
+	return NewPathInjector([]Injection{injection})
+}
+
+// NewPathInjector reproduces a chain of parent failures before injecting a
+// newly discovered recovery action. Each injection targets the occurrence in
+// the trace produced by all preceding injections.
+func NewPathInjector(injections []Injection) *Controller {
+	normalized := append([]Injection(nil), injections...)
+	for index := range normalized {
+		if normalized[index].Err == nil {
+			normalized[index].Err = ErrInjected
+		}
 	}
-	return &Controller{injection: injection}
+	return &Controller{injections: normalized}
 }
 
 func (c *Controller) Before(_ context.Context, description string) error {
@@ -59,8 +69,8 @@ func (c *Controller) Before(_ context.Context, description string) error {
 	c.next++
 	event := Event{Occurrence: c.next, Description: description, Phase: Before}
 	c.events = append(c.events, event)
-	if c.injection.Occurrence == event.Occurrence && c.injection.Phase == Before {
-		return c.injection.Err
+	if err := c.injectedError(event.Occurrence, Before); err != nil {
+		return err
 	}
 	c.active = append(c.active, event)
 	return nil
@@ -73,10 +83,7 @@ func (c *Controller) After(_ context.Context, description string, outcome action
 	c.events = append(c.events, Event{
 		Occurrence: occurrence, Description: description, Phase: After, Failed: outcome.Failed,
 	})
-	if c.injection.Occurrence == occurrence && c.injection.Phase == After {
-		return c.injection.Err
-	}
-	return nil
+	return c.injectedError(occurrence, After)
 }
 
 func (c *Controller) Plan() []string {
@@ -107,4 +114,13 @@ func (c *Controller) popActive(description string) int {
 		return occurrence
 	}
 	return 0
+}
+
+func (c *Controller) injectedError(occurrence int, phase Phase) error {
+	for _, injection := range c.injections {
+		if injection.Occurrence == occurrence && injection.Phase == phase {
+			return injection.Err
+		}
+	}
+	return nil
 }

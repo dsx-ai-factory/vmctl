@@ -274,9 +274,10 @@ func (c *Client) ObserveExport(ctx context.Context, pid int, export toolip.Expor
 	}
 	current, exists := c.exports[export.HostInterface]
 	state := toolip.ExportAbsent
+	owned := false
 	if exists {
 		switch {
-		case !current.identityValid || current.spec != export:
+		case current.spec != export:
 			state = toolip.ExportConflict
 		case current.hostPresent && current.peerPresent:
 			state = toolip.ExportPresent
@@ -285,8 +286,9 @@ func (c *Client) ObserveExport(ctx context.Context, pid int, export toolip.Expor
 		case current.hostPresent && !current.peerPresent:
 			state = toolip.ExportPartial
 		}
+		owned = current.spec == export
 	}
-	return toolip.ExportObservation{State: state}, fault.at(AfterEffect)
+	return toolip.ExportObservation{State: state, Owned: owned}, fault.at(AfterEffect)
 }
 
 func (c *Client) PublishExport(ctx context.Context, pid int, export toolip.Export) error {

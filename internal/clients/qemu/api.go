@@ -26,6 +26,19 @@ type Client interface {
 	Observe(context.Context, Target) (Observation, error)
 }
 
+// PortForwardObserver reports whether one exact forwarding rule is present in
+// the QEMU userspace network backend.
+type PortForwardObserver interface {
+	PortForwardPresent(context.Context, Target, PortForward) (bool, error)
+}
+
+// RuntimeStateObserver distinguishes running and paused QEMU processes. The
+// ordinary Observe method remains the inexpensive liveness boundary used by
+// reconciliation.
+type RuntimeStateObserver interface {
+	RuntimeState(context.Context, Target) (RuntimeState, error)
+}
+
 type StartRequest struct {
 	ID                 string
 	Name               string

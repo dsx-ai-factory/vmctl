@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type immediateRunner struct{}
@@ -22,10 +23,37 @@ type argumentRunner struct {
 	arguments  []string
 }
 
+type fixedProcess struct{ alive bool }
+
+func (p fixedProcess) Alive(string) (bool, error)       { return p.alive, nil }
+func (fixedProcess) Wait(context.Context, string) error { return nil }
+
 func (r *argumentRunner) Run(_ context.Context, executable string, _ []*os.File, arguments ...string) error {
 	r.executable = executable
 	r.arguments = append([]string(nil), arguments...)
 	return nil
+}
+
+func TestStartAdoptsMatchingLiveRuntimeBeforeRemovingArtifacts(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner := &argumentRunner{}
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), Runner: runner, Process: fixedProcess{alive: true},
+		Now: func() time.Time { return time.Unix(123, 0) },
+	}
+	runtime, err := client.Start(t.Context(), StartRequest{ID: "machine-id", Architecture: "x86_64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.PIDFile != filepath.Join(parent, "vm", "machine-id", "qemu.pid") || runtime.QMPPath == "" {
+		t.Fatalf("adopted runtime = %#v", runtime)
+	}
+	if runner.executable != "" {
+		t.Fatalf("adopted runtime launched %q", runner.executable)
+	}
 }
 
 func TestStartFallsBackToTCGWhenNativeKVMIsUnavailable(t *testing.T) {
@@ -102,5 +130,29 @@ func TestStartReportsSerialLogInspectionFailure(t *testing.T) {
 	}
 	if got, want := err.Error(), "start qemu-system-x86_64: inspect serial console log: console metadata unavailable"; got != want {
 		t.Fatalf("Start error = %q, want %q", got, want)
+	}
+}
+
+func TestUsernetHasForwardMatchesExactPublication(t *testing.T) {
+	output := "Hub -1 (egress):\r\n" +
+		"  Protocol[State]    FD  Source Address  Port   Dest. Address  Port RecvQ SendQ\r\n" +
+		"  TCP[HOST_FORWARD]  13       127.0.0.1 18080       10.0.2.15    80     0     0\r\n" +
+		"  UDP[HOST_FORWARD]  14               * 15353       10.0.2.15    53     0     0\r\n"
+	cases := []struct {
+		name    string
+		forward PortForward
+		want    bool
+	}{
+		{name: "exact", forward: PortForward{Protocol: "tcp", ListenAddress: "127.0.0.1", HostPort: 18080, GuestPort: 80}, want: true},
+		{name: "wildcard", forward: PortForward{Protocol: "udp", ListenAddress: "0.0.0.0", HostPort: 15353, GuestPort: 53}, want: true},
+		{name: "different guest", forward: PortForward{Protocol: "tcp", ListenAddress: "127.0.0.1", HostPort: 18080, GuestPort: 81}},
+		{name: "different protocol", forward: PortForward{Protocol: "udp", ListenAddress: "127.0.0.1", HostPort: 18080, GuestPort: 80}},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := usernetHasForward(output, test.forward); got != test.want {
+				t.Fatalf("usernetHasForward() = %t, want %t", got, test.want)
+			}
+		})
 	}
 }

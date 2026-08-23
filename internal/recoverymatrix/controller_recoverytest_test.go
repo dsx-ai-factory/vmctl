@@ -34,3 +34,22 @@ func TestMaximumDiscoveryDepthIsThree(t *testing.T) {
 		t.Fatalf("MaximumDiscoveryDepth = %d", MaximumDiscoveryDepth)
 	}
 }
+
+func TestPathInjectorReproducesParentFailureAndInjectsCleanup(t *testing.T) {
+	controller := NewPathInjector([]Injection{
+		{Occurrence: 1, Phase: After},
+		{Occurrence: 2, Phase: Before},
+	})
+	ctx := action.WithController(t.Context(), controller)
+	err := action.Do(ctx, "publish state", func() error { return nil })
+	if !errors.Is(err, ErrInjected) {
+		t.Fatalf("publish error = %v", err)
+	}
+	cleanupErr := action.Do(ctx, "roll back state", func() error { return nil })
+	if !errors.Is(cleanupErr, ErrInjected) {
+		t.Fatalf("rollback error = %v", cleanupErr)
+	}
+	if want := []string{"publish state", "roll back state"}; !reflect.DeepEqual(controller.Plan(), want) {
+		t.Fatalf("plan = %#v, want %#v", controller.Plan(), want)
+	}
+}

@@ -26,6 +26,10 @@ type Monitor interface {
 	HumanMonitorCommand(context.Context, string, string) (string, error)
 }
 
+type StatusMonitor interface {
+	Status(context.Context, string) (RuntimeState, error)
+}
+
 type NICMonitor interface {
 	AttachNIC(context.Context, string, NIC) error
 }
@@ -94,6 +98,17 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
 		BootID: strconv.FormatInt(now().UTC().UnixNano(), 36),
 	}
+	process := c.Process
+	if process == nil {
+		process = osProcess{}
+	}
+	alive, err := process.Alive(runtime.PIDFile)
+	if err != nil {
+		return Runtime{}, err
+	}
+	if alive {
+		return runtime, nil
+	}
 	if SupportsNetworkHotplug(request) {
 		runtime.NetworkTopologyVersion = NetworkTopologyVersion
 		runtime.MaxNICSlots = request.MaxNICSlots
@@ -155,10 +170,6 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	runner := c.Runner
 	if runner == nil {
 		runner = execRunner{}
-	}
-	process := c.Process
-	if process == nil {
-		process = osProcess{}
 	}
 	startError := func(cause error) error {
 		return &StartError{Executable: executable, LogPath: runtime.LogPath, Missing: errors.Is(cause, exec.ErrNotFound) || errors.Is(cause, os.ErrNotExist), Cause: cause}
@@ -333,6 +344,45 @@ func (c *Live) Observe(_ context.Context, target Target) (Observation, error) {
 		return Observation{State: RuntimeRunning}, nil
 	}
 	return Observation{State: RuntimeStopped}, nil
+}
+
+func (c *Live) RuntimeState(ctx context.Context, target Target) (RuntimeState, error) {
+	observation, err := c.Observe(ctx, target)
+	if err != nil || observation.State == RuntimeStopped {
+		return observation.State, err
+	}
+	monitor, ok := c.monitor().(StatusMonitor)
+	if !ok {
+		return observation.State, nil
+	}
+	return monitor.Status(ctx, target.Runtime.QMPPath)
+}
+
+func (c *Live) PortForwardPresent(ctx context.Context, target Target, forward PortForward) (bool, error) {
+	output, err := c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, "info usernet")
+	if err != nil {
+		return false, &ControlError{Operation: "inspect port publications", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	return usernetHasForward(output, forward), nil
+}
+
+func usernetHasForward(output string, forward PortForward) bool {
+	wantProtocol := strings.ToUpper(forward.Protocol) + "[HOST_FORWARD]"
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 6 || strings.ToUpper(fields[0]) != wantProtocol {
+			continue
+		}
+		hostPort, hostErr := strconv.Atoi(fields[3])
+		guestPort, guestErr := strconv.Atoi(fields[5])
+		if hostErr != nil || guestErr != nil || hostPort != forward.HostPort || guestPort != forward.GuestPort {
+			continue
+		}
+		if fields[2] == forward.ListenAddress || fields[2] == "*" && (forward.ListenAddress == "" || forward.ListenAddress == "0.0.0.0") {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Live) monitor() Monitor {

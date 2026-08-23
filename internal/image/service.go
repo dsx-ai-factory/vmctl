@@ -127,7 +127,17 @@ func (s ImageService) Delete(ctx context.Context, request DeletionRequest) ([]do
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		// A durable removal can complete even when its acknowledgement is
+		// lost. The store preserves the resolved versions in removed, so
+		// confirm the catalog no longer resolves the target before completing
+		// artifact cleanup instead of orphaning known managed storage.
+		if len(removed) == 0 {
+			return nil, err
+		}
+		_, _, inspectErr := s.Store.InspectImageRemoval(ctx, request.Target)
+		if !errors.Is(inspectErr, identifier.ErrNotFound) {
+			return nil, diagnostic.WithRelated(err, inspectErr)
+		}
 	}
 	if err := s.removeArtifacts(ctx, removed, false); err != nil {
 		return nil, err

@@ -122,7 +122,16 @@ func (s NetworkService) Destroy(ctx context.Context, request DestructionRequest)
 		return nil
 	})
 	if err != nil {
-		return domain.Network{}, err
+		_, observeErr := s.Store.ResolveNetwork(ctx, network.ID)
+		if removed.ID != network.ID || !errors.Is(observeErr, identifier.ErrNotFound) {
+			if observeErr != nil && !errors.Is(observeErr, identifier.ErrNotFound) {
+				err = diagnostic.WithRelated(err, observeErr)
+			}
+			return domain.Network{}, err
+		}
+		if !reflect.DeepEqual(removed, network) {
+			return domain.Network{}, networkChanged(network, "catalog removal returned a different network")
+		}
 	}
 	if s.Runtime == nil {
 		return removed, nil

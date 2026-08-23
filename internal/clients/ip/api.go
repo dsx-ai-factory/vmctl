@@ -98,6 +98,7 @@ func DescribeOperation(operation Operation) string {
 type ExportObservation struct {
 	State             ExportState
 	InspectionLimited bool
+	Owned             bool
 }
 
 type WireGuardLink struct {

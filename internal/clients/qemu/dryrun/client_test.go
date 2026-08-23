@@ -78,3 +78,29 @@ func TestClientInjectsObservationFailure(t *testing.T) {
 		t.Fatalf("observation error = %v", err)
 	}
 }
+
+func TestClientMutationsConvergeWhenDesiredRuntimeStateAlreadyExists(t *testing.T) {
+	client := New(t.TempDir())
+	runtime, err := client.Start(t.Context(), qemu.StartRequest{ID: "machine", Name: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := qemu.Target{ID: "machine", Name: "node", Runtime: runtime}
+	forward := qemu.PortForward{ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80, Protocol: "tcp"}
+	for _, operation := range []func() error{
+		func() error { return client.Pause(t.Context(), target) },
+		func() error { return client.Pause(t.Context(), target) },
+		func() error { return client.Resume(t.Context(), target) },
+		func() error { return client.Resume(t.Context(), target) },
+		func() error { return client.PublishPort(t.Context(), target, forward) },
+		func() error { return client.PublishPort(t.Context(), target, forward) },
+		func() error { return client.UnpublishPort(t.Context(), target, forward) },
+		func() error { return client.UnpublishPort(t.Context(), target, forward) },
+		func() error { return client.Stop(t.Context(), target) },
+		func() error { return client.Stop(t.Context(), target) },
+	} {
+		if err := operation(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -15,6 +15,10 @@ type qmpMonitor struct {
 	dial func(context.Context, string, string) (net.Conn, error)
 }
 
+type queryStatusResult struct {
+	Status string `json:"status"`
+}
+
 func newMonitor() qmpMonitor {
 	dialer := &net.Dialer{}
 	return qmpMonitor{dial: dialer.DialContext}
@@ -35,6 +39,21 @@ func (m qmpMonitor) HumanMonitorCommand(ctx context.Context, socket, command str
 		return "", fmt.Errorf("decode QMP human-monitor-command response: %w", err)
 	}
 	return output, nil
+}
+
+func (m qmpMonitor) Status(ctx context.Context, socket string) (RuntimeState, error) {
+	result, err := m.execute(ctx, socket, "query-status", nil)
+	if err != nil {
+		return "", err
+	}
+	var status queryStatusResult
+	if err := json.Unmarshal(result, &status); err != nil {
+		return "", fmt.Errorf("decode QMP query-status response: %w", err)
+	}
+	if status.Status == "paused" {
+		return RuntimePaused, nil
+	}
+	return RuntimeRunning, nil
 }
 
 func (m qmpMonitor) AttachNIC(ctx context.Context, socket string, nic NIC) (returnErr error) {

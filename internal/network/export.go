@@ -29,39 +29,39 @@ func NewExport(network domain.Network, id string, now time.Time) domain.NetworkE
 }
 
 func (m *ExportRuntime) Observe(ctx context.Context, network domain.Network, export domain.NetworkExport) (domain.ExportRuntimeState, error) {
-	state, _, err := m.observeExport(ctx, network, export)
+	state, _, _, err := m.observeExport(ctx, network, export)
 	return state, err
 }
 
-func (m *ExportRuntime) observeExport(ctx context.Context, network domain.Network, export domain.NetworkExport) (domain.ExportRuntimeState, bool, error) {
+func (m *ExportRuntime) observeExport(ctx context.Context, network domain.Network, export domain.NetworkExport) (domain.ExportRuntimeState, bool, bool, error) {
 	anchor, available, err := m.exportNamespace(ctx, network)
 	if err != nil {
-		return "", false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network export namespace could not be resolved", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stage", Value: "inspect network namespace"}}, Cause: err}
+		return "", false, false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network export namespace could not be resolved", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stage", Value: "inspect network namespace"}}, Cause: err}
 	}
 	if !available {
-		return domain.ExportRuntimeAbsent, false, nil
+		return domain.ExportRuntimeAbsent, false, false, nil
 	}
 	observed, err := m.ipClient().ObserveExport(ctx, anchor, ipExport(network, export))
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
 	switch observed.State {
 	case toolip.ExportPresent:
-		return domain.ExportRuntimePresent, observed.InspectionLimited, nil
+		return domain.ExportRuntimePresent, observed.InspectionLimited, observed.Owned, nil
 	case toolip.ExportAttached:
-		return domain.ExportRuntimeAttached, observed.InspectionLimited, nil
+		return domain.ExportRuntimeAttached, observed.InspectionLimited, observed.Owned, nil
 	case toolip.ExportConflict:
-		return domain.ExportRuntimeConflict, observed.InspectionLimited, nil
+		return domain.ExportRuntimeConflict, observed.InspectionLimited, false, nil
 	case toolip.ExportPartial:
-		return domain.ExportRuntimePartial, observed.InspectionLimited, nil
+		return domain.ExportRuntimePartial, observed.InspectionLimited, observed.Owned, nil
 	default:
-		return domain.ExportRuntimeAbsent, observed.InspectionLimited, nil
+		return domain.ExportRuntimeAbsent, observed.InspectionLimited, false, nil
 	}
 }
 
 func (m *ExportRuntime) Publish(ctx context.Context, network domain.Network, export domain.NetworkExport) (returnErr error) {
 	published := false
-	observed, err := m.Observe(ctx, network, export)
+	observed, _, owned, err := m.observeExport(ctx, network, export)
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,12 @@ func (m *ExportRuntime) Publish(ctx context.Context, network domain.Network, exp
 	case domain.ExportRuntimeConflict:
 		return exportConflict(network, export)
 	case domain.ExportRuntimePartial:
-		return partialExport(network, export)
+		if !owned {
+			return partialExport(network, export)
+		}
+		if err := m.ipClient().HideExport(ctx, export.HostInterface); err != nil {
+			return publishError(network.Name, "remove incomplete owned host veth", err)
+		}
 	}
 	anchor, ok, err := m.exportNamespace(ctx, network)
 	if err != nil {
@@ -118,7 +123,7 @@ func (m *ExportRuntime) Publish(ctx context.Context, network domain.Network, exp
 }
 
 func (m *ExportRuntime) Hide(ctx context.Context, network domain.Network, export domain.NetworkExport) error {
-	observed, inspectionLimited, err := m.observeExport(ctx, network, export)
+	observed, inspectionLimited, _, err := m.observeExport(ctx, network, export)
 	if err != nil {
 		return err
 	}

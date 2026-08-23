@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -114,6 +115,9 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 			return qemu.Runtime{}, err
 		}
 		if current, ok := c.machines[request.ID]; ok && current.State != qemu.RuntimeStopped {
+			if reflect.DeepEqual(current.Request, request) {
+				return current.Runtime, nil
+			}
 			return qemu.Runtime{}, fmt.Errorf("%w: %s", qemu.ErrRuntimeAlreadyPresent, request.ID)
 		}
 		c.nextBoot++
@@ -137,10 +141,7 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 			Request: request, Runtime: runtime, State: qemu.RuntimeRunning,
 			PortForwards: append([]qemu.PortForward(nil), request.PortForwards...),
 		}
-		if err := fault.at(AfterEffect); err != nil {
-			return qemu.Runtime{}, err
-		}
-		return runtime, nil
+		return runtime, fault.at(AfterEffect)
 	})
 }
 
@@ -201,6 +202,9 @@ func (c *Client) transition(ctx context.Context, operation qemu.Operation, targe
 		if !ok {
 			return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
 		}
+		if machine.State == result {
+			return fault.at(AfterEffect)
+		}
 		valid := false
 		for _, state := range allowed {
 			valid = valid || machine.State == state
@@ -247,15 +251,30 @@ func (c *Client) forward(ctx context.Context, operation qemu.Operation, target q
 				return machine.PortForwards[i].Protocol < machine.PortForwards[j].Protocol
 			})
 		}
-		if !add {
-			if index < 0 {
-				return fmt.Errorf("%w: port %d/%s", qemu.ErrRuntimeNotFound, forward.HostPort, forward.Protocol)
-			}
+		if !add && index >= 0 {
 			machine.PortForwards = append(machine.PortForwards[:index], machine.PortForwards[index+1:]...)
 		}
 		c.machines[target.ID] = machine
 		return fault.at(AfterEffect)
 	})
+}
+
+func (c *Client) PortForwardPresent(ctx context.Context, target qemu.Target, forward qemu.PortForward) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	machine, ok := c.machines[target.ID]
+	if !ok || machine.State == qemu.RuntimeStopped {
+		return false, fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+	}
+	return forwardIndex(machine.PortForwards, forward) >= 0, nil
+}
+
+func (c *Client) RuntimeState(ctx context.Context, target qemu.Target) (qemu.RuntimeState, error) {
+	observation, err := c.Observe(ctx, target)
+	return observation.State, err
 }
 
 func (c *Client) Observe(ctx context.Context, target qemu.Target) (qemu.Observation, error) {

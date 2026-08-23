@@ -247,9 +247,11 @@ func (c *Live) ObserveExport(ctx context.Context, pid int, export Export) (Expor
 	if err != nil {
 		return ExportObservation{}, fmt.Errorf("inspect host veth %q: %w", export.HostInterface, err)
 	}
-	if hostExists && (!strings.EqualFold(host.mac, export.HostMAC) || host.mtu != export.MTU || host.alias != export.Alias) {
+	if hostExists && (!strings.EqualFold(host.mac, export.HostMAC) || host.mtu != export.MTU ||
+		(host.alias != "" && host.alias != export.Alias)) {
 		return ExportObservation{State: ExportConflict}, nil
 	}
+	hostOwned := hostExists && (host.alias == "" || host.alias == export.Alias)
 	networkExists, identityMatches := false, false
 	observation, err := c.ObserveNamespace(pid, "")
 	if err != nil {
@@ -260,7 +262,7 @@ func (c *Live) ObserveExport(ctx context.Context, pid int, export Export) (Expor
 		if err != nil {
 			if os.Geteuid() != 0 && isPermissionError(err) {
 				if hostExists {
-					return ExportObservation{State: ExportPresent, InspectionLimited: true}, nil
+					return ExportObservation{State: ExportPresent, InspectionLimited: true, Owned: hostOwned}, nil
 				}
 				return ExportObservation{State: ExportAbsent, InspectionLimited: true}, nil
 			}
@@ -272,13 +274,13 @@ func (c *Live) ObserveExport(ctx context.Context, pid int, export Export) (Expor
 	}
 	switch {
 	case hostExists && networkExists:
-		return ExportObservation{State: ExportPresent}, nil
+		return ExportObservation{State: ExportPresent, Owned: hostOwned && identityMatches}, nil
 	case !hostExists && networkExists:
-		return ExportObservation{State: ExportAttached}, nil
+		return ExportObservation{State: ExportAttached, Owned: identityMatches}, nil
 	case !hostExists && !networkExists:
 		return ExportObservation{State: ExportAbsent}, nil
 	default:
-		return ExportObservation{State: ExportPartial}, nil
+		return ExportObservation{State: ExportPartial, Owned: hostOwned}, nil
 	}
 }
 

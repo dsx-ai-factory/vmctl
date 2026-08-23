@@ -167,6 +167,10 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 		_, addErr = s.AddImportedImage(ctx, image, *replace)
 	}
 	if addErr != nil {
+		published, resolveErr := s.ResolveImage(ctx, image.Tag)
+		if resolveErr == nil && published.ID == image.ID && published.Hash == image.Hash {
+			return published, nil
+		}
 		if createdArtifact {
 			addErr = diagnostic.WithRelated(addErr, action.Do(context.WithoutCancel(ctx), "roll back published image artifact", func() error {
 				return removePublishedImage(finalDirectory)
@@ -321,6 +325,19 @@ func (s *Store) addBuiltImage(ctx context.Context, image domain.Image) error {
 		}
 		if err := checkImageBuildSafety(image.Tag, images, machines); err != nil {
 			return err
+		}
+		for _, existing := range images {
+			if existing.ID != image.ID {
+				continue
+			}
+			if existing.Tag == image.Tag && existing.Hash == image.Hash {
+				return validateImageArtifactCollision(ctx, conn, image)
+			}
+			return &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "image version identity is already in use",
+				Fields: []diagnostic.Field{{Label: "image ID", Value: image.ID}, {Label: "requested image", Value: image.Tag}, {Label: "saved image", Value: existing.Tag}},
+				Hint:   "retry with a new image build identity",
+			}
 		}
 		return addImageVersion(ctx, conn, image)
 	})

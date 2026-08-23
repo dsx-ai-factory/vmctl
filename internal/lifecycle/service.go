@@ -54,6 +54,10 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		return nil
 	})
 	if err != nil {
+		observed, observeErr := s.Store.Resolve(ctx, machine.ID)
+		if observeErr == nil && startStateApplied(observed, change, runtime) {
+			return observed, nil
+		}
 		machine.Runtime = runtime
 		machine.State = domain.MachineRunning
 		stopErr := s.Backend.Stop(ctx, machine)
@@ -67,6 +71,13 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		return domain.Machine{}, runtimeDisagreement(machine.Name, "start", "stopped", "running", err, stopErr, releaseErr)
 	}
 	return running, nil
+}
+
+func startStateApplied(machine domain.Machine, change transitionChange, runtime *domain.Runtime) bool {
+	if machine.State != change.target.ResultState || machine.Runtime == nil || runtime == nil {
+		return false
+	}
+	return machine.Runtime.BootID == runtime.BootID && machine.Runtime.QMPPath == runtime.QMPPath
 }
 
 func (s transitionService) executeStop(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
@@ -100,6 +111,10 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 		return nil
 	})
 	if err != nil {
+		observed, observeErr := s.Store.Resolve(ctx, machine.ID)
+		if observeErr == nil && transitionStateApplied(observed, change) {
+			return observed, nil
+		}
 		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: err}
 	}
 	return updated, nil
@@ -126,6 +141,10 @@ func (s transitionService) executeKill(ctx context.Context, change transitionCha
 		return nil
 	})
 	if err != nil {
+		observed, observeErr := s.Store.Resolve(ctx, machine.ID)
+		if observeErr == nil && transitionStateApplied(observed, change) {
+			return observed, nil
+		}
 		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: err}
 	}
 	return updated, nil
@@ -151,6 +170,10 @@ func (s transitionService) executeFreeze(ctx context.Context, change transitionC
 		return nil
 	})
 	if err != nil {
+		observed, observeErr := s.Store.Resolve(ctx, machine.ID)
+		if observeErr == nil && transitionStateApplied(observed, change) {
+			return observed, nil
+		}
 		return domain.Machine{}, runtimeDisagreement(machine.Name, "freeze", "running", "frozen", err)
 	}
 	return updated, nil
@@ -168,9 +191,23 @@ func (s transitionService) executeUnfreeze(ctx context.Context, change transitio
 		return nil
 	})
 	if err != nil {
+		observed, observeErr := s.Store.Resolve(ctx, machine.ID)
+		if observeErr == nil && transitionStateApplied(observed, change) {
+			return observed, nil
+		}
 		return domain.Machine{}, runtimeDisagreement(machine.Name, "resume", "frozen", "running", err)
 	}
 	return updated, nil
+}
+
+func transitionStateApplied(machine domain.Machine, change transitionChange) bool {
+	if machine.State != change.target.ResultState {
+		return false
+	}
+	if change.target.ResultState == domain.MachineStopped {
+		return machine.Runtime == nil
+	}
+	return machine.Runtime != nil
 }
 
 func (s transitionService) execute(ctx context.Context, change transitionChange) (domain.Machine, error) {

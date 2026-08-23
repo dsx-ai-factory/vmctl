@@ -3,13 +3,10 @@
 package network
 
 import (
-	"errors"
-	"fmt"
-	"reflect"
+	"context"
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/action"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
 	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
 	"github.com/awrenn/vm/internal/domain"
@@ -47,17 +44,14 @@ func newExportRecoveryFixture(t *testing.T) exportRecoveryFixture {
 	return exportRecoveryFixture{store: store, client: client, service: service, network: network}
 }
 
-func (f exportRecoveryFixture) assertConverged(t *testing.T, result ExportResult) {
+func (f exportRecoveryFixture) assertConverged(t *testing.T) {
 	t.Helper()
-	if result.Export.ID != "export-id" || result.Export.DesiredState != domain.ExportVisible || result.Export.OperationState != domain.ExportReady {
-		t.Fatalf("export result = %#v", result.Export)
-	}
 	saved, err := f.store.NetworkExport(t.Context(), f.network.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved != result.Export {
-		t.Fatalf("saved export = %#v, want %#v", saved, result.Export)
+	if saved.ID != "export-id" || saved.DesiredState != domain.ExportVisible || saved.OperationState != domain.ExportReady {
+		t.Fatalf("saved export = %#v", saved)
 	}
 	observed, err := f.client.ObserveExport(t.Context(), f.network.NamespacePID, ipExport(f.network, saved))
 	if err != nil || observed.State != toolip.ExportPresent {
@@ -66,52 +60,24 @@ func (f exportRecoveryFixture) assertConverged(t *testing.T, result ExportResult
 }
 
 func TestExportServiceRecoversAfterEveryDiscoveredAction(t *testing.T) {
-	baseline := newExportRecoveryFixture(t)
-	discovery := recoverymatrix.NewRecorder()
-	result, err := baseline.service.Export(action.WithController(t.Context(), discovery), baseline.network)
-	if err != nil {
-		t.Fatal(err)
-	}
-	baseline.assertConverged(t, result)
-
-	wantPlan := []string{
-		"add network export state",
-		toolip.DescribeExportCreateVeth,
-		toolip.DescribeExportEnterNamespace,
-		toolip.DescribeExportIdentifyHost,
-		toolip.DescribeExportMovePeer,
-		toolip.DescribeExportIdentifyPeer,
-		toolip.DescribeExportAttachPeer,
-		toolip.DescribeExportEnableHost,
-		toolip.DescribeExportLeaveNamespace,
-		"update network export state",
-	}
-	gotPlan := discovery.Plan()
-	if !reflect.DeepEqual(gotPlan, wantPlan) {
-		t.Fatalf("discovered plan = %#v, want %#v", gotPlan, wantPlan)
-	}
-
-	for index, description := range discovery.Plan() {
-		for _, phase := range []recoverymatrix.Phase{recoverymatrix.Before, recoverymatrix.After} {
-			name := fmt.Sprintf("%02d-%s-%s", index+1, description, phase)
-			t.Run(name, func(t *testing.T) {
-				fixture := newExportRecoveryFixture(t)
-				injected := errors.New("injected action failure")
-				controller := recoverymatrix.NewInjector(recoverymatrix.Injection{
-					Occurrence: index + 1, Phase: phase, Err: injected,
-				})
-				_, firstErr := fixture.service.Export(action.WithController(t.Context(), controller), fixture.network)
-				if !errors.Is(firstErr, injected) {
-					t.Fatalf("first Export() error = %v, want injected failure", firstErr)
-				}
-
-				retryController := recoverymatrix.NewRecorder()
-				retried, retryErr := fixture.service.Export(action.WithController(t.Context(), retryController), fixture.network)
-				if retryErr != nil {
-					t.Fatalf("retry Export() error = %v; first trace = %#v; retry trace = %#v", retryErr, controller.Events(), retryController.Events())
-				}
-				fixture.assertConverged(t, retried)
-			})
-		}
-	}
+	recoverymatrix.Exercise(t, recoverymatrix.Scenario[exportRecoveryFixture]{
+		New: newExportRecoveryFixture,
+		Run: func(ctx context.Context, fixture exportRecoveryFixture) error {
+			_, err := fixture.service.Export(ctx, fixture.network)
+			return err
+		},
+		Verify: func(t *testing.T, fixture exportRecoveryFixture) { fixture.assertConverged(t) },
+		WantPlan: []string{
+			"add network export state",
+			toolip.DescribeExportCreateVeth,
+			toolip.DescribeExportEnterNamespace,
+			toolip.DescribeExportIdentifyHost,
+			toolip.DescribeExportMovePeer,
+			toolip.DescribeExportIdentifyPeer,
+			toolip.DescribeExportAttachPeer,
+			toolip.DescribeExportEnableHost,
+			toolip.DescribeExportLeaveNamespace,
+			"update network export state",
+		},
+	})
 }
