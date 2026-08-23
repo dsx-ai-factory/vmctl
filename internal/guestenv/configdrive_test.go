@@ -65,7 +65,7 @@ func TestRenderUserDataWritesEnvironmentBeforeHook(t *testing.T) {
 }
 
 func TestCreateConfigDrive(t *testing.T) {
-	path, err := CreateConfigDrive(t.TempDir(), "machine-id", map[string]string{"DHCP_CIDR": "10.0.0.0/8"})
+	path, err := CreateConfigDrive(t.Context(), t.TempDir(), "machine-id", map[string]string{"DHCP_CIDR": "10.0.0.0/8"})
 	if err != nil {
 		t.Fatal(err)
 	}

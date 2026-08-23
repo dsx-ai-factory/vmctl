@@ -29,7 +29,7 @@ func (s *Store) ConfigurePowerBinding(ctx context.Context, bmcMachineID, targetM
 	if targetMachineID != "" && bmcMachineID == targetMachineID {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power binding is invalid", Fields: []diagnostic.Field{{Label: "reason", Value: "a BMC cannot control itself"}}, Cause: ErrPowerSelfBinding}
 	}
-	return s.write(ctx, func(conn *sql.Conn) error {
+	return s.write(ctx, "configure BMC power binding state", func(conn *sql.Conn) error {
 		if targetMachineID == "" {
 			if _, err := conn.ExecContext(ctx, `DELETE FROM power_bindings WHERE bmc_machine_id = ?`, bmcMachineID); err != nil {
 				return fmt.Errorf("remove BMC power binding: %w", err)

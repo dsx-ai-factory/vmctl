@@ -3,6 +3,7 @@ package vmworker
 import (
 	"context"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/subprocess"
 )
@@ -19,9 +20,11 @@ func NewLive() *Live { return &Live{} }
 
 func (*Live) Output(ctx context.Context, executable, stateDirectory string, arguments []string) ([]byte, error) {
 	workerArguments := append([]string{"--state-dir", stateDirectory}, arguments...)
-	output, err := subprocess.Output(ctx, subprocess.Spec{
-		Operation: "execute BMC power worker", Executable: executable,
-		Arguments: workerArguments, Environment: []string{childEnvironment},
+	output, err := action.DoValue(ctx, "execute BMC power worker", func() ([]byte, error) {
+		return subprocess.Output(ctx, subprocess.Spec{
+			Operation: "execute BMC power worker", Executable: executable,
+			Arguments: workerArguments, Environment: []string{childEnvironment},
+		})
 	})
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm worker process failed", Fields: []diagnostic.Field{{Label: "operation", Value: "BMC power"}}, Cause: err, CauseSensitive: true}

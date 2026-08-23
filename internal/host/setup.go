@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/awrenn/vm/internal/action"
 	toolacl "github.com/awrenn/vm/internal/clients/acl"
 	toolapparmor "github.com/awrenn/vm/internal/clients/apparmor"
 	toolapt "github.com/awrenn/vm/internal/clients/apt"
@@ -283,17 +284,17 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		if err != nil {
 			return hostPathError("current vm executable cannot be read", executable, err)
 		}
-		if err := m.installFile("/usr/local/bin/vm", data, 0o755); err != nil {
+		if err := m.installFile(ctx, "install vm executable", "/usr/local/bin/vm", data, 0o755); err != nil {
 			return hostPathError("vm executable could not be installed", "/usr/local/bin/vm", err)
 		}
 	}
 	if !appArmorABI4Available {
-		if err := m.removeFile(profilePath); err != nil {
+		if err := m.removeFile(ctx, "remove obsolete AppArmor profile", profilePath); err != nil {
 			return hostPathError("obsolete AppArmor profile could not be removed", profilePath, err)
 		}
 	} else {
 		profile := appArmorProfile(profileName, attachment)
-		if err := m.installFile(profilePath, []byte(profile), 0o644); err != nil {
+		if err := m.installFile(ctx, "install AppArmor profile", profilePath, []byte(profile), 0o644); err != nil {
 			return hostPathError("AppArmor profile could not be installed", profilePath, err)
 		}
 		appArmor := m.appArmor()
@@ -389,7 +390,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 	}
 	rule := strings.ReplaceAll(udevRule, "@VM_UID@", strconv.Itoa(uid))
 	rulePath := fmt.Sprintf("/etc/udev/rules.d/70-vm-uaccess-%d.rules", uid)
-	if err := m.installFile(rulePath, []byte(rule), 0o644); err != nil {
+	if err := m.installFile(ctx, "install udev device ACL rule", rulePath, []byte(rule), 0o644); err != nil {
 		return hostPathError("device ACL rule could not be installed", rulePath, err)
 	}
 	if err := m.udev().ReloadRules(ctx); err != nil {
@@ -604,7 +605,13 @@ func hostPathError(summary, path string, cause error) error {
 	}
 }
 
-func (m *SetupManager) installFile(path string, data []byte, mode os.FileMode) (returnErr error) {
+func (m *SetupManager) installFile(ctx context.Context, description, path string, data []byte, mode os.FileMode) error {
+	return action.Do(ctx, description, func() error {
+		return m.installFileAtomic(path, data, mode)
+	})
+}
+
+func (m *SetupManager) installFileAtomic(path string, data []byte, mode os.FileMode) (returnErr error) {
 	path = m.target(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -634,12 +641,14 @@ func (m *SetupManager) installFile(path string, data []byte, mode os.FileMode) (
 	return os.Rename(temporary, path)
 }
 
-func (m *SetupManager) removeFile(path string) error {
-	err := os.Remove(m.target(path))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+func (m *SetupManager) removeFile(ctx context.Context, description, path string) error {
+	return action.Do(ctx, description, func() error {
+		err := os.Remove(m.target(path))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	})
 }
 
 func (m *SetupManager) appArmorABI4Available() (bool, error) {

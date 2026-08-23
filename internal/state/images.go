@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
@@ -51,17 +52,30 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	if !info.Mode().IsRegular() {
 		return domain.Image{}, builtArtifactError(image.DiskPath, "expected a regular file", nil)
 	}
-	if err := os.MkdirAll(filepath.Join(s.dir, "images"), 0o700); err != nil {
+	imageStorage := filepath.Join(s.dir, "images")
+	if err := action.Do(ctx, "create image storage directory", func() error {
+		return os.MkdirAll(imageStorage, 0o700)
+	}); err != nil {
 		return domain.Image{}, fmt.Errorf("create image storage: %w", err)
 	}
-	temporary, err := os.MkdirTemp(filepath.Join(s.dir, "images"), ".publish-")
+	temporary, err := action.DoValue(ctx, "create temporary image publication directory", func() (string, error) {
+		return os.MkdirTemp(imageStorage, ".publish-")
+	})
 	if err != nil {
+		if temporary != "" {
+			err = diagnostic.WithRelated(err, action.Do(context.WithoutCancel(ctx), "remove unacknowledged image publication directory", func() error {
+				return os.RemoveAll(temporary)
+			}))
+		}
 		return domain.Image{}, fmt.Errorf("create temporary image storage: %w", err)
 	}
 	cleanup := true
 	defer func() {
 		if cleanup {
-			if cleanupErr := os.RemoveAll(temporary); cleanupErr != nil {
+			cleanupErr := action.Do(context.WithoutCancel(ctx), "remove temporary image publication directory", func() error {
+				return os.RemoveAll(temporary)
+			})
+			if cleanupErr != nil {
 				failure := imageStorageCleanupError(temporary, cleanupErr)
 				if returnErr == nil {
 					returnErr = failure
@@ -117,11 +131,15 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	finalDirectory := filepath.Join(s.dir, "images", strings.TrimPrefix(image.Hash, "sha256:"))
 	image.DiskPath = filepath.Join(finalDirectory, filepath.Base(temporaryDisk))
 	image.Managed = true
-	if err := syncDirectory(temporary); err != nil {
+	if err := action.Do(ctx, "sync temporary image publication", func() error {
+		return syncDirectory(temporary)
+	}); err != nil {
 		return domain.Image{}, err
 	}
 	createdArtifact := false
-	if err := os.Rename(temporary, finalDirectory); err != nil {
+	if err := action.Do(ctx, "publish immutable image artifact", func() error {
+		return os.Rename(temporary, finalDirectory)
+	}); err != nil {
 		if _, statErr := os.Stat(finalDirectory); statErr != nil {
 			return domain.Image{}, fmt.Errorf("publish image directory: %w", err)
 		}
@@ -132,9 +150,13 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 		createdArtifact = true
 		cleanup = false
 	}
-	if err := syncDirectory(filepath.Join(s.dir, "images")); err != nil {
+	if err := action.Do(ctx, "sync published image storage", func() error {
+		return syncDirectory(imageStorage)
+	}); err != nil {
 		if createdArtifact {
-			err = diagnostic.WithRelated(err, removePublishedImage(finalDirectory))
+			err = diagnostic.WithRelated(err, action.Do(context.WithoutCancel(ctx), "roll back published image artifact", func() error {
+				return removePublishedImage(finalDirectory)
+			}))
 		}
 		return domain.Image{}, err
 	}
@@ -146,7 +168,9 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	}
 	if addErr != nil {
 		if createdArtifact {
-			addErr = diagnostic.WithRelated(addErr, removePublishedImage(finalDirectory))
+			addErr = diagnostic.WithRelated(addErr, action.Do(context.WithoutCancel(ctx), "roll back published image artifact", func() error {
+				return removePublishedImage(finalDirectory)
+			}))
 		}
 		return domain.Image{}, addErr
 	}
@@ -277,7 +301,7 @@ func (e *ImageInUseError) Error() string {
 func (e *ImageInUseError) Unwrap() error { return ErrImageInUse }
 
 func (s *Store) AddImage(ctx context.Context, image domain.Image) error {
-	return s.write(ctx, func(conn *sql.Conn) error {
+	return s.write(ctx, "add image state", func(conn *sql.Conn) error {
 		return addImageVersion(ctx, conn, image)
 	})
 }
@@ -286,7 +310,7 @@ func (s *Store) AddImage(ctx context.Context, image domain.Image) error {
 // transaction that publishes the new catalog version. CheckImageBuild remains
 // the early, read-only preflight; this is the authoritative apply-time check.
 func (s *Store) addBuiltImage(ctx context.Context, image domain.Image) error {
-	return s.write(ctx, func(conn *sql.Conn) error {
+	return s.write(ctx, "add built image state", func(conn *sql.Conn) error {
 		images, err := listImages(ctx, conn)
 		if err != nil {
 			return err
@@ -307,7 +331,7 @@ func (s *Store) addBuiltImage(ctx context.Context, image domain.Image) error {
 // the artifact already selected by that name.
 func (s *Store) AddImportedImage(ctx context.Context, image domain.Image, replace bool) (bool, error) {
 	added := false
-	err := s.write(ctx, func(conn *sql.Conn) error {
+	err := s.write(ctx, "add imported image state", func(conn *sql.Conn) error {
 		if err := validateImageArtifactCollision(ctx, conn, image); err != nil {
 			return err
 		}
@@ -472,7 +496,7 @@ func (s *Store) InspectImageRemoval(ctx context.Context, target string) ([]domai
 // transaction, then invokes check before deleting any catalog record.
 func (s *Store) RemoveImageIf(ctx context.Context, target string, check func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error) {
 	var removed []domain.Image
-	err := s.write(ctx, func(conn *sql.Conn) error {
+	err := s.write(ctx, "remove image state", func(conn *sql.Conn) error {
 		images, err := listImages(ctx, conn)
 		if err != nil {
 			return err
@@ -548,7 +572,7 @@ func (s *Store) InspectImagePrune(ctx context.Context) ([]domain.Image, error) {
 // invokes check before deleting any version.
 func (s *Store) PruneImagesIf(ctx context.Context, check func([]domain.Image) error) ([]domain.Image, error) {
 	var removed []domain.Image
-	err := s.write(ctx, func(conn *sql.Conn) error {
+	err := s.write(ctx, "prune image state", func(conn *sql.Conn) error {
 		images, err := listImages(ctx, conn)
 		if err != nil {
 			return err

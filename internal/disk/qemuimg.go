@@ -6,9 +6,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/awrenn/vm/internal/action"
+	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
 )
 
 type Cloner interface {
@@ -25,7 +26,9 @@ func NewCloner(client toolqemuimg.Client) ClonerService {
 }
 
 func (q ClonerService) Copy(ctx context.Context, source, machineDir string) (string, error) {
-	if err := os.MkdirAll(machineDir, 0o700); err != nil {
+	if err := action.Do(ctx, "create machine storage directory", func() error {
+		return os.MkdirAll(machineDir, 0o700)
+	}); err != nil {
 		return "", diskPathError("machine storage directory cannot be created", machineDir, err)
 	}
 	destination := filepath.Join(machineDir, "disk.qcow2")
@@ -36,7 +39,9 @@ func (q ClonerService) Copy(ctx context.Context, source, machineDir string) (str
 }
 
 func (q ClonerService) Clone(ctx context.Context, image domain.Image, machineDir string) (string, error) {
-	if err := os.MkdirAll(machineDir, 0o700); err != nil {
+	if err := action.Do(ctx, "create machine storage directory", func() error {
+		return os.MkdirAll(machineDir, 0o700)
+	}); err != nil {
 		return "", diskPathError("machine storage directory cannot be created", machineDir, err)
 	}
 	destination := filepath.Join(machineDir, "disk.qcow2")

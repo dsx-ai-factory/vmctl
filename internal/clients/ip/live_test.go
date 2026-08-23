@@ -216,6 +216,54 @@ func TestLivePublishesExportThroughSemanticRequest(t *testing.T) {
 	}
 }
 
+func TestLivePublishExportSurfacesEveryMockedIPRouteFailure(t *testing.T) {
+	operations := []string{
+		"create network export",
+		"identify host network export",
+		"move network export peer",
+		"identify network export peer",
+		"attach network export peer",
+		"enable host network export",
+	}
+	for index, operation := range operations {
+		t.Run(operation, func(t *testing.T) {
+			failure := &subprocess.Failure{
+				Err:    syscall.EPERM,
+				Output: "RTNETLINK answers: Operation not permitted\n",
+			}
+			runner := &recordingCommandRunner{failAt: index + 1, err: failure}
+			client := &Live{
+				runner: runner,
+				enter: func(context.Context, int) (int, func() error, error) {
+					return 5252, func() error { return nil }, nil
+				},
+			}
+			err := client.PublishExport(t.Context(), 4242, Export{
+				HostInterface: "vmxhost", NetworkInterface: "vmxpeer",
+				HostMAC: "02:00:00:00:00:01", Bridge: "vmbtest",
+				Alias: "vm-export:test", MTU: 1500,
+			})
+			var surfaced *subprocess.Failure
+			if !errors.As(err, &surfaced) || surfaced != failure || !errors.Is(err, syscall.EPERM) {
+				t.Fatalf("PublishExport() error = %T %v, want mocked subprocess failure", err, err)
+			}
+			if got := runner.specs[index].Operation; got != operation {
+				t.Fatalf("failed command operation = %q, want %q", got, operation)
+			}
+			if index == 0 {
+				if len(runner.specs) != 1 {
+					t.Fatalf("commands after failed create = %#v, want no rollback of an uncreated link", runner.specs)
+				}
+				return
+			}
+			last := runner.specs[len(runner.specs)-1]
+			if last.Operation != "rollback network export" || strings.Join(last.Arguments, " ") != "link delete vmxhost" {
+				t.Fatalf("rollback command = %#v", last)
+			}
+		})
+	}
+}
+
 func TestLivePublishRollsBackHostLinkAfterFailure(t *testing.T) {
 	cause := errors.New("move failed")
 	runner := &recordingCommandRunner{failAt: 3, err: cause}

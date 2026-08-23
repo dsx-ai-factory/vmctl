@@ -59,7 +59,7 @@ func (p SSHProvider) Check(ctx context.Context, machine domain.Machine, spec dom
 		}
 		return closeProbeResource(domain.ProbeObservation{Status: domain.ProbeHealthy, Detail: "SSH banner received"}, nil, conn, "SSH readiness connection")
 	}
-	managedIdentity, err := identity.Ensure(filepath.Join(p.StateDir, "ssh"))
+	managedIdentity, err := identity.Ensure(ctx, filepath.Join(p.StateDir, "ssh"))
 	if err != nil {
 		return domain.ProbeObservation{Status: domain.ProbeUnavailable, Detail: "managed SSH identity is unavailable"}, &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "managed SSH identity is unavailable for readiness check",

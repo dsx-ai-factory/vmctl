@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 )
@@ -137,7 +138,9 @@ func (s destructionService) execute(ctx context.Context, change destructionChang
 	if removeStorage == nil {
 		removeStorage = os.RemoveAll
 	}
-	if err := removeStorage(change.storagePath); err != nil {
+	if err := action.Do(ctx, "remove machine storage", func() error {
+		return removeStorage(change.storagePath)
+	}); err != nil {
 		return domain.Machine{}, deletedMachineStorageError(removed, change.storagePath, err)
 	}
 	return removed, nil

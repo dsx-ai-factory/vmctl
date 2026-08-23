@@ -30,7 +30,7 @@ func TestMachineServiceClonesMachine(t *testing.T) {
 	createdAt := time.Date(2026, time.August, 18, 19, 0, 0, 0, time.UTC)
 	service.cloning.newID = func() (string, error) { return cloneTargetID, nil }
 	service.cloning.now = func() time.Time { return createdAt }
-	service.cloning.createConfigDrive = func(machineDir, machineID string, env map[string]string) (string, error) {
+	service.cloning.createConfigDrive = func(_ context.Context, machineDir, machineID string, env map[string]string) (string, error) {
 		if machineDir != filepath.Join(store.Dir(), "machines", cloneTargetID) || machineID != cloneTargetID {
 			t.Fatalf("config drive target = %q, %q", machineDir, machineID)
 		}
@@ -121,7 +121,7 @@ func TestMachineServiceRejectsSourceChangeDuringCloneStoragePreparation(t *testi
 	disk := &cloneDisk{path: filepath.Join(base.Dir(), "machines", cloneTargetID, "disk.qcow2")}
 	service := NewMachineService(store, disk, nil, nil)
 	service.cloning.newID = func() (string, error) { return cloneTargetID, nil }
-	service.cloning.createConfigDrive = func(machineDir, _ string, _ map[string]string) (string, error) {
+	service.cloning.createConfigDrive = func(_ context.Context, machineDir, _ string, _ map[string]string) (string, error) {
 		return filepath.Join(machineDir, "config-drive.img"), nil
 	}
 	_, err := service.Clone(t.Context(), CloneRequest{Source: source.ID, Name: "copy"})

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/clients/qemuimg"
 )
 
@@ -93,14 +94,16 @@ func (c *Client) CreateOverlay(ctx context.Context, request qemuimg.OverlayReque
 		return err
 	}
 	fault := c.begin(qemuimg.OperationCreateOverlay, &request, nil)
-	if err := fault.at(BeforeEffect); err != nil {
-		return err
-	}
-	c.artifacts[request.Destination] = Artifact{
-		Path: request.Destination, Format: request.Format,
-		BackingPath: request.BackingPath, BackingFormat: request.BackingFormat,
-	}
-	return fault.at(AfterEffect)
+	return action.Do(ctx, "create QEMU image overlay", func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		c.artifacts[request.Destination] = Artifact{
+			Path: request.Destination, Format: request.Format,
+			BackingPath: request.BackingPath, BackingFormat: request.BackingFormat,
+		}
+		return fault.at(AfterEffect)
+	})
 }
 
 func (c *Client) Convert(ctx context.Context, request qemuimg.ConvertRequest) error {
@@ -110,13 +113,15 @@ func (c *Client) Convert(ctx context.Context, request qemuimg.ConvertRequest) er
 		return err
 	}
 	fault := c.begin(qemuimg.OperationConvert, nil, &request)
-	if err := fault.at(BeforeEffect); err != nil {
-		return err
-	}
-	c.artifacts[request.Destination] = Artifact{
-		Path: request.Destination, Format: request.Format, Source: request.Source,
-	}
-	return fault.at(AfterEffect)
+	return action.Do(ctx, "convert QEMU image", func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		c.artifacts[request.Destination] = Artifact{
+			Path: request.Destination, Format: request.Format, Source: request.Source,
+		}
+		return fault.at(AfterEffect)
+	})
 }
 
 type selectedFault struct {

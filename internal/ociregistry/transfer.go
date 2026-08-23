@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	vmimage "github.com/awrenn/vm/internal/image"
@@ -137,7 +138,9 @@ func (s TransferService) Push(ctx context.Context, request PushRequest) (_ Metad
 		return Metadata{}, credentialError("registry credentials could not be loaded", request.Reference.Context().RegistryStr(), err)
 	}
 	observe(request.Progress, TransferProgress{Phase: TransferPushing, Target: request.Target, Reference: request.Reference.Name()})
-	metadata, err := transport.Push(operationContext, request.Reference, artifactPath, image.Hash, image.Arch, request.Replace)
+	metadata, err := action.DoValue(operationContext, "publish image to OCI registry", func() (Metadata, error) {
+		return transport.Push(operationContext, request.Reference, artifactPath, image.Hash, image.Arch, request.Replace)
+	})
 	if err != nil {
 		return Metadata{}, operationError("image could not be pushed", request.Reference, err)
 	}
@@ -170,7 +173,9 @@ func (s TransferService) Pull(ctx context.Context, request PullRequest) (_ PullR
 	}
 	observe(request.Progress, TransferProgress{Phase: TransferPulling, Reference: request.Reference.Name()})
 	artifactPath := filepath.Join(temporary, "image.vmi")
-	metadata, err := transport.Pull(operationContext, request.Reference, artifactPath)
+	metadata, err := action.DoValue(operationContext, "download image from OCI registry", func() (Metadata, error) {
+		return transport.Pull(operationContext, request.Reference, artifactPath)
+	})
 	if err != nil {
 		return PullResult{}, operationError("image could not be pulled", request.Reference, err)
 	}

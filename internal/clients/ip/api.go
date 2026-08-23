@@ -13,7 +13,7 @@ import (
 
 type Client interface {
 	StartNamespace(context.Context, string) (int, error)
-	StopNamespace(int) error
+	StopNamespace(context.Context, int) error
 	ObserveNamespace(int, string) (NamespaceObservation, error)
 	EnsureBridge(context.Context, int, Bridge) error
 	DeleteBridge(context.Context, int, string) error
@@ -63,6 +63,37 @@ const (
 	ExportPartial  ExportState = "partial"
 	ExportConflict ExportState = "conflict"
 )
+
+func DescribeOperation(operation Operation) string {
+	switch operation {
+	case OperationStartNamespace:
+		return "start network namespace anchor"
+	case OperationStopNamespace:
+		return "stop network namespace anchor"
+	case OperationEnsureBridge:
+		return "configure network bridge"
+	case OperationDeleteBridge:
+		return "delete network bridge"
+	case OperationEnsureTap:
+		return "configure TAP interface"
+	case OperationDeleteTap:
+		return "delete TAP interface"
+	case OperationOpenTap:
+		return "open TAP interface"
+	case OperationPublishExport:
+		return "publish network export"
+	case OperationHideExport:
+		return "delete network export"
+	case OperationEnsureWGLink:
+		return "configure WireGuard network link"
+	case OperationEnsureVXLAN:
+		return "configure VXLAN network link"
+	case OperationRemoveLink:
+		return "remove owned network link"
+	default:
+		return "perform network mutation"
+	}
+}
 
 type ExportObservation struct {
 	State             ExportState
@@ -128,6 +159,18 @@ const (
 	OperationEnsureVXLAN      Operation = "ip.ensure-vxlan"
 	OperationObserveOverlay   Operation = "ip.observe-overlay"
 	OperationRemoveLink       Operation = "ip.remove-owned-link"
+)
+
+const (
+	DescribeExportCreateVeth     = "create network export veth"
+	DescribeExportEnterNamespace = "enter network export namespace"
+	DescribeExportIdentifyHost   = "identify host network export"
+	DescribeExportMovePeer       = "move network export peer"
+	DescribeExportIdentifyPeer   = "identify network export peer"
+	DescribeExportAttachPeer     = "attach network export peer"
+	DescribeExportEnableHost     = "enable host network export"
+	DescribeExportLeaveNamespace = "leave network export namespace"
+	DescribeExportRollback       = "roll back network export veth"
 )
 
 var ErrNotInstalled = errors.New("required Linux networking tool is not installed")

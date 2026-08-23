@@ -2,6 +2,7 @@ package ociregistry
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/google/go-containerregistry/pkg/authn"
 )
 
@@ -41,7 +43,7 @@ func (s CredentialStore) Load(registry string) (Credential, bool, error) {
 	return credential, ok, nil
 }
 
-func (s CredentialStore) Save(registry string, credential Credential) error {
+func (s CredentialStore) Save(ctx context.Context, registry string, credential Credential) error {
 	contents, err := s.read()
 	if err != nil {
 		return err
@@ -51,10 +53,10 @@ func (s CredentialStore) Save(registry string, credential Credential) error {
 	}
 	contents.Version = 1
 	contents.Registries[registry] = credential
-	return s.write(contents)
+	return action.Do(ctx, "publish registry credentials", func() error { return s.write(contents) })
 }
 
-func (s CredentialStore) Delete(registry string) (bool, error) {
+func (s CredentialStore) Delete(ctx context.Context, registry string) (bool, error) {
 	contents, err := s.read()
 	if err != nil {
 		return false, err
@@ -63,7 +65,7 @@ func (s CredentialStore) Delete(registry string) (bool, error) {
 		return false, nil
 	}
 	delete(contents.Registries, registry)
-	return true, s.write(contents)
+	return true, action.Do(ctx, "publish registry credential removal", func() error { return s.write(contents) })
 }
 
 func (s CredentialStore) read() (credentialFile, error) {

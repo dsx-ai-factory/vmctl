@@ -10,9 +10,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/subprocess"
 )
@@ -58,7 +60,24 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 	if ok {
 		command.SysProcAttr.Credential = credential
 	}
-	if err := command.Start(); err != nil {
+	started := false
+	if err := action.Do(ctx, "start network namespace anchor", func() error {
+		startErr := command.Start()
+		started = startErr == nil
+		return startErr
+	}); err != nil {
+		if started {
+			stopErr := action.Do(context.WithoutCancel(ctx), "stop unacknowledged network namespace anchor", func() error {
+				killErr := command.Process.Kill()
+				waitErr := command.Wait()
+				var exitErr *exec.ExitError
+				if errors.As(waitErr, &exitErr) {
+					waitErr = nil
+				}
+				return errors.Join(killErr, waitErr)
+			})
+			err = errors.Join(err, stopErr)
+		}
 		return 0, &StartError{
 			Executable: command.Args[0],
 			Missing:    errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist),
@@ -85,7 +104,9 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 		}
 		select {
 		case <-ctx.Done():
-			killErr := syscall.Kill(pid, syscall.SIGTERM)
+			killErr := action.Do(context.WithoutCancel(ctx), "stop canceled network namespace anchor", func() error {
+				return syscall.Kill(pid, syscall.SIGTERM)
+			})
 			return 0, namespaceStartCancellationError(command.Args[0], ctx.Err(), killErr)
 		case waitErr := <-waitResult:
 			return 0, &StartError{Executable: command.Args[0], Policy: true, Cause: waitErr}
@@ -124,11 +145,14 @@ func parseInvokingUserCredential(effectiveUID int, rawUID, rawGID string) (*sysc
 	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, true, nil
 }
 
-func (c *Live) StopNamespace(pid int) error {
+func (c *Live) StopNamespace(ctx context.Context, pid int) error {
 	if pid < 1 {
 		return nil
 	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+	err := action.Do(ctx, "stop network namespace anchor", func() error {
+		return syscall.Kill(pid, syscall.SIGTERM)
+	})
+	if err != nil && err != syscall.ESRCH {
 		return err
 	}
 	return nil
@@ -213,7 +237,9 @@ func (c *Live) inNamespace(ctx context.Context, pid int, operation, command stri
 	}
 	arguments = append(arguments, "--net", "--", command)
 	arguments = append(arguments, args...)
-	return c.commandRunner().Run(ctx, subprocess.Spec{Operation: operation, Executable: "nsenter", Arguments: arguments})
+	return action.Do(ctx, operation, func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{Operation: operation, Executable: "nsenter", Arguments: arguments})
+	})
 }
 
 func (c *Live) ObserveExport(ctx context.Context, pid int, export Export) (ExportObservation, error) {
@@ -316,16 +342,32 @@ esac
 
 func (c *Live) PublishExport(ctx context.Context, pid int, export Export) (returnErr error) {
 	runner := c.commandRunner()
-	if err := runner.Run(ctx, subprocess.Spec{Operation: "create network export", Executable: "ip", Arguments: []string{
-		"link", "add", "name", export.HostInterface, "address", export.HostMAC, "mtu", strconv.Itoa(export.MTU),
-		"type", "veth", "peer", "name", export.NetworkInterface,
-	}}); err != nil {
+	rollbackExport := func(ctx context.Context) error {
+		return action.Do(ctx, DescribeExportRollback, func() error {
+			return runner.Run(ctx, subprocess.Spec{Operation: "rollback network export", Executable: "ip", Arguments: []string{"link", "delete", export.HostInterface}})
+		})
+	}
+	created := false
+	err := action.Do(ctx, DescribeExportCreateVeth, func() error {
+		runErr := runner.Run(ctx, subprocess.Spec{Operation: "create network export", Executable: "ip", Arguments: []string{
+			"link", "add", "name", export.HostInterface, "address", export.HostMAC, "mtu", strconv.Itoa(export.MTU),
+			"type", "veth", "peer", "name", export.NetworkInterface,
+		}})
+		created = runErr == nil
+		return runErr
+	})
+	if err != nil {
+		if created {
+			if rollbackErr := rollbackExport(context.WithoutCancel(ctx)); rollbackErr != nil {
+				return diagnostic.WithRelated(err, fmt.Errorf("rollback network export: %w", rollbackErr))
+			}
+		}
 		return err
 	}
 	rollback := true
 	defer func() {
 		if rollback {
-			if err := runner.Run(context.WithoutCancel(ctx), subprocess.Spec{Operation: "rollback network export", Executable: "ip", Arguments: []string{"link", "delete", export.HostInterface}}); err != nil {
+			if err := rollbackExport(context.WithoutCancel(ctx)); err != nil {
 				returnErr = diagnostic.WithRelated(returnErr, fmt.Errorf("rollback network export: %w", err))
 			}
 		}
@@ -334,41 +376,76 @@ func (c *Live) PublishExport(ctx context.Context, pid int, export Export) (retur
 	if enter == nil {
 		enter = enterNamespace
 	}
-	entryPID, cleanup, err := enter(ctx, pid)
+	type namespaceEntry struct {
+		pid     int
+		cleanup func() error
+	}
+	entry, err := action.DoValue(ctx, DescribeExportEnterNamespace, func() (namespaceEntry, error) {
+		entryPID, cleanup, enterErr := enter(ctx, pid)
+		return namespaceEntry{pid: entryPID, cleanup: cleanup}, enterErr
+	})
 	if err != nil {
+		if entry.cleanup != nil {
+			cleanup := onceError(entry.cleanup)
+			cleanupErr := action.Do(context.WithoutCancel(ctx), DescribeExportLeaveNamespace, cleanup)
+			if cleanupErr != nil {
+				if retryErr := action.Do(context.WithoutCancel(ctx), DescribeExportLeaveNamespace, cleanup); retryErr != nil && !errors.Is(cleanupErr, retryErr) {
+					cleanupErr = errors.Join(cleanupErr, retryErr)
+				}
+			}
+			return errors.Join(err, namespaceEntryCleanupError(cleanupErr))
+		}
 		return err
 	}
+	entryPID, cleanup := entry.pid, entry.cleanup
+	cleanup = onceError(cleanup)
 	cleaned := false
 	defer func() {
 		if !cleaned {
-			returnErr = diagnostic.WithRelated(returnErr, namespaceEntryCleanupError(cleanup()))
+			cleanupErr := action.Do(context.WithoutCancel(ctx), DescribeExportLeaveNamespace, cleanup)
+			if cleanupErr != nil && !errors.Is(returnErr, cleanupErr) {
+				returnErr = diagnostic.WithRelated(returnErr, namespaceEntryCleanupError(cleanupErr))
+			}
 		}
 	}()
-	commands := []subprocess.Spec{
-		{Operation: "identify host network export", Executable: "ip", Arguments: []string{"link", "set", "dev", export.HostInterface, "alias", export.Alias}},
-		{Operation: "move network export peer", Executable: "ip", Arguments: []string{"link", "set", "dev", export.NetworkInterface, "netns", strconv.Itoa(entryPID)}},
+	commands := []struct {
+		action string
+		spec   subprocess.Spec
+	}{
+		{action: DescribeExportIdentifyHost, spec: subprocess.Spec{Operation: "identify host network export", Executable: "ip", Arguments: []string{"link", "set", "dev", export.HostInterface, "alias", export.Alias}}},
+		{action: DescribeExportMovePeer, spec: subprocess.Spec{Operation: "move network export peer", Executable: "ip", Arguments: []string{"link", "set", "dev", export.NetworkInterface, "netns", strconv.Itoa(entryPID)}}},
 	}
 	for _, command := range commands {
-		if err := runner.Run(ctx, command); err != nil {
+		if err := action.Do(ctx, command.action, func() error { return runner.Run(ctx, command.spec) }); err != nil {
 			return err
 		}
 	}
-	if err := c.inNamespace(ctx, entryPID, "identify network export peer", "ip", "link", "set", "dev", export.NetworkInterface, "alias", export.Alias); err != nil {
+	if err := c.inNamespace(ctx, entryPID, DescribeExportIdentifyPeer, "ip", "link", "set", "dev", export.NetworkInterface, "alias", export.Alias); err != nil {
 		return err
 	}
-	if err := c.inNamespace(ctx, entryPID, "attach network export peer", "ip", "link", "set", "dev", export.NetworkInterface, "mtu", strconv.Itoa(export.MTU), "master", export.Bridge, "up"); err != nil {
+	if err := c.inNamespace(ctx, entryPID, DescribeExportAttachPeer, "ip", "link", "set", "dev", export.NetworkInterface, "mtu", strconv.Itoa(export.MTU), "master", export.Bridge, "up"); err != nil {
 		return err
 	}
-	if err := runner.Run(ctx, subprocess.Spec{Operation: "enable host network export", Executable: "ip", Arguments: []string{"link", "set", "dev", export.HostInterface, "up"}}); err != nil {
+	if err := action.Do(ctx, DescribeExportEnableHost, func() error {
+		return runner.Run(ctx, subprocess.Spec{Operation: "enable host network export", Executable: "ip", Arguments: []string{"link", "set", "dev", export.HostInterface, "up"}})
+	}); err != nil {
 		return err
 	}
-	if err := cleanup(); err != nil {
-		cleaned = true
+	if err := action.Do(ctx, DescribeExportLeaveNamespace, cleanup); err != nil {
 		return namespaceEntryCleanupError(err)
 	}
 	cleaned = true
 	rollback = false
 	return nil
+}
+
+func onceError(effect func() error) func() error {
+	var once sync.Once
+	var result error
+	return func() error {
+		once.Do(func() { result = effect() })
+		return result
+	}
 }
 
 func namespaceEntryCleanupError(err error) error {
@@ -443,7 +520,9 @@ func namespaceEntryWaitError(stopErr, waitErr error) error {
 }
 
 func (c *Live) HideExport(ctx context.Context, hostInterface string) error {
-	return c.commandRunner().Run(ctx, subprocess.Spec{Operation: "delete network export", Executable: "ip", Arguments: []string{"link", "delete", hostInterface}})
+	return action.Do(ctx, "delete network export", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{Operation: "delete network export", Executable: "ip", Arguments: []string{"link", "delete", hostInterface}})
+	})
 }
 
 func (c *Live) commandRunner() commandRunner {

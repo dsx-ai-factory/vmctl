@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/clients/apparmor"
 )
 
@@ -102,14 +103,16 @@ func (c *Client) Reload(ctx context.Context, profile string) error {
 	sequence := len(c.actions) + 1
 	c.actions = append(c.actions, apparmor.Action{Sequence: sequence, Operation: apparmor.OperationReload, Profile: profile, At: time.Date(2000, 1, 1, 0, 0, sequence, 0, time.UTC)})
 	fault := c.fault()
-	if fault.found && fault.value.Point == BeforeEffect {
-		return fault.value.Err
-	}
-	c.loaded[profile] = true
-	if fault.found && fault.value.Point == AfterEffect {
-		return fault.value.Err
-	}
-	return nil
+	return action.Do(ctx, "reload AppArmor profile", func() error {
+		if fault.found && fault.value.Point == BeforeEffect {
+			return fault.value.Err
+		}
+		c.loaded[profile] = true
+		if fault.found && fault.value.Point == AfterEffect {
+			return fault.value.Err
+		}
+		return nil
+	})
 }
 
 type selectedFault struct {

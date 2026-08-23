@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/awrenn/vm/internal/action"
 	toolloginctl "github.com/awrenn/vm/internal/clients/loginctl"
 	toolsystemd "github.com/awrenn/vm/internal/clients/systemd"
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -108,14 +109,18 @@ func (m *SetupManager) Install(ctx context.Context) (SetupResult, error) {
 		return SetupResult{}, err
 	}
 	unitDirectory := filepath.Dir(unitPath)
-	if err := os.MkdirAll(unitDirectory, 0o755); err != nil {
+	if err := action.Do(ctx, "create user service directory", func() error {
+		return os.MkdirAll(unitDirectory, 0o755)
+	}); err != nil {
 		return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "user service directory cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: unitDirectory}}, Cause: err}
 	}
 	content, err := serviceUnit(path)
 	if err != nil {
 		return SetupResult{}, err
 	}
-	if err := writeUnitAtomic(unitPath, []byte(content)); err != nil {
+	if err := action.Do(ctx, "publish vm daemon user service", func() error {
+		return writeUnitAtomic(unitPath, []byte(content))
+	}); err != nil {
 		return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon user service cannot be installed", Fields: []diagnostic.Field{{Label: "expected path", Value: unitPath}}, Cause: err}
 	}
 	if m.Systemd == nil {
@@ -168,10 +173,14 @@ func (m *SetupManager) Uninstall(ctx context.Context) (UninstallResult, error) {
 	if err := m.Systemd.DisableUserNow(ctx, ServiceName); err != nil {
 		return UninstallResult{}, systemdUninstallError("disable and stop the user daemon", unitPath, err)
 	}
-	if err := os.Remove(unitPath); err != nil {
+	if err := action.Do(ctx, "remove vm daemon user service", func() error {
+		return os.Remove(unitPath)
+	}); err != nil {
 		return UninstallResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon user service cannot be removed", Fields: []diagnostic.Field{{Label: "expected path", Value: unitPath}, {Label: "stage", Value: "remove the disabled unit file"}}, Hint: "repair the unit path permissions, then retry 'vm setup --uninstall'", Cause: err}
 	}
-	if err := syncParentDirectory(unitPath); err != nil {
+	if err := action.Do(ctx, "sync user service removal", func() error {
+		return syncParentDirectory(unitPath)
+	}); err != nil {
 		return UninstallResult{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon user service removal could not be synchronized", Fields: []diagnostic.Field{{Label: "removed path", Value: unitPath}}, Hint: "run 'systemctl --user daemon-reload' before retrying or reinstalling", Cause: err}
 	}
 	if err := m.Systemd.ReloadUser(ctx); err != nil {

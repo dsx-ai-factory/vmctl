@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/awrenn/vm/internal/action"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
 	"github.com/awrenn/vm/internal/subprocess"
 )
@@ -59,9 +60,11 @@ func (c *Live) Configure(ctx context.Context, request ConfigureRequest) error {
 		arguments = append(arguments, "endpoint", request.Peer.Endpoint)
 	}
 	arguments = append(arguments, "persistent-keepalive", strconv.Itoa(request.Peer.PersistentKeepalive))
-	if err := c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "configure WireGuard peer", Executable: "nsenter", Arguments: arguments,
-		Stdin: bytes.NewReader(privateKey),
+	if err := action.Do(ctx, "configure WireGuard peer", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "configure WireGuard peer", Executable: "nsenter", Arguments: arguments,
+			Stdin: bytes.NewReader(privateKey),
+		})
 	}); err != nil {
 		return fmt.Errorf("configure WireGuard peer: %w", err)
 	}

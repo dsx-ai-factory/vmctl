@@ -106,6 +106,25 @@ cleanup action, preserved namespace anchors and runtime state, deterministic
 multi-cause retention, and convergence on retry. Each case asserts both
 durable catalog state and dry-client actions before and after retry.
 
+### Generated and custom recovery cases
+
+Mutation effects use `action.Do` or `action.DoValue` with a required human
+description. Recovery builds discover the ordered plan for the current code,
+then inject before and after each occurrence and retry from a fresh client or
+process. Descriptions explain traces; they are not stable action IDs, and test
+targets are regenerated from each baseline run.
+
+Failure-only cleanup plans are explored recursively to a maximum depth of
+three. Any deeper plan is reported as an explicit coverage gap.
+
+Generated single-action cases are supplemented by custom cases for mutations
+with several possible partial states, concurrency and crash windows,
+data-dependent failure branches, filesystem safety failures, and partially
+accepted remote protocols. Each custom case states its initial scenario,
+trigger, possible partial states, canonical oracle, recovery operation, and
+test tier. The maintained design and custom-case template are in
+[the mutation recovery TODO](../TODO/mutation-sdk-and-recovery-matrix.md).
+
 ### Process and kernel-bound tests
 
 QEMU, QMP, `qemu-img`, Packer, SSH, host networking, namespaces, WireGuard,

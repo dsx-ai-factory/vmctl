@@ -208,8 +208,8 @@ func tapDescriptorCleanupFailure(nic domain.NICAttachment, cause error) attachme
 	}
 }
 
-func (m *AttachmentService) stopOwnedNamespace(pid int, networkID string) (bool, error) {
-	err := m.ipClient().StopNamespace(pid)
+func (m *AttachmentService) stopOwnedNamespace(ctx context.Context, pid int, networkID string) (bool, error) {
+	err := m.ipClient().StopNamespace(ctx, pid)
 	if err == nil {
 		return true, nil
 	}
@@ -259,7 +259,7 @@ func (m *AttachmentService) cleanupPrepared(ctx context.Context, nics []domain.N
 	sort.Ints(holderPIDs)
 	for _, pid := range holderPIDs {
 		networkID := holders[pid]
-		stopped, err := m.stopOwnedNamespace(pid, networkID)
+		stopped, err := m.stopOwnedNamespace(ctx, pid, networkID)
 		if !stopped {
 			failures = append(failures, pendingTapFailures[pid]...)
 			failures = append(failures, stopNamespaceCleanupFailure(pid, networkID, err))
@@ -323,7 +323,7 @@ func (m *AttachmentService) Release(ctx context.Context, attachment domain.Netwo
 			continue
 		}
 		if anchor > 0 {
-			stopped, stopErr := m.stopOwnedNamespace(anchor, nic.NetworkID)
+			stopped, stopErr := m.stopOwnedNamespace(context.WithoutCancel(ctx), anchor, nic.NetworkID)
 			if !stopped {
 				if tapFailure != nil {
 					failures = append(failures, *tapFailure)
@@ -343,7 +343,7 @@ func (m *AttachmentService) Release(ctx context.Context, attachment domain.Netwo
 			return attachmentCleanupError(failures)
 		}
 		if !retain {
-			stopped, stopErr := m.stopOwnedNamespace(attachment.NamespacePID, "")
+			stopped, stopErr := m.stopOwnedNamespace(context.WithoutCancel(ctx), attachment.NamespacePID, "")
 			if !stopped {
 				failures = append(failures, stopNamespaceCleanupFailure(attachment.NamespacePID, "", stopErr))
 			}
@@ -392,7 +392,7 @@ func (m *AttachmentService) Destroy(ctx context.Context, network domain.Network)
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network runtime cleanup failed", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stage", Value: "delete bridge"}}, Hint: "inspect the network namespace before retrying", Cause: err}
 	}
-	if err := m.ipClient().StopNamespace(anchor); err != nil {
+	if err := m.ipClient().StopNamespace(ctx, anchor); err != nil {
 		if isPermissionError(err) {
 			return &HostPrivilegeError{Network: network.Name, Operation: "stop managed network namespace", Capability: "CAP_SYS_ADMIN", Err: syscall.EPERM}
 		}
@@ -440,13 +440,13 @@ func (m *namespaceRuntime) networkNamespace(ctx context.Context, network domain.
 		}
 		claimed, err := m.Store.CompareAndSwapNetworkNamespacePID(ctx, current.ID, 0, holder)
 		if err != nil {
-			cleanupErr := m.ipClient().StopNamespace(holder)
+			cleanupErr := m.ipClient().StopNamespace(context.WithoutCancel(ctx), holder)
 			return 0, 0, diagnostic.WithRelated(err, cleanupErr)
 		}
 		if claimed {
 			return holder, holder, nil
 		}
-		if err := m.ipClient().StopNamespace(holder); err != nil {
+		if err := m.ipClient().StopNamespace(context.WithoutCancel(ctx), holder); err != nil {
 			return 0, 0, fmt.Errorf("stop superseded network namespace: %w", err)
 		}
 	}

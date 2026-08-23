@@ -8,10 +8,10 @@ import (
 	"syscall"
 	"time"
 
+	toolip "github.com/awrenn/vm/internal/clients/ip"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/macaddr"
-	toolip "github.com/awrenn/vm/internal/clients/ip"
 )
 
 type ExportRuntime struct {
@@ -187,7 +187,7 @@ func (m *ExportRuntime) releaseUnusedNetworkNamespace(ctx context.Context, netwo
 	if network.NamespacePID < 1 || !observation.Alive || !observation.Owned {
 		return nil
 	}
-	if err := m.ipClient().StopNamespace(network.NamespacePID); err != nil {
+	if err := m.ipClient().StopNamespace(ctx, network.NamespacePID); err != nil {
 		return err
 	}
 	return m.Store.ClearNetworkNamespacePID(ctx, network.ID, network.NamespacePID)

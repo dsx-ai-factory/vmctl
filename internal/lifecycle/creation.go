@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
@@ -43,7 +44,7 @@ type creationService struct {
 	disk      DiskPreparer
 	lifecycle transitionService
 
-	createConfigDrive func(string, string, map[string]string) (string, error)
+	createConfigDrive func(context.Context, string, string, map[string]string) (string, error)
 	removeStorage     func(string) error
 }
 
@@ -94,14 +95,14 @@ func (s creationService) execute(ctx context.Context, change creationChange, req
 		machineDir = filepath.Join(s.store.Dir(), "machines", machine.ID)
 		diskPath, err := s.disk.Clone(ctx, *request.Image, machineDir)
 		if err != nil {
-			return domain.Machine{}, s.withStorageCleanup(machine, machineDir, "prepare machine disk", err)
+			return domain.Machine{}, s.withStorageCleanup(ctx, machine, machineDir, "prepare machine disk", err)
 		}
 		machine.DiskPath = diskPath
 	}
 	if change.prepareConfigDrive {
-		configDrivePath, err := s.createConfigDrive(machineDir, machine.ID, machine.Env)
+		configDrivePath, err := s.createConfigDrive(ctx, machineDir, machine.ID, machine.Env)
 		if err != nil {
-			return domain.Machine{}, s.withStorageCleanup(machine, machineDir, "prepare config drive", err)
+			return domain.Machine{}, s.withStorageCleanup(ctx, machine, machineDir, "prepare config drive", err)
 		}
 		machine.ConfigDrivePath = configDrivePath
 	}
@@ -109,7 +110,7 @@ func (s creationService) execute(ctx context.Context, change creationChange, req
 		if machineDir == "" {
 			return domain.Machine{}, err
 		}
-		return domain.Machine{}, s.withStorageCleanup(machine, machineDir, "register machine", err)
+		return domain.Machine{}, s.withStorageCleanup(ctx, machine, machineDir, "register machine", err)
 	}
 	if !request.Start {
 		return machine, nil
@@ -125,7 +126,7 @@ func (s creationService) execute(ctx context.Context, change creationChange, req
 	registrationRemoved, registrationErr := s.removeRegistration(context.WithoutCancel(ctx), machine)
 	cleanupErrs := []error{registrationErr}
 	if registrationRemoved && machineDir != "" {
-		cleanupErrs = append(cleanupErrs, s.removeMachineStorage(machine.ID, machineDir))
+		cleanupErrs = append(cleanupErrs, s.removeMachineStorage(context.WithoutCancel(ctx), machine.ID, machineDir))
 	}
 	return domain.Machine{}, creationCleanupError(machine, "start machine", err, cleanupErrs...)
 }
@@ -189,15 +190,17 @@ func validateCreationChange(change creationChange, request CreationRequest) erro
 	return nil
 }
 
-func (s creationService) withStorageCleanup(machine domain.Machine, machineDir, stage string, primary error) error {
-	return creationCleanupError(machine, stage, primary, s.removeMachineStorage(machine.ID, machineDir))
+func (s creationService) withStorageCleanup(ctx context.Context, machine domain.Machine, machineDir, stage string, primary error) error {
+	return creationCleanupError(machine, stage, primary, s.removeMachineStorage(context.WithoutCancel(ctx), machine.ID, machineDir))
 }
 
-func (s creationService) removeMachineStorage(machineID, machineDir string) error {
+func (s creationService) removeMachineStorage(ctx context.Context, machineID, machineDir string) error {
 	if machineDir == "" {
 		return nil
 	}
-	if err := s.removeStorage(machineDir); err != nil {
+	if err := action.Do(ctx, "remove incomplete machine storage", func() error {
+		return s.removeStorage(machineDir)
+	}); err != nil {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "machine storage could not be removed",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: machineDir}},

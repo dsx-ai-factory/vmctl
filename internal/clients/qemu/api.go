@@ -95,6 +95,29 @@ const (
 	RuntimePaused  RuntimeState = "paused"
 )
 
+func DescribeOperation(operation Operation) string {
+	switch operation {
+	case OperationStart:
+		return "start QEMU process"
+	case OperationStop:
+		return "request QEMU shutdown"
+	case OperationKill:
+		return "force QEMU stop"
+	case OperationPause:
+		return "pause QEMU execution"
+	case OperationResume:
+		return "resume QEMU execution"
+	case OperationAttachNIC:
+		return "attach QEMU network interface"
+	case OperationPublishPort:
+		return "publish QEMU port forward"
+	case OperationUnpublishPort:
+		return "remove QEMU port forward"
+	default:
+		return "perform QEMU mutation"
+	}
+}
+
 type Observation struct {
 	State RuntimeState
 }

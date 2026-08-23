@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -41,8 +42,10 @@ func (c *Live) Convert(ctx context.Context, request ConvertRequest) error {
 }
 
 func (c *Live) run(ctx context.Context, operation Operation, arguments []string) error {
-	err := c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: operationName(operation), Executable: "qemu-img", Arguments: arguments,
+	err := action.Do(ctx, operationDescription(operation), func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: operationName(operation), Executable: "qemu-img", Arguments: arguments,
+		})
 	})
 	if err == nil {
 		return nil
@@ -51,6 +54,17 @@ func (c *Live) run(ctx context.Context, operation Operation, arguments []string)
 		Operation: operation, Executable: "qemu-img",
 		Missing: errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist),
 		Cause:   err,
+	}
+}
+
+func operationDescription(operation Operation) string {
+	switch operation {
+	case OperationCreateOverlay:
+		return "create QEMU image overlay"
+	case OperationConvert:
+		return "convert QEMU image"
+	default:
+		return "run mutating QEMU image command"
 	}
 }
 

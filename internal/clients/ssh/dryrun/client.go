@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 )
 
@@ -106,17 +107,19 @@ func (c *Client) Open(ctx context.Context, request toolssh.SessionRequest) error
 	if err != nil {
 		return err
 	}
-	if err := fault.at(BeforeEffect); err != nil {
-		return err
-	}
-	c.sessions = append(c.sessions, Session{Operation: toolssh.OperationOpen, Request: cloneRequest(request), Result: result})
-	if err := fault.at(AfterEffect); err != nil {
-		return err
-	}
-	if result.ExitCode != 0 {
-		return &toolssh.ExitError{Code: result.ExitCode, Cause: fmt.Errorf("remote command exited with status %d", result.ExitCode)}
-	}
-	return nil
+	return action.Do(ctx, "open guest SSH session", func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		c.sessions = append(c.sessions, Session{Operation: toolssh.OperationOpen, Request: cloneRequest(request), Result: result})
+		if err := fault.at(AfterEffect); err != nil {
+			return err
+		}
+		if result.ExitCode != 0 {
+			return &toolssh.ExitError{Code: result.ExitCode, Cause: fmt.Errorf("remote command exited with status %d", result.ExitCode)}
+		}
+		return nil
+	})
 }
 
 func (c *Client) Run(ctx context.Context, request toolssh.SessionRequest) (toolssh.Result, error) {
@@ -126,14 +129,16 @@ func (c *Client) Run(ctx context.Context, request toolssh.SessionRequest) (tools
 	if err != nil {
 		return toolssh.Result{}, err
 	}
-	if err := fault.at(BeforeEffect); err != nil {
-		return toolssh.Result{}, err
-	}
-	c.sessions = append(c.sessions, Session{Operation: toolssh.OperationRun, Request: cloneRequest(request), Result: result})
-	if err := fault.at(AfterEffect); err != nil {
-		return toolssh.Result{}, err
-	}
-	return result, nil
+	return action.DoValue(ctx, "run guest SSH command", func() (toolssh.Result, error) {
+		if err := fault.at(BeforeEffect); err != nil {
+			return toolssh.Result{}, err
+		}
+		c.sessions = append(c.sessions, Session{Operation: toolssh.OperationRun, Request: cloneRequest(request), Result: result})
+		if err := fault.at(AfterEffect); err != nil {
+			return toolssh.Result{}, err
+		}
+		return result, nil
+	})
 }
 
 type selectedFault struct {

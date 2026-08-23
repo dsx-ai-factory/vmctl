@@ -37,7 +37,7 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 		return domain.Image{DiskPath: source, Format: "qcow2", Arch: "x86_64"}, nil
 	})
 	service := NewImageService(store, nil, builder)
-	service.ensureIdentity = func(string) (identity.Identity, error) {
+	service.ensureIdentity = func(context.Context, string) (identity.Identity, error) {
 		return identity.Identity{PublicKey: "ssh-ed25519 public vm-managed\n", PrivateKeyPath: "/keys/private"}, nil
 	}
 	service.newIdentifier = func() (string, error) { return testImageID, nil }
@@ -80,7 +80,7 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 		return domain.Image{DiskPath: source, Format: "qcow2", Arch: "x86_64"}, nil
 	})
 	service := NewImageService(store, nil, builder)
-	service.ensureIdentity = func(string) (identity.Identity, error) { return identity.Identity{}, nil }
+	service.ensureIdentity = func(context.Context, string) (identity.Identity, error) { return identity.Identity{}, nil }
 	service.newIdentifier = func() (string, error) { return testImageID, nil }
 	service.now = func() time.Time { return time.Date(2026, 8, 18, 0, 0, 0, 0, time.UTC) }
 

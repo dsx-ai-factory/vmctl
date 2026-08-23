@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
 )
 
 type PairRuntime struct {
@@ -261,7 +261,7 @@ func (m *PairRuntime) Remove(ctx context.Context, pair domain.NetworkPair) error
 		return m.pairRemovalError(pair, err)
 	}
 	if pairOwned {
-		if err := syscall.Kill(anchor, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		if err := m.ipClient().StopNamespace(ctx, anchor); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return m.pairRemovalError(pair, fmt.Errorf("stop legacy pair namespace: %w", err))
 		}
 	}
@@ -270,7 +270,7 @@ func (m *PairRuntime) Remove(ctx context.Context, pair domain.NetworkPair) error
 		return m.pairRemovalError(pair, fmt.Errorf("inspect network namespace consumers: %w", err))
 	}
 	if !retain && canonicalAnchor > 0 {
-		if err := m.ipClient().StopNamespace(canonicalAnchor); err != nil {
+		if err := m.ipClient().StopNamespace(ctx, canonicalAnchor); err != nil {
 			return m.pairRemovalError(pair, fmt.Errorf("stop network namespace: %w", err))
 		}
 		if err := m.Store.ClearNetworkNamespacePID(ctx, pair.LocalNetworkID, canonicalAnchor); err != nil {
@@ -378,11 +378,11 @@ func (m *PairRuntime) pairNamespace(ctx context.Context, pair domain.NetworkPair
 			return 0, fmt.Errorf("remove legacy pair runtime: %w", err)
 		}
 		if pairOwned {
-			if err := syscall.Kill(pair.NamespacePID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+			if err := m.ipClient().StopNamespace(ctx, pair.NamespacePID); err != nil && !errors.Is(err, syscall.ESRCH) {
 				return 0, fmt.Errorf("stop legacy pair namespace: %w", err)
 			}
 		} else {
-			if err := m.ipClient().StopNamespace(pair.NamespacePID); err != nil {
+			if err := m.ipClient().StopNamespace(ctx, pair.NamespacePID); err != nil {
 				return 0, fmt.Errorf("stop legacy network namespace: %w", err)
 			}
 			if err := m.Store.ClearNetworkNamespacePID(context.WithoutCancel(ctx), current.ID, pair.NamespacePID); err != nil {

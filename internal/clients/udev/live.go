@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -33,9 +34,11 @@ func (c *Live) ReloadRules(ctx context.Context) error {
 	if runner == nil {
 		runner = liveRunner{}
 	}
-	err := runner.Run(ctx, subprocess.Spec{
-		Operation: "reload udev rules", Executable: "udevadm",
-		Arguments: []string{"control", "--reload-rules"}, Stdout: c.stdout, Stderr: c.stderr,
+	err := action.Do(ctx, "reload udev rules", func() error {
+		return runner.Run(ctx, subprocess.Spec{
+			Operation: "reload udev rules", Executable: "udevadm",
+			Arguments: []string{"control", "--reload-rules"}, Stdout: c.stdout, Stderr: c.stderr,
+		})
 	})
 	if err != nil {
 		return &Error{Operation: OperationReloadRules, Cause: err}

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"sort"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -52,9 +53,15 @@ func (c *Live) run(ctx context.Context, directory string, environment []string, 
 	if stderr == nil {
 		stderr = os.Stderr
 	}
-	err := c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "packer " + arguments[0], Executable: "packer", Arguments: arguments,
-		Directory: directory, Environment: environment, Stdout: stdout, Stderr: stderr,
+	description := "build VM image with Packer"
+	if stage == StageInitialize {
+		description = "initialize Packer build"
+	}
+	err := action.Do(ctx, description, func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "packer " + arguments[0], Executable: "packer", Arguments: arguments,
+			Directory: directory, Environment: environment, Stdout: stdout, Stderr: stderr,
+		})
 	})
 	if err == nil {
 		return nil

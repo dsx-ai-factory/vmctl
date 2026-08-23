@@ -3,6 +3,7 @@ package systemd
 import (
 	"context"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -27,9 +28,11 @@ func NewLive() *Live {
 }
 
 func (c *Live) ReloadUser(ctx context.Context) error {
-	if err := c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "reload user service manager", Executable: "systemctl",
-		Arguments: []string{"--user", "--quiet", "daemon-reload"},
+	if err := action.Do(ctx, "reload user service manager", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "reload user service manager", Executable: "systemctl",
+			Arguments: []string{"--user", "--quiet", "daemon-reload"},
+		})
 	}); err != nil {
 		return &Error{Operation: OperationReloadUser, Cause: err}
 	}
@@ -37,9 +40,11 @@ func (c *Live) ReloadUser(ctx context.Context) error {
 }
 
 func (c *Live) EnableUser(ctx context.Context, unit string) error {
-	if err := c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "enable user service", Executable: "systemctl",
-		Arguments: []string{"--user", "--quiet", "enable", unit},
+	if err := action.Do(ctx, "enable user service", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "enable user service", Executable: "systemctl",
+			Arguments: []string{"--user", "--quiet", "enable", unit},
+		})
 	}); err != nil {
 		return &Error{Operation: OperationEnableUser, Unit: unit, Cause: err}
 	}
@@ -47,9 +52,11 @@ func (c *Live) EnableUser(ctx context.Context, unit string) error {
 }
 
 func (c *Live) RestartUser(ctx context.Context, unit string) error {
-	if err := c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "restart user service", Executable: "systemctl",
-		Arguments: []string{"--user", "--quiet", "restart", unit},
+	if err := action.Do(ctx, "restart user service", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "restart user service", Executable: "systemctl",
+			Arguments: []string{"--user", "--quiet", "restart", unit},
+		})
 	}); err != nil {
 		return &Error{Operation: OperationRestartUser, Unit: unit, Cause: err}
 	}
@@ -57,9 +64,11 @@ func (c *Live) RestartUser(ctx context.Context, unit string) error {
 }
 
 func (c *Live) DisableUserNow(ctx context.Context, unit string) error {
-	if err := c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "disable user service", Executable: "systemctl",
-		Arguments: []string{"--user", "--quiet", "disable", "--now", unit},
+	if err := action.Do(ctx, "disable and stop user service", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "disable user service", Executable: "systemctl",
+			Arguments: []string{"--user", "--quiet", "disable", "--now", unit},
+		})
 	}); err != nil {
 		return &Error{Operation: OperationDisableUser, Unit: unit, Cause: err}
 	}

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/clients/packer"
 )
 
@@ -97,15 +98,20 @@ func (c *Client) Build(ctx context.Context, request packer.BuildRequest) (packer
 		Request: cloneRequest(request), At: c.now.Add(time.Duration(sequence) * time.Second),
 	})
 	fault := c.selectedFault()
-	if err := fault.at(BeforeEffect); err != nil {
+	if err := action.Do(ctx, "initialize Packer build", func() error { return nil }); err != nil {
 		return packer.Artifact{}, err
 	}
-	artifact := c.artifact
-	c.artifacts[request.Directory] = artifact
-	if err := fault.at(AfterEffect); err != nil {
-		return packer.Artifact{}, err
-	}
-	return artifact, nil
+	return action.DoValue(ctx, "build VM image with Packer", func() (packer.Artifact, error) {
+		if err := fault.at(BeforeEffect); err != nil {
+			return packer.Artifact{}, err
+		}
+		artifact := c.artifact
+		c.artifacts[request.Directory] = artifact
+		if err := fault.at(AfterEffect); err != nil {
+			return packer.Artifact{}, err
+		}
+		return artifact, nil
+	})
 }
 
 type selectedFault struct {

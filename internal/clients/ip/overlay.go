@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -31,9 +32,11 @@ nsenter --target "$pid" --net -- ip -6 address flush dev "$iface" scope global
 nsenter --target "$pid" --net -- ip address add "$4" dev "$iface"
 nsenter --target "$pid" --net -- ip link set dev "$iface" mtu "$5" up
 `
-	return c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "configure WireGuard link", Executable: "sh",
-		Arguments: []string{"-eu", "-c", script, "sh", strconv.Itoa(pid), link.Name, link.Alias, link.Address, strconv.Itoa(link.MTU)},
+	return action.Do(ctx, "configure WireGuard network link", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "configure WireGuard link", Executable: "sh",
+			Arguments: []string{"-eu", "-c", script, "sh", strconv.Itoa(pid), link.Name, link.Alias, link.Address, strconv.Itoa(link.MTU)},
+		})
 	})
 }
 
@@ -54,12 +57,14 @@ fi
 nsenter --target "$pid" --net -- ip link set dev "$bridge" mtu "${10}" up
 nsenter --target "$pid" --net -- ip link set dev "$vxlan" mtu "${10}" master "$bridge" up
 `
-	return c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "configure VXLAN link", Executable: "sh",
-		Arguments: []string{
-			"-eu", "-c", script, "sh", strconv.Itoa(pid), link.Bridge, link.Name, link.Alias, link.Device,
-			strconv.Itoa(link.VNI), link.LocalIP, link.RemoteIP, strconv.Itoa(link.Port), strconv.Itoa(link.MTU),
-		},
+	return action.Do(ctx, "configure VXLAN network link", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "configure VXLAN link", Executable: "sh",
+			Arguments: []string{
+				"-eu", "-c", script, "sh", strconv.Itoa(pid), link.Bridge, link.Name, link.Alias, link.Device,
+				strconv.Itoa(link.VNI), link.LocalIP, link.RemoteIP, strconv.Itoa(link.Port), strconv.Itoa(link.MTU),
+			},
+		})
 	})
 }
 
@@ -155,8 +160,10 @@ elif ip link show dev "$iface" >/dev/null 2>&1; then
     ip link delete "$iface"
 fi
 `
-	return c.commandRunner().Run(ctx, subprocess.Spec{
-		Operation: "remove owned network link", Executable: "sh",
-		Arguments: []string{"-eu", "-c", script, "sh", strconv.Itoa(pid), link.Name, link.Alias},
+	return action.Do(ctx, "remove owned network link", func() error {
+		return c.commandRunner().Run(ctx, subprocess.Spec{
+			Operation: "remove owned network link", Executable: "sh",
+			Arguments: []string{"-eu", "-c", script, "sh", strconv.Itoa(pid), link.Name, link.Alias},
+		})
 	})
 }

@@ -119,7 +119,7 @@ func newTestCreationService(t *testing.T, events *[]string, runtime *creationBac
 	t.Helper()
 	store := newCreationMemoryStore(t.TempDir(), events)
 	service := newCreationService(store, creationDisk{events: events, path: "/machines/node/disk.qcow2"}, transitionService{Backend: runtime})
-	service.createConfigDrive = func(_, _ string, _ map[string]string) (string, error) {
+	service.createConfigDrive = func(_ context.Context, _, _ string, _ map[string]string) (string, error) {
 		*events = append(*events, "prepare-config-drive")
 		return "/machines/node/config-drive.img", nil
 	}

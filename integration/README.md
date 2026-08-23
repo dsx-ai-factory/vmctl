@@ -12,6 +12,7 @@ dedicated Linux runner
     ├── Ubuntu or Rocky L1 host
     │   ├── VMs owned by tests/simple-pxe
     │   ├── VMs owned by tests/power-control
+    │   ├── live iproute2 exercised by tests/network-export
     │   └── two vm state directories owned by tests/network-pairing
     ├── tests/network-pairing-multihost L1 topology
     │   ├── site A → node A
@@ -98,6 +99,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | --- | --- |
 | `simple-pxe` | DHCP, PXE installation, nested guest boot, and vsock SSH |
 | `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
+| `network-export` | Real iproute2 veth publication, stable export identity, CLI propagation of a deliberate link-name collision, cleanup, and retry |
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
 | `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent L1 hosts, distinct host identities, bidirectional L2 traffic, and isolation from a third unpaired L1 host |
 | `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |

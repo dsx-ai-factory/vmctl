@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	vmnetwork "github.com/awrenn/vm/internal/network"
-	"github.com/awrenn/vm/internal/state"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
 	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
 	wgdry "github.com/awrenn/vm/internal/clients/wireguard/dryrun"
+	"github.com/awrenn/vm/internal/domain"
+	vmnetwork "github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/state"
 )
 
 func TestCLINetworkExportLifecycleUsesDryIPWithRealState(t *testing.T) {

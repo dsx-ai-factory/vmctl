@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/state"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
 	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
 	wgdry "github.com/awrenn/vm/internal/clients/wireguard/dryrun"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/state"
 )
 
 func dryServices(store *state.Store) (RuntimeServices, *ipdry.Client) {
@@ -60,8 +60,8 @@ func (c *coordinatedNamespaceClient) StartNamespace(ctx context.Context, owner s
 	}
 }
 
-func (c *coordinatedNamespaceClient) StopNamespace(pid int) error {
-	err := c.Client.StopNamespace(pid)
+func (c *coordinatedNamespaceClient) StopNamespace(ctx context.Context, pid int) error {
+	err := c.Client.StopNamespace(ctx, pid)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {

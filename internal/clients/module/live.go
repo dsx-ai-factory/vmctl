@@ -6,6 +6,7 @@ import (
 	"io"
 	"os/exec"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -48,9 +49,11 @@ func (c *Live) Load(ctx context.Context, name string) error {
 	if runner == nil {
 		runner = liveRunner{}
 	}
-	err := runner.Run(ctx, subprocess.Spec{
-		Operation: "load kernel module", Executable: "modprobe", Arguments: []string{name},
-		Stdout: c.stdout, Stderr: c.stderr,
+	err := action.Do(ctx, "load kernel module", func() error {
+		return runner.Run(ctx, subprocess.Spec{
+			Operation: "load kernel module", Executable: "modprobe", Arguments: []string{name},
+			Stdout: c.stdout, Stderr: c.stderr,
+		})
 	})
 	if err != nil {
 		return &Error{Operation: OperationLoad, Cause: err}

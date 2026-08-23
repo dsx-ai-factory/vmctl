@@ -12,8 +12,8 @@ import (
 const maximumRegistrySecretSize = 64 << 10
 
 type CredentialWriter interface {
-	Save(string, Credential) error
-	Delete(string) (bool, error)
+	Save(context.Context, string, Credential) error
+	Delete(context.Context, string) (bool, error)
 }
 
 type LoginRequest struct {
@@ -61,7 +61,7 @@ func (s CredentialService) Login(ctx context.Context, request LoginRequest) (str
 	if err != nil {
 		return "", credentialError("registry credentials could not be stored", request.Registry, err)
 	}
-	if err := store.Save(request.Registry, Credential{Username: request.Username, Secret: secret}); err != nil {
+	if err := store.Save(ctx, request.Registry, Credential{Username: request.Username, Secret: secret}); err != nil {
 		return "", credentialError("registry credentials could not be stored", request.Registry, err)
 	}
 	return request.Registry, nil
@@ -81,7 +81,7 @@ func (s CredentialService) Logout(ctx context.Context, registry string) (string,
 	if err != nil {
 		return "", credentialError("registry credentials could not be removed", registry, err)
 	}
-	removed, err := store.Delete(registry)
+	removed, err := store.Delete(ctx, registry)
 	if err != nil {
 		return "", credentialError("registry credentials could not be removed", registry, err)
 	}

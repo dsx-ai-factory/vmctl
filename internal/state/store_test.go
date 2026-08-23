@@ -1168,7 +1168,7 @@ func TestConcurrentStoresSerializeReadsBehindWriteTransactions(t *testing.T) {
 	releaseWrite := make(chan struct{})
 	writeDone := make(chan error, 1)
 	go func() {
-		writeDone <- writer.write(ctx, func(*sql.Conn) error {
+		writeDone <- writer.write(ctx, "hold test write transaction", func(*sql.Conn) error {
 			close(writeStarted)
 			select {
 			case <-releaseWrite:

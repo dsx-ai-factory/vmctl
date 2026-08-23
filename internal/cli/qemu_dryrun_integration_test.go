@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/state"
 	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 	qemudryrun "github.com/awrenn/vm/internal/clients/qemu/dryrun"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/state"
 )
 
 func TestCLIMachineLifecycleUsesDryQEMUWithRealState(t *testing.T) {

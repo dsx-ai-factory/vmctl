@@ -13,7 +13,7 @@ func TestCredentialStoreRoundTripAndDelete(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config", "registry-auth.json")
 	store := CredentialStore{Path: path}
 	want := Credential{Username: "alice", Secret: "sensitive-token"}
-	if err := store.Save("registry.example.com", want); err != nil {
+	if err := store.Save(t.Context(), "registry.example.com", want); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
@@ -27,7 +27,7 @@ func TestCredentialStoreRoundTripAndDelete(t *testing.T) {
 	if err != nil || !ok || got != want {
 		t.Fatalf("Load = %#v, %v, %v", got, ok, err)
 	}
-	removed, err := store.Delete("registry.example.com")
+	removed, err := store.Delete(t.Context(), "registry.example.com")
 	if err != nil || !removed {
 		t.Fatalf("Delete = %v, %v", removed, err)
 	}
@@ -111,12 +111,12 @@ type recordingCredentialWriter struct {
 	removed    bool
 }
 
-func (s *recordingCredentialWriter) Save(registry string, credential Credential) error {
+func (s *recordingCredentialWriter) Save(_ context.Context, registry string, credential Credential) error {
 	s.registry, s.credential = registry, credential
 	return nil
 }
 
-func (s *recordingCredentialWriter) Delete(registry string) (bool, error) {
+func (s *recordingCredentialWriter) Delete(_ context.Context, registry string) (bool, error) {
 	s.deleted = registry
 	return s.removed, nil
 }

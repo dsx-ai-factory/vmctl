@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	_ "modernc.org/sqlite"
 )
@@ -608,12 +609,14 @@ func databaseRecoveryHint(err error) string {
 	}
 }
 
-func (s *Store) write(ctx context.Context, fn func(*sql.Conn) error) error {
+func (s *Store) write(ctx context.Context, description string, fn func(*sql.Conn) error) error {
 	db, err := s.database(ctx)
 	if err != nil {
 		return err
 	}
-	return s.withDatabaseLock(ctx, func() error { return withImmediate(ctx, db, fn) })
+	return action.Do(ctx, description, func() error {
+		return s.withDatabaseLock(ctx, func() error { return withImmediate(ctx, db, fn) })
+	})
 }
 
 func readStore[T any](ctx context.Context, store *Store, fn func(sqlRunner) (T, error)) (result T, err error) {

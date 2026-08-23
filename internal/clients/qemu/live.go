@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -61,10 +62,21 @@ func (execRunner) Run(ctx context.Context, name string, files []*os.File, args .
 }
 
 func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, returnErr error) {
-	directory, directoryPath, err := c.openMachineRuntimeDirectory(request.ID)
+	type openedRuntimeDirectory struct {
+		directory *os.File
+		path      string
+	}
+	opened, err := action.DoValue(ctx, "create QEMU runtime directory", func() (openedRuntimeDirectory, error) {
+		directory, path, openErr := c.openMachineRuntimeDirectory(request.ID)
+		return openedRuntimeDirectory{directory: directory, path: path}, openErr
+	})
 	if err != nil {
+		if opened.directory != nil {
+			err = errors.Join(err, opened.directory.Close())
+		}
 		return Runtime{}, err
 	}
+	directory, directoryPath := opened.directory, opened.path
 	defer func() {
 		if closeErr := directory.Close(); closeErr != nil && returnErr != nil {
 			returnErr = errors.Join(returnErr, fmt.Errorf("close QEMU runtime directory: %w", closeErr))
@@ -93,13 +105,17 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		artifact string
 		name     string
 	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}} {
-		if err := removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact); err != nil {
+		if err := action.Do(ctx, "remove stale QEMU "+stale.artifact, func() error {
+			return removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact)
+		}); err != nil {
 			return Runtime{}, err
 		}
 	}
 	if request.GuestAgent {
 		runtime.GuestAgentPath = filepath.Join(directoryPath, "guest-agent.sock")
-		if err := removeRuntimeArtifact(directory, directoryPath, "guest-agent.sock", "guest agent socket"); err != nil {
+		if err := action.Do(ctx, "remove stale QEMU guest agent socket", func() error {
+			return removeRuntimeArtifact(directory, directoryPath, "guest-agent.sock", "guest agent socket")
+		}); err != nil {
 			return Runtime{}, err
 		}
 	}
@@ -148,7 +164,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		return &StartError{Executable: executable, LogPath: runtime.LogPath, Missing: errors.Is(cause, exec.ErrNotFound) || errors.Is(cause, os.ErrNotExist), Cause: cause}
 	}
 	if !request.WaitForCloudInit || runtime.SerialPath == "" {
-		if err := runner.Run(ctx, executable, files, arguments...); err != nil {
+		if err := action.Do(ctx, DescribeOperation(OperationStart), func() error {
+			return runner.Run(ctx, executable, files, arguments...)
+		}); err != nil {
 			alive, observeErr := process.Alive(runtime.PIDFile)
 			if observeErr != nil {
 				return Runtime{}, startError(errors.Join(err, observeErr))
@@ -161,7 +179,11 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		return runtime, nil
 	}
 	runErr := make(chan error, 1)
-	go func() { runErr <- runner.Run(ctx, executable, files, arguments...) }()
+	go func() {
+		runErr <- action.Do(ctx, DescribeOperation(OperationStart), func() error {
+			return runner.Run(ctx, executable, files, arguments...)
+		})
+	}()
 	var runResult <-chan error = runErr
 	serialReady, runnerDone := false, false
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -245,14 +267,29 @@ func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
 	if !ok {
 		return &ControlError{Operation: "attach network interface", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network attachment")}
 	}
-	if err := monitor.AttachNIC(ctx, target.Runtime.QMPPath, nic); err != nil {
+	if err := action.Do(ctx, DescribeOperation(OperationAttachNIC), func() error {
+		return monitor.AttachNIC(ctx, target.Runtime.QMPPath, nic)
+	}); err != nil {
 		return &ControlError{Operation: "attach network interface", Socket: target.Runtime.QMPPath, Cause: err}
 	}
 	return nil
 }
 
 func (c *Live) control(ctx context.Context, target Target, operation, command string) error {
-	if err := c.monitor().Execute(ctx, target.Runtime.QMPPath, command); err != nil {
+	description := "send QEMU control command"
+	switch command {
+	case "system_powerdown":
+		description = DescribeOperation(OperationStop)
+	case "quit":
+		description = DescribeOperation(OperationKill)
+	case "stop":
+		description = DescribeOperation(OperationPause)
+	case "cont":
+		description = DescribeOperation(OperationResume)
+	}
+	if err := action.Do(ctx, description, func() error {
+		return c.monitor().Execute(ctx, target.Runtime.QMPPath, command)
+	}); err != nil {
 		return &ControlError{Operation: operation, Socket: target.Runtime.QMPPath, Cause: err}
 	}
 	return nil
@@ -260,7 +297,9 @@ func (c *Live) control(ctx context.Context, target Target, operation, command st
 
 func (c *Live) PublishPort(ctx context.Context, target Target, forward PortForward) error {
 	command := fmt.Sprintf("hostfwd_add egress %s:%s:%d-:%d", forward.Protocol, forward.ListenAddress, forward.HostPort, forward.GuestPort)
-	output, err := c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
+	output, err := action.DoValue(ctx, DescribeOperation(OperationPublishPort), func() (string, error) {
+		return c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
+	})
 	if err != nil {
 		return &ControlError{Operation: "publish port", Socket: target.Runtime.QMPPath, Cause: err}
 	}
@@ -272,7 +311,9 @@ func (c *Live) PublishPort(ctx context.Context, target Target, forward PortForwa
 
 func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortForward) error {
 	command := fmt.Sprintf("hostfwd_remove egress %s:%s:%d", forward.Protocol, forward.ListenAddress, forward.HostPort)
-	output, err := c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
+	output, err := action.DoValue(ctx, DescribeOperation(OperationUnpublishPort), func() (string, error) {
+		return c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
+	})
 	if err != nil {
 		return &ControlError{Operation: "remove port publication", Socket: target.Runtime.QMPPath, Cause: err}
 	}

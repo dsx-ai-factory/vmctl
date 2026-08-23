@@ -42,7 +42,7 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
 		return domain.Image{}, err
 	}
-	sshIdentity, err := s.ensureIdentity(filepath.Join(s.Store.Dir(), "ssh"))
+	sshIdentity, err := s.ensureIdentity(ctx, filepath.Join(s.Store.Dir(), "ssh"))
 	if err != nil {
 		return domain.Image{}, err
 	}

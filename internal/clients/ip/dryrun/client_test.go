@@ -39,7 +39,7 @@ func TestClientModelsNamespaceLinkAndExportLifecycle(t *testing.T) {
 	if err != nil || observed.State != toolip.ExportAttached {
 		t.Fatalf("attached ObserveExport = %#v, %v", observed, err)
 	}
-	if err := client.StopNamespace(pid); err != nil {
+	if err := client.StopNamespace(t.Context(), pid); err != nil {
 		t.Fatal(err)
 	}
 	observation, err := client.ObserveNamespace(pid, "network-id")

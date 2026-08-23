@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"golang.org/x/sys/unix"
 )
@@ -61,39 +62,66 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 	if s.EffectiveUID != nil {
 		uid = s.EffectiveUID()
 	}
-	if err := prepareRuntimeDirectory(socketPath, uid); err != nil {
+	if err := prepareRuntimeDirectory(ctx, socketPath, uid); err != nil {
 		return err
 	}
-	lock, err := acquireRuntimeLock(filepath.Join(filepath.Dir(socketPath), LockName))
+	lock, err := action.DoValue(ctx, "acquire vm daemon runtime lock", func() (*os.File, error) {
+		return acquireRuntimeLock(filepath.Join(filepath.Dir(socketPath), LockName))
+	})
 	if err != nil {
+		if lock != nil {
+			err = errors.Join(err, action.Do(context.WithoutCancel(ctx), "release unacknowledged vm daemon runtime lock", func() error {
+				return releaseRuntimeLock(lock)
+			}))
+		}
 		return err
 	}
 	defer func() {
-		if unlockErr := releaseRuntimeLock(lock); unlockErr != nil {
+		unlockErr := action.Do(context.WithoutCancel(ctx), "release vm daemon runtime lock", func() error {
+			return releaseRuntimeLock(lock)
+		})
+		if unlockErr != nil {
 			cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon runtime lock could not be released", Fields: []diagnostic.Field{{Label: "expected path", Value: lock.Name()}}, Cause: unlockErr}
 			returnErr = retainCleanup(returnErr, cleanup)
 		}
 	}()
-	if err := removeStaleSocket(socketPath); err != nil {
+	if err := action.Do(ctx, "remove stale vm daemon socket", func() error {
+		return removeStaleSocket(socketPath)
+	}); err != nil {
 		return err
 	}
-	listener, err := net.ListenUnix("unixpacket", &net.UnixAddr{Name: socketPath, Net: "unixpacket"})
+	listener, err := action.DoValue(ctx, "open vm daemon command socket", func() (*net.UnixListener, error) {
+		return net.ListenUnix("unixpacket", &net.UnixAddr{Name: socketPath, Net: "unixpacket"})
+	})
 	if err != nil {
+		if listener != nil {
+			closeErr := action.Do(context.WithoutCancel(ctx), "close unacknowledged vm daemon command socket", listener.Close)
+			removeErr := action.Do(context.WithoutCancel(ctx), "remove unacknowledged vm daemon command socket", func() error {
+				return os.Remove(socketPath)
+			})
+			err = errors.Join(err, closeErr, removeErr)
+		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon socket cannot be opened", Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}}, Cause: err}
 	}
 	defer func() {
 		var cleanup []error
-		if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+		closeErr := action.Do(context.WithoutCancel(ctx), "close vm daemon command socket", listener.Close)
+		if closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
 			cleanup = append(cleanup, closeErr)
 		}
-		if removeErr := os.Remove(socketPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		removeErr := action.Do(context.WithoutCancel(ctx), "remove vm daemon command socket", func() error {
+			return os.Remove(socketPath)
+		})
+		if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 			cleanup = append(cleanup, removeErr)
 		}
 		if err := errors.Join(cleanup...); err != nil {
 			returnErr = retainCleanup(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon socket cleanup failed", Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}}, Cause: err})
 		}
 	}()
-	if err := os.Chmod(socketPath, 0o600); err != nil {
+	if err := action.Do(ctx, "protect vm daemon command socket", func() error {
+		return os.Chmod(socketPath, 0o600)
+	}); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon socket cannot be protected", Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}, {Label: "expected permissions", Value: "0600"}}, Cause: err}
 	}
 	var handlers sync.WaitGroup
@@ -218,7 +246,7 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
 	}
 	if s.Registry != nil {
-		if err := s.Registry.Register(received.StateDir); err != nil {
+		if err := s.Registry.Register(ctx, received.StateDir); err != nil {
 			failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm command state directory could not be registered with the daemon", Fields: []diagnostic.Field{{Label: "state directory", Value: received.StateDir}}, Hint: "repair the user configuration directory, then run the command again", Cause: err}
 			return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
 		}

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/clients/apt"
 )
 
@@ -112,11 +113,13 @@ func (c *Client) Update(ctx context.Context) error {
 		return &apt.Error{Operation: apt.OperationUpdate, Sentinel: apt.ErrContextCanceled, Cause: err}
 	}
 	fault := c.begin(apt.OperationUpdate, nil)
-	if err := fault.at(BeforeEffect); err != nil {
-		return err
-	}
-	c.updated = true
-	return fault.at(AfterEffect)
+	return action.Do(ctx, "update host package metadata", func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		c.updated = true
+		return fault.at(AfterEffect)
+	})
 }
 func (c *Client) Install(ctx context.Context, packages []string) error {
 	c.mu.Lock()
@@ -125,13 +128,15 @@ func (c *Client) Install(ctx context.Context, packages []string) error {
 		return &apt.Error{Operation: apt.OperationInstall, Sentinel: apt.ErrContextCanceled, Cause: err}
 	}
 	fault := c.begin(apt.OperationInstall, packages)
-	if err := fault.at(BeforeEffect); err != nil {
-		return err
-	}
-	for _, name := range packages {
-		c.installed[name] = true
-	}
-	return fault.at(AfterEffect)
+	return action.Do(ctx, "install host dependencies", func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		for _, name := range packages {
+			c.installed[name] = true
+		}
+		return fault.at(AfterEffect)
+	})
 }
 
 type selectedFault struct {

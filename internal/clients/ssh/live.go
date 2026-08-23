@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"github.com/awrenn/vm/internal/action"
 )
 
 const maximumCapturedOutput = 4096
@@ -58,9 +60,11 @@ func NewLive(stdin io.Reader, stdout, stderr io.Writer) *Live {
 }
 
 func (c *Live) Open(ctx context.Context, request SessionRequest) error {
-	result, err := c.processRunner().Run(ctx, processSpec{
-		executable: "ssh", arguments: buildArguments(request, false, len(request.Command) == 0),
-		stdin: c.stdin, stdout: c.stdout, stderr: c.stderr,
+	result, err := action.DoValue(ctx, "open guest SSH session", func() (processResult, error) {
+		return c.processRunner().Run(ctx, processSpec{
+			executable: "ssh", arguments: buildArguments(request, false, len(request.Command) == 0),
+			stdin: c.stdin, stdout: c.stdout, stderr: c.stderr,
+		})
 	})
 	if err == nil {
 		return nil
@@ -73,9 +77,11 @@ func (c *Live) Open(ctx context.Context, request SessionRequest) error {
 
 func (c *Live) Run(ctx context.Context, request SessionRequest) (Result, error) {
 	var stdout, stderr cappedBuffer
-	process, err := c.processRunner().Run(ctx, processSpec{
-		executable: "ssh", arguments: buildArguments(request, true, false),
-		stdout: &stdout, stderr: &stderr,
+	process, err := action.DoValue(ctx, "run guest SSH command", func() (processResult, error) {
+		return c.processRunner().Run(ctx, processSpec{
+			executable: "ssh", arguments: buildArguments(request, true, false),
+			stdout: &stdout, stderr: &stderr,
+		})
 	})
 	result := Result{ExitCode: process.exitCode, Stdout: stdout.String(), Stderr: stderr.String()}
 	if err == nil || process.exited {

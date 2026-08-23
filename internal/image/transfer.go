@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/imageartifact"
@@ -65,7 +66,7 @@ func (s ImageService) Export(ctx context.Context, request ExportRequest) (Export
 		}
 		return ExportResult{Image: image, Streamed: true}, nil
 	}
-	if err := writeArtifactFile(request.Destination, func(writer io.Writer) error {
+	if err := writeArtifactFile(ctx, request.Destination, func(writer io.Writer) error {
 		return s.WriteArtifact(ctx, image, writer)
 	}); err != nil {
 		return ExportResult{}, exportError(request.Target, request.Destination, err)
@@ -243,7 +244,7 @@ func (s ImageService) ImportArtifact(ctx context.Context, request ArtifactImport
 	return published, nil
 }
 
-func writeArtifactFile(path string, write func(io.Writer) error) (returnErr error) {
+func writeArtifactFile(ctx context.Context, path string, write func(io.Writer) error) (returnErr error) {
 	directory := filepath.Dir(path)
 	temporary, err := os.CreateTemp(directory, ".vm-image-export-")
 	if err != nil {
@@ -268,11 +269,17 @@ func writeArtifactFile(path string, write func(io.Writer) error) (returnErr erro
 	if writeErr != nil {
 		return writeErr
 	}
-	if err := os.Link(temporaryPath, path); err != nil {
+	if err := action.Do(ctx, "publish exported image artifact", func() error {
+		return os.Link(temporaryPath, path)
+	}); err != nil {
 		return err
 	}
-	if err := os.Remove(temporaryPath); err != nil {
-		rollbackErr := os.Remove(path)
+	if err := action.Do(ctx, "remove temporary exported image artifact", func() error {
+		return os.Remove(temporaryPath)
+	}); err != nil {
+		rollbackErr := action.Do(context.WithoutCancel(ctx), "roll back exported image artifact", func() error {
+			return os.Remove(path)
+		})
 		if errors.Is(rollbackErr, os.ErrNotExist) {
 			rollbackErr = nil
 		}

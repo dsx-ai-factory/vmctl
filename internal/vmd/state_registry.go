@@ -1,6 +1,7 @@
 package vmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -8,13 +9,14 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 )
 
 const stateRegistryVersion = 1
 
 type StateRegistry interface {
-	Register(string) error
+	Register(context.Context, string) error
 	Directories() ([]string, error)
 }
 
@@ -33,7 +35,7 @@ func NewFileStateRegistry() *FileStateRegistry {
 	return &FileStateRegistry{UserConfigDir: os.UserConfigDir}
 }
 
-func (r *FileStateRegistry) Register(directory string) (returnErr error) {
+func (r *FileStateRegistry) Register(ctx context.Context, directory string) (returnErr error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	absolute, err := filepath.Abs(directory)
@@ -60,7 +62,9 @@ func (r *FileStateRegistry) Register(directory string) (returnErr error) {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := action.Do(ctx, "create daemon state registry directory", func() error {
+		return os.MkdirAll(filepath.Dir(path), 0o700)
+	}); err != nil {
 		return registryAccessError("daemon state registry directory cannot be created", path, err)
 	}
 	temporary, err := os.CreateTemp(filepath.Dir(path), ".daemon-state-dirs-*")
@@ -71,7 +75,10 @@ func (r *FileStateRegistry) Register(directory string) (returnErr error) {
 	committed := false
 	defer func() {
 		if !committed {
-			if removeErr := os.Remove(temporaryPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			removeErr := action.Do(context.WithoutCancel(ctx), "remove temporary daemon state registry", func() error {
+				return os.Remove(temporaryPath)
+			})
+			if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				cleanup := registryAccessError("temporary daemon state registry cannot be removed", temporaryPath, removeErr)
 				if returnErr == nil {
 					returnErr = cleanup
@@ -93,11 +100,15 @@ func (r *FileStateRegistry) Register(directory string) (returnErr error) {
 	if err := temporary.Close(); err != nil {
 		return registryAccessError("daemon state registry cannot be closed", path, err)
 	}
-	if err := os.Rename(temporaryPath, path); err != nil {
+	if err := action.Do(ctx, "publish daemon state registry", func() error {
+		return os.Rename(temporaryPath, path)
+	}); err != nil {
 		return registryAccessError("daemon state registry cannot be installed", path, err)
 	}
 	committed = true
-	if err := syncParentDirectory(path); err != nil {
+	if err := action.Do(ctx, "sync daemon state registry", func() error {
+		return syncParentDirectory(path)
+	}); err != nil {
 		return registryAccessError("daemon state registry cannot be synchronized", path, err)
 	}
 	return nil

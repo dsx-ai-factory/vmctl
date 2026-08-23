@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/clients/qemu"
 )
 
@@ -108,37 +109,39 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		return qemu.Runtime{}, err
 	}
 	fault := c.begin(qemu.OperationStart, request.ID, nil)
-	if err := fault.at(BeforeEffect); err != nil {
-		return qemu.Runtime{}, err
-	}
-	if current, ok := c.machines[request.ID]; ok && current.State != qemu.RuntimeStopped {
-		return qemu.Runtime{}, fmt.Errorf("%w: %s", qemu.ErrRuntimeAlreadyPresent, request.ID)
-	}
-	c.nextBoot++
-	directory := filepath.Join(c.runtimeDir, request.ID)
-	runtime := qemu.Runtime{
-		PIDFile: filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
-		LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
-		BootID: fmt.Sprintf("dry-boot-%d", c.nextBoot),
-	}
-	if qemu.SupportsNetworkHotplug(request) {
-		runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion
-		runtime.MaxNICSlots = request.MaxNICSlots
-		if runtime.MaxNICSlots == 0 {
-			runtime.MaxNICSlots = 8
+	return action.DoValue(ctx, qemu.DescribeOperation(qemu.OperationStart), func() (qemu.Runtime, error) {
+		if err := fault.at(BeforeEffect); err != nil {
+			return qemu.Runtime{}, err
 		}
-	}
-	if request.GuestAgent {
-		runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")
-	}
-	c.machines[request.ID] = Machine{
-		Request: request, Runtime: runtime, State: qemu.RuntimeRunning,
-		PortForwards: append([]qemu.PortForward(nil), request.PortForwards...),
-	}
-	if err := fault.at(AfterEffect); err != nil {
-		return qemu.Runtime{}, err
-	}
-	return runtime, nil
+		if current, ok := c.machines[request.ID]; ok && current.State != qemu.RuntimeStopped {
+			return qemu.Runtime{}, fmt.Errorf("%w: %s", qemu.ErrRuntimeAlreadyPresent, request.ID)
+		}
+		c.nextBoot++
+		directory := filepath.Join(c.runtimeDir, request.ID)
+		runtime := qemu.Runtime{
+			PIDFile: filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
+			LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
+			BootID: fmt.Sprintf("dry-boot-%d", c.nextBoot),
+		}
+		if qemu.SupportsNetworkHotplug(request) {
+			runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion
+			runtime.MaxNICSlots = request.MaxNICSlots
+			if runtime.MaxNICSlots == 0 {
+				runtime.MaxNICSlots = 8
+			}
+		}
+		if request.GuestAgent {
+			runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")
+		}
+		c.machines[request.ID] = Machine{
+			Request: request, Runtime: runtime, State: qemu.RuntimeRunning,
+			PortForwards: append([]qemu.PortForward(nil), request.PortForwards...),
+		}
+		if err := fault.at(AfterEffect); err != nil {
+			return qemu.Runtime{}, err
+		}
+		return runtime, nil
+	})
 }
 
 func (c *Client) Stop(ctx context.Context, target qemu.Target) error {
@@ -164,21 +167,23 @@ func (c *Client) AttachNIC(ctx context.Context, target qemu.Target, nic qemu.NIC
 		return err
 	}
 	fault := c.beginNIC(qemu.OperationAttachNIC, target.ID, nic)
-	if err := fault.at(BeforeEffect); err != nil {
-		return err
-	}
-	machine, ok := c.machines[target.ID]
-	if !ok || machine.State != qemu.RuntimeRunning {
-		return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
-	}
-	for _, existing := range machine.Request.NICs {
-		if existing.DeviceID == nic.DeviceID || existing.NetdevID == nic.NetdevID {
-			return fmt.Errorf("%w: NIC %s", qemu.ErrRuntimeAlreadyPresent, nic.DeviceID)
+	return action.Do(ctx, qemu.DescribeOperation(qemu.OperationAttachNIC), func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
 		}
-	}
-	machine.Request.NICs = append(machine.Request.NICs, nic)
-	c.machines[target.ID] = machine
-	return fault.at(AfterEffect)
+		machine, ok := c.machines[target.ID]
+		if !ok || machine.State != qemu.RuntimeRunning {
+			return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+		}
+		for _, existing := range machine.Request.NICs {
+			if existing.DeviceID == nic.DeviceID || existing.NetdevID == nic.NetdevID {
+				return fmt.Errorf("%w: NIC %s", qemu.ErrRuntimeAlreadyPresent, nic.DeviceID)
+			}
+		}
+		machine.Request.NICs = append(machine.Request.NICs, nic)
+		c.machines[target.ID] = machine
+		return fault.at(AfterEffect)
+	})
 }
 
 func (c *Client) transition(ctx context.Context, operation qemu.Operation, target qemu.Target, allowed []qemu.RuntimeState, result qemu.RuntimeState) error {
@@ -188,23 +193,25 @@ func (c *Client) transition(ctx context.Context, operation qemu.Operation, targe
 		return err
 	}
 	fault := c.begin(operation, target.ID, nil)
-	if err := fault.at(BeforeEffect); err != nil {
-		return err
-	}
-	machine, ok := c.machines[target.ID]
-	if !ok {
-		return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
-	}
-	valid := false
-	for _, state := range allowed {
-		valid = valid || machine.State == state
-	}
-	if !valid {
-		return fmt.Errorf("%w: %s is %s", qemu.ErrInvalidTransition, target.ID, machine.State)
-	}
-	machine.State = result
-	c.machines[target.ID] = machine
-	return fault.at(AfterEffect)
+	return action.Do(ctx, qemu.DescribeOperation(operation), func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		machine, ok := c.machines[target.ID]
+		if !ok {
+			return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+		}
+		valid := false
+		for _, state := range allowed {
+			valid = valid || machine.State == state
+		}
+		if !valid {
+			return fmt.Errorf("%w: %s is %s", qemu.ErrInvalidTransition, target.ID, machine.State)
+		}
+		machine.State = result
+		c.machines[target.ID] = machine
+		return fault.at(AfterEffect)
+	})
 }
 
 func (c *Client) PublishPort(ctx context.Context, target qemu.Target, forward qemu.PortForward) error {
@@ -222,31 +229,33 @@ func (c *Client) forward(ctx context.Context, operation qemu.Operation, target q
 		return err
 	}
 	fault := c.begin(operation, target.ID, &forward)
-	if err := fault.at(BeforeEffect); err != nil {
-		return err
-	}
-	machine, ok := c.machines[target.ID]
-	if !ok || machine.State == qemu.RuntimeStopped {
-		return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
-	}
-	index := forwardIndex(machine.PortForwards, forward)
-	if add && index < 0 {
-		machine.PortForwards = append(machine.PortForwards, forward)
-		sort.Slice(machine.PortForwards, func(i, j int) bool {
-			if machine.PortForwards[i].HostPort != machine.PortForwards[j].HostPort {
-				return machine.PortForwards[i].HostPort < machine.PortForwards[j].HostPort
-			}
-			return machine.PortForwards[i].Protocol < machine.PortForwards[j].Protocol
-		})
-	}
-	if !add {
-		if index < 0 {
-			return fmt.Errorf("%w: port %d/%s", qemu.ErrRuntimeNotFound, forward.HostPort, forward.Protocol)
+	return action.Do(ctx, qemu.DescribeOperation(operation), func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
 		}
-		machine.PortForwards = append(machine.PortForwards[:index], machine.PortForwards[index+1:]...)
-	}
-	c.machines[target.ID] = machine
-	return fault.at(AfterEffect)
+		machine, ok := c.machines[target.ID]
+		if !ok || machine.State == qemu.RuntimeStopped {
+			return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+		}
+		index := forwardIndex(machine.PortForwards, forward)
+		if add && index < 0 {
+			machine.PortForwards = append(machine.PortForwards, forward)
+			sort.Slice(machine.PortForwards, func(i, j int) bool {
+				if machine.PortForwards[i].HostPort != machine.PortForwards[j].HostPort {
+					return machine.PortForwards[i].HostPort < machine.PortForwards[j].HostPort
+				}
+				return machine.PortForwards[i].Protocol < machine.PortForwards[j].Protocol
+			})
+		}
+		if !add {
+			if index < 0 {
+				return fmt.Errorf("%w: port %d/%s", qemu.ErrRuntimeNotFound, forward.HostPort, forward.Protocol)
+			}
+			machine.PortForwards = append(machine.PortForwards[:index], machine.PortForwards[index+1:]...)
+		}
+		c.machines[target.ID] = machine
+		return fault.at(AfterEffect)
+	})
 }
 
 func (c *Client) Observe(ctx context.Context, target qemu.Target) (qemu.Observation, error) {

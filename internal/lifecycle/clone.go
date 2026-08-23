@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/guestenv"
@@ -60,7 +61,7 @@ type cloneService struct {
 
 	newID             func() (string, error)
 	now               func() time.Time
-	createConfigDrive func(string, string, map[string]string) (string, error)
+	createConfigDrive func(context.Context, string, string, map[string]string) (string, error)
 	removeStorage     func(string) error
 }
 
@@ -159,13 +160,13 @@ func (s cloneService) execute(ctx context.Context, change cloneChange) (domain.M
 	if change.snapshot.HasDisk {
 		target.DiskPath, err = s.disk.Copy(ctx, source.DiskPath, change.storagePath)
 		if err != nil {
-			return domain.Machine{}, s.withStorageCleanup(change, "copy machine disk", err)
+			return domain.Machine{}, s.withStorageCleanup(ctx, change, "copy machine disk", err)
 		}
 	}
 	if change.snapshot.HasGuestEnv {
-		target.ConfigDrivePath, err = s.createConfigDrive(change.storagePath, target.ID, source.Env)
+		target.ConfigDrivePath, err = s.createConfigDrive(ctx, change.storagePath, target.ID, source.Env)
 		if err != nil {
-			return domain.Machine{}, s.withStorageCleanup(change, "prepare config drive", err)
+			return domain.Machine{}, s.withStorageCleanup(ctx, change, "prepare config drive", err)
 		}
 	}
 	clone, err := s.store.CloneIf(ctx, source.ID, target, func(current domain.Machine) error {
@@ -182,7 +183,7 @@ func (s cloneService) execute(ctx context.Context, change cloneChange) (domain.M
 		if !change.snapshot.HasDisk && !change.snapshot.HasGuestEnv {
 			return domain.Machine{}, err
 		}
-		return domain.Machine{}, s.withStorageCleanup(change, "register machine", err)
+		return domain.Machine{}, s.withStorageCleanup(ctx, change, "register machine", err)
 	}
 	return clone, nil
 }
@@ -219,8 +220,11 @@ func (s cloneService) validateChange(change cloneChange) error {
 	return nil
 }
 
-func (s cloneService) withStorageCleanup(change cloneChange, stage string, primary error) error {
-	if err := s.removeStorage(change.storagePath); err != nil {
+func (s cloneService) withStorageCleanup(ctx context.Context, change cloneChange, stage string, primary error) error {
+	err := action.Do(context.WithoutCancel(ctx), "remove incomplete cloned machine storage", func() error {
+		return s.removeStorage(change.storagePath)
+	})
+	if err != nil {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeInternal, Summary: "machine clone failed and cleanup was incomplete",
 			Fields: []diagnostic.Field{

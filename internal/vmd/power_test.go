@@ -15,7 +15,7 @@ import (
 
 type fixedStateRegistry struct{ directories []string }
 
-func (r fixedStateRegistry) Register(string) error { return nil }
+func (r fixedStateRegistry) Register(context.Context, string) error { return nil }
 func (r fixedStateRegistry) Directories() ([]string, error) {
 	return append([]string(nil), r.directories...), nil
 }

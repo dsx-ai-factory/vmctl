@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/backend"
 	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -90,7 +91,10 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 			return
 		}
 		for pid := range holders {
-			if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) && returnErr != nil {
+			err := action.Do(context.WithoutCancel(ctx), "stop abandoned network namespace anchor", func() error {
+				return syscall.Kill(pid, syscall.SIGTERM)
+			})
+			if err != nil && !errors.Is(err, syscall.ESRCH) && returnErr != nil {
 				returnErr = diagnostic.WithRelated(returnErr, fmt.Errorf("stop network namespace holder %d: %w", pid, err))
 			}
 		}

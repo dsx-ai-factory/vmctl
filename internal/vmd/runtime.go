@@ -1,11 +1,13 @@
 package vmd
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 )
 
@@ -32,7 +34,7 @@ func RuntimeSocketPath() (string, error) {
 	return filepath.Join(base, "vm", SocketName), nil
 }
 
-func prepareRuntimeDirectory(socketPath string, uid int) error {
+func prepareRuntimeDirectory(ctx context.Context, socketPath string, uid int) error {
 	directory := filepath.Dir(socketPath)
 	if !filepath.IsAbs(directory) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon socket path is unsafe", Fields: []diagnostic.Field{{Label: "received path", Value: socketPath}, {Label: "expected", Value: "an absolute path in an owner-only directory"}}}
@@ -41,7 +43,10 @@ func prepareRuntimeDirectory(socketPath string, uid int) error {
 	if err := validatePrivateDirectory(parent, uid); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon runtime parent is unsafe", Fields: []diagnostic.Field{{Label: "expected path", Value: parent}, {Label: "expected permissions", Value: "owned by the current user and inaccessible to other users"}}, Hint: "use the user session's XDG_RUNTIME_DIR", Cause: err}
 	}
-	if err := os.Mkdir(directory, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+	err := action.Do(ctx, "create vm daemon runtime directory", func() error {
+		return os.Mkdir(directory, 0o700)
+	})
+	if err != nil && !errors.Is(err, os.ErrExist) {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon runtime directory cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: directory}}, Cause: err}
 	}
 	if err := validatePrivateDirectory(directory, uid); err != nil {

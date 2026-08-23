@@ -156,7 +156,7 @@ func (c *CLI) shell(ctx context.Context, args []string) int {
 	if machine.State != domain.MachineRunning {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine shell is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "running"}}, Hint: fmt.Sprintf("run 'vm start %s' first", machine.Name)})
 	}
-	sshIdentity, err := identity.Ensure(filepath.Join(c.Store.Dir(), "ssh"))
+	sshIdentity, err := identity.Ensure(ctx, filepath.Join(c.Store.Dir(), "ssh"))
 	if err != nil {
 		return c.fail(err)
 	}

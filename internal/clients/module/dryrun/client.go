@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	toolmodule "github.com/awrenn/vm/internal/clients/module"
 )
 
@@ -74,14 +75,16 @@ func (c *Client) Load(ctx context.Context, name string) error {
 	sequence := len(c.actions) + 1
 	c.actions = append(c.actions, toolmodule.Action{Sequence: sequence, Operation: toolmodule.OperationLoad, Module: name, At: time.Date(2000, 1, 1, 0, 0, sequence, 0, time.UTC)})
 	fault := c.fault()
-	if fault.found && fault.value.Point == BeforeEffect {
-		return fault.value.Err
-	}
-	c.loaded[name] = true
-	if fault.found && fault.value.Point == AfterEffect {
-		return fault.value.Err
-	}
-	return nil
+	return action.Do(ctx, "load kernel module", func() error {
+		if fault.found && fault.value.Point == BeforeEffect {
+			return fault.value.Err
+		}
+		c.loaded[name] = true
+		if fault.found && fault.value.Point == AfterEffect {
+			return fault.value.Err
+		}
+		return nil
+	})
 }
 
 type selectedFault struct {

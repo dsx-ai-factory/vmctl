@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/clients/udev"
 )
 
@@ -61,14 +62,16 @@ func (c *Client) ReloadRules(ctx context.Context) error {
 	occurrence := len(c.actions) + 1
 	c.actions = append(c.actions, udev.Action{Sequence: occurrence, Operation: udev.OperationReloadRules, At: time.Date(2000, 1, 1, 0, 0, occurrence, 0, time.UTC)})
 	fault := c.fault(occurrence)
-	if fault.found && fault.value.Point == BeforeEffect {
-		return fault.value.Err
-	}
-	c.reloads++
-	if fault.found && fault.value.Point == AfterEffect {
-		return fault.value.Err
-	}
-	return nil
+	return action.Do(ctx, "reload udev rules", func() error {
+		if fault.found && fault.value.Point == BeforeEffect {
+			return fault.value.Err
+		}
+		c.reloads++
+		if fault.found && fault.value.Point == AfterEffect {
+			return fault.value.Err
+		}
+		return nil
+	})
 }
 
 type selectedFault struct {

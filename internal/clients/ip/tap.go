@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/subprocess"
 )
 
@@ -35,7 +36,9 @@ func (c *Live) OpenTap(ctx context.Context, namespacePID int, tap string) (tapFi
 		return nil, err
 	}
 	arguments := []string{"--target", strconv.Itoa(namespacePID), "--user", "--preserve-credentials", "--net", "--", executable, "_tap-open", tap, "3"}
-	if _, err := c.commandRunner().Output(ctx, subprocess.Spec{Operation: "open TAP interface", Executable: "nsenter", Arguments: arguments, ExtraFiles: []*os.File{child}}); err != nil {
+	if _, err := action.DoValue(ctx, "open TAP interface", func() ([]byte, error) {
+		return c.commandRunner().Output(ctx, subprocess.Spec{Operation: "open TAP interface", Executable: "nsenter", Arguments: arguments, ExtraFiles: []*os.File{child}})
+	}); err != nil {
 		return nil, fmt.Errorf("open TAP helper: %w", err)
 	}
 	message := make([]byte, 1)

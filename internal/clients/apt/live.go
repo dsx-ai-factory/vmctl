@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/awrenn/vm/internal/action"
 	internalerrors "github.com/awrenn/vm/internal/errors"
 	"github.com/awrenn/vm/internal/subprocess"
 )
@@ -76,9 +77,11 @@ func (c *Live) run(ctx context.Context, semantic Operation, operation string, ar
 	if runner == nil {
 		runner = liveRunner{}
 	}
-	err := runner.Run(ctx, subprocess.Spec{
-		Operation: operation, Executable: "apt-get", Arguments: arguments,
-		Environment: []string{"LC_ALL=C"}, Stdout: c.stdout, Stderr: c.stderr,
+	err := action.Do(ctx, operation, func() error {
+		return runner.Run(ctx, subprocess.Spec{
+			Operation: operation, Executable: "apt-get", Arguments: arguments,
+			Environment: []string{"LC_ALL=C"}, Stdout: c.stdout, Stderr: c.stderr,
+		})
 	})
 	if err != nil {
 		var failure *subprocess.Failure

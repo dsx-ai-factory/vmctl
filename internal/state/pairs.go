@@ -50,7 +50,7 @@ func (s *Store) NetworkPairForNetwork(ctx context.Context, networkID string) (do
 }
 
 func (s *Store) AddNetworkPair(ctx context.Context, pair domain.NetworkPair) error {
-	return s.write(ctx, func(conn *sql.Conn) error {
+	return s.write(ctx, "add network pair state", func(conn *sql.Conn) error {
 		_, err := conn.ExecContext(ctx, `INSERT INTO network_pairs
 (id, protocol_version, local_network_id, remote_network_id, remote_network_name, role, private_key_path,
  public_key, remote_public_key, local_address, remote_address, listen_port,
@@ -72,7 +72,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 }
 
 func (s *Store) UpdateNetworkPair(ctx context.Context, pair domain.NetworkPair) error {
-	return s.write(ctx, func(conn *sql.Conn) error {
+	return s.write(ctx, "update network pair state", func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE network_pairs SET
 local_network_id = ?, remote_network_id = ?, remote_network_name = ?, remote_public_key = ?,
 advertised_endpoint = ?, remote_endpoint = ?, persistent_keepalive = ?, listen_port = ?,
@@ -96,7 +96,7 @@ namespace_pid = ?, exchange_state = ?, apply_state = ?, updated_at = ? WHERE id 
 }
 
 func (s *Store) RemoveNetworkPair(ctx context.Context, id string) error {
-	return s.write(ctx, func(conn *sql.Conn) error {
+	return s.write(ctx, "remove network pair state", func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `DELETE FROM network_pairs WHERE id = ?`, id)
 		if err != nil {
 			return fmt.Errorf("remove network pair: %w", err)

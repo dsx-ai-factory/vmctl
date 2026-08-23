@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"golang.org/x/sys/unix"
@@ -76,7 +77,7 @@ func (s PairingService) Accept(ctx context.Context, network domain.Network, offe
 	return s.executeAccept(ctx, change)
 }
 
-func (s PairingService) materializePair(pair domain.NetworkPair) (domain.NetworkPair, error) {
+func (s PairingService) materializePair(ctx context.Context, pair domain.NetworkPair) (domain.NetworkPair, error) {
 	keys := s.Keys
 	if keys == nil {
 		keys = X25519KeyGenerator{}
@@ -85,8 +86,16 @@ func (s PairingService) materializePair(pair domain.NetworkPair) (domain.Network
 	if err != nil {
 		return domain.NetworkPair{}, err
 	}
-	keyPath, err := writePrivateKey(s.Store.Dir(), pair.ID, keyPair.Private)
+	keyPath, err := action.DoValue(ctx, "write network pair private key", func() (string, error) {
+		return writePrivateKey(ctx, s.Store.Dir(), pair.ID, keyPair.Private)
+	})
 	if err != nil {
+		if keyPath != "" {
+			cleanupErr := action.Do(context.WithoutCancel(ctx), "remove unacknowledged network pair private key", func() error {
+				return removePrivateKey(s.Store.Dir(), pair.ID, keyPath)
+			})
+			err = diagnostic.WithRelated(err, cleanupErr)
+		}
 		return domain.NetworkPair{}, err
 	}
 	now := s.now()
@@ -97,8 +106,11 @@ func (s PairingService) materializePair(pair domain.NetworkPair) (domain.Network
 	return pair, nil
 }
 
-func (s PairingService) cleanupUnregisteredPair(pair domain.NetworkPair, cause error) error {
-	if cleanupErr := removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath); cleanupErr != nil {
+func (s PairingService) cleanupUnregisteredPair(ctx context.Context, pair domain.NetworkPair, cause error) error {
+	cleanupErr := action.Do(context.WithoutCancel(ctx), "remove unregistered network pair private key", func() error {
+		return removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath)
+	})
+	if cleanupErr != nil {
 		return pairRegistrationCompensationError(pair.ID, cause, cleanupErr)
 	}
 	return cause
@@ -124,7 +136,9 @@ func (s PairingService) cancel(ctx context.Context, pair domain.NetworkPair) err
 	if pair.ExchangeState != domain.PairOfferPending {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "configured network pair cannot be cancelled", Fields: []diagnostic.Field{{Label: "pair", Value: pair.ID}, {Label: "exchange state", Value: string(pair.ExchangeState)}}, Hint: "use 'sudo vm network pair remove <pair>' to remove a configured pair"}
 	}
-	if err := removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath); err != nil {
+	if err := action.Do(ctx, "remove canceled network pair private key", func() error {
+		return removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath)
+	}); err != nil {
 		return err
 	}
 	return s.Store.RemoveNetworkPair(ctx, pair.ID)
@@ -139,7 +153,9 @@ func (s PairingService) Remove(ctx context.Context, pair domain.NetworkPair) err
 }
 
 func (s PairingService) remove(ctx context.Context, pair domain.NetworkPair) error {
-	if err := removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath); err != nil {
+	if err := action.Do(ctx, "remove network pair private key", func() error {
+		return removePrivateKey(s.Store.Dir(), pair.ID, pair.PrivateKeyPath)
+	}); err != nil {
 		return err
 	}
 	return s.Store.RemoveNetworkPair(ctx, pair.ID)
@@ -234,7 +250,7 @@ func interfaceName(pairID string) string {
 	return "vmp" + strings.ReplaceAll(pairID, "-", "")[:8]
 }
 
-func writePrivateKey(stateDir, pairID, key string) (string, error) {
+func writePrivateKey(ctx context.Context, stateDir, pairID, key string) (string, error) {
 	if stateDir == "" {
 		return "", errors.New("state directory is empty")
 	}
@@ -263,10 +279,16 @@ func writePrivateKey(stateDir, pairID, key string) (string, error) {
 	}
 	if err != nil {
 		primary := fmt.Errorf("write pair private key: %w", err)
-		return "", diagnostic.WithRelated(primary, removePrivateKey(stateDir, pairID, path))
+		cleanupErr := action.Do(context.WithoutCancel(ctx), "remove incomplete network pair private key", func() error {
+			return removePrivateKey(stateDir, pairID, path)
+		})
+		return "", diagnostic.WithRelated(primary, cleanupErr)
 	}
 	if err := restoreArtifactOwner(pairRoot, directory, path); err != nil {
-		return "", diagnostic.WithRelated(err, removePrivateKey(stateDir, pairID, path))
+		cleanupErr := action.Do(context.WithoutCancel(ctx), "remove incomplete network pair private key", func() error {
+			return removePrivateKey(stateDir, pairID, path)
+		})
+		return "", diagnostic.WithRelated(err, cleanupErr)
 	}
 	return path, nil
 }

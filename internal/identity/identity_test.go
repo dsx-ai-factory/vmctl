@@ -9,11 +9,11 @@ import (
 
 func TestEnsureCreatesAndReusesIdentity(t *testing.T) {
 	dir := t.TempDir()
-	first, err := Ensure(dir)
+	first, err := Ensure(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := Ensure(dir)
+	second, err := Ensure(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestEnsureRejectsIncompleteIdentity(t *testing.T) {
 	if err := os.WriteFile(privatePath, []byte("private"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Ensure(dir)
+	_, err := Ensure(t.Context(), dir)
 	if err == nil || !strings.Contains(err.Error(), "managed SSH identity is incomplete") || !strings.Contains(err.Error(), "missing file: "+privatePath+".pub") {
 		t.Fatalf("Ensure error = %v", err)
 	}

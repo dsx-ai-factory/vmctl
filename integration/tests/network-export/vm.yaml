@@ -1,0 +1,5 @@
+name: integration-network-export
+
+networks:
+  fabric:
+    mtu: 1400

@@ -4,10 +4,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identity"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identity"
 )
 
 func TestOpenDescribesManagedSSHSession(t *testing.T) {

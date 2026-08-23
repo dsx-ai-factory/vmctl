@@ -2,6 +2,7 @@ package identity
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 )
 
@@ -19,7 +21,7 @@ type Identity struct {
 	PublicKey      string
 }
 
-func Ensure(dir string) (Identity, error) {
+func Ensure(ctx context.Context, dir string) (Identity, error) {
 	privatePath := filepath.Join(dir, "identity")
 	publicPath := privatePath + ".pub"
 	public, publicErr := os.ReadFile(publicPath)
@@ -41,7 +43,9 @@ func Ensure(dir string) (Identity, error) {
 		}
 		return Identity{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "managed SSH identity is incomplete", Fields: []diagnostic.Field{{Label: "expected private key", Value: privatePath}, {Label: "expected public key", Value: publicPath}, {Label: "missing file", Value: missing}}, Hint: "restore the missing file or remove both files to generate a new identity"}
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := action.Do(ctx, "create managed SSH identity directory", func() error {
+		return os.MkdirAll(dir, 0o700)
+	}); err != nil {
 		return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity directory cannot be written", Fields: []diagnostic.Field{{Label: "expected path", Value: dir}}, Hint: "verify ownership and permissions for the state directory", Cause: err}
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
@@ -54,11 +58,21 @@ func Ensure(dir string) (Identity, error) {
 	}
 	privatePEM := pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: encoded})
 	publicSSH := marshalPublic(public) + " vm-managed\n"
-	if err := writeAtomic(privatePath, privatePEM, 0o600); err != nil {
-		return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity could not be installed", Fields: []diagnostic.Field{{Label: "expected path", Value: privatePath}}, Cause: err}
+	if err := action.Do(ctx, "publish managed SSH private key", func() error {
+		return writeAtomic(privatePath, privatePEM, 0o600)
+	}); err != nil {
+		matched, inspectErr := publishedFileMatches(privatePath, privatePEM, 0o600)
+		if !matched {
+			return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity could not be installed", Fields: []diagnostic.Field{{Label: "expected path", Value: privatePath}}, Cause: diagnostic.WithRelated(err, inspectErr)}
+		}
 	}
-	if err := writeAtomic(publicPath, []byte(publicSSH), 0o644); err != nil {
-		return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity could not be installed", Fields: []diagnostic.Field{{Label: "expected path", Value: publicPath}}, Cause: err}
+	if err := action.Do(ctx, "publish managed SSH public key", func() error {
+		return writeAtomic(publicPath, []byte(publicSSH), 0o644)
+	}); err != nil {
+		matched, inspectErr := publishedFileMatches(publicPath, []byte(publicSSH), 0o644)
+		if !matched {
+			return Identity{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "managed SSH identity could not be installed", Fields: []diagnostic.Field{{Label: "expected path", Value: publicPath}}, Cause: diagnostic.WithRelated(err, inspectErr)}
+		}
 	}
 	return Identity{PrivateKeyPath: privatePath, PublicKey: publicSSH}, nil
 }
@@ -164,4 +178,19 @@ func writeAtomic(path string, data []byte, mode os.FileMode) (returnErr error) {
 		return fmt.Errorf("install identity: %w", err)
 	}
 	return nil
+}
+
+func publishedFileMatches(path string, data []byte, mode os.FileMode) (bool, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != mode.Perm() {
+		return false, nil
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	return bytes.Equal(contents, data), nil
 }

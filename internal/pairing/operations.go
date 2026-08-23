@@ -113,7 +113,7 @@ func (s PairingService) executeOffer(ctx context.Context, change pairingChange) 
 	if err := s.ensureAddressesAvailable(ctx, change.pair.ID, change.pair.LocalAddress, change.pair.RemoteAddress); err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
-	pair, err := s.materializePair(change.pair)
+	pair, err := s.materializePair(ctx, change.pair)
 	if err != nil {
 		return domain.NetworkPair{}, Offer{}, err
 	}
@@ -125,7 +125,7 @@ func (s PairingService) executeOffer(ctx context.Context, change pairingChange) 
 		err = s.Store.AddNetworkPair(ctx, pair)
 	}
 	if err != nil {
-		return domain.NetworkPair{}, Offer{}, s.cleanupUnregisteredPair(pair, err)
+		return domain.NetworkPair{}, Offer{}, s.cleanupUnregisteredPair(ctx, pair, err)
 	}
 	return pair, offer, nil
 }
@@ -227,12 +227,12 @@ func (s PairingService) executeAccept(ctx context.Context, change pairingChange)
 	if err := s.ensureAddressesAvailable(ctx, change.pair.ID, change.pair.LocalAddress, change.pair.RemoteAddress); err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
-	pair, err := s.materializePair(change.pair)
+	pair, err := s.materializePair(ctx, change.pair)
 	if err != nil {
 		return domain.NetworkPair{}, Response{}, err
 	}
 	if err := s.Store.AddNetworkPair(ctx, pair); err != nil {
-		return domain.NetworkPair{}, Response{}, s.cleanupUnregisteredPair(pair, err)
+		return domain.NetworkPair{}, Response{}, s.cleanupUnregisteredPair(ctx, pair, err)
 	}
 	return pair, Response{
 		PairID: pair.ID, OfferHash: pair.OfferDigest, Network: networkIdentity(change.network),

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/awrenn/vm/internal/action"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/identifier"
@@ -51,7 +52,7 @@ type ImageService struct {
 	Builder  Builder
 
 	MachineTimeout time.Duration
-	ensureIdentity func(string) (identity.Identity, error)
+	ensureIdentity func(context.Context, string) (identity.Identity, error)
 	newIdentifier  func() (string, error)
 	now            func() time.Time
 	remove         func(string) error
@@ -193,11 +194,16 @@ func (s ImageService) removeArtifacts(ctx context.Context, images []domain.Image
 					Hint:   "inspect the state database and image storage; no artifact was removed",
 				}
 			}
-			if err := s.removeAll(expected); err != nil {
+			if err := action.Do(ctx, "remove managed image artifact", func() error {
+				return s.removeAll(expected)
+			}); err != nil {
 				return deletedArtifactError(image, expected, pruned, err)
 			}
-		} else if err := s.remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return deletedArtifactError(image, path, pruned, err)
+		} else {
+			err := action.Do(ctx, "remove legacy image artifact", func() error { return s.remove(path) })
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return deletedArtifactError(image, path, pruned, err)
+			}
 		}
 		removedPaths[path] = struct{}{}
 	}

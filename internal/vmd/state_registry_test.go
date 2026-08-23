@@ -16,7 +16,7 @@ func TestFileStateRegistryPersistsSortedOwnerOnlyDirectories(t *testing.T) {
 	first := filepath.Join(root, "z-state")
 	second := filepath.Join(root, "a-state")
 	for _, directory := range []string{first, second, first} {
-		if err := registry.Register(directory); err != nil {
+		if err := registry.Register(t.Context(), directory); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -49,7 +49,7 @@ func TestFileStateRegistrySerializesConcurrentRegistrations(t *testing.T) {
 		want = append(want, directory)
 		go func() {
 			defer registrations.Done()
-			errorsByRegistration <- registry.Register(directory)
+			errorsByRegistration <- registry.Register(t.Context(), directory)
 		}()
 	}
 	registrations.Wait()

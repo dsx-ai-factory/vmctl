@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/awrenn/vm/internal/action"
 	internalerrors "github.com/awrenn/vm/internal/errors"
 	"github.com/awrenn/vm/internal/subprocess"
 )
@@ -44,9 +45,11 @@ func (c *Live) GrantReadWrite(ctx context.Context, userID int, paths []string) e
 	if runner == nil {
 		runner = liveRunner{}
 	}
-	err := runner.Run(ctx, subprocess.Spec{
-		Operation: "grant VM device access", Executable: "setfacl", Arguments: arguments,
-		Environment: []string{"LC_ALL=C"}, Stdout: c.stdout, Stderr: c.stderr,
+	err := action.Do(ctx, "grant VM device access", func() error {
+		return runner.Run(ctx, subprocess.Spec{
+			Operation: "grant VM device access", Executable: "setfacl", Arguments: arguments,
+			Environment: []string{"LC_ALL=C"}, Stdout: c.stdout, Stderr: c.stderr,
+		})
 	})
 	if err != nil {
 		var failure *subprocess.Failure

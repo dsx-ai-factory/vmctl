@@ -3,11 +3,11 @@ package reconcile
 import (
 	"context"
 
+	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/state"
-	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
 )
 
 type RuntimeAlive func(domain.Machine) (bool, error)
