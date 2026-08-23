@@ -34,6 +34,10 @@ contain a local image-build request with typed build arguments. That decision
 must be made as an explicit stack-format revision rather than inferred during
 implementation.
 
+For heterogeneous labs, architecture-specific images should also be usable
+from independent catalogs on matching native hosts, with image transfer
+explicit and network pairing independent from catalog ownership.
+
 ## Scope
 
 - Define reserved, inspectable Packer metadata for the recipe's direct parent
@@ -41,6 +45,8 @@ implementation.
 - Resolve a declared parent only from the local managed image catalog; never
   search for, recursively build, or automatically pull a missing parent.
 - Retain explicit root and child build order under the caller's control.
+- Keep recipes portable to architecture-matched hosts without assuming one
+  shared catalog or embedding host placement into stack YAML.
 - Add a repeatable, typed build-argument surface to the image-build CLI and
   pass it through the Packer client without shell interpolation.
 - Define exact missing-image and missing-parent diagnostics with build/pull

@@ -9,7 +9,9 @@ This directory runs the repository-built `vm` binary inside disposable Linux
 L1 hosts. The L1 hosts then run the VMs owned by each acceptance case. The
 launcher is a non-root process in a privileged container; systemd, AppArmor,
 KVM, and the nested `vm` installation are exercised inside the L1 VM, which
-has its own kernel.
+has its own kernel. Together the cases exercise the host-local lab resource
+model and the guest-transparent L2 boundary between independently managed
+hosts.
 
 ```text
 dedicated Linux runner
@@ -35,6 +37,13 @@ dedicated Linux runner
         └── clean release-candidate host
             └── imported workload VM
 ```
+
+The current multi-L1 pairing case proves independent host state and flat guest
+Ethernet across WireGuard/VXLAN. Its L1 hosts are currently amd64, so it is not
+yet evidence for the preferred native heterogeneous topology of aarch64 guests
+on arm64 hardware paired with x86_64 guests on amd64 hardware. That explicit
+capacity and evidence gap remains in the
+[automated live-acceptance plan](../TODO/automated-live-acceptance.md).
 
 ## Requirements
 
@@ -160,7 +169,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
 | `network-export` | Real iproute2 veth publication, stable export identity, CLI propagation of a deliberate link-name collision, cleanup, and retry |
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
-| `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent L1 hosts, distinct host identities, bidirectional L2 traffic, and isolation from a third unpaired L1 host |
+| `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent lab hosts, distinct host identities, guest-transparent bidirectional L2 traffic, and isolation from a third unpaired host |
 | `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |
 | `release-install` | A fresh L1 host installs only the checksummed amd64 release archive, verifies build provenance, exercises full dependency and Packer-repository setup on Debian/Ubuntu, runs daemon setup plus `vm doctor`, exports and imports an L2 image between independent state directories, and force-stops and restarts the imported workload |
 
@@ -283,7 +292,8 @@ NVCR reference and the verified imported image identity are both retained.
 The current harness reports through command output and the versioned result
 manifests above. `VM_INTEGRATION_KEEP_FAILED=1` may retain the exact failed
 run for diagnosis. It does not yet upload bounded redacted failure bundles or
-make explicit cross-ISA TCG cells. A green scheduled or manual run is useful
-non-gating example evidence, but it is not part of core vm 1.0 qualification.
+make explicit cross-ISA TCG cells, and it has no architecture-native arm64 to
+amd64 paired-host cell. A green scheduled or manual run is useful non-gating
+example evidence, but it is not part of core vm 1.0 qualification.
 Those remaining evidence contracts are tracked in the
 [automated live-acceptance plan](../TODO/automated-live-acceptance.md).

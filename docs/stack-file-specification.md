@@ -14,6 +14,13 @@ This document is the normative field reference for files consumed by
 operator workflows; this specification defines the accepted document shape,
 defaults, normalization, and reference rules.
 
+A stack is a host-local declarative slice of a lab. The stack `name` identifies
+ownership within the selected state directory; it is not a global lab or host
+placement identity. Cross-host network pairing is intentionally outside this
+schema. Each host applies its own stack and pairs an existing local network
+through the `vm network pair` workflow described in
+[lab-model.md](lab-model.md).
+
 New stack files declare the top-level string `version: "0.2"`. Format 0.1
 remains supported, and an omitted version remains legacy format 0.1 throughout
 the 1.x release line. `vm stack config` emits the effective explicit quoted

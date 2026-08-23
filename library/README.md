@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Reusable image library
+# Reusable lab image library
 
 Each directory in this tree is an ordinary Packer image recipe built through
 `vm image build`. Recipes declare their direct parent in `Image.pkr.hcl`; `vm`
@@ -78,9 +78,14 @@ The current images use the first NIC as the internal network. NAT uses the
 second NIC as its uplink. Derived recipes may replace those defaults while
 retaining the package and service layer.
 
-The ARM root uses QEMU TCG on an x86_64 host and is correspondingly slow. The
-current DHCP, NAT, and PXE recipes select the amd64 root; the arm64 root exists
-for ARM-specific children such as a future reusable DPU capability image.
+The ARM root can use QEMU TCG on an x86_64 host for portable development and is
+correspondingly slow. For performance, build and run arm64 roles on an arm64
+lab host and x86_64 roles on an amd64 lab host, then pair the managed networks
+that should remain one guest-visible L2. Catalogs remain host-local; use the
+documented image export/import or registry workflow when another host needs an
+image. The current DHCP, NAT, and PXE recipes select the amd64 root; the arm64
+root exists for ARM-specific children such as a future reusable DPU capability
+image.
 
 ## Full-system acceptance
 

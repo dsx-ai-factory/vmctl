@@ -11,6 +11,12 @@ arm64 DPU, a host BMC, and a DPU BMC. Private host/DPU links prevent a host
 from bypassing its paired DPU, while exported admin and fabric networks attach
 NICo through Multus.
 
+This accepted example favors a reproducible single-workstation deployment:
+x86_64 roles use KVM and arm64 DPU roles use TCG. It therefore demonstrates lab
+composition, not the performance-oriented heterogeneous-host path in the
+[lab model](lab-model.md); split architecture-native stacks are not part of
+this example's accepted boundary.
+
 ## Production components
 
 The lab runs NICo's real `bmc-mock`, `forge-scout`, `forge-dpu-agent`, and

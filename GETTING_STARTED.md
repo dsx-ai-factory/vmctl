@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 # Getting started with `vm`
 
 This guide creates a small private lab, opens a shell in an Ubuntu VM, and
-exercises its lifecycle. The finished lab has this shape:
+exercises its lifecycle. It then shows how the same lab-network model extends
+across architecture-native hosts. The initial single-host lab has this shape:
 
 ```text
 host network
@@ -304,13 +305,19 @@ Run `stack validate`, then repeat `stack up`. The new VM joins the existing
 `lab` network and receives another lease from the same gateway. No host bridge,
 guest-subnet route, or second NAT configuration is needed.
 
-## 8. Join a network across two hosts
+## 8. Extend the lab across architecture-native hosts
 
 `vm` can extend one ordinary managed network across exactly two Linux hosts
-using WireGuard and VXLAN. Pairing is a network operation, not a stack
-relationship: each host selects its local network by name. The networks may be
-stack-owned or created with `vm network create`, and their MTUs must match. At
-least one host must advertise a numeric UDP endpoint reachable from the other.
+using WireGuard and VXLAN. This lets an aarch64 workload stay on an arm64 host
+and an x86_64 workload stay on an amd64 host for native acceleration while both
+remain on one guest-visible Ethernet segment.
+
+Pairing is a network operation, not a stack relationship: each host selects
+its local network by name. The networks may be stack-owned or created with
+`vm network create`, and their MTUs must match. At least one host must advertise
+a numeric UDP endpoint reachable from the other. `vm` does not select the host,
+move a VM, or synchronize the two stacks; the operator places each workload and
+pairs only the network that should be shared.
 
 The `lab` network on host A is eligible as soon as `stack up` has created it.
 On host B, create the matching empty network with `vm network create lab`.
@@ -369,7 +376,9 @@ vm shell l2-dhcp-client -- ping -c 3 10.88.0.1
 ```
 
 Successful replies prove that the client VM on host B can reach the DHCP server
-VM on host A through VXLAN over the WireGuard pair. Read
+VM on host A through VXLAN over the WireGuard pair. The guests need no tunnel
+configuration and do not see the host boundary in their L2 network. Read the
+[lab model](docs/lab-model.md) for the product boundary and
 [`docs/cross-node-networks.md`](docs/cross-node-networks.md) for the complete
 endpoint, pairing, privilege, MTU, verification, and cleanup workflow.
 

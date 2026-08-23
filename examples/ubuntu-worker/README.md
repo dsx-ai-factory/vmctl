@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # Ubuntu worker image
 
-This example builds `ubuntu/worker`, a minimal Ubuntu 26.04 worker image with a
-`vm` user, two CPUs, 2 GiB of memory, and SSH access over the host-to-guest
+This example builds `ubuntu/worker`, a minimal reusable lab workload image with
+a `vm` user, two CPUs, 2 GiB of memory, and SSH access over the host-to-guest
 vsock transport.
 
 Build the repository commands and image with repository-local state:

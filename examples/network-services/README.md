@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Network-service images
 
-This image-only stack groups four reusable Packer build directories:
+This image-only stack groups four reusable lab-service build directories:
 `dhcp-server`, `pxe-server`, `endpoint`, and `dpu`. Build all four into the
 ordinary versioned image catalog with repository-local state:
 
@@ -21,4 +21,5 @@ image stack before building and starting their own stacks.
 
 Image metadata supplies architecture, CPU, memory, SSH, and probe defaults.
 Network attachments and guest environment values remain explicit in each
-consuming stack.
+consuming host-local stack. In a cross-host lab, each host needs the images it
+runs; pairing a network does not merge or populate the local image catalogs.

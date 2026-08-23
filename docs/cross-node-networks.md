@@ -3,16 +3,31 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Cross-node networks
+# Cross-host lab networks
 
-`vm` can join two ordinary managed Ethernet networks across two Linux hosts.
+`vm` can join two ordinary managed Ethernet networks across two Linux lab
+hosts. The intended heterogeneous-lab workflow runs aarch64 guests on arm64
+hardware and x86_64 guests on amd64 hardware for native acceleration, then
+pairs the networks that those guests should share.
+
 The hosts exchange a paste-safe offer and response, establish a WireGuard
 underlay, and carry the selected bridge traffic over VXLAN. Guests see one flat
-L2 segment, including DHCP, ARP, broadcast, and non-IP traffic.
+L2 segment, including DHCP, ARP, broadcast, and non-IP traffic. They need no
+tunnel configuration, and the host boundary is not represented in their
+Ethernet configuration.
+
+```text
+arm64 host / aarch64 guests          amd64 host / x86_64 guests
+          fabric  <==== WireGuard + VXLAN ====>  fabric
+                         one flat guest L2
+```
 
 Pairing belongs to networks, not stacks. A participating network may be created
 imperatively or owned by any stack; stack YAML contains no pairing metadata.
-Each pair joins exactly one local network to exactly one remote network.
+Each pair joins exactly one local network to exactly one remote network. The
+two hosts keep independent state directories and stacks; `vm` does not choose
+placement, distribute images, synchronize state, or migrate machines. See the
+[lab model](lab-model.md) for the complete product boundary.
 
 ## Prepare the networks
 
@@ -201,6 +216,7 @@ its local pair has been removed. Configured pair state is retained when the
 runtime backend is unavailable so an owned interface is not orphaned.
 
 The accepted product boundary is the explicit two-host, one-network-per-pair
-workflow documented here. Runtime status remains an observation rather than an
-application probe; the guest DHCP and ping workflow is the end-to-end traffic
-acceptance check.
+lab workflow documented here. Pairing provides guest-transparent Ethernet
+connectivity, not global orchestration. Runtime status remains an observation
+rather than an application probe; the guest DHCP and ping workflow is the
+end-to-end traffic acceptance check.

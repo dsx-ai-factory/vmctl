@@ -16,7 +16,9 @@ The repository source reports `1.0.0`, is licensed under Apache-2.0, defines the
 checksummed amd64/arm64 archives with GitHub/Sigstore provenance attestations.
 The remaining release work is qualification of one exact prerelease revision
 and confirmation of repository release/security settings. NICo and all other
-examples exercise the tool but are not core release gates.
+examples exercise the tool but are not core release gates. Version 1 describes
+`vm` as local-first lab infrastructure: lab is product vocabulary, while state,
+stacks, placement, and pair lifecycle remain host-local interfaces.
 
 ## Scope
 
@@ -24,6 +26,8 @@ examples exercise the tool but are not core release gates.
 - Publish checksummed, attested Linux binaries and reproducible release notes.
 - Define compatibility promises for SQLite state, stack YAML, `.vm.cfg`, `.vmi`
   artifacts and network-pair tokens.
+- Preserve the documented two-host, one-network-per-pair guest Ethernet
+  contract without implying a global lab scheduler or distributed state.
 - Publish a supported host matrix covering distributions, kernels, QEMU,
   Packer, architectures, KVM, AF_VSOCK, AppArmor, and network tooling.
 - Define deprecation, migration, rollback, and security-fix policies.

@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Local NICo 12-VM PXE lab
 
-This example connects a local vmctl stack to the NICo control plane already
+This example connects a local `vm` stack to the NICo control plane already
 running on the host. It creates exactly 12 VMs: three systems, each represented
 by a host, a DPU, a host BMC, and a DPU BMC.
 
@@ -36,6 +36,12 @@ real `dpu-agent` and `forge-dhcp-server` containers built from the pinned NICo
 source. Hosts and BMCs remain native x86_64/KVM guests. Each DPU is an arm64
 guest under QEMU TCG, matching the architecture NICo expects from a real
 BlueField while keeping the lab usable on an x86_64 workstation.
+
+That single-workstation TCG path favors portability, not performance. The
+preferred heterogeneous-lab model places arm64 workloads on an arm64 host and
+x86_64 workloads on an amd64 host, then pairs only the networks that should be
+guest-transparent across them. This example does not yet provide split-host
+stacks or automate that placement.
 The simulated boundaries are below the production NICo services:
 
 - the standalone Go [`devtech-dpu-shim`](https://github.com/NVIDIA-dev/devtech-dpu-shim)
@@ -74,7 +80,7 @@ machine certificate, and exits. Systemd finally starts the agent under Podman.
 From that point, reconciliation crosses the real NICo API boundary; only NVUE,
 hardware, and dataplane effects are simulated.
 
-vmctl passes each DPU's `Nvidia` manufacturer, `BlueField-3 DPU` product name,
+`vm` passes each DPU's `Nvidia` manufacturer, `BlueField-3 DPU` product name,
 and modeled `MT...` product serial through QEMU SMBIOS. Production Scout uses
 the guest's real arm64 `uname` result plus its BlueField board name to classify
 it as a DPU. The manufacturer enables BlueField VPD collection through the
@@ -132,10 +138,10 @@ Yes, the behavioral DPU qcow can be provisioned through NICo PXE, but a qcow is
 not itself a UEFI network-boot program. The example builds a small artifact
 chain:
 
-1. vmctl builds a blank 12 GiB arm64 DPU target with AAVMF and a virtio NIC.
+1. `vm` builds a blank 12 GiB arm64 DPU target with AAVMF and a virtio NIC.
    AAVMF falls through from the empty disk to its network boot device; QEMU's
    x86-only legacy `-boot once` device list is deliberately not used for ARM.
-2. vmctl separately builds the behavioral DPU qcow.
+2. `vm` separately builds the behavioral DPU qcow.
 3. `build-pxe-artifacts.sh` builds full arm64 `ipxe.efi` with the example-owned
    HTTP handoff and NICo's existing `qcow-imager-aarch64` UKI profile, whose
    installer is pinned to that qcow URL and SHA-256 digest.
@@ -209,7 +215,7 @@ through a Kubernetes Service would not preserve that return path. A small
 ConfigMap-mounted `autoexec.ipxe` switches the boot to HTTP on the `.201` VIP;
 future artifact rebuilds embed the same handoff. Secure Boot is not enabled in
 this example. Install the native and cross-architecture QEMU dependencies
-through vmctl before building:
+through `vm` before building:
 
 ```sh
 sudo vm host deps --install --build-tools

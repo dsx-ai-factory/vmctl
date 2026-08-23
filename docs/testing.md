@@ -6,8 +6,10 @@ SPDX-License-Identifier: Apache-2.0
 # Testing contract
 
 The repository uses several test layers because no single layer can establish
-the behavior of a user-daemon VM manager. Statement coverage is supporting
-evidence, not the acceptance target.
+the behavior of a local-first lab infrastructure tool. Statement coverage is
+supporting evidence, not the acceptance target. Full acceptance must cover
+host-local machine orchestration and the guest-transparent network boundary
+between independently managed lab hosts.
 
 ## Test levels at a glance
 
@@ -24,7 +26,7 @@ policy, or ambient VM state.
 | Host-safe integration | The internal suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as internal tests | `just test-integration` | Every pull request and `main` push |
 | Race and static | Concurrency diagnostics, vet, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just vet`, `just build` | Every pull request and `main` push |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
-| Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, and registry transfer inside disposable L1 hosts | Dedicated nested-virtualization worker and disposable L1/L2 machines | `just test-full` | Daily from `main` and manual dispatch |
+| Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and the two-host lab network boundary inside disposable L1 hosts | Dedicated nested-virtualization worker and disposable L1/L2 machines | `just test-full` | Daily from `main` and manual dispatch |
 | Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/NAT/PXE image, including layer ancestry and live service behavior | Ubuntu 26.04 L1 with nested KVM and aarch64 TCG | `just test-library-full` | Daily from `main` and manual dispatch |
 
 The three canonical suite entrypoints are:
@@ -152,8 +154,10 @@ journey against checked-in stack files. It covers host readiness output,
 validation and normalized configuration, stack and per-machine lifecycle,
 guest shell commands, port publication, imperative networks, adding a second
 node, two independent host state directories exchanging pair tokens, explicit
-pair reconciliation, and the cross-node guest ping command. It verifies real
-catalog state and typed Packer, `qemu-img`, IP, QEMU, SSH, and WireGuard action
+pair reconciliation, and the cross-host guest ping command. The independent
+state directories model the lab contract: pairing joins selected Ethernet
+segments without creating global stack or placement state. The suite verifies
+real catalog state and typed Packer, `qemu-img`, IP, QEMU, SSH, and WireGuard action
 traces without invoking those host tools.
 
 The same journey has a recovery matrix at semantic external-effect
@@ -217,7 +221,7 @@ host network or mutate unrelated host state.
 ### Live acceptance
 
 Guest boot, DHCP/PXE, SSH/vsock, Kubernetes, Redfish, port publication,
-cross-node networking, and transferred-image boot require live acceptance.
+cross-host lab networking, and transferred-image boot require live acceptance.
 These flows use `vm --state-dir .state`; they never invoke Packer, QEMU,
 `qemu-img`, namespace tools, or hypervisor helpers directly to bypass the CLI.
 Live evidence complements unit tests and does not excuse missing tests for
@@ -246,7 +250,7 @@ deadlines, and cross-ISA result cells remain tracked in the
 | Image identity, versions, import, deletion | `internal/imageartifact`, `internal/state`, `internal/cli` | transferred-image live boot |
 | Machine specification, creation, lifecycle, and QMP control | `internal/machinespec`, `internal/lifecycle`, `internal/state`, `internal/clients/qemu`, `internal/backend/qemu`, `internal/cli` | rootless QEMU acceptance |
 | Network attachment, export, and cleanup | `internal/clients/ip`, `internal/network`, `internal/reconcile`, `internal/cli` | disposable namespaces and live stacks |
-| Pair tokens, keys, lifecycle, and cross-node state | `internal/pairing`, `internal/state`, `internal/cli` | two-host DHCP acceptance |
+| Pair tokens, keys, lifecycle, and cross-host state | `internal/pairing`, `internal/state`, `internal/cli` | two-host guest DHCP acceptance |
 | Stack schema and orchestration | `internal/stack`, `internal/cli` | checked-in example acceptance |
 | Guest environment and config drives | `internal/guestenv`, `internal/cli` | live cloud-init environment boot |
 | Probes, shell, and vsock identity | `internal/probe`, `internal/readiness`, `internal/shell`, `internal/vsock` | live shell and health checks |

@@ -5,8 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Simple PXE acceptance
 
-The simple-PXE example is accepted when the checked-in declarative stack can
-build and start four detached VMs on the implicit `default` flat L2 network.
+The simple-PXE example is accepted as a single-host lab when the checked-in
+declarative stack can build and start four detached VMs on the implicit
+`default` flat L2 network.
 
 ```sh
 vm stack validate -f examples/simple-pxe/vm.yaml

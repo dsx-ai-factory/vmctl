@@ -5,9 +5,18 @@ SPDX-License-Identifier: Apache-2.0
 
 # Design contract
 
-## Product shape
+## Product and lab shape
 
 - The user-facing executable is `vm`.
+- `vm` is a local-first lab infrastructure tool. Machines are execution
+  primitives; images, networks, services, readiness, and cross-host links are
+  composed to build the operator-facing lab.
+- A lab is a conceptual environment, not a durable resource, CLI noun, or
+  stack YAML field. One lab may use multiple host-local stacks and state
+  directories. See [lab-model.md](lab-model.md).
+- Each host owns its state independently. `vm` does not provide global lab
+  state, host scheduling, machine migration, or implicit placement. Operators
+  choose the host for every stack or imperative machine.
 - V0 controls QEMU directly and uses QMP for runtime lifecycle operations.
 - Stateful CLI commands cross an owner-only local socket to the per-user
   `vm daemon` service. The daemon supervises same-binary command workers while
@@ -101,6 +110,15 @@ SPDX-License-Identifier: Apache-2.0
 
 - A `vm` network is a flat Ethernet segment only. It does not implicitly run
   DHCP, DNS, PXE, routing, or NAT.
+- A network pair joins exactly one managed network on one host to one managed
+  network on a second host over WireGuard and VXLAN. Guests on both sides share
+  ordinary Ethernet semantics, including DHCP, ARP, broadcast, and non-IP
+  traffic. The pair remains separate from stack ownership and YAML. See
+  [cross-node-networks.md](cross-node-networks.md).
+- Architecture-native placement is the preferred cross-host lab workflow:
+  aarch64 guests run on arm64 hosts and x86_64 guests run on amd64 hosts, while
+  a selected paired network hides the host boundary from guest networking.
+  Pairing does not schedule, move, or synchronize machines.
 - A private host/DPU link uses the same ordinary network model. A stack can
   declare only the intended host and DPU attachments without requiring a
   special point-to-point type. Separate host-link and fabric networks remain

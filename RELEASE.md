@@ -9,6 +9,11 @@ Only the exact tagged revision is eligible for release. Core release gates are
 host-safe unit, recovery, race, vet, and build checks. NICo and every other
 example are supplemental and cannot block the release.
 
+The release describes `vm` as local-first lab infrastructure. It must preserve
+the documented host-local ownership model and two-host network-pairing
+contract without claiming a distributed scheduler, VM migration, or shared lab
+state.
+
 ## Before tagging
 
 - Confirm `CHANGELOG.md` has a dated entry for the version with migrations,

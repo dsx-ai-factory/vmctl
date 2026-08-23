@@ -60,9 +60,14 @@ vm run --name arm-node --arch aarch64 demo/arm
 
 On an x86_64 host these commands use `qemu-system-aarch64` with TCG. On an
 aarch64 host, omitting `--arch` selects aarch64 and uses KVM when available.
+For performance, the preferred heterogeneous-lab workflow places x86_64
+machines on amd64 hosts and aarch64 machines on arm64 hosts, then pairs the
+managed networks that should be shared. Placement remains an operator decision;
+the resolver never selects a remote host or migrates a machine.
 
 The imperative and stack adapters each resolve their surface-specific
-references and network attachments, then invoke the same resolver. One mapper converts the result into the
-durable machine registration consumed by `MachineService.Create`. Stack drift
-re-resolves desired intent with the existing machine identity and compares all
-canonical persisted fields; runtime and probe observations remain excluded.
+references and network attachments, then invoke the same resolver. One mapper
+converts the result into the durable machine registration consumed by
+`MachineService.Create`. Stack drift re-resolves desired intent with the
+existing machine identity and compares all canonical persisted fields; runtime
+and probe observations remain excluded.

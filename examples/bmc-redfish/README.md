@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Dual-plane BMC/Redfish PXE example
 
-This example creates isolated `admin` and `dataplane` L2 networks and starts
-six VMs. BMC and provisioning services live on admin, target hosts live on the
-dataplane, and a gateway routes and relays PXE traffic between them:
+This six-VM lab creates isolated `admin` and `dataplane` L2 networks. BMC and
+provisioning services live on admin, target hosts live on the dataplane, and a
+gateway routes and relays PXE traffic between them:
 
 | VM | Network | Address | Role |
 | --- | --- | --- | --- |

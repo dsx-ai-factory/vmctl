@@ -5,14 +5,27 @@ SPDX-License-Identifier: Apache-2.0
 
 # vm
 
-`vm` is a small, local-first virtual machine toolkit for direct QEMU hosts.
-It aims to make VM lifecycle, flat L2 lab networks, PXE booting, and reusable
-images feel as approachable as a container CLI without hiding the machine
-model.
+`vm` is a local-first lab infrastructure tool for building reproducible
+multi-machine environments directly on QEMU. Virtual machines are the
+execution primitive; the operator-facing goal is the lab: images, machines,
+flat L2 networks, services, readiness, and explicit cross-host connections
+composed into one environment.
+
+A lab can stay on one host or connect two hosts. In a heterogeneous lab, run
+aarch64 guests on arm64 hardware and x86_64 guests on amd64 hardware, then pair
+selected managed networks so the guests share one flat Ethernet segment.
+Pairing is explicit to operators and transparent to guests: DHCP, ARP,
+broadcast, and non-IP traffic cross the host boundary without guest
+configuration for the tunnel.
+
+`lab` is the product concept, not a new CLI object or stack field. Each host
+keeps its own state, stacks, and placement decisions; `vm` does not add a
+global scheduler or migrate machines between hosts. The durable
+[lab model](docs/lab-model.md) defines that boundary.
 
 Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) to build a two-VM Ubuntu
-lab, exercise `vm start` and `vm stop`, create networks, and connect a network
-across two hosts.
+lab, exercise its lifecycle, and extend its guest-visible network across two
+hosts.
 
 The source tree currently identifies the CLI as `1.0.0`, but no supported
 public release has been cut yet. The core compatibility policy, reproducible
@@ -64,7 +77,7 @@ parent resolution.
 | [`ubuntu-worker`](examples/ubuntu-worker) | Minimal reusable Ubuntu worker image. |
 | [`simple-pxe`](examples/simple-pxe) | Four-VM DHCP, PXE, autoinstall, and vsock demonstration. |
 | [`port-publish`](examples/port-publish) | Host-loopback TCP publication to nginx in a guest. |
-| [`stack-pairing`](examples/stack-pairing) | Offline two-host WireGuard/VXLAN network pairing. |
+| [`stack-pairing`](examples/stack-pairing) | Guest-transparent L2 pairing between two architecture-native lab hosts. |
 | [`bmc-redfish`](examples/bmc-redfish) | Dual-plane PXE and Redfish provisioning demonstration. |
 | [`network-services`](examples/network-services) | Reusable DHCP, PXE, endpoint, and behavioral-DPU images. |
 | [`nico-local`](examples/nico-local) | Twelve-VM NICo development lab with explicit simulation boundaries. |
@@ -246,12 +259,15 @@ name and MAC. Stock Multus `host-device` can attach it to one node-local pod;
 see [docs/network-exports.md](docs/network-exports.md).
 
 Any ordinary managed network—including a stack-owned network—can span exactly
-two hosts through a `vm`-managed WireGuard pair and VXLAN segment. Each host
+two hosts through a `vm`-managed WireGuard pair and VXLAN segment. This keeps
+aarch64 guests on arm64 hosts and x86_64 guests on amd64 hosts for native
+acceleration while preserving one guest-visible Ethernet segment. Each host
 selects its local network by name; pairing metadata does not live in stack
-YAML. The offline offer/response workflow needs no control plane, and guests
-remain on one flat Ethernet segment without host VLANs or guest-subnet routes.
-See [docs/cross-node-networks.md](docs/cross-node-networks.md) and the
-network-only [`examples/stack-pairing`](examples/stack-pairing) stack.
+YAML, and no scheduler moves the machines. The offline offer/response workflow
+needs no control plane, host VLANs, or guest-subnet routes. See the
+[lab model](docs/lab-model.md),
+[cross-host network guide](docs/cross-node-networks.md), and network-only
+[`examples/stack-pairing`](examples/stack-pairing) stack.
 
 See [docs/design.md](docs/design.md) and
 [docs/simple-pxe-acceptance.md](docs/simple-pxe-acceptance.md) for the agreed contract. Images

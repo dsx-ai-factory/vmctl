@@ -13,6 +13,11 @@ vm image export <name-or-hash> --output image.vmi
 vm image import image.vmi [--tag <name>] [--replace]
 ```
 
+This is the explicit catalog boundary for a cross-host lab. Network pairing
+joins guest Ethernet segments; it does not copy images or merge host-local
+catalogs. Transfer each architecture-specific image to the matching host when
+that host did not build or pull it itself.
+
 An output path or input path of `-` streams the artifact through standard
 output or standard input. A streamed export writes no status text to standard
 output. File exports are published with owner-only permissions and never

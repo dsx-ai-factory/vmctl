@@ -59,7 +59,7 @@ configuration files deterministically, and fail nonzero on invalid input. An
 image that registers a cloud-init readiness probe may print its configured
 success or failure marker from the hook so dependent stack machines do not
 start before configuration succeeds. The
-[simple-PXE DHCP image](../examples/simple-pxe/dhcp-server/Image.pkr.hcl) is the
+[reusable DHCP image](../library/dhcp/Image.pkr.hcl) is the
 reference implementation.
 
 Environment names match `[A-Za-z_][A-Za-z0-9_]*`. Literal `value` fields and

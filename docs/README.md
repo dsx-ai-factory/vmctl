@@ -15,9 +15,11 @@ development version until one exact prerelease revision completes the clean-host
 qualification and is published. The remaining release gates are explicit in the
 [release and compatibility plan](../TODO/release-and-compatibility.md).
 
-## Product model
+## Lab and resource model
 
-- [Design contract](design.md): product shape, networking, images, process
+- [Lab model](lab-model.md): the operator-facing lab concept, host-local
+  ownership, architecture-native placement, and cross-host boundary.
+- [Design contract](design.md): lab and product shape, networking, images, process
   boundaries, and mutation rules.
 - [Canonical machine specification](machine-specification.md): effective
   machine inputs, precedence, persistence, and drift comparison.
@@ -40,8 +42,8 @@ qualification and is published. The remaining release gates are explicit in the
   transports, and observations.
 - [Port publishing](port-publishing.md), [network exports](network-exports.md),
   [dynamic network attachments](dynamic-network-attachments.md), and
-  [cross-node networks](cross-node-networks.md) cover machine, host, and
-  multi-host connectivity.
+  [cross-host lab networks](cross-node-networks.md) cover machine, host, and
+  heterogeneous-lab connectivity.
 - [Image transfer](image-transfer.md) covers local `.vmi` artifacts and OCI
   registries.
 - [QCOW image layers](image-layering.md) covers parent-aware Packer builds,

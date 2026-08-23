@@ -15,10 +15,11 @@ not part of the core compatibility promise.
 
 ### Added
 
-- Local-first VM, image, network, stack, runtime-daemon, readiness, and health
-  workflows for direct QEMU hosts.
+- Local-first lab infrastructure for composing VM, image, network, stack,
+  runtime-daemon, readiness, and health workflows on direct QEMU hosts.
 - Rootless flat L2 networks, explicit host exports, port publication, dynamic
-  NIC attachment, and offline WireGuard/VXLAN pairing.
+  NIC attachment, and guest-transparent two-host WireGuard/VXLAN pairing for
+  architecture-native lab placement.
 - Versioned `.vmi` image artifacts with OCI registry transfer.
 - Strict stack formats 0.1 and 0.2, including VM-owned image builds, optional
   inferred tags, typed build arguments, and explicit build-before-up behavior.

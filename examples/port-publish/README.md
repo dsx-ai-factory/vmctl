@@ -5,10 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 
 # Port publishing
 
-This example builds one Ubuntu VM with nginx installed by cloud-init and
-publishes guest TCP port 80 as `127.0.0.1:8888` on the host. The VM uses the
-ordinary default flat L2 network; publishing is provided by its separate QEMU
-egress NIC and does not assign or discover an address on that L2 network.
+This focused single-machine lab builds one Ubuntu VM with nginx installed by
+cloud-init and publishes guest TCP port 80 as `127.0.0.1:8888` on the host. The
+VM uses the ordinary default flat L2 network; publishing is provided by its
+separate QEMU egress NIC and does not assign or discover an address on that L2
+network.
 
 From the repository root:
 

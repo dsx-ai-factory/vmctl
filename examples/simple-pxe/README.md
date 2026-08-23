@@ -3,10 +3,12 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Four-VM PXE demonstration
+# Four-VM PXE lab
 
-`vm.yaml` uses stack format 0.2 to attach each build to the VM image that
-consumes it. The NAT, PXE, and DHCP VMs build the shared recipes under
+This single-host lab models its gateway, DHCP, PXE, and workload roles as
+ordinary VMs on a flat L2 network. `vm.yaml` uses stack format 0.2 to attach
+each build to the VM image that consumes it. The NAT, PXE, and DHCP VMs build
+the shared recipes under
 `library/`; the workload keeps its example-specific blank-disk recipe. The
 omitted workload tag normalizes to `simple-pxe/workload`. `run.sh` builds the
 required Ubuntu root layer, explicitly builds the stack images, and applies

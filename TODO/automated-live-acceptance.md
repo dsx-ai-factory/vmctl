@@ -17,6 +17,12 @@ and a scheduled GitHub workflow. That baseline exercises real QEMU, Packer,
 PXE, systemd, AppArmor, power control, host-network export, WireGuard/VXLAN,
 and OCI registry transfer without sharing the developer's ordinary vm state.
 
+The existing multi-L1 pairing case proves guest-transparent Ethernet between
+independently managed amd64 hosts. It does not yet prove the preferred
+heterogeneous lab topology: native aarch64 guests on an arm64 host paired with
+native x86_64 guests on an amd64 host. Cross-ISA TCG remains valuable portable
+coverage, but it is not a substitute for that architecture-native evidence.
+
 The harness now publishes owner-only versioned per-cell records and one atomic
 run summary. Scheduled runs tie those records to the exact source revision,
 complete `vm version` output, immutable L1 reference and verified imported
@@ -42,6 +48,9 @@ and example-maintenance gaps, not core vm 1.0 release blockers.
   state directories.
 - Make native KVM and cross-ISA TCG coverage explicit matrix entries instead of
   inferring them from installed packages.
+- Add a separately owned heterogeneous-host cell that runs each guest on its
+  matching native ISA and proves DHCP, ARP/broadcast-dependent service, and
+  bidirectional traffic across one paired managed network.
 - Add release-relevant migration, interrupted-command, daemon-restart,
   stale-runtime, and cleanup-failure cases.
 - Select the immutable subset of L1 bases and scenarios retained as scheduled
@@ -139,8 +148,9 @@ the public repository-built binary rather than importing internal vm services.
    exact long-term example subset, time budget, and no-skip rules.
 7. Run from immutable source revisions and immutable L1 digests, then retain
    the result summary independently from core release qualification.
-8. Evaluate a separately scheduled NICo case and wider physical multi-host
-   matrix after their runner ownership and external dependencies are stable.
+8. Add a separately scheduled arm64-to-amd64 native-host pairing cell after its
+   runner ownership, reachability, and cleanup boundary are stable; then
+   evaluate NICo and a wider physical multi-host matrix.
 
 ## Verification strategy
 
@@ -172,6 +182,9 @@ the public repository-built binary rather than importing internal vm services.
   required capabilities, deadlines, and whether a skip is permitted.
 - At least one real native-KVM cell and one maintained aarch64 TCG guest cell
   pass on their declared runner classes.
+- A separately scheduled heterogeneous-host cell records native acceleration
+  on both architectures and proves guest-transparent Ethernet across a paired
+  network. It remains non-gating for the core 1.0 release.
 - Failed runs retain useful bounded redacted evidence and report cleanup
   separately from the primary scenario result.
 - Successful and failed cleanup leave no owned L1/L2 machines, namespaces,
@@ -209,8 +222,8 @@ the public repository-built binary rather than importing internal vm services.
   maximum time budget.
 - The NVCR organization, repository prefix, immutable tag convention, and base
   retention policy.
-- Which self-hosted runner class owns native KVM, TCG, physical multi-host, and
-  NICo capacity.
+- Which self-hosted runner classes own native amd64 KVM, native arm64 KVM, TCG,
+  routed pairing endpoints, physical multi-host cleanup, and NICo capacity.
 - Artifact size limits, redaction owner, and upload policy for future failure
   bundles. JSON result manifests are retained as workflow artifacts for 30 days.
 - Whether scheduled evidence uses a distinct recipe or a checked-in matrix

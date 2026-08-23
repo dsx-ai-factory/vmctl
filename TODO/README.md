@@ -20,6 +20,11 @@ Roadmap priority is not a release gate: only the release plan identifies core
 1.0 gates. NICo and every other example are consumers of the tool and never
 block the core release.
 
+Roadmap work follows the accepted [lab model](../docs/lab-model.md): a lab is
+the operator-facing environment, while projects, stacks, state, and placement
+remain host-local. A plan must explicitly justify any future distributed
+control plane instead of treating the word “lab” as one already exists.
+
 ## Vocabulary
 
 Statuses:
@@ -44,7 +49,7 @@ Priorities:
 
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
-| [Automated live acceptance](automated-live-acceptance.md) | in progress | HIGH | Nested KVM; NVCR L1 images; diagnostic bundles; multi-host capacity; cross-ISA TCG tier | Define bounded redacted failure artifacts and per-phase deadline/cancellation behavior; manifests are retained non-gating evidence. |
+| [Automated live acceptance](automated-live-acceptance.md) | in progress | HIGH | Nested KVM; NVCR L1 images; diagnostic bundles; heterogeneous native-host capacity; cross-ISA TCG tier | Define bounded redacted failure artifacts and per-phase deadline/cancellation behavior; manifests are retained non-gating evidence. |
 | [Crash-safe BMC power operations](bmc-power-operation-durability.md) | in progress | HIGH | Runtime process supervision; automated live acceptance; state backup; releases | Define versioned request identity, retention, and action-specific recovery phases. |
 | [Runtime NIC reconciliation and live acceptance](dynamic-network-attachments.md) | in progress | HIGH | Automated live acceptance; persistent-storage PCI topology | Select the machine-scoped recovery command and minimum QMP observation contract. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Runtime process supervision; automated live acceptance | Choose the archive format and privileged-collector boundary. |

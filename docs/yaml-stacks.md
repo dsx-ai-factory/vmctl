@@ -5,10 +5,16 @@ SPDX-License-Identifier: Apache-2.0
 
 # YAML stacks
 
-`vm stack` is a finite orchestration layer over the same image, network, and
-machine state used by the imperative commands. Like other stateful commands,
-it executes through the per-user runtime daemon. A strict YAML file describes
-builds, flat L2 networks, and VMs with ordered network attachments.
+`vm stack` is a finite, host-local orchestration layer over the same image,
+network, and machine state used by the imperative commands. A stack is one
+declarative slice of a lab, not a global lab record. Like other stateful
+commands, it executes through the per-user runtime daemon. A strict YAML file
+describes builds, flat L2 networks, and VMs with ordered network attachments.
+
+A cross-host lab applies its intended stack independently on each host and
+pairs selected managed networks afterward. Stack YAML contains no host
+placement or pairing metadata, and `vm` does not synchronize the files. See the
+[lab model](lab-model.md) and [cross-host network guide](cross-node-networks.md).
 
 This guide explains lifecycle and operator workflows. The normative field
 reference is the [stack file specification](stack-file-specification.md).
@@ -37,8 +43,8 @@ peers.
 
 In format 0.2, each VM names an existing image tag or owns an inline image
 build. An inline build requires a path containing `Image.pkr.hcl`; its optional
-tag defaults to `<stack-name>/<VM-key>`. A VM may also set `arch`, `smbios`, `nic_model`, `firmware`,
-`cpus`, `memory_mib`, `max_nic_slots`, `nics`,
+tag defaults to `<stack-name>/<VM-key>`. A VM may also set `arch`, `smbios`,
+`nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, `depends_on`,
 and `power_target`.
 `vm stack build` explicitly builds each unique inline image. Plain `stack up`
@@ -51,7 +57,9 @@ image builds. Explicit stack values override image defaults.
 `aarch`/`arm64` aliases). Omitting it selects the host ISA. The selected ISA
 must match the image architecture. Selecting the non-native ISA runs the guest
 through QEMU software emulation; selecting the native ISA uses KVM when
-available and otherwise falls back to software emulation.
+available and otherwise falls back to software emulation. For a heterogeneous
+lab, apply each architecture-specific stack on its matching host and pair the
+networks that should remain one guest-visible L2.
 
 ```yaml
 vms:
@@ -95,8 +103,9 @@ vms:
       serial: MT020000010003
 ```
 
-The selected SMBIOS manufacturer, product, serial, firmware, and NIC model are immutable machine configuration. Changing any requires
-tearing down and recreating the stack VM.
+The selected SMBIOS manufacturer, product, serial, firmware, and NIC model are
+immutable machine configuration. Changing any requires tearing down and
+recreating the stack VM.
 `nics` is an ordered sequence whose entries require `network` and may set
 optional `ip` and `mac` values:
 

@@ -37,7 +37,7 @@ general design review.
   machines separately.
 - Define atomicity, idempotency, stale-reference reconciliation, and migration
   for existing SQLite state.
-- Cover ordinary local networks, exported networks, and cross-node pair
+- Cover ordinary local networks, exported networks, and cross-host pair
   segments without conflating their runtime lifecycles.
 - Produce actionable structured errors with the exact dependent stacks and
   recovery commands.
@@ -72,7 +72,7 @@ stack_network_references
 The existing `networks.stack` value may remain during migration or be replaced
 by the single `owner` row after invariants and rollback behavior are proven.
 An owner is responsible for creating runtime state. A consumer may attach
-machines but cannot change MTU, export state, cross-node segment identity, or
+machines but cannot change MTU, export state, cross-host segment identity, or
 delete the network.
 
 Candidate behavior:
@@ -135,7 +135,7 @@ implicit effect of `stack down`.
 - Test idempotent repeated `stack up`, `stack down`, and reconciliation.
 - Test crashes between reference creation, machine creation, machine deletion,
   and reference release.
-- Test exported-network and cross-node-pair teardown ordering without deleting
+- Test exported-network and cross-host-pair teardown ordering without deleting
   host runtime owned by another lifecycle object.
 - Live-accept two independent stacks sharing one network, including independent
   consumer teardown/recreate and an intentionally misordered owner teardown.
@@ -167,7 +167,7 @@ implicit effect of `stack down`.
   consumer unless dependency checks happen before mutation.
 - Reference rows can outlive deleted or moved stack files, requiring an
   explicit reconciliation policy.
-- Export and cross-node pair state add independent blockers that must not be
+- Export and cross-host pair state add independent blockers that must not be
   hidden behind a single generic count.
 - Concurrent stack processes may race unless reference changes and resource
   checks share appropriate SQLite transactions.
@@ -185,5 +185,5 @@ implicit effect of `stack down`.
 - Whether an explicit ownership-transfer command is useful or unnecessary.
 - How stale references are released when a stack file is lost without making
   destructive garbage collection automatic.
-- How reference semantics interact with remote state once cross-host storage is
-  implemented.
+- How reference semantics would interact with any future explicitly approved
+  cross-host storage model.

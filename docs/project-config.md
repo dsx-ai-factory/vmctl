@@ -9,6 +9,12 @@ SPDX-License-Identifier: Apache-2.0
 `.vm.cfg` file. The file is strict YAML and supplies project-wide defaults for
 global CLI behavior.
 
+A project selects one host-local state directory; it is not a global lab
+identity. A cross-host lab uses independently managed project configuration or
+explicit state selection on each host. Network pairing joins selected network
+runtime, but does not merge the projects, databases, image catalogs, or stack
+ownership. See [lab-model.md](lab-model.md).
+
 ```yaml
 state-dir: .state
 ```

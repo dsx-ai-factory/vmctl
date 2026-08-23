@@ -5,9 +5,11 @@ SPDX-License-Identifier: Apache-2.0
 
 # Version 1 compatibility and support
 
-Version 1 stabilizes the documented core `vm` interfaces. Examples—including
-the complete NICo lab—are consumers of those interfaces, not core product
-surfaces or release gates.
+Version 1 stabilizes the documented core `vm` interfaces used to assemble
+local and cross-host labs. A lab is the operator-facing environment, not a new
+stable resource or API; hosts still own independent state and stacks. See the
+[lab model](lab-model.md). Examples—including the complete NICo lab—are
+consumers of the core interfaces, not core product surfaces or release gates.
 
 ## Semantic versioning
 
@@ -29,7 +31,7 @@ unknown JSON fields.
 | Stack YAML | Quoted root markers `version: "0.1"` and `version: "0.2"` are accepted throughout 1.x. An omitted marker is interpreted as legacy 0.1 throughout 1.x. Unsupported, malformed, numeric, blank, or null markers fail before state opens. |
 | Project config | Documented `.vm.cfg` fields and precedence retain their meaning throughout 1.x. Unknown fields continue to fail closed. |
 | Image artifacts | Single-disk `.vmi` schema `vm.image/v1` with identity version 2 remains importable throughout 1.x. New `vm.image/v2` bundles use identity version 3 and may contain an ordered QCOW layer chain. Migrated local identity-version-1 records remain locally readable but are not transferable. |
-| Network pairing | Version-2 offer/response tokens and their `vmp2o`/`vmp2r` prefixes remain accepted throughout 1.x. A future protocol uses a new prefix rather than reinterpreting an old token. |
+| Network pairing | Version-2 offer/response tokens and their `vmp2o`/`vmp2r` prefixes remain accepted throughout 1.x. One pair joins one managed network on each of exactly two hosts and carries guest Ethernet traffic without stack pairing metadata. A future protocol uses a new prefix rather than reinterpreting an old token. |
 | State | A newer 1.x binary migrates state created by an older supported 1.x binary. Migrations preserve accepted state and are forward-only; downgrade after migration is unsupported. SQLite tables are not a user API. |
 
 Deprecations are announced in the changelog and release notes before a stable
@@ -41,6 +43,12 @@ continued acceptance would be unsafe or corrupt state.
 
 Release archives are published for Linux amd64 and arm64. Archive availability
 does not imply that automatic setup supports both architectures.
+
+A heterogeneous lab can pair networks between hosts in different support
+tiers, but pairing does not upgrade either host's tier. Each host must satisfy
+its own runtime and dependency boundary. Native placement is recommended:
+x86_64 guests on amd64 hosts and aarch64 guests on arm64 hosts use KVM when it
+is available, while cross-ISA guests use slower QEMU software emulation.
 
 A supported host may be physical or virtual. Qualification depends on the
 observed interfaces, not the chassis: a clean VM is valid when it owns its
