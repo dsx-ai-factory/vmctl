@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,9 +15,10 @@ import (
 )
 
 type recordingRunner struct {
-	specs []subprocess.Spec
-	errAt int
-	err   error
+	specs  []subprocess.Spec
+	errAt  int
+	err    error
+	output string
 }
 
 func (r *recordingRunner) Run(_ context.Context, spec subprocess.Spec) error {
@@ -24,7 +26,71 @@ func (r *recordingRunner) Run(_ context.Context, spec subprocess.Spec) error {
 	if r.errAt == len(r.specs) {
 		return r.err
 	}
+	if r.output != "" && spec.Stdout != nil {
+		_, _ = io.WriteString(spec.Stdout, r.output)
+	}
 	return nil
+}
+
+func TestLiveInspectsRecipeParent(t *testing.T) {
+	directory := t.TempDir()
+	var stderr bytes.Buffer
+	runner := &recordingRunner{output: `1000,,ui,say,Packer Inspect: HCL2 mode\n\n> local-variables:\n\n  local.vm_from: "library/ubuntu-26.04-amd64"` + "\n"}
+	recipe, err := (&Live{stderr: &stderr, runner: runner}).Inspect(t.Context(), InspectRequest{Directory: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recipe.Parent != "library/ubuntu-26.04-amd64" {
+		t.Fatalf("recipe = %#v", recipe)
+	}
+	if len(runner.specs) != 1 {
+		t.Fatalf("specs = %#v", runner.specs)
+	}
+	spec := runner.specs[0]
+	if spec.Operation != "packer inspect" || spec.Executable != "packer" || !reflect.DeepEqual(spec.Arguments, []string{"inspect", "-machine-readable", Entrypoint}) || spec.Directory != directory || spec.Stderr != &stderr {
+		t.Fatalf("spec = %#v", spec)
+	}
+}
+
+func TestInspectionTreatsMissingParentAsScratchRecipe(t *testing.T) {
+	recipe, err := parseInspection("1000,,ui,say,Packer Inspect: HCL2 mode\n")
+	if err != nil || recipe.Parent != "" {
+		t.Fatalf("recipe = %#v, %v", recipe, err)
+	}
+}
+
+func TestInspectionRejectsUnrecognizedMachineOutput(t *testing.T) {
+	_, err := parseInspection("1000,,future,record\n")
+	var recipe *RecipeError
+	if !errors.As(err, &recipe) || recipe.Problem != RecipeMalformedOutput {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestInspectionRejectsNonliteralOrRepeatedParent(t *testing.T) {
+	for name, output := range map[string]string{
+		"nonliteral": "1000,,ui,say,local.vm_from: local.other\n",
+		"empty":      "1000,,ui,say,local.vm_from: \"\"\n",
+		"whitespace": "1000,,ui,say,local.vm_from: \" library/base \"\n",
+		"repeated":   `1000,,ui,say,local.vm_from: "base/one"\nlocal.vm_from: "base/two"` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseInspection(output)
+			var recipe *RecipeError
+			if !errors.As(err, &recipe) || recipe.Problem != RecipeInvalidParent {
+				t.Fatalf("error = %v", err)
+			}
+		})
+	}
+}
+
+func TestLiveClassifiesInspectStage(t *testing.T) {
+	cause := errors.New("template rejected")
+	_, err := (&Live{runner: &recordingRunner{errAt: 1, err: cause}}).Inspect(t.Context(), InspectRequest{Directory: t.TempDir()})
+	var command *CommandError
+	if !errors.As(err, &command) || command.Stage != StageInspect || !errors.Is(err, cause) {
+		t.Fatalf("error = %v, command = %#v", err, command)
+	}
 }
 
 func TestLiveBuildsExactCommandsAndEnvironment(t *testing.T) {

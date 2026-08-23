@@ -27,21 +27,44 @@ readonly BUILD_ROOT="$INTEGRATION_DIR/.work/build"
 readonly STATE_DIR="$BUILD_ROOT/state"
 install -d -m 0700 "$BUILD_ROOT" "$STATE_DIR"
 
+verify_layer_count() {
+  local target=$1 expected=$2 output
+  local -a layers=()
+  output=$("$VM_BINARY" --state-dir "$STATE_DIR" image layers "$target")
+  mapfile -t layers <<<"$output"
+  if [[ ${#layers[@]} -ne $expected ]]; then
+    printf 'Image %s has %d layers; expected %d.\n' \
+      "$target" "${#layers[@]}" "$expected" >&2
+    return 1
+  fi
+  printf 'Verified %s has %d layers.\n' "$target" "$expected"
+}
+
 start_vm_daemon "$VM_BINARY" "$BUILD_ROOT/vm-daemon.log"
 trap stop_vm_daemon EXIT
 
 mapfile -t bases < <(integration_bases)
 for base in "${bases[@]}"; do
+  root_tag=$(local_root_tag "$base")
   local_tag=$(local_l1_tag "$base")
   if [[ "$action" == build || "$action" == build-push ]]; then
-    printf 'Building %s from %s\n' "$local_tag" "$INTEGRATION_DIR/bases/$base"
+    printf 'Building %s from %s\n' "$root_tag" "$INTEGRATION_DIR/roots/$base"
     "$VM_BINARY" --state-dir "$STATE_DIR" build \
-      -t "$local_tag" "$INTEGRATION_DIR/bases/$base"
+      -t "$root_tag" "$INTEGRATION_DIR/roots/$base"
+    printf 'Building %s from %s with parent %s\n' \
+      "$local_tag" "$INTEGRATION_DIR/bases/$base" "$root_tag"
+    "$VM_BINARY" --state-dir "$STATE_DIR" build \
+      -t "$local_tag" --from "$root_tag" "$INTEGRATION_DIR/bases/$base"
   fi
+  verify_layer_count "$local_tag" 2
   if [[ "$action" == push || "$action" == build-push ]]; then
+    push_options=()
+    if [[ "${VM_INTEGRATION_PUSH_REPLACE:-}" == 1 ]]; then
+      push_options+=(--replace)
+    fi
     remote_reference=$(remote_l1_reference "$base")
     printf 'Pushing %s to %s\n' "$local_tag" "$remote_reference"
     "$VM_BINARY" --state-dir "$STATE_DIR" image push \
-      "$local_tag" "$remote_reference"
+      "${push_options[@]}" "$local_tag" "$remote_reference"
   fi
 done

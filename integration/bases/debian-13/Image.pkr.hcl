@@ -18,13 +18,27 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
+variable "vm_parent_url" {
+  type = string
+}
+
+variable "vm_parent_checksum" {
+  type = string
+}
+
+variable "vm_parent_virtual_size_bytes" {
+  type = string
+}
+
 source "qemu" "integration_host" {
-  iso_url              = "https://cloud.debian.org/images/cloud/trixie/20260819-2575/debian-13-genericcloud-amd64-20260819-2575.qcow2"
-  iso_checksum         = "sha512:77429b411b39b43f914dc9d14bf34aa315489a1a12b5429f72e5b483bdda23c65698d33443c85d3f3ad7c3a0828ae60845406d6b99646342554d17abae29c2a3"
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
+  use_backing_file     = true
+  skip_compaction      = true
   disk_size            = "100G"
   output_directory     = "output/integration-host"
   vm_name              = "debian-13.qcow2"

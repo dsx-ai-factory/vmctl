@@ -7,3 +7,5 @@
 /.state/
 /examples/**/output/
 /examples/**/packer-manifest.json
+/library/**/output/
+/library/**/packer-manifest.json

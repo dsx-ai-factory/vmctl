@@ -1,32 +1,35 @@
-version: "0.1"
+version: "0.2"
 name: simple-pxe
-
-images:
-  simple-pxe/dhcp-server:
-    build: dhcp-server
-  simple-pxe/nat-gateway:
-    build: nat-gateway
-  simple-pxe/pxe-server:
-    build: pxe-server
-  simple-pxe/workload:
-    build: workload
 
 vms:
   nat-gateway:
-    image: simple-pxe/nat-gateway
+    image:
+      tag: library/nat
+      build:
+        path: ../../library/nat
+    env:
+      NAT_CIDR: {value: 10.77.0.0/24}
     nics:
       - network: default
     allow_egress: true
     wait_ready: true
   pxe-server:
-    image: simple-pxe/pxe-server
+    image:
+      tag: library/pxe
+      build:
+        path: ../../library/pxe
+    env:
+      PXE_CIDR: {value: 10.77.0.0/24}
     nics:
       - network: default
         ip: 10.77.0.2/24
     wait_ready: true
     depends_on: [nat-gateway]
   dhcp-server:
-    image: simple-pxe/dhcp-server
+    image:
+      tag: library/dhcp
+      build:
+        path: ../../library/dhcp
     env:
       DHCP_CIDR: {value: 10.77.0.0/24}
     nics:
@@ -40,7 +43,9 @@ vms:
         failure_marker: VM-GUEST-ENV/1 ERROR
     depends_on: [pxe-server]
   workload:
-    image: simple-pxe/workload
+    image:
+      build:
+        path: workload
     nics:
       - network: default
     wait_ready: true

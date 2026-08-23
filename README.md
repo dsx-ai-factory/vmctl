@@ -35,7 +35,7 @@ The demonstrations are declared as strict YAML stacks. For example:
 
 ```sh
 vm stack validate -f examples/simple-pxe/vm.yaml
-vm stack up -f examples/simple-pxe/vm.yaml
+./examples/simple-pxe/run.sh
 ```
 
 ## Documentation
@@ -44,6 +44,12 @@ Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) for the runnable CLI
 journey. [`docs/README.md`](docs/README.md) indexes the durable product,
 operations, testing, and acceptance contracts. Work that is agreed but not yet
 accepted is indexed separately in [`TODO/README.md`](TODO/README.md).
+
+Reusable image recipes live in [`library/`](library). Build them explicitly
+with `vm image build`; child recipes declare their direct catalog parent and
+never trigger an implicit build or pull. See the
+[image-layering contract](docs/image-layering.md) for build arguments and
+parent resolution.
 
 ## Examples
 

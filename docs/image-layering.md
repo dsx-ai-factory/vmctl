@@ -5,18 +5,41 @@ registry workflow. A build either creates a root image or creates one writable
 QCOW layer whose backing file is an existing managed image:
 
 ```sh
-vm build -t system/base ./base
-vm build -t applications/web --from system/base ./web
+vm image build -t system/base ./base
+vm image build -t applications/web --from system/base ./web
+vm image layers applications/web
 ```
+
+`vm build` remains a compatible top-level spelling of `vm image build`.
 
 `--from` accepts the same exact image name, full SHA-256 hash, or unique hash
 prefix as other image commands. The selected parent is resolved once before
 Packer starts. It must be a state-owned QCOW2 artifact with an intact complete
 parent chain and the same architecture as the child.
 
-Stack image builds remain scratch builds in format 0.1. Layer selection is a
-CLI build capability; this contract does not add or change any stack YAML
-field.
+`vm image layers <name-or-hash>` prints the full immutable hash for each layer
+from the root through the selected top image, one per line. This makes the
+resolved chain directly inspectable without exporting its disk payloads.
+
+A Packer recipe can own the direct parent instead of requiring `--from`:
+
+```hcl
+locals {
+  vm_from = "system/base"
+}
+```
+
+`vm` inspects that local through Packer before the build. The value names an
+image in the selected local catalog; it is not a path or registry reference.
+If it is absent, `vm` stops with build-or-pull guidance. It never searches for
+a recipe, recursively builds the parent, or pulls it automatically. Supplying
+both `local.vm_from` and `--from` is an error because a build must have one
+source of truth.
+
+Both format-0.1 image declarations and format-0.2 inline image builds can point
+at recipes that declare `local.vm_from`, but their parent must already exist in
+the catalog. Format 0.2 `build.args` uses the same validation and typed Packer
+variable path as direct `--arg` values.
 
 ## Packer contract
 
@@ -25,6 +48,10 @@ declares the values supplied by `vm` and configures the QEMU builder to use the
 selected disk as a backing file:
 
 ```hcl
+locals {
+  vm_from = "system/base"
+}
+
 variable "vm_parent_url" {
   type = string
 }
@@ -49,6 +76,38 @@ source "qemu" "child" {
   # accelerator, communicator, SSH, shutdown, and output settings omitted
 }
 ```
+
+The reserved local must be one non-empty literal string. A root recipe omits
+it. `vm` uses `packer inspect -machine-readable` through its typed Packer
+client, so `vm` does not parse or partially implement HCL itself.
+
+## Build arguments
+
+Both image-build spellings accept repeatable non-secret Packer variables:
+
+```sh
+vm image build -t site/web \
+  --arg RELEASE=stable \
+  --arg FEATURE_SET=minimal \
+  ./web
+```
+
+Each entry is split at its first `=`; empty values are valid. Names must use
+ASCII letters, digits, and underscores, start with a letter or underscore, and
+must not begin with the reserved `vm_` prefix. Duplicate and malformed names
+are rejected before Packer starts. Values reach Packer as sorted `PKR_VAR_*`
+environment entries, not as shell fragments, and diagnostics name only the
+argument key. Command-line values may remain in shell history, so this surface
+is not a secret-input mechanism.
+
+The image catalog, manifest, and image-transfer metadata deliberately do not
+persist argument names or values. Stack-format-0.2 arguments remain visible in
+the operator-owned YAML and normalized `stack config` output; direct CLI
+arguments have no durable request record. The resulting disk bytes always
+contribute to the immutable artifact digest.
+
+The checked-in [`library`](../library/README.md) demonstrates explicit root and
+capability build order with Ubuntu, DHCP, NAT, and PXE images.
 
 The checksum covers the exact parent file presented to Packer. For a parent
 that is itself layered, `vm` prepares a temporary self-resolving copy of its

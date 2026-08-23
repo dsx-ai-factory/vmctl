@@ -108,6 +108,9 @@ func TestServicePublishesNeutralIndependentQcowLayers(t *testing.T) {
 	if err != nil || len(manifest.Layers) != 2 {
 		t.Fatalf("OCI layers = %#v, %v", manifest, err)
 	}
+	if manifest.MediaType != types.OCIManifestSchema1 || manifest.Config.MediaType != types.OCIConfigJSON {
+		t.Fatalf("OCI media types = manifest %q, config %q", manifest.MediaType, manifest.Config.MediaType)
+	}
 	rawConfig, err := remoteImage.RawConfigFile()
 	if err != nil {
 		t.Fatal(err)

@@ -15,11 +15,14 @@ not part of the core compatibility promise.
 - Rootless flat L2 networks, explicit host exports, port publication, dynamic
   NIC attachment, and offline WireGuard/VXLAN pairing.
 - Versioned `.vmi` image artifacts with OCI registry transfer.
-- Strict stack format 0.1 and deterministic text/JSON build provenance.
+- Strict stack formats 0.1 and 0.2, including VM-owned image builds, optional
+  inferred tags, typed build arguments, and explicit build-before-up behavior.
+- Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
+  DHCP, NAT, and PXE image recipes.
 - Executable-owned Debian/Ubuntu host dependency installation with a scoped
   HashiCorp APT repository for required Packer.
 - Host-safe unit, recovery, race, vet, and build gates plus supplemental nested
-  L1 acceptance.
+  L1 product and reusable-library acceptance suites.
 
 ### Known limitations
 

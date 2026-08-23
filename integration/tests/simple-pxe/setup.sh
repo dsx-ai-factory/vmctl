@@ -12,5 +12,8 @@ fi
 install -d -m 0700 "$VM_INTEGRATION_STATE_DIR"
 "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" \
   stack validate -f "$TEST_DIR/vm.yaml"
+"$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" image build \
+  -t library/ubuntu-26.04-amd64 \
+  "$TEST_DIR/../../../library/roots/ubuntu-26.04-amd64"
 "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" \
-  stack up -f "$TEST_DIR/vm.yaml"
+  stack up --build -f "$TEST_DIR/vm.yaml"

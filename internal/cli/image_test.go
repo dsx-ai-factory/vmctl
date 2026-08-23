@@ -23,6 +23,49 @@ type deadlineReadyWaiter struct {
 	ok       bool
 }
 
+type argumentImageBuilder struct {
+	image     domain.Image
+	variables map[string]string
+	calls     int
+}
+
+func (b *argumentImageBuilder) Build(ctx context.Context, _ string, variables map[string]string, parent *domain.Image) (domain.Image, error) {
+	b.calls++
+	b.variables = make(map[string]string, len(variables))
+	for name, value := range variables {
+		b.variables[name] = value
+	}
+	return fakeImageBuilder{image: b.image}.Build(ctx, "", nil, parent)
+}
+
+func TestNestedImageBuildPassesRepeatableArguments(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	builder := &argumentImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
+	c.Builder = builder
+	if code := c.Run(t.Context(), []string{"image", "build", "-t", "demo/base", "--arg", "RELEASE=stable=one", "--arg", "EMPTY=", "."}); code != 0 {
+		t.Fatalf("image build code = %d, stderr = %q", code, stderr.String())
+	}
+	if builder.calls != 1 || builder.variables["RELEASE"] != "stable=one" || builder.variables["EMPTY"] != "" || builder.variables["vm_ssh_authorized_key"] == "" {
+		t.Fatalf("builder calls / variables = %d / %#v", builder.calls, builder.variables)
+	}
+}
+
+func TestImageBuildRejectsRepeatedArgumentWithoutRevealingValue(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	builder := &argumentImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64"}}
+	c.Builder = builder
+	if code := c.Run(t.Context(), []string{"image", "build", "-t", "demo/base", "--arg", "TOKEN=first-secret", "--arg", "TOKEN=second-secret", "."}); code == 0 {
+		t.Fatalf("image build unexpectedly succeeded")
+	}
+	if builder.calls != 0 || !strings.Contains(stderr.String(), "image build argument is repeated") || strings.Contains(stderr.String(), "first-secret") || strings.Contains(stderr.String(), "second-secret") {
+		t.Fatalf("builder calls / stderr = %d / %q", builder.calls, stderr.String())
+	}
+}
+
 func (w *deadlineReadyWaiter) Wait(ctx context.Context, _ domain.Machine) error {
 	w.observed = time.Now()
 	w.deadline, w.ok = ctx.Deadline()
@@ -54,6 +97,42 @@ func TestImageCommandAliases(t *testing.T) {
 				t.Fatalf("Run(%q) output = %q, want image listing", args, stdout.String())
 			}
 		})
+	}
+}
+
+func TestImageLayersListsRootToTop(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	rootPath := filepath.Join(t.TempDir(), "root.qcow2")
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	if err := os.WriteFile(rootPath, []byte("root"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte("child"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := c.Store.PublishImage(t.Context(), domain.Image{
+		ID: "root-version", Tag: "demo/root", DiskPath: rootPath, Format: "qcow2",
+		Arch: "x86_64", VirtualSizeBytes: 16 << 30, CreatedAt: time.Unix(1, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := c.Store.PublishImage(t.Context(), domain.Image{
+		ID: "child-version", Tag: "demo/child", DiskPath: childPath, Format: "qcow2",
+		Arch: "x86_64", ParentHash: root.Hash, VirtualSizeBytes: 100 << 30,
+		CreatedAt: time.Unix(2, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run(t.Context(), []string{"image", "layers", child.Tag}); code != 0 {
+		t.Fatalf("image layers code = %d, stderr = %q", code, stderr.String())
+	}
+	if want := root.Hash + "\n" + child.Hash + "\n"; stdout.String() != want {
+		t.Fatalf("image layers output = %q, want %q", stdout.String(), want)
 	}
 }
 

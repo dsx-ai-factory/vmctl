@@ -20,6 +20,7 @@ policy, or ambient VM state.
 | Race and static | Concurrency diagnostics, vet, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just vet`, `just build` | Every pull request and `main` push |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, and registry transfer inside disposable L1 hosts | Dedicated nested-virtualization worker and disposable L1/L2 machines | `just test-full` | Daily from `main` and manual dispatch |
+| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/NAT/PXE image, including layer ancestry and live service behavior | Ubuntu 26.04 L1 with nested KVM and aarch64 TCG | `just test-library-full` | Daily from `main` and manual dispatch |
 
 The three canonical suite entrypoints are:
 
@@ -34,6 +35,18 @@ Each step increases scope. `test` exercises the normal production build,
 and `test-full` exercises the real product through nested L1 and L2 machines.
 The compatibility aliases `test-unit`, `test-recovery`, and `test-l1` remain
 available but are not the documented interface.
+
+Reusable images have the additional full-system entrypoint:
+
+```sh
+just test-library-full
+```
+
+It is separate because the ARM root is built and booted under TCG and makes
+the matrix materially slower. The suite defaults to the Ubuntu 26.04 L1 and
+tests both root images plus the DHCP, NAT, and PXE layers. The ordinary
+`simple-pxe` case also uses the shared capability images, so the default suite
+continues to cover their composition in a real PXE install.
 
 The pull-request gate is equivalent to:
 

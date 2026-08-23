@@ -18,13 +18,27 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
+variable "vm_parent_url" {
+  type = string
+}
+
+variable "vm_parent_checksum" {
+  type = string
+}
+
+variable "vm_parent_virtual_size_bytes" {
+  type = string
+}
+
 source "qemu" "integration_host" {
-  iso_url              = "https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-amd64.img"
-  iso_checksum         = "sha256:6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733"
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
+  use_backing_file     = true
+  skip_compaction      = true
   disk_size            = "100G"
   output_directory     = "output/integration-host"
   vm_name              = "ubuntu-24.04.qcow2"

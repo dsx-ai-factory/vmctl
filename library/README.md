@@ -1,0 +1,94 @@
+# Reusable image library
+
+Each directory in this tree is an ordinary Packer image recipe built through
+`vm image build`. Recipes declare their direct parent in `Image.pkr.hcl`; `vm`
+resolves that name only from the selected local image catalog. It never builds,
+pulls, or searches for a missing parent automatically.
+
+Build the Ubuntu root before its capability images:
+
+```sh
+vm --state-dir .state image build \
+  -t library/ubuntu-26.04-amd64 \
+  ./library/roots/ubuntu-26.04-amd64
+
+# Optional ARM root for ARM-specific capability images.
+vm --state-dir .state image build \
+  -t library/ubuntu-26.04-arm64 \
+  ./library/roots/ubuntu-26.04-arm64
+
+vm --state-dir .state image build -t library/dhcp ./library/dhcp
+vm --state-dir .state image build -t library/nat ./library/nat
+vm --state-dir .state image build -t library/pxe ./library/pxe
+```
+
+Stack format 0.2 can own the capability builds while keeping the parent step
+explicit:
+
+```yaml
+version: "0.2"
+name: lab
+vms:
+  gateway:
+    image:
+      tag: library/nat
+      build:
+        path: ./library/nat
+    env:
+      NAT_CIDR: {value: 10.77.0.0/24}
+    allow_egress: true
+```
+
+Run `vm stack up --build` to request that build and deploy it. Omitting `tag`
+would infer `lab/gateway`; use an explicit shared tag such as `library/nat`
+when multiple stacks should publish the same recipe name. Plain `vm stack up`
+never invokes Packer in format 0.2.
+
+`vm build` remains a compatible spelling of `vm image build`. A recipe without
+`local.vm_from` may receive a parent through `--from`; do not supply `--from`
+when the recipe already declares its parent.
+
+Build arguments map directly to Packer variables and are repeatable. For
+example, a reviewed mirror can replace the PXE installer source:
+
+```sh
+vm --state-dir .state image build -t library/pxe \
+  --arg 'ubuntu_iso_url=https://mirror.example/ubuntu-26.04-live-server-amd64.iso' \
+  --arg 'ubuntu_iso_checksum=sha256:REVIEWED_DIGEST' \
+  ./library/pxe
+```
+
+Use `--arg` only for non-confidential artifact inputs: command-line arguments
+may be retained by the invoking shell. Runtime topology remains outside the
+artifact. The capability images consume these VM environment values on first
+boot:
+
+| Image | Required VM environment | Purpose |
+| --- | --- | --- |
+| `library/dhcp` | `DHCP_CIDR` | Configures address offset 3 and serves offsets 10 through broadcast-minus-2. |
+| `library/nat` | `NAT_CIDR` | Configures address offset 1 and masquerades through the second NIC. |
+| `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
+
+The current images use the first NIC as the internal network. NAT uses the
+second NIC as its uplink. Derived recipes may replace those defaults while
+retaining the package and service layer.
+
+The ARM root uses QEMU TCG on an x86_64 host and is correspondingly slow. The
+current DHCP, NAT, and PXE recipes select the amd64 root; the arm64 root exists
+for ARM-specific children such as a future reusable DPU capability image.
+
+## Full-system acceptance
+
+Run the dedicated nested suite to build and boot every recipe, verify the root
+architectures and image ancestry, and exercise the live DHCP, NAT, PXE, DNS,
+and HTTP contracts:
+
+```sh
+NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
+VM_INTEGRATION_TAG=<immutable-l1-tag> \
+just test-library-full
+```
+
+The suite uses the Ubuntu 26.04 L1 by default because it includes both nested
+KVM and the aarch64 TCG/firmware dependencies. `simple-pxe` in the ordinary
+`just test-full` matrix also consumes the shared DHCP, NAT, and PXE recipes.

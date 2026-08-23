@@ -361,6 +361,7 @@ func imageFromVMI(path, vmHash, architecture string) (_ v1.Image, _ func() error
 	if err != nil {
 		return nil, cleanup, fmt.Errorf("set vm image OCI config: %w", err)
 	}
+	image = mutate.ConfigMediaType(image, types.OCIConfigJSON)
 	prepared = true
 	return mutate.MediaType(image, types.OCIManifestSchema1), cleanup, nil
 }

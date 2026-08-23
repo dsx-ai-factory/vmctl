@@ -61,7 +61,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	if err != nil {
 		return c.fail(err)
 	}
-	if command == "up" || command == "ps" || command == "stop" || command == "down" {
+	if (command == "up" && config.Version == vmstack.FormatVersion) || command == "ps" || command == "stop" || command == "down" {
 		if err := c.reconcileRuntimeState(ctx); err != nil {
 			return c.fail(err)
 		}
@@ -95,32 +95,33 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 }
 
 func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []string) int {
+	builds := config.ImageBuilds()
+	buildTargets := make(map[string]struct{})
 	if len(selected) == 0 {
-		for _, tag := range vmstack.SortedKeys(config.Images) {
-			if code := c.build(ctx, []string{config.Images[tag].Build}, tag, ""); code != 0 {
-				return code
-			}
+		for tag := range builds {
+			buildTargets[tag] = struct{}{}
 		}
-		return 0
+	} else {
+		for _, target := range selected {
+			if _, ok := builds[target]; ok {
+				buildTargets[target] = struct{}{}
+				continue
+			}
+			if vm, ok := config.VMs[target]; ok {
+				if _, declared := builds[vm.Image]; !declared {
+					return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target has no declared build", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}, {Label: "image", Value: vm.Image}}, Hint: "select a VM with an image build or select a buildable image tag"})
+				}
+				buildTargets[vm.Image] = struct{}{}
+				continue
+			}
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}}, Hint: "select a buildable image tag or VM"})
+		}
 	}
-	for _, target := range selected {
-		if image, ok := config.Images[target]; ok {
-			if code := c.build(ctx, []string{image.Build}, target, ""); code != 0 {
-				return code
-			}
-			continue
+	for _, tag := range vmstack.SortedKeys(buildTargets) {
+		build := builds[tag]
+		if code := c.buildImageWithArguments(ctx, tag, build.Path, "", build.Arguments); code != 0 {
+			return code
 		}
-		if vm, ok := config.VMs[target]; ok {
-			image, declared := config.Images[vm.Image]
-			if !declared {
-				return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target has no declared build", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}, {Label: "image", Value: vm.Image}}, Hint: "select an image declared in the stack's images section"})
-			}
-			if code := c.build(ctx, []string{image.Build}, vm.Image, ""); code != 0 {
-				return code
-			}
-			continue
-		}
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}}, Hint: "select a declared image or VM"})
 	}
 	return 0
 }
@@ -138,12 +139,34 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 		}
 		resolvedEnvironments[name] = resolved
 	}
+	resolvedImages := make(map[string]domain.Image)
 	service := c.stackService()
-	targets, err := service.ResolveUp(ctx, config)
-	if err != nil {
-		return c.fail(err)
+	var targets vmstack.UpTargets
+	if config.Version == vmstack.FormatVersion {
+		var err error
+		targets, err = service.ResolveUp(ctx, config)
+		if err != nil {
+			return c.fail(err)
+		}
 	}
-	if rebuild {
+	if config.Version == vmstack.FormatVersionV2 {
+		if rebuild {
+			if _, err := c.resolveStackImages(ctx, config, false); err != nil {
+				return c.fail(err)
+			}
+			if code := c.stackBuild(ctx, config, nil); code != 0 {
+				return code
+			}
+		}
+		var err error
+		resolvedImages, err = c.resolveStackImages(ctx, config, true)
+		if err != nil {
+			return c.fail(err)
+		}
+		if err := c.reconcileRuntimeState(ctx); err != nil {
+			return c.fail(err)
+		}
+	} else if rebuild {
 		if code := c.stackBuild(ctx, config, nil); code != 0 {
 			return code
 		}
@@ -159,6 +182,13 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 			}
 		}
 	}
+	if config.Version == vmstack.FormatVersionV2 {
+		var err error
+		targets, err = service.ResolveUp(ctx, config)
+		if err != nil {
+			return c.fail(err)
+		}
+	}
 	request := vmstack.UpRequest{
 		Config: config, Machines: make(map[string]vmstack.ResolvedMachine, len(config.VMs)),
 		RestartAuthorized: force, ForceRestart: force,
@@ -166,9 +196,13 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 	plannedNetworks := targets.Networks()
 	for _, name := range vmstack.SortedKeys(config.VMs) {
 		vm := config.VMs[name]
-		image, err := c.Store.ResolveImage(ctx, vm.Image)
-		if err != nil {
-			return c.fail(err)
+		image, ok := resolvedImages[vm.Image]
+		if !ok {
+			var err error
+			image, err = c.Store.ResolveImage(ctx, vm.Image)
+			if err != nil {
+				return c.fail(err)
+			}
 		}
 		target, ok := targets.Machine(name)
 		if !ok {
@@ -222,6 +256,41 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 		c.printStdout(id)
 	}
 	return 0
+}
+
+func (c *CLI) resolveStackImages(ctx context.Context, config vmstack.Config, includeBuildable bool) (map[string]domain.Image, error) {
+	builds := config.ImageBuilds()
+	machinesByImage := make(map[string][]string)
+	for _, name := range vmstack.SortedKeys(config.VMs) {
+		tag := config.VMs[name].Image
+		if !includeBuildable {
+			if _, buildable := builds[tag]; buildable {
+				continue
+			}
+		}
+		machinesByImage[tag] = append(machinesByImage[tag], name)
+	}
+	resolved := make(map[string]domain.Image, len(machinesByImage))
+	var missing []string
+	for _, tag := range vmstack.SortedKeys(machinesByImage) {
+		image, err := c.Store.ResolveImage(ctx, tag)
+		if err == nil {
+			resolved[tag] = image
+			continue
+		}
+		if !errors.Is(err, identifier.ErrNotFound) {
+			return nil, err
+		}
+		missing = append(missing, fmt.Sprintf("%s (machines: %s)", tag, strings.Join(machinesByImage[tag], ", ")))
+	}
+	if len(missing) != 0 {
+		return nil, &diagnostic.Error{
+			Code: diagnostic.CodeNotFound, Summary: "stack images are unavailable",
+			Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "missing images", Lines: missing}},
+			Hint:   "run 'vm stack build' or rerun 'vm stack up --build', then retry",
+		}
+	}
+	return resolved, nil
 }
 
 func stackRestartConfirmationRequired(stackName string, machines []string) error {

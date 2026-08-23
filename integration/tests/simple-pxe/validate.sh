@@ -8,7 +8,7 @@ readonly VM_BINARY="${VM_INTEGRATION_VM_BINARY:-/usr/local/bin/vm}"
 "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" \
   stack ps -f "$TEST_DIR/vm.yaml"
 "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" shell workload -- \
-  sh -ceu '. /etc/os-release; test "$VERSION_ID" = 26.04; systemctl is-active --quiet sshd-vsock.socket'
+  sh -ceu '. /etc/os-release; test "$VERSION_ID" = 26.04; systemctl is-active --quiet vm-vsock-ssh.service'
 "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" shell dhcp-server -- \
   sh -ceu "sudo grep -Fiq '02:00:00:77:00:10' /var/lib/misc/dnsmasq.leases; getent ahostsv4 archive.ubuntu.com >/dev/null"
 "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" shell pxe-server -- \

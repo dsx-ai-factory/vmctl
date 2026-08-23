@@ -28,7 +28,7 @@ type versionDocument struct {
 
 func currentFormats() supportedFormats {
 	return supportedFormats{
-		Stack:         []string{stack.FormatVersion},
+		Stack:         []string{stack.FormatVersion, stack.FormatVersionV2},
 		StateSchema:   state.SchemaVersion(),
 		ImageArtifact: []string{imageartifact.LegacySchema, imageartifact.Schema},
 		ImageIdentity: []int{imageartifact.LegacyIdentityVersion, imageartifact.IdentityVersion},

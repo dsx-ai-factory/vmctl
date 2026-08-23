@@ -45,7 +45,7 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 	createdAt := time.Date(2026, 8, 18, 10, 30, 0, 0, time.FixedZone("test", -7*60*60))
 	service.now = func() time.Time { return createdAt }
 	published, err := service.Build(t.Context(), BuildRequest{
-		Tag: "demo/test-node", Directory: "/build/context",
+		Tag: "demo/test-node", Directory: "/build/context", Arguments: map[string]string{"RELEASE": "stable", "EMPTY": ""},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -54,12 +54,92 @@ func TestImageServiceBuildsAndPublishes(t *testing.T) {
 		t.Fatalf("builder directory = %q", gotDirectory)
 	}
 	if gotVariables["vm_ssh_authorized_key"] != "ssh-ed25519 public vm-managed" ||
-		gotVariables["vm_ssh_private_key_file"] != "/keys/private" {
+		gotVariables["vm_ssh_private_key_file"] != "/keys/private" || gotVariables["RELEASE"] != "stable" || gotVariables["EMPTY"] != "" {
 		t.Fatalf("builder variables = %#v", gotVariables)
 	}
 	if published.ID != testImageID || published.Tag != "demo/test-node" || !published.CreatedAt.Equal(createdAt.UTC()) ||
 		!published.Managed || published.Hash == "" {
 		t.Fatalf("published image = %#v", published)
+	}
+}
+
+func TestImageServiceUsesRecipeDeclaredParent(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	parentPath := filepath.Join(t.TempDir(), "parent.qcow2")
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	if err := os.WriteFile(parentPath, []byte("parent"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte("child"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := store.PublishImage(t.Context(), domain.Image{ID: "parent-version", Tag: "library/base", DiskPath: parentPath, Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received *domain.Image
+	builder := &recipeImageBuilder{
+		recipe: domain.ImageRecipe{Parent: parent.Tag},
+		imageBuilderFunc: func(_ context.Context, _ string, _ map[string]string, selected *domain.Image) (domain.Image, error) {
+			copy := *selected
+			received = &copy
+			return domain.Image{DiskPath: childPath, Format: "qcow2", Arch: "x86_64", ParentHash: selected.Hash, VirtualSizeBytes: 12 << 30}, nil
+		},
+	}
+	service := NewImageService(store, nil, builder)
+	service.ensureIdentity = func(context.Context, string) (identity.Identity, error) { return identity.Identity{}, nil }
+	service.newIdentifier = func() (string, error) { return "child-version", nil }
+	service.now = func() time.Time { return time.Unix(2, 0).UTC() }
+	child, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if builder.inspected != "/build/context" || received == nil || received.Hash != parent.Hash || child.ParentHash != parent.Hash {
+		t.Fatalf("inspection / parent / child = %q / %#v / %#v", builder.inspected, received, child)
+	}
+}
+
+func TestImageServiceRejectsCompetingRecipeAndCommandParents(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	builder := &recipeImageBuilder{recipe: domain.ImageRecipe{Parent: "library/base"}, imageBuilderFunc: func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+		t.Fatal("builder called after parent conflict")
+		return domain.Image{}, nil
+	}}
+	service := NewImageService(store, nil, builder)
+	_, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context", Parent: "other/base"})
+	want := "image parent is declared twice\n  recipe parent: library/base\n  command-line parent: other/base\n  hint: remove '--from' or remove local.vm_from from Image.pkr.hcl"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Build error = %q, want %q", err, want)
+	}
+}
+
+func TestImageServiceExplainsMissingRecipeParentWithoutBuildingIt(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	builder := &recipeImageBuilder{recipe: domain.ImageRecipe{Parent: "library/base"}, imageBuilderFunc: func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+		t.Fatal("builder called with unavailable recipe parent")
+		return domain.Image{}, nil
+	}}
+	service := NewImageService(store, nil, builder)
+	_, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context"})
+	want := "image recipe parent is unavailable\n  child image: app\n  parent image: library/base\n  hint: build or pull the parent into this local image catalog, then retry"
+	if err == nil || err.Error() != want || !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("Build error = %q, want %q", err, want)
+	}
+}
+
+func TestImageServiceRejectsInvalidOrReservedBuildArgumentNamesWithoutValues(t *testing.T) {
+	for name, value := range map[string]string{"bad-name": "do-not-print-one", "vm_parent_url": "do-not-print-two", "føø": "do-not-print-three"} {
+		t.Run(name, func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			service := NewImageService(store, nil, imageBuilderFunc(func(context.Context, string, map[string]string, *domain.Image) (domain.Image, error) {
+				t.Fatal("builder called with invalid arguments")
+				return domain.Image{}, nil
+			}))
+			_, err := service.Build(t.Context(), BuildRequest{Tag: "app", Directory: "/build/context", Arguments: map[string]string{name: value}})
+			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), value) {
+				t.Fatalf("Build error = %q", err)
+			}
+		})
 	}
 }
 
@@ -371,6 +451,18 @@ type imageBuilderFunc func(context.Context, string, map[string]string, *domain.I
 
 func (fn imageBuilderFunc) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image) (domain.Image, error) {
 	return fn(ctx, directory, variables, parent)
+}
+
+type recipeImageBuilder struct {
+	imageBuilderFunc
+	recipe     domain.ImageRecipe
+	inspectErr error
+	inspected  string
+}
+
+func (b *recipeImageBuilder) Inspect(_ context.Context, directory string) (domain.ImageRecipe, error) {
+	b.inspected = directory
+	return b.recipe, b.inspectErr
 }
 
 type recordingMachineDestroyer struct {

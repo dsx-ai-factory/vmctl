@@ -2,6 +2,11 @@ package domain
 
 import "time"
 
+// ImageRecipe contains dependency metadata declared by an image build recipe.
+type ImageRecipe struct {
+	Parent string
+}
+
 type Image struct {
 	ID               string             `json:"id"`
 	Tag              string             `json:"tag"`

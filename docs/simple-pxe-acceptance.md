@@ -5,17 +5,20 @@ build and start four detached VMs on the implicit `default` flat L2 network.
 
 ```sh
 vm stack validate -f examples/simple-pxe/vm.yaml
-vm stack up -f examples/simple-pxe/vm.yaml
+vm image build -t library/ubuntu-26.04-amd64 library/roots/ubuntu-26.04-amd64
+vm stack up --build -f examples/simple-pxe/vm.yaml
 ```
 
-The infrastructure images contain static build-time configuration. DHCP uses
-the canonical pool `10.77.0.96/28` (usable addresses `.97` through `.110`). The
+The stack reuses the NAT, PXE, and DHCP image recipes under `library/`. Their
+shared Ubuntu parent remains an explicit prerequisite because image layers do
+not recursively build or pull parents. The stack supplies `10.77.0.0/24` to
+each service at first boot; DHCP serves `.10` through `.253`. The
 workload begins with an empty qcow2 disk, PXE boots from the infrastructure
 VMs, unattended-installs `ubuntu-server-minimal` from official Ubuntu 26.04
 amd64 netboot artifacts, and reboots from disk. QEMU's one-shot boot order is
 network first, disk thereafter.
 
-After `stack up`, this acceptance probe must succeed:
+After `stack up --build`, this acceptance probe must succeed:
 
 ```sh
 vm shell workload

@@ -14,17 +14,27 @@ concurrency:
 
 jobs:
   l1-acceptance:
-    name: L1 acceptance
+    name: L1 acceptance (${{ matrix.suite }})
     runs-on:
       - self-hosted
       - linux
       - x64
       - vm-l1
     timeout-minutes: 720
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: default
+            command: test-full
+            run_suffix: ""
+          - suite: library
+            command: test-library-full
+            run_suffix: -library
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
       VM_INTEGRATION_TAG: ${{ vars.VM_INTEGRATION_L1_TAG }}
-      VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}
+      VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.run_suffix }}
       VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
     steps:
       - name: Check out main
@@ -65,13 +75,13 @@ jobs:
           printf '%s' "$NVCR_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
 
       - name: Run nested L1 acceptance
-        run: just test-full
+        run: just ${{ matrix.command }}
 
       - name: Retain L1 result manifests
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: l1-results-${{ github.run_id }}-${{ github.run_attempt }}
+          name: l1-results-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: integration/.work/${{ env.VM_INTEGRATION_RUN_ID }}/results
           if-no-files-found: error
           retention-days: 30

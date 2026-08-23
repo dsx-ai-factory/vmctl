@@ -14,6 +14,8 @@ dedicated Linux runner
     │   ├── VMs owned by tests/power-control
     │   ├── live iproute2 exercised by tests/network-export
     │   └── two vm state directories owned by tests/network-pairing
+    ├── Ubuntu 26.04 L1 library suite
+    │   └── amd64/arm64 roots plus DHCP, NAT, and PXE capability VMs
     ├── tests/network-pairing-multihost L1 topology
     │   ├── site A → node A
     │   ├── site B → node B
@@ -41,8 +43,9 @@ dedicated Linux runner
 
 ## Daily GitHub workflow
 
-`.github/workflows/l1-acceptance.yml` is configured to run the complete matrix
-every day from the current `main` branch and also supports manual dispatch.
+`.github/workflows/l1-acceptance.yml` is configured to run the default matrix
+and the separate reusable-library suite every day from the current `main`
+branch. It also supports manual dispatch.
 Because GitHub's hosted runners do not provide nested KVM or the required
 capacity, an actual run requires a dedicated runner with these labels:
 
@@ -80,20 +83,30 @@ copied into an L1 or written to test artifacts.
 
 ## L1 images
 
-Every directory under `bases/` is a normal Packer directory accepted by
-`vm build`:
+Each L1 image is a two-layer QCOW chain. The matching directory under `roots/`
+builds a minimally bootstrapped 16 GiB cloud-image root. The directory under
+`bases/` builds the provisioned 100 GiB L1 child on that managed parent:
 
 ```sh
 vm --state-dir integration/.work/build/state build \
-  -t integration/l1-ubuntu-24.04 integration/bases/ubuntu-24.04
+  -t integration/root-ubuntu-24.04 integration/roots/ubuntu-24.04
+vm --state-dir integration/.work/build/state build \
+  -t integration/l1-ubuntu-24.04 \
+  --from integration/root-ubuntu-24.04 \
+  integration/bases/ubuntu-24.04
+vm --state-dir integration/.work/build/state image layers \
+  integration/l1-ubuntu-24.04
 ```
 
-The image build installs the runtime and image-build dependencies needed by a
-nested host, configures DHCP on its runtime Ethernet devices, and makes its
-known `vm` user a member of the `kvm` group. It authorizes the ordinary managed
-SSH key supplied by `vm build`. A first-boot hook replaces that build-time key
-with the ephemeral key of a different acceptance runner, making an NVCR-pulled
-image usable without publishing a shared private key.
+The harness refuses to publish an L1 image unless `vm image layers` reports
+exactly the root and child. The child build installs the runtime and
+image-build dependencies needed by a nested host, configures DHCP on its
+runtime Ethernet devices, and makes its known `vm` user a member of the `kvm`
+group. Its cloud-init and provisioning own the guest partition and filesystem
+growth from 16 GiB to 100 GiB. It authorizes the ordinary managed SSH key
+supplied by `vm build`. A first-boot hook replaces that build-time key with the
+ephemeral key of a different acceptance runner, making an NVCR-pulled image
+usable without publishing a shared private key.
 
 Set an immutable tag and the repository that will contain one OCI artifact per
 L1 base:
@@ -103,6 +116,10 @@ export NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration
 export VM_INTEGRATION_TAG=<immutable-tag>
 just --justfile integration/Justfile build-push
 ```
+
+Immutable tags remain the default. For an intentionally mutable tag such as
+`latest`, set `VM_INTEGRATION_PUSH_REPLACE=1` to allow the harness to move an
+existing remote tag after the two-layer check passes.
 
 This publishes:
 
@@ -134,6 +151,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | Test | Live behavior established |
 | --- | --- |
 | `simple-pxe` | DHCP, PXE installation, nested guest boot, and vsock SSH |
+| `library-images` | Both Ubuntu 26.04 roots boot on their declared ISA, every capability image retains its two-layer chain, and DHCP, NAT, PXE, DNS, and HTTP behavior work together. This case belongs to the separate library suite. |
 | `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
 | `network-export` | Real iproute2 veth publication, stable export identity, CLI propagation of a deliberate link-name collision, cleanup, and retry |
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
@@ -193,14 +211,32 @@ integration sentinel. Release qualification may override
 
 ## Run the matrix
 
-The default run pulls all five L1 images and executes every test case in each
-one, sequentially:
+The default run pulls all five L1 images and executes every default test case
+in each one, sequentially:
 
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
 VM_INTEGRATION_TAG=<immutable-tag> \
 just test-full
 ```
+
+The reusable image library has its own slower suite. By default it uses only
+the Ubuntu 26.04 L1 because that host supplies the supported aarch64 firmware
+and TCG tools:
+
+```sh
+NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
+VM_INTEGRATION_TAG=<immutable-tag> \
+just test-library-full
+```
+
+That case builds and boots `library/ubuntu-26.04-amd64`,
+`library/ubuntu-26.04-arm64`, `library/dhcp`, `library/nat`, and `library/pxe`.
+Override `VM_INTEGRATION_BASES` only when the selected L1 has equivalent ARM
+emulation and firmware support. The library case is intentionally absent from
+the default `test-full` selection, while ordinary cases may consume library
+images. `simple-pxe` does so to prove the shared DHCP, NAT, and PXE recipes in
+a complete installer flow.
 
 Select one or more space-separated bases or tests while diagnosing a failure:
 

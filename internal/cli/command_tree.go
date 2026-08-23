@@ -22,9 +22,13 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 		}),
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
+			commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), "vm image build")
+			}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE")),
 			commandLeaf("list", "list images", "", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"))
 			}, listOptions...),
+			leaf("layers", "list an image's layers from root to top", "<name|hash>", c.imageLayers),
 			commandLeaf("delete", "delete images", "<name|hash> [name|hash...]", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imagesDelete(ctx, command.Args().Slice(), command.Bool("force"))
 			}, boolOption("force", "destroy dependent machines and their storage", "f")),
@@ -312,8 +316,8 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.healthCommand(),
 		leaf("inspect", "show machine diagnostics", "<machine>", c.inspect),
 		commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
-			return c.build(ctx, command.Args().Slice(), command.String("t"), command.String("from"))
-		}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash")),
+			return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), "vm build")
+		}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE")),
 		c.imageCommand(),
 		c.networkCommand(),
 		c.stackCommand(),

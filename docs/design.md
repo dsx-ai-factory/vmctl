@@ -72,7 +72,8 @@
   AF_VSOCK proxy and manages its private key. Guest host keys are ephemeral:
   `vm shell` neither verifies nor persists them, so reinstalling or replacing
   a guest does not require known-host cleanup.
-- `vm build` supplies `PKR_VAR_vm_ssh_authorized_key` and the matching
+- `vm image build` (and its compatible `vm build` spelling) supplies
+  `PKR_VAR_vm_ssh_authorized_key` and the matching
   build-only `PKR_VAR_vm_ssh_private_key_file`. A shell-capable image must
   declare those variables, install the public key for the manifest's explicit
   `vm.ssh_user`, and bridge guest vsock port 22 to its loopback SSH service.
@@ -133,10 +134,13 @@
 
 ## Images and extensibility
 
-- `vm build -t <tag> <directory>` creates a root image;
-  `vm build -t <tag> --from <image> <directory>` creates an immutable QCOW2
-  layer on a managed parent. Both workflows delegate image authoring to Packer.
-  See [image-layering.md](image-layering.md).
+- `vm image build -t <tag> <directory>` creates a root image;
+  `--from <image>` or a recipe-owned literal `local.vm_from` creates an
+  immutable QCOW2 layer on a managed parent. `vm` inspects recipe metadata
+  through Packer, resolves only the selected local catalog, and never builds
+  or pulls a missing parent. Repeatable `--arg NAME=VALUE` options become typed
+  Packer variables rather than shell fragments. See
+  [image-layering.md](image-layering.md).
 - Every successful build is copied into a new owner-only directory beneath the
   selected state directory before its name is advanced. Publication records a
   strong content digest, byte size, version identity hash, version counter, and
@@ -166,6 +170,8 @@
 - Every build directory has one ordinary Packer entrypoint named
   `Image.pkr.hcl`. Packer runs from that directory, so template files, build
   assets, outputs, and `packer-manifest.json` are local to the build target.
+- A child entrypoint may declare exactly one literal `local.vm_from`. Supplying
+  `--from` at the same time is rejected instead of overriding recipe metadata.
 - Runtime metadata is carried in Packer manifest `custom_data`.
 - Versioned readiness and health defaults are carried atomically in the
   `vm.probes` custom-data value. Missing metadata does not imply SSH support.

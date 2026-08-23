@@ -74,13 +74,21 @@ func (b fakeImageBuilder) Build(context.Context, string, map[string]string, *dom
 }
 
 type countingImageBuilder struct {
-	image      domain.Image
-	count      int
-	parentHash string
+	image       domain.Image
+	count       int
+	parentHash  string
+	directories []string
+	variables   []map[string]string
 }
 
-func (b *countingImageBuilder) Build(ctx context.Context, _ string, _ map[string]string, parent *domain.Image) (domain.Image, error) {
+func (b *countingImageBuilder) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image) (domain.Image, error) {
 	b.count++
+	b.directories = append(b.directories, directory)
+	copiedVariables := make(map[string]string, len(variables))
+	for name, value := range variables {
+		copiedVariables[name] = value
+	}
+	b.variables = append(b.variables, copiedVariables)
 	image, err := fakeImageBuilder{image: b.image}.Build(ctx, "", nil, nil)
 	if err != nil {
 		return domain.Image{}, err
@@ -408,7 +416,7 @@ func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1\nstate schema: 20\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2\nstate schema: 20\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -426,7 +434,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\"],\"stateSchema\":20,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageIdentity\":[2,3],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\"],\"stateSchema\":20,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageIdentity\":[2,3],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -444,7 +452,7 @@ func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1\nstate schema: 20\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2\nstate schema: 20\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}

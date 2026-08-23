@@ -120,6 +120,170 @@ vms:
 	}
 }
 
+func TestStackBuildFormatV2BuildsEachTagOnceWithArguments(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	for _, name := range []string{"node", "shared"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "Image.pkr.hcl"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `version: "0.2"
+name: demo
+vms:
+  node:
+    image: {build: {path: ./node, args: {CIDR: 10.77.0.0/24}}}
+  first:
+    image: {tag: library/shared, build: {path: ./shared, args: {ROLE: worker}}}
+  second:
+    image: {tag: library/shared, build: {path: ./shared, args: {ROLE: worker}}}
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	builder := &countingImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
+	c.Builder = builder
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"stack", "build", "-f", configPath}); code != 0 {
+		t.Fatalf("stack build code = %d, stderr = %q", code, stderr.String())
+	}
+	if builder.count != 2 {
+		t.Fatalf("build count = %d, want one build per unique tag", builder.count)
+	}
+	if got, want := builder.directories, []string{filepath.Join(dir, "node"), filepath.Join(dir, "shared")}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("build directories = %#v, want %#v", got, want)
+	}
+	if builder.variables[0]["CIDR"] != "10.77.0.0/24" || builder.variables[1]["ROLE"] != "worker" {
+		t.Fatalf("build variables = %#v", builder.variables)
+	}
+	for _, reserved := range []string{"vm_ssh_authorized_key", "vm_ssh_private_key_file"} {
+		if builder.variables[0][reserved] == "" || builder.variables[1][reserved] == "" {
+			t.Fatalf("build variables lack injected %s: %#v", reserved, builder.variables)
+		}
+	}
+}
+
+func TestStackUpFormatV2ReportsAllMissingImagesBeforeMutation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	buildDir := filepath.Join(dir, "build")
+	if err := os.Mkdir(buildDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(buildDir, "Image.pkr.hcl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `version: "0.2"
+name: demo
+networks:
+  lab: {}
+vms:
+  alpha:
+    image: missing/alpha
+    nics: [{network: lab}]
+  beta:
+    image: {tag: missing/built, build: {path: ./build}}
+    nics: [{network: lab}]
+  gamma:
+    image: missing/alpha
+    nics: [{network: lab}]
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reconciled := false
+	builder := &countingImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
+	c.Builder = builder
+	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
+		reconciled = true
+		return nil
+	})
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 {
+		t.Fatalf("stack up code = %d, want 1", code)
+	}
+	for _, want := range []string{
+		"stack images are unavailable",
+		"missing/alpha (machines: alpha, gamma)",
+		"missing/built (machines: beta)",
+		"vm stack build",
+		"vm stack up --build",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stack up stderr lacks %q: %q", want, stderr.String())
+		}
+	}
+	if reconciled || builder.count != 0 {
+		t.Fatalf("failed preflight reconciled = %v, build count = %d", reconciled, builder.count)
+	}
+	if networks, err := c.Store.ListNetworks(t.Context()); err != nil || len(networks) != 0 {
+		t.Fatalf("networks after failed preflight = %#v, %v", networks, err)
+	}
+	if machines, err := c.Store.List(t.Context()); err != nil || len(machines) != 0 {
+		t.Fatalf("machines after failed preflight = %#v, %v", machines, err)
+	}
+
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "up", "--build", "-f", configPath}); code != 1 {
+		t.Fatalf("stack up --build code = %d, want 1", code)
+	}
+	if builder.count != 0 {
+		t.Fatalf("stack up --build built before reporting missing external images: %d", builder.count)
+	}
+}
+
+func TestStackUpFormatV2BuildsOnlyWhenRequested(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	buildDir := filepath.Join(dir, "build")
+	if err := os.Mkdir(buildDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(buildDir, "Image.pkr.hcl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `version: "0.2"
+name: demo
+vms:
+  node:
+    image: {build: {path: ./build, args: {ROLE: node}}}
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	builder := &countingImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
+	c := New(&stdout, &stderr)
+	c.Store = state.MustNew(filepath.Join(dir, "state"))
+	c.Builder = builder
+	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
+	c.Backend = &fakeVMBackend{}
+	c.Network = nil
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 || builder.count != 0 {
+		t.Fatalf("plain stack up code/builds = %d/%d, stderr = %q", code, builder.count, stderr.String())
+	}
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "up", "--build", "-f", configPath}); code != 0 {
+		t.Fatalf("stack up --build code = %d, stderr = %q", code, stderr.String())
+	}
+	if builder.count != 1 || builder.variables[0]["ROLE"] != "node" {
+		t.Fatalf("build count/variables = %d/%#v", builder.count, builder.variables)
+	}
+	machine, err := c.Store.Resolve(t.Context(), "node")
+	if err != nil || machine.Image != "demo/node" || machine.State != domain.MachineRunning {
+		t.Fatalf("stack machine = %#v, %v", machine, err)
+	}
+}
+
 func TestStackUpIsIdempotentAndDownRemovesOnlyOwnedResources(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	t.Setenv("VM_TEST_STACK_TOKEN", "secret-from-host")

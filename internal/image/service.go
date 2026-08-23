@@ -47,6 +47,12 @@ type Builder interface {
 	Build(context.Context, string, map[string]string, *domain.Image) (domain.Image, error)
 }
 
+// RecipeInspector is optional so alternate builders can remain recipe-agnostic.
+// The Packer builder implements it to expose metadata owned by Image.pkr.hcl.
+type RecipeInspector interface {
+	Inspect(context.Context, string) (domain.ImageRecipe, error)
+}
+
 type MachineDestroyer interface {
 	Destroy(context.Context, lifecycle.DestructionRequest) (domain.Machine, error)
 }

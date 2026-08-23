@@ -33,6 +33,7 @@ type Client struct {
 	artifacts map[string]packer.Artifact
 	faults    []Fault
 	calls     int
+	recipes   map[string]packer.Recipe
 }
 
 var _ packer.Client = (*Client)(nil)
@@ -41,7 +42,23 @@ func New(artifact packer.Artifact) *Client {
 	return &Client{
 		now: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), artifact: artifact,
 		artifacts: make(map[string]packer.Artifact),
+		recipes:   make(map[string]packer.Recipe),
 	}
+}
+
+func (c *Client) SetRecipe(directory string, recipe packer.Recipe) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.recipes[directory] = recipe
+}
+
+func (c *Client) Inspect(ctx context.Context, request packer.InspectRequest) (packer.Recipe, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return packer.Recipe{}, err
+	}
+	return c.recipes[request.Directory], nil
 }
 
 func (c *Client) SetArtifact(artifact packer.Artifact) {

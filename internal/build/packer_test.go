@@ -68,6 +68,20 @@ func TestPackerBuildCreatesCanonicalChildLayer(t *testing.T) {
 	}
 }
 
+func TestPackerInspectsRecipeThroughTypedClient(t *testing.T) {
+	directory := buildDirectory(t)
+	absDirectory, err := filepath.Abs(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := packerdry.New(toolpacker.Artifact{})
+	client.SetRecipe(absDirectory, toolpacker.Recipe{Parent: "library/base"})
+	recipe, err := NewPackerWithClient(client).Inspect(t.Context(), directory)
+	if err != nil || recipe.Parent != "library/base" {
+		t.Fatalf("Inspect = %#v, %v", recipe, err)
+	}
+}
+
 func TestPackerBuildRejectsChildDiskShrink(t *testing.T) {
 	parentPath := filepath.Join(t.TempDir(), "disk.qcow2")
 	if err := os.WriteFile(parentPath, []byte("parent"), 0o600); err != nil {

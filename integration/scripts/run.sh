@@ -177,7 +177,9 @@ run_base() {
       "$base_started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" failed base-version not-run
     return "$status"
   fi
-  if tar -C "$REPOSITORY_DIR" -cf - build/bin/vm integration/tests \
+  if tar -C "$REPOSITORY_DIR" \
+      --exclude='*/output' --exclude='*/output/*' \
+      -cf - build/bin/vm integration/tests library \
       | "$VM_BINARY" --state-dir "$state_dir" shell l1 -- tar -C /home/vm -xf -; then
     :
   else

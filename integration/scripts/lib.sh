@@ -6,6 +6,7 @@ readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
 readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
 readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
 readonly DEFAULT_INTEGRATION_TESTS="simple-pxe power-control network-export network-pairing network-pairing-multihost registry-transfer release-install"
+readonly LIBRARY_INTEGRATION_TESTS="library-images"
 
 integration_bases() {
   local -a bases
@@ -19,6 +20,12 @@ integration_tests() {
   read -r -a tests \
     <<<"${VM_INTEGRATION_TESTS:-$DEFAULT_INTEGRATION_TESTS}"
   printf '%s\n' "${tests[@]}"
+}
+
+integration_test_definitions() {
+  local -a tests
+  read -r -a tests <<<"$DEFAULT_INTEGRATION_TESTS $LIBRARY_INTEGRATION_TESTS"
+  printf '%s\n' "${tests[@]}" | sort -u
 }
 
 integration_test_selected() {
@@ -67,6 +74,19 @@ require_command() {
   fi
 }
 
+validate_test_definition() {
+  local test=$1
+  [[ "$test" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || {
+    printf 'Invalid integration test name: %s\n' "$test" >&2
+    return 1
+  }
+  require_directory "$INTEGRATION_DIR/tests/$test"
+  require_file "$INTEGRATION_DIR/tests/$test/vm.yaml"
+  require_file "$INTEGRATION_DIR/tests/$test/setup.sh"
+  require_file "$INTEGRATION_DIR/tests/$test/validate.sh"
+  require_file "$INTEGRATION_DIR/tests/$test/destroy.sh"
+}
+
 validate_selection() {
   local base test
   local -a bases tests
@@ -74,17 +94,14 @@ validate_selection() {
   mapfile -t tests < <(integration_tests)
   for base in "${bases[@]}"; do
     [[ "$base" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { printf 'Invalid integration base name: %s\n' "$base" >&2; return 1; }
+    require_directory "$INTEGRATION_DIR/roots/$base"
+    require_file "$INTEGRATION_DIR/roots/$base/Image.pkr.hcl"
     require_directory "$INTEGRATION_DIR/bases/$base"
     require_file "$INTEGRATION_DIR/bases/$base/Image.pkr.hcl"
     require_file "$INTEGRATION_DIR/bases/$base/vm.yaml"
   done
   for test in "${tests[@]}"; do
-    [[ "$test" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { printf 'Invalid integration test name: %s\n' "$test" >&2; return 1; }
-    require_directory "$INTEGRATION_DIR/tests/$test"
-    require_file "$INTEGRATION_DIR/tests/$test/vm.yaml"
-    require_file "$INTEGRATION_DIR/tests/$test/setup.sh"
-    require_file "$INTEGRATION_DIR/tests/$test/validate.sh"
-    require_file "$INTEGRATION_DIR/tests/$test/destroy.sh"
+    validate_test_definition "$test"
   done
 }
 
@@ -119,6 +136,7 @@ container_arguments() {
     --env VM_INTEGRATION_USE_LOCAL="${VM_INTEGRATION_USE_LOCAL:-}" \
     --env VM_INTEGRATION_KEEP_FAILED="${VM_INTEGRATION_KEEP_FAILED:-}" \
     --env VM_INTEGRATION_PACKER_LOG="${VM_INTEGRATION_PACKER_LOG:-}" \
+    --env VM_INTEGRATION_PUSH_REPLACE="${VM_INTEGRATION_PUSH_REPLACE:-}" \
     --env VM_INTEGRATION_RUN_ID="${VM_INTEGRATION_RUN_ID:-}" \
     --env VM_INTEGRATION_SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-${GITHUB_SHA:-unknown}}" \
     --volume "$REPOSITORY_DIR:$REPOSITORY_DIR" \
@@ -191,6 +209,10 @@ local_l1_tag() {
   printf 'integration/l1-%s\n' "$1"
 }
 
+local_root_tag() {
+  printf 'integration/root-%s\n' "$1"
+}
+
 base_version() {
   printf '%s\n' "${1#*-}"
 }
@@ -198,6 +220,6 @@ base_version() {
 remote_l1_reference() {
   local base=$1
   : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the NVCR repository}"
-  : "${VM_INTEGRATION_TAG:?VM_INTEGRATION_TAG must be an immutable image tag}"
+  : "${VM_INTEGRATION_TAG:?VM_INTEGRATION_TAG must name an image tag}"
   printf '%s/%s:%s\n' "${NVCR_REPOSITORY%/}" "$base" "$VM_INTEGRATION_TAG"
 }

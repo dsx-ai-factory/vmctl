@@ -18,14 +18,28 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
+variable "vm_parent_url" {
+  type = string
+}
+
+variable "vm_parent_checksum" {
+  type = string
+}
+
+variable "vm_parent_virtual_size_bytes" {
+  type = string
+}
+
 source "qemu" "integration_host" {
-  iso_url              = "https://download.rockylinux.org/pub/rocky/10.2/images/x86_64/Rocky-10-GenericCloud-Base-10.2-20260525.0.x86_64.qcow2"
-  iso_checksum         = "sha256:9fc9e9ff16888bb68ac39b0392e25c9c92684d50c85f1cce6ab549363bbc4b48"
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   accelerator          = "kvm"
   cpu_model            = "host"
   headless             = true
   format               = "qcow2"
+  use_backing_file     = true
+  skip_compaction      = true
   disk_size            = "100G"
   output_directory     = "output/integration-host"
   vm_name              = "rocky-10.2.qcow2"

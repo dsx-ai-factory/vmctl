@@ -1,6 +1,6 @@
 # Stack file specification
 
-Specification version: 0.1
+Specification version: 0.2
 
 Status: accepted description of the current implementation
 
@@ -9,11 +9,11 @@ This document is the normative field reference for files consumed by
 operator workflows; this specification defines the accepted document shape,
 defaults, normalization, and reference rules.
 
-Stack files may declare the format with the top-level string
-`version: "0.1"`. Throughout the 1.x release line, an omitted version is
-accepted as legacy format 0.1. `vm stack config` always emits the explicit
-quoted marker. Numeric, blank, malformed, and unsupported versions fail before
-state access, environment resolution, image builds, or runtime mutation.
+New stack files declare the top-level string `version: "0.2"`. Format 0.1
+remains supported, and an omitted version remains legacy format 0.1 throughout
+the 1.x release line. `vm stack config` emits the effective explicit quoted
+marker. Numeric, blank, malformed, and unsupported versions fail before state
+access, environment resolution, image builds, or runtime mutation.
 
 ## Document rules
 
@@ -25,7 +25,8 @@ A stack file is one YAML document whose root is a mapping. The parser rejects:
 - additional YAML documents; and
 - implicit YAML conversion of declared string fields from numbers or booleans.
 
-At least one image, network, or VM must be declared. Map iteration order has no
+At least one image, network, or VM must be declared. Top-level images exist
+only in format 0.1. Map iteration order has no
 semantic meaning. List order is meaningful where this specification says so.
 
 `vm stack validate` parses, normalizes, and validates the file without changing
@@ -39,12 +40,8 @@ This example shows every top-level resource type and the main nested forms. It
 is illustrative; values remain subject to the rules in the following sections.
 
 ```yaml
-version: "0.1"
+version: "0.2"
 name: lab
-
-images:
-  lab/node:
-    build: ./images/node
 
 networks:
   admin:
@@ -58,7 +55,12 @@ vms:
     image: lab/node
 
   controller:
-    image: lab/node
+    image:
+      tag: lab/controller
+      build:
+        path: ./images/controller
+        args:
+          ROLE: controller
     arch: x86_64
     smbios:
       manufacturer: Example
@@ -101,16 +103,66 @@ vms:
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | string | no throughout 1.x | `"0.1"` | Stack format version. The only accepted explicit value is the quoted string `"0.1"`. |
+| `version` | string | yes for 0.2; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"` and `"0.2"`. |
 | `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
-| `images` | mapping of image tag to image | no | empty | Locally buildable image declarations. |
+| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
 | `vms` | mapping of local name to VM | no | empty | Machines managed by the stack. |
 
 The source path is not a YAML field. Relative paths are resolved from the
 directory containing the stack file, not from the caller's working directory.
 
-## Images
+## Images and builds
+
+In format 0.2, `image` is either an existing catalog tag or a build mapping:
+
+```yaml
+vms:
+  cached:
+    image: registry.example/team/base
+
+  local:
+    image:
+      build:
+        path: ./images/local
+        args:
+          RELEASE: "26.04"
+```
+
+| Field | Type | Required | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `tag` | string | no | `<stack-name>/<VM-key>` | Catalog tag assigned to the built image. |
+| `build` | mapping | yes in the mapping form | none | Packer build definition. Use the string form for an existing image. |
+| `build.path` | string path | yes | none | Directory containing `Image.pkr.hcl`. |
+| `build.args` | mapping of string to string | no | empty | Non-confidential Packer variables supplied to this build. |
+
+Relative build paths become absolute during normalization. An omitted `tag`
+is inferred exactly as `<stack-name>/<VM-key>`; `vm stack config` emits that
+inferred tag explicitly. The default prevents accidental sharing. To share one
+built image among multiple VMs, give each mapping the same explicit tag and an
+identical normalized `build.path` and `build.args`. Conflicting definitions for
+one tag are rejected. `vm stack build` builds each unique tag once and accepts
+either a buildable image tag or VM key as an optional target.
+
+Build argument names contain ASCII letters, digits, and underscores, begin
+with a letter or underscore, and must not begin with the reserved `vm_`
+prefix. Values must be YAML strings, including values that look numeric or
+boolean. Build arguments are not a secret transport; use them only for
+non-confidential artifact configuration.
+
+`vm stack up` in format 0.2 never invokes Packer. It resolves every referenced
+image first and reports all missing tags and their VM consumers before runtime
+reconciliation or stack resource mutation. Run `vm stack build` first, or use
+the explicit `vm stack up --build` form to build every inline definition before
+deployment. Even with `--build`, a missing string-form image fails before any
+inline build starts.
+
+Every recipe may declare its direct parent through `local.vm_from`. The parent
+must already exist in the selected local catalog. Stack operations do not
+discover, recursively build, or pull parents; the missing-parent diagnostic
+instructs the operator to build or pull it.
+
+### Format 0.1 images
 
 Each `images` key is the image tag produced by its build. Empty tags are
 invalid.
@@ -119,10 +171,13 @@ invalid.
 | --- | --- | --- | --- | --- |
 | `build` | string path | yes | none | Packer build directory. It must exist and contain a regular `Image.pkr.hcl` entrypoint. |
 
-Relative `build` paths become absolute during normalization. A VM may name an
+Relative `build` paths become absolute during normalization. A 0.1 VM may name an
 image already present in the catalog without declaring it under `images`.
 `vm stack build` only builds declared images. `vm stack up` builds a declared
-image when it is missing, but does not rebuild one that already exists.
+image when it is missing, but does not rebuild one that already exists. A
+recipe may declare its direct parent through `local.vm_from`; that parent must
+already exist in the selected catalog. Stack operations never recursively
+build or pull it. Format 0.1 has no stack field for image build arguments.
 
 ## Networks
 
@@ -145,7 +200,7 @@ Each `vms` key is the stack-local VM name.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `image` | string | yes | none | Image catalog tag. |
+| `image` | string or 0.2 build mapping | yes | none | Existing image catalog tag, or inline 0.2 image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
@@ -214,7 +269,7 @@ the entire stack.
 | --- | --- | --- | --- | --- |
 | `host_port` | integer | yes | none | Host TCP port, from 1 through 65535. |
 | `guest_port` | integer | yes | none | Guest TCP port, from 1 through 65535. |
-| `protocol` | string | no | `tcp` | Transport protocol. Only `tcp` is accepted in 0.1. |
+| `protocol` | string | no | `tcp` | Transport protocol. Only `tcp` is accepted. |
 
 Normalized publications are sorted by protocol and then host port.
 
@@ -272,25 +327,28 @@ peers whose dependencies are satisfied.
 
 ## Reconciliation and ownership
 
-An unchanged `stack up` is idempotent. It does not rebuild existing images or
-replace existing disks. Conflicting ownership or immutable drift fails instead
-of silently replacing resources.
+An unchanged plain `stack up` is idempotent. It does not rebuild existing
+images or replace existing disks. `stack up --build` is an explicit request to
+rebuild declared images. Conflicting ownership or immutable drift fails
+instead of silently replacing resources.
 
 Omitting a previously owned resource from a later file does not prune it.
 `stack down` removes declared owned machines and networks, reports omitted
 owned resources as orphans, and retains external resources and images.
 `stack down --remove-orphans` also removes omitted owned machines and networks.
 
-This ownership behavior is part of format 0.1 because the meaning of a stack
+This ownership behavior is shared by formats 0.1 and 0.2 because the meaning of a stack
 file includes both its desired resources and the deliberate absence of
 implicit pruning.
 
 ## Compatibility
 
 Format 0.1 names the strict grammar implemented before and after stack files
-gained a self-declared version. An omitted marker is legacy 0.1; an explicit
-marker must be the quoted string `"0.1"`. Normalized output always carries the
-explicit marker so generated files are self-describing. Within 0.1:
+gained a self-declared version. An omitted marker is legacy 0.1. Format 0.2
+moves build ownership from the top-level `images` map to the consuming VM's
+`image`, adds build arguments, and makes builds during `stack up` explicit.
+Normalized output always carries the effective marker so generated files are
+self-describing. Within either accepted format:
 
 - normalization may make defaults and canonical forms explicit;
 - unknown fields remain errors rather than forward-compatible extensions;

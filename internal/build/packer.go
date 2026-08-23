@@ -39,6 +39,18 @@ func NewPackerWithClients(client toolpacker.Client, disks qemuimg.Client) Packer
 	return Packer{Client: client, Disks: disks}
 }
 
+func (p Packer) Inspect(ctx context.Context, directory string) (domain.ImageRecipe, error) {
+	absDirectory, err := validateDirectory(directory)
+	if err != nil {
+		return domain.ImageRecipe{}, err
+	}
+	recipe, err := p.client().Inspect(ctx, toolpacker.InspectRequest{Directory: absDirectory})
+	if err != nil {
+		return domain.ImageRecipe{}, packerFailure(absDirectory, err)
+	}
+	return domain.ImageRecipe{Parent: recipe.Parent}, nil
+}
+
 func (p Packer) Build(ctx context.Context, directory string, variables map[string]string, parent *domain.Image) (_ domain.Image, returnErr error) {
 	absDirectory, err := validateDirectory(directory)
 	if err != nil {
@@ -258,10 +270,22 @@ func packerFailure(directory string, cause error) error {
 	var command *toolpacker.CommandError
 	if errors.As(cause, &command) {
 		summary := "image build failed"
-		if command.Stage == toolpacker.StageInitialize {
+		if command.Stage == toolpacker.StageInspect {
+			summary = "image recipe inspection failed"
+		} else if command.Stage == toolpacker.StageInitialize {
 			summary = "image builder initialization failed"
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: summary, Fields: []diagnostic.Field{{Label: "build directory", Value: directory}, {Label: "builder", Value: "packer"}}, Cause: cause}
+	}
+	var recipe *toolpacker.RecipeError
+	if errors.As(cause, &recipe) {
+		fields := []diagnostic.Field{{Label: "build directory", Value: directory}, {Label: "problem", Value: string(recipe.Problem)}}
+		hint := "use a supported Packer release and inspect the machine-readable recipe output"
+		if recipe.Field != "" {
+			fields = append(fields, diagnostic.Field{Label: "field", Value: recipe.Field})
+			hint = "declare local.vm_from as one non-empty quoted image name, or omit it for a scratch build"
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image recipe metadata is invalid", Fields: fields, Hint: hint, Cause: cause}
 	}
 	var manifest *toolpacker.ManifestError
 	if errors.As(cause, &manifest) {

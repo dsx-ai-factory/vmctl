@@ -112,6 +112,12 @@ check-l1:
 test-full:
     just --justfile "{{ justfile_directory() }}/integration/Justfile" run
 
+# Run every reusable library image inside the Ubuntu 26.04 L1 host.
+test-library-full:
+    VM_INTEGRATION_BASES="${VM_INTEGRATION_BASES:-ubuntu-26.04}" \
+        VM_INTEGRATION_TESTS=library-images \
+        just --justfile "{{ justfile_directory() }}/integration/Justfile" run
+
 # Preserve the topology-specific name as a compatibility alias.
 test-l1: test-full
 

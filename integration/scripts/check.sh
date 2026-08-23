@@ -28,8 +28,29 @@ install -d -m 0700 "$validation_root" "$validation_state"
 start_vm_daemon "$REPOSITORY_DIR/build/bin/vm" "$validation_root/vm-daemon.log"
 trap stop_vm_daemon EXIT
 mapfile -t bases < <(integration_bases)
-mapfile -t tests < <(integration_tests)
+mapfile -t tests < <(integration_test_definitions)
+for test in "${tests[@]}"; do
+  validate_test_definition "$test"
+done
 for base in "${bases[@]}"; do
+  root_template="$INTEGRATION_DIR/roots/$base/Image.pkr.hcl"
+  if ! grep -Eq 'cloud-init status --wait' "$root_template"; then
+    printf 'Root Packer template does not wait for cloud-init: %s\n' \
+      "$root_template" >&2
+    exit 1
+  fi
+  child_template="$INTEGRATION_DIR/bases/$base/Image.pkr.hcl"
+  for contract in \
+      'iso_url[[:space:]]*=[[:space:]]*var.vm_parent_url' \
+      'iso_checksum[[:space:]]*=[[:space:]]*var.vm_parent_checksum' \
+      'use_backing_file[[:space:]]*=[[:space:]]*true' \
+      'skip_compaction[[:space:]]*=[[:space:]]*true'; do
+    if ! grep -Eq "$contract" "$child_template"; then
+      printf 'Layered Packer contract is missing from %s: %s\n' \
+        "$child_template" "$contract" >&2
+      exit 1
+    fi
+  done
   "$REPOSITORY_DIR/build/bin/vm" --state-dir "$validation_state" \
     stack validate -f "$INTEGRATION_DIR/bases/$base/vm.yaml"
 done

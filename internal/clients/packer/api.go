@@ -16,7 +16,17 @@ const (
 )
 
 type Client interface {
+	Inspect(context.Context, InspectRequest) (Recipe, error)
 	Build(context.Context, BuildRequest) (Artifact, error)
+}
+
+type InspectRequest struct {
+	Directory string
+}
+
+// Recipe is image metadata owned by Image.pkr.hcl rather than by a caller.
+type Recipe struct {
+	Parent string
 }
 
 type BuildRequest struct {
@@ -44,9 +54,32 @@ const OperationBuild Operation = "packer.build"
 type Stage string
 
 const (
+	StageInspect    Stage = "inspect"
 	StageInitialize Stage = "initialize"
 	StageBuild      Stage = "build"
 )
+
+type RecipeProblem string
+
+const (
+	RecipeMalformedOutput RecipeProblem = "malformed-inspect-output"
+	RecipeInvalidParent   RecipeProblem = "invalid-parent"
+)
+
+type RecipeError struct {
+	Problem RecipeProblem
+	Field   string
+	Cause   error
+}
+
+func (e *RecipeError) Error() string {
+	if e.Field != "" {
+		return fmt.Sprintf("Packer recipe %s (%s)", e.Problem, e.Field)
+	}
+	return fmt.Sprintf("Packer recipe %s", e.Problem)
+}
+
+func (e *RecipeError) Unwrap() error { return e.Cause }
 
 var ErrNotInstalled = errors.New("packer is not installed")
 

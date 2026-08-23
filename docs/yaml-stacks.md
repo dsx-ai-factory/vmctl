@@ -6,10 +6,10 @@ it executes through the per-user runtime daemon. A strict YAML file describes
 builds, flat L2 networks, and VMs with ordered network attachments.
 
 This guide explains lifecycle and operator workflows. The normative field
-reference is [stack file specification 0.1](stack-file-specification.md).
-New stack files declare `version: "0.1"` at the document root. Existing
+reference is the [stack file specification](stack-file-specification.md).
+New stack files declare `version: "0.2"` at the document root. Existing 0.1 and
 unversioned files remain accepted as legacy 0.1 throughout the 1.x release
-line, and `vm stack config` emits the explicit quoted marker.
+line, and `vm stack config` emits the effective explicit quoted marker.
 
 ```sh
 vm stack validate -f path/to/vm.yaml
@@ -30,16 +30,17 @@ references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
 
-Locally built images are declared under `images`, keyed by their image tag;
-each image requires a `build` directory containing `Image.pkr.hcl`. A VM
-requires `image`; it may also set `arch`, `smbios`, `nic_model`, `firmware`,
+In format 0.2, each VM names an existing image tag or owns an inline image
+build. An inline build requires a path containing `Image.pkr.hcl`; its optional
+tag defaults to `<stack-name>/<VM-key>`. A VM may also set `arch`, `smbios`, `nic_model`, `firmware`,
 `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, `depends_on`,
 and `power_target`.
-`vm stack build` explicitly builds images declared by the stack. `stack up`
-builds missing locally declared images, but reports missing external images
-without creating stack resources. Explicit stack values override image
-defaults.
+`vm stack build` explicitly builds each unique inline image. Plain `stack up`
+does not invoke Packer; it reports every missing image without creating stack
+resources. `stack up --build` explicitly builds inline images first. Format
+0.1 retains its legacy top-level `images` declarations and implicit missing
+image builds. Explicit stack values override image defaults.
 
 `arch` accepts `host`, `x86_64`, or `aarch64` (plus the `x86`/`amd64` and
 `aarch`/`arm64` aliases). Omitting it selects the host ISA. The selected ISA
@@ -95,13 +96,12 @@ tearing down and recreating the stack VM.
 optional `ip` and `mac` values:
 
 ```yaml
-images:
-  demo/node:
-    build: ./node
-
+version: "0.2"
 vms:
   node:
-    image: demo/node
+    image:
+      build:
+        path: ./node
     nics:
       - network: admin
         ip: 10.80.0.11/24
@@ -110,9 +110,11 @@ vms:
         ip: 10.81.0.11/24
 ```
 
-Images without a local build do not need an `images` entry; VMs refer to their
-existing catalog tag directly. `stack build` accepts image tags to select a
-subset of locally built images.
+Images without a local build use the scalar catalog tag directly. `stack build`
+accepts either an image tag or a VM key to select a subset of inline
+builds. Multiple VMs share an inline build only by declaring the same explicit
+tag and identical build path and arguments. Recipe parents remain explicit in
+`Image.pkr.hcl` through `local.vm_from` and must already exist locally.
 
 The sequence order is the guest NIC order. Omitted MACs are derived from the
 machine and network UUIDs and remain stable across restarts. Explicit MACs are
@@ -184,11 +186,13 @@ vms:
       - network: lab
 ```
 
-`stack validate` accepts this state-independent reference, and `stack up`
-verifies that `lab` exists before building images or changing stack resources.
-The stack may attach its machines to the network but does not create, configure,
-or delete it. The explicit external form remains available when the stack needs
-a local alias for a differently named existing network:
+`stack validate` accepts this state-independent reference. Before changing
+stack resources, `stack up` verifies that `lab` exists. With format 0.2
+`--build`, explicit image construction occurs before network resolution; plain
+`stack up` performs neither a build nor stack mutation when an image is
+missing. The stack may attach its machines to the network but does not create,
+configure, or delete it. The explicit external form remains available when the
+stack needs a local alias for a differently named existing network:
 
 ```yaml
 networks:
@@ -202,7 +206,7 @@ vms:
       - network: fabric
 ```
 
-`stack up` builds missing images, creates missing owned networks, and creates
+Format 0.2 `stack up` verifies images, creates missing owned networks, and creates
 or starts machines. Repeating an unchanged `up` does not rebuild or replace
 resources. A conflicting resource or a changed immutable definition fails
 with instructions to run `down`; convergence never silently replaces a disk.

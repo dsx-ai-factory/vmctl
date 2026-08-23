@@ -2,19 +2,26 @@ package image
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/imageartifact"
 )
+
+var imageBuildArgumentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 type BuildRequest struct {
 	Tag       string
 	Directory string
 	Parent    string
+	Arguments map[string]string
 }
 
 func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.Image, error) {
@@ -30,23 +37,52 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	if request.Directory == "" {
 		return domain.Image{}, invalidOperation("image build directory is empty")
 	}
+	if err := ValidateBuildArguments(request.Arguments); err != nil {
+		return domain.Image{}, err
+	}
 	if s.newIdentifier == nil || s.now == nil || s.ensureIdentity == nil {
 		return domain.Image{}, invalidOperation("image build dependencies are unavailable")
 	}
 	if err := s.Store.CheckImageBuild(ctx, request.Tag); err != nil {
 		return domain.Image{}, err
 	}
-	var parent *domain.Image
-	if request.Parent != "" {
-		resolved, err := s.Store.ResolveImage(ctx, request.Parent)
+	parentReference := request.Parent
+	parentDeclaredByRecipe := false
+	if inspector, ok := s.Builder.(RecipeInspector); ok {
+		recipe, err := inspector.Inspect(ctx, request.Directory)
 		if err != nil {
 			return domain.Image{}, err
 		}
+		if recipe.Parent != "" && request.Parent != "" {
+			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image parent is declared twice", Fields: []diagnostic.Field{{Label: "recipe parent", Value: recipe.Parent}, {Label: "command-line parent", Value: request.Parent}}, Hint: "remove '--from' or remove local.vm_from from Image.pkr.hcl"}
+		}
+		if recipe.Parent != "" {
+			parentReference = recipe.Parent
+			parentDeclaredByRecipe = true
+		}
+	}
+	var parent *domain.Image
+	if parentReference != "" {
+		resolved, err := s.Store.ResolveImage(ctx, parentReference)
+		if err != nil {
+			if parentDeclaredByRecipe && errors.Is(err, identifier.ErrNotFound) {
+				return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "image recipe parent is unavailable", Fields: []diagnostic.Field{{Label: "child image", Value: request.Tag}, {Label: "parent image", Value: parentReference}}, Hint: "build or pull the parent into this local image catalog, then retry", Cause: err}
+			}
+			return domain.Image{}, err
+		}
 		if !resolved.Managed {
-			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "layered image parent must be managed by vm", Fields: []diagnostic.Field{{Label: "parent image", Value: request.Parent}, {Label: "artifact", Value: resolved.DiskPath}}, Hint: "import or rebuild the parent image before using '--from'"}
+			hint := "import or rebuild the parent image before using '--from'"
+			if parentDeclaredByRecipe {
+				hint = "import or rebuild the parent image before using it as a recipe layer"
+			}
+			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "layered image parent must be managed by vm", Fields: []diagnostic.Field{{Label: "parent image", Value: parentReference}, {Label: "artifact", Value: resolved.DiskPath}}, Hint: hint}
 		}
 		if resolved.IdentityVersion < imageartifact.LegacyIdentityVersion {
-			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "layered image parent uses a legacy local identity", Fields: []diagnostic.Field{{Label: "parent image", Value: request.Parent}, {Label: "identity version", Value: fmt.Sprint(resolved.IdentityVersion)}}, Hint: "rebuild the parent image before using '--from'"}
+			hint := "rebuild the parent image before using '--from'"
+			if parentDeclaredByRecipe {
+				hint = "rebuild the parent image before using it as a recipe layer"
+			}
+			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "layered image parent uses a legacy local identity", Fields: []diagnostic.Field{{Label: "parent image", Value: parentReference}, {Label: "identity version", Value: fmt.Sprint(resolved.IdentityVersion)}}, Hint: hint}
 		}
 		chain, err := s.Store.ResolveImageChain(ctx, resolved)
 		if err != nil {
@@ -73,10 +109,10 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	if err != nil {
 		return domain.Image{}, err
 	}
-	image, err := s.Builder.Build(ctx, request.Directory, map[string]string{
-		"vm_ssh_authorized_key":   strings.TrimSpace(sshIdentity.PublicKey),
-		"vm_ssh_private_key_file": sshIdentity.PrivateKeyPath,
-	}, parent)
+	variables := cloneBuildArguments(request.Arguments)
+	variables["vm_ssh_authorized_key"] = strings.TrimSpace(sshIdentity.PublicKey)
+	variables["vm_ssh_private_key_file"] = sshIdentity.PrivateKeyPath
+	image, err := s.Builder.Build(ctx, request.Directory, variables, parent)
 	if err != nil {
 		return domain.Image{}, err
 	}
@@ -88,4 +124,30 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	}
 	image.ID, image.Tag, image.CreatedAt = id, request.Tag, createdAt
 	return s.Store.PublishImage(ctx, image)
+}
+
+// ValidateBuildArguments validates user-provided Packer variable names.
+func ValidateBuildArguments(arguments map[string]string) error {
+	names := make([]string, 0, len(arguments))
+	for name := range arguments {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !imageBuildArgumentName.MatchString(name) {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image build argument name is invalid", Fields: []diagnostic.Field{{Label: "argument", Value: name}}, Hint: "use a Packer variable name containing ASCII letters, digits, and underscores"}
+		}
+		if strings.HasPrefix(name, "vm_") {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "image build argument name is reserved", Fields: []diagnostic.Field{{Label: "argument", Value: name}}, Hint: "choose a name that does not begin with 'vm_'"}
+		}
+	}
+	return nil
+}
+
+func cloneBuildArguments(arguments map[string]string) map[string]string {
+	result := make(map[string]string, len(arguments)+2)
+	for name, value := range arguments {
+		result[name] = value
+	}
+	return result
 }

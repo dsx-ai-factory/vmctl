@@ -214,7 +214,7 @@ func TestLoadStackFormatVersionCompatibility(t *testing.T) {
 				if !strings.Contains(err.Error(), `problem: field "version" must be a string`) {
 					t.Fatalf("Load() error = %v", err)
 				}
-			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported version is "0.1"`) {
+			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1" and "0.2"`) {
 				t.Fatalf("Load() error = %v", err)
 			}
 		})
@@ -223,8 +223,136 @@ func TestLoadStackFormatVersionCompatibility(t *testing.T) {
 
 func TestMarshalRejectsUnsupportedStackFormatVersion(t *testing.T) {
 	_, err := Marshal(Config{Version: "2"})
-	if err == nil || err.Error() != `stack format version "2" is unsupported; supported version is "0.1"` {
+	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1" and "0.2"` {
 		t.Fatalf("Marshal() error = %v", err)
+	}
+}
+
+func TestLoadStackFormatV2NormalizesInlineImageBuilds(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"node", "shared"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "Image.pkr.hcl"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "vm.yaml")
+	data := `version: "0.2"
+name: demo
+vms:
+  node:
+    image:
+      build:
+        path: ./node
+        args:
+          CIDR: 10.77.0.0/24
+          EMPTY: ""
+  first:
+    image:
+      tag: library/shared
+      build: {path: ./shared, args: {ROLE: worker}}
+  second:
+    image:
+      tag: library/shared
+      build: {path: ./shared, args: {ROLE: worker}}
+  external:
+    image: registry.example/base
+`
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := config.VMs["node"].Image, "demo/node"; got != want {
+		t.Fatalf("inferred image tag = %q, want %q", got, want)
+	}
+	if got, want := config.VMs["node"].ImageBuild.Path, filepath.Join(dir, "node"); got != want {
+		t.Fatalf("normalized image build path = %q, want %q", got, want)
+	}
+	if got := config.VMs["node"].ImageBuild.Args["CIDR"]; got != "10.77.0.0/24" {
+		t.Fatalf("image build argument = %q", got)
+	}
+	builds := config.ImageBuilds()
+	if len(builds) != 2 || builds["demo/node"].Path != filepath.Join(dir, "node") || builds["library/shared"].Arguments["ROLE"] != "worker" {
+		t.Fatalf("image builds = %#v", builds)
+	}
+	normalized, err := Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFragments := []string{
+		`version: "0.2"`,
+		"image:\n            tag: demo/node\n            build:\n                path: " + filepath.Join(dir, "node"),
+		"CIDR: 10.77.0.0/24",
+		"image: registry.example/base",
+	}
+	for _, want := range wantFragments {
+		if !strings.Contains(string(normalized), want) {
+			t.Fatalf("normalized config lacks %q:\n%s", want, normalized)
+		}
+	}
+}
+
+func TestLoadStackFormatV2InfersTagFromDefaultStackName(t *testing.T) {
+	dir := t.TempDir()
+	buildDir := filepath.Join(dir, "node")
+	if err := os.Mkdir(buildDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(buildDir, "Image.pkr.hcl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "vm.yaml")
+	if err := os.WriteFile(path, []byte("version: \"0.2\"\nvms:\n  node:\n    image:\n      build: {path: ./node}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := config.VMs["node"].Image, filepath.Base(dir)+"/node"; got != want {
+		t.Fatalf("inferred image tag = %q, want %q", got, want)
+	}
+}
+
+func TestLoadRejectsInvalidStackFormatV2ImageBuilds(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"one", "two"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name, "Image.pkr.hcl"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := map[string]string{
+		"top-level images": "version: \"0.2\"\nimages:\n  demo/base: {build: ./one}\n",
+		"mapping in 0.1":   "version: \"0.1\"\nvms:\n  node:\n    image: {build: {path: ./one}}\n",
+		"missing build":    "version: \"0.2\"\nvms:\n  node:\n    image: {tag: demo/node}\n",
+		"empty tag":        "version: \"0.2\"\nvms:\n  node:\n    image: {tag: \"\", build: {path: ./one}}\n",
+		"missing path":     "version: \"0.2\"\nvms:\n  node:\n    image: {build: {path: \"\"}}\n",
+		"numeric arg":      "version: \"0.2\"\nvms:\n  node:\n    image: {build: {path: ./one, args: {PORT: 53}}}\n",
+		"reserved arg":     "version: \"0.2\"\nvms:\n  node:\n    image: {build: {path: ./one, args: {vm_parent_url: nope}}}\n",
+		"unknown field":    "version: \"0.2\"\nvms:\n  node:\n    image: {build: {path: ./one, surprise: true}}\n",
+		"conflicting tag": "version: \"0.2\"\nvms:\n  first:\n    image: {tag: demo/shared, build: {path: ./one}}\n" +
+			"  second:\n    image: {tag: demo/shared, build: {path: ./two}}\n",
+		"conflicting empty arguments": "version: \"0.2\"\nvms:\n  first:\n    image: {tag: demo/shared, build: {path: ./one, args: {A: \"\"}}}\n" +
+			"  second:\n    image: {tag: demo/shared, build: {path: ./one, args: {B: \"\"}}}\n",
+	}
+	for name, data := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(dir, strings.ReplaceAll(name, " ", "-")+".yaml")
+			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(path); err == nil {
+				t.Fatal("Load() succeeded, want validation error")
+			}
+		})
 	}
 }
 

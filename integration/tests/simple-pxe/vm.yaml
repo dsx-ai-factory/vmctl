@@ -1,26 +1,26 @@
-version: "0.1"
+version: "0.2"
 name: integration-simple-pxe
-
-images:
-  integration/simple-pxe/dhcp-server:
-    build: images/dhcp-server
-  integration/simple-pxe/nat-gateway:
-    build: images/nat-gateway
-  integration/simple-pxe/pxe-server:
-    build: images/pxe-server
-  integration/simple-pxe/workload:
-    build: images/workload
 
 vms:
   nat-gateway:
-    image: integration/simple-pxe/nat-gateway
+    image:
+      tag: library/nat
+      build:
+        path: ../../../library/nat
+    env:
+      NAT_CIDR: {value: 10.77.0.0/24}
     nics:
       - network: default
         mac: "02:00:00:77:00:01"
     allow_egress: true
     wait_ready: true
   pxe-server:
-    image: integration/simple-pxe/pxe-server
+    image:
+      tag: library/pxe
+      build:
+        path: ../../../library/pxe
+    env:
+      PXE_CIDR: {value: 10.77.0.0/24}
     nics:
       - network: default
         ip: 10.77.0.2/24
@@ -28,7 +28,10 @@ vms:
     wait_ready: true
     depends_on: [nat-gateway]
   dhcp-server:
-    image: integration/simple-pxe/dhcp-server
+    image:
+      tag: library/dhcp
+      build:
+        path: ../../../library/dhcp
     env:
       DHCP_CIDR: {value: 10.77.0.0/24}
     nics:
@@ -43,7 +46,10 @@ vms:
         failure_marker: VM-GUEST-ENV/1 ERROR
     depends_on: [pxe-server]
   workload:
-    image: integration/simple-pxe/workload
+    image:
+      tag: integration/simple-pxe/workload
+      build:
+        path: images/workload
     nics:
       - network: default
         mac: "02:00:00:77:00:10"

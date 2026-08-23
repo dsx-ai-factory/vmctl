@@ -24,6 +24,18 @@ func TestClientRecordsBuildAndArtifact(t *testing.T) {
 	}
 }
 
+func TestClientInspectsConfiguredRecipeWithoutRecordingMutation(t *testing.T) {
+	client := New(packer.Artifact{})
+	client.SetRecipe("/build", packer.Recipe{Parent: "library/base"})
+	recipe, err := client.Inspect(t.Context(), packer.InspectRequest{Directory: "/build"})
+	if err != nil || recipe.Parent != "library/base" {
+		t.Fatalf("Inspect = %#v, %v", recipe, err)
+	}
+	if actions := client.Actions(); len(actions) != 0 {
+		t.Fatalf("read-only inspection recorded mutation actions: %#v", actions)
+	}
+}
+
 func TestClientInjectsFailuresBeforeAndAfterEffects(t *testing.T) {
 	before := errors.New("build rejected")
 	after := errors.New("build result ambiguous")

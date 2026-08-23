@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${VM_INTEGRATION_STATE_DIR:?VM_INTEGRATION_STATE_DIR is required}"
+readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly VM_BINARY="${VM_INTEGRATION_VM_BINARY:-/usr/local/bin/vm}"
+
+vm() {
+  "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" "$@"
+}
+
+expect_layers() {
+  local image=$1 expected=$2 actual
+  actual=$(vm image layers "$image" | wc -l)
+  if [[ "$actual" -ne "$expected" ]]; then
+    printf '%s has %s layers; expected %s\n' "$image" "$actual" "$expected" >&2
+    return 1
+  fi
+}
+
+vm stack ps -f "$TEST_DIR/vm.yaml"
+
+expect_layers library/ubuntu-26.04-amd64 1
+expect_layers library/ubuntu-26.04-arm64 1
+expect_layers library/dhcp 2
+expect_layers library/nat 2
+expect_layers library/pxe 2
+
+vm shell root-amd64 -- sh -ceu '
+  . /etc/os-release
+  test "$VERSION_ID" = 26.04
+  test "$(uname -m)" = x86_64
+  systemctl is-active --quiet vm-vsock-ssh.service
+  ip route show default | grep -Fq "via 10.88.0.1"
+  getent ahostsv4 archive.ubuntu.com >/dev/null
+'
+vm shell root-arm64 -- sh -ceu '
+  . /etc/os-release
+  test "$VERSION_ID" = 26.04
+  test "$(uname -m)" = aarch64
+  systemctl is-active --quiet vm-vsock-ssh.service
+  ip route show default | grep -Fq "via 10.88.0.1"
+'
+vm shell dhcp -- sh -ceu '
+  systemctl is-active --quiet dnsmasq
+  grep -Fq "dhcp-option=option:router,10.88.0.1" /etc/dnsmasq.d/vm.conf
+  grep -Fiq "02:00:00:88:00:10" /var/lib/misc/dnsmasq.leases
+  grep -Fiq "02:00:00:88:00:11" /var/lib/misc/dnsmasq.leases
+'
+vm shell nat -- sh -ceu '
+  systemctl is-active --quiet nftables
+  test "$(sysctl -n net.ipv4.ip_forward)" = 1
+  ip -o -4 address show | grep -Fq "10.88.0.1/24"
+  sudo nft list ruleset | grep -Fq masquerade
+'
+vm shell pxe -- sh -ceu '
+  systemctl is-active --quiet nginx
+  systemctl is-active --quiet tftpd-hpa
+  grep -Fq "http://10.88.0.2/vmlinuz" /srv/tftp/boot.ipxe
+  test -s /srv/http/ubuntu-26.04-live-server-amd64.iso
+  test -s /srv/http/vmlinuz
+  test -s /srv/http/initrd
+'
+vm shell root-amd64 -- python3 -c \
+  'import urllib.request; urllib.request.urlopen("http://10.88.0.2/autoinstall/meta-data", timeout=10).read()'
+vm shell pxe -- sudo grep -Fq 'GET /autoinstall/meta-data' /var/log/nginx/access.log
+
+printf 'All five reusable library images built, booted, and passed their live contracts.\n'

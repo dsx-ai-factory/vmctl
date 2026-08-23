@@ -1,0 +1,73 @@
+packer {
+  required_version = ">= 1.14.0"
+  required_plugins {
+    qemu = {
+      version = "= 1.1.5"
+      source  = "github.com/hashicorp/qemu"
+    }
+  }
+}
+
+variable "vm_ssh_authorized_key" {
+  type      = string
+  sensitive = true
+}
+
+variable "vm_ssh_private_key_file" {
+  type      = string
+  sensitive = true
+}
+
+source "qemu" "integration_root" {
+  iso_url              = "https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-amd64.img"
+  iso_checksum         = "sha256:6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733"
+  disk_image           = true
+  accelerator          = "kvm"
+  headless             = true
+  format               = "qcow2"
+  disk_size            = "16G"
+  output_directory     = "output/integration-root"
+  vm_name              = "ubuntu-24.04-root.qcow2"
+  memory               = 2048
+  cpus                 = 2
+  ssh_username         = "vm"
+  ssh_private_key_file = var.vm_ssh_private_key_file
+  ssh_timeout          = "15m"
+  shutdown_command     = "sudo shutdown -P now"
+  cd_label             = "cidata"
+  cd_content = {
+    "meta-data" = "instance-id: vm-integration-root-ubuntu-24.04\nlocal-hostname: vm-integration-root-ubuntu-24.04\n"
+    "user-data" = <<-CLOUD
+      #cloud-config
+      users:
+        - name: vm
+          groups: [adm, sudo]
+          shell: /bin/bash
+          sudo: ALL=(ALL) NOPASSWD:ALL
+          ssh_authorized_keys:
+            - ${var.vm_ssh_authorized_key}
+      disable_root: true
+      ssh_pwauth: false
+    CLOUD
+  }
+}
+
+build {
+  sources = ["source.qemu.integration_root"]
+
+  provisioner "shell" {
+    inline = ["cloud-init status --wait"]
+  }
+
+  post-processor "manifest" {
+    output = "packer-manifest.json"
+    custom_data = {
+      "vm.disk_path"  = "output/integration-root/ubuntu-24.04-root.qcow2"
+      "vm.format"     = "qcow2"
+      "vm.arch"       = "x86_64"
+      "vm.cpus"       = "2"
+      "vm.memory_mib" = "2048"
+      "vm.ssh_user"   = "vm"
+    }
+  }
+}
