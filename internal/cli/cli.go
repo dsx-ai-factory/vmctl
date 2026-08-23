@@ -38,7 +38,7 @@ import (
 	"github.com/awrenn/vm/internal/vsock"
 )
 
-const version = "0.0.0-dev"
+const version = "1.0.0"
 
 type CLI struct {
 	Stdout            io.Writer

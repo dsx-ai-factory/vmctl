@@ -4,6 +4,36 @@ The repository uses several test layers because no single layer can establish
 the behavior of a user-daemon VM manager. Statement coverage is supporting
 evidence, not the acceptance target.
 
+## Test levels at a glance
+
+The phrase **unit tests** means the complete host-safe Go suite. It does not
+mean literally zero system calls: these tests may use temporary files, local
+SQLite databases, loopback or Unix sockets, and child test processes. They do
+not invoke QEMU, Packer, `ip`, `wg`, `systemctl`, AppArmor, Docker, or a remote
+registry; they do not mutate the host network, service manager, security
+policy, or ambient VM state.
+
+| Level | Purpose | Real effects | Local command | Automation |
+| --- | --- | --- | --- | --- |
+| Host-safe unit | Package, state, service, CLI, adapter-construction, and simulated workflow behavior | Temporary per-test files, SQLite, local sockets, and controlled child helpers only | `just test-unit` | Every pull request and `main` push |
+| Recovery | Fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as unit tests | `just test-recovery` | Every pull request and `main` push |
+| Race and static | Concurrency diagnostics, vet, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just vet`, `just build` | Every pull request and `main` push |
+| Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
+| Nested L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, and registry transfer inside disposable L1 hosts | Dedicated nested-virtualization worker and disposable L1/L2 machines | `just test-l1` | Daily from `main` and manual dispatch |
+
+The pull-request gate is equivalent to:
+
+```sh
+just check-ci
+```
+
+The required GitHub status is **Build and unit tests** in the **Required CI**
+workflow. Repository administrators must add that status to the `main` branch
+ruleset; a workflow file creates a check but cannot by itself prevent a merge.
+The scheduled L1 workflow is deliberately not a merge gate because it is slow,
+depends on a dedicated nested-KVM runner, and validates the integrated system
+rather than deterministic pull-request behavior.
+
 ## Required layers
 
 ### Pure unit tests
@@ -117,6 +147,14 @@ targets are regenerated from each baseline run.
 Failure-only cleanup plans are explored recursively to a maximum depth of
 three. Any deeper plan is reported as an explicit coverage gap.
 
+The reusable service runner currently covers network create and export,
+machine create/start/stop/kill/freeze/unfreeze, port publish/unpublish, image
+build/publication, and network-pair reconciliation/removal with canonical
+SQLite, managed-file, and dry-runtime oracles. Network and image deletion have
+focused ambiguous-catalog-commit cases: once the store confirms that removal
+committed, each service completes the already resolved runtime or artifact
+cleanup instead of abandoning it.
+
 Generated single-action cases are supplemented by custom cases for mutations
 with several possible partial states, concurrency and crash windows,
 data-dependent failure branches, filesystem safety failures, and partially
@@ -124,6 +162,9 @@ accepted remote protocols. Each custom case states its initial scenario,
 trigger, possible partial states, canonical oracle, recovery operation, and
 test tier. The maintained design and custom-case template are in
 [the mutation recovery TODO](../TODO/mutation-sdk-and-recovery-matrix.md).
+QEMU NIC hotplug is one such scripted-protocol case: `device_add` failure must
+be followed by `netdev_del`, and the same attachment must then succeed on a
+clean retry without retaining a partial backend.
 
 ### Process and kernel-bound tests
 
@@ -203,9 +244,7 @@ Normal feature verification is proportional to risk. Before completing a
 cross-cutting or persisted-state change, run:
 
 ```sh
-go test -race ./...
-go vet ./...
-just build
+just check-ci
 ```
 
 Also check changed text for trailing whitespace and stale local references.

@@ -68,9 +68,20 @@ install-golang:
     echo
     echo '  export PATH="$HOME/.local/go/bin:$PATH"'
 
-# Run all Go tests.
-test: _require-go
+# Run every host-safe Go test. Live external integrations remain opt-in.
+test-unit: _require-go
     go test ./...
+
+# Preserve the short historical test command as the host-safe unit tier.
+test: test-unit
+
+# Exercise fault discovery and retry convergence in the non-production build.
+test-recovery: _require-go
+    go test -tags recoverytest ./...
+
+# Run the host-safe Go suite with the race detector.
+test-race: _require-go
+    go test -race ./...
 
 # Prove that a real Docker registry accepts a .vmi artifact as a container layer.
 test-oci-registry: _require-go _require-docker
@@ -79,6 +90,24 @@ test-oci-registry: _require-go _require-docker
 # Run Go's static analysis.
 vet: _require-go
     go vet ./...
+
+# Run the pull-request gate locally.
+check-ci: _require-go
+    go test ./...
+    go test -tags recoverytest ./...
+    go test -race ./...
+    go vet ./...
+    go vet -tags recoverytest ./...
+    mkdir -p build/bin
+    go build -o build/bin/ ./...
+
+# Validate the nested-L1 harness without booting an L1 VM.
+check-l1:
+    just --justfile "{{ justfile_directory() }}/integration/Justfile" check
+
+# Pull the configured L1 bases and run the complete nested acceptance matrix.
+test-l1:
+    just --justfile "{{ justfile_directory() }}/integration/Justfile" run
 
 # Install the x86 host dependencies and root-owned production vm binary.
 install-host: install-runtime install-packer install-system
@@ -258,7 +287,7 @@ install-aarch64: _require-apt
     sudo apt-get install -y qemu-system-arm qemu-efi-aarch64
 
 # Run the local checks without installing host packages.
-check: test vet
+check: test-unit vet
 
 _require-apt:
     @command -v apt-get >/dev/null || { echo "These recipes currently support Debian and Ubuntu hosts with apt-get." >&2; exit 1; }

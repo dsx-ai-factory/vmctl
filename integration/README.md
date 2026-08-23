@@ -36,6 +36,33 @@ dedicated Linux runner
 - at least 40 GiB of available memory and 100 GiB of thin-provisioned storage
 - an NVCR repository and Docker-compatible credentials for it
 
+## Daily GitHub workflow
+
+`.github/workflows/l1-acceptance.yml` runs the complete matrix every day from
+the current `main` branch and also supports manual dispatch. Because GitHub's
+hosted runners do not provide nested KVM or the required capacity, the
+repository needs a dedicated runner with these labels:
+
+```text
+self-hosted, linux, x64, vm-l1
+```
+
+Configure the repository or organization with:
+
+| Setting | Kind | Purpose |
+| --- | --- | --- |
+| `NVCR_REPOSITORY` | Actions variable | Repository prefix containing the L1 base artifacts, for example `nvcr.io/example/vm-integration` |
+| `VM_INTEGRATION_L1_TAG` | Actions variable | Immutable tag shared by the published L1 base artifacts |
+| `NVCR_USERNAME` | Actions secret | Docker-compatible NVCR username |
+| `NVCR_API_KEY` | Actions secret | Docker-compatible NVCR token or API key |
+
+The runner must satisfy the requirements above and have the checkout-local
+`build/bin/vm` path authorized by `vm host setup --development --apply`. The
+workflow creates an isolated Docker configuration, logs in through standard
+input, never prints the credential, logs out even after failure, and removes
+its exact per-run state directory. The shared Packer download and plugin caches
+remain on the runner intentionally.
+
 The launcher container is deliberately privileged and AppArmor-unconfined so
 it can access KVM, TUN, and vhost-vsock. Run it only on a dedicated acceptance
 worker. Ubuntu's host-level unprivileged-user-namespace policy still applies,

@@ -1,15 +1,16 @@
 # Releases and compatibility policy
 
-Status: planned
+Status: in progress
 
 Priority: HIGH
 
 ## Motivation
 
-The repository currently reports `0.0.0-dev`, has no release artifacts or
-license file, and does not define how long persisted state, stack files, image
-artifacts, or network-pair protocols remain compatible. Long-lived labs need a
-predictable upgrade contract before external users can safely depend on them.
+The repository source now reports `1.0.0`, but it does not yet have release
+artifacts, an explicit license file, or a defined compatibility lifetime for
+persisted state, stack files, image artifacts, and network-pair protocols.
+Those remaining release-engineering contracts must be completed before a
+public GitHub release is represented as reproducible and supported.
 
 ## Scope
 

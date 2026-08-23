@@ -391,6 +391,9 @@ func TestNewDefersStateDependentServicesUntilEffectivePathIsResolved(t *testing.
 }
 
 func TestHarnessDispatchesVersionOnce(t *testing.T) {
+	if version != "1.0.0" {
+		t.Fatalf("version = %q, want 1.0.0", version)
+	}
 	var stdout, stderr bytes.Buffer
 	if code := New(&stdout, &stderr).Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())

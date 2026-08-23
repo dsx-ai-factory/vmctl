@@ -1,0 +1,54 @@
+name: Required CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  merge_group:
+    types:
+      - checks_requested
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: required-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-unit-tests:
+    name: Build and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Run host-safe unit tests
+        run: go test ./...
+
+      - name: Run recovery tests
+        run: go test -tags recoverytest ./...
+
+      - name: Run race tests
+        run: go test -race ./...
+
+      - name: Vet default build
+        run: go vet ./...
+
+      - name: Vet recovery build
+        run: go vet -tags recoverytest ./...
+
+      - name: Build all commands
+        run: go build ./...

@@ -9,7 +9,7 @@ Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) to build a two-VM Ubuntu
 lab, exercise `vm start` and `vm stop`, create networks, and connect a network
 across two hosts.
 
-The project is under active construction. The simple-PXE demonstration builds
+The current CLI version is 1.0.0. The simple-PXE demonstration builds
 and runs four machines: a NAT gateway, a PXE server, a DHCP server, and a workload
 machine that installs minimal Ubuntu 26.04 over PXE.
 
@@ -34,7 +34,7 @@ accepted is indexed separately in [`TODO/README.md`](TODO/README.md).
 
 ## Development
 
-On Debian or Ubuntu, install the x86 v0 host dependencies and production CLI
+On Debian or Ubuntu, install the x86_64 host dependencies and production CLI
 with:
 
 ```sh
@@ -48,7 +48,7 @@ authoring support used by the build templates, a root-owned
 `/usr/local/bin/vm`, and the Ubuntu AppArmor/device-access policy needed for
 rootless namespaces and vsock. The AppArmor user-namespace profile is installed
 only when the host provides policy ABI 4.0 (Ubuntu 24.04 and newer); Ubuntu
-22.04 remains supported without that profile. The recipe expects Go 1.25 or
+22.04 remains supported without that profile. The recipe expects Go 1.27 or
 newer to already be installed. On an x86_64 host, optional aarch64 QEMU and
 UEFI firmware are available through `just install-aarch64`; run `just --list`
 for individual recipes.

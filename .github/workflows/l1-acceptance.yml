@@ -1,0 +1,84 @@
+name: Daily L1 acceptance
+
+on:
+  schedule:
+    - cron: "17 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-l1-acceptance
+  cancel-in-progress: false
+
+jobs:
+  l1-acceptance:
+    name: L1 acceptance
+    runs-on:
+      - self-hosted
+      - linux
+      - x64
+      - vm-l1
+    timeout-minutes: 720
+    env:
+      NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
+      VM_INTEGRATION_TAG: ${{ vars.VM_INTEGRATION_L1_TAG }}
+      VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Isolate Docker credentials
+        run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Validate runner configuration
+        env:
+          NVCR_USERNAME: ${{ secrets.NVCR_USERNAME }}
+          NVCR_API_KEY: ${{ secrets.NVCR_API_KEY }}
+        run: |
+          test -n "$NVCR_REPOSITORY"
+          test -n "$VM_INTEGRATION_TAG"
+          test -n "$NVCR_USERNAME"
+          test -n "$NVCR_API_KEY"
+          command -v docker
+          command -v just
+          test -c /dev/kvm
+          docker info
+
+      - name: Log in to NVCR
+        env:
+          NVCR_USERNAME: ${{ secrets.NVCR_USERNAME }}
+          NVCR_API_KEY: ${{ secrets.NVCR_API_KEY }}
+        run: |
+          install -d -m 0700 "$DOCKER_CONFIG"
+          printf '%s' "$NVCR_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
+
+      - name: Run nested L1 acceptance
+        run: just test-l1
+
+      - name: Log out of NVCR
+        if: always()
+        run: docker logout nvcr.io || true
+
+      - name: Remove per-run state
+        if: always()
+        run: |
+          run_root="$GITHUB_WORKSPACE/integration/.work/$VM_INTEGRATION_RUN_ID"
+          case "$run_root" in
+            "$GITHUB_WORKSPACE"/integration/.work/github-*) rm -rf -- "$run_root" ;;
+            *) printf 'Refusing unsafe run-root cleanup: %s\n' "$run_root" >&2; exit 1 ;;
+          esac
+          case "$DOCKER_CONFIG" in
+            "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;
+            *) printf 'Refusing unsafe Docker-config cleanup: %s\n' "$DOCKER_CONFIG" >&2; exit 1 ;;
+          esac
