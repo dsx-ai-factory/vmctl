@@ -8,13 +8,13 @@ Build the repository commands and image with repository-local state:
 
 ```sh
 just build
-PATH="$PWD/build/bin:$PATH" build/bin/vm --state-dir .state build \
+vm --state-dir .state build \
   -t ubuntu/worker examples/ubuntu-worker
 ```
 
 Run a worker on an existing network:
 
 ```sh
-PATH="$PWD/build/bin:$PATH" build/bin/vm --state-dir .state run \
+vm --state-dir .state run \
   --name ubuntu-worker --network default ubuntu/worker
 ```

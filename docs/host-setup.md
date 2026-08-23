@@ -74,7 +74,7 @@ Development mode authorizes the absolute path of the currently running binary
 without replacing `/usr/local/bin/vm`:
 
 ```sh
-sudo build/bin/vm host setup --apply --development
+sudo vm host setup --apply --development
 ```
 
 Use `--skip-deps` when packages are managed separately. Setup derives the

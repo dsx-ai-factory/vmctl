@@ -81,7 +81,36 @@ outer_vm shell candidate -- sh -ceu '
       exit 1
       ;;
   esac
-  sudo "$candidate" host setup --apply --skip-deps --user-id "$(id -u)"
+  . /etc/os-release
+  case "$ID" in
+    debian|ubuntu)
+      sudo env DEBIAN_FRONTEND=noninteractive apt-get purge -y packer
+      sudo rm -f \
+        /etc/apt/keyrings/hashicorp.asc \
+        /etc/apt/sources.list.d/hashicorp.list \
+        /etc/apt/sources.list.d/hashicorp.sources \
+        /usr/share/keyrings/hashicorp-archive-keyring.gpg
+      if command -v packer >/dev/null 2>&1; then
+        echo "release-install failed to remove the pre-provisioned Packer package" >&2
+        exit 1
+      fi
+      sudo "$candidate" host setup --apply \
+        --user-id "$(id -u)"
+      command -v packer >/dev/null
+      test -s /etc/apt/keyrings/hashicorp.asc
+      test "$(stat -c %a /etc/apt/keyrings/hashicorp.asc)" = 644
+      grep -Fq -- "-----BEGIN PGP PUBLIC KEY BLOCK-----" \
+        /etc/apt/keyrings/hashicorp.asc
+      grep -Fq "URIs: https://apt.releases.hashicorp.com" \
+        /etc/apt/sources.list.d/hashicorp.sources
+      grep -Fq "Signed-By: /etc/apt/keyrings/hashicorp.asc" \
+        /etc/apt/sources.list.d/hashicorp.sources
+      test ! -e /etc/apt/sources.list.d/hashicorp.list
+      ;;
+    *)
+      sudo "$candidate" host setup --apply --skip-deps --user-id "$(id -u)"
+      ;;
+  esac
   cmp "$candidate" /usr/local/bin/vm
   /usr/local/bin/vm setup
   systemctl --user is-active --quiet vm-daemon.service

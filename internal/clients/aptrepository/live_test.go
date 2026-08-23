@@ -2,6 +2,7 @@ package aptrepository
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net/http"
@@ -25,6 +26,22 @@ func (c responseClient) Do(*http.Request) (*http.Response, error) {
 }
 
 const testArmoredKey = "-----BEGIN PGP PUBLIC KEY BLOCK-----\ntest\n-----END PGP PUBLIC KEY BLOCK-----\n"
+
+func TestNewLiveUsesVerifiedTLS12ForRepositoryBootstrap(t *testing.T) {
+	client := NewLive(t.TempDir())
+	httpClient, ok := client.http.(*http.Client)
+	if !ok {
+		t.Fatalf("HTTP client = %T", client.http)
+	}
+	transport, ok := httpClient.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("HTTP transport = %T", httpClient.Transport)
+	}
+	config := transport.TLSClientConfig
+	if config == nil || config.MinVersion != tls.VersionTLS12 || config.MaxVersion != tls.VersionTLS12 || config.InsecureSkipVerify {
+		t.Fatalf("TLS config = %#v", config)
+	}
+}
 
 func TestConfigureDownloadsKeyAndAtomicallyInstallsScopedSource(t *testing.T) {
 	root := t.TempDir()

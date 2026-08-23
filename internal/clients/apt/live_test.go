@@ -124,7 +124,8 @@ func TestLiveConstructsUpdateAndInstall(t *testing.T) {
 		t.Fatalf("specs = %#v", runner.specs)
 	}
 	for index, spec := range runner.specs {
-		if spec.Executable != "apt-get" || !reflect.DeepEqual(spec.Arguments, want[index]) || !reflect.DeepEqual(spec.Environment, []string{"LC_ALL=C"}) {
+		if spec.Executable != "apt-get" || !reflect.DeepEqual(spec.Arguments, want[index]) ||
+			!reflect.DeepEqual(spec.Environment, []string{"DEBIAN_FRONTEND=noninteractive", "LC_ALL=C"}) {
 			t.Fatalf("spec %d = %#v", index, spec)
 		}
 	}

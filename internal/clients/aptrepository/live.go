@@ -3,6 +3,7 @@ package aptrepository
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +32,15 @@ type Live struct {
 var _ Client = (*Live)(nil)
 
 func NewLive(root string) *Live {
-	return &Live{Root: root, http: &http.Client{Timeout: 30 * time.Second}}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Keep this bootstrap request compatible with nested QEMU user-mode
+	// network paths that reset Go TLS 1.3 handshakes. Certificate and hostname
+	// verification retain the standard library defaults.
+	transport.TLSClientConfig = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		MaxVersion: tls.VersionTLS12,
+	}
+	return &Live{Root: root, http: &http.Client{Transport: transport, Timeout: 30 * time.Second}}
 }
 
 func (c *Live) Configure(ctx context.Context, repository Repository) error {

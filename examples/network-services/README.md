@@ -6,7 +6,7 @@ ordinary versioned image catalog with repository-local state:
 
 ```sh
 just build
-build/bin/vm --state-dir .state stack build \
+vm --state-dir .state stack build \
   -f examples/network-services/vm.yaml
 ```
 

@@ -207,7 +207,7 @@ this example. Install the native and cross-architecture QEMU dependencies
 through vmctl before building:
 
 ```sh
-sudo ./build/bin/vm host deps --install --build-tools
+sudo vm host deps --install --build-tools
 ```
 
 ## Address plan and NIC order
@@ -414,7 +414,7 @@ After changing only the Go Redfish overlay, rebuild `nico-local/bmc` and roll
 the six shared BMC consumers without replacing hosts or DPU-agent VMs:
 
 ```sh
-VM_BIN=/usr/local/bin/vm ./examples/nico-local/refresh-bmc-overlay.sh
+VM_BIN=vm ./examples/nico-local/refresh-bmc-overlay.sh
 ```
 
 The refresh helper reruns the idempotent power setup after recreating the BMC
@@ -428,7 +428,7 @@ update already-enrolled DPU VMs without replacing their disks or NICo-issued
 identities:
 
 ```sh
-VM_BIN=./build/bin/vm ./examples/nico-local/refresh-dpu-shim.sh
+VM_BIN=vm ./examples/nico-local/refresh-dpu-shim.sh
 ```
 
 Pass DPU numbers to target a subset, for example

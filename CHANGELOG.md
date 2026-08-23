@@ -16,6 +16,8 @@ not part of the core compatibility promise.
   NIC attachment, and offline WireGuard/VXLAN pairing.
 - Versioned `.vmi` image artifacts with OCI registry transfer.
 - Strict stack format 0.1 and deterministic text/JSON build provenance.
+- Executable-owned Debian/Ubuntu host dependency installation with a scoped
+  HashiCorp APT repository for required Packer.
 - Host-safe unit, recovery, race, vet, and build gates plus supplemental nested
   L1 acceptance.
 

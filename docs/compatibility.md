@@ -52,8 +52,9 @@ cannot by itself qualify kernel- or service-manager integration.
 | Non-Linux hosts | Unsupported | Runtime networking, devices, namespaces, and service ownership are Linux-specific. |
 
 KVM is optional; native guests fall back to QEMU TCG when it is unavailable.
-`/dev/vhost-vsock` is required for the supported runtime. Packer is required
-only to build images, not to run or transfer an existing image. `vm doctor`
+`/dev/vhost-vsock` is required for the supported runtime. Packer is a required
+host dependency because image construction is a core `vm` operation, although
+running or transferring an existing image does not invoke it. `vm doctor`
 reports the effective host capabilities before mutation.
 
 Nested L1 acceptance on the checked-in Ubuntu and Rocky images supplies useful

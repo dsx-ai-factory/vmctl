@@ -6,7 +6,7 @@ directory when literal managed-subcommand details are needed:
 
 ```sh
 VM_SUBCOMMAND_DEBUG_DIR=.state/debug/subcommands \
-  build/bin/vm --state-dir .state build -t demo/base ./base
+  vm --state-dir .state build -t demo/base ./base
 ```
 
 The value is a directory path, not a boolean. An unset or empty value disables

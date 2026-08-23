@@ -14,10 +14,11 @@ example are supplemental and cannot block the release.
 - Run `just check-ci` on the intended revision.
 - Confirm every required GitHub check is green for that exact revision.
 - Build the candidate archives and exercise installation, `vm version`,
-  `vm doctor`, daemon setup, image import, and a basic lifecycle in a clean
-  supported Debian/Ubuntu amd64 environment. It may be a physical host or a VM
-  that owns its kernel and systemd user manager and exposes the real AppArmor,
-  KVM, vhost-vsock, namespace, and networking boundaries under test.
+  full dependency setup, `vm doctor`, daemon setup, image import, and a basic
+  lifecycle in a clean supported Debian/Ubuntu amd64 environment. It may be a
+  physical host or a VM that owns its kernel and systemd user manager and
+  exposes the real AppArmor, KVM, vhost-vsock, namespace, and networking
+  boundaries under test.
   The checked-in `release-install` L1 case automates this flow; retain its result
   manifest from the exact candidate revision.
 - Confirm the worktree contains no uncommitted release changes.

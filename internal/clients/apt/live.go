@@ -80,7 +80,7 @@ func (c *Live) run(ctx context.Context, semantic Operation, operation string, ar
 	err := action.Do(ctx, operation, func() error {
 		return runner.Run(ctx, subprocess.Spec{
 			Operation: operation, Executable: "apt-get", Arguments: arguments,
-			Environment: []string{"LC_ALL=C"}, Stdout: c.stdout, Stderr: c.stderr,
+			Environment: []string{"DEBIAN_FRONTEND=noninteractive", "LC_ALL=C"}, Stdout: c.stdout, Stderr: c.stderr,
 		})
 	})
 	if err != nil {

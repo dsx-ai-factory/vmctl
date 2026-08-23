@@ -18,12 +18,12 @@ custom page body, `vm port publishing reached nginx`.
 To inspect or remove the publication:
 
 ```sh
-build/bin/vm --state-dir .state publish list publish-nginx
-build/bin/vm --state-dir .state unpublish 8888/tcp
+vm --state-dir .state publish list publish-nginx
+vm --state-dir .state unpublish 8888/tcp
 ```
 
 To remove the example stack, including its persistent publication:
 
 ```sh
-build/bin/vm --state-dir .state stack down -f examples/port-publish/vm.yaml
+vm --state-dir .state stack down -f examples/port-publish/vm.yaml
 ```

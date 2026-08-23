@@ -4,7 +4,7 @@ set -euo pipefail
 readonly INTEGRATION_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
 readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
-readonly DEFAULT_INTEGRATION_BASES="ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
+readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
 readonly DEFAULT_INTEGRATION_TESTS="simple-pxe power-control network-export network-pairing network-pairing-multihost registry-transfer release-install"
 
 integration_bases() {

@@ -29,7 +29,7 @@ traffic claims are treated as accepted evidence.
   TAP, and SQLite boundary.
 - Expose machine-scoped reconciliation through the existing network recovery
   surface or a narrowly named subcommand.
-- Run live x86_64/Q35 acceptance through `build/bin/vm --state-dir .state` for
+- Run live x86_64/Q35 acceptance through `vm --state-dir .state` for
   attach, guest discovery and traffic, restart-based detach, and retry.
 
 ## Non-goals
@@ -118,4 +118,3 @@ than durable QMP payloads.
 - Whether safe cleanup of a netdev-only or device-only partial effect is in the
   first delivery or initially requires stop/start.
 - Which maintained guest image records the live acceptance evidence.
-

@@ -6,11 +6,11 @@ Priority: HIGH
 
 ## Motivation
 
-The repository now has a non-root launcher container, four disposable L1 host
-images, seven self-contained acceptance cases, a `just test-full` entrypoint, and a
-scheduled GitHub workflow. That baseline exercises real QEMU, Packer, PXE,
-systemd, AppArmor, power control, host-network export, WireGuard/VXLAN, and OCI
-registry transfer without sharing the developer's ordinary vm state.
+The repository now has a non-root launcher container, five disposable L1 host
+images, seven self-contained acceptance cases, a `just test-full` entrypoint,
+and a scheduled GitHub workflow. That baseline exercises real QEMU, Packer,
+PXE, systemd, AppArmor, power control, host-network export, WireGuard/VXLAN,
+and OCI registry transfer without sharing the developer's ordinary vm state.
 
 The harness now publishes owner-only versioned per-cell records and one atomic
 run summary. Scheduled runs tie those records to the exact source revision,
@@ -198,8 +198,8 @@ the public repository-built binary rather than importing internal vm services.
 
 ## Unresolved decisions
 
-- Which Ubuntu and Rocky bases and which six existing scenarios remain in the
-  scheduled evidence matrix.
+- Which Debian, Ubuntu, and Rocky bases and which existing scenarios remain in
+  the scheduled evidence matrix.
 - Which maintained aarch64 guest case supplies cross-ISA evidence and its
   maximum time budget.
 - The NVCR organization, repository prefix, immutable tag convention, and base

@@ -9,7 +9,7 @@ has its own kernel.
 ```text
 dedicated Linux runner
 └── non-root launcher container
-    ├── Ubuntu or Rocky L1 host
+    ├── Debian, Ubuntu, or Rocky L1 host
     │   ├── VMs owned by tests/simple-pxe
     │   ├── VMs owned by tests/power-control
     │   ├── live iproute2 exercised by tests/network-export
@@ -34,8 +34,8 @@ dedicated Linux runner
 - Linux with nested KVM enabled
 - Docker
 - `just`
-- the repository-built `build/bin/vm`
-- `vm host setup --development --apply` completed for that binary
+- `vm` available in `PATH`
+- `vm host setup --development --apply` completed for that executable
 - at least 40 GiB of available memory and 100 GiB of thin-provisioned storage
 - an NVCR repository and Docker-compatible credentials for it
 
@@ -59,12 +59,12 @@ Configure the repository or organization with:
 | `NVCR_USERNAME` | Actions secret | Docker-compatible NVCR username |
 | `NVCR_API_KEY` | Actions secret | Docker-compatible NVCR token or API key |
 
-The runner must satisfy the requirements above and have the checkout-local
-`build/bin/vm` path authorized by `vm host setup --development --apply`. The
-workflow creates an isolated Docker configuration, logs in through standard
-input, never prints the credential, logs out even after failure, and removes
-its exact per-run state directory. The shared Packer download and plugin caches
-remain on the runner intentionally.
+The runner must satisfy the requirements above and have its selected
+development executable authorized by `vm host setup --development --apply`.
+The workflow creates an isolated Docker configuration, logs in through
+standard input, never prints the credential, logs out even after failure, and
+removes its exact per-run state directory. The shared Packer download and
+plugin caches remain on the runner intentionally.
 
 The launcher container is deliberately privileged and AppArmor-unconfined so
 it can access KVM, TUN, and vhost-vsock. Run it only on a dedicated acceptance
@@ -84,7 +84,7 @@ Every directory under `bases/` is a normal Packer directory accepted by
 `vm build`:
 
 ```sh
-build/bin/vm --state-dir integration/.work/build/state build \
+vm --state-dir integration/.work/build/state build \
   -t integration/l1-ubuntu-24.04 integration/bases/ubuntu-24.04
 ```
 
@@ -107,11 +107,17 @@ just --justfile integration/Justfile build-push
 This publishes:
 
 ```text
+${NVCR_REPOSITORY}/debian-13:${VM_INTEGRATION_TAG}
 ${NVCR_REPOSITORY}/ubuntu-22.04:${VM_INTEGRATION_TAG}
 ${NVCR_REPOSITORY}/ubuntu-24.04:${VM_INTEGRATION_TAG}
 ${NVCR_REPOSITORY}/ubuntu-26.04:${VM_INTEGRATION_TAG}
 ${NVCR_REPOSITORY}/rocky-10.2:${VM_INTEGRATION_TAG}
 ```
+
+The Debian base pins an official Debian 13 `trixie` generic-cloud image and
+uses the same nested-host dependency and device contract as the Ubuntu bases.
+Its inclusion supplies direct evidence for the documented Debian automatic
+setup tier.
 
 The Rocky base uses Rocky's native `/usr/libexec/qemu-kvm` package and exposes
 it as `qemu-system-x86_64`, the stable executable name expected by `vm` and the
@@ -133,7 +139,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
 | `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent L1 hosts, distinct host identities, bidirectional L2 traffic, and isolation from a third unpaired L1 host |
 | `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |
-| `release-install` | A fresh L1 host installs only the checksummed amd64 release archive, verifies build provenance, runs host and daemon setup plus `vm doctor`, exports and imports an L2 image between independent state directories, and force-stops and restarts the imported workload |
+| `release-install` | A fresh L1 host installs only the checksummed amd64 release archive, verifies build provenance, exercises full dependency and Packer-repository setup on Debian/Ubuntu, runs daemon setup plus `vm doctor`, exports and imports an L2 image between independent state directories, and force-stops and restarts the imported workload |
 
 The network-pairing case represents two hosts with two state directories in
 one disposable L1. The pair uses distinct UDP ports on the L1 underlay, while
@@ -168,14 +174,16 @@ The release-install case also contains an `l1-topology` marker. Before entering
 the launcher container, the harness uses the production release builder and
 verifier to create deterministic `1.0.0-integration` amd64 and arm64 archives
 under the current run directory. A fresh L1 receives only those release files
-and the case-owned image fixtures—never `build/bin/vm`. It verifies
-`SHA256SUMS`, extracts the amd64 archive, installs that binary through
-`vm host setup`, registers its user daemon, runs `vm doctor`, builds and exports
-one image, imports it into an independent state directory, and exercises the
-imported VM lifecycle with explicit force-stop and restart operations. The
-checked-in case automates the release-artifact smoke
-contract; an accepted run from the exact release-candidate revision remains the
-qualification evidence.
+and the case-owned image fixtures—never the launcher's development executable.
+It verifies `SHA256SUMS`, extracts the amd64 archive, removes pre-provisioned
+Packer and repository state on Debian/Ubuntu, installs the binary through full
+`vm host setup`, verifies the repository-specific ASCII key and deb822 source,
+registers its user daemon, runs `vm doctor`, builds and exports one image,
+imports it into an independent state directory, and exercises the imported VM
+lifecycle with explicit force-stop and restart operations. Rocky remains on
+the documented manual dependency path. The checked-in case automates the
+release-artifact smoke contract; an accepted run from the exact
+release-candidate revision remains the qualification evidence.
 
 The harness uses `VM_INTEGRATION_SOURCE_REVISION` as the candidate's linked
 revision when it is a hexadecimal source ID; otherwise it uses an explicit
@@ -185,7 +193,7 @@ integration sentinel. Release qualification may override
 
 ## Run the matrix
 
-The default run pulls all four L1 images and executes every test case in each
+The default run pulls all five L1 images and executes every test case in each
 one, sequentially:
 
 ```sh

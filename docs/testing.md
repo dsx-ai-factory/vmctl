@@ -126,8 +126,8 @@ The combined external-tool CLI fixture builds an image with dry Packer, creates
 its overlay with dry `qemu-img`, starts it with dry IP/QEMU clients, and opens a
 dry SSH session while using real temporary SQLite and filesystem state. It also
 proves retry convergence after an ambiguous Packer result and a pre-effect
-overlay failure. Host setup tests compose the apt, AppArmor, udev, module, and
-ACL dry clients and assert typed effects and stop boundaries.
+overlay failure. Host setup tests compose the APT, APT-repository, AppArmor,
+udev, module, and ACL dry clients and assert typed effects and stop boundaries.
 
 The getting-started simulated integration suite executes the documented CLI
 journey against checked-in stack files. It covers host readiness output,
@@ -200,9 +200,9 @@ host network or mutate unrelated host state.
 
 Guest boot, DHCP/PXE, SSH/vsock, Kubernetes, Redfish, port publication,
 cross-node networking, and transferred-image boot require live acceptance.
-These flows use `build/bin/vm --state-dir .state`; they never invoke Packer,
-QEMU, `qemu-img`, namespace tools, or hypervisor helpers directly to bypass the
-CLI. Live evidence complements unit tests and does not excuse missing tests for
+These flows use `vm --state-dir .state`; they never invoke Packer, QEMU,
+`qemu-img`, namespace tools, or hypervisor helpers directly to bypass the CLI.
+Live evidence complements unit tests and does not excuse missing tests for
 deterministic logic.
 
 The maintained nested harness, base images, test cases, runner requirements,
