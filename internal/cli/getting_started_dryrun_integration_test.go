@@ -34,6 +34,11 @@ type gettingStartedEndpointCheck struct{}
 
 func (gettingStartedEndpointCheck) Check(netip.AddrPort) error { return nil }
 
+func prepareGettingStartedRoot(t *testing.T, fixture dryToolFixture) {
+	t.Helper()
+	fixture.run(t, "image", "build", "-t", "library/ubuntu-26.04-amd64", fixture.buildDir)
+}
+
 func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
@@ -49,27 +54,28 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 		t.Fatalf("stack validate output = %q", fixture.stdout.String())
 	}
 	fixture.run(t, "stack", "config", "-f", stackPath)
-	for _, want := range []string{"name: getting-started", "getting-started/network", "getting-started/ubuntu"} {
+	for _, want := range []string{"name: getting-started", "library/nat", "library/dhcp", "library/ubuntu-26.04-amd64"} {
 		if !strings.Contains(fixture.stdout.String(), want) {
 			t.Fatalf("stack config output is missing %q: %q", want, fixture.stdout.String())
 		}
 	}
 
-	fixture.run(t, "stack", "up", "-f", stackPath)
-	assertGettingStartedStack(t, fixture, domain.MachineRunning, "network", "ubuntu")
-	if len(fixture.packer.Actions()) != 2 || countQEMUImageActions(fixture.image.Actions(), "qemu-img.inspect") != 2 || countQEMUImageActions(fixture.image.Actions(), "qemu-img.create-overlay") != 2 {
+	prepareGettingStartedRoot(t, fixture)
+	fixture.run(t, "stack", "up", "--build", "-f", stackPath)
+	assertGettingStartedStack(t, fixture, domain.MachineRunning, "nat", "dhcp", "ubuntu")
+	if len(fixture.packer.Actions()) != 3 || countQEMUImageActions(fixture.image.Actions(), "qemu-img.inspect") != 3 || countQEMUImageActions(fixture.image.Actions(), "qemu-img.create-overlay") != 3 {
 		t.Fatalf("initial stack effects: Packer = %#v, qemu-img = %#v", fixture.packer.Actions(), fixture.image.Actions())
 	}
-	if starts := countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationStart); starts != 2 {
+	if starts := countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationStart); starts != 3 {
 		t.Fatalf("QEMU starts = %d, actions = %#v", starts, fixture.qemu.Actions())
 	}
 
 	fixture.run(t, "stack", "ps", "-f", stackPath)
-	assertOutputContains(t, fixture.stdout.String(), "network", "ubuntu", "running")
+	assertOutputContains(t, fixture.stdout.String(), "nat", "dhcp", "ubuntu", "running")
 	fixture.run(t, "network", "inspect", "lab")
 	assertOutputContains(t, fixture.stdout.String(), "NAME    lab", "MTU     1500")
 	fixture.run(t, "list")
-	assertOutputContains(t, fixture.stdout.String(), "network", "ubuntu", "running")
+	assertOutputContains(t, fixture.stdout.String(), "nat", "dhcp", "ubuntu", "running")
 
 	guideShells := []struct {
 		machine string
@@ -80,9 +86,9 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 		{machine: "ubuntu", command: []string{"ip", "route"}},
 		{machine: "ubuntu", command: []string{"ping", "-c", "3", "10.78.0.1"}},
 		{machine: "ubuntu", command: []string{"getent", "ahostsv4", "cloud-images.ubuntu.com"}},
-		{machine: "network", command: []string{"sh", "-c", `mkdir -p /tmp/getting-started-web && printf "%s\n" "Hello from the VM" > /tmp/getting-started-web/index.html`}},
-		{machine: "network", command: []string{"sudo", "systemd-run", "--unit=getting-started-web", "--property=WorkingDirectory=/tmp/getting-started-web", "--", "python3", "-m", "http.server", "8080"}},
-		{machine: "network", command: []string{"curl", "--fail", "--silent", "--show-error", "--retry", "10", "--retry-delay", "1", "--retry-all-errors", "--output", "/dev/null", "http://127.0.0.1:8080/"}},
+		{machine: "nat", command: []string{"sh", "-c", `mkdir -p /tmp/getting-started-web && printf "%s\n" "Hello from the VM" > /tmp/getting-started-web/index.html`}},
+		{machine: "nat", command: []string{"sudo", "systemd-run", "--unit=getting-started-web", "--property=WorkingDirectory=/tmp/getting-started-web", "--", "python3", "-m", "http.server", "8080"}},
+		{machine: "nat", command: []string{"curl", "--fail", "--silent", "--show-error", "--retry", "10", "--retry-delay", "1", "--retry-all-errors", "--output", "/dev/null", "http://127.0.0.1:8080/"}},
 	}
 	for _, shell := range guideShells {
 		arguments := []string{"shell", shell.machine}
@@ -94,10 +100,10 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 	}
 	assertGuideShellActions(t, fixture, guideShells)
 
-	fixture.run(t, "publish", "8080:network:8080")
-	assertOutputContains(t, fixture.stdout.String(), "127.0.0.1:8080", "network:8080/tcp")
-	fixture.run(t, "publish", "list", "network")
-	assertOutputContains(t, fixture.stdout.String(), "127.0.0.1:8080", "network", "8080", "tcp")
+	fixture.run(t, "publish", "8080:nat:8080")
+	assertOutputContains(t, fixture.stdout.String(), "127.0.0.1:8080", "nat:8080/tcp")
+	fixture.run(t, "publish", "list", "nat")
+	assertOutputContains(t, fixture.stdout.String(), "127.0.0.1:8080", "nat", "8080", "tcp")
 	fixture.run(t, "unpublish", "8080/tcp")
 	if countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationPublishPort) != 1 ||
 		countQEMUActions(fixture.qemu.Actions(), toolqemu.OperationUnpublishPort) != 1 {
@@ -111,9 +117,9 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 	fixture.run(t, "stack", "up", "-f", stackPath)
 	fixture.run(t, "shell", "ubuntu", "--", "uptime")
 	fixture.run(t, "stack", "stop", "-f", stackPath)
-	assertGettingStartedStack(t, fixture, domain.MachineStopped, "network", "ubuntu")
+	assertGettingStartedStack(t, fixture, domain.MachineStopped, "nat", "dhcp", "ubuntu")
 	fixture.run(t, "stack", "up", "-f", stackPath)
-	assertGettingStartedStack(t, fixture, domain.MachineRunning, "network", "ubuntu")
+	assertGettingStartedStack(t, fixture, domain.MachineRunning, "nat", "dhcp", "ubuntu")
 
 	fixture.run(t, "network", "create", "sandbox")
 	fixture.run(t, "network", "inspect", "sandbox")
@@ -142,29 +148,28 @@ func TestGettingStartedSingleHostCommandsUseDryClients(t *testing.T) {
 		}
 	}
 	fixture.run(t, "image", "list")
-	assertOutputContains(t, fixture.stdout.String(), "getting-started/network", "getting-started/ubuntu")
+	assertOutputContains(t, fixture.stdout.String(), "library/ubuntu-26.04-amd64", "library/nat", "library/dhcp")
 }
 
 func TestGettingStartedSecondNodeJoinsExistingStackNetworkWithDryClients(t *testing.T) {
 	fixture := newDryToolFixture(t)
 	defer closeTestStore(t, fixture.store)
 	stackPath := testStackPath(t, "getting-started", "stack.yaml")
-	fixture.run(t, "stack", "up", "-f", stackPath)
+	prepareGettingStartedRoot(t, fixture)
+	fixture.run(t, "stack", "up", "--build", "-f", stackPath)
 
 	data, err := os.ReadFile(stackPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	exampleDir := filepath.Dir(stackPath)
-	expanded := strings.ReplaceAll(string(data), "build: network", "build: "+filepath.Join(exampleDir, "network"))
-	expanded = strings.ReplaceAll(expanded, "build: worker", "build: "+filepath.Join(exampleDir, "worker"))
+	expanded := strings.ReplaceAll(string(data), "path: ../../../../library/nat", "path: "+filepath.Join(exampleDir, "../../../../library/nat"))
+	expanded = strings.ReplaceAll(expanded, "path: ../../../../library/dhcp", "path: "+filepath.Join(exampleDir, "../../../../library/dhcp"))
 	expanded += `
   ubuntu-2:
-    image: getting-started/ubuntu
+    image: library/ubuntu-26.04-amd64
     nics:
       - network: lab
-    env:
-      DHCP_ROLE: {value: client}
     probes:
       readiness:
         provider: ssh
@@ -176,7 +181,7 @@ func TestGettingStartedSecondNodeJoinsExistingStackNetworkWithDryClients(t *test
           - "cloud-init status --wait >/dev/null && ip -4 -o address show scope global | grep -Fq ' inet 10.78.0.'"
     wait_ready: true
     ready_timeout: 10m
-    depends_on: [network]
+    depends_on: [dhcp]
 `
 	expandedPath := filepath.Join(t.TempDir(), "stack.yaml")
 	if err := os.WriteFile(expandedPath, []byte(expanded), 0o600); err != nil {
@@ -184,7 +189,7 @@ func TestGettingStartedSecondNodeJoinsExistingStackNetworkWithDryClients(t *test
 	}
 	fixture.run(t, "stack", "validate", "-f", expandedPath)
 	fixture.run(t, "stack", "up", "-f", expandedPath)
-	assertGettingStartedStack(t, fixture, domain.MachineRunning, "network", "ubuntu", "ubuntu-2")
+	assertGettingStartedStack(t, fixture, domain.MachineRunning, "nat", "dhcp", "ubuntu", "ubuntu-2")
 
 	first, err := fixture.store.Resolve(t.Context(), "ubuntu")
 	if err != nil {
@@ -210,7 +215,8 @@ func TestGettingStartedCrossHostCommandsUseDryClients(t *testing.T) {
 	}
 
 	gettingStarted := testStackPath(t, "getting-started", "stack.yaml")
-	hostA.run(t, "stack", "up", "-f", gettingStarted)
+	prepareGettingStartedRoot(t, hostA)
+	hostA.run(t, "stack", "up", "--build", "-f", gettingStarted)
 	hostA.run(t, "network", "list")
 	assertOutputContains(t, hostA.stdout.String(), "lab")
 	hostB.run(t, "network", "create", "lab")

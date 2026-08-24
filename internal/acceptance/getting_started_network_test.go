@@ -12,8 +12,7 @@ import (
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
-func TestGettingStartedGatewayUsesStableLabInterfaceIdentity(t *testing.T) {
-	const labMAC = "02:00:00:78:00:01"
+func TestGettingStartedConsumesReusableLibraryImages(t *testing.T) {
 	root := filepath.Join("..", "..")
 	stackPath := filepath.Join(root, "examples", "getting-started", "stack.yaml")
 	for _, path := range []string{
@@ -24,9 +23,29 @@ func TestGettingStartedGatewayUsesStableLabInterfaceIdentity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		gateway := config.VMs["network"]
-		if len(gateway.NICs) != 1 || gateway.NICs[0].MAC != labMAC {
-			t.Fatalf("getting-started gateway NICs in %s = %#v, want lab MAC %s", path, gateway.NICs, labMAC)
+		if config.Version != vmstack.FormatVersionV2 {
+			t.Fatalf("getting-started version in %s = %q, want %q", path, config.Version, vmstack.FormatVersionV2)
+		}
+		for name, tag := range map[string]string{"nat": "library/nat", "dhcp": "library/dhcp"} {
+			machine := config.VMs[name]
+			if machine.Image != tag || machine.ImageBuild == nil {
+				t.Fatalf("getting-started %s image in %s = %#v, want build for %s", name, path, machine, tag)
+			}
+			wantPath := filepath.Join(root, "library", name)
+			wantPath, err = filepath.Abs(wantPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if machine.ImageBuild.Path != wantPath {
+				t.Fatalf("getting-started %s build path in %s = %q, want %q", name, path, machine.ImageBuild.Path, wantPath)
+			}
+		}
+		ubuntu := config.VMs["ubuntu"]
+		if ubuntu.Image != "library/ubuntu-26.04-amd64" || ubuntu.ImageBuild != nil {
+			t.Fatalf("getting-started Ubuntu image in %s = %#v", path, ubuntu)
+		}
+		if len(config.VMs) != 3 {
+			t.Fatalf("getting-started machines in %s = %#v, want nat, dhcp, and ubuntu", path, config.VMs)
 		}
 	}
 
@@ -35,32 +54,14 @@ func TestGettingStartedGatewayUsesStableLabInterfaceIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(guide), `mac: "`+labMAC+`"`) {
-		t.Fatalf("%s missing gateway lab MAC %s", guidePath, labMAC)
-	}
-
-	imagePath := filepath.Join(root, "examples", "getting-started", "network", "Image.pkr.hcl")
-	image, err := os.ReadFile(imagePath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, want := range []string{
-		`macaddress: "` + labMAC + `"`,
-		"set-name: lab0",
-		"interface=lab0",
-		"ip saddr 10.78.0.0/24 masquerade",
-		"systemctl is-active --quiet dnsmasq nftables",
-		`test \"$(sysctl -n net.ipv4.ip_forward)\" = 1`,
-		"ip -4 -o address show dev lab0",
-		"ip -4 route show default",
+		"vm image build \\",
+		"-t library/ubuntu-26.04-amd64",
+		"vm stack up --build -f examples/getting-started/stack.yaml",
+		"Recipes declare their parent, but `vm` never recursively builds or pulls",
 	} {
-		if !strings.Contains(string(image), want) {
-			t.Fatalf("getting-started gateway image missing %q", want)
-		}
-	}
-	for _, device := range []string{"enp0s3", "enp1s0", "ens3"} {
-		if strings.Contains(string(image), device) {
-			t.Fatalf("getting-started gateway image still depends on PCI-derived interface name %s", device)
+		if !strings.Contains(string(guide), want) {
+			t.Fatalf("%s missing reusable-image instruction %q", guidePath, want)
 		}
 	}
 }

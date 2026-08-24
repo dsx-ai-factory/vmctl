@@ -23,9 +23,9 @@ keeps its own state, stacks, and placement decisions; `vm` does not add a
 global scheduler or migrate machines between hosts. The durable
 [lab model](docs/lab-model.md) defines that boundary.
 
-Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) to build a two-VM Ubuntu
-lab, exercise its lifecycle, and extend its guest-visible network across two
-hosts.
+Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) to build a three-VM
+Ubuntu lab from reusable images, exercise its lifecycle, and extend its
+guest-visible network across two hosts.
 
 The source tree currently identifies the CLI as `1.0.0`, but no supported
 public release has been cut yet. The core compatibility policy, reproducible
@@ -73,7 +73,7 @@ parent resolution.
 
 | Example | Purpose |
 | --- | --- |
-| [`getting-started`](examples/getting-started) | Two-VM DHCP/NAT lab used by the primary walkthrough. |
+| [`getting-started`](examples/getting-started) | Three-VM lab using the reusable NAT, DHCP, and Ubuntu library images. |
 | [`ubuntu-worker`](examples/ubuntu-worker) | Minimal reusable Ubuntu worker image. |
 | [`simple-pxe`](examples/simple-pxe) | Four-VM DHCP, PXE, autoinstall, and vsock demonstration. |
 | [`port-publish`](examples/port-publish) | Host-loopback TCP publication to nginx in a guest. |

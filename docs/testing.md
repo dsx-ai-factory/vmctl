@@ -157,15 +157,18 @@ overlay failure. Host setup tests compose the APT, APT-repository, AppArmor,
 udev, module, and ACL dry clients and assert typed effects and stop boundaries.
 
 The getting-started simulated integration suite executes the documented CLI
-journey against checked-in stack files. It covers host readiness output,
-validation and normalized configuration, stack and per-machine lifecycle,
-guest shell commands, port publication, imperative networks, adding a second
-node, two independent host state directories exchanging pair tokens, explicit
-pair reconciliation, and the cross-host guest ping command. The independent
-state directories model the lab contract: pairing joins selected Ethernet
-segments without creating global stack or placement state. The suite verifies
-real catalog state and typed Packer, `qemu-img`, IP, QEMU, SSH, and WireGuard action
-traces without invoking those host tools.
+journey against checked-in stack files. It explicitly builds the reusable
+Ubuntu root, authorizes the format-0.2 NAT and DHCP child builds, and proves
+that plain later `stack up` calls reuse those catalog images. It also covers
+host readiness output, validation and normalized configuration, stack and
+per-machine lifecycle, guest shell commands, port publication, imperative
+networks, adding a second node, two independent host state directories
+exchanging pair tokens, explicit pair reconciliation, and the cross-host guest
+ping command. The independent state directories model the lab contract:
+pairing joins selected Ethernet segments without creating global stack or
+placement state. The suite verifies real catalog state and typed Packer,
+`qemu-img`, IP, QEMU, SSH, and WireGuard action traces without invoking those
+host tools.
 
 The same journey has a recovery matrix at semantic external-effect
 boundaries. It proves that an ambiguous second image build creates no stack

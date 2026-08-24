@@ -107,7 +107,9 @@ just test-library-full
 
 The suite uses the Ubuntu 26.04 L1 by default because it includes both nested
 KVM and the aarch64 TCG/firmware dependencies. `simple-pxe` in the ordinary
-`just test-full` matrix also consumes the shared DHCP, NAT, and PXE recipes.
+`just test-full` matrix consumes the shared DHCP, NAT, and PXE recipes. The
+primary `getting-started` example consumes the Ubuntu root directly and the
+shared DHCP and NAT recipes.
 The suite is accepted green on that runner: both root architectures build and
 boot, every capability retains its two-layer ancestry, and all live service
 contracts pass. Follow the

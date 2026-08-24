@@ -1,21 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Create and pair the managed `pair` network before bringing up this stack.
-version: "0.1"
+# Build library/ubuntu-26.04-amd64, then create and pair `pair` before stack up.
+version: "0.2"
 name: getting-started-ubuntu
-
-images:
-  getting-started/ubuntu:
-    build: worker
 
 vms:
   ubuntu:
-    image: getting-started/ubuntu
+    image: library/ubuntu-26.04-amd64
     nics:
       - network: pair
-    env:
-      DHCP_ROLE: {value: client}
     probes:
       readiness:
         provider: ssh

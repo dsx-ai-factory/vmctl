@@ -1,20 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+version: "0.2"
 name: getting-started
-
-images:
-  getting-started/network:
-    build: network
-  getting-started/ubuntu:
-    build: worker
 
 networks:
   lab: {}
 
 vms:
-  network:
-    image: getting-started/network
+  nat:
+    image:
+      tag: library/nat
+      build:
+        path: ../../../../library/nat
+    env:
+      NAT_CIDR: {value: 10.78.0.0/24}
     nics:
       - network: lab
         ip: 10.78.0.1/24
@@ -23,12 +23,25 @@ vms:
     wait_ready: true
     ready_timeout: 10m
 
-  ubuntu:
-    image: getting-started/ubuntu
+  dhcp:
+    image:
+      tag: library/dhcp
+      build:
+        path: ../../../../library/dhcp
+    env:
+      DHCP_CIDR: {value: 10.78.0.0/24}
     nics:
       - network: lab
-    env:
-      DHCP_ROLE: {value: client}
+        ip: 10.78.0.3/24
+        mac: "02:00:00:78:00:03"
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [nat]
+
+  ubuntu:
+    image: library/ubuntu-26.04-amd64
+    nics:
+      - network: lab
     probes:
       readiness:
         provider: ssh
@@ -40,4 +53,4 @@ vms:
           - "cloud-init status --wait >/dev/null && ip -4 -o address show scope global | grep -Fq ' inet 10.78.0.'"
     wait_ready: true
     ready_timeout: 10m
-    depends_on: [network]
+    depends_on: [dhcp]

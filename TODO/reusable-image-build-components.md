@@ -19,12 +19,14 @@ library are implemented. Their durable contracts live in
 [`library/README.md`](../library/README.md).
 
 The cross-ISA live-acceptance slice is complete. `simple-pxe` consumes the
-shared DHCP, NAT, and PXE recipes, and the dedicated `library-images` suite now
-builds and boots both roots, verifies capability ancestry, and passes its live
-DHCP, NAT, PXE, DNS, and HTTP contracts. The arm64 builder and runtime use
-`cortex-a72` under QEMU 10 TCG because the synthetic `max` CPU can leave AAVMF
-spinning before disk boot. Ubuntu's runtime-generated `sshd-vsock.socket`
-provides management transport without a duplicate socat bridge.
+shared DHCP, NAT, and PXE recipes; the primary `getting-started` walkthrough
+consumes the Ubuntu root plus the shared DHCP and NAT recipes. The dedicated
+`library-images` suite builds and boots both roots, verifies capability
+ancestry, and passes its live DHCP, NAT, PXE, DNS, and HTTP contracts. The arm64
+builder and runtime use `cortex-a72` under QEMU 10 TCG because the synthetic
+`max` CPU can leave AAVMF spinning before disk boot. Ubuntu's runtime-generated
+`sshd-vsock.socket` provides management transport without a duplicate socat
+bridge.
 
 The remaining work is migration and publication policy. Other examples still
 contain candidate duplicate or derived recipes that must be compared by
@@ -132,7 +134,7 @@ may add a second source of truth for those lifecycle inputs.
 
 ## Unresolved decisions
 
-- Which exact example recipe group follows `simple-pxe`.
+- Which exact example recipe group follows `getting-started`.
 - Which stable DPU prerequisites belong in a generic library image rather than
   the NICo example or its external shim product.
 - Which library artifacts are published and what immutable tag or digest

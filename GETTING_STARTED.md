@@ -5,25 +5,28 @@ SPDX-License-Identifier: Apache-2.0
 
 # Getting started with `vm`
 
-This guide creates a small private lab, opens a shell in an Ubuntu VM, and
-exercises its lifecycle. It then shows how the same lab-network model extends
-across architecture-native hosts. The initial single-host lab has this shape:
+This guide builds reusable images, creates a small private lab, opens a shell
+in an Ubuntu VM, and exercises its lifecycle. It then shows how the same
+lab-network model extends across architecture-native hosts. The initial
+single-host lab has this shape:
 
 ```text
 host network
     |
     | host-provided egress
     |
-network VM (DHCP, DNS, NAT; 10.78.0.1)
+NAT VM (routing, DNS forwarding; 10.78.0.1)
     |
     | lab (private flat L2 network)
     |
-ubuntu VM (address from DHCP)
+    +-- DHCP VM (leases; 10.78.0.3)
+    |
+    +-- Ubuntu VM (address from DHCP)
 ```
 
 The `lab` network carries Ethernet frames only. `vm` does not implicitly add
-DHCP, routing, DNS, or NAT to a managed network; the `network` VM provides those
-services like an appliance on a physical lab network.
+DHCP, routing, DNS, or NAT to a managed network; the NAT and DHCP VMs provide
+those services like appliances on a physical lab network.
 
 ## 1. Prepare the host
 
@@ -77,21 +80,20 @@ The runnable first stack is
 [`examples/getting-started/stack.yaml`](examples/getting-started/stack.yaml):
 
 ```yaml
-version: "0.1"
+version: "0.2"
 name: getting-started
-
-images:
-  getting-started/network:
-    build: network
-  getting-started/ubuntu:
-    build: worker
 
 networks:
   lab: {}
 
 vms:
-  network:
-    image: getting-started/network
+  nat:
+    image:
+      tag: library/nat
+      build:
+        path: ../../library/nat
+    env:
+      NAT_CIDR: {value: 10.78.0.0/24}
     nics:
       - network: lab
         ip: 10.78.0.1/24
@@ -100,12 +102,25 @@ vms:
     wait_ready: true
     ready_timeout: 10m
 
-  ubuntu:
-    image: getting-started/ubuntu
+  dhcp:
+    image:
+      tag: library/dhcp
+      build:
+        path: ../../library/dhcp
+    env:
+      DHCP_CIDR: {value: 10.78.0.0/24}
     nics:
       - network: lab
-    env:
-      DHCP_ROLE: client
+        ip: 10.78.0.3/24
+        mac: "02:00:00:78:00:03"
+    wait_ready: true
+    ready_timeout: 10m
+    depends_on: [nat]
+
+  ubuntu:
+    image: library/ubuntu-26.04-amd64
+    nics:
+      - network: lab
     probes:
       readiness:
         provider: ssh
@@ -117,16 +132,17 @@ vms:
           - "cloud-init status --wait >/dev/null && ip -4 -o address show scope global | grep -Fq ' inet 10.78.0.'"
     wait_ready: true
     ready_timeout: 10m
-    depends_on: [network]
+    depends_on: [dhcp]
 ```
 
-The image build paths are relative to `stack.yaml`. This example owns two small
-Ubuntu-based image definitions: a DHCP/NAT gateway and a DHCP client. The
-gateway's fixed lab MAC lets its image rename that NIC to `lab0` without
-depending on a guest interface name derived from the QEMU PCI topology.
-`allow_egress` gives only the gateway a second, host-provided egress NIC.
-`depends_on` starts the gateway before the Ubuntu client, and the client's
-readiness command confirms that DHCP assigned an address on the lab subnet.
+This format-0.2 stack consumes three reusable images from [`library/`](library).
+The NAT and DHCP entries contain explicit build requests whose paths are
+relative to `stack.yaml`; the Ubuntu VM consumes the already-built root image
+directly. `allow_egress` gives only the NAT VM a second, host-provided egress
+NIC. Runtime `env` values configure the reusable service images for this lab's
+CIDR without baking that topology into their artifacts. `depends_on` starts
+the NAT VM, then DHCP, then Ubuntu, and the client's readiness command confirms
+that DHCP assigned an address on the lab subnet.
 
 Validate the file without creating anything:
 
@@ -140,17 +156,37 @@ To see normalized defaults, run:
 vm stack config -f examples/getting-started/stack.yaml
 ```
 
-## 3. Build and start the stack
+## 3. Build the library root and start the stack
 
-Bring up the stack:
+The DHCP and NAT recipes are child layers of the reusable Ubuntu root. Build
+that root explicitly first:
 
 ```sh
-vm stack up -f examples/getting-started/stack.yaml
+vm image build \
+  -t library/ubuntu-26.04-amd64 \
+  library/roots/ubuntu-26.04-amd64
 ```
 
-On the first run, `stack up` builds the missing images before creating the
-network and VMs. It downloads the pinned Ubuntu cloud image, so it can take
-several minutes. Later runs reuse the versioned images and existing machines.
+Recipes declare their parent, but `vm` never recursively builds or pulls a
+missing parent. This keeps image acquisition deliberate. Inspect the root's
+single-layer identity with:
+
+```sh
+vm image layers library/ubuntu-26.04-amd64
+```
+
+Now authorize the build requests in the stack and bring up the lab:
+
+```sh
+vm stack up --build -f examples/getting-started/stack.yaml
+```
+
+On the first run, the root downloads the pinned Ubuntu cloud image, and
+`stack up --build` builds the DHCP and NAT child layers before creating the
+network and VMs. It can take several minutes. Later runs reuse the versioned
+images and existing machines. Plain `vm stack up` never builds a missing
+format-0.2 image; use `--build` only when the stack's checked-in build requests
+should be executed.
 
 Inspect the result:
 
@@ -182,18 +218,18 @@ gateway.
 ## 4. Open a VM-hosted web page from the host
 
 Port publishing maps a TCP port on host loopback to a port in a running VM.
-The `network` VM already has the required `allow_egress: true` setting, so it
-can host a small page for this example. Create the page and start a temporary
+The `nat` VM already has the required `allow_egress: true` setting, so it can
+host a small page for this example. Create the page and start a temporary
 Python web server inside that VM:
 
 ```sh
-vm shell network -- sh -c \
+vm shell nat -- sh -c \
   'mkdir -p /tmp/getting-started-web && printf "%s\n" "Hello from the VM" > /tmp/getting-started-web/index.html'
-vm shell network -- sudo systemd-run \
+vm shell nat -- sudo systemd-run \
   --unit=getting-started-web \
   --property=WorkingDirectory=/tmp/getting-started-web \
   -- python3 -m http.server 8080
-vm shell network -- curl --fail --silent --show-error \
+vm shell nat -- curl --fail --silent --show-error \
   --retry 10 --retry-delay 1 --retry-all-errors \
   --output /dev/null http://127.0.0.1:8080/
 ```
@@ -202,8 +238,8 @@ The last command waits for the transient service to accept connections. Publish
 guest port `8080` as port `8080` on the host, then verify the page:
 
 ```sh
-vm publish 8080:network:8080
-vm publish list network
+vm publish 8080:nat:8080
+vm publish list nat
 curl http://127.0.0.1:8080/
 ```
 
@@ -282,11 +318,9 @@ stack:
 
 ```yaml
   ubuntu-2:
-    image: getting-started/ubuntu
+    image: library/ubuntu-26.04-amd64
     nics:
       - network: lab
-    env:
-      DHCP_ROLE: client
     probes:
       readiness:
         provider: ssh
@@ -298,12 +332,12 @@ stack:
           - "cloud-init status --wait >/dev/null && ip -4 -o address show scope global | grep -Fq ' inet 10.78.0.'"
     wait_ready: true
     ready_timeout: 10m
-    depends_on: [network]
+    depends_on: [dhcp]
 ```
 
 Run `stack validate`, then repeat `stack up`. The new VM joins the existing
-`lab` network and receives another lease from the same gateway. No host bridge,
-guest-subnet route, or second NAT configuration is needed.
+`lab` network and receives another lease from the same DHCP service. No host
+bridge, guest-subnet route, or second NAT configuration is needed.
 
 ## 8. Extend the lab across architecture-native hosts
 
@@ -321,9 +355,9 @@ pairs only the network that should be shared.
 
 The `lab` network on host A is eligible as soon as `stack up` has created it.
 On host B, create the matching empty network with `vm network create lab`.
-Do not start a second copy of the getting-started gateway on the paired network;
-two DHCP servers claiming the same address would conflict. For an isolated
-exercise, the smallest checked-in manifest is
+Do not start a second copy of the getting-started NAT or DHCP service on the
+paired network; duplicate infrastructure services and addresses would
+conflict. For an isolated exercise, the smallest checked-in manifest is
 [`examples/stack-pairing/vm.yaml`](examples/stack-pairing/vm.yaml); run it on
 both hosts to create a local network named `fabric`.
 
