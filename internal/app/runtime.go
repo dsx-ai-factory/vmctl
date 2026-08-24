@@ -77,6 +77,8 @@ type ObserveMachineHealth func(context.Context, context.Context, domain.Machine,
 
 type HealthFactory func(*state.Store, EmitEvent) ObserveMachineHealth
 
+type ShellFactory func(*state.Store) PrepareResolvedMachineShell
+
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
@@ -86,6 +88,7 @@ type RuntimeDependencies struct {
 	Reconciler       ReconcilerFactory
 	Readiness        ReadinessFactory
 	Health           HealthFactory
+	Shell            ShellFactory
 	HostArchitecture string
 	NewID            func() (string, error)
 	Now              func() time.Time
@@ -122,6 +125,14 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			observeHealth = dependencies.Health(store, scope.Emit)
 		}
 		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager)
+		var openConsole OpenResolvedMachineConsole
+		if console, ok := dependencies.Backend.(backend.ConsoleOpener); ok {
+			openConsole = console.OpenConsole
+		}
+		var prepareShell PrepareResolvedMachineShell
+		if dependencies.Shell != nil {
+			prepareShell = dependencies.Shell(store)
+		}
 		machines := NewMachineService(MachineServiceConfig{
 			ResolveImage:   store.ResolveImage,
 			ResolveMachine: store.Resolve,
@@ -143,6 +154,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ListPublicationsResolved: resourceService.ListPublications,
 			WaitReady:                waitReady,
 			ObserveHealth:            observeHealth,
+			OpenConsole:              openConsole,
+			PrepareShell:             prepareShell,
 			Emit:                     scope.Emit,
 			Reconcile:                reconcile,
 			HostArchitecture:         dependencies.HostArchitecture,

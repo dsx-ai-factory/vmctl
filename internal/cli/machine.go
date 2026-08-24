@@ -96,33 +96,19 @@ func (c *CLI) shell(ctx context.Context, args []string) int {
 	if len(args) < 1 || (len(args) > 1 && (args[1] != "--" || len(args) == 2)) {
 		return c.usageFail(requiredInput("machine", "vm shell", "vm shell <machine> [-- <command> [args...]]"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
-	}
-	machine, err := c.Store.Resolve(ctx, args[0])
-	if err != nil {
-		return c.fail(err)
-	}
-	if machine.State != domain.MachineRunning {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine shell is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "running"}}, Hint: fmt.Sprintf("run 'vm start %s' first", machine.Name)})
-	}
-	sshIdentity, err := identity.Ensure(ctx, filepath.Join(c.Store.Dir(), "ssh"))
-	if err != nil {
-		return c.fail(err)
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm executable path could not be determined", Hint: "retry using the repository-built vm executable", Cause: err})
-	}
-	client := vmshell.Client{
-		VMExecutable: executable,
-		Identity:     sshIdentity, SSH: c.ShellSSH,
-	}
 	var remoteCommand []string
 	if len(args) > 1 {
 		remoteCommand = args[2:]
 	}
-	if err := client.Open(ctx, machine, remoteCommand); err != nil {
+	service := c.machineApplicationService()
+	if service.Shell == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine shell capability is unavailable"})
+	}
+	response, err := service.Shell(ctx, app.MachineShellRequest{Target: args[0], RemoteCommand: remoteCommand})
+	if err != nil {
+		return c.fail(err)
+	}
+	if err := response.Session(ctx, c.Stdin, c.Stdout, c.Stderr); err != nil {
 		var exitErr *toolssh.ExitError
 		if errors.As(err, &exitErr) {
 			code := exitErr.ExitCode()
@@ -139,25 +125,18 @@ func (c *CLI) logs(ctx context.Context, args []string, follow bool) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm logs", "vm logs [--follow] <machine>"))
 	}
-	machine, err := c.Store.Resolve(ctx, args[0])
+	service := c.machineApplicationService()
+	if service.Logs == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine logs capability is unavailable"})
+	}
+	response, err := service.Logs(ctx, app.MachineTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
-	if c.Console == nil {
-		return c.fail(&diagnostic.Error{
-			Code: diagnostic.CodeUnavailable, Summary: "machine serial console is unavailable",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
-			Hint:   "use a QEMU backend that records the machine serial console",
-		})
-	}
-	console, err := c.Console.OpenConsole(machine)
-	if err != nil {
-		return c.fail(err)
-	}
-	if err := streamConsole(ctx, console, c.Stdout, follow); err != nil {
+	if err := streamConsole(ctx, response.Console, c.Stdout, follow); err != nil {
 		return c.fail(&diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "machine serial console could not be read",
-			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
+			Fields: []diagnostic.Field{{Label: "machine", Value: response.Machine.Name}}, Cause: err,
 		})
 	}
 	return 0
@@ -466,6 +445,25 @@ func (c *CLI) machineApplicationService() app.MachineService {
 			return observation, probeErr
 		}
 	}
+	prepareShell := func(ctx context.Context, machine domain.Machine, remoteCommand []string) (app.MachineShellSession, error) {
+		sshIdentity, err := identity.Ensure(ctx, filepath.Join(c.Store.Dir(), "ssh"))
+		if err != nil {
+			return nil, err
+		}
+		executable, err := os.Executable()
+		if err != nil {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm executable path could not be determined", Hint: "retry using the repository-built vm executable", Cause: err}
+		}
+		command := append([]string(nil), remoteCommand...)
+		return func(sessionCtx context.Context, _ io.Reader, _, _ io.Writer) error {
+			client := vmshell.Client{VMExecutable: executable, Identity: sshIdentity, SSH: c.ShellSSH}
+			return client.Open(sessionCtx, machine, command)
+		}, nil
+	}
+	var openConsole app.OpenResolvedMachineConsole
+	if c.Console != nil {
+		openConsole = c.Console.OpenConsole
+	}
 	return app.NewMachineService(app.MachineServiceConfig{
 		ResolveImage: c.Store.ResolveImage, ResolveMachine: c.Store.Resolve,
 		ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
@@ -480,6 +478,8 @@ func (c *CLI) machineApplicationService() app.MachineService {
 		ListPublicationsResolved:   resourceService.ListPublications,
 		WaitReady:                  waitReady,
 		ObserveHealth:              observeHealth,
+		OpenConsole:                openConsole,
+		PrepareShell:               prepareShell,
 		AllowReadinessWithoutProbe: c.Ready != nil,
 		Emit:                       c.emitApplicationEvent,
 		Reconcile:                  reconcile,

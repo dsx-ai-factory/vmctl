@@ -37,6 +37,7 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 		},
 		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
 		Health:           newProbeHealthFactory(vsock.Dialer{}),
+		Shell:            newLiveShellFactory(),
 		HostArchitecture: runtime.GOARCH,
 	})
 }
