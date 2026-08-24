@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
@@ -22,6 +25,7 @@ import (
 type BuildStack func(context.Context, StackBuildRequest) (StackBuildResponse, error)
 type PrepareStackUp func(context.Context, StackUpRequest) (StackUpPlan, error)
 type ApplyStackUp func(context.Context, ApplyStackUpRequest) (StackResponse, error)
+type ListStack func(context.Context, StackListRequest) (StackListResponse, error)
 type StopStack func(context.Context, vmstack.Config, []string) (StackResponse, error)
 type DownStack func(context.Context, vmstack.Config, vmstack.DownOptions) (StackResponse, error)
 
@@ -35,6 +39,7 @@ type StackService struct {
 	Build     BuildStack
 	PrepareUp PrepareStackUp
 	Up        ApplyStackUp
+	List      ListStack
 	Stop      StopStack
 	Down      DownStack
 }
@@ -47,6 +52,8 @@ type StackServiceConfig struct {
 	BuildImage                 BuildImage
 	ResolveImage               ResolveImage
 	ResolveNetwork             ResolveNetworkTarget
+	ListMachines               ListResolvedMachines
+	ObserveHealth              ObserveMachineHealth
 	Reconcile                  ReconcileRuntime
 	LookupEnv                  LookupEnvironment
 	HostArchitecture           string
@@ -84,6 +91,25 @@ type StackResponse struct {
 	Result vmstack.Result
 }
 
+type StackListRequest struct {
+	Config      vmstack.Config
+	CheckHealth bool
+	Timeout     time.Duration
+}
+
+type StackMachineStatus struct {
+	Machine domain.Machine
+	Health  string
+	Detail  string
+}
+
+type StackListResponse struct {
+	Machines []StackMachineStatus
+	Failed   bool
+}
+
+const StackHealthConcurrency = 8
+
 type stackApplication struct {
 	config StackServiceConfig
 }
@@ -99,6 +125,9 @@ func NewStackService(config StackServiceConfig) StackService {
 	}
 	if config.UpResolved != nil {
 		result.Up = service.up
+	}
+	if config.ListMachines != nil {
+		result.List = service.list
 	}
 	if config.StopResolved != nil {
 		result.Stop = service.stop
@@ -368,6 +397,80 @@ func (s stackApplication) up(ctx context.Context, request ApplyStackUpRequest) (
 	}
 	result, err := s.config.UpResolved(ctx, request.Plan.config, request.Plan.targets, resolved)
 	return StackResponse{Result: result}, err
+}
+
+func (s stackApplication) list(ctx context.Context, request StackListRequest) (StackListResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return StackListResponse{}, err
+	}
+	machines, err := s.config.ListMachines(ctx)
+	if err != nil {
+		return StackListResponse{}, err
+	}
+	selected := make([]domain.Machine, 0, len(machines))
+	for _, machine := range machines {
+		if machine.Stack == request.Config.Name {
+			selected = append(selected, machine)
+		}
+	}
+	sort.Slice(selected, func(i, j int) bool { return selected[i].Name < selected[j].Name })
+	response := StackListResponse{Machines: make([]StackMachineStatus, len(selected))}
+	for index, machine := range selected {
+		response.Machines[index].Machine = machine
+	}
+	if !request.CheckHealth {
+		return response, nil
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, request.Timeout)
+	defer cancel()
+	jobs := make(chan int)
+	failures := make([]error, len(selected))
+	workerCount := min(StackHealthConcurrency, len(selected))
+	var workers sync.WaitGroup
+	workers.Add(workerCount)
+	for range workerCount {
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				response.Machines[index], failures[index] = s.checkMachineHealth(checkCtx, selected[index])
+			}
+		}()
+	}
+	for index := range selected {
+		jobs <- index
+	}
+	close(jobs)
+	workers.Wait()
+	for index, status := range response.Machines {
+		if failures[index] != nil {
+			return response, failures[index]
+		}
+		response.Failed = response.Failed || status.Health != string(domain.ProbeHealthy)
+	}
+	return response, nil
+}
+
+func (s stackApplication) checkMachineHealth(ctx context.Context, machine domain.Machine) (StackMachineStatus, error) {
+	result := StackMachineStatus{Machine: machine}
+	if machine.State != domain.MachineRunning {
+		result.Health = string(machine.State)
+		result.Detail = "QEMU is not running"
+		return result, nil
+	}
+	if machine.Probes == nil || machine.Probes.Health == nil {
+		result.Health = string(domain.ProbeUnknown)
+		result.Detail = "no health probe registered"
+		return result, nil
+	}
+	if s.config.ObserveHealth == nil {
+		result.Health = string(domain.ProbeUnavailable)
+		result.Detail = "probe runner is unavailable"
+		return result, nil
+	}
+	observation, err := s.config.ObserveHealth(ctx, context.WithoutCancel(ctx), machine, false)
+	result.Health = string(observation.Status)
+	result.Detail = observation.Detail
+	return result, err
 }
 
 func (s stackApplication) stop(ctx context.Context, config vmstack.Config, targets []string) (StackResponse, error) {

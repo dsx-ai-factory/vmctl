@@ -9,15 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
-	"sync"
 	"text/tabwriter"
 	"time"
 
 	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
@@ -62,11 +59,6 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	config, err := vmstack.Load(options.file)
 	if err != nil {
 		return c.fail(err)
-	}
-	if command == "ps" {
-		if err := c.reconcileRuntimeState(ctx); err != nil {
-			return c.fail(err)
-		}
 	}
 	switch command {
 	case "validate":
@@ -184,128 +176,47 @@ func (c *CLI) confirmStackGuestRestarts(machines []string) (bool, error) {
 }
 
 func (c *CLI) stackPS(ctx context.Context, config vmstack.Config, checkHealth, quiet bool, timeout time.Duration) int {
-	machines, err := c.Store.List(ctx)
+	service := c.stackApplicationService()
+	if service.List == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack list capability is unavailable"})
+	}
+	response, err := service.List(ctx, app.StackListRequest{Config: config, CheckHealth: checkHealth, Timeout: timeout})
 	if err != nil {
 		return c.fail(err)
 	}
-	machines = stackMachines(config.Name, machines)
-	if checkHealth {
-		return c.stackPSCheck(ctx, machines, quiet, timeout)
-	}
-	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTable(w, "NAME\tSTATE\tIMAGE\tNETWORKS")
-	for _, machine := range machines {
-		c.printTablef(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machineNetworks(machine))
-	}
-	if err := w.Flush(); err != nil {
-		return c.fail(err)
-	}
-	return 0
-}
-
-const stackHealthConcurrency = 8
-
-type stackHealthResult struct {
-	machine domain.Machine
-	status  string
-	detail  string
-	err     error
-}
-
-func stackMachines(stackName string, machines []domain.Machine) []domain.Machine {
-	selected := make([]domain.Machine, 0, len(machines))
-	for _, machine := range machines {
-		if machine.Stack == stackName {
-			selected = append(selected, machine)
+	if !checkHealth {
+		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+		c.printTable(w, "NAME\tSTATE\tIMAGE\tNETWORKS")
+		for _, result := range response.Machines {
+			machine := result.Machine
+			c.printTablef(w, "%s\t%s\t%s\t%s\n", machine.Name, machine.State, machine.Image, machineNetworks(machine))
 		}
-	}
-	sort.Slice(selected, func(i, j int) bool { return selected[i].Name < selected[j].Name })
-	return selected
-}
-
-func (c *CLI) stackPSCheck(ctx context.Context, machines []domain.Machine, quiet bool, timeout time.Duration) int {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	results := make([]stackHealthResult, len(machines))
-	jobs := make(chan int)
-	workerCount := min(stackHealthConcurrency, len(machines))
-	var workers sync.WaitGroup
-	workers.Add(workerCount)
-	for range workerCount {
-		go func() {
-			defer workers.Done()
-			for index := range jobs {
-				results[index] = c.checkStackMachineHealth(ctx, machines[index])
-			}
-		}()
-	}
-	for index := range machines {
-		jobs <- index
-	}
-	close(jobs)
-	workers.Wait()
-
-	for _, result := range results {
-		if result.err != nil {
-			return c.fail(result.err)
+		if err := w.Flush(); err != nil {
+			return c.fail(err)
 		}
+		return 0
 	}
-
-	failed := false
 	if quiet {
-		for _, result := range results {
-			c.printStdoutf("%s\t%s\n", result.machine.Name, result.status)
-			failed = failed || result.status != string(domain.ProbeHealthy)
+		for _, result := range response.Machines {
+			c.printStdoutf("%s\t%s\n", result.Machine.Name, result.Health)
 		}
 	} else {
 		w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 		c.printTable(w, "NAME\tSTATE\tHEALTH\tIMAGE\tNETWORKS\tDETAIL")
-		for _, result := range results {
+		for _, result := range response.Machines {
+			machine := result.Machine
 			c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-				result.machine.Name, result.machine.State, result.status, result.machine.Image,
-				machineNetworks(result.machine), oneLine(result.detail))
-			failed = failed || result.status != string(domain.ProbeHealthy)
+				machine.Name, machine.State, result.Health, machine.Image,
+				machineNetworks(machine), oneLine(result.Detail))
 		}
 		if err := w.Flush(); err != nil {
 			return c.fail(err)
 		}
 	}
-	if failed {
+	if response.Failed {
 		return 1
 	}
 	return 0
-}
-
-func (c *CLI) checkStackMachineHealth(ctx context.Context, machine domain.Machine) stackHealthResult {
-	result := stackHealthResult{machine: machine}
-	if machine.State != domain.MachineRunning {
-		result.status = string(machine.State)
-		result.detail = "QEMU is not running"
-		return result
-	}
-	if machine.Probes == nil || machine.Probes.Health == nil {
-		result.status = string(domain.ProbeUnknown)
-		result.detail = "no health probe registered"
-		return result
-	}
-	if c.Probes == nil {
-		result.status = string(domain.ProbeUnavailable)
-		result.detail = "probe runner is unavailable"
-		return result
-	}
-	observation, checkErr := c.Probes.Check(ctx, machine, "health")
-	result.status = string(observation.Status)
-	result.detail = observation.Detail
-	result.err = checkErr
-	if err := c.saveObservation(context.WithoutCancel(ctx), machine.ID, observation); err != nil {
-		if result.err == nil {
-			result.err = err
-		} else {
-			result.err = diagnostic.WithRelated(result.err, err)
-		}
-	}
-	return result
 }
 
 func oneLine(value string) string {

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/state"
 )
@@ -179,7 +180,7 @@ func TestStackPSCheckReportsOwnedMachinesInNameOrderAndPersistsObservations(t *t
 func TestStackPSCheckQuietIsStableAndUsesBoundedConcurrency(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	dir := t.TempDir()
-	names := make([]string, stackHealthConcurrency+4)
+	names := make([]string, app.StackHealthConcurrency+4)
 	observations := make(map[string]domain.ProbeObservation, len(names))
 	for index := range names {
 		names[index] = "node-" + string(rune('a'+index))
@@ -208,8 +209,8 @@ func TestStackPSCheckQuietIsStableAndUsesBoundedConcurrency(t *testing.T) {
 		t.Fatalf("quiet stack check = %q, want %q", stdout.String(), want)
 	}
 	_, maxActive := runner.snapshot()
-	if maxActive < 2 || maxActive > stackHealthConcurrency {
-		t.Fatalf("maximum concurrent checks = %d, want 2..%d", maxActive, stackHealthConcurrency)
+	if maxActive < 2 || maxActive > app.StackHealthConcurrency {
+		t.Fatalf("maximum concurrent checks = %d, want 2..%d", maxActive, app.StackHealthConcurrency)
 	}
 }
 

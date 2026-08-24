@@ -299,6 +299,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
 				return network.Resolve(ctx, store, target)
 			},
+			ListMachines:     store.List,
+			ObserveHealth:    observeHealth,
 			Reconcile:        reconcile,
 			LookupEnv:        os.LookupEnv,
 			HostArchitecture: dependencies.HostArchitecture,

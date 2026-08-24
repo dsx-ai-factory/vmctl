@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/awrenn/vm/internal/app"
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
@@ -54,6 +55,19 @@ func (c *CLI) stackApplicationService() app.StackService {
 	if c.Reconciler != nil {
 		reconcile = c.Reconciler.Reconcile
 	}
+	var observeHealth app.ObserveMachineHealth
+	if c.Probes != nil {
+		observeHealth = func(probeCtx, saveCtx context.Context, machine domain.Machine, _ bool) (domain.ProbeObservation, error) {
+			observation, probeErr := c.Probes.Check(probeCtx, machine, "health")
+			if saveErr := c.saveObservation(saveCtx, machine.ID, observation); saveErr != nil {
+				if probeErr != nil {
+					return observation, diagnostic.WithRelated(probeErr, saveErr)
+				}
+				return observation, saveErr
+			}
+			return observation, probeErr
+		}
+	}
 	return app.NewStackService(app.StackServiceConfig{
 		ResolveUpResolved: resource.ResolveUp,
 		UpResolved:        resource.Up,
@@ -64,6 +78,7 @@ func (c *CLI) stackApplicationService() app.StackService {
 		ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
 			return c.resolveNetwork(ctx, target)
 		},
+		ListMachines: c.Store.List, ObserveHealth: observeHealth,
 		Reconcile: reconcile, LookupEnv: os.LookupEnv,
 		HostArchitecture: c.HostArchitecture, AllowReadinessWithoutProbe: c.Ready != nil,
 	})
