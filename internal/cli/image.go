@@ -15,10 +15,6 @@ import (
 	vmimage "github.com/awrenn/vm/internal/image"
 )
 
-func (c *CLI) build(ctx context.Context, args []string, tag, parent string) int {
-	return c.buildImage(ctx, args, tag, parent, nil, "vm build")
-}
-
 func (c *CLI) buildImage(ctx context.Context, args []string, tag, parent string, rawArguments []string, commandName string) int {
 	if tag == "" || len(args) != 1 {
 		summary := "image tag is required"

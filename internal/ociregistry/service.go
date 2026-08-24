@@ -233,7 +233,7 @@ func (s Service) Pull(ctx context.Context, reference name.Reference, destination
 	}
 	top := chainImages[len(chainImages)-1]
 	top.Tag, top.Version, top.CreatedAt = "registry/import", 1, time.Unix(0, 0).UTC()
-	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- destination is the explicit caller-selected artifact output path
 	if err != nil {
 		return Metadata{}, fmt.Errorf("create downloaded vm image artifact: %w", err)
 	}
@@ -292,7 +292,7 @@ func imageFromVMI(path, vmHash, architecture string) (_ v1.Image, _ func() error
 			returnErr = errors.Join(returnErr, cleanup())
 		}
 	}()
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- path is the explicit caller-selected artifact input path
 	if err != nil {
 		return nil, cleanup, fmt.Errorf("open vm image artifact: %w", err)
 	}
@@ -323,7 +323,7 @@ func imageFromVMI(path, vmHash, architecture string) (_ v1.Image, _ func() error
 	ociLayers := make([]v1.Layer, len(bundle.Layers))
 	for index, artifact := range bundle.Layers {
 		archive := filepath.Join(temporary, fmt.Sprintf("layer-%03d.tar.gz", index))
-		output, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		output, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- archive is fixed beneath a newly created private temporary directory
 		if err != nil {
 			return nil, cleanup, fmt.Errorf("create registry image layer: %w", err)
 		}
@@ -377,7 +377,7 @@ func downloadLayer(ctx context.Context, layer v1.Layer, descriptor v1.Descriptor
 	if err != nil {
 		return fmt.Errorf("open vm image layer: %w", err)
 	}
-	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- destination is fixed beneath a newly created private temporary directory
 	if err != nil {
 		return errors.Join(fmt.Errorf("create downloaded vm image layer: %w", err), compressed.Close())
 	}

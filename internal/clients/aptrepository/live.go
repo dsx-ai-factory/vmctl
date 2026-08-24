@@ -41,7 +41,7 @@ func NewLive(root string) *Live {
 	// verification retain the standard library defaults.
 	transport.TLSClientConfig = &tls.Config{
 		MinVersion: tls.VersionTLS12,
-		MaxVersion: tls.VersionTLS12,
+		MaxVersion: tls.VersionTLS12, // #nosec G402 -- nested QEMU user-mode networking requires the documented TLS 1.2 compatibility mode
 	}
 	return &Live{Root: root, http: &http.Client{Transport: transport, Timeout: 30 * time.Second}}
 }
@@ -119,7 +119,7 @@ func (c *Live) download(ctx context.Context, rawURL string) (_ []byte, returnErr
 
 func (c *Live) install(path string, data []byte, mode os.FileMode) (returnErr error) {
 	target := c.target(path)
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil { // #nosec G301 -- APT repository paths are intentionally publicly traversable
 		return err
 	}
 	file, err := os.CreateTemp(filepath.Dir(target), ".vm-apt-repository-*")

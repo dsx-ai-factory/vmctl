@@ -78,7 +78,7 @@ func (p CloudInitProvider) open(ctx context.Context, path string) (io.ReadCloser
 	if !info.Mode().IsRegular() {
 		return nil, false, classifyProviderFailure(ErrDependencyUnavailable, errors.New("serial transport is not a regular file or socket"))
 	}
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- path is the resolved guest serial transport selected by the probe configuration
 	return file, true, err
 }
 

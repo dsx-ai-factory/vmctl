@@ -22,7 +22,7 @@ type manifestBuild struct {
 
 func ReadManifest(directory string) (Artifact, error) {
 	path := filepath.Join(directory, ManifestName)
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path is the fixed Packer manifest within the caller-selected build directory
 	if err != nil {
 		return Artifact{}, &ManifestError{Problem: ManifestNotFound, Path: path, Cause: err}
 	}

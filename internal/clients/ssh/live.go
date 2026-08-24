@@ -37,7 +37,7 @@ type processRunner interface {
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, spec processSpec) (processResult, error) {
-	command := exec.CommandContext(ctx, spec.executable, spec.arguments...)
+	command := exec.CommandContext(ctx, spec.executable, spec.arguments...) // #nosec G204 -- the client constructs a fixed ssh executable and argv without a shell
 	command.Stdin, command.Stdout, command.Stderr = spec.stdin, spec.stdout, spec.stderr
 	err := command.Run()
 	if err == nil {

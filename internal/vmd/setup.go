@@ -113,7 +113,7 @@ func (m *SetupManager) Install(ctx context.Context) (SetupResult, error) {
 	}
 	unitDirectory := filepath.Dir(unitPath)
 	if err := action.Do(ctx, "create user service directory", func() error {
-		return os.MkdirAll(unitDirectory, 0o755)
+		return os.MkdirAll(unitDirectory, 0o755) // #nosec G301 -- systemd user unit directories are intentionally owner-writable and publicly traversable
 	}); err != nil {
 		return SetupResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "user service directory cannot be created", Fields: []diagnostic.Field{{Label: "expected path", Value: unitDirectory}}, Cause: err}
 	}
@@ -163,7 +163,7 @@ func (m *SetupManager) Uninstall(ctx context.Context) (UninstallResult, error) {
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 		return UninstallResult{}, unmanagedUnitError(unitPath, "the path is not a regular file")
 	}
-	content, err := os.ReadFile(unitPath)
+	content, err := os.ReadFile(unitPath) // #nosec G304 -- unitPath is the validated systemd user unit destination
 	if err != nil {
 		return UninstallResult{}, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon user service cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: unitPath}}, Cause: err}
 	}
@@ -239,9 +239,7 @@ func serviceUnit(executable string) (string, error) {
 
 func isManagedUnit(content []byte) bool {
 	unit := string(content)
-	if strings.HasPrefix(unit, managedUnitMarker) {
-		unit = strings.TrimPrefix(unit, managedUnitMarker)
-	}
+	unit = strings.TrimPrefix(unit, managedUnitMarker)
 	if !strings.HasPrefix(unit, serviceUnitPrefix) || !strings.HasSuffix(unit, serviceUnitSuffix) {
 		return false
 	}
@@ -270,9 +268,9 @@ func quoteSystemdArgument(value string) (string, error) {
 }
 
 func writeUnitAtomic(path string, content []byte) (returnErr error) {
-	current, err := os.ReadFile(path)
+	current, err := os.ReadFile(path) // #nosec G304 -- path is the validated systemd user unit destination
 	if err == nil && bytes.Equal(current, content) {
-		return os.Chmod(path, 0o644)
+		return os.Chmod(path, 0o644) // #nosec G302 -- systemd unit files are intentionally non-secret and publicly readable
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

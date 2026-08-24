@@ -266,7 +266,7 @@ func writePrivateKey(ctx context.Context, stateDir, pairID, key string) (string,
 		return "", fmt.Errorf("create pair key directory: %w", err)
 	}
 	path := filepath.Join(directory, "private.key")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- path is fixed beneath the secured pair state directory
 	if err != nil {
 		return "", fmt.Errorf("create pair private key: %w", err)
 	}
@@ -307,7 +307,7 @@ func secureDirectory(path string) error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("refuse non-directory pair state path %s", path)
 	}
-	return os.Chmod(path, 0o700)
+	return os.Chmod(path, 0o700) // #nosec G302 -- directories require execute permission and 0700 is owner-only
 }
 
 func restoreArtifactOwner(paths ...string) error {

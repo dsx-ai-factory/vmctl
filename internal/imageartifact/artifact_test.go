@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -248,6 +249,20 @@ func TestReadCreatesOwnerOnlyDisk(t *testing.T) {
 	}
 }
 
+func TestReadRejectsOversizedCompressedTrailer(t *testing.T) {
+	payload := []byte("disk")
+	manifest := testManifest(t, payload)
+	encoded, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := testArchiveWithTrailer(t, encoded, manifest.Disk.Name, payload, maxArchiveTrailerSize+1)
+	_, _, err = Read(bytes.NewReader(archive), filepath.Join(t.TempDir(), "disk.raw"))
+	if err == nil || !strings.Contains(err.Error(), "after the tar trailer") {
+		t.Fatalf("Read error = %v, want bounded-trailer error", err)
+	}
+}
+
 func testManifest(t *testing.T, payload []byte) Manifest {
 	t.Helper()
 	image := domain.Image{Format: "raw", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, ContentDigest: digest(payload), IdentityVersion: LegacyIdentityVersion}
@@ -287,6 +302,34 @@ func testArchive(t *testing.T, manifest []byte, diskName string, payload []byte,
 		}
 	}
 	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return result.Bytes()
+}
+
+func testArchiveWithTrailer(t *testing.T, manifest []byte, diskName string, payload []byte, trailerSize int) []byte {
+	t.Helper()
+	var result bytes.Buffer
+	gz := gzip.NewWriter(&result)
+	tw := tar.NewWriter(gz)
+	for _, entry := range []struct {
+		name string
+		data []byte
+	}{{manifestName, manifest}, {diskName, payload}} {
+		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Mode: 0o600, Size: int64(len(entry.data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(entry.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.CopyN(gz, bytes.NewReader(make([]byte, trailerSize)), int64(trailerSize)); err != nil {
 		t.Fatal(err)
 	}
 	if err := gz.Close(); err != nil {

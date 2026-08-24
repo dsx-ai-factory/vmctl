@@ -128,7 +128,7 @@ func (r *FileStateRegistry) directories() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	payload, err := os.ReadFile(path)
+	payload, err := os.ReadFile(path) // #nosec G304 -- path resolves to the fixed per-user daemon registry file
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

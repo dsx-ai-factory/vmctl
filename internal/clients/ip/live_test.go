@@ -28,9 +28,11 @@ type validatingCommandRunner struct{}
 type exitingCommandRunner struct{ code string }
 
 func TestParseInvokingUserCredentialReturnsMalformedIdentity(t *testing.T) {
-	credential, ok, err := parseInvokingUserCredential(0, "not-a-uid", "1000")
-	if credential != nil || ok || err == nil {
-		t.Fatalf("parseInvokingUserCredential() = %#v, %t, %v; want malformed identity error", credential, ok, err)
+	for _, identity := range [][2]string{{"not-a-uid", "1000"}, {"4294967296", "1000"}, {"1000", "4294967296"}} {
+		credential, ok, err := parseInvokingUserCredential(0, identity[0], identity[1])
+		if credential != nil || ok || err == nil {
+			t.Fatalf("parseInvokingUserCredential(%q, %q) = %#v, %t, %v; want malformed identity error", identity[0], identity[1], credential, ok, err)
+		}
 	}
 }
 

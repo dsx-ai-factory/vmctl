@@ -4,11 +4,23 @@
 package identity
 
 import (
+	"math"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+func TestUint32LengthRejectsOverflow(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("int cannot represent a length larger than uint32 on this platform")
+	}
+	overflow := uint64(math.MaxUint32) + 1
+	if _, err := uint32Length(int(overflow)); err == nil {
+		t.Fatal("uint32Length accepted a value larger than uint32")
+	}
+}
 
 func TestEnsureCreatesAndReusesIdentity(t *testing.T) {
 	dir := t.TempDir()

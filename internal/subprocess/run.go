@@ -120,7 +120,7 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 	debugDirectory := os.Getenv(DebugDirectoryEnvironment)
 	captureDebug := debugDirectory != ""
 
-	command := exec.CommandContext(ctx, spec.Executable, spec.Arguments...)
+	command := exec.CommandContext(ctx, spec.Executable, spec.Arguments...) // #nosec G204 -- this package is the audited argv-based subprocess boundary and never invokes a shell
 	command.Dir = spec.Directory
 	command.ExtraFiles = spec.ExtraFiles
 	command.Stdin = spec.Stdin
@@ -411,7 +411,7 @@ func secureDirectory(raw string, expectedUID int) (string, string, error) {
 				return "", "", &directoryError{problem: "debug directory could not be created", cause: mkdirErr}
 			}
 			if mkdirErr == nil {
-				if chmodErr := os.Chmod(current, 0o700); chmodErr != nil {
+				if chmodErr := os.Chmod(current, 0o700); chmodErr != nil { // #nosec G302 -- directories require execute permission and 0700 is owner-only
 					return "", "", &directoryError{problem: "debug directory permissions could not be secured", cause: chmodErr}
 				}
 			}

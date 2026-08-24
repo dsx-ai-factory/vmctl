@@ -12,11 +12,15 @@ import (
 	httppprof "net/http/pprof"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/awrenn/vm/internal/vmd"
 )
 
-const pprofAddressEnvironment = "VM_PPROF_ADDR"
+const (
+	pprofAddressEnvironment = "VM_PPROF_ADDR"
+	pprofReadHeaderTimeout  = 5 * time.Second
+)
 
 type profilerServer struct {
 	listener net.Listener
@@ -49,7 +53,7 @@ func startProfiler(address string, stderr io.Writer) (*profilerServer, error) {
 	mux.HandleFunc("/debug/pprof/profile", httppprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", httppprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", httppprof.Trace)
-	server := &http.Server{Handler: mux}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: pprofReadHeaderTimeout}
 	profiler := &profilerServer{listener: listener, server: server, failures: make(chan error, 1)}
 	if _, err := fmt.Fprintf(stderr, "vm: pprof listening on http://%s/debug/pprof/\n", listener.Addr()); err != nil {
 		return nil, errors.Join(fmt.Errorf("write pprof listener status: %w", err), profiler.Close())

@@ -110,7 +110,7 @@ func (c *Live) Reload(ctx context.Context, profile string) error {
 		default:
 			var output interface{ DebugOutput() string }
 			if errors.As(err, &output) {
-				if classified, detail := classifyOutput(output.DebugOutput()); classified != nil {
+				if detail, classified := classifyOutput(output.DebugOutput()); classified != nil {
 					sentinel = classified
 					err = fmt.Errorf("%s: %w", detail, err)
 				}
@@ -121,7 +121,7 @@ func (c *Live) Reload(ctx context.Context, profile string) error {
 	return nil
 }
 
-func classifyOutput(output string) (error, string) {
+func classifyOutput(output string) (string, error) {
 	firstDetail := ""
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
@@ -133,17 +133,17 @@ func classifyOutput(output string) (error, string) {
 		}
 		switch {
 		case strings.Contains(line, "Permission denied"), strings.Contains(line, "Operation not permitted"):
-			return ErrPermissionDenied, line
+			return line, ErrPermissionDenied
 		case strings.Contains(line, "Operation not supported"):
-			return ErrOperationNotSupported, line
+			return line, ErrOperationNotSupported
 		case strings.Contains(line, "No space left on device"), strings.Contains(line, "Disk quota exceeded"):
-			return ErrResourceExhausted, line
+			return line, ErrResourceExhausted
 		case strings.Contains(line, "Input/output error"), strings.Contains(line, "Stale file handle"):
-			return ErrLocalResource, line
+			return line, ErrLocalResource
 		}
 	}
 	if firstDetail != "" {
-		return ErrFailure, firstDetail
+		return firstDetail, ErrFailure
 	}
-	return nil, ""
+	return "", nil
 }

@@ -376,7 +376,7 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		return err
 	}
 	if !options.Development {
-		data, err := os.ReadFile(executable)
+		data, err := os.ReadFile(executable) // #nosec G304 -- executable is this process's resolved path and is copied only after regular-file validation
 		if err != nil {
 			return hostPathError("current vm executable cannot be read", executable, err)
 		}
@@ -709,7 +709,7 @@ func (m *SetupManager) installFile(ctx context.Context, description, path string
 
 func (m *SetupManager) installFileAtomic(path string, data []byte, mode os.FileMode) (returnErr error) {
 	path = m.target(path)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- installed host paths are intentionally publicly traversable
 		return err
 	}
 	file, err := os.CreateTemp(filepath.Dir(path), ".vm-install-*")

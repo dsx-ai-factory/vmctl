@@ -106,7 +106,7 @@ func (s CredentialStore) write(contents credentialFile) (returnErr error) {
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return fmt.Errorf("create registry credential directory: %w", err)
 	}
-	if err := os.Chmod(directory, 0o700); err != nil {
+	if err := os.Chmod(directory, 0o700); err != nil { // #nosec G302 -- directories require execute permission and 0700 is owner-only
 		return fmt.Errorf("secure registry credential directory: %w", err)
 	}
 	data, err := json.MarshalIndent(contents, "", "  ")
@@ -143,7 +143,7 @@ func (s CredentialStore) write(contents credentialFile) (returnErr error) {
 	if err := os.Rename(temporaryPath, s.Path); err != nil {
 		return fmt.Errorf("publish registry credential file: %w", err)
 	}
-	directoryFile, err := os.Open(directory)
+	directoryFile, err := os.Open(directory) // #nosec G304 -- directory is the parent of the configured credential store being durably synchronized
 	if err != nil {
 		return fmt.Errorf("open registry credential directory: %w", err)
 	}

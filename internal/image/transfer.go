@@ -367,7 +367,7 @@ func writeArtifactFile(ctx context.Context, path string, write func(io.Writer) e
 		}
 		return diagnostic.WithRelated(err, rollbackErr)
 	}
-	directoryFile, err := os.Open(directory)
+	directoryFile, err := os.Open(directory) // #nosec G304 -- directory is the managed export destination being durably synchronized
 	if err != nil {
 		return err
 	}

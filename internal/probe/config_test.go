@@ -83,3 +83,9 @@ func TestReadOverrideRejectsUnknownYAMLField(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestRejectReturnsErrorForIncompleteFieldDefinition(t *testing.T) {
+	if err := reject(nil, "readiness", "dangling"); err == nil || !strings.Contains(err.Error(), "definition is incomplete") {
+		t.Fatalf("reject error = %v", err)
+	}
+}

@@ -268,7 +268,7 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 	defer cancel()
 	disconnected := make(chan struct{})
 	go watchDisconnect(connection, cancel, disconnected)
-	command := exec.CommandContext(requestCtx, path, received.Arguments...)
+	command := exec.CommandContext(requestCtx, path, received.Arguments...) // #nosec G204 -- the authenticated daemon re-executes its own resolved binary without a shell
 	command.Dir = received.Directory
 	command.Env = childEnvironment(received.Environment)
 	command.Stdin, command.Stdout, command.Stderr = files[0], files[1], files[2]
@@ -465,7 +465,7 @@ func verifyPeerUID(connection *net.UnixConn, expected int) error {
 }
 
 func acquireRuntimeLock(path string) (*os.File, error) {
-	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) // #nosec G304 -- the caller supplies the validated per-user runtime lock path
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "vm daemon runtime lock cannot be opened", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
 	}

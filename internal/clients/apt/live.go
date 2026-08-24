@@ -116,7 +116,7 @@ func (c *Live) run(ctx context.Context, semantic Operation, operation string, ar
 		}
 		var output interface{ DebugOutput() string }
 		if errors.As(err, &output) {
-			if sentinel, reason := classifyOutput(output.DebugOutput()); sentinel != nil {
+			if reason, sentinel := classifyOutput(output.DebugOutput()); sentinel != nil {
 				return &Error{Operation: semantic, Started: true, Sentinel: sentinel, Reason: reason, Cause: fmt.Errorf("%s: %w", reason, err)}
 			}
 		}
@@ -125,7 +125,7 @@ func (c *Live) run(ctx context.Context, semantic Operation, operation string, ar
 	return nil
 }
 
-func classifyOutput(output string) (error, string) {
+func classifyOutput(output string) (string, error) {
 	firstDetail := ""
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
@@ -137,39 +137,39 @@ func classifyOutput(output string) (error, string) {
 		}
 		switch {
 		case strings.Contains(line, "Could not get lock"), strings.Contains(line, "Unable to acquire the dpkg frontend lock"):
-			return ErrRetry, line
+			return line, ErrRetry
 		case strings.Contains(line, "Permission denied"), strings.Contains(line, "Operation not permitted"):
-			return ErrPermissionDenied, line
+			return line, ErrPermissionDenied
 		case strings.Contains(line, "Read-only file system"):
-			return ErrOperationNotSupported, line
+			return line, ErrOperationNotSupported
 		case strings.Contains(line, "No space left on device"), strings.Contains(line, "Disk quota exceeded"):
-			return ErrResourceExhausted, line
+			return line, ErrResourceExhausted
 		case strings.Contains(line, "Input/output error"), strings.Contains(line, "Stale file handle"):
-			return ErrLocalResource, line
+			return line, ErrLocalResource
 		case strings.Contains(line, "dpkg was interrupted"), strings.Contains(line, "dpkg --configure -a"):
-			return ErrPackageStateRecoveryRequired, line
+			return line, ErrPackageStateRecoveryRequired
 		case strings.Contains(line, "Unable to locate package"), strings.Contains(line, "has no installation candidate"),
 			strings.Contains(line, "Couldn't find any package by glob"), strings.Contains(line, "Couldn't find any package by regex"):
-			return ErrOperationNotSupported, line
+			return line, ErrOperationNotSupported
 		case strings.Contains(line, "Unmet dependencies"), strings.Contains(line, "held broken packages"),
 			strings.Contains(line, "pkgProblemResolver::Resolve generated breaks"),
 			strings.Contains(line, "dependency problems - leaving unconfigured"), strings.Contains(line, "--fix-broken install"):
-			return ErrDependencyResolution, line
+			return line, ErrDependencyResolution
 		case strings.Contains(line, "does not have a Release file"), strings.Contains(line, "no longer has a Release file"),
 			strings.Contains(line, "repository is not signed"), strings.Contains(line, "The repository") && strings.Contains(line, "is not signed"),
 			strings.Contains(line, "The list of sources could not be read"), strings.Contains(line, "Malformed entry"),
 			strings.Contains(line, "Conflicting values set for option Signed-By"), strings.Contains(line, "NO_PUBKEY"),
 			strings.Contains(line, "EXPKEYSIG"), strings.Contains(line, "signatures couldn't be verified"):
-			return ErrRepositoryConfiguration, line
+			return line, ErrRepositoryConfiguration
 		case strings.Contains(line, "Temporary failure resolving"), strings.Contains(line, "Could not resolve"),
 			strings.Contains(line, "Network is unreachable"), strings.Contains(line, "Connection timed out"),
 			strings.Contains(line, "Connection refused"), strings.Contains(line, "Failed to connect"),
 			strings.Contains(line, "Could not connect"):
-			return ErrNetworkUnavailable, line
+			return line, ErrNetworkUnavailable
 		}
 	}
 	if firstDetail != "" {
-		return ErrExternalToolFailure, firstDetail
+		return firstDetail, ErrExternalToolFailure
 	}
-	return nil, ""
+	return "", nil
 }

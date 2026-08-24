@@ -77,8 +77,8 @@ func SendTapFile(tap string, socketFD int) (returnErr error) {
 	}()
 	request := make([]byte, 40)
 	copy(request[:16], tap)
-	*(*uint16)(unsafe.Pointer(&request[16])) = 0x0002 | 0x1000 // IFF_TAP | IFF_NO_PI
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), 0x400454ca, uintptr(unsafe.Pointer(&request[0])))
+	*(*uint16)(unsafe.Pointer(&request[16])) = 0x0002 | 0x1000                                                     // #nosec G103 -- audited Linux ifreq layout for IFF_TAP | IFF_NO_PI
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), 0x400454ca, uintptr(unsafe.Pointer(&request[0]))) // #nosec G103 -- audited TUNSETIFF syscall boundary
 	if errno != 0 {
 		return errno
 	}

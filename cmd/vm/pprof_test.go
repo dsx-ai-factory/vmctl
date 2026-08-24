@@ -46,6 +46,9 @@ func TestProfilerServesPprofOnLoopback(t *testing.T) {
 	if !strings.Contains(stderr.String(), "pprof listening") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
+	if profiler.server.ReadHeaderTimeout != pprofReadHeaderTimeout {
+		t.Fatalf("ReadHeaderTimeout = %s, want %s", profiler.server.ReadHeaderTimeout, pprofReadHeaderTimeout)
+	}
 }
 
 func TestProfilerRejectsNonLoopbackAddress(t *testing.T) {

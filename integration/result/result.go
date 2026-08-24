@@ -172,7 +172,7 @@ func readRecords(directory, runID string) ([]Record, error) {
 		if filepath.Base(path) == "manifest.json" {
 			continue
 		}
-		file, openErr := os.Open(path)
+		file, openErr := os.Open(path) // #nosec G304 -- path comes from a glob constrained to the selected result directory
 		if openErr != nil {
 			return nil, fmt.Errorf("open result record %s: %w", path, openErr)
 		}
@@ -199,7 +199,7 @@ func readRecords(directory, runID string) ([]Record, error) {
 }
 
 func readVersion(path string) (json.RawMessage, error) {
-	content, err := os.ReadFile(path)
+	content, err := os.ReadFile(path) // #nosec G304 -- path is the explicit version document produced by the acceptance run
 	if err != nil {
 		return nil, fmt.Errorf("read vm version document: %w", err)
 	}
@@ -270,7 +270,7 @@ func writeJSON(path string, value any) (returnErr error) {
 	if err := os.Rename(temporaryPath, path); err != nil {
 		return fmt.Errorf("publish result: %w", err)
 	}
-	directoryFile, err := os.Open(directory)
+	directoryFile, err := os.Open(directory) // #nosec G304 -- directory is the selected acceptance result directory being durably synchronized
 	if err != nil {
 		return fmt.Errorf("open result directory: %w", err)
 	}

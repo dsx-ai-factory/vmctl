@@ -144,7 +144,7 @@ func parseInspection(output string) (Recipe, error) {
 		}
 	}
 	if !observedUI {
-		return Recipe{}, &RecipeError{Problem: RecipeMalformedOutput, Cause: errors.New("Packer inspect returned no recognized UI records")}
+		return Recipe{}, &RecipeError{Problem: RecipeMalformedOutput, Cause: errors.New("packer inspect returned no recognized UI records")}
 	}
 	return Recipe{Parent: parent}, nil
 }

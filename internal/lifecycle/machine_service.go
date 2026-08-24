@@ -159,8 +159,8 @@ func (s MachineService) restart(ctx context.Context, target string, force bool) 
 	return s.start(ctx, target)
 }
 
-// Kill, Freeze, and Unfreeze are machine-specific lifecycle capabilities. They
-// live on MachineService without expanding a cross-resource service interface.
+// Kill forcibly stops a machine through the machine-specific lifecycle
+// capability without expanding a cross-resource service interface.
 func (s MachineService) Kill(ctx context.Context, target string) (domain.Machine, error) {
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
 		return s.kill(ctx, machineID)

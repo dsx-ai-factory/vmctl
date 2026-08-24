@@ -190,7 +190,7 @@ func defaultRouteInterfaces() (map[string]bool, error) {
 }
 
 func readDefaultRouteFile(path string, ipv6 bool, result map[string]bool) error {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- path is a fixed procfs route file or an injected package-local test fixture
 	if err != nil {
 		return err
 	}

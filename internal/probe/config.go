@@ -45,7 +45,7 @@ func DecodeRegistration(raw string) (*domain.ProbeRegistration, error) {
 }
 
 func ReadOverride(path string) (*domain.ProbeOverride, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- reading the user-selected probe override file is the purpose of this loader
 	if err != nil {
 		return nil, fmt.Errorf("read probes file %q: %w", path, err)
 	}
@@ -289,7 +289,10 @@ func NormalizeSpec(spec *domain.ProbeSpec, kind string) error {
 }
 
 func reject(_ *domain.ProbeSpec, prefix string, fields ...any) error {
-	for index := 0; index < len(fields); index += 2 {
+	if len(fields)%2 != 0 {
+		return fmt.Errorf("%s: internal incompatible-field definition is incomplete", prefix)
+	}
+	for index := 0; index+1 < len(fields); index += 2 {
 		if fields[index+1].(bool) {
 			return fmt.Errorf("%s.%s: incompatible with provider", prefix, fields[index].(string))
 		}

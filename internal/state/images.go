@@ -100,7 +100,7 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 		extension = "disk"
 	}
 	temporaryDisk := filepath.Join(temporary, "disk."+extension)
-	destination, err := os.OpenFile(temporaryDisk, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	destination, err := os.OpenFile(temporaryDisk, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- temporaryDisk is derived from the private store staging directory and a sanitized extension
 	if err != nil {
 		return domain.Image{}, fmt.Errorf("create immutable image artifact: %w", err)
 	}
@@ -221,7 +221,7 @@ func (s *Store) addImageArtifact(ctx context.Context, image domain.Image) error 
 }
 
 func verifyDiskFile(path string, expectedSize int64, expectedDigest string) error {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- path is the managed disk path being verified against stored size and digest metadata
 	if err != nil {
 		return err
 	}
@@ -308,7 +308,7 @@ func imageArtifactUnavailable(image domain.Image, summary, hint string, cause er
 }
 
 func syncDirectory(path string) error {
-	directory, err := os.Open(path)
+	directory, err := os.Open(path) // #nosec G304 -- path is the managed image store directory being durably synchronized
 	if err != nil {
 		return fmt.Errorf("open image storage for sync: %w", err)
 	}
@@ -651,12 +651,14 @@ func (s *Store) RemoveImageIf(ctx context.Context, target string, check func([]d
 		if len(blockers) != 0 {
 			return imageInUseDiagnostic(target, blockers)
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM image_tags
-WHERE version_id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
+		deleteTagsSQL := `DELETE FROM image_tags
+WHERE version_id IN (` + placeholders(len(removed)) + `)` // #nosec G202 -- placeholders emits only a fixed count of SQL parameter markers
+		if _, err := conn.ExecContext(ctx, deleteTagsSQL, imageIDs(removed)...); err != nil {
 			return fmt.Errorf("untag image %q: %w", target, err)
 		}
-		if _, err := conn.ExecContext(ctx, `DELETE FROM image_versions
-WHERE id IN (`+placeholders(len(removed))+`)`, imageIDs(removed)...); err != nil {
+		deleteVersionsSQL := `DELETE FROM image_versions
+WHERE id IN (` + placeholders(len(removed)) + `)` // #nosec G202 -- placeholders emits only a fixed count of SQL parameter markers
+		if _, err := conn.ExecContext(ctx, deleteVersionsSQL, imageIDs(removed)...); err != nil {
 			return fmt.Errorf("remove image %q: %w", target, err)
 		}
 		if !deletingByName {

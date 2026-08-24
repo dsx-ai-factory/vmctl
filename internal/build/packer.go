@@ -178,12 +178,12 @@ func cloneVariables(variables map[string]string) map[string]string {
 }
 
 func copyFile(sourcePath, destinationPath string) (returnErr error) {
-	source, err := os.Open(sourcePath)
+	source, err := os.Open(sourcePath) // #nosec G304 -- sourcePath is the resolved image artifact selected for the build
 	if err != nil {
 		return err
 	}
 	defer func() { returnErr = errors.Join(returnErr, source.Close()) }()
-	destination, err := os.OpenFile(destinationPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	destination, err := os.OpenFile(destinationPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- destinationPath is fixed beneath the private build staging directory
 	if err != nil {
 		return err
 	}
@@ -197,7 +197,7 @@ func copyFile(sourcePath, destinationPath string) (returnErr error) {
 }
 
 func fileDigest(path string) (_ string, returnErr error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- path is the resolved image artifact whose digest is being calculated
 	if err != nil {
 		return "", err
 	}

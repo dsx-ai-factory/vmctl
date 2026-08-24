@@ -50,9 +50,7 @@ func main() {
 	}
 	defer connection.Close()
 	log.Printf("serving read-only TFTP from %s on %s", *root, connection.LocalAddr())
-	if err := serve(connection, *root); err != nil {
-		log.Fatal(err)
-	}
+	log.Fatal(serve(connection, *root))
 }
 
 func serve(connection *net.UDPConn, root string) error {
@@ -77,7 +75,7 @@ func serveRequest(client *net.UDPAddr, packet []byte, root string) {
 		sendError(client, 2, "access denied")
 		return
 	}
-	contents, err := os.ReadFile(path)
+	contents, err := os.ReadFile(path) // #nosec G304 -- safePath proved that the requested file remains beneath the configured TFTP root
 	if err != nil {
 		sendError(client, 1, "file not found")
 		return

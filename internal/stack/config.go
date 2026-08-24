@@ -300,7 +300,7 @@ func Load(path string) (Config, error) {
 	if !info.Mode().IsRegular() {
 		return Config{}, stackFileTypeError(abs, info)
 	}
-	data, err := os.ReadFile(abs)
+	data, err := os.ReadFile(abs) // #nosec G304 -- reading the user-selected stack file is the purpose of this loader
 	if err != nil {
 		return Config{}, stackFileAccessError(abs, err)
 	}

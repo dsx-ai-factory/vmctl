@@ -159,7 +159,7 @@ func openOrCreateRuntimeDirectoryAt(parent *os.File, name, displayPath string) (
 }
 
 func validateOwnerOnlyRuntimeDirectory(directory *os.File, displayPath string) error {
-	return validateOwnerOnlyRuntimeDirectoryForUID(directory, displayPath, uint32(os.Geteuid()))
+	return validateOwnerOnlyRuntimeDirectoryForUID(directory, displayPath, uint32(os.Geteuid())) // #nosec G115 -- Linux user IDs are unsigned 32-bit values
 }
 
 func validateOwnerOnlyRuntimeDirectoryForUID(directory *os.File, displayPath string, expectedUID uint32) error {

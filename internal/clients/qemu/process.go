@@ -61,7 +61,7 @@ func (osProcess) Wait(ctx context.Context, pidFile string) error {
 }
 
 func readPID(pidFile string) (int, error) {
-	data, err := os.ReadFile(pidFile)
+	data, err := os.ReadFile(pidFile) // #nosec G304 -- pidFile is fixed beneath the validated owner-only QEMU runtime directory
 	if err != nil {
 		return 0, err
 	}

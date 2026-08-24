@@ -28,6 +28,7 @@ const (
 	IdentityVersion       = 3
 	manifestName          = "manifest.json"
 	maxManifestSize       = 1 << 20
+	maxArchiveTrailerSize = 1 << 20
 	maxDiskSize           = int64(16 << 40) // 16 TiB
 	maxLayerCount         = 128
 )
@@ -388,7 +389,7 @@ func ReadLayer(input io.Reader, layer Layer, root string) (_ domain.Image, retur
 		}
 		return domain.Image{}, fmt.Errorf("image layer archive contains unexpected entry %q", extra.Name)
 	}
-	if _, err := io.Copy(io.Discard, gz); err != nil {
+	if err := drainCompressedTrailer(gz); err != nil {
 		return domain.Image{}, fmt.Errorf("finish compressed image layer: %w", err)
 	}
 	if err := gz.Close(); err != nil {
@@ -467,7 +468,7 @@ func ReadBundle(input io.Reader, root string) (_ Bundle, returnErr error) {
 	if err != nil {
 		return Bundle{}, err
 	}
-	if _, err := io.Copy(io.Discard, gz); err != nil {
+	if err := drainCompressedTrailer(gz); err != nil {
 		return Bundle{}, fmt.Errorf("finish compressed image archive: %w", err)
 	}
 	if err := gz.Close(); err != nil {
@@ -481,6 +482,17 @@ func ReadBundle(input io.Reader, root string) (_ Bundle, returnErr error) {
 		return Bundle{}, fmt.Errorf("image archive contains trailing data")
 	}
 	return bundle, nil
+}
+
+func drainCompressedTrailer(gz *gzip.Reader) error {
+	written, err := io.CopyN(io.Discard, gz, maxArchiveTrailerSize+1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	if written > maxArchiveTrailerSize {
+		return fmt.Errorf("archive contains more than %d bytes after the tar trailer", maxArchiveTrailerSize)
+	}
+	return nil
 }
 
 func readLayeredBundle(tw *tar.Reader, data []byte, root string) (Bundle, error) {
@@ -561,7 +573,7 @@ func readLegacyBundle(tw *tar.Reader, data []byte, root string) (Bundle, error) 
 }
 
 func extractDisk(input io.Reader, diskPath string, disk Disk) error {
-	destination, err := os.OpenFile(diskPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	destination, err := os.OpenFile(diskPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- diskPath is fixed beneath the caller-provided private extraction root
 	if err != nil {
 		return fmt.Errorf("create imported image disk: %w", err)
 	}

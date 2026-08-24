@@ -6,8 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 # Release process
 
 Only the exact tagged revision is eligible for release. Core release gates are
-host-safe unit, recovery, race, vet, and build checks. NICo and every other
-example are supplemental and cannot block the release.
+host-safe unit, recovery, race, gosec, vet, Staticcheck, and build checks. NICo
+and every other example are supplemental and cannot block the release.
 
 The release describes `vm` as local-first lab infrastructure. It must preserve
 the documented host-local ownership model and two-host network-pairing
@@ -21,7 +21,8 @@ state.
 - Confirm the [compatibility policy](docs/compatibility.md), supported host
   table, [security policy](SECURITY.md), README release status, and installation
   documentation are current.
-- Run `just check-ci` on the intended revision.
+- Run `just install-check-tools` once, then `just check-ci` on the intended
+  revision.
 - Confirm every required GitHub check is green for that exact revision.
 - Build the candidate archives and exercise installation, `vm version`,
   full dependency setup, `vm doctor`, daemon setup, image import, and a basic

@@ -27,7 +27,7 @@ type Identity struct {
 func Ensure(ctx context.Context, dir string) (Identity, error) {
 	privatePath := filepath.Join(dir, "identity")
 	publicPath := privatePath + ".pub"
-	public, publicErr := os.ReadFile(publicPath)
+	public, publicErr := os.ReadFile(publicPath) // #nosec G304 -- publicPath is fixed beneath the caller-provided identity state directory
 	_, privateErr := os.Stat(privatePath)
 	if publicErr == nil && privateErr == nil {
 		return Identity{PrivateKeyPath: privatePath, PublicKey: string(public)}, nil
@@ -90,7 +90,7 @@ func publicBlob(key ed25519.PublicKey) []byte {
 	binary.BigEndian.PutUint32(wire[0:4], uint32(len(name)))
 	copy(wire[4:], name)
 	offset := 4 + len(name)
-	binary.BigEndian.PutUint32(wire[offset:offset+4], uint32(len(key)))
+	binary.BigEndian.PutUint32(wire[offset:offset+4], uint32(len(key))) // #nosec G115 -- Ed25519 public keys have a fixed, small size
 	copy(wire[offset+4:], key)
 	return wire
 }
@@ -139,11 +139,25 @@ func marshalPrivate(public ed25519.PublicKey, private ed25519.PrivateKey) ([]byt
 }
 
 func writeString(buffer *bytes.Buffer, value []byte) error {
-	if err := writeUint32(buffer, uint32(len(value))); err != nil {
+	length, err := uint32Length(len(value))
+	if err != nil {
 		return err
 	}
-	_, err := buffer.Write(value)
+	if err := writeUint32(buffer, length); err != nil {
+		return err
+	}
+	_, err = buffer.Write(value)
 	return err
+}
+
+func uint32Length(length int) (uint32, error) {
+	if length < 0 {
+		return 0, fmt.Errorf("ssh key field has a negative size: %d bytes", length)
+	}
+	if uint64(length) > uint64(^uint32(0)) { // #nosec G115 -- length is nonnegative after the check above
+		return 0, fmt.Errorf("ssh key field is too large: %d bytes", length)
+	}
+	return uint32(length), nil // #nosec G115 -- the range checks above guarantee this conversion
 }
 
 func writeUint32(buffer *bytes.Buffer, value uint32) error {
@@ -191,7 +205,7 @@ func publishedFileMatches(path string, data []byte, mode os.FileMode) (bool, err
 	if !info.Mode().IsRegular() || info.Mode().Perm() != mode.Perm() {
 		return false, nil
 	}
-	contents, err := os.ReadFile(path)
+	contents, err := os.ReadFile(path) // #nosec G304 -- path is the managed identity file whose type and mode were just validated
 	if err != nil {
 		return false, err
 	}

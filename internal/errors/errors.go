@@ -48,14 +48,16 @@ var (
 	ErrRetry = stderrors.New("retry requested")
 )
 
-// ClassifyCLIInvocation maps operating-system failures whose meaning is the
-// same for every non-interactive CLI client. The client still owns the error
-// boundary and must wrap the returned sentinel with its operation and cause.
+// CLIInvocationClassification identifies the shared sentinel and traits for a
+// non-interactive CLI failure.
 type CLIInvocationClassification struct {
 	Sentinel error
 	Traits   []error
 }
 
+// ClassifyCLIInvocation maps operating-system failures whose meaning is the
+// same for every non-interactive CLI client. The client still owns the error
+// boundary and must wrap the returned sentinel with its operation and cause.
 func ClassifyCLIInvocation(err error) CLIInvocationClassification {
 	switch {
 	case stderrors.Is(err, syscall.EAGAIN), stderrors.Is(err, syscall.ENOMEM),

@@ -55,7 +55,7 @@ func Discover(startDir string) (Config, error) {
 }
 
 func Load(path string) (_ Config, returnErr error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- reading the discovered or user-selected project configuration is the purpose of this loader
 	if err != nil {
 		return Config{}, fileAccessError("project configuration cannot be read", path, err)
 	}

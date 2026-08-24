@@ -54,7 +54,7 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("resolve vm executable for network namespace: %w", err)
 	}
-	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", executable, "_network-anchor", owner)
+	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", executable, "_network-anchor", owner) // #nosec G204 -- executable is this process's resolved path and arguments are passed without a shell
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	credential, ok, err := invokingUserCredential()
 	if err != nil {
@@ -136,16 +136,17 @@ func parseInvokingUserCredential(effectiveUID int, rawUID, rawGID string) (*sysc
 	if rawUID == "" && rawGID == "" {
 		return nil, false, nil
 	}
-	uid, uidErr := strconv.Atoi(rawUID)
-	gid, gidErr := strconv.Atoi(rawGID)
-	if uidErr != nil || gidErr != nil || uid <= 0 || gid < 0 {
+	uid, uidErr := strconv.ParseUint(rawUID, 10, 32)
+	gid, gidErr := strconv.ParseUint(rawGID, 10, 32)
+	if uidErr != nil || gidErr != nil || uid == 0 {
 		cause := errors.Join(uidErr, gidErr)
 		if cause == nil {
 			cause = errors.New("sudo identity values are out of range")
 		}
 		return nil, false, fmt.Errorf("parse SUDO_UID %q and SUDO_GID %q: %w", rawUID, rawGID, cause)
 	}
-	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, true, nil
+	// ParseUint's 32-bit limit proves both conversions are in range.
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, true, nil // #nosec G115 -- values were parsed with a 32-bit limit
 }
 
 func (c *Live) StopNamespace(ctx context.Context, pid int) error {
@@ -301,7 +302,7 @@ func hostLink(name string) (linkState, bool, error) {
 		}
 		return linkState{}, false, err
 	}
-	alias, err := os.ReadFile(filepath.Join("/sys/class/net", name, "ifalias"))
+	alias, err := os.ReadFile(filepath.Join("/sys/class/net", name, "ifalias")) // #nosec G304 -- name was accepted by net.InterfaceByName and the path is fixed in sysfs
 	if err != nil {
 		return linkState{}, false, err
 	}
@@ -466,7 +467,7 @@ func enterNamespace(ctx context.Context, pid int) (int, func() error, error) {
 	if err != nil {
 		return 0, nil, fmt.Errorf("inspect retained network namespace: %w", err)
 	}
-	command := exec.CommandContext(ctx, "nsenter", "--net="+networkPath, "--", "sleep", "infinity")
+	command := exec.CommandContext(ctx, "nsenter", "--net="+networkPath, "--", "sleep", "infinity") // #nosec G204 -- pid is validated and the fixed argv is passed without a shell
 	if err := command.Start(); err != nil {
 		return 0, nil, err
 	}

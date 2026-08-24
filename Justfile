@@ -4,6 +4,8 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 go_version := "1.27.0"
+gosec_version := "v2.28.0"
+staticcheck_version := "v0.8.0-rc.1"
 go_os := "linux"
 go_arch := "amd64"
 go_archive := "go" + go_version + "." + go_os + "-" + go_arch + ".tar.gz"
@@ -97,14 +99,36 @@ test-oci-registry: _require-go _require-docker
 vet: _require-go
     go vet ./...
 
+# Install the pinned third-party static analysis tools under build/tools.
+install-check-tools: _require-go
+    mkdir -p "{{ justfile_directory() }}/build/tools"
+    GOBIN="{{ justfile_directory() }}/build/tools" GOTOOLCHAIN=go{{ go_version }} \
+        go install github.com/securego/gosec/v2/cmd/gosec@{{ gosec_version }}
+    touch "{{ justfile_directory() }}/build/tools/.gosec-{{ gosec_version }}"
+    GOBIN="{{ justfile_directory() }}/build/tools" GOTOOLCHAIN=go{{ go_version }} \
+        go install honnef.co/go/tools/cmd/staticcheck@{{ staticcheck_version }}
+    touch "{{ justfile_directory() }}/build/tools/.staticcheck-{{ staticcheck_version }}"
+
+# Scan Go code for security problems. Suppressions must be narrow and justified.
+gosec: _require-go _require-gosec
+    "{{ justfile_directory() }}/build/tools/gosec" \
+        -quiet -nosec-require-rules -nosec-require-justification ./...
+
+# Run the full configured Staticcheck suite.
+staticcheck: _require-go _require-staticcheck
+    "{{ justfile_directory() }}/build/tools/staticcheck" ./...
+
 # Run the pull-request gate locally.
-check-ci: _require-go
+check-ci: _require-go _require-gosec _require-staticcheck
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
     go test ./...
     go test -tags recoverytest ./...
     go test -race ./...
+    "{{ justfile_directory() }}/build/tools/gosec" \
+        -quiet -nosec-require-rules -nosec-require-justification ./...
     go vet ./...
     go vet -tags recoverytest ./...
+    "{{ justfile_directory() }}/build/tools/staticcheck" ./...
     mkdir -p build/bin
     go build -o build/bin/ ./...
 
@@ -292,8 +316,8 @@ install-aarch64: _require-apt
     sudo apt-get update
     sudo apt-get install -y qemu-system-arm qemu-efi-aarch64
 
-# Run the local checks without installing host packages.
-check: test vet
+# Run the local unit and static checks without installing host packages.
+check: test gosec vet staticcheck
 
 _require-apt:
     @command -v apt-get >/dev/null || { echo "These recipes currently support Debian and Ubuntu hosts with apt-get." >&2; exit 1; }
@@ -302,6 +326,12 @@ _require-apt:
 _require-go:
     @command -v go >/dev/null || { echo "Go {{ go_version }} or newer is required to build vm." >&2; exit 1; }
     @required="{{ go_version }}"; installed="$(go env GOVERSION | sed 's/^go//')"; test "$(printf '%s\n%s\n' "$required" "$installed" | sort -V | head -n1)" = "$required" || { echo "Go $required or newer is required; found $installed." >&2; exit 1; }
+
+_require-gosec:
+    @test -x "{{ justfile_directory() }}/build/tools/gosec" && test -f "{{ justfile_directory() }}/build/tools/.gosec-{{ gosec_version }}" || { echo "gosec {{ gosec_version }} is required; run 'just install-check-tools'." >&2; exit 1; }
+
+_require-staticcheck:
+    @test -x "{{ justfile_directory() }}/build/tools/staticcheck" && test -f "{{ justfile_directory() }}/build/tools/.staticcheck-{{ staticcheck_version }}" || { echo "Staticcheck {{ staticcheck_version }} is required; run 'just install-check-tools'." >&2; exit 1; }
 
 _require-docker:
     @command -v docker >/dev/null || { echo "Docker is required for the OCI registry compatibility test." >&2; exit 1; }
