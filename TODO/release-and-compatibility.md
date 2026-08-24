@@ -48,9 +48,9 @@ the contract has been publicly released. The current gaps are explicit:
 
 | Area | Current repository state | Required release decision or evidence |
 | --- | --- | --- |
-| License | Apache-2.0 is recorded in `LICENSE`. | Include the license in every source and binary distribution. |
+| License | `LICENSE` carries Apache-2.0 and the NVIDIA notice; first-party source and documentation carry SPDX headers; `just check-license` is part of local and required GitHub CI; release archives include `LICENSE`. | No remaining license decision; preserve these checks in the exact candidate evidence. |
 | Binary identity | `vm version` reports linked version, revision, build time, dirty state, and every supported persisted/wire format in text or JSON. | Confirm the tagged binary identifies the exact qualified revision. |
-| Stack compatibility | Format 0.1 has an explicit quoted marker; legacy unversioned files remain 0.1 throughout 1.x. | Enforce the documented deprecation policy for any later format. |
+| Stack compatibility | Formats 0.1 and 0.2 have explicit quoted markers; legacy unversioned files remain 0.1 throughout 1.x. | Preserve both accepted formats for 1.x and enforce the documented deprecation policy for any later format. |
 | State upgrade and rollback | SQLite migrations are automatic; there is no supported backup command. | Document backup/rollback as a non-blocking 1.0 limitation and retain supported backup as post-1.0 work. |
 | Runtime lifetime | QEMU survives an ordinary vmd restart but not every user-manager teardown or host-reboot case. | Document supervision as post-1.0 work rather than a release blocker. |
 | BMC replay | Shared machine exclusion is accepted; crash-safe multi-effect request replay is not. | Keep the stronger BMC guarantee with non-core example work; it does not gate 1.0. |
