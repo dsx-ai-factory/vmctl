@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/domain"
@@ -65,6 +66,43 @@ func TestInjectedRuntimeFactoryReceivesScopeAndMachineIntent(t *testing.T) {
 	}
 	if stdout.String() != "created-id\n" || !closed {
 		t.Fatalf("stdout = %q, closed = %t", stdout.String(), closed)
+	}
+}
+
+func TestInjectedRuntimeMachineRunReceivesTypedIntent(t *testing.T) {
+	stateDir := t.TempDir()
+	store := state.MustNew(stateDir)
+	var received app.RunMachineRequest
+	factory := app.RuntimeFactory(func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+		if scope.Emit == nil {
+			t.Fatal("runtime scope has no presentation event sink")
+		}
+		return app.Runtime{
+			Store: store,
+			Machines: app.MachineService{Run: func(_ context.Context, request app.RunMachineRequest) (app.MachineResponse, error) {
+				received = request
+				return app.MachineResponse{Machine: domain.Machine{ID: "running-id", Name: request.Name}}, nil
+			}},
+			Close: store.Close,
+		}, nil
+	})
+	var stdout, stderr bytes.Buffer
+	command := NewWithRuntimeFactory(&stdout, &stderr, factory)
+	code := command.Run(t.Context(), []string{
+		"--state-dir", stateDir, "run", "--name", "node", "--network", "data",
+		"--allow-egress", "--publish", "8080:80", "--wait-ready", "--ready-timeout", "45s", "demo/base",
+	})
+	if code != 0 {
+		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
+	}
+	if received.Name != "node" || received.Image != "demo/base" || !received.WaitReady || received.ReadinessTimeout != 45*time.Second {
+		t.Fatalf("request = %#v", received)
+	}
+	if !reflect.DeepEqual(received.Networks, []string{"data"}) || len(received.Publications) != 1 || received.Publications[0].HostPort != 8080 {
+		t.Fatalf("request = %#v", received)
+	}
+	if stdout.String() != "running-id\n" || stderr.Len() != 0 {
+		t.Fatalf("stdout/stderr = %q/%q", stdout.String(), stderr.String())
 	}
 }
 

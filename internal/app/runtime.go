@@ -24,7 +24,23 @@ import (
 type Scope struct {
 	StateDir   string
 	WorkingDir string
+	Emit       EmitEvent
 }
+
+type EventKind string
+
+const (
+	EventMachineWaiting EventKind = "machine-waiting"
+	EventWarning        EventKind = "warning"
+)
+
+type Event struct {
+	Kind    EventKind
+	Machine string
+	Err     error
+}
+
+type EmitEvent func(context.Context, Event) error
 
 // RuntimeFactory opens one scoped application runtime.
 type RuntimeFactory func(context.Context, Scope) (Runtime, error)
@@ -49,6 +65,13 @@ type ReconcileRuntime func(context.Context) error
 // runtime is known.
 type ReconcilerFactory func(*state.Store, network.Manager) ReconcileRuntime
 
+// WaitMachineReady waits using the first context and persists its observation
+// using the second, invocation-scoped context. Keeping those lifetimes
+// separate allows a timed-out probe result to be recorded before returning.
+type WaitMachineReady func(context.Context, context.Context, domain.Machine) error
+
+type ReadinessFactory func(*state.Store, EmitEvent) WaitMachineReady
+
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
@@ -56,6 +79,7 @@ type RuntimeDependencies struct {
 	Disk             lifecycle.MachineDisk
 	Network          NetworkManagerFactory
 	Reconciler       ReconcilerFactory
+	Readiness        ReadinessFactory
 	HostArchitecture string
 	NewID            func() (string, error)
 	Now              func() time.Time
@@ -83,6 +107,10 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Reconciler != nil {
 			reconcile = dependencies.Reconciler(store, networkManager)
 		}
+		var waitReady WaitMachineReady
+		if dependencies.Readiness != nil {
+			waitReady = dependencies.Readiness(store, scope.Emit)
+		}
 		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager)
 		machines := NewMachineService(MachineServiceConfig{
 			ResolveImage: store.ResolveImage,
@@ -99,6 +127,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			FreezeResolved:   resourceService.Freeze,
 			UnfreezeResolved: resourceService.Unfreeze,
 			DestroyResolved:  resourceService.Destroy,
+			WaitReady:        waitReady,
+			Emit:             scope.Emit,
 			Reconcile:        reconcile,
 			HostArchitecture: dependencies.HostArchitecture,
 			NewID:            dependencies.NewID,

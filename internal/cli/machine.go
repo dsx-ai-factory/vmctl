@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,19 +17,14 @@ import (
 	"time"
 
 	"github.com/awrenn/vm/internal/app"
-	vmbackend "github.com/awrenn/vm/internal/backend"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
 	"github.com/awrenn/vm/internal/identity"
 	"github.com/awrenn/vm/internal/lifecycle"
-	"github.com/awrenn/vm/internal/machinespec"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
 	vmshell "github.com/awrenn/vm/internal/shell"
-	"github.com/awrenn/vm/internal/state"
-	"github.com/awrenn/vm/internal/vsock"
 )
 
 type runOptions struct {
@@ -66,83 +60,35 @@ func (c *CLI) run(ctx context.Context, args []string, options runOptions) int {
 			{Label: "option", Value: "--ready-timeout"}, {Label: "received value", Value: options.readyTimeout.String()}, {Label: "expected", Value: "a duration greater than zero"},
 		}})
 	}
-	image, err := c.Store.ResolveImage(ctx, args[0])
-	if err != nil {
-		return c.fail(err)
-	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
-	}
 	var probeOverride *domain.ProbeOverride
+	var err error
 	if options.probesFile != "" {
 		probeOverride, err = vmprobe.ReadOverride(options.probesFile)
 		if err != nil {
 			return c.fail(err)
 		}
 	}
-	effectiveProbes := vmprobe.Resolve(image.Probes, probeOverride)
-	if options.waitReady && c.Ready == nil && (effectiveProbes == nil || effectiveProbes.Readiness == nil) {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine cannot wait for a disabled readiness probe", Fields: []diagnostic.Field{{Label: "machine", Value: options.name}, {Label: "image", Value: image.Tag}}, Hint: "enable the readiness probe or omit '--wait-ready'"})
-	}
-	id, err := identifier.New()
-	if err != nil {
-		return c.fail(err)
-	}
-	operationCtx, operationCancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer operationCancel()
-	nics, err := buildMachineNICs(operationCtx, c.Store, id, options.name, options.networks, options.ips, options.macs)
-	if err != nil {
-		return c.fail(err)
-	}
 	parsedPublications, err := parseRunPublications(options.publications)
 	if err != nil {
 		return c.fail(err)
 	}
-	resolved, err := machinespec.Resolve(machinespec.Input{
-		ID: id, Name: options.name, Source: machinespec.SourceCommand, VsockCID: vsock.CIDForID(id),
-		HostArchitecture: c.HostArchitecture,
-		Image:            &image, ImageSource: machinespec.SourceCommand,
-		NICs: nics, Publications: parsedPublications,
-		Overrides: machinespec.Overrides{
-			Arch: options.arch, CPUs: options.cpus, MemoryMiB: options.memory, MaxNICSlots: options.maxNICSlots, MaxNICSlotsSet: options.maxNICSlotsSet, AllowEgress: options.allowEgress,
-			ProbeOverride: probeOverride, Source: machinespec.SourceCommand,
-		},
+	service := c.machineApplicationService()
+	if service.Run == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine run service is unavailable"})
+	}
+	response, err := service.Run(ctx, app.RunMachineRequest{
+		Name: options.name, Image: args[0], Architecture: options.arch,
+		CPUs: options.cpus, MemoryMiB: options.memory,
+		MaxNICSlots: options.maxNICSlots, MaxNICSlotsSet: options.maxNICSlotsSet,
+		AllowEgress: options.allowEgress,
+		Networks:    options.networks, NetworkIPs: machineNetworkValues(options.ips), NetworkMACs: machineNetworkValues(options.macs),
+		Publications: parsedPublications, ProbeOverride: probeOverride,
+		WaitReady: options.waitReady, ReadinessTimeout: options.readyTimeout,
 	})
 	if err != nil {
 		return c.fail(err)
 	}
-	machine := machineFromResolvedSpec(resolved, time.Now().UTC())
-	service := c.machineService()
-	request := lifecycle.CreationRequest{
-		Machine: machine, Image: &image, Start: true,
-		StartOptions: vmbackend.StartOptions{WaitForCloudInit: options.waitReady},
-	}
-	running, err := service.Create(operationCtx, request)
-	if err != nil {
-		return c.fail(err)
-	}
-	operationCancel()
-	if options.waitReady {
-		if err := c.writeStderr("Waiting for vm %s to be ready...\n", running.Name); err != nil {
-			return c.fail(err)
-		}
-		readyCtx, readyCancel := context.WithTimeout(ctx, options.readyTimeout)
-		defer readyCancel()
-		if c.Ready != nil {
-			if err := c.Ready.Wait(readyCtx, running); err != nil {
-				return c.fail(err)
-			}
-		} else {
-			observation, waitErr := c.Probes.Wait(readyCtx, running, "readiness")
-			if saveErr := c.saveObservation(ctx, running.ID, observation); saveErr != nil {
-				return c.fail(saveErr)
-			}
-			if waitErr != nil {
-				return c.fail(waitErr)
-			}
-		}
-	}
-	c.printStdout(running.ID)
+	c.printStdout(response.Machine.ID)
 	return 0
 }
 
@@ -518,6 +464,20 @@ func (c *CLI) machineApplicationService() app.MachineService {
 	if c.Reconciler != nil {
 		reconcile = c.Reconciler.Reconcile
 	}
+	var waitReady app.WaitMachineReady
+	if c.Ready != nil {
+		waitReady = func(waitCtx, _ context.Context, machine domain.Machine) error {
+			return c.Ready.Wait(waitCtx, machine)
+		}
+	} else if c.Probes != nil {
+		waitReady = func(waitCtx, saveCtx context.Context, machine domain.Machine) error {
+			observation, waitErr := c.Probes.Wait(waitCtx, machine, "readiness")
+			if saveErr := c.saveObservation(saveCtx, machine.ID, observation); saveErr != nil {
+				return saveErr
+			}
+			return waitErr
+		}
+	}
 	return app.NewMachineService(app.MachineServiceConfig{
 		ResolveImage: c.Store.ResolveImage,
 		ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
@@ -528,8 +488,11 @@ func (c *CLI) machineApplicationService() app.MachineService {
 		StopResolved: resourceService.Stop, RestartResolved: resourceService.Restart,
 		KillResolved: resourceService.Kill, FreezeResolved: resourceService.Freeze,
 		UnfreezeResolved: resourceService.Unfreeze, DestroyResolved: resourceService.Destroy,
-		Reconcile:        reconcile,
-		HostArchitecture: c.HostArchitecture,
+		WaitReady:                  waitReady,
+		AllowReadinessWithoutProbe: c.Ready != nil,
+		Emit:                       c.emitApplicationEvent,
+		Reconcile:                  reconcile,
+		HostArchitecture:           c.HostArchitecture,
 	})
 }
 
@@ -557,62 +520,6 @@ func requestedMAC(raw, id string) (string, error) {
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "MAC address is multicast", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "expected", Value: "a unicast MAC address"}}}
 	}
 	return mac.String(), nil
-}
-
-func invalidIP(value string, cause error) error {
-	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--ip"}, {Label: "received value", Value: value}, {Label: "expected format", Value: "<network>:<CIDR>"}}, Cause: cause}
-}
-
-func buildMachineNICs(ctx context.Context, store *state.Store, machineID, machineName string, networkNames, ips, macs []string) ([]domain.MachineNIC, error) {
-	if len(networkNames) == 0 {
-		networkNames = []string{"default"}
-	}
-	nics := make([]domain.MachineNIC, 0, len(networkNames))
-	byName := make(map[string]int, len(networkNames))
-	for _, requestedName := range networkNames {
-		if _, duplicate := byName[requestedName]; duplicate {
-			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machineName}, {Label: "network", Value: requestedName}}, Hint: "specify each network only once"}
-		}
-		network, err := vmnetwork.Resolve(ctx, store, requestedName)
-		if err != nil {
-			return nil, err
-		}
-		byName[requestedName] = len(nics)
-		nics = append(nics, domain.MachineNIC{
-			NetworkID: network.ID, NetworkName: network.Name,
-			MAC: vmnetwork.MACForAttachment(machineID, network.ID),
-		})
-	}
-	for _, raw := range ips {
-		index, value, err := attachmentValue(raw, networkNames, byName, "IP")
-		if err != nil {
-			return nil, err
-		}
-		if nics[index].IP != "" {
-			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network has more than one IP address", Fields: []diagnostic.Field{{Label: "network", Value: networkNames[index]}, {Label: "received IPs", Value: nics[index].IP + ", " + value}}, Hint: "specify at most one --ip value for each network"}
-		}
-		prefix, err := netip.ParsePrefix(value)
-		if err != nil {
-			return nil, invalidIP(raw, err)
-		}
-		nics[index].IP = prefix.String()
-	}
-	configuredMAC := make(map[int]bool, len(macs))
-	for _, raw := range macs {
-		index, value, err := attachmentValue(raw, networkNames, byName, "MAC")
-		if err != nil {
-			return nil, err
-		}
-		if configuredMAC[index] {
-			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network has more than one MAC address", Fields: []diagnostic.Field{{Label: "network", Value: networkNames[index]}}, Hint: "specify at most one --mac value for each network"}
-		}
-		nics[index].MAC, err = requestedMAC(value, machineID)
-		if err != nil {
-			return nil, err
-		}
-		configuredMAC[index] = true
-	}
-	return nics, nil
 }
 
 func attachmentValue(raw string, networkNames []string, byName map[string]int, kind string) (int, string, error) {

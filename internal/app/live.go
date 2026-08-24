@@ -14,6 +14,7 @@ import (
 	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/reconcile"
 	"github.com/awrenn/vm/internal/state"
+	"github.com/awrenn/vm/internal/vsock"
 )
 
 // NewLiveRuntimeFactory composes the production machine application service.
@@ -34,6 +35,7 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 			service := reconcile.New(store, manager, observers...)
 			return service.Reconcile
 		},
+		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
 		HostArchitecture: runtime.GOARCH,
 	})
 }

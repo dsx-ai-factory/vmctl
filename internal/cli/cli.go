@@ -251,7 +251,7 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
 	}
-	runtime, err := c.RuntimeFactory(ctx, app.Scope{StateDir: stateDir, WorkingDir: workingDir})
+	runtime, err := c.RuntimeFactory(ctx, app.Scope{StateDir: stateDir, WorkingDir: workingDir, Emit: c.emitApplicationEvent})
 	if err != nil {
 		return err
 	}
@@ -318,6 +318,26 @@ func defaultProbeRunner(dialer readiness.Dialer, dir string, warn func(error) er
 func (c *CLI) probeWarning(err error) error {
 	detail := strings.ReplaceAll(err.Error(), "\n", "\n  ")
 	return c.writeStderr("warning: probe cleanup failed; retrying\n  %s\n", detail)
+}
+
+func (c *CLI) emitApplicationEvent(ctx context.Context, event app.Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	switch event.Kind {
+	case app.EventMachineWaiting:
+		return c.writeStderr("Waiting for vm %s to be ready...\n", event.Machine)
+	case app.EventWarning:
+		if event.Err == nil {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "application warning is empty"}
+		}
+		return c.probeWarning(event.Err)
+	default:
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "application event is unsupported",
+			Fields: []diagnostic.Field{{Label: "event kind", Value: string(event.Kind)}},
+		}
+	}
 }
 
 func setSSHProbeStateDir(runner vmprobe.Runner, dir string) {
