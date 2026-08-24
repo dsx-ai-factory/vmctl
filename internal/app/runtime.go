@@ -18,6 +18,7 @@ import (
 	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/ociregistry"
 	"github.com/awrenn/vm/internal/pairing"
+	vmstack "github.com/awrenn/vm/internal/stack"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -39,6 +40,7 @@ const (
 	EventImageExporting       EventKind = "image-exporting"
 	EventImagePushing         EventKind = "image-pushing"
 	EventImagePulling         EventKind = "image-pulling"
+	EventNetworkExportDrift   EventKind = "network-export-drift"
 )
 
 type Event struct {
@@ -47,6 +49,8 @@ type Event struct {
 	Err       error
 	Target    string
 	Reference string
+	Network   string
+	State     string
 }
 
 type EmitEvent func(context.Context, Event) error
@@ -63,6 +67,7 @@ type Runtime struct {
 	Images   ImageService
 	Networks NetworkService
 	Pairing  PairingService
+	Stacks   StackService
 	Close    func() error
 }
 
@@ -239,7 +244,30 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			RemoveResolved:    pairingResourceService.Remove,
 			DiscoverEndpoints: dependencies.PairEndpoints,
 		})
-		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Close: store.Close}, nil
+		stackRuntime := NewStackRuntime(StackRuntimeConfig{
+			Store:                 store,
+			CreateNetwork:         networkResourceService.Create,
+			DestroyNetwork:        networkResourceService.Destroy,
+			CreateMachine:         resourceService.Create,
+			ConfigurePowerBinding: store.ConfigurePowerBinding,
+			AttachMachineNetwork:  resourceService.AttachStackNetwork,
+			UpdateMachineNetworks: resourceService.UpdateStackNetworks,
+			StartMachine:          resourceService.Start,
+			StopMachine:           resourceService.Stop,
+			KillMachine:           resourceService.Kill,
+			DestroyMachine:        resourceService.Destroy,
+			WaitReady:             waitReady,
+			ExportObserver:        networkRuntime.Exports,
+			Emit:                  scope.Emit,
+		})
+		stackResourceService := vmstack.NewStackService(store, stackRuntime)
+		stacks := NewStackService(StackServiceConfig{
+			ResolveUpResolved: stackResourceService.ResolveUp,
+			UpResolved:        stackResourceService.Up,
+			StopResolved:      stackResourceService.Stop,
+			DownResolved:      stackResourceService.Down,
+		})
+		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Close: store.Close}, nil
 	}
 }
 

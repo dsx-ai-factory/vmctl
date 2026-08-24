@@ -143,7 +143,10 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 		resolvedEnvironments[name] = resolved
 	}
 	resolvedImages := make(map[string]domain.Image)
-	service := c.stackService()
+	service := c.stackApplicationService()
+	if service.ResolveUp == nil || service.Up == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack up capability is unavailable"})
+	}
 	var targets vmstack.UpTargets
 	if config.Version == vmstack.FormatVersion {
 		var err error
@@ -324,89 +327,6 @@ func (c *CLI) confirmStackGuestRestarts(machines []string) (bool, error) {
 	return answer == "y" || answer == "yes", nil
 }
 
-func (c *CLI) warnStackExportDrift(ctx context.Context, config vmstack.Config) error {
-	manager := c.networkExportManager()
-	if manager == nil {
-		return nil
-	}
-	networks, err := c.Store.ListNetworks(ctx)
-	if err != nil {
-		return err
-	}
-	wanted := make(map[string]struct{})
-	for localName, networkConfig := range config.Networks {
-		wanted[vmstack.NetworkName(localName, networkConfig)] = struct{}{}
-	}
-	for _, vm := range config.VMs {
-		for _, nic := range vm.NICs {
-			name := vmstack.NICNetworkName(nic.Network, config.Networks)
-			wanted[name] = struct{}{}
-		}
-	}
-	for _, network := range networks {
-		if network.Stack == config.Name {
-			wanted[network.Name] = struct{}{}
-		}
-	}
-	exports, err := c.Store.ListNetworkExports(ctx)
-	if err != nil {
-		return err
-	}
-	exportsByNetwork := make(map[string]domain.NetworkExport, len(exports))
-	for _, export := range exports {
-		exportsByNetwork[export.NetworkID] = export
-	}
-	for _, network := range networks {
-		if _, used := wanted[network.Name]; !used {
-			continue
-		}
-		export, exists := exportsByNetwork[network.ID]
-		if !exists || export.DesiredState != domain.ExportVisible {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		observed, observeErr := manager.Observe(ctx, network, export)
-		cancel()
-		if observeErr != nil {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network export could not be inspected", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Cause: observeErr}
-		}
-		if observed == domain.ExportRuntimePresent || observed == domain.ExportRuntimeAttached {
-			continue
-		}
-		c.printStderrf("warning: network %q was exported but its host veth is %s; run `vm network export %s` to repair it\n",
-			network.Name, observed, network.Name)
-	}
-	return nil
-}
-
-func (c *CLI) waitStackReady(parent context.Context, target, rawTimeout string) error {
-	timeout := 30 * time.Minute
-	if rawTimeout != "" {
-		parsed, err := time.ParseDuration(rawTimeout)
-		if err != nil || parsed <= 0 {
-			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "readiness timeout is invalid", Fields: []diagnostic.Field{{Label: "received timeout", Value: rawTimeout}, {Label: "expected", Value: "a duration greater than zero"}}, Cause: err}
-		}
-		timeout = parsed
-	}
-	machine, err := c.Store.Resolve(parent, target)
-	if err != nil {
-		return err
-	}
-	if err := c.writeStderr("Waiting for vm %s to be ready...\n", machine.Name); err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(parent, timeout)
-	defer cancel()
-	if c.Ready != nil {
-		return c.Ready.Wait(ctx, machine)
-	}
-	observation, waitErr := c.Probes.Wait(ctx, machine, "readiness")
-	if saveErr := c.saveObservation(parent, machine.ID, observation); saveErr != nil {
-		return saveErr
-	}
-	return waitErr
-}
-
 func (c *CLI) stackPS(ctx context.Context, config vmstack.Config, checkHealth, quiet bool, timeout time.Duration) int {
 	machines, err := c.Store.List(ctx)
 	if err != nil {
@@ -537,7 +457,10 @@ func oneLine(value string) string {
 }
 
 func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []string) int {
-	service := c.stackService()
+	service := c.stackApplicationService()
+	if service.Stop == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack stop capability is unavailable"})
+	}
 	result, err := service.Stop(ctx, config, selected)
 	if err != nil {
 		return c.fail(err)
@@ -549,7 +472,10 @@ func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []s
 }
 
 func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force, removeOrphans bool) int {
-	service := c.stackService()
+	service := c.stackApplicationService()
+	if service.Down == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack down capability is unavailable"})
+	}
 	result, err := service.Down(ctx, config, vmstack.DownOptions{
 		Force: force, RemoveOrphans: removeOrphans, Source: config.Source,
 	})
@@ -576,16 +502,4 @@ func (c *CLI) printStackOrphanWarning(config vmstack.Config, result vmstack.Resu
 		c.printStderrf("  networks: %s\n", strings.Join(result.OrphanNetworks, ", "))
 	}
 	c.printStderr("  hint: rerun with '--remove-orphans' to delete them")
-}
-
-func (c *CLI) privilegedVMCommand(arguments ...string) (string, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		executable = "vm"
-	}
-	command := []string{"sudo", shellArgument(executable), "--state-dir", shellArgument(c.Store.Dir())}
-	for _, argument := range arguments {
-		command = append(command, shellArgument(argument))
-	}
-	return strings.Join(command, " "), err
 }

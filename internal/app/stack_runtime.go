@@ -1,0 +1,302 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/awrenn/vm/internal/backend"
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/lifecycle"
+	"github.com/awrenn/vm/internal/network"
+	vmstack "github.com/awrenn/vm/internal/stack"
+	"github.com/awrenn/vm/internal/state"
+)
+
+type ConfigureStackPowerBinding func(context.Context, string, string, time.Time) error
+type AttachStackMachineNetwork func(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
+type UpdateStackMachineNetworks func(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
+
+type StackRuntimeConfig struct {
+	Store                 *state.Store
+	CreateNetwork         CreateResolvedNetwork
+	DestroyNetwork        DestroyResolvedNetwork
+	CreateMachine         CreateResolvedMachine
+	ConfigurePowerBinding ConfigureStackPowerBinding
+	AttachMachineNetwork  AttachStackMachineNetwork
+	UpdateMachineNetworks UpdateStackMachineNetworks
+	StartMachine          StartResolvedMachine
+	StopMachine           ChangeResolvedMachineState
+	KillMachine           ChangeResolvedMachineState
+	DestroyMachine        DestroyResolvedMachine
+	WaitReady             WaitMachineReady
+	ExportObserver        network.ExportObserver
+	Emit                  EmitEvent
+	Now                   func() time.Time
+}
+
+type stackRuntime struct {
+	config        StackRuntimeConfig
+	pendingStarts map[string]context.CancelFunc
+}
+
+func NewStackRuntime(config StackRuntimeConfig) vmstack.Runtime {
+	return &stackRuntime{config: config, pendingStarts: make(map[string]context.CancelFunc)}
+}
+
+func (r *stackRuntime) CreateNetwork(ctx context.Context, value domain.Network) error {
+	if r.config.CreateNetwork == nil {
+		return unavailableNetworkOperation("create stack network")
+	}
+	_, err := r.config.CreateNetwork(ctx, network.CreationRequest{
+		ID: value.ID, Name: value.Name, Bridge: value.Bridge, MTU: value.MTU,
+		Stack: value.Stack, CreatedAt: value.CreatedAt,
+	})
+	return err
+}
+
+func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.ResolvedMachine) (domain.Machine, error) {
+	if r.config.CreateMachine == nil {
+		return domain.Machine{}, unavailableMachineOperation("create stack machine")
+	}
+	now := r.config.Now
+	if now == nil {
+		now = time.Now
+	}
+	machine := machineFromResolvedSpec(resolved.Spec, now().UTC())
+	image := resolved.Image
+	opCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	return r.config.CreateMachine(opCtx, lifecycle.CreationRequest{
+		Machine: machine, Image: &image, Start: false,
+		StartOptions: backend.StartOptions{WaitForCloudInit: resolved.WaitReady},
+	})
+}
+
+func (r *stackRuntime) ConfigurePowerBinding(ctx context.Context, bmcMachineID, targetMachineID string) error {
+	if r.config.ConfigurePowerBinding == nil {
+		return unavailableMachineOperation("configure stack power binding")
+	}
+	now := r.config.Now
+	if now == nil {
+		now = time.Now
+	}
+	return r.config.ConfigurePowerBinding(ctx, bmcMachineID, targetMachineID, now().UTC())
+}
+
+func (r *stackRuntime) AttachMachineNetwork(ctx context.Context, target, stack string, nic domain.MachineNIC) (domain.Machine, error) {
+	if r.config.AttachMachineNetwork == nil {
+		return domain.Machine{}, unavailableMachineOperation("attach stack network")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return r.config.AttachMachineNetwork(opCtx, target, stack, nic)
+}
+
+func (r *stackRuntime) UpdateMachineNetworks(ctx context.Context, target, stack string, expected, desired []domain.MachineNIC) (domain.Machine, error) {
+	if r.config.UpdateMachineNetworks == nil {
+		return domain.Machine{}, unavailableMachineOperation("update stack networks")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return r.config.UpdateMachineNetworks(opCtx, target, stack, expected, desired)
+}
+
+func (r *stackRuntime) StartMachine(ctx context.Context, target string, waitForCloudInit bool) (domain.Machine, error) {
+	if r.config.StartMachine == nil {
+		return domain.Machine{}, unavailableMachineOperation("start stack machine")
+	}
+	opCtx, cancel := context.WithCancel(ctx)
+	timer := time.AfterFunc(15*time.Second, cancel)
+	running, err := r.config.StartMachine(opCtx, target, backend.StartOptions{WaitForCloudInit: waitForCloudInit})
+	timer.Stop()
+	if err != nil {
+		cancel()
+		return domain.Machine{}, err
+	}
+	r.retainStartContext(running.ID, waitForCloudInit, cancel)
+	return running, nil
+}
+
+func (r *stackRuntime) retainStartContext(target string, waitReady bool, cancel context.CancelFunc) {
+	if !waitReady {
+		cancel()
+		return
+	}
+	if previous := r.pendingStarts[target]; previous != nil {
+		previous()
+	}
+	r.pendingStarts[target] = cancel
+}
+
+func (r *stackRuntime) releaseStartContext(target string) {
+	if cancel := r.pendingStarts[target]; cancel != nil {
+		delete(r.pendingStarts, target)
+		cancel()
+	}
+}
+
+func (r *stackRuntime) WaitMachineReady(ctx context.Context, target, rawTimeout string) error {
+	defer r.releaseStartContext(target)
+	if r.config.Store == nil || r.config.WaitReady == nil {
+		return unavailableMachineOperation("wait for stack machine readiness")
+	}
+	timeout := 30 * time.Minute
+	if rawTimeout != "" {
+		parsed, err := time.ParseDuration(rawTimeout)
+		if err != nil || parsed <= 0 {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "readiness timeout is invalid", Fields: []diagnostic.Field{{Label: "received timeout", Value: rawTimeout}, {Label: "expected", Value: "a duration greater than zero"}}, Cause: err}
+		}
+		timeout = parsed
+	}
+	machine, err := r.config.Store.Resolve(ctx, target)
+	if err != nil {
+		return err
+	}
+	if r.config.Emit != nil {
+		if err := r.config.Emit(ctx, Event{Kind: EventMachineWaiting, Machine: machine.Name}); err != nil {
+			return err
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return r.config.WaitReady(waitCtx, ctx, machine)
+}
+
+func (r *stackRuntime) StopMachine(ctx context.Context, target string) (domain.Machine, error) {
+	return stackMachineTransition(ctx, target, "stop stack machine", r.config.StopMachine)
+}
+
+func (r *stackRuntime) KillMachine(ctx context.Context, target string) (domain.Machine, error) {
+	return stackMachineTransition(ctx, target, "kill stack machine", r.config.KillMachine)
+}
+
+func stackMachineTransition(ctx context.Context, target, operation string, change ChangeResolvedMachineState) (domain.Machine, error) {
+	if change == nil {
+		return domain.Machine{}, unavailableMachineOperation(operation)
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return change(opCtx, target)
+}
+
+func (r *stackRuntime) DestroyMachine(ctx context.Context, target string) (domain.Machine, error) {
+	if r.config.DestroyMachine == nil {
+		return domain.Machine{}, unavailableMachineOperation("destroy stack machine")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return r.config.DestroyMachine(opCtx, lifecycle.DestructionRequest{Target: target, RemovePublications: true, AllowStackManaged: true})
+}
+
+func (r *stackRuntime) DestroyNetwork(ctx context.Context, value domain.Network, options vmstack.DownOptions) error {
+	if r.config.DestroyNetwork == nil {
+		return unavailableNetworkOperation("destroy stack network")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	_, err := r.config.DestroyNetwork(opCtx, network.DestructionRequest{Target: value.ID, AllowStackManaged: true})
+	cancel()
+	if err == nil {
+		return nil
+	}
+	var cleanup *network.RuntimeCleanupError
+	if !errors.As(err, &cleanup) {
+		return err
+	}
+	var privilege *network.HostPrivilegeError
+	if errors.As(err, &privilege) {
+		arguments := []string{"stack", "down"}
+		if options.Force {
+			arguments = append(arguments, "--force")
+		}
+		if options.RemoveOrphans {
+			arguments = append(arguments, "--remove-orphans")
+		}
+		arguments = append(arguments, "-f", options.Source)
+		retry, executableErr := privilegedStackCommand(r.config.Store.Dir(), arguments...)
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to delete the stack network", Fields: []diagnostic.Field{{Label: "network", Value: cleanup.Network.Name}, {Label: "required capability", Value: privilege.RequiredCapability()}, {Label: "recovery", Value: "the network record was restored"}}, Hint: fmt.Sprintf("retry stack destruction with '%s'", retry), Cause: err, Related: []error{executableErr}}
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network could not be deleted", Fields: []diagnostic.Field{{Label: "network", Value: cleanup.Network.Name}, {Label: "stage", Value: "remove network runtime"}, {Label: "recovery", Value: "the network record was restored"}}, Hint: "inspect the network runtime before retrying", Cause: err}
+}
+
+func (r *stackRuntime) InspectNetworkExports(ctx context.Context, config vmstack.Config) error {
+	if r.config.Store == nil || r.config.ExportObserver == nil {
+		return nil
+	}
+	networks, err := r.config.Store.ListNetworks(ctx)
+	if err != nil {
+		return err
+	}
+	wanted := make(map[string]struct{})
+	for localName, networkConfig := range config.Networks {
+		wanted[vmstack.NetworkName(localName, networkConfig)] = struct{}{}
+	}
+	for _, vm := range config.VMs {
+		for _, nic := range vm.NICs {
+			wanted[vmstack.NICNetworkName(nic.Network, config.Networks)] = struct{}{}
+		}
+	}
+	for _, value := range networks {
+		if value.Stack == config.Name {
+			wanted[value.Name] = struct{}{}
+		}
+	}
+	exports, err := r.config.Store.ListNetworkExports(ctx)
+	if err != nil {
+		return err
+	}
+	exportsByNetwork := make(map[string]domain.NetworkExport, len(exports))
+	for _, export := range exports {
+		exportsByNetwork[export.NetworkID] = export
+	}
+	for _, value := range networks {
+		if _, used := wanted[value.Name]; !used {
+			continue
+		}
+		export, exists := exportsByNetwork[value.ID]
+		if !exists || export.DesiredState != domain.ExportVisible {
+			continue
+		}
+		observeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		observed, observeErr := r.config.ExportObserver.Observe(observeCtx, value, export)
+		cancel()
+		if observeErr != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network export could not be inspected", Fields: []diagnostic.Field{{Label: "network", Value: value.Name}}, Cause: observeErr}
+		}
+		if observed == domain.ExportRuntimePresent || observed == domain.ExportRuntimeAttached {
+			continue
+		}
+		if r.config.Emit != nil {
+			if err := r.config.Emit(ctx, Event{Kind: EventNetworkExportDrift, Network: value.Name, State: string(observed)}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func privilegedStackCommand(stateDir string, arguments ...string) (string, error) {
+	executable, err := os.Executable()
+	if err != nil {
+		executable = "vm"
+	}
+	command := []string{"sudo", shellStackArgument(executable), "--state-dir", shellStackArgument(stateDir)}
+	for _, argument := range arguments {
+		command = append(command, shellStackArgument(argument))
+	}
+	return strings.Join(command, " "), err
+}
+
+func shellStackArgument(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n'\"") {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}

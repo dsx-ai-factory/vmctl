@@ -15,6 +15,7 @@ import (
 
 	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/domain"
+	vmstack "github.com/awrenn/vm/internal/stack"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -102,6 +103,41 @@ func TestInjectedRuntimeMachineRunReceivesTypedIntent(t *testing.T) {
 		t.Fatalf("request = %#v", received)
 	}
 	if stdout.String() != "running-id\n" || stderr.Len() != 0 {
+		t.Fatalf("stdout/stderr = %q/%q", stdout.String(), stderr.String())
+	}
+}
+
+func TestInjectedRuntimeStackStopReceivesTypedIntent(t *testing.T) {
+	stateDir := t.TempDir()
+	store := state.MustNew(stateDir)
+	stackPath := filepath.Join(t.TempDir(), "vm.yaml")
+	if err := os.WriteFile(stackPath, []byte("name: demo\nvms:\n  node: {image: demo/base}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var receivedConfig vmstack.Config
+	var receivedTargets []string
+	factory := app.RuntimeFactory(func(context.Context, app.Scope) (app.Runtime, error) {
+		return app.Runtime{
+			Store: store,
+			Stacks: app.StackService{Stop: func(_ context.Context, config vmstack.Config, targets []string) (vmstack.Result, error) {
+				receivedConfig = config
+				receivedTargets = append([]string(nil), targets...)
+				return vmstack.Result{ResourceIDs: []string{"stopped-id"}}, nil
+			}},
+			Close: store.Close,
+		}, nil
+	})
+	var stdout, stderr bytes.Buffer
+	command := NewWithRuntimeFactory(&stdout, &stderr, factory)
+	command.Reconciler = nil
+	code := command.Run(t.Context(), []string{"--state-dir", stateDir, "stack", "stop", "-f", stackPath, "node"})
+	if code != 0 {
+		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
+	}
+	if receivedConfig.Name != "demo" || !reflect.DeepEqual(receivedTargets, []string{"node"}) {
+		t.Fatalf("stack stop = %#v, %#v", receivedConfig, receivedTargets)
+	}
+	if stdout.String() != "stopped-id\n" || stderr.Len() != 0 {
 		t.Fatalf("stdout/stderr = %q/%q", stdout.String(), stderr.String())
 	}
 }

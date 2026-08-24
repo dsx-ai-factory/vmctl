@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/domain"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmstack "github.com/awrenn/vm/internal/stack"
@@ -172,9 +173,10 @@ func TestStackWarnsOnceWhenVisibleExportIsAbsent(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := New(&stdout, &stderr)
-	c.Store = store
-	c.Network = &fakeExportManager{runtime: domain.ExportRuntimeAbsent}
-	if err := c.warnStackExportDrift(t.Context(), vmstack.Config{Name: "lab"}); err != nil {
+	runtime := app.NewStackRuntime(app.StackRuntimeConfig{
+		Store: store, ExportObserver: &fakeExportManager{runtime: domain.ExportRuntimeAbsent}, Emit: c.emitApplicationEvent,
+	})
+	if err := runtime.InspectNetworkExports(t.Context(), vmstack.Config{Name: "lab"}); err != nil {
 		t.Fatal(err)
 	}
 	want := "warning: network \"provisioning\" was exported but its host veth is absent; run `vm network export provisioning` to repair it\n"

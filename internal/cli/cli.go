@@ -340,6 +340,9 @@ func (c *CLI) emitApplicationEvent(ctx context.Context, event app.Event) error {
 		return c.writeStderr("Pushing %s\n", event.Reference)
 	case app.EventImagePulling:
 		return c.writeStderr("Pulling %s\n", event.Reference)
+	case app.EventNetworkExportDrift:
+		return c.writeStderr("warning: network %q was exported but its host veth is %s; run `vm network export %s` to repair it\n",
+			event.Network, event.State, event.Network)
 	default:
 		return &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "application event is unsupported",
