@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
 	urfavecli "github.com/urfave/cli/v3"
 )
@@ -64,12 +65,13 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			return 0
 		}
 	}
+	service := c.completionApplicationService()
 	if args[len(args)-2] == "--network" {
-		networks, err := c.Store.ListNetworks(ctx)
+		response, err := service.Networks(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)
 		}
-		for _, network := range networks {
+		for _, network := range response.Networks {
 			if strings.HasPrefix(network.Name, prefix) {
 				c.printStdout(network.Name)
 			}
@@ -77,11 +79,11 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		return 0
 	}
 	if args[len(args)-2] == "--ip" {
-		networks, err := c.Store.ListNetworks(ctx)
+		response, err := service.Networks(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)
 		}
-		for _, network := range networks {
+		for _, network := range response.Networks {
 			candidate := network.Name + ":"
 			if strings.HasPrefix(candidate, prefix) {
 				c.printStdout(candidate)
@@ -91,33 +93,33 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 	}
 	switch args[0] {
 	case "start", "stop", "kill", "freeze", "unfreeze", "destroy", "clone", "shell", "health", "inspect", "logs":
-		machines, err := c.Store.List(ctx)
+		response, err := service.Machines(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)
 		}
-		for _, machine := range machines {
+		for _, machine := range response.Machines {
 			if strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
 				c.printStdout(machine.ID)
 			}
 		}
 	case "publish":
 		if len(args) == 3 && (args[1] == "list" || args[1] == "ls") {
-			machines, err := c.Store.List(ctx)
+			response, err := service.Machines(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
 			}
-			for _, machine := range machines {
+			for _, machine := range response.Machines {
 				if strings.HasPrefix(machine.Name, prefix) {
 					c.printStdout(machine.Name)
 				}
 			}
 		}
 	case "unpublish":
-		machines, err := c.Store.List(ctx)
+		response, err := service.Machines(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)
 		}
-		for _, machine := range machines {
+		for _, machine := range response.Machines {
 			for _, publication := range machine.Publications {
 				candidate := fmt.Sprintf("%d/%s", publication.HostPort, publication.Protocol)
 				if strings.HasPrefix(candidate, prefix) {
@@ -126,22 +128,22 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "run":
-		images, err := c.Store.ListImages(ctx)
+		response, err := service.Images(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)
 		}
-		for _, image := range images {
+		for _, image := range response.Images {
 			if image.Current && strings.HasPrefix(image.Tag, prefix) {
 				c.printStdout(image.Tag)
 			}
 		}
 	case "image":
 		if args[1] == "delete" || args[1] == "export" || args[1] == "push" {
-			images, err := c.Store.ListImages(ctx)
+			response, err := service.Images(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
 			}
-			for _, image := range images {
+			for _, image := range response.Images {
 				if strings.HasPrefix(strings.ToLower(image.Hash), strings.ToLower(prefix)) {
 					c.printStdout(image.Hash)
 				}
@@ -152,11 +154,11 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		}
 	case "network":
 		if len(args) == 4 && args[1] == "pair" && (args[2] == "offer" || args[2] == "accept" || args[2] == "complete") {
-			networks, err := c.Store.ListNetworks(ctx)
+			response, err := service.Networks(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
 			}
-			for _, network := range networks {
+			for _, network := range response.Networks {
 				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
 					c.printStdout(network.Name)
 				}
@@ -164,22 +166,22 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			return 0
 		}
 		if len(args) == 3 && (args[1] == "destroy" || args[1] == "export" || args[1] == "unexport" || args[1] == "inspect") {
-			networks, err := c.Store.ListNetworks(ctx)
+			response, err := service.Networks(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
 			}
-			for _, network := range networks {
+			for _, network := range response.Networks {
 				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
 					c.printStdout(network.Name)
 				}
 			}
 		}
 		if len(args) == 3 && (args[1] == "attach" || args[1] == "detach") {
-			networks, err := c.Store.ListNetworks(ctx)
+			response, err := service.Networks(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
 			}
-			for _, network := range networks {
+			for _, network := range response.Networks {
 				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
 					c.printStdout(network.Name)
 				}
@@ -187,11 +189,11 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			return 0
 		}
 		if len(args) == 4 && (args[1] == "attach" || args[1] == "detach") {
-			machines, err := c.Store.List(ctx)
+			response, err := service.Machines(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
 			}
-			for _, machine := range machines {
+			for _, machine := range response.Machines {
 				if strings.HasPrefix(machine.Name, prefix) || strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
 					c.printStdout(machine.Name)
 				}
@@ -199,6 +201,37 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		}
 	}
 	return 0
+}
+
+func (c *CLI) completionApplicationService() app.CompletionService {
+	var service app.CompletionService
+	if c.useRuntimeFactory {
+		service = c.application.Completion
+	} else {
+		service = app.NewCompletionService(app.CompletionServiceConfig{
+			ListMachines: c.Store.List, ListImages: c.Store.ListImages, ListNetworks: c.Store.ListNetworks,
+		})
+	}
+	if service.Machines == nil {
+		service.Machines = func(context.Context, app.CompletionRequest) (app.MachineCompletions, error) {
+			return app.MachineCompletions{}, unavailableCompletion("machines")
+		}
+	}
+	if service.Images == nil {
+		service.Images = func(context.Context, app.CompletionRequest) (app.ImageCompletions, error) {
+			return app.ImageCompletions{}, unavailableCompletion("images")
+		}
+	}
+	if service.Networks == nil {
+		service.Networks = func(context.Context, app.CompletionRequest) (app.NetworkCompletions, error) {
+			return app.NetworkCompletions{}, unavailableCompletion("networks")
+		}
+	}
+	return service
+}
+
+func unavailableCompletion(resource string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "completion capability is unavailable", Fields: []diagnostic.Field{{Label: "resource", Value: resource}}}
 }
 
 func (c *CLI) completeCommandNames(path []string, prefix string) bool {

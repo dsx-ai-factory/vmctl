@@ -67,15 +67,16 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 // store. Store is exposed temporarily while legacy CLI commands migrate to
 // named capabilities.
 type Runtime struct {
-	Store    *state.Store
-	Machines MachineService
-	Images   ImageService
-	Networks NetworkService
-	Pairing  PairingService
-	Stacks   StackService
-	Host     HostService
-	Daemon   DaemonService
-	Close    func() error
+	Store      *state.Store
+	Machines   MachineService
+	Images     ImageService
+	Networks   NetworkService
+	Pairing    PairingService
+	Stacks     StackService
+	Host       HostService
+	Daemon     DaemonService
+	Completion CompletionService
+	Close      func() error
 }
 
 type NetworkRuntime struct {
@@ -267,6 +268,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			RemoveResolved:    pairingResourceService.Remove,
 			DiscoverEndpoints: dependencies.PairEndpoints,
 		})
+		completion := NewCompletionService(CompletionServiceConfig{
+			ListMachines: store.List, ListImages: store.ListImages, ListNetworks: store.ListNetworks,
+		})
 		stackRuntime := NewStackRuntime(StackRuntimeConfig{
 			Store:                 store,
 			CreateNetwork:         networkResourceService.Create,
@@ -290,7 +294,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			StopResolved:      stackResourceService.Stop,
 			DownResolved:      stackResourceService.Down,
 		})
-		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Close: store.Close}, nil
+		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Close: store.Close}, nil
 	}
 }
 
