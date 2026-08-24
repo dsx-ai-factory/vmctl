@@ -7,11 +7,13 @@ import (
 	"testing"
 
 	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/state"
 )
 
 func TestRuntimeFactoryScopesMachineServiceToStore(t *testing.T) {
+	directory := t.TempDir()
 	factory := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})
-	runtime, err := factory(t.Context(), Scope{StateDir: t.TempDir(), WorkingDir: "/work"})
+	runtime, err := factory(t.Context(), Scope{StateDir: directory, WorkingDir: "/work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,7 +26,13 @@ func TestRuntimeFactoryScopesMachineServiceToStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := runtime.Store.Resolve(t.Context(), response.Machine.ID)
+	store := state.MustNew(directory)
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	stored, err := store.Resolve(t.Context(), response.Machine.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +54,8 @@ func TestRuntimeFactoryRequiresStateDirectory(t *testing.T) {
 
 func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 	factory := NewRuntimeFactory(RuntimeDependencies{})
-	first, err := factory(t.Context(), Scope{StateDir: t.TempDir()})
+	firstDirectory := t.TempDir()
+	first, err := factory(t.Context(), Scope{StateDir: firstDirectory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +64,8 @@ func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}()
-	second, err := factory(t.Context(), Scope{StateDir: t.TempDir()})
+	secondDirectory := t.TempDir()
+	second, err := factory(t.Context(), Scope{StateDir: secondDirectory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +78,13 @@ func TestRuntimeFactoryIsolatesScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := second.Store.Resolve(t.Context(), created.Machine.ID); err == nil {
+	secondStore := state.MustNew(secondDirectory)
+	defer func() {
+		if err := secondStore.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	if _, err := secondStore.Resolve(t.Context(), created.Machine.ID); err == nil {
 		t.Fatal("second scope resolved first scope's machine")
 	} else if !diagnostic.IsCode(err, diagnostic.CodeNotFound) {
 		t.Fatalf("second scope lookup error = %v", err)

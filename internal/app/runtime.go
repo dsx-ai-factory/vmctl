@@ -64,11 +64,9 @@ type EmitEvent func(context.Context, Event) error
 // RuntimeFactory opens one scoped application runtime.
 type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 
-// Runtime groups the typed application capabilities that share one state
-// store. Store is exposed temporarily while legacy CLI commands migrate to
-// named capabilities.
+// Runtime groups the typed application capabilities composed for one scope.
 type Runtime struct {
-	Store      *state.Store
+	StateDir   string
 	Machines   MachineService
 	Images     ImageService
 	Networks   NetworkService
@@ -305,7 +303,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			LookupEnv:        os.LookupEnv,
 			HostArchitecture: dependencies.HostArchitecture,
 		})
-		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Close: store.Close}, nil
+		return Runtime{StateDir: store.Dir(), Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Close: store.Close}, nil
 	}
 }
 

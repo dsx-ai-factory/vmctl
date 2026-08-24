@@ -29,7 +29,7 @@ func TestInjectedRuntimeFactoryReceivesScopeAndMachineIntent(t *testing.T) {
 	factory := app.RuntimeFactory(func(_ context.Context, scope app.Scope) (app.Runtime, error) {
 		receivedScope = scope
 		return app.Runtime{
-			Store: store,
+			StateDir: store.Dir(),
 			Machines: app.MachineService{Create: func(_ context.Context, request app.CreateMachineRequest) (app.CreateMachineResponse, error) {
 				receivedRequest = request
 				return app.CreateMachineResponse{Machine: domain.Machine{ID: "created-id", Name: request.Name}}, nil
@@ -80,7 +80,7 @@ func TestInjectedRuntimeMachineRunReceivesTypedIntent(t *testing.T) {
 			t.Fatal("runtime scope has no presentation event sink")
 		}
 		return app.Runtime{
-			Store: store,
+			StateDir: store.Dir(),
 			Machines: app.MachineService{Run: func(_ context.Context, request app.RunMachineRequest) (app.MachineResponse, error) {
 				received = request
 				return app.MachineResponse{Machine: domain.Machine{ID: "running-id", Name: request.Name}}, nil
@@ -119,7 +119,7 @@ func TestInjectedRuntimeStackStopReceivesTypedIntent(t *testing.T) {
 	var receivedTargets []string
 	factory := app.RuntimeFactory(func(context.Context, app.Scope) (app.Runtime, error) {
 		return app.Runtime{
-			Store: store,
+			StateDir: store.Dir(),
 			Stacks: app.StackService{Stop: func(_ context.Context, config vmstack.Config, targets []string) (app.StackResponse, error) {
 				receivedConfig = config
 				receivedTargets = append([]string(nil), targets...)

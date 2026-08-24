@@ -78,7 +78,7 @@ func (c *CLI) networkPairOffer(ctx context.Context, args []string, options pairO
 		if options.quiet || !interactive {
 			return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "advertised endpoint is required", Fields: []diagnostic.Field{{Label: "option", Value: "--advertise"}, {Label: "reason", Value: "input is non-interactive or quiet mode is enabled"}}, Hint: fmt.Sprintf("retry with '--advertise <IP>:%d'", options.listenPort)})
 		}
-		selected, err := c.selectEndpoint(options.listenPort)
+		selected, err := c.selectEndpoint(ctx, options.listenPort)
 		if err != nil {
 			return c.fail(err)
 		}
@@ -321,7 +321,7 @@ func (c *CLI) networkPairHint(ctx context.Context, args []string) int {
 
 func (c *CLI) printPairHint(hint pairing.RepairHint) {
 	pair, observation := hint.Status.Configuration, hint.Status.Runtime
-	stateDir := c.Store.Dir()
+	stateDir := c.stateDirectory()
 	switch hint.Action {
 	case pairing.HintCompleteExchange:
 		c.printStdoutf("pair %s: identity exchange is incomplete\n", pair.ID)
@@ -418,7 +418,7 @@ func (c *CLI) printPairRuntimeWarning(pair domain.NetworkPair, err error) {
 		return
 	}
 	c.printStderrf("warning: network pair %s is configured but its runtime is not active: %v\n", pair.ID, err)
-	c.printStderrf("  hint: run `sudo vm --state-dir %q network pair reconcile %s`\n", c.Store.Dir(), pair.ID)
+	c.printStderrf("  hint: run `sudo vm --state-dir %q network pair reconcile %s`\n", c.stateDirectory(), pair.ID)
 }
 
 func formatPairHandshake(value time.Time) string {
@@ -457,11 +457,16 @@ func (c *CLI) confirmFingerprint(fingerprint string) (bool, error) {
 	return input == "" || strings.EqualFold(input, fingerprint), nil
 }
 
-func (c *CLI) selectEndpoint(port int) (string, error) {
-	candidates, err := c.PairEndpoints.Discover(port)
+func (c *CLI) selectEndpoint(ctx context.Context, port int) (string, error) {
+	service := c.pairingApplicationService()
+	if service.Endpoints == nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair endpoint discovery capability is unavailable"}
+	}
+	response, err := service.Endpoints(ctx, app.ListPairEndpointsRequest{Port: port})
 	if err != nil {
 		return "", err
 	}
+	candidates := response.Candidates
 	if err := c.writeStderr("Select the endpoint the other host can reach:\n"); err != nil {
 		return "", err
 	}

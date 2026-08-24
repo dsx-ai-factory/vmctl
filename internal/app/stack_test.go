@@ -10,10 +10,12 @@ import (
 
 	"github.com/awrenn/vm/internal/domain"
 	vmstack "github.com/awrenn/vm/internal/stack"
+	"github.com/awrenn/vm/internal/state"
 )
 
 func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
-	runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
+	directory := t.TempDir()
+	runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: directory})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,11 +24,17 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}()
+	store := state.MustNew(directory)
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
 	image := domain.Image{
 		ID: "image-id", Tag: "demo/base", Hash: "sha256:base", Current: true,
 		Arch: "amd64", CPUs: 2, MemoryMiB: 2048,
 	}
-	if err := runtime.Store.AddImage(t.Context(), image); err != nil {
+	if err := store.AddImage(t.Context(), image); err != nil {
 		t.Fatal(err)
 	}
 	value := "worker"
@@ -48,7 +56,7 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	if resolved.Image.ID != image.ID || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value {
 		t.Fatalf("resolved machine = %#v", resolved)
 	}
-	machines, err := runtime.Store.List(t.Context())
+	machines, err := store.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -228,17 +228,11 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 	if c.RuntimeFactory == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "application runtime is unavailable"}
 	}
-	if c.application.Store != nil && c.applicationDir == stateDir {
-		c.Store = c.application.Store
-		c.initializeStateDependencies(c.Store)
+	if c.applicationOpen && c.applicationDir == stateDir {
 		return nil
 	}
 	if c.applicationOpen {
 		if err := c.closeApplicationRuntime(); err != nil {
-			return err
-		}
-	} else if c.Store != nil {
-		if err := c.Store.Close(); err != nil {
 			return err
 		}
 	}
@@ -253,7 +247,7 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 	if err != nil {
 		return err
 	}
-	if runtime.Store == nil {
+	if strings.TrimSpace(runtime.StateDir) == "" {
 		if runtime.Close != nil {
 			if closeErr := runtime.Close(); closeErr != nil {
 				return errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "application runtime did not provide state"}, closeErr)
@@ -262,10 +256,8 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "application runtime did not provide state"}
 	}
 	c.application = runtime
-	c.applicationDir = runtime.Store.Dir()
+	c.applicationDir = runtime.StateDir
 	c.applicationOpen = true
-	c.Store = runtime.Store
-	c.initializeStateDependencies(c.Store)
 	return nil
 }
 
@@ -298,6 +290,16 @@ func (c *CLI) initializeProcessApplication(ctx context.Context) error {
 	c.application = runtime
 	c.applicationOpen = true
 	return nil
+}
+
+func (c *CLI) stateDirectory() string {
+	if c.applicationDir != "" {
+		return c.applicationDir
+	}
+	if c.Store != nil {
+		return c.Store.Dir()
+	}
+	return ""
 }
 
 func (c *CLI) initializeStateDependencies(store *state.Store) {
@@ -392,24 +394,6 @@ func (c *CLI) tapOpen(_ context.Context, args []string) int {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "TAP device cannot be opened", Fields: []diagnostic.Field{{Label: "expected path", Value: "/dev/net/tun"}}, Hint: "run 'vm doctor' to inspect host permissions", Cause: err})
 	}
 	return 0
-}
-
-func (c *CLI) reconcileRuntimeState(ctx context.Context) error {
-	if c.Reconciler == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	if err := c.Reconciler.Reconcile(ctx); err != nil {
-		if diagnostic.Primary(err) != nil {
-			return err
-		}
-		if diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
-			return err
-		}
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
-	}
-	return nil
 }
 
 func (c *CLI) network(_ context.Context, args []string) int {
