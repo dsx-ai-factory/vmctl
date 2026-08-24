@@ -41,24 +41,27 @@ type CreateResolvedMachine func(context.Context, lifecycle.CreationRequest) (dom
 
 // MachineService groups machine application capabilities.
 type MachineService struct {
-	Create           CreateMachine
-	Run              RunMachine
-	List             ListMachines
-	Inspect          InspectMachine
-	Clone            CloneMachine
-	Start            StartMachine
-	Stop             ChangeMachineState
-	Restart          RestartMachine
-	Kill             ChangeMachineState
-	Freeze           ChangeMachineState
-	Unfreeze         ChangeMachineState
-	Destroy          DestroyMachines
-	Publish          PublishMachinePort
-	Unpublish        UnpublishMachinePort
-	ListPublications ListMachinePublications
-	Health           HealthMachines
-	Logs             OpenMachineLogs
-	Shell            OpenMachineShell
+	Create             CreateMachine
+	Run                RunMachine
+	List               ListMachines
+	Inspect            InspectMachine
+	Clone              CloneMachine
+	Start              StartMachine
+	Stop               ChangeMachineState
+	Restart            RestartMachine
+	Kill               ChangeMachineState
+	Freeze             ChangeMachineState
+	Unfreeze           ChangeMachineState
+	Destroy            DestroyMachines
+	Publish            PublishMachinePort
+	Unpublish          UnpublishMachinePort
+	ListPublications   ListMachinePublications
+	Health             HealthMachines
+	Logs               OpenMachineLogs
+	Shell              OpenMachineShell
+	AttachNetwork      AttachMachineNetwork
+	CheckDetachNetwork CheckMachineNetworkDetach
+	DetachNetwork      DetachMachineNetwork
 }
 
 // MachineNetworkValue is a typed network-scoped value obtained from command or
@@ -111,6 +114,9 @@ type MachineServiceConfig struct {
 	ObserveHealth            ObserveMachineHealth
 	OpenConsole              OpenResolvedMachineConsole
 	PrepareShell             PrepareResolvedMachineShell
+	AttachNetworkResolved    AttachResolvedMachineNetwork
+	DetachNetworkResolved    DetachResolvedMachineNetwork
+	DetachRequiresRestart    MachineNetworkDetachRequiresRestart
 	// AllowReadinessWithoutProbe supports an injected readiness implementation
 	// that does not depend on the machine's registered probe configuration.
 	AllowReadinessWithoutProbe bool
@@ -131,6 +137,8 @@ func NewMachineService(config MachineServiceConfig) MachineService {
 		Destroy: service.destroy, Publish: service.publish, Unpublish: service.unpublish,
 		ListPublications: service.listPublications, Health: service.health,
 		Logs: service.logs, Shell: service.shell,
+		AttachNetwork: service.attachNetwork, CheckDetachNetwork: service.checkDetachNetwork,
+		DetachNetwork: service.detachNetwork,
 	}
 }
 
