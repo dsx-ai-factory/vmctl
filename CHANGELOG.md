@@ -25,6 +25,8 @@ not part of the core compatibility promise.
   inferred tags, typed build arguments, and explicit build-before-up behavior.
 - Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
   DHCP, NAT, and PXE image recipes.
+- Apache-2.0 licensing with NVIDIA copyright notices and enforced SPDX headers
+  across first-party source and documentation.
 - Executable-owned Debian/Ubuntu host dependency installation with a scoped
   HashiCorp APT repository for required Packer.
 - Host-safe unit, recovery, race, vet, and build gates plus supplemental nested

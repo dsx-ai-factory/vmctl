@@ -62,6 +62,9 @@ just install-check-tools
 just check-ci
 ```
 
+That gate begins with `just check-license`'s Apache-2.0 header contract, then
+runs the internal, recovery, race, vet, and build checks. The GitHub workflow
+expands the same operations into separately named steps.
 The gosec gate requires every inline suppression to name the suppressed rule
 and explain why the flagged operation is safe. The one-time installer writes
 the pinned gosec and Staticcheck binaries under the ignored `build/tools/`

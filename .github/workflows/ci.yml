@@ -41,6 +41,9 @@ jobs:
       - name: Install static analysis tools
         run: just install-check-tools
 
+      - name: Check Apache-2.0 license headers
+        run: ./scripts/check-license-headers.sh
+
       - name: Run internal tests
         run: go test ./...
 

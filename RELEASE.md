@@ -22,7 +22,7 @@ state.
   table, [security policy](SECURITY.md), README release status, and installation
   documentation are current.
 - Run `just install-check-tools` once, then `just check-ci` on the intended
-  revision.
+  revision. This includes the Apache-2.0 source-header check.
 - Confirm every required GitHub check is green for that exact revision.
 - Build the candidate archives and exercise installation, `vm version`,
   full dependency setup, `vm doctor`, daemon setup, image import, and a basic

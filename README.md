@@ -34,7 +34,9 @@ remains tracked in the [release roadmap](TODO/release-and-compatibility.md).
 Until a release is published, treat `1.0.0` as a development version rather
 than a compatibility guarantee.
 
-The project is licensed under the [Apache License 2.0](LICENSE).
+The project is licensed under the [Apache License 2.0](LICENSE). First-party
+source and documentation carry SPDX identifiers, enforced by
+`just check-license` and the required GitHub workflow.
 The [version 1 compatibility policy](docs/compatibility.md) defines the core
 support boundary. NICo and all other examples build on `vm`; they are not core
 product surfaces or release gates.
