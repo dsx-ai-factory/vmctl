@@ -62,7 +62,7 @@ func TestNetworkExportAndHidePersistStableIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := &fakeExportManager{runtime: domain.ExportRuntimeAbsent}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, manager, nil
 	if code := c.Run(t.Context(), []string{"network", "export", "default"}); code != 0 {
 		t.Fatalf("export code = %d, stderr = %q", code, stderr.String())
@@ -110,7 +110,7 @@ func TestNetworkExportPermissionFailureRollsBackInitialIntent(t *testing.T) {
 	manager := &fakeExportManager{runtime: domain.ExportRuntimeAbsent, publishErr: &vmnetwork.HostPrivilegeError{
 		Network: network.Name, Operation: "publish host veth", Err: errors.New("operation not permitted"),
 	}}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, manager, nil
 	if code := c.Run(t.Context(), []string{"network", "export", network.Name}); code != 1 {
 		t.Fatalf("export code = %d, want 1", code)
@@ -142,7 +142,7 @@ func TestNetworkHidePermissionFailureKeepsVisibleIntent(t *testing.T) {
 	manager := &fakeExportManager{runtime: domain.ExportRuntimePresent, hideErr: &vmnetwork.HostPrivilegeError{
 		Network: network.Name, Operation: "withdraw host veth", Err: errors.New("operation not permitted"),
 	}}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, manager, nil
 	if code := c.Run(t.Context(), []string{"network", "unexport", network.Name}); code != 1 {
 		t.Fatalf("unexport code = %d, want 1", code)
@@ -172,7 +172,7 @@ func TestStackWarnsOnceWhenVisibleExportIsAbsent(t *testing.T) {
 	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	runtime := app.NewStackRuntime(app.StackRuntimeConfig{
 		Store: store, ExportObserver: &fakeExportManager{runtime: domain.ExportRuntimeAbsent}, Emit: c.emitApplicationEvent,
 	})
@@ -205,7 +205,7 @@ func TestNetworkObservationCommandsPreserveOutput(t *testing.T) {
 	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, &fakeExportManager{runtime: domain.ExportRuntimeAttached}, nil
 
 	if code := c.Run(t.Context(), []string{"network", "list"}); code != 0 {
@@ -252,7 +252,7 @@ func TestNetworkInspectRendersObservationDiagnosticExactly(t *testing.T) {
 	if err := store.AddNetworkExport(t.Context(), export); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, &fakeExportManager{observeErr: errors.New("observe failed")}, nil
 	if code := c.Run(t.Context(), []string{"network", "inspect", network.Name}); code != 1 {
 		t.Fatalf("network inspect code = %d", code)

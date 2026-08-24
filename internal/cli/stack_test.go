@@ -49,7 +49,7 @@ type contextCheckingReadyWaiter struct {
 
 func TestStackGuestRestartConfirmationListsAllMachinesOnce(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Stdin = strings.NewReader("yes\n")
 	confirmed, err := c.confirmStackGuestRestarts([]string{"control", "worker"})
 	if err != nil || !confirmed {
@@ -98,7 +98,7 @@ vms:
 
 	runtime := &contextTrackingBackend{}
 	ready := &contextCheckingReadyWaiter{backend: runtime}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
 	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
@@ -149,7 +149,7 @@ vms:
 		t.Fatal(err)
 	}
 	builder := &countingImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Builder = builder
 	c.Reconciler = nil
@@ -203,7 +203,7 @@ vms:
 	}
 	reconciled := false
 	builder := &countingImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Builder = builder
 	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
@@ -264,7 +264,7 @@ vms:
 		t.Fatal(err)
 	}
 	builder := &countingImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Builder = builder
 	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
@@ -326,7 +326,7 @@ vms:
 	}
 	builder := &countingImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true}}
 	ready := &fakeReadyWaiter{}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Builder = builder
 	c.Disk = fakeDiskCloner{path: "/machine/disk.qcow2"}
@@ -468,7 +468,7 @@ vms:
 	if err := store.AddNetwork(t.Context(), domain.Network{ID: "shared-network-id", Name: "shared", Bridge: "vmbshared", MTU: 1500, Stack: "provider"}); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = store
 	builder := &countingImageBuilder{image: domain.Image{DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
 	c.Builder = builder
@@ -527,7 +527,7 @@ vms:
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Reconciler = nil
 
@@ -566,7 +566,7 @@ func TestStackDownReportsExactPrivilegedRetryForRetainedNamespace(t *testing.T) 
 	if err := store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, Stack: "demo"}); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store, c.Network, c.Reconciler = store, privilegeFailingNetwork{}, nil
 	if code := c.Run(t.Context(), []string{"stack", "down", "--force", "-f", configPath}); code != 1 {
 		t.Fatalf("stack down code = %d, want 1", code)
@@ -613,7 +613,7 @@ func TestStackDownReportsNetworkPairDependency(t *testing.T) {
 	if err := store.AddNetworkPair(t.Context(), pair); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store, c.Reconciler = store, nil
 	if code := c.Run(t.Context(), []string{"stack", "down", "-f", configPath}); code != 1 {
 		t.Fatalf("stack down code = %d, want 1", code)
@@ -654,7 +654,7 @@ vms:
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"stack", "validate", "-f", configPath}); code != 0 {
@@ -682,7 +682,7 @@ func TestStackValidateDoesNotReconcileRuntimeState(t *testing.T) {
 		t.Fatal(err)
 	}
 	reconciled := false
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
 		reconciled = true
 		return nil
@@ -702,7 +702,7 @@ func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte("name: demo\nvms:\n  node: {image: demo/base}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", Image: "demo/base", Stack: "demo", State: domain.MachineStopped}); err != nil {

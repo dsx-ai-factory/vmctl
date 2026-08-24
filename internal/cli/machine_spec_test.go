@@ -34,7 +34,7 @@ vms:
 	}
 
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
@@ -81,7 +81,7 @@ vms:
 	}
 
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
@@ -142,7 +142,7 @@ func comparableMachineSpec(machine domain.Machine) comparableResolvedMachine {
 
 func TestCreateWithoutImageUsesPlatformResources(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"create", "--name", "node"}); code != 0 {
@@ -159,7 +159,7 @@ func TestCreateWithoutImageUsesPlatformResources(t *testing.T) {
 
 func TestCreateUsesHostArchitectureAndNormalizesOverride(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.HostArchitecture = "arm64"
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
@@ -195,7 +195,7 @@ vms:
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.HostArchitecture = "amd64"
 	c.Store = state.MustNew(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
@@ -224,7 +224,7 @@ vms:
 
 func TestRunResourceDiagnosticRemainsRuntimeError(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.AddImage(t.Context(), domain.Image{
@@ -249,7 +249,7 @@ func TestRunResourceDiagnosticRemainsRuntimeError(t *testing.T) {
 
 func TestCreateRejectsRemovedProfileOption(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"create", "--name", "router", "--profile", "test/router"}); code != 2 {
@@ -266,7 +266,7 @@ func TestCreateRejectsRemovedProfileOption(t *testing.T) {
 
 func TestProfileCommandIsRemoved(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	if code := c.Run(t.Context(), []string{"profile"}); code != 2 {
 		t.Fatalf("profile code = %d, stderr = %q", code, stderr.String())
@@ -297,7 +297,7 @@ vms:
 	}
 
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}

@@ -29,30 +29,8 @@ func (c *CLI) networkPair(_ context.Context, args []string) int {
 	return c.usageFail(unknownSubcommand("network pair", args[0], "offer, accept, complete, decode, endpoints, list, inspect, hint, reconcile, cancel, or remove"))
 }
 
-func (c *CLI) pairService() pairing.PairingService {
-	service := pairing.NewService(c.Store, c.PairRuntime)
-	service.EndpointCheck = c.PairEndpointCheck
-	return service
-}
-
 func (c *CLI) pairingApplicationService() app.PairingService {
-	if c.useRuntimeFactory {
-		return c.application.Pairing
-	}
-	resource := c.pairService()
-	var discover app.DiscoverPairEndpoints
-	if c.PairEndpoints != nil {
-		discover = c.PairEndpoints.Discover
-	}
-	return app.NewPairingService(app.PairingServiceConfig{
-		ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) { return c.resolveNetwork(ctx, target) },
-		ResolvePair:    c.Store.NetworkPair,
-		OfferResolved:  resource.Offer, AcceptResolved: resource.Accept,
-		CompleteResolved: resource.Complete, ListResolved: resource.List,
-		InspectResolved: resource.Inspect, HintResolved: resource.Hint,
-		ReconcileResolved: resource.Reconcile, CancelResolved: resource.Cancel,
-		RemoveResolved: resource.Remove, DiscoverEndpoints: discover,
-	})
+	return c.application.Pairing
 }
 
 type pairOfferOptions struct {

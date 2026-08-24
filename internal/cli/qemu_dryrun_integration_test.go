@@ -71,7 +71,7 @@ func TestCLIQEMUFailureBeforeEffectLeavesRealStateUnchanged(t *testing.T) {
 func runWithDryQEMU(t *testing.T, stateDir string, client *qemudryrun.Client, args ...string) (string, string, int) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	command := New(&stdout, &stderr)
+	command := newTestCLI(&stdout, &stderr)
 	command.Backend = qemubackend.NewWithClient(client)
 	command.Network = nil
 	code := command.Run(t.Context(), append([]string{"--state-dir", stateDir}, args...))

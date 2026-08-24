@@ -14,7 +14,7 @@ import (
 
 func TestCreatePersistsOrderedMultiNICConfiguration(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	stateDir := t.TempDir()
 	c.Store = state.MustNew(stateDir)
 	c.Reconciler = nil

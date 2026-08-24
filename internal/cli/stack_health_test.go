@@ -99,7 +99,7 @@ func TestStackPSWithoutCheckPerformsNoProbeIO(t *testing.T) {
 	dir := t.TempDir()
 	configPath := writeHealthStack(t, dir, "node")
 	runner := &stackHealthProbeRunner{}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
@@ -128,7 +128,7 @@ func TestStackPSCheckReportsOwnedMachinesInNameOrderAndPersistsObservations(t *t
 		"beta":    {Status: domain.ProbeUnhealthy, Detail: "HTTP 503\nnot ready"},
 		"epsilon": {Status: domain.ProbeUnavailable, Detail: "provider unavailable"},
 	}}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
@@ -188,7 +188,7 @@ func TestStackPSCheckQuietIsStableAndUsesBoundedConcurrency(t *testing.T) {
 	}
 	configPath := writeHealthStack(t, dir, names...)
 	runner := &stackHealthProbeRunner{observations: observations, delay: 20 * time.Millisecond}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil
@@ -222,7 +222,7 @@ func TestStackPSCheckOverallTimeout(t *testing.T) {
 		observations: map[string]domain.ProbeObservation{"slow": {Status: domain.ProbeHealthy}},
 		delay:        time.Minute,
 	}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(filepath.Join(dir, "state"))
 	c.Probes = runner
 	c.Reconciler = nil

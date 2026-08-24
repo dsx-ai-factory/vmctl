@@ -30,7 +30,7 @@ func TestCLINetworkExportLifecycleUsesDryIPWithRealState(t *testing.T) {
 
 	for _, command := range [][]string{{"network", "export", network.Name}, {"network", "unexport", network.Name}} {
 		var stdout, stderr bytes.Buffer
-		cli := New(&stdout, &stderr)
+		cli := newTestCLI(&stdout, &stderr)
 		cli.Store, cli.Network, cli.NetworkExports, cli.Reconciler = store, runtimes.Attachments, runtimes.Exports, nil
 		if code := cli.Run(t.Context(), command); code != 0 || stderr.Len() != 0 {
 			t.Fatalf("vm %v = code %d, stdout %q, stderr %q", command, code, stdout.String(), stderr.String())
@@ -63,7 +63,7 @@ func TestCLIIPFailureBeforeEffectRollsBackIntentAndNamespace(t *testing.T) {
 	client := ipdry.New()
 	client.AddFault(ipdry.Fault{Operation: toolip.OperationPublishExport, Point: ipdry.BeforeEffect, Err: errors.New("simulated veth failure")})
 	var stdout, stderr bytes.Buffer
-	cli := New(&stdout, &stderr)
+	cli := newTestCLI(&stdout, &stderr)
 	cli.Store = store
 	runtimes := vmnetwork.NewRuntimeServicesWithClients(store, client, wgdry.New())
 	cli.Network, cli.NetworkExports = runtimes.Attachments, runtimes.Exports

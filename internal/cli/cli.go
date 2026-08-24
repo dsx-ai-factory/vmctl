@@ -10,133 +10,44 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/backend"
-	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
-	vmbuild "github.com/awrenn/vm/internal/build"
 	"github.com/awrenn/vm/internal/buildinfo"
 	toolip "github.com/awrenn/vm/internal/clients/ip"
-	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	vmimage "github.com/awrenn/vm/internal/image"
-	vmnetwork "github.com/awrenn/vm/internal/network"
-	"github.com/awrenn/vm/internal/pairing"
-	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/projectconfig"
-	"github.com/awrenn/vm/internal/readiness"
-	vmreconcile "github.com/awrenn/vm/internal/reconcile"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/vmd"
-	"github.com/awrenn/vm/internal/vsock"
 )
 
 type CLI struct {
-	Stdout            io.Writer
-	Stderr            io.Writer
-	stdout            *trackedWriter
-	stderr            *trackedWriter
-	command           string
-	arguments         []string
-	Store             *state.Store
-	Backend           backend.VM
-	Console           backend.ConsoleOpener
-	Network           vmnetwork.Manager
-	NetworkExports    vmnetwork.ExportManager
-	Builder           vmimage.Builder
-	Disk              disk.Cloner
-	Dialer            readiness.Dialer
-	Ready             ReadyWaiter
-	Probes            ProbeRunner
-	ShellSSH          toolssh.Client
-	Stdin             io.Reader
-	Reconciler        RuntimeReconciler
-	PairRuntime       pairing.Runtime
-	PairEndpoints     pairing.EndpointDiscoverer
-	PairEndpointCheck pairing.EndpointAvailabilityChecker
-	HostSetup         HostSetupManager
-	HostReadiness     HostReadinessInspector
-	DaemonSetup       UserDaemonSetupManager
-	DaemonServer      UserDaemonServer
-	HostArchitecture  string
-	BuildInfo         buildinfo.Info
-	networkRuntimes   *vmnetwork.RuntimeServices
-	RuntimeFactory    app.RuntimeFactory
-	application       app.Runtime
-	applicationDir    string
-	applicationOpen   bool
-	useRuntimeFactory bool
-}
-
-type ReadyWaiter interface {
-	Wait(context.Context, domain.Machine) error
-}
-
-type ProbeRunner interface {
-	Check(context.Context, domain.Machine, string) (domain.ProbeObservation, error)
-	Wait(context.Context, domain.Machine, string) (domain.ProbeObservation, error)
-}
-
-type RuntimeReconciler interface {
-	Reconcile(context.Context) error
-}
-
-type runtimeReconcilerFunc func(context.Context) error
-
-func (fn runtimeReconcilerFunc) Reconcile(ctx context.Context) error { return fn(ctx) }
-
-type deferredNetworkManager struct{}
-
-var defaultNetworkManager vmnetwork.Manager = deferredNetworkManager{}
-
-func (deferredNetworkManager) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
-	return domain.NetworkAttachment{}, errors.New("network manager used before state initialization")
-}
-
-func (deferredNetworkManager) Release(context.Context, domain.NetworkAttachment) error {
-	return errors.New("network manager used before state initialization")
-}
-
-func (deferredNetworkManager) Destroy(context.Context, domain.Network) error {
-	return errors.New("network manager used before state initialization")
+	Stdout          io.Writer
+	Stderr          io.Writer
+	stdout          *trackedWriter
+	stderr          *trackedWriter
+	command         string
+	arguments       []string
+	Stdin           io.Reader
+	BuildInfo       buildinfo.Info
+	RuntimeFactory  app.RuntimeFactory
+	application     app.Runtime
+	applicationDir  string
+	applicationOpen bool
 }
 
 func New(stdout, stderr io.Writer) *CLI {
-	runtimeDir := defaultQEMURuntimeDir()
-	dialer := vsock.Dialer{}
-	qemuBackend := qemubackend.New(runtimeDir)
 	trackedStdout := newTrackedWriter(stdout)
 	trackedStderr := newTrackedWriter(stderr)
-	c := &CLI{
+	return &CLI{
 		Stdin: os.Stdin, Stdout: trackedStdout, Stderr: trackedStderr,
 		stdout: trackedStdout, stderr: trackedStderr,
-		HostArchitecture: runtime.GOARCH,
-		BuildInfo:        buildinfo.Current(),
-		Backend:          qemuBackend, Console: qemuBackend,
-		Network: defaultNetworkManager,
-		Builder: vmbuild.NewPacker(), Disk: disk.NewCloner(toolqemuimg.NewLive()),
-		Dialer: dialer, ShellSSH: toolssh.NewLive(os.Stdin, trackedStdout, trackedStderr),
-		PairEndpoints:     pairing.HostEndpointDiscoverer{},
-		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
+		BuildInfo: buildinfo.Current(),
 	}
-	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
-		var observers []vmreconcile.RuntimeObserver
-		if observer, ok := c.Backend.(vmreconcile.RuntimeObserver); ok {
-			observers = append(observers, observer)
-		}
-		reconciler := vmreconcile.New(c.Store, c.Network, observers...)
-		return reconciler.Reconcile(ctx)
-	})
-	return c
 }
 
 // NewWithRuntimeFactory constructs a CLI that opens application services
@@ -145,16 +56,7 @@ func New(stdout, stderr io.Writer) *CLI {
 func NewWithRuntimeFactory(stdout, stderr io.Writer, factory app.RuntimeFactory) *CLI {
 	c := New(stdout, stderr)
 	c.RuntimeFactory = factory
-	c.useRuntimeFactory = true
 	return c
-}
-
-func defaultQEMURuntimeDir() string {
-	base := os.Getenv("XDG_RUNTIME_DIR")
-	if base == "" {
-		return ""
-	}
-	return filepath.Join(base, "vm")
 }
 
 func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
@@ -166,10 +68,6 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	defer func() {
 		if c.applicationOpen {
 			if err := c.closeApplicationRuntime(); err != nil && exitCode == 0 {
-				exitCode = c.fail(err)
-			}
-		} else if c.Store != nil {
-			if err := c.Store.Close(); err != nil && exitCode == 0 {
 				exitCode = c.fail(err)
 			}
 		}
@@ -207,21 +105,10 @@ func (c *CLI) initializeState(ctx context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
-	if c.useRuntimeFactory {
-		return c.initializeApplicationRuntime(ctx, requested.Dir())
+	if err := requested.Close(); err != nil {
+		return err
 	}
-	if c.Store != nil && c.Store.Dir() == requested.Dir() {
-		c.initializeStateDependencies(c.Store)
-		return nil
-	}
-	if c.Store != nil {
-		if err := c.Store.Close(); err != nil {
-			return err
-		}
-	}
-	c.Store = requested
-	c.initializeStateDependencies(requested)
-	return nil
+	return c.initializeApplicationRuntime(ctx, requested.Dir())
 }
 
 func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string) error {
@@ -293,48 +180,7 @@ func (c *CLI) initializeProcessApplication(ctx context.Context) error {
 }
 
 func (c *CLI) stateDirectory() string {
-	if c.applicationDir != "" {
-		return c.applicationDir
-	}
-	if c.Store != nil {
-		return c.Store.Dir()
-	}
-	return ""
-}
-
-func (c *CLI) initializeStateDependencies(store *state.Store) {
-	previous := c.networkRuntimes
-	runtimes := vmnetwork.NewRuntimeServices(store)
-	c.networkRuntimes = &runtimes
-	if c.Network == defaultNetworkManager || previous != nil && c.Network == previous.Attachments {
-		c.Network = runtimes.Attachments
-	}
-	if c.NetworkExports == nil || previous != nil && c.NetworkExports == previous.Exports {
-		c.NetworkExports = runtimes.Exports
-	}
-	if c.PairRuntime == nil || previous != nil && c.PairRuntime == previous.Pairs {
-		c.PairRuntime = runtimes.Pairs
-	}
-	if c.Probes == nil {
-		c.Probes = defaultProbeRunner(c.Dialer, store.Dir(), c.probeWarning)
-		return
-	}
-	switch runner := c.Probes.(type) {
-	case vmprobe.Runner:
-		setSSHProbeStateDir(runner, store.Dir())
-		c.Probes = runner
-	case *vmprobe.Runner:
-		setSSHProbeStateDir(*runner, store.Dir())
-	}
-}
-
-func defaultProbeRunner(dialer readiness.Dialer, dir string, warn func(error) error) vmprobe.Runner {
-	return vmprobe.Runner{Providers: map[string]vmprobe.Provider{
-		"ssh":         vmprobe.SSHProvider{Dialer: dialer, StateDir: dir, SSH: toolssh.NewLive(nil, nil, nil)},
-		"guest-agent": vmprobe.GuestAgentProvider{},
-		"http":        vmprobe.HTTPProvider{Dialer: dialer},
-		"cloud-init":  vmprobe.CloudInitProvider{},
-	}, Warn: warn}
+	return c.applicationDir
 }
 
 func (c *CLI) probeWarning(err error) error {
@@ -371,15 +217,6 @@ func (c *CLI) emitApplicationEvent(ctx context.Context, event app.Event) error {
 			Fields: []diagnostic.Field{{Label: "event kind", Value: string(event.Kind)}},
 		}
 	}
-}
-
-func setSSHProbeStateDir(runner vmprobe.Runner, dir string) {
-	provider, ok := runner.Providers["ssh"].(vmprobe.SSHProvider)
-	if !ok {
-		return
-	}
-	provider.StateDir = dir
-	runner.Providers["ssh"] = provider
 }
 
 func (c *CLI) tapOpen(_ context.Context, args []string) int {
@@ -466,19 +303,6 @@ func (c *CLI) networkDestroy(ctx context.Context, args []string) int {
 	}
 	c.printStdout(response.Network.ID)
 	return 0
-}
-
-func (c *CLI) ensureDefaultNetwork(ctx context.Context) (domain.Network, error) {
-	id, err := identifier.New()
-	if err != nil {
-		return domain.Network{}, err
-	}
-	network := domain.Network{ID: id, Name: "default", Bridge: vmnetwork.BridgeNameForID(id), MTU: 1500, CreatedAt: time.Now().UTC()}
-	return c.Store.EnsureDefaultNetwork(ctx, network)
-}
-
-func (c *CLI) networkService() vmnetwork.NetworkService {
-	return vmnetwork.NewNetworkService(c.Store, c.Network)
 }
 
 func (c *CLI) list(ctx context.Context, args []string, quiet bool) int {

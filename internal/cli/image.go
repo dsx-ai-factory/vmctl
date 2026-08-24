@@ -13,8 +13,6 @@ import (
 	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	vmimage "github.com/awrenn/vm/internal/image"
-	"github.com/awrenn/vm/internal/ociregistry"
 )
 
 func (c *CLI) buildImage(ctx context.Context, args []string, tag, parent string, rawArguments []string, commandName string) int {
@@ -180,29 +178,6 @@ func (c *CLI) imagesPrune(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) imageService() vmimage.ImageService {
-	return vmimage.NewImageService(c.Store, c.machineService(), c.Builder)
-}
-
 func (c *CLI) imageApplicationService() app.ImageService {
-	if c.useRuntimeFactory {
-		return c.application.Images
-	}
-	resource := c.imageService()
-	credentials := ociregistry.NewCredentialService()
-	transfer := c.registryTransferService()
-	var reconcile app.ReconcileRuntime
-	if c.Reconciler != nil {
-		reconcile = c.Reconciler.Reconcile
-	}
-	return app.NewImageService(app.ImageServiceConfig{
-		BuildResolved: resource.Build, ListResolved: c.Store.ListImages,
-		Resolve: c.Store.ResolveImage, ResolveChain: c.Store.ResolveImageChain,
-		DeleteResolved: resource.Delete, PruneResolved: resource.Prune,
-		ExportResolved: resource.Export, ImportResolved: resource.Import,
-		LoginResolved: credentials.Login, LogoutResolved: credentials.Logout,
-		PushResolved: transfer.Push, PullResolved: transfer.Pull,
-		Emit:      c.emitApplicationEvent,
-		Reconcile: reconcile,
-	})
+	return c.application.Images
 }

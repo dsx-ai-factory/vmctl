@@ -11,15 +11,6 @@ import (
 	"github.com/awrenn/vm/internal/host"
 )
 
-type HostSetupManager interface {
-	Dependencies(context.Context, bool, bool) error
-	Setup(context.Context, host.SetupOptions) error
-}
-
-type HostReadinessInspector interface {
-	Inspect(context.Context) (host.ReadinessReport, error)
-}
-
 func (c *CLI) host(_ context.Context, args []string) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("host command", "vm host", "vm host <deps|setup> [options]"))
@@ -28,22 +19,7 @@ func (c *CLI) host(_ context.Context, args []string) int {
 }
 
 func (c *CLI) hostApplicationService() app.HostService {
-	if c.useRuntimeFactory {
-		return c.application.Host
-	}
-	var dependencies app.RunHostDependencies
-	var setup app.RunHostSetup
-	if c.HostSetup != nil {
-		dependencies = c.HostSetup.Dependencies
-		setup = c.HostSetup.Setup
-	}
-	var inspect app.RunHostInspection
-	if c.HostReadiness != nil {
-		inspect = c.HostReadiness.Inspect
-	}
-	return app.NewHostService(app.HostServiceConfig{
-		DependenciesResolved: dependencies, SetupResolved: setup, InspectResolved: inspect,
-	})
+	return c.application.Host
 }
 
 func (c *CLI) hostDeps(ctx context.Context, args []string, install, buildTools bool) int {

@@ -175,7 +175,7 @@ func (c *CLI) harness() *urfavecli.Command {
 					Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path after '--state-dir='"}},
 				}}
 			}
-			if c.useRuntimeFactory && usesProcessApplication(c.arguments) {
+			if usesProcessApplication(c.arguments) {
 				if err := c.initializeProcessApplication(ctx); err != nil {
 					return ctx, &commandExit{code: 1, cause: err}
 				}
@@ -190,9 +190,6 @@ func (c *CLI) harness() *urfavecli.Command {
 					return ctx, &commandExit{code: 2, cause: err}
 				}
 				stateDir = config.StateDir
-			}
-			if stateDir == "" && c.Store != nil {
-				stateDir = c.Store.Dir()
 			}
 			if stateDir == "" {
 				var err error

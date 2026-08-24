@@ -117,6 +117,7 @@ type DaemonServiceFactory func(Scope) DaemonService
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
 	Backend           backend.VM
+	Console           backend.ConsoleOpener
 	Disk              lifecycle.MachineDisk
 	Network           NetworkRuntimeFactory
 	Reconciler        ReconcilerFactory
@@ -130,8 +131,11 @@ type RuntimeDependencies struct {
 	Daemon            DaemonServiceFactory
 	DialVsock         DialVsock
 	HostArchitecture  string
-	NewID             func() (string, error)
-	Now               func() time.Time
+	// AllowReadinessWithoutProbe records that the injected readiness adapter
+	// can wait without a declarative guest probe.
+	AllowReadinessWithoutProbe bool
+	NewID                      func() (string, error)
+	Now                        func() time.Time
 }
 
 // NewRuntimeFactory returns a factory that opens a store and composes the
@@ -187,7 +191,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		pairingResourceService := pairing.NewService(store, networkRuntime.Pairs)
 		pairingResourceService.EndpointCheck = dependencies.PairEndpointCheck
 		var openConsole OpenResolvedMachineConsole
-		if console, ok := dependencies.Backend.(backend.ConsoleOpener); ok {
+		if dependencies.Console != nil {
+			openConsole = dependencies.Console.OpenConsole
+		} else if console, ok := dependencies.Backend.(backend.ConsoleOpener); ok {
 			openConsole = console.OpenConsole
 		}
 		var prepareShell PrepareResolvedMachineShell
@@ -200,31 +206,32 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 				return network.Resolve(ctx, store, name)
 			},
-			CreateResolved:           resourceService.Create,
-			ListResolved:             store.List,
-			CloneResolved:            resourceService.Clone,
-			StartResolved:            resourceService.Start,
-			StopResolved:             resourceService.Stop,
-			RestartResolved:          resourceService.Restart,
-			KillResolved:             resourceService.Kill,
-			FreezeResolved:           resourceService.Freeze,
-			UnfreezeResolved:         resourceService.Unfreeze,
-			DestroyResolved:          resourceService.Destroy,
-			PublishResolved:          resourceService.Publish,
-			UnpublishResolved:        resourceService.Unpublish,
-			ListPublicationsResolved: resourceService.ListPublications,
-			WaitReady:                waitReady,
-			ObserveHealth:            observeHealth,
-			OpenConsole:              openConsole,
-			PrepareShell:             prepareShell,
-			AttachNetworkResolved:    resourceService.AttachNetwork,
-			DetachNetworkResolved:    resourceService.DetachNetwork,
-			DetachRequiresRestart:    resourceService.NetworkDetachRequiresRestart,
-			Emit:                     scope.Emit,
-			Reconcile:                reconcile,
-			HostArchitecture:         dependencies.HostArchitecture,
-			NewID:                    dependencies.NewID,
-			Now:                      dependencies.Now,
+			CreateResolved:             resourceService.Create,
+			ListResolved:               store.List,
+			CloneResolved:              resourceService.Clone,
+			StartResolved:              resourceService.Start,
+			StopResolved:               resourceService.Stop,
+			RestartResolved:            resourceService.Restart,
+			KillResolved:               resourceService.Kill,
+			FreezeResolved:             resourceService.Freeze,
+			UnfreezeResolved:           resourceService.Unfreeze,
+			DestroyResolved:            resourceService.Destroy,
+			PublishResolved:            resourceService.Publish,
+			UnpublishResolved:          resourceService.Unpublish,
+			ListPublicationsResolved:   resourceService.ListPublications,
+			WaitReady:                  waitReady,
+			ObserveHealth:              observeHealth,
+			OpenConsole:                openConsole,
+			PrepareShell:               prepareShell,
+			AttachNetworkResolved:      resourceService.AttachNetwork,
+			DetachNetworkResolved:      resourceService.DetachNetwork,
+			DetachRequiresRestart:      resourceService.NetworkDetachRequiresRestart,
+			Emit:                       scope.Emit,
+			Reconcile:                  reconcile,
+			HostArchitecture:           dependencies.HostArchitecture,
+			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
+			NewID:                      dependencies.NewID,
+			Now:                        dependencies.Now,
 		})
 		images := NewImageService(ImageServiceConfig{
 			BuildResolved:  imageResourceService.Build,
@@ -300,11 +307,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
 				return network.Resolve(ctx, store, target)
 			},
-			ListMachines:     store.List,
-			ObserveHealth:    observeHealth,
-			Reconcile:        reconcile,
-			LookupEnv:        os.LookupEnv,
-			HostArchitecture: dependencies.HostArchitecture,
+			ListMachines:               store.List,
+			ObserveHealth:              observeHealth,
+			Reconcile:                  reconcile,
+			LookupEnv:                  os.LookupEnv,
+			HostArchitecture:           dependencies.HostArchitecture,
+			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 		})
 		return Runtime{StateDir: store.Dir(), Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: store.Close}, nil
 	}

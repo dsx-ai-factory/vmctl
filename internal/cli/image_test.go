@@ -43,7 +43,7 @@ func (b *argumentImageBuilder) Build(ctx context.Context, _ string, variables ma
 
 func TestNestedImageBuildPassesRepeatableArguments(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	builder := &argumentImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
 	c.Builder = builder
@@ -57,7 +57,7 @@ func TestNestedImageBuildPassesRepeatableArguments(t *testing.T) {
 
 func TestImageBuildRejectsRepeatedArgumentWithoutRevealingValue(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	builder := &argumentImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64"}}
 	c.Builder = builder
@@ -91,7 +91,7 @@ func TestImageCommandAliases(t *testing.T) {
 	for _, args := range [][]string{{"image"}, {"images"}, {"image", "list"}, {"images", "list"}, {"image", "ls"}, {"images", "ls"}} {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			c := New(&stdout, &stderr)
+			c := newTestCLI(&stdout, &stderr)
 			c.Reconciler = nil
 			if code := c.Run(t.Context(), append([]string{"--state-dir", stateDir}, args...)); code != 0 {
 				t.Fatalf("Run(%q) code = %d, stderr = %q", args, code, stderr.String())
@@ -105,7 +105,7 @@ func TestImageCommandAliases(t *testing.T) {
 
 func TestImageLayersListsRootToTop(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	rootPath := filepath.Join(t.TempDir(), "root.qcow2")
 	childPath := filepath.Join(t.TempDir(), "child.qcow2")
@@ -141,7 +141,7 @@ func TestImageLayersListsRootToTop(t *testing.T) {
 
 func TestBuildImagesAndRun(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
@@ -179,7 +179,7 @@ func TestBuildImagesAndRun(t *testing.T) {
 
 func TestRunReadinessTimeoutStartsAfterMachineCreation(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	c.Backend, c.Network, c.Reconciler = &fakeVMBackend{}, nil, nil
@@ -211,7 +211,7 @@ func TestRunRejectsNonPositiveReadinessTimeoutBeforeMutation(t *testing.T) {
 	for _, value := range []string{"0s", "-1s"} {
 		t.Run(value, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			c := New(&stdout, &stderr)
+			c := newTestCLI(&stdout, &stderr)
 			c.Store = state.MustNew(t.TempDir())
 			cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
 			backend := &fakeVMBackend{}
@@ -249,7 +249,7 @@ func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 	configDirectory := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", configDirectory)
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	c.Stdin = strings.NewReader("sensitive-token\n")
 	if code := c.Run(t.Context(), []string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 0 {
@@ -290,7 +290,7 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 
 	t.Run("invalid reference", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		c := New(&stdout, &stderr)
+		c := newTestCLI(&stdout, &stderr)
 		c.Reconciler = nil
 		if code := c.Run(t.Context(), []string{"image", "push", "base", "team/image:v1"}); code != 2 {
 			t.Fatalf("code = %d", code)
@@ -308,7 +308,7 @@ func TestImageRegistryDiagnosticsAreExact(t *testing.T) {
 	t.Run("multiline secret", func(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 		var stdout, stderr bytes.Buffer
-		c := New(&stdout, &stderr)
+		c := newTestCLI(&stdout, &stderr)
 		c.Reconciler = nil
 		c.Stdin = strings.NewReader("first\nsecond\n")
 		if code := c.Run(t.Context(), []string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 2 {
@@ -348,7 +348,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 
 	var pushOut, pushErr bytes.Buffer
-	pusher := New(&pushOut, &pushErr)
+	pusher := newTestCLI(&pushOut, &pushErr)
 	pusher.Reconciler = nil
 	if code := pusher.Run(t.Context(), []string{"--state-dir", sourceDirectory, "image", "push", want.Tag, reference}); code != 0 {
 		t.Fatalf("push code = %d, stderr = %q", code, pushErr.String())
@@ -362,7 +362,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 
 	var pullOut, pullErr bytes.Buffer
-	puller := New(&pullOut, &pullErr)
+	puller := newTestCLI(&pullOut, &pullErr)
 	puller.Reconciler = nil
 	if code := puller.Run(t.Context(), []string{"--state-dir", destinationDirectory, "image", "pull", reference, "--tag", "copied/worker"}); code != 0 {
 		t.Fatalf("pull code = %d, stderr = %q", code, pullErr.String())
@@ -386,7 +386,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 
 func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	now := time.Now()
 	artifactDir := t.TempDir()
@@ -501,7 +501,7 @@ func TestImageListDisplaysArtifactSizes(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", stateDir, "images", "list"}); code != 0 {
 		t.Fatalf("images list code = %d, stderr = %q", code, stderr.String())
@@ -517,7 +517,7 @@ func TestImageListDisplaysArtifactSizes(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	c = New(&stdout, &stderr)
+	c = newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", stateDir, "images", "list", "--quiet"}); code != 0 {
 		t.Fatalf("images list --quiet code = %d, stderr = %q", code, stderr.String())
@@ -533,7 +533,7 @@ func TestImageListDisplaysArtifactSizes(t *testing.T) {
 
 func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	artifact := filepath.Join(t.TempDir(), "shared.qcow2")
 	if err := os.WriteFile(artifact, []byte("disk"), 0o600); err != nil {
@@ -564,7 +564,7 @@ func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 
 func TestImageQuietListFeedsBulkDelete(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	for index, image := range []domain.Image{
 		{ID: "aa000000-0000-4000-8000-000000000000", Tag: "one"},
@@ -594,7 +594,7 @@ func TestImageQuietListFeedsBulkDelete(t *testing.T) {
 
 func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	c.Network = nil
@@ -676,7 +676,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	}
 	artifact := filepath.Join(t.TempDir(), "base.vmi")
 	var exportOut, exportErr bytes.Buffer
-	exporter := New(&exportOut, &exportErr)
+	exporter := newTestCLI(&exportOut, &exportErr)
 	exporter.Reconciler = nil
 	if code := exporter.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "demo/base", "--output", artifact}); code != 0 {
 		t.Fatalf("export code = %d, stderr = %q", code, exportErr.String())
@@ -685,7 +685,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 		t.Fatalf("export output = %q", exportOut.String())
 	}
 	var importOut, importErr bytes.Buffer
-	importer := New(&importOut, &importErr)
+	importer := newTestCLI(&importOut, &importErr)
 	importer.Reconciler = nil
 	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
 		t.Fatalf("import code = %d, stderr = %q", code, importErr.String())
@@ -706,7 +706,7 @@ func TestImageExportImportRoundTripAndIdempotency(t *testing.T) {
 	}
 	importOut.Reset()
 	importErr.Reset()
-	importer = New(&importOut, &importErr)
+	importer = newTestCLI(&importOut, &importErr)
 	importer.Reconciler = nil
 	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--tag", "copied/base"}); code != 0 {
 		t.Fatalf("idempotent import code = %d, stderr = %q", code, importErr.String())
@@ -740,14 +740,14 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 	_ = makeImage(destinationDir, "existing", "base", "existing")
 	artifact := filepath.Join(t.TempDir(), "wanted.vmi")
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "base", "--output", artifact}); code != 0 {
 		t.Fatalf("export failed: %s", stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	c = New(&stdout, &stderr)
+	c = newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact}); code == 0 {
 		t.Fatal("import moved existing name without --replace")
@@ -757,7 +757,7 @@ func TestImageImportRequiresReplaceForExistingName(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	c = New(&stdout, &stderr)
+	c = newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", artifact, "--replace"}); code != 0 {
 		t.Fatalf("replace import failed: %s", stderr.String())
@@ -784,13 +784,13 @@ func TestImageExportImportStreamsContainNoStatusBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stream, stderr bytes.Buffer
-	exporter := New(&stream, &stderr)
+	exporter := newTestCLI(&stream, &stderr)
 	exporter.Reconciler = nil
 	if code := exporter.Run(t.Context(), []string{"--state-dir", sourceDir, "image", "export", "stream/base", "--output", "-"}); code != 0 {
 		t.Fatalf("stream export failed: %s", stderr.String())
 	}
 	var stdout bytes.Buffer
-	importer := New(&stdout, &stderr)
+	importer := newTestCLI(&stdout, &stderr)
 	importer.Stdin = bytes.NewReader(stream.Bytes())
 	importer.Reconciler = nil
 	if code := importer.Run(t.Context(), []string{"--state-dir", destinationDir, "image", "import", "-"}); code != 0 {

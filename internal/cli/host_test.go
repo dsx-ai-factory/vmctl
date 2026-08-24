@@ -51,7 +51,7 @@ func TestHostCommandClassifiesUnexpectedBackendError(t *testing.T) {
 		fmt.Errorf("inspect custom backend: %w", errors.New("protocol response 57")),
 		&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cleanup failed"},
 	)}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.HostSetup = backend
 
 	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "host", "deps"}); code != 1 {
@@ -67,7 +67,7 @@ func TestSecondaryInvalidInputFailureDoesNotChangeOperationalExitCode(t *testing
 	var stdout, stderr bytes.Buffer
 	primary := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host backend is unavailable"}
 	secondary := &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "cleanup input was invalid"}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.HostSetup = &fakeHostSetup{err: diagnostic.WithRelated(primary, secondary)}
 
 	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "host", "deps"}); code != 1 {
@@ -81,7 +81,7 @@ func TestSecondaryInvalidInputFailureDoesNotChangeOperationalExitCode(t *testing
 func TestHostDepsAndSetupDispatch(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	backend := &fakeHostSetup{}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.HostSetup = backend
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"host", "deps", "--install", "--build-tools"}); code != 0 {
@@ -100,7 +100,7 @@ func TestHostDepsAndSetupDispatch(t *testing.T) {
 
 func TestDoctorRendersServiceReportAndDiagnostic(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.HostReadiness = fakeHostReadiness{
 		report: host.ReadinessReport{Checks: []host.Check{
 			{Name: "linux", Required: true, OK: true, Detail: "host operating system is linux"},
@@ -127,7 +127,7 @@ func TestDoctorRendersServiceReportAndDiagnostic(t *testing.T) {
 
 func TestDoctorDelegatesSuccessfulInspection(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.HostReadiness = fakeHostReadiness{report: host.ReadinessReport{
 		Ready:  true,
 		Checks: []host.Check{{Name: "linux", Required: true, OK: true, Detail: "host operating system is linux"}},

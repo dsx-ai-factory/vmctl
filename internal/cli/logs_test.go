@@ -60,7 +60,7 @@ func TestLogsPrintsManagedSerialConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", State: domain.MachineStopped}); err != nil {
@@ -86,7 +86,7 @@ func TestLogsPrintsManagedSerialConsole(t *testing.T) {
 
 func TestLogsRequiresExactlyOneMachine(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 
 	if code := c.Run(t.Context(), []string{"logs"}); code != 2 {
@@ -107,7 +107,7 @@ func TestLogsFollowStreamsAppendedSerialOutputUntilCanceled(t *testing.T) {
 	}
 	stdout := &synchronizedBuffer{written: make(chan struct{}, 1)}
 	var stderr bytes.Buffer
-	c := New(stdout, &stderr)
+	c := newTestCLI(stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", State: domain.MachineRunning}); err != nil {
@@ -152,7 +152,7 @@ func TestLogsFollowStreamsAppendedSerialOutputUntilCanceled(t *testing.T) {
 func TestLogsRetainsConsoleCloseFailure(t *testing.T) {
 	closeErr := errors.New("console close failed")
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node"}); err != nil {

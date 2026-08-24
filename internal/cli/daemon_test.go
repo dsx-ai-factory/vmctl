@@ -34,7 +34,7 @@ func TestSetupUninstallCommandRemovesUserDaemon(t *testing.T) {
 	setup := &fakeDaemonSetup{uninstallResult: vmd.UninstallResult{
 		UnitPath: "/home/user/.config/systemd/user/vm-daemon.service", Removed: true,
 	}}
-	command := New(&stdout, &stderr)
+	command := newTestCLI(&stdout, &stderr)
 	command.DaemonSetup = setup
 	if code := command.Run(t.Context(), []string{"setup", "--uninstall"}); code != 0 {
 		t.Fatalf("setup uninstall code = %d, stderr = %q", code, stderr.String())
@@ -70,7 +70,7 @@ func TestSetupCommandRegistersUserDaemon(t *testing.T) {
 		UnitPath:   "/home/user/.config/systemd/user/vm-daemon.service",
 		Executable: "/usr/local/bin/vm", SocketPath: "/run/user/1000/vm/daemon.sock",
 	}}
-	command := New(&stdout, &stderr)
+	command := newTestCLI(&stdout, &stderr)
 	command.DaemonSetup = setup
 	if code := command.Run(t.Context(), []string{"--state-dir", t.TempDir(), "setup"}); code != 0 {
 		t.Fatalf("setup code = %d, stderr = %q", code, stderr.String())
@@ -90,7 +90,7 @@ func TestSetupCommandRegistersUserDaemon(t *testing.T) {
 func TestDaemonCommandRunsForegroundServer(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	server := &fakeDaemonServer{}
-	command := New(&stdout, &stderr)
+	command := newTestCLI(&stdout, &stderr)
 	command.DaemonServer = server
 	if code := command.Run(t.Context(), []string{"--state-dir", t.TempDir(), "daemon"}); code != 0 {
 		t.Fatalf("daemon code = %d, stderr = %q", code, stderr.String())
@@ -103,7 +103,7 @@ func TestDaemonCommandRunsForegroundServer(t *testing.T) {
 func TestDaemonCommandCanOmitHostPowerListener(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	server := &fakeDaemonServer{}
-	command := New(&stdout, &stderr)
+	command := newTestCLI(&stdout, &stderr)
 	command.DaemonServer = server
 	if code := command.Run(t.Context(), []string{"--state-dir", t.TempDir(), "daemon", "--command-only"}); code != 0 {
 		t.Fatalf("daemon code = %d, stderr = %q", code, stderr.String())
@@ -115,7 +115,7 @@ func TestDaemonCommandCanOmitHostPowerListener(t *testing.T) {
 
 func TestDaemonCommandsRejectArguments(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	command := New(&stdout, &stderr)
+	command := newTestCLI(&stdout, &stderr)
 	if code := command.Run(t.Context(), []string{"--state-dir", t.TempDir(), "setup", "extra"}); code != 2 {
 		t.Fatalf("setup code = %d, want 2", code)
 	}

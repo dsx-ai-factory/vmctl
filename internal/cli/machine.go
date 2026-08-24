@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -19,11 +17,7 @@ import (
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identity"
-	"github.com/awrenn/vm/internal/lifecycle"
-	vmnetwork "github.com/awrenn/vm/internal/network"
 	vmprobe "github.com/awrenn/vm/internal/probe"
-	vmshell "github.com/awrenn/vm/internal/shell"
 )
 
 type runOptions struct {
@@ -240,23 +234,6 @@ func (c *CLI) inspect(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) saveObservation(ctx context.Context, target string, observation domain.ProbeObservation) error {
-	_, err := c.Store.Update(ctx, target, func(machine *domain.Machine) error {
-		if machine.Runtime == nil || observation.BootID != machine.Runtime.BootID {
-			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "probe result is stale", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "probe", Value: observation.Kind}, {Label: "reason", Value: "machine runtime changed during the probe"}}, Hint: "run the probe again"}
-		}
-		copy := observation
-		copy.Detail = vmprobe.BoundDetail(copy.Detail)
-		if observation.Kind == "health" {
-			machine.HealthObservation = &copy
-		} else {
-			machine.ReadinessObservation = &copy
-		}
-		return nil
-	})
-	return err
-}
-
 func (c *CLI) vsockConnect(ctx context.Context, args []string) (exitCode int) {
 	if len(args) != 2 {
 		return 2
@@ -283,13 +260,7 @@ func (c *CLI) vsockConnect(ctx context.Context, args []string) (exitCode int) {
 }
 
 func (c *CLI) vsockApplicationService() app.VsockService {
-	if c.useRuntimeFactory {
-		return c.application.Vsock
-	}
-	if c.Dialer == nil {
-		return app.VsockService{}
-	}
-	return app.NewVsockService(c.Dialer.DialContext)
+	return c.application.Vsock
 }
 
 func (c *CLI) lifecycle(ctx context.Context, command string, args []string) int {
@@ -347,10 +318,6 @@ func (c *CLI) restart(ctx context.Context, args []string, force bool) int {
 	return 0
 }
 
-func (c *CLI) machineService() lifecycle.MachineService {
-	return lifecycle.NewMachineService(c.Store, c.Disk, c.Backend, c.Network)
-}
-
 type createOptions struct {
 	name        string
 	networks    []string
@@ -397,90 +364,7 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 }
 
 func (c *CLI) machineApplicationService() app.MachineService {
-	if c.useRuntimeFactory {
-		return c.application.Machines
-	}
-	resourceService := c.machineService()
-	var reconcile app.ReconcileRuntime
-	if c.Reconciler != nil {
-		reconcile = c.Reconciler.Reconcile
-	}
-	var waitReady app.WaitMachineReady
-	if c.Ready != nil {
-		waitReady = func(waitCtx, _ context.Context, machine domain.Machine) error {
-			return c.Ready.Wait(waitCtx, machine)
-		}
-	} else if c.Probes != nil {
-		waitReady = func(waitCtx, saveCtx context.Context, machine domain.Machine) error {
-			observation, waitErr := c.Probes.Wait(waitCtx, machine, "readiness")
-			if saveErr := c.saveObservation(saveCtx, machine.ID, observation); saveErr != nil {
-				return saveErr
-			}
-			return waitErr
-		}
-	}
-	var observeHealth app.ObserveMachineHealth
-	if c.Probes != nil {
-		observeHealth = func(probeCtx, saveCtx context.Context, machine domain.Machine, wait bool) (domain.ProbeObservation, error) {
-			var observation domain.ProbeObservation
-			var probeErr error
-			if wait {
-				observation, probeErr = c.Probes.Wait(probeCtx, machine, "health")
-			} else {
-				observation, probeErr = c.Probes.Check(probeCtx, machine, "health")
-			}
-			if saveErr := c.saveObservation(saveCtx, machine.ID, observation); saveErr != nil {
-				if probeErr != nil {
-					return observation, diagnostic.WithRelated(probeErr, saveErr)
-				}
-				return observation, saveErr
-			}
-			return observation, probeErr
-		}
-	}
-	prepareShell := func(ctx context.Context, machine domain.Machine, remoteCommand []string) (app.MachineShellSession, error) {
-		sshIdentity, err := identity.Ensure(ctx, filepath.Join(c.Store.Dir(), "ssh"))
-		if err != nil {
-			return nil, err
-		}
-		executable, err := os.Executable()
-		if err != nil {
-			return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm executable path could not be determined", Hint: "retry using the repository-built vm executable", Cause: err}
-		}
-		command := append([]string(nil), remoteCommand...)
-		return func(sessionCtx context.Context, _ io.Reader, _, _ io.Writer) error {
-			client := vmshell.Client{VMExecutable: executable, Identity: sshIdentity, SSH: c.ShellSSH}
-			return client.Open(sessionCtx, machine, command)
-		}, nil
-	}
-	var openConsole app.OpenResolvedMachineConsole
-	if c.Console != nil {
-		openConsole = c.Console.OpenConsole
-	}
-	return app.NewMachineService(app.MachineServiceConfig{
-		ResolveImage: c.Store.ResolveImage, ResolveMachine: c.Store.Resolve,
-		ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
-			return vmnetwork.Resolve(ctx, c.Store, name)
-		},
-		CreateResolved: resourceService.Create, ListResolved: c.Store.List,
-		CloneResolved: resourceService.Clone, StartResolved: resourceService.Start,
-		StopResolved: resourceService.Stop, RestartResolved: resourceService.Restart,
-		KillResolved: resourceService.Kill, FreezeResolved: resourceService.Freeze,
-		UnfreezeResolved: resourceService.Unfreeze, DestroyResolved: resourceService.Destroy,
-		PublishResolved: resourceService.Publish, UnpublishResolved: resourceService.Unpublish,
-		ListPublicationsResolved:   resourceService.ListPublications,
-		WaitReady:                  waitReady,
-		ObserveHealth:              observeHealth,
-		OpenConsole:                openConsole,
-		PrepareShell:               prepareShell,
-		AttachNetworkResolved:      resourceService.AttachNetwork,
-		DetachNetworkResolved:      resourceService.DetachNetwork,
-		DetachRequiresRestart:      resourceService.NetworkDetachRequiresRestart,
-		AllowReadinessWithoutProbe: c.Ready != nil,
-		Emit:                       c.emitApplicationEvent,
-		Reconcile:                  reconcile,
-		HostArchitecture:           c.HostArchitecture,
-	})
+	return c.application.Machines
 }
 
 func machineNetworkValues(values []string) []app.MachineNetworkValue {

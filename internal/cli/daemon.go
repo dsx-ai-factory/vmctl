@@ -8,44 +8,10 @@ import (
 
 	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/vmd"
 )
 
-type UserDaemonSetupManager interface {
-	Install(context.Context) (vmd.SetupResult, error)
-	Uninstall(context.Context) (vmd.UninstallResult, error)
-}
-
-type UserDaemonServer interface {
-	Serve(context.Context) error
-}
-
-type commandOnlyDaemonServer interface {
-	ServeCommands(context.Context) error
-}
-
 func (c *CLI) daemonApplicationService() app.DaemonService {
-	if c.useRuntimeFactory {
-		return c.application.Daemon
-	}
-	var install app.InstallDaemonResolved
-	var uninstall app.UninstallDaemonResolved
-	if c.DaemonSetup != nil {
-		install = c.DaemonSetup.Install
-		uninstall = c.DaemonSetup.Uninstall
-	}
-	var serve app.ServeDaemonResolved
-	var serveCommands app.ServeDaemonResolved
-	if c.DaemonServer != nil {
-		serve = c.DaemonServer.Serve
-		if commandServer, ok := c.DaemonServer.(commandOnlyDaemonServer); ok {
-			serveCommands = commandServer.ServeCommands
-		}
-	}
-	return app.NewDaemonService(app.DaemonServiceConfig{
-		InstallResolved: install, UninstallResolved: uninstall,
-		ServeResolved: serve, ServeCommandsResolved: serveCommands,
-	})
+	return c.application.Daemon
 }
 
 func (c *CLI) setupDaemon(ctx context.Context, args []string, uninstall bool) int {

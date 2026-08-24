@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/buildinfo"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
@@ -23,7 +24,6 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	vmnetwork "github.com/awrenn/vm/internal/network"
-	vmprobe "github.com/awrenn/vm/internal/probe"
 	"github.com/awrenn/vm/internal/state"
 	urfavecli "github.com/urfave/cli/v3"
 )
@@ -195,7 +195,7 @@ func (r *fakeProbeRunner) Wait(ctx context.Context, machine domain.Machine, kind
 
 func TestRunPropagatesCanceledContext(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	var observed error
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
 		observed = ctx.Err()
@@ -217,7 +217,7 @@ func TestRunPropagatesCanceledContext(t *testing.T) {
 
 func TestRunClassifiesReconciliationDeadline(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
 		return fmt.Errorf("reconcile deadline: %w", context.DeadlineExceeded)
 	})
@@ -233,7 +233,7 @@ func TestRunClassifiesReconciliationDeadline(t *testing.T) {
 
 func TestRuntimeReconciliationPreservesStructuredDiagnostic(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "stale machine runtime could not be reconciled",
@@ -257,7 +257,7 @@ func TestRuntimeReconciliationPreservesStructuredDiagnostic(t *testing.T) {
 func TestSuccessfulCommandFailsWhenStandardOutputCannotBeWritten(t *testing.T) {
 	writeErr := errors.New("closed output")
 	var stderr bytes.Buffer
-	c := New(failingWriter{err: writeErr}, &stderr)
+	c := newTestCLI(failingWriter{err: writeErr}, &stderr)
 
 	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "version"}); code != 1 {
 		t.Fatalf("Run() code = %d, want 1", code)
@@ -270,7 +270,7 @@ func TestSuccessfulCommandFailsWhenStandardOutputCannotBeWritten(t *testing.T) {
 
 func TestStructuredFailureStillHidesSensitiveCause(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "custom backend is unavailable",
@@ -300,7 +300,7 @@ func TestEveryVisibleCommandHelpFailsWhenOutputCannotBeWritten(t *testing.T) {
 			walk(path, command.Commands)
 		}
 	}
-	walk(nil, New(io.Discard, io.Discard).harness().Commands)
+	walk(nil, newTestCLI(io.Discard, io.Discard).harness().Commands)
 	paths = append(paths, nil)
 
 	for _, path := range paths {
@@ -311,7 +311,7 @@ func TestEveryVisibleCommandHelpFailsWhenOutputCannotBeWritten(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var stderr bytes.Buffer
 			cause := errors.New("closed output")
-			c := New(failingWriter{err: cause}, &stderr)
+			c := newTestCLI(failingWriter{err: cause}, &stderr)
 			args := []string{"--state-dir", t.TempDir()}
 			args = append(args, path...)
 			args = append(args, "--help")
@@ -327,7 +327,7 @@ func TestEveryVisibleCommandHelpFailsWhenOutputCannotBeWritten(t *testing.T) {
 
 func TestHelp(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := New(&stdout, &stderr).Run(t.Context(), []string{"help"})
+	code := newTestCLI(&stdout, &stderr).Run(t.Context(), []string{"help"})
 	if code != 0 {
 		t.Fatalf("code = %d, want 0", code)
 	}
@@ -343,7 +343,7 @@ func TestHelp(t *testing.T) {
 }
 
 func TestEveryListCommandHasLSAlias(t *testing.T) {
-	root := New(io.Discard, io.Discard).harness()
+	root := newTestCLI(io.Discard, io.Discard).harness()
 	found := 0
 	var visit func([]string, *urfavecli.Command)
 	visit = func(path []string, command *urfavecli.Command) {
@@ -377,43 +377,37 @@ func TestDefaultQEMURuntimeDirUsesXDGRuntimeDir(t *testing.T) {
 	}
 }
 
-func TestNewDefersStateDependentServicesUntilEffectivePathIsResolved(t *testing.T) {
+func TestNewDefersApplicationRuntimeUntilEffectivePathIsResolved(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
-	if c.Store != nil {
-		t.Fatalf("New initialized store before parsing command options: %q", c.Store.Dir())
+	called := false
+	var received app.Scope
+	factory := func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+		called = true
+		received = scope
+		return app.Runtime{
+			StateDir: scope.StateDir,
+			Machines: app.MachineService{List: func(context.Context, app.ListMachinesRequest) (app.ListMachinesResponse, error) {
+				return app.ListMachinesResponse{}, nil
+			}},
+			Close: func() error { return nil },
+		}, nil
 	}
-	if c.networkRuntimes != nil {
-		t.Fatal("New initialized network runtimes before parsing command options")
+	c := NewWithRuntimeFactory(&stdout, &stderr, factory)
+	if called {
+		t.Fatal("New opened the application runtime before command options were parsed")
 	}
-	if c.Probes != nil {
-		t.Fatalf("New initialized state-dependent probes before parsing command options: %T", c.Probes)
-	}
-
 	dir := filepath.Join(t.TempDir(), "selected-state")
-	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", dir, "list"}); code != 0 {
 		t.Fatalf("list code = %d, stderr = %q", code, stderr.String())
 	}
-	if c.Store == nil || c.Store.Dir() != dir {
-		t.Fatalf("initialized store = %#v, want path %q", c.Store, dir)
-	}
-	if c.networkRuntimes == nil {
-		t.Fatal("state-dependent network runtimes were not initialized")
-	}
-	runner, ok := c.Probes.(vmprobe.Runner)
-	if !ok {
-		t.Fatalf("probe runner type = %T", c.Probes)
-	}
-	provider := runner.Providers["ssh"].(vmprobe.SSHProvider)
-	if provider.StateDir != dir {
-		t.Fatalf("SSH probe state dir = %q, want %q", provider.StateDir, dir)
+	if !called || received.StateDir != dir {
+		t.Fatalf("runtime called = %t, scope state dir = %q, want %q", called, received.StateDir, dir)
 	}
 }
 
 func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	dirty := false
 	c.BuildInfo = buildinfo.Info{Version: "1.0.0", Revision: "abc123", BuildTime: "2026-08-22T12:00:00Z", Dirty: &dirty}
 	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
@@ -430,7 +424,7 @@ func TestHarnessDispatchesVersionOnce(t *testing.T) {
 
 func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	dirty := true
 	c.BuildInfo = buildinfo.Info{Version: "1.0.0", Revision: "abc123", BuildTime: "2026-08-22T12:00:00Z", Dirty: &dirty}
 
@@ -448,7 +442,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 
 func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	dirty := false
 	c.BuildInfo = buildinfo.Info{Version: "1.0.0", Revision: "abc123", BuildTime: "2026-08-22T12:00:00Z", Dirty: &dirty}
 
@@ -466,7 +460,7 @@ func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 
 func TestHarnessRejectsUnknownVersionFormat(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := New(&stdout, &stderr).Run(t.Context(), []string{"version", "--format", "yaml"})
+	code := newTestCLI(&stdout, &stderr).Run(t.Context(), []string{"version", "--format", "yaml"})
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
@@ -489,7 +483,7 @@ func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			if code := New(&stdout, &stderr).Run(t.Context(), test.args); code != 0 {
+			if code := newTestCLI(&stdout, &stderr).Run(t.Context(), test.args); code != 0 {
 				t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 			}
 			for _, want := range test.want {
@@ -507,7 +501,7 @@ func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 func TestHarnessAcceptsGlobalOptionAfterCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	dir := filepath.Join(t.TempDir(), ".state")
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 
 	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--state-dir", dir}); code != 0 {
@@ -526,7 +520,7 @@ func TestHarnessDispatchesCommandOnce(t *testing.T) {
 	builder := &countingImageBuilder{image: domain.Image{
 		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024,
 	}}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Builder = builder
 	c.Reconciler = nil
@@ -542,7 +536,7 @@ func TestHarnessDispatchesCommandOnce(t *testing.T) {
 func TestHarnessBuildFromPassesSelectedParent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	builder := &countingImageBuilder{image: domain.Image{Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Builder = builder
 	c.Reconciler = nil
@@ -564,7 +558,7 @@ func TestHarnessBuildFromPassesSelectedParent(t *testing.T) {
 
 func TestEmptyStateDirOptionIsStructured(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run(t.Context(), []string{"--state-dir=", "--help"}); code != 2 {
+	if code := newTestCLI(&stdout, &stderr).Run(t.Context(), []string{"--state-dir=", "--help"}); code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
 	want := "vm: state directory path is required\n" +
@@ -578,7 +572,7 @@ func TestEmptyStateDirOptionIsStructured(t *testing.T) {
 func TestShellRunsInlineCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	ssh := sshdry.New()
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.ShellSSH = ssh
 	c.Reconciler = nil
@@ -616,7 +610,7 @@ func TestShellReturnsRemoteCommandExitCode(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	ssh := sshdry.New()
 	ssh.AddOutcome(sshdry.Outcome{Operation: toolssh.OperationOpen, Result: toolssh.Result{ExitCode: 23}})
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.ShellSSH = ssh
 	c.Reconciler = nil
@@ -635,7 +629,7 @@ func TestShellReturnsRemoteCommandExitCode(t *testing.T) {
 func TestStateDirOverride(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	dir := filepath.Join(t.TempDir(), ".state")
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 
 	if code := c.Run(t.Context(), []string{"--state-dir", dir, "create", "--name", "node"}); code != 0 {
@@ -644,24 +638,6 @@ func TestStateDirOverride(t *testing.T) {
 	if c.Store.Dir() != dir {
 		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), dir)
 	}
-	manager, ok := c.Network.(*vmnetwork.AttachmentService)
-	if !ok {
-		t.Fatalf("network manager type = %T", c.Network)
-	}
-	if manager.Store.Dir() != dir {
-		t.Fatalf("network store dir = %q, want %q", manager.Store.Dir(), dir)
-	}
-	runner, ok := c.Probes.(vmprobe.Runner)
-	if !ok {
-		t.Fatalf("probe runner type = %T", c.Probes)
-	}
-	sshProvider, ok := runner.Providers["ssh"].(vmprobe.SSHProvider)
-	if !ok {
-		t.Fatalf("SSH probe provider type = %T", runner.Providers["ssh"])
-	}
-	if sshProvider.StateDir != dir {
-		t.Fatalf("SSH probe state dir = %q, want %q", sshProvider.StateDir, dir)
-	}
 	if _, err := state.MustNew(dir).Resolve(t.Context(), "node"); err != nil {
 		t.Fatalf("resolve node from overridden state: %v", err)
 	}
@@ -669,7 +645,7 @@ func TestStateDirOverride(t *testing.T) {
 
 func TestStateDirOverrideRequiresPath(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run(t.Context(), []string{"--state-dir"}); code != 2 {
+	if code := newTestCLI(&stdout, &stderr).Run(t.Context(), []string{"--state-dir"}); code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
 	want := "vm: state directory path is required\n" +
@@ -682,7 +658,7 @@ func TestStateDirOverrideRequiresPath(t *testing.T) {
 
 func TestCommandIsRequired(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	if code := New(&stdout, &stderr).Run(t.Context(), nil); code != 2 {
+	if code := newTestCLI(&stdout, &stderr).Run(t.Context(), nil); code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
 	want := "vm: command required\n" +
@@ -697,7 +673,7 @@ func TestRelativeStateDirIsCanonicalized(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", ".state", "create", "--name", "node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
@@ -705,11 +681,6 @@ func TestRelativeStateDirIsCanonicalized(t *testing.T) {
 	want := filepath.Join(root, ".state")
 	if c.Store.Dir() != want {
 		t.Fatalf("store dir = %q, want %q", c.Store.Dir(), want)
-	}
-	runner := c.Probes.(vmprobe.Runner)
-	provider := runner.Providers["ssh"].(vmprobe.SSHProvider)
-	if provider.StateDir != want {
-		t.Fatalf("SSH probe state dir = %q, want %q", provider.StateDir, want)
 	}
 }
 
@@ -725,7 +696,7 @@ func TestProjectConfigStateDir(t *testing.T) {
 	t.Chdir(child)
 
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"create", "--name", "project-node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
@@ -748,7 +719,7 @@ func TestStateDirFlagOverridesProjectConfig(t *testing.T) {
 	override := filepath.Join(project, "flag-state")
 
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", override, "create", "--name", "flag-node"}); code != 0 {
 		t.Fatalf("create code = %d, stderr = %q", code, stderr.String())
@@ -763,7 +734,7 @@ func TestStateDirFlagOverridesProjectConfig(t *testing.T) {
 
 func TestMachineCatalogCommands(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 
 	if code := c.Run(t.Context(), []string{"create", "--name", "node", "--cpus", "4"}); code != 0 {
@@ -809,7 +780,7 @@ func TestMachineCatalogCommands(t *testing.T) {
 
 func TestCreateFromRegisteredImageClonesWritableDisk(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	image := domain.Image{
@@ -844,7 +815,7 @@ func TestCreateFromRegisteredImageClonesWritableDisk(t *testing.T) {
 
 func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	for _, name := range []string{"one", "two", "three"} {
 		if code := c.Run(t.Context(), []string{"create", "--name", name}); code != 0 {
@@ -883,7 +854,7 @@ func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 func TestForceDestroyKillsRunningAndFrozenMachines(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	backend := &fakeVMBackend{}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Backend = backend
 	c.Network = nil
@@ -915,7 +886,7 @@ func TestForceDestroyKillsRunningAndFrozenMachines(t *testing.T) {
 func TestKillForceStopsMachineWithoutDestroyingIt(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	backend := &fakeVMBackend{}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Backend = backend
 	c.Network = nil
@@ -961,7 +932,7 @@ func TestKillForceStopsMachineWithoutDestroyingIt(t *testing.T) {
 func TestDestroyWithoutForceRefusesRunningMachine(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	backend := &fakeVMBackend{}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Backend = backend
 	c.Network = nil
@@ -980,7 +951,7 @@ func TestDestroyWithoutForceRefusesRunningMachine(t *testing.T) {
 func TestPublishListUnpublishAndForceDestroy(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	vmBackend := &fakeVMBackend{}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Backend = vmBackend
 	c.Network = nil
@@ -1016,7 +987,7 @@ func TestPublishListUnpublishAndForceDestroy(t *testing.T) {
 
 func TestAmbiguousTargetListsMatches(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "aa000000-0000-4000-8000-000000000000", Name: "one"},
@@ -1038,7 +1009,7 @@ func TestAmbiguousTargetListsMatches(t *testing.T) {
 
 func TestNetworkCatalogCommands(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 
 	if code := c.Run(t.Context(), []string{"network", "create", "--mtu", "9000", "cluster"}); code != 0 {
@@ -1057,7 +1028,7 @@ func TestNetworkCatalogCommands(t *testing.T) {
 
 func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
 	backend := &fakeVMBackend{}
@@ -1076,7 +1047,7 @@ func TestRunWaitReadyRequiresResolvedProbeBeforeLaunch(t *testing.T) {
 
 func TestRunValidatesMachineBeforePreparingDisk(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
 	cloner := &recordingDiskCloner{path: "/machines/node/disk.qcow2"}
@@ -1103,7 +1074,7 @@ func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	health := &domain.ProbeSpec{Provider: "http", Transport: "vsock", Port: 8080, Path: "/healthz", Method: "GET", SuccessStatuses: []int{200}, Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1}
 	ready := &domain.ProbeSpec{Provider: "ssh", Timeout: domain.ProbeDuration(time.Second), Interval: domain.ProbeDuration(time.Millisecond), Attempts: 1}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512, Probes: &domain.ProbeRegistration{Version: 1, Readiness: ready, Health: health}}}
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
@@ -1148,7 +1119,7 @@ func TestRunCopiesProbeRegistrationAndHealthCachesObservation(t *testing.T) {
 
 func TestHealthWaitReportsProgress(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	c.Probes = &fakeProbeRunner{observation: domain.ProbeObservation{Status: domain.ProbeHealthy}}
@@ -1171,7 +1142,7 @@ func TestHealthWaitReportsProgress(t *testing.T) {
 
 func TestHealthRendersProbeErrorAndPersistsObservation(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	probeErr := &diagnostic.Error{
@@ -1221,7 +1192,7 @@ func TestHealthRendersProbeErrorAndPersistsObservation(t *testing.T) {
 
 func TestHealthDistinguishesStoppedAndUnknown(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	for _, machine := range []domain.Machine{
@@ -1242,7 +1213,7 @@ func TestHealthDistinguishesStoppedAndUnknown(t *testing.T) {
 
 func TestRunAcceptsDeterministicMAC(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}}
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
@@ -1266,7 +1237,7 @@ func TestRunAcceptsDeterministicMAC(t *testing.T) {
 
 func TestCreateRejectsInvalidOrDuplicateMAC(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	if code := c.Run(t.Context(), []string{"create", "--name", "bad", "--mac", "default:not-a-mac"}); code != 2 {
 		t.Fatalf("invalid MAC code = %d, want 2", code)
@@ -1282,7 +1253,7 @@ func TestCreateRejectsInvalidOrDuplicateMAC(t *testing.T) {
 
 func TestCreatePersistsOrderedNICsWithOptionalMACs(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	for _, network := range []domain.Network{
 		{ID: "admin-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500},
@@ -1320,7 +1291,7 @@ func TestCreatePersistsOrderedNICsWithOptionalMACs(t *testing.T) {
 
 func TestCreateRejectsUnqualifiedNICIntent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	for _, network := range []domain.Network{{ID: "one-id", Name: "one"}, {ID: "two-id", Name: "two"}} {
 		if err := c.Store.AddNetwork(t.Context(), network); err != nil {
@@ -1357,7 +1328,7 @@ func TestAttachmentValueRejectsEmptyQualifiedValue(t *testing.T) {
 
 func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
 		{ID: "aa000000-0000-4000-8000-000000000000", Name: "one", State: domain.MachineStopped},
@@ -1378,7 +1349,7 @@ func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 }
 
 func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
-	root := New(io.Discard, io.Discard).harness()
+	root := newTestCLI(io.Discard, io.Discard).harness()
 	var check func([]string, *urfavecli.Command)
 	check = func(path []string, command *urfavecli.Command) {
 		var names []string
@@ -1395,7 +1366,7 @@ func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				sort.Strings(names)
 				var stdout, stderr bytes.Buffer
-				c := New(&stdout, &stderr)
+				c := newTestCLI(&stdout, &stderr)
 				args := append(append([]string(nil), path...), "")
 				if code := c.complete(t.Context(), args); code != 0 {
 					t.Fatalf("complete(%q) code = %d, stderr = %q", args, code, stderr.String())
@@ -1419,7 +1390,7 @@ func TestCompletionCommandNamesFollowVisibleCommandTree(t *testing.T) {
 
 func TestCompletionFollowsListAliases(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	t.Cleanup(func() { closeTestStore(t, c.Store) })
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "web-id", Name: "web", State: domain.MachineStopped}); err != nil {
@@ -1435,7 +1406,7 @@ func TestCompletionFollowsListAliases(t *testing.T) {
 
 func TestShellCompletionOffersCommandSeparatorAfterMachine(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	if code := c.Run(t.Context(), []string{"__complete", "shell", "node", ""}); code != 0 {
 		t.Fatalf("completion code = %d, stderr = %q", code, stderr.String())
 	}
@@ -1446,7 +1417,7 @@ func TestShellCompletionOffersCommandSeparatorAfterMachine(t *testing.T) {
 
 func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning"}); err != nil {
@@ -1463,7 +1434,7 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 
 func TestCompletionIncludesDynamicNetworkAttachmentTargets(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
 	c.Reconciler = nil
 	if err := c.Store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "dataplane"}); err != nil {
@@ -1484,7 +1455,7 @@ func TestCompletionIncludesDynamicNetworkAttachmentTargets(t *testing.T) {
 func TestCompletionScripts(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "fish"} {
 		var stdout, stderr bytes.Buffer
-		if code := New(&stdout, &stderr).Run(t.Context(), []string{"completion", shell}); code != 0 || !strings.Contains(stdout.String(), "__complete") {
+		if code := newTestCLI(&stdout, &stderr).Run(t.Context(), []string{"completion", shell}); code != 0 || !strings.Contains(stdout.String(), "__complete") {
 			t.Fatalf("completion %s = %d, %q, %q", shell, code, stdout.String(), stderr.String())
 		}
 	}
@@ -1492,7 +1463,7 @@ func TestCompletionScripts(t *testing.T) {
 
 func TestUnknownCommand(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := New(&stdout, &stderr).Run(t.Context(), []string{"wat"})
+	code := newTestCLI(&stdout, &stderr).Run(t.Context(), []string{"wat"})
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
@@ -1506,7 +1477,7 @@ func TestUnknownCommand(t *testing.T) {
 
 func TestProbeCleanupWarningHasStableOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	providerErr := &diagnostic.Error{
 		Code: diagnostic.CodeUnavailable, Summary: "SSH readiness connection could not be closed",
 		Cause: errors.New("close deadline expired"),
@@ -1524,7 +1495,7 @@ func TestProbeCleanupWarningHasStableOutput(t *testing.T) {
 
 func TestUnsupportedOptionIsStructured(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	reconciled := false
 	c.Reconciler = runtimeReconcilerFunc(func(context.Context) error {
 		reconciled = true
@@ -1548,7 +1519,7 @@ func TestUnsupportedOptionIsStructured(t *testing.T) {
 
 func TestInvalidDurationOptionIsStructured(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	code := c.Run(t.Context(), []string{"health", "--timeout", "soon", "node"})
 	if code != 2 {

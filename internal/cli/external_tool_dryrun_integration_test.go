@@ -31,7 +31,7 @@ import (
 )
 
 type dryToolFixture struct {
-	cli       *CLI
+	cli       *testCLI
 	store     *state.Store
 	stdout    *bytes.Buffer
 	stderr    *bytes.Buffer
@@ -71,7 +71,7 @@ func newDryToolFixture(t *testing.T) dryToolFixture {
 	wireguard := wgdry.New()
 	services := vmnetwork.NewRuntimeServicesWithClients(store, ip, wireguard)
 	stdout, stderr := &bytes.Buffer{}, &bytes.Buffer{}
-	c := New(stdout, stderr)
+	c := newTestCLI(stdout, stderr)
 	c.Store = store
 	c.Builder = vmbuild.NewPackerWithClients(packer, image)
 	c.Disk = disk.NewCloner(image)

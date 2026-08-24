@@ -113,10 +113,6 @@ func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace 
 	return 0
 }
 
-func (c *CLI) registryTransferService() ociregistry.TransferService {
-	return ociregistry.NewTransferService(c.Store.Dir(), c.imageService())
-}
-
 func registryInputError(command, received string, cause error) error {
 	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry reference is invalid", Fields: []diagnostic.Field{{Label: "command", Value: command}, {Label: "received reference", Value: received}, {Label: "problem", Value: cause.Error()}}, Cause: cause}
 }

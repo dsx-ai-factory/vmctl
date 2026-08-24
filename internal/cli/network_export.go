@@ -114,34 +114,8 @@ func (c *CLI) networkReconcile(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) networkObservationService() vmnetwork.ObservationService {
-	manager := c.networkExportManager()
-	return vmnetwork.NewObservationService(c.Store, manager, c.Reconciler)
-}
-
 func (c *CLI) networkApplicationService() app.NetworkService {
-	if c.useRuntimeFactory {
-		return c.application.Networks
-	}
-	resource := c.networkService()
-	exports := vmnetwork.NewExportService(c.Store, c.networkExportManager())
-	observations := c.networkObservationService()
-	return app.NewNetworkService(app.NetworkServiceConfig{
-		CreateResolved: resource.Create, DestroyResolved: resource.Destroy,
-		Resolve: func(ctx context.Context, target string) (domain.Network, error) {
-			return vmnetwork.Resolve(ctx, c.Store, target)
-		},
-		ListObserved: observations.List, InspectObserved: observations.Inspect,
-		ReconcileObserved: observations.Reconcile,
-		ExportResolved:    exports.Export, UnexportResolved: exports.Unexport,
-	})
-}
-
-func (c *CLI) networkExportManager() vmnetwork.ExportManager {
-	if manager, ok := c.Network.(vmnetwork.ExportManager); ok {
-		return manager
-	}
-	return c.NetworkExports
+	return c.application.Networks
 }
 
 func (c *CLI) printNetworkExport(network domain.Network, export domain.NetworkExport, observed domain.ExportRuntimeState, format string) int {
@@ -188,11 +162,4 @@ func shellArgument(value string) string {
 		return value
 	}
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
-}
-
-func (c *CLI) resolveNetwork(ctx context.Context, target string) (domain.Network, error) {
-	if target == "default" {
-		return c.ensureDefaultNetwork(ctx)
-	}
-	return c.Store.ResolveNetwork(ctx, target)
 }

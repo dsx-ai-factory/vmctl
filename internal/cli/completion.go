@@ -204,14 +204,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 }
 
 func (c *CLI) completionApplicationService() app.CompletionService {
-	var service app.CompletionService
-	if c.useRuntimeFactory {
-		service = c.application.Completion
-	} else {
-		service = app.NewCompletionService(app.CompletionServiceConfig{
-			ListMachines: c.Store.List, ListImages: c.Store.ListImages, ListNetworks: c.Store.ListNetworks,
-		})
-	}
+	service := c.application.Completion
 	if service.Machines == nil {
 		service.Machines = func(context.Context, app.CompletionRequest) (app.MachineCompletions, error) {
 			return app.MachineCompletions{}, unavailableCompletion("machines")

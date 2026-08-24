@@ -130,7 +130,6 @@ func TestInjectedRuntimeStackStopReceivesTypedIntent(t *testing.T) {
 	})
 	var stdout, stderr bytes.Buffer
 	command := NewWithRuntimeFactory(&stdout, &stderr, factory)
-	command.Reconciler = nil
 	code := command.Run(t.Context(), []string{"--state-dir", stateDir, "stack", "stop", "-f", stackPath, "node"})
 	if code != 0 {
 		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
@@ -172,8 +171,8 @@ func TestInjectedProcessRuntimeReceivesScopeAndHostInspection(t *testing.T) {
 	if receivedScope.Stdout == nil || receivedScope.Stderr == nil || receivedScope.Emit == nil {
 		t.Fatalf("scope I/O = %#v", receivedScope)
 	}
-	if command.Store != nil || !closed {
-		t.Fatalf("store = %#v, closed = %t", command.Store, closed)
+	if command.applicationOpen || !closed {
+		t.Fatalf("application open = %t, closed = %t", command.applicationOpen, closed)
 	}
 	if stdout.String() != "linux      ok       required host operating system is linux\n" || stderr.Len() != 0 {
 		t.Fatalf("stdout/stderr = %q/%q", stdout.String(), stderr.String())

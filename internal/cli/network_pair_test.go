@@ -75,7 +75,7 @@ func TestNetworkPairInspectReconcileAndPendingRemovalUseServiceLifecycle(t *test
 	}}
 
 	var inspectOut, inspectErr bytes.Buffer
-	inspectCLI := New(&inspectOut, &inspectErr)
+	inspectCLI := newTestCLI(&inspectOut, &inspectErr)
 	inspectCLI.Reconciler, inspectCLI.PairRuntime = nil, runtime
 	if code := inspectCLI.Run(t.Context(), []string{"--state-dir", stateDir, "network", "pair", "inspect", pair.ID[:8]}); code != 0 {
 		t.Fatalf("inspect code = %d, stderr = %q", code, inspectErr.String())
@@ -89,7 +89,7 @@ func TestNetworkPairInspectReconcileAndPendingRemovalUseServiceLifecycle(t *test
 	}
 
 	var reconcileOut, reconcileErr bytes.Buffer
-	reconcileCLI := New(&reconcileOut, &reconcileErr)
+	reconcileCLI := newTestCLI(&reconcileOut, &reconcileErr)
 	reconcileCLI.Reconciler, reconcileCLI.PairRuntime = nil, runtime
 	if code := reconcileCLI.Run(t.Context(), []string{"--state-dir", stateDir, "network", "pair", "reconcile", pair.ID}); code != 0 {
 		t.Fatalf("reconcile code = %d, stderr = %q", code, reconcileErr.String())
@@ -129,7 +129,7 @@ func TestNetworkPairRemovePendingOfferDoesNotTouchRuntime(t *testing.T) {
 	}
 	runtime := &fakePairRuntime{}
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler, c.PairRuntime = nil, runtime
 	if code := c.Run(t.Context(), []string{"--state-dir", stateDir, "network", "pair", "remove", "fabric"}); code != 0 {
 		t.Fatalf("remove code = %d, stderr = %q", code, stderr.String())
@@ -142,7 +142,7 @@ func TestNetworkPairRemovePendingOfferDoesNotTouchRuntime(t *testing.T) {
 func TestNetworkPairUnknownReferenceIsStructured(t *testing.T) {
 	stateDir := filepath.Join(t.TempDir(), "state")
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	if code := c.Run(t.Context(), []string{"--state-dir", stateDir, "network", "pair", "remove", "missing"}); code != 1 {
 		t.Fatalf("remove code = %d, stderr = %q", code, stderr.String())
@@ -209,7 +209,7 @@ func TestNetworkPairHintPrintsStateSpecificRepairCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 			var stdout, stderr bytes.Buffer
-			c := New(&stdout, &stderr)
+			c := newTestCLI(&stdout, &stderr)
 			c.Reconciler = nil
 			c.PairRuntime = &fakePairRuntime{observation: test.observation}
 			if code := c.Run(t.Context(), []string{"--state-dir", stateDir, "network", "pair", "hint", pairID[:8]}); code != 0 {
@@ -256,7 +256,7 @@ func TestNetworkPairOfflineExchange(t *testing.T) {
 	addCLIPairNetwork(t, acceptState, "b0598aaf-7e44-4288-b552-09b6c7960ac5", "remote-provisioning")
 
 	var offerOut, offerErr bytes.Buffer
-	offerCLI := New(&offerOut, &offerErr)
+	offerCLI := newTestCLI(&offerOut, &offerErr)
 	offerCLI.Reconciler = nil
 	if code := offerCLI.Run(t.Context(), []string{"--state-dir", offerState, "network", "pair", "offer", "-q", "--advertise", "10.0.0.10:51820", "provisioning"}); code != 0 {
 		t.Fatalf("offer code = %d, stderr = %q", code, offerErr.String())
@@ -268,7 +268,7 @@ func TestNetworkPairOfflineExchange(t *testing.T) {
 
 	var acceptOut, acceptErr bytes.Buffer
 	acceptRuntime := &fakePairRuntime{err: errors.New("permission denied")}
-	acceptCLI := New(&acceptOut, &acceptErr)
+	acceptCLI := newTestCLI(&acceptOut, &acceptErr)
 	acceptCLI.Reconciler, acceptCLI.PairRuntime = nil, acceptRuntime
 	if code := acceptCLI.Run(t.Context(), []string{"--state-dir", acceptState, "network", "pair", "accept", "-q", "--yes", "--persistent-keepalive", "25s", "remote-provisioning", offerToken}); code != 0 {
 		t.Fatalf("accept code = %d, stderr = %q", code, acceptErr.String())
@@ -287,7 +287,7 @@ func TestNetworkPairOfflineExchange(t *testing.T) {
 	}
 	var completeOut, completeErr bytes.Buffer
 	completeRuntime := &fakePairRuntime{}
-	completeCLI := New(&completeOut, &completeErr)
+	completeCLI := newTestCLI(&completeOut, &completeErr)
 	completeCLI.Reconciler, completeCLI.PairRuntime = nil, completeRuntime
 	if code := completeCLI.Run(t.Context(), []string{"--state-dir", offerState, "network", "pair", "complete", "--yes", "provisioning", responseToken}); code != 0 {
 		t.Fatalf("complete code = %d, stderr = %q", code, completeErr.String())
@@ -297,7 +297,7 @@ func TestNetworkPairOfflineExchange(t *testing.T) {
 	}
 
 	var listOut, listErr bytes.Buffer
-	listCLI := New(&listOut, &listErr)
+	listCLI := newTestCLI(&listOut, &listErr)
 	listCLI.Reconciler = nil
 	listCLI.PairRuntime = &fakePairRuntime{observation: domain.PairObservation{
 		Runtime: domain.PairRuntimeReady, LatestHandshake: time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC), ObservedAt: time.Now().UTC(),
@@ -314,7 +314,7 @@ func TestNetworkPairOfflineExchange(t *testing.T) {
 		t.Fatalf("list output conflates configuration with connectivity: %q", listOut.String())
 	}
 	var aliasOut, aliasErr bytes.Buffer
-	aliasCLI := New(&aliasOut, &aliasErr)
+	aliasCLI := newTestCLI(&aliasOut, &aliasErr)
 	aliasCLI.Reconciler = nil
 	aliasCLI.PairRuntime = listCLI.PairRuntime
 	if code := aliasCLI.Run(t.Context(), []string{"--state-dir", offerState, "network", "pair", "ls"}); code != 0 {
@@ -329,7 +329,7 @@ func TestNetworkPairOfferRequiresExplicitEndpointWhenNonInteractive(t *testing.T
 	stateDir := filepath.Join(t.TempDir(), "state")
 	addCLIPairNetwork(t, stateDir, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "provisioning")
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	c.PairEndpoints = staticEndpoints{{Endpoint: "192.168.1.20:51820", Interface: "eth0", Scope: "private", DefaultRoute: true}}
 	code := c.Run(t.Context(), []string{"--state-dir", stateDir, "network", "pair", "offer", "provisioning"})
@@ -347,7 +347,7 @@ func TestNetworkPairOfferRejectsOccupiedExactEndpoint(t *testing.T) {
 	addCLIPairNetwork(t, stateDir, "3c22cc4d-d96c-4707-b254-4aecbfd9cc3d", "lab")
 	var stdout, stderr bytes.Buffer
 	check := &staticEndpointCheck{err: syscall.EADDRINUSE}
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	c.PairEndpointCheck = check
 	code := c.Run(t.Context(), []string{"--state-dir", stateDir, "network", "pair", "offer", "-q", "--listen-port", "51999", "--advertise", "192.0.2.10:51821", "lab"})
@@ -373,7 +373,7 @@ func TestNetworkPairOfferRejectsOccupiedExactEndpoint(t *testing.T) {
 
 func TestNetworkPairOfferDoesNotAcceptAStackFile(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	c := New(&stdout, &stderr)
+	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	code := c.Run(t.Context(), []string{"--state-dir", filepath.Join(t.TempDir(), "state"), "network", "pair", "offer", "-f", "vm.yaml", "lab"})
 	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "option is not supported") || !strings.Contains(stderr.String(), "received option: --f") {
