@@ -38,6 +38,14 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
+      - name: Check workflow tool bootstraps
+        run: ./scripts/check-workflow-tool-bootstrap.sh
+
+      - name: Install just
+        env:
+          INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
+        run: ./install_just.sh
+
       - name: Install static analysis tools
         run: just install-check-tools
 
