@@ -235,6 +235,11 @@ func (c *CLI) harness() *urfavecli.Command {
 }
 
 func usesProcessApplication(arguments []string) bool {
+	for _, argument := range arguments {
+		if argument == "--help" || argument == "-h" || argument == "--version" {
+			return false
+		}
+	}
 	for index := 0; index < len(arguments); index++ {
 		argument := arguments[index]
 		switch {
@@ -244,7 +249,7 @@ func usesProcessApplication(arguments []string) bool {
 		case argument == "--version" || argument == "--help" || argument == "-h":
 		case strings.HasPrefix(argument, "-"):
 		default:
-			return argument == "host" || argument == "doctor"
+			return argument == "host" || argument == "doctor" || argument == "setup" || argument == "daemon"
 		}
 	}
 	return false

@@ -17,6 +17,7 @@ import (
 	"github.com/awrenn/vm/internal/domain"
 	vmstack "github.com/awrenn/vm/internal/stack"
 	"github.com/awrenn/vm/internal/state"
+	"github.com/awrenn/vm/internal/vmd"
 )
 
 func TestInjectedRuntimeFactoryReceivesScopeAndMachineIntent(t *testing.T) {
@@ -179,6 +180,30 @@ func TestInjectedProcessRuntimeReceivesScopeAndHostInspection(t *testing.T) {
 	}
 }
 
+func TestInjectedProcessRuntimeReceivesDaemonSetupIntent(t *testing.T) {
+	called := false
+	result := vmd.UninstallResult{UnitPath: "/config/vm-daemon.service", Removed: true}
+	factory := app.RuntimeFactory(func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+		if !scope.ProcessOnly {
+			t.Fatalf("scope = %#v", scope)
+		}
+		return app.Runtime{
+			Daemon: app.DaemonService{Uninstall: func(context.Context, app.UninstallDaemonRequest) (app.UninstallDaemonResponse, error) {
+				called = true
+				return app.UninstallDaemonResponse{Result: result}, nil
+			}},
+		}, nil
+	})
+	var stdout, stderr bytes.Buffer
+	command := NewWithRuntimeFactory(&stdout, &stderr, factory)
+	if code := command.Run(t.Context(), []string{"setup", "--uninstall"}); code != 0 {
+		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
+	}
+	if !called || stdout.String() != result.String() || stderr.Len() != 0 {
+		t.Fatalf("called/output = %t, %q/%q", called, stdout.String(), stderr.String())
+	}
+}
+
 func TestStatelessCommandDoesNotOpenRuntime(t *testing.T) {
 	opened := false
 	factory := app.RuntimeFactory(func(context.Context, app.Scope) (app.Runtime, error) {
@@ -192,6 +217,26 @@ func TestStatelessCommandDoesNotOpenRuntime(t *testing.T) {
 	}
 	if opened {
 		t.Fatal("stateless help opened the application runtime")
+	}
+}
+
+func TestProcessCommandHelpDoesNotOpenRuntime(t *testing.T) {
+	for _, arguments := range [][]string{{"doctor", "--help"}, {"host", "--help"}, {"setup", "--help"}, {"daemon", "--help"}} {
+		t.Run(strings.Join(arguments, "_"), func(t *testing.T) {
+			opened := false
+			factory := app.RuntimeFactory(func(context.Context, app.Scope) (app.Runtime, error) {
+				opened = true
+				return app.Runtime{}, nil
+			})
+			var stdout, stderr bytes.Buffer
+			command := NewWithRuntimeFactory(&stdout, &stderr, factory)
+			if code := command.Run(t.Context(), arguments); code != 0 {
+				t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
+			}
+			if opened {
+				t.Fatal("help opened the application runtime")
+			}
+		})
 	}
 }
 

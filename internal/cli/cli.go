@@ -24,7 +24,6 @@ import (
 	toolip "github.com/awrenn/vm/internal/clients/ip"
 	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
-	toolsystemd "github.com/awrenn/vm/internal/clients/systemd"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
@@ -129,8 +128,6 @@ func New(stdout, stderr io.Writer) *CLI {
 		PairEndpoints:     pairing.HostEndpointDiscoverer{},
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 	}
-	c.DaemonSetup = vmd.NewSetupManager(toolsystemd.NewLive())
-	c.DaemonServer = vmd.NewServer(trackedStderr)
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
 		var observers []vmreconcile.RuntimeObserver
 		if observer, ok := c.Backend.(vmreconcile.RuntimeObserver); ok {

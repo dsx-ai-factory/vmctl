@@ -11,12 +11,14 @@ import (
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
 	vmbuild "github.com/awrenn/vm/internal/build"
 	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
+	toolsystemd "github.com/awrenn/vm/internal/clients/systemd"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
 	"github.com/awrenn/vm/internal/reconcile"
 	"github.com/awrenn/vm/internal/state"
+	"github.com/awrenn/vm/internal/vmd"
 	"github.com/awrenn/vm/internal/vsock"
 )
 
@@ -51,6 +53,14 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 				DependenciesResolved: setup.Dependencies,
 				SetupResolved:        setup.Setup,
 				InspectResolved:      readiness.Inspect,
+			})
+		},
+		Daemon: func(scope Scope) DaemonService {
+			setup := vmd.NewSetupManager(toolsystemd.NewLive())
+			server := vmd.NewServer(scope.Stderr)
+			return NewDaemonService(DaemonServiceConfig{
+				InstallResolved: setup.Install, UninstallResolved: setup.Uninstall,
+				ServeResolved: server.Serve, ServeCommandsResolved: server.ServeCommands,
 			})
 		},
 		HostArchitecture: runtime.GOARCH,

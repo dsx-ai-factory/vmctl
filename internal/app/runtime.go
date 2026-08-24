@@ -74,6 +74,7 @@ type Runtime struct {
 	Pairing  PairingService
 	Stacks   StackService
 	Host     HostService
+	Daemon   DaemonService
 	Close    func() error
 }
 
@@ -109,6 +110,7 @@ type ShellFactory func(*state.Store) PrepareResolvedMachineShell
 type DiscoverPairEndpoints func(int) ([]pairing.EndpointCandidate, error)
 
 type HostServiceFactory func(Scope) HostService
+type DaemonServiceFactory func(Scope) DaemonService
 
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
@@ -124,6 +126,7 @@ type RuntimeDependencies struct {
 	PairEndpoints     DiscoverPairEndpoints
 	PairEndpointCheck pairing.EndpointAvailabilityChecker
 	Host              HostServiceFactory
+	Daemon            DaemonServiceFactory
 	HostArchitecture  string
 	NewID             func() (string, error)
 	Now               func() time.Time
@@ -137,8 +140,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Host != nil {
 			hostService = dependencies.Host(scope)
 		}
+		var daemonService DaemonService
+		if dependencies.Daemon != nil {
+			daemonService = dependencies.Daemon(scope)
+		}
 		if scope.ProcessOnly {
-			return Runtime{Host: hostService, Close: func() error { return nil }}, nil
+			return Runtime{Host: hostService, Daemon: daemonService, Close: func() error { return nil }}, nil
 		}
 		if strings.TrimSpace(scope.StateDir) == "" {
 			return Runtime{}, &diagnostic.Error{
@@ -283,7 +290,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			StopResolved:      stackResourceService.Stop,
 			DownResolved:      stackResourceService.Down,
 		})
-		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Close: store.Close}, nil
+		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Close: store.Close}, nil
 	}
 }
 
