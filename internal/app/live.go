@@ -25,6 +25,7 @@ import (
 // NewLiveRuntimeFactory composes the production machine application service.
 func NewLiveRuntimeFactory() RuntimeFactory {
 	qemu := qemubackend.New(defaultQEMURuntimeDir())
+	vsockDialer := vsock.Dialer{}
 	return NewRuntimeFactory(RuntimeDependencies{
 		Backend: qemu,
 		Disk:    disk.NewCloner(toolqemuimg.NewLive()),
@@ -63,6 +64,7 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 				ServeResolved: server.Serve, ServeCommandsResolved: server.ServeCommands,
 			})
 		},
+		DialVsock:        vsockDialer.DialContext,
 		HostArchitecture: runtime.GOARCH,
 	})
 }

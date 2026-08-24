@@ -249,7 +249,7 @@ func usesProcessApplication(arguments []string) bool {
 		case argument == "--version" || argument == "--help" || argument == "-h":
 		case strings.HasPrefix(argument, "-"):
 		default:
-			return argument == "host" || argument == "doctor" || argument == "setup" || argument == "daemon"
+			return argument == "host" || argument == "doctor" || argument == "setup" || argument == "daemon" || argument == "_vsock-connect"
 		}
 	}
 	return false

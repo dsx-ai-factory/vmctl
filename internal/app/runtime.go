@@ -75,6 +75,7 @@ type Runtime struct {
 	Host       HostService
 	Daemon     DaemonService
 	Completion CompletionService
+	Vsock      VsockService
 	Close      func() error
 }
 
@@ -127,6 +128,7 @@ type RuntimeDependencies struct {
 	PairEndpointCheck pairing.EndpointAvailabilityChecker
 	Host              HostServiceFactory
 	Daemon            DaemonServiceFactory
+	DialVsock         DialVsock
 	HostArchitecture  string
 	NewID             func() (string, error)
 	Now               func() time.Time
@@ -144,8 +146,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Daemon != nil {
 			daemonService = dependencies.Daemon(scope)
 		}
+		vsockService := NewVsockService(dependencies.DialVsock)
 		if scope.ProcessOnly {
-			return Runtime{Host: hostService, Daemon: daemonService, Close: func() error { return nil }}, nil
+			return Runtime{Host: hostService, Daemon: daemonService, Vsock: vsockService, Close: func() error { return nil }}, nil
 		}
 		if strings.TrimSpace(scope.StateDir) == "" {
 			return Runtime{}, &diagnostic.Error{
@@ -303,7 +306,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			LookupEnv:        os.LookupEnv,
 			HostArchitecture: dependencies.HostArchitecture,
 		})
-		return Runtime{StateDir: store.Dir(), Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Close: store.Close}, nil
+		return Runtime{StateDir: store.Dir(), Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: store.Close}, nil
 	}
 }
 

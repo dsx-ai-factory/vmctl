@@ -269,33 +269,27 @@ func (c *CLI) vsockConnect(ctx context.Context, args []string) (exitCode int) {
 	if err != nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vsock endpoint is invalid", Fields: []diagnostic.Field{{Label: "field", Value: "port"}}, Cause: err})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	conn, err := c.Dialer.DialContext(ctx, uint32(cid), uint32(port))
+	service := c.vsockApplicationService()
+	if service.Connect == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock connection capability is unavailable"})
+	}
+	_, err = service.Connect(ctx, app.ConnectVsockRequest{
+		CID: uint32(cid), Port: uint32(port), CIDLabel: args[0], PortLabel: args[1], Input: c.Stdin, Output: c.Stdout,
+	})
 	if err != nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock endpoint could not be connected", Fields: []diagnostic.Field{{Label: "CID", Value: args[0]}, {Label: "port", Value: args[1]}}, Cause: err})
+		return c.fail(err)
 	}
-	defer func() {
-		if closeErr := conn.Close(); closeErr != nil && exitCode == 0 {
-			exitCode = c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock connection could not be closed", Fields: []diagnostic.Field{{Label: "CID", Value: args[0]}, {Label: "port", Value: args[1]}}, Cause: closeErr})
-		}
-	}()
-	writeDone := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(conn, c.Stdin)
-		writeDone <- err
-	}()
-	if _, err := io.Copy(c.Stdout, conn); err != nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock stream failed", Fields: []diagnostic.Field{{Label: "direction", Value: "guest to standard output"}}, Cause: err})
+	return exitCode
+}
+
+func (c *CLI) vsockApplicationService() app.VsockService {
+	if c.useRuntimeFactory {
+		return c.application.Vsock
 	}
-	select {
-	case err := <-writeDone:
-		if err != nil {
-			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock stream failed", Fields: []diagnostic.Field{{Label: "direction", Value: "standard input to guest"}}, Cause: err})
-		}
-	default:
+	if c.Dialer == nil {
+		return app.VsockService{}
 	}
-	return 0
+	return app.NewVsockService(c.Dialer.DialContext)
 }
 
 func (c *CLI) lifecycle(ctx context.Context, command string, args []string) int {
