@@ -24,6 +24,13 @@ PYTHON
 )
 ip address flush dev "$internal" scope global
 ip address add "$address" dev "$internal"
+resolver_address=${address%/*}
+install -d -m 0755 /etc/systemd/resolved.conf.d
+cat >/etc/systemd/resolved.conf.d/vm-internal.conf <<RESOLVED
+[Resolve]
+DNSStubListenerExtra=$resolver_address
+RESOLVED
+systemctl restart systemd-resolved
 sysctl -w net.ipv4.ip_forward=1 >/dev/null
 cat >/etc/nftables.conf <<NFT
 table inet vm_nat {
@@ -37,4 +44,3 @@ nft -c -f /etc/nftables.conf
 systemctl restart nftables
 printf "%s\n" "VM-GUEST-ENV/1 READY" >/dev/ttyS0
 trap - EXIT
-

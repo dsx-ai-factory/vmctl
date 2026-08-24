@@ -82,9 +82,9 @@ build {
     destination = "/tmp/prepare-payload"
   }
   provisioner "shell" {
-    execute_command  = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
+    execute_command  = "chmod +x '{{ .Path }}'; sudo env {{ .Vars }} '{{ .Path }}'"
     environment_vars = ["UBUNTU_ISO_URL=${var.ubuntu_iso_url}", "UBUNTU_ISO_CHECKSUM=${var.ubuntu_iso_checksum}", "VM_SSH_AUTHORIZED_KEY=${var.vm_ssh_authorized_key}"]
-    inline           = ["/tmp/prepare-payload"]
+    inline           = ["/bin/bash /tmp/prepare-payload"]
   }
   post-processor "manifest" {
     output = "packer-manifest.json"
@@ -99,4 +99,3 @@ build {
     }
   }
 }
-

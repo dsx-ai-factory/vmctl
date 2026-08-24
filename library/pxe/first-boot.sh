@@ -61,7 +61,6 @@ autoinstall:
   storage:
     layout:
       name: direct
-  packages: [socat]
   identity:
     hostname: workload
     username: vm
@@ -80,23 +79,10 @@ autoinstall:
         permissions: '0440'
         content: |
           vm ALL=(ALL) NOPASSWD:ALL
-      - path: /etc/systemd/system/vm-vsock-ssh.service
-        owner: root:root
-        permissions: '0644'
-        content: |
-          [Unit]
-          Description=Bridge VM vsock to local SSH
-          After=ssh.service
-          Requires=ssh.service
-          [Service]
-          ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP4:127.0.0.1:22
-          Restart=always
-          [Install]
-          WantedBy=multi-user.target
     runcmd:
-      - [passwd, -l, vm]
-      - [systemctl, daemon-reload]
-      - [systemctl, enable, --now, vm-vsock-ssh.service]
+      - |
+          set -eu
+          printf "%s\n" "VM-GUEST-ENV/1 READY" >/dev/ttyS0
   shutdown: reboot
 AUTOINSTALL
 touch /srv/http/autoinstall/meta-data /srv/http/autoinstall/network-config /srv/http/autoinstall/vendor-data

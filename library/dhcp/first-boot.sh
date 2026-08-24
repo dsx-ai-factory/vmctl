@@ -28,8 +28,7 @@ print("dhcp-authoritative")
 print(f"dhcp-range={address(10)},{network.broadcast_address - 2},{network.netmask},12h")
 print(f"dhcp-option=option:router,{address(1)}")
 print(f"dhcp-option=option:dns-server,{address(3)}")
-print("server=1.1.1.1")
-print("server=8.8.8.8")
+print(f"server={address(1)}")
 print(f"dhcp-boot=boot.ipxe,pxe-server,{address(2)}")
 PYTHON
 

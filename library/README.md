@@ -70,8 +70,8 @@ boot:
 
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
-| `library/dhcp` | `DHCP_CIDR` | Configures address offset 3 and serves offsets 10 through broadcast-minus-2. |
-| `library/nat` | `NAT_CIDR` | Configures address offset 1 and masquerades through the second NIC. |
+| `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
+| `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes its uplink resolver on that address, and masquerades through the second NIC. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
 The current images use the first NIC as the internal network. NAT uses the

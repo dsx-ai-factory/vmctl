@@ -47,13 +47,16 @@ vm shell root-arm64 -- sh -ceu '
 vm shell dhcp -- sh -ceu '
   systemctl is-active --quiet dnsmasq
   grep -Fq "dhcp-option=option:router,10.88.0.1" /etc/dnsmasq.d/vm.conf
+  grep -Fq "server=10.88.0.1" /etc/dnsmasq.d/vm.conf
   grep -Fiq "02:00:00:88:00:10" /var/lib/misc/dnsmasq.leases
   grep -Fiq "02:00:00:88:00:11" /var/lib/misc/dnsmasq.leases
 '
 vm shell nat -- sh -ceu '
   systemctl is-active --quiet nftables
+  systemctl is-active --quiet systemd-resolved
   test "$(sysctl -n net.ipv4.ip_forward)" = 1
   ip -o -4 address show | grep -Fq "10.88.0.1/24"
+  grep -Fq "DNSStubListenerExtra=10.88.0.1" /etc/systemd/resolved.conf.d/vm-internal.conf
   sudo nft list ruleset | grep -Fq masquerade
 '
 vm shell pxe -- sh -ceu '

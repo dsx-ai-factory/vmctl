@@ -44,7 +44,7 @@ build {
         "vm.memory_mib" = "12288"
         "vm.boot_once"  = "network"
         "vm.ssh_user"   = "vm"
-        "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", attempts = 100, interval = "15s", timeout = "3s", command = ["sh", "-ceu", ". /etc/os-release; test \"$VERSION_ID\" = 26.04"] } })
+        "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "cloud-init", success_marker = "VM-GUEST-ENV/1 READY", failure_marker = "VM-GUEST-ENV/1 ERROR" } })
       }
     }
   }
