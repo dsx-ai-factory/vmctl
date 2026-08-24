@@ -31,7 +31,6 @@ import (
 	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
 	vmimage "github.com/awrenn/vm/internal/image"
-	"github.com/awrenn/vm/internal/lifecycle"
 	vmnetwork "github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
 	vmprobe "github.com/awrenn/vm/internal/probe"
@@ -449,13 +448,15 @@ func (c *CLI) list(ctx context.Context, args []string, quiet bool) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm list", args, "vm list [-q]"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.List == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine list capability is unavailable"})
 	}
-	machines, err := c.Store.List(ctx)
+	response, err := service.List(ctx, app.ListMachinesRequest{})
 	if err != nil {
 		return c.fail(err)
 	}
+	machines := response.Machines
 	if quiet {
 		for _, machine := range machines {
 			c.printStdout(machine.ID)
@@ -501,16 +502,15 @@ func (c *CLI) clone(ctx context.Context, args []string, name string) int {
 	if len(args) != 1 || name == "" {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "clone source and name are required", Fields: []diagnostic.Field{{Label: "command", Value: "vm clone"}, {Label: "usage", Value: "vm clone <machine> --name <new-name>"}}})
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.Clone == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine clone capability is unavailable"})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
-	clone, err := c.machineService().Clone(ctx, lifecycle.CloneRequest{Source: args[0], Name: name})
+	response, err := service.Clone(ctx, app.CloneMachineRequest{Source: args[0], Name: name})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdout(clone.ID)
+	c.printStdout(response.Machine.ID)
 	return 0
 }
 
@@ -518,20 +518,16 @@ func (c *CLI) destroy(ctx context.Context, args []string, force bool) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("machine", "vm destroy", "vm destroy [-f] <machine> [machine...]"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.Destroy == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine destroy capability is unavailable"})
 	}
-	service := c.machineService()
-	for _, target := range args {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		machine, err := service.Destroy(ctx, lifecycle.DestructionRequest{
-			Target: target, Force: force, RemovePublications: force,
-		})
-		cancel()
-		if err != nil {
-			return c.fail(err)
-		}
+	response, err := service.Destroy(ctx, app.DestroyMachinesRequest{Targets: args, Force: force})
+	for _, machine := range response.Machines {
 		c.printStdout(machine.ID)
+	}
+	if err != nil {
+		return c.fail(err)
 	}
 	return 0
 }

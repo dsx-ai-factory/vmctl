@@ -41,7 +41,16 @@ type CreateResolvedMachine func(context.Context, lifecycle.CreationRequest) (dom
 
 // MachineService groups machine application capabilities.
 type MachineService struct {
-	Create CreateMachine
+	Create   CreateMachine
+	List     ListMachines
+	Clone    CloneMachine
+	Start    StartMachine
+	Stop     ChangeMachineState
+	Restart  RestartMachine
+	Kill     ChangeMachineState
+	Freeze   ChangeMachineState
+	Unfreeze ChangeMachineState
+	Destroy  DestroyMachines
 }
 
 // MachineNetworkValue is a typed network-scoped value obtained from command or
@@ -77,6 +86,15 @@ type MachineServiceConfig struct {
 	ResolveImage     ResolveMachineImage
 	ResolveNetwork   ResolveMachineNetwork
 	CreateResolved   CreateResolvedMachine
+	ListResolved     ListResolvedMachines
+	CloneResolved    CloneResolvedMachine
+	StartResolved    StartResolvedMachine
+	StopResolved     ChangeResolvedMachineState
+	RestartResolved  RestartResolvedMachine
+	KillResolved     ChangeResolvedMachineState
+	FreezeResolved   ChangeResolvedMachineState
+	UnfreezeResolved ChangeResolvedMachineState
+	DestroyResolved  DestroyResolvedMachine
 	Reconcile        ReconcileRuntime
 	HostArchitecture string
 	NewID            func() (string, error)
@@ -86,7 +104,12 @@ type MachineServiceConfig struct {
 // NewMachineService constructs the typed machine application capabilities.
 func NewMachineService(config MachineServiceConfig) MachineService {
 	service := machineApplication{config: config}
-	return MachineService{Create: service.create}
+	return MachineService{
+		Create: service.create, List: service.list, Clone: service.clone,
+		Start: service.start, Stop: service.stop, Restart: service.restart,
+		Kill: service.kill, Freeze: service.freeze, Unfreeze: service.unfreeze,
+		Destroy: service.destroy,
+	}
 }
 
 type machineApplication struct {

@@ -175,6 +175,10 @@ app -/-> cli
 - Machine-create user intent, reconciliation, identity and time generation,
   image and network resolution, NIC normalization, machine-spec resolution,
   and lifecycle mutation now live in `internal/app`.
+- Machine list, clone, start, stop, restart, kill, freeze, unfreeze, and
+  multi-target destruction now use named application capabilities. The
+  application layer owns reconciliation, deadlines, mutation requests, and
+  partial-success response data for those operations.
 - Direct application tests and CLI adapter tests cover typed invocation, scope
   isolation, lazy opening, nil factory behavior, response rendering, and
   runtime closure.

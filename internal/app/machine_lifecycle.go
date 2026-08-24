@@ -1,0 +1,195 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"time"
+
+	"github.com/awrenn/vm/internal/backend"
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/lifecycle"
+)
+
+const (
+	machineTransitionTimeout = 15 * time.Second
+	machineRestartTimeout    = 30 * time.Second
+	machineDestroyTimeout    = 30 * time.Second
+	machineCloneTimeout      = 30 * time.Minute
+)
+
+type ListMachines func(context.Context, ListMachinesRequest) (ListMachinesResponse, error)
+type CloneMachine func(context.Context, CloneMachineRequest) (MachineResponse, error)
+type StartMachine func(context.Context, StartMachineRequest) (MachineResponse, error)
+type ChangeMachineState func(context.Context, MachineTargetRequest) (MachineResponse, error)
+type RestartMachine func(context.Context, RestartMachineRequest) (MachineResponse, error)
+type DestroyMachines func(context.Context, DestroyMachinesRequest) (DestroyMachinesResponse, error)
+
+type ListResolvedMachines func(context.Context) ([]domain.Machine, error)
+type CloneResolvedMachine func(context.Context, lifecycle.CloneRequest) (domain.Machine, error)
+type StartResolvedMachine func(context.Context, string, ...backend.StartOptions) (domain.Machine, error)
+type ChangeResolvedMachineState func(context.Context, string) (domain.Machine, error)
+type RestartResolvedMachine func(context.Context, string, bool) (domain.Machine, error)
+type DestroyResolvedMachine func(context.Context, lifecycle.DestructionRequest) (domain.Machine, error)
+
+type ListMachinesRequest struct{}
+
+type ListMachinesResponse struct {
+	Machines []domain.Machine
+}
+
+type CloneMachineRequest struct {
+	Source string
+	Name   string
+}
+
+type StartMachineRequest struct {
+	Target           string
+	WaitForCloudInit bool
+}
+
+type MachineTargetRequest struct {
+	Target string
+}
+
+type RestartMachineRequest struct {
+	Target string
+	Force  bool
+}
+
+type DestroyMachinesRequest struct {
+	Targets []string
+	Force   bool
+}
+
+type MachineResponse struct {
+	Machine domain.Machine
+}
+
+type DestroyMachinesResponse struct {
+	Machines []domain.Machine
+}
+
+func (s machineApplication) list(ctx context.Context, _ ListMachinesRequest) (ListMachinesResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return ListMachinesResponse{}, err
+	}
+	if s.config.ListResolved == nil {
+		return ListMachinesResponse{}, unavailableMachineOperation("list")
+	}
+	machines, err := s.config.ListResolved(ctx)
+	if err != nil {
+		return ListMachinesResponse{}, err
+	}
+	return ListMachinesResponse{Machines: machines}, nil
+}
+
+func (s machineApplication) clone(ctx context.Context, request CloneMachineRequest) (MachineResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return MachineResponse{}, err
+	}
+	if s.config.CloneResolved == nil {
+		return MachineResponse{}, unavailableMachineOperation("clone")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, machineCloneTimeout)
+	defer cancel()
+	machine, err := s.config.CloneResolved(opCtx, lifecycle.CloneRequest{Source: request.Source, Name: request.Name})
+	if err != nil {
+		return MachineResponse{}, err
+	}
+	return MachineResponse{Machine: machine}, nil
+}
+
+func (s machineApplication) start(ctx context.Context, request StartMachineRequest) (MachineResponse, error) {
+	if s.config.StartResolved == nil {
+		return MachineResponse{}, unavailableMachineOperation("start")
+	}
+	return s.transition(ctx, func(opCtx context.Context) (domain.Machine, error) {
+		return s.config.StartResolved(opCtx, request.Target, backend.StartOptions{WaitForCloudInit: request.WaitForCloudInit})
+	})
+}
+
+func (s machineApplication) stop(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
+	return s.changeState(ctx, "stop", request.Target, s.config.StopResolved)
+}
+
+func (s machineApplication) kill(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
+	return s.changeState(ctx, "kill", request.Target, s.config.KillResolved)
+}
+
+func (s machineApplication) freeze(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
+	return s.changeState(ctx, "freeze", request.Target, s.config.FreezeResolved)
+}
+
+func (s machineApplication) unfreeze(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
+	return s.changeState(ctx, "unfreeze", request.Target, s.config.UnfreezeResolved)
+}
+
+func (s machineApplication) changeState(ctx context.Context, operation, target string, change ChangeResolvedMachineState) (MachineResponse, error) {
+	if change == nil {
+		return MachineResponse{}, unavailableMachineOperation(operation)
+	}
+	return s.transition(ctx, func(opCtx context.Context) (domain.Machine, error) {
+		return change(opCtx, target)
+	})
+}
+
+func (s machineApplication) transition(ctx context.Context, change func(context.Context) (domain.Machine, error)) (MachineResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return MachineResponse{}, err
+	}
+	opCtx, cancel := context.WithTimeout(ctx, machineTransitionTimeout)
+	defer cancel()
+	machine, err := change(opCtx)
+	if err != nil {
+		return MachineResponse{}, err
+	}
+	return MachineResponse{Machine: machine}, nil
+}
+
+func (s machineApplication) restart(ctx context.Context, request RestartMachineRequest) (MachineResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return MachineResponse{}, err
+	}
+	if s.config.RestartResolved == nil {
+		return MachineResponse{}, unavailableMachineOperation("restart")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, machineRestartTimeout)
+	defer cancel()
+	machine, err := s.config.RestartResolved(opCtx, request.Target, request.Force)
+	if err != nil {
+		return MachineResponse{}, err
+	}
+	return MachineResponse{Machine: machine}, nil
+}
+
+func (s machineApplication) destroy(ctx context.Context, request DestroyMachinesRequest) (DestroyMachinesResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return DestroyMachinesResponse{}, err
+	}
+	if s.config.DestroyResolved == nil {
+		return DestroyMachinesResponse{}, unavailableMachineOperation("destroy")
+	}
+	response := DestroyMachinesResponse{Machines: make([]domain.Machine, 0, len(request.Targets))}
+	for _, target := range request.Targets {
+		opCtx, cancel := context.WithTimeout(ctx, machineDestroyTimeout)
+		machine, err := s.config.DestroyResolved(opCtx, lifecycle.DestructionRequest{
+			Target: target, Force: request.Force, RemovePublications: request.Force,
+		})
+		cancel()
+		if err != nil {
+			return response, err
+		}
+		response.Machines = append(response.Machines, machine)
+	}
+	return response, nil
+}
+
+func unavailableMachineOperation(operation string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "machine operation is unavailable",
+		Fields: []diagnostic.Field{{Label: "operation", Value: operation}},
+	}
+}

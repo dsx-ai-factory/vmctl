@@ -289,7 +289,10 @@ service resolves selected images and networks, generates identity and creation
 time, normalizes NIC intent, resolves the canonical machine specification, and
 invokes the lifecycle mutation. The CLI reads any selected probe override
 file, converts flags into the typed request, calls the capability, and renders
-the returned machine ID. During the incremental migration, the runtime exposes
+the returned machine ID. Machine listing, cloning, lifecycle transitions, and
+multi-target destruction follow the same boundary; partial destruction results
+are returned with an error so the CLI can render every completed target before
+the terminal diagnostic. During the incremental migration, the runtime exposes
 its store only for legacy CLI commands that do not yet have named application
 capabilities.
 

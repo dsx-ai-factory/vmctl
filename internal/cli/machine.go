@@ -405,51 +405,58 @@ func (c *CLI) vsockConnect(ctx context.Context, args []string) (exitCode int) {
 	return 0
 }
 
-func (c *CLI) lifecycle(ctx context.Context, command string, args []string, options ...vmbackend.StartOptions) int {
+func (c *CLI) lifecycle(ctx context.Context, command string, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm "+command, "vm "+command+" <machine>"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	service := c.machineService()
-	var machine domain.Machine
+	service := c.machineApplicationService()
+	var response app.MachineResponse
 	var err error
 	switch command {
 	case "start":
-		machine, err = service.Start(ctx, args[0], options...)
+		if service.Start == nil {
+			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine start capability is unavailable"})
+		}
+		response, err = service.Start(ctx, app.StartMachineRequest{Target: args[0]})
 	case "stop":
-		machine, err = service.Stop(ctx, args[0])
+		response, err = callMachineStateCapability(ctx, service.Stop, command, args[0])
 	case "kill":
-		machine, err = service.Kill(ctx, args[0])
+		response, err = callMachineStateCapability(ctx, service.Kill, command, args[0])
 	case "freeze":
-		machine, err = service.Freeze(ctx, args[0])
+		response, err = callMachineStateCapability(ctx, service.Freeze, command, args[0])
 	case "unfreeze":
-		machine, err = service.Unfreeze(ctx, args[0])
+		response, err = callMachineStateCapability(ctx, service.Unfreeze, command, args[0])
 	}
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdoutf("%s\n", machine.ID)
+	c.printStdoutf("%s\n", response.Machine.ID)
 	return 0
+}
+
+func callMachineStateCapability(ctx context.Context, capability app.ChangeMachineState, operation, target string) (app.MachineResponse, error) {
+	if capability == nil {
+		return app.MachineResponse{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine state capability is unavailable",
+			Fields: []diagnostic.Field{{Label: "operation", Value: operation}},
+		}
+	}
+	return capability(ctx, app.MachineTargetRequest{Target: target})
 }
 
 func (c *CLI) restart(ctx context.Context, args []string, force bool) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm restart", "vm restart [--force] <machine>"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.Restart == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine restart capability is unavailable"})
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	machine, err := c.machineService().Restart(opCtx, args[0], force)
+	response, err := service.Restart(ctx, app.RestartMachineRequest{Target: args[0], Force: force})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdoutf("%s\n", machine.ID)
+	c.printStdoutf("%s\n", response.Machine.ID)
 	return 0
 }
 
@@ -516,7 +523,12 @@ func (c *CLI) machineApplicationService() app.MachineService {
 		ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 			return vmnetwork.Resolve(ctx, c.Store, name)
 		},
-		CreateResolved: resourceService.Create, Reconcile: reconcile,
+		CreateResolved: resourceService.Create, ListResolved: c.Store.List,
+		CloneResolved: resourceService.Clone, StartResolved: resourceService.Start,
+		StopResolved: resourceService.Stop, RestartResolved: resourceService.Restart,
+		KillResolved: resourceService.Kill, FreezeResolved: resourceService.Freeze,
+		UnfreezeResolved: resourceService.Unfreeze, DestroyResolved: resourceService.Destroy,
+		Reconcile:        reconcile,
 		HostArchitecture: c.HostArchitecture,
 	})
 }
