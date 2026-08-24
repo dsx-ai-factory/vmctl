@@ -56,6 +56,7 @@ type MachineService struct {
 	Publish          PublishMachinePort
 	Unpublish        UnpublishMachinePort
 	ListPublications ListMachinePublications
+	Health           HealthMachines
 }
 
 // MachineNetworkValue is a typed network-scoped value obtained from command or
@@ -105,6 +106,7 @@ type MachineServiceConfig struct {
 	UnpublishResolved        UnpublishResolvedMachinePort
 	ListPublicationsResolved ListResolvedMachinePublications
 	WaitReady                WaitMachineReady
+	ObserveHealth            ObserveMachineHealth
 	// AllowReadinessWithoutProbe supports an injected readiness implementation
 	// that does not depend on the machine's registered probe configuration.
 	AllowReadinessWithoutProbe bool
@@ -123,7 +125,7 @@ func NewMachineService(config MachineServiceConfig) MachineService {
 		Start: service.start, Stop: service.stop, Restart: service.restart,
 		Kill: service.kill, Freeze: service.freeze, Unfreeze: service.unfreeze,
 		Destroy: service.destroy, Publish: service.publish, Unpublish: service.unpublish,
-		ListPublications: service.listPublications,
+		ListPublications: service.listPublications, Health: service.health,
 	}
 }
 

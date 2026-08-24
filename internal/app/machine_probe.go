@@ -17,17 +17,7 @@ import (
 func newProbeReadinessFactory(dialer readiness.Dialer) ReadinessFactory {
 	return func(store *state.Store, emit EmitEvent) WaitMachineReady {
 		return func(waitCtx, saveCtx context.Context, machine domain.Machine) error {
-			runner := probe.Runner{Providers: map[string]probe.Provider{
-				"ssh":         probe.SSHProvider{Dialer: dialer, StateDir: store.Dir(), SSH: toolssh.NewLive(nil, nil, nil)},
-				"guest-agent": probe.GuestAgentProvider{},
-				"http":        probe.HTTPProvider{Dialer: dialer},
-				"cloud-init":  probe.CloudInitProvider{},
-			}}
-			if emit != nil {
-				runner.Warn = func(err error) error {
-					return emit(waitCtx, Event{Kind: EventWarning, Err: err})
-				}
-			}
+			runner := newProbeRunner(dialer, store.Dir(), emit, waitCtx)
 			observation, waitErr := runner.Wait(waitCtx, machine, "readiness")
 			if saveErr := saveProbeObservation(saveCtx, store, machine.ID, observation); saveErr != nil {
 				return saveErr
@@ -35,6 +25,43 @@ func newProbeReadinessFactory(dialer readiness.Dialer) ReadinessFactory {
 			return waitErr
 		}
 	}
+}
+
+func newProbeHealthFactory(dialer readiness.Dialer) HealthFactory {
+	return func(store *state.Store, emit EmitEvent) ObserveMachineHealth {
+		return func(probeCtx, saveCtx context.Context, machine domain.Machine, wait bool) (domain.ProbeObservation, error) {
+			runner := newProbeRunner(dialer, store.Dir(), emit, probeCtx)
+			var observation domain.ProbeObservation
+			var probeErr error
+			if wait {
+				observation, probeErr = runner.Wait(probeCtx, machine, "health")
+			} else {
+				observation, probeErr = runner.Check(probeCtx, machine, "health")
+			}
+			if saveErr := saveProbeObservation(saveCtx, store, machine.ID, observation); saveErr != nil {
+				if probeErr != nil {
+					return observation, diagnostic.WithRelated(probeErr, saveErr)
+				}
+				return observation, saveErr
+			}
+			return observation, probeErr
+		}
+	}
+}
+
+func newProbeRunner(dialer readiness.Dialer, stateDir string, emit EmitEvent, eventCtx context.Context) probe.Runner {
+	runner := probe.Runner{Providers: map[string]probe.Provider{
+		"ssh":         probe.SSHProvider{Dialer: dialer, StateDir: stateDir, SSH: toolssh.NewLive(nil, nil, nil)},
+		"guest-agent": probe.GuestAgentProvider{},
+		"http":        probe.HTTPProvider{Dialer: dialer},
+		"cloud-init":  probe.CloudInitProvider{},
+	}}
+	if emit != nil {
+		runner.Warn = func(err error) error {
+			return emit(eventCtx, Event{Kind: EventWarning, Err: err})
+		}
+	}
+	return runner
 }
 
 func saveProbeObservation(ctx context.Context, store *state.Store, target string, observation domain.ProbeObservation) error {

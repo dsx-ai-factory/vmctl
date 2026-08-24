@@ -30,8 +30,9 @@ type Scope struct {
 type EventKind string
 
 const (
-	EventMachineWaiting EventKind = "machine-waiting"
-	EventWarning        EventKind = "warning"
+	EventMachineWaiting       EventKind = "machine-waiting"
+	EventMachineHealthWaiting EventKind = "machine-health-waiting"
+	EventWarning              EventKind = "warning"
 )
 
 type Event struct {
@@ -72,6 +73,10 @@ type WaitMachineReady func(context.Context, context.Context, domain.Machine) err
 
 type ReadinessFactory func(*state.Store, EmitEvent) WaitMachineReady
 
+type ObserveMachineHealth func(context.Context, context.Context, domain.Machine, bool) (domain.ProbeObservation, error)
+
+type HealthFactory func(*state.Store, EmitEvent) ObserveMachineHealth
+
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
@@ -80,6 +85,7 @@ type RuntimeDependencies struct {
 	Network          NetworkManagerFactory
 	Reconciler       ReconcilerFactory
 	Readiness        ReadinessFactory
+	Health           HealthFactory
 	HostArchitecture string
 	NewID            func() (string, error)
 	Now              func() time.Time
@@ -111,6 +117,10 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Readiness != nil {
 			waitReady = dependencies.Readiness(store, scope.Emit)
 		}
+		var observeHealth ObserveMachineHealth
+		if dependencies.Health != nil {
+			observeHealth = dependencies.Health(store, scope.Emit)
+		}
 		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager)
 		machines := NewMachineService(MachineServiceConfig{
 			ResolveImage:   store.ResolveImage,
@@ -132,6 +142,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			UnpublishResolved:        resourceService.Unpublish,
 			ListPublicationsResolved: resourceService.ListPublications,
 			WaitReady:                waitReady,
+			ObserveHealth:            observeHealth,
 			Emit:                     scope.Emit,
 			Reconcile:                reconcile,
 			HostArchitecture:         dependencies.HostArchitecture,

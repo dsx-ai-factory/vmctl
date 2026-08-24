@@ -217,58 +217,26 @@ func (c *CLI) health(ctx context.Context, args []string, options healthOptions) 
 	if options.timeout <= 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm health"}, {Label: "received timeout", Value: options.timeout.String()}}})
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.Health == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine health capability is unavailable"})
 	}
-	failed := false
-	for _, target := range args {
-		machine, err := c.Store.Resolve(ctx, target)
-		if err != nil {
-			c.printError(err)
-			failed = true
+	response, operationErr := service.Health(ctx, app.HealthMachinesRequest{Targets: args, Wait: options.wait, Timeout: options.timeout})
+	for _, result := range response.Results {
+		if result.Err != nil {
+			c.printError(result.Err)
 			continue
 		}
-		var status, detail string
-		if machine.State != domain.MachineRunning {
-			status, detail, failed = string(machine.State), "QEMU is not running", true
-		} else if machine.Probes == nil || machine.Probes.Health == nil {
-			status, detail, failed = string(domain.ProbeUnknown), "no health probe registered", true
-		} else if c.Probes == nil {
-			status, detail, failed = string(domain.ProbeUnavailable), "probe runner is unavailable", true
-		} else {
-			probeCtx, cancel := context.WithTimeout(ctx, options.timeout)
-			var observation domain.ProbeObservation
-			if options.wait {
-				if err := c.writeStderr("Waiting for vm %s to be healthy...\n", machine.Name); err != nil {
-					cancel()
-					return c.fail(err)
-				}
-				observation, err = c.Probes.Wait(probeCtx, machine, "health")
-			} else {
-				observation, err = c.Probes.Check(probeCtx, machine, "health")
-			}
-			cancel()
-			if saveErr := c.saveObservation(ctx, machine.ID, observation); saveErr != nil {
-				if err != nil {
-					return c.fail(diagnostic.WithRelated(err, saveErr))
-				}
-				return c.fail(saveErr)
-			}
-			if err != nil {
-				return c.fail(err)
-			}
-			status, detail = string(observation.Status), observation.Detail
-			if observation.Status != domain.ProbeHealthy {
-				failed = true
-			}
-		}
 		if options.quiet {
-			c.printStdoutf("%s\t%s\n", machine.Name, status)
+			c.printStdoutf("%s\t%s\n", result.Machine.Name, result.Status)
 		} else {
-			c.printStdoutf("%s\t%s\t%s\n", machine.Name, status, detail)
+			c.printStdoutf("%s\t%s\t%s\n", result.Machine.Name, result.Status, result.Detail)
 		}
 	}
-	if failed {
+	if operationErr != nil {
+		return c.fail(operationErr)
+	}
+	if response.Failed {
 		return 1
 	}
 	return 0
@@ -479,6 +447,25 @@ func (c *CLI) machineApplicationService() app.MachineService {
 			return waitErr
 		}
 	}
+	var observeHealth app.ObserveMachineHealth
+	if c.Probes != nil {
+		observeHealth = func(probeCtx, saveCtx context.Context, machine domain.Machine, wait bool) (domain.ProbeObservation, error) {
+			var observation domain.ProbeObservation
+			var probeErr error
+			if wait {
+				observation, probeErr = c.Probes.Wait(probeCtx, machine, "health")
+			} else {
+				observation, probeErr = c.Probes.Check(probeCtx, machine, "health")
+			}
+			if saveErr := c.saveObservation(saveCtx, machine.ID, observation); saveErr != nil {
+				if probeErr != nil {
+					return observation, diagnostic.WithRelated(probeErr, saveErr)
+				}
+				return observation, saveErr
+			}
+			return observation, probeErr
+		}
+	}
 	return app.NewMachineService(app.MachineServiceConfig{
 		ResolveImage: c.Store.ResolveImage, ResolveMachine: c.Store.Resolve,
 		ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
@@ -492,6 +479,7 @@ func (c *CLI) machineApplicationService() app.MachineService {
 		PublishResolved: resourceService.Publish, UnpublishResolved: resourceService.Unpublish,
 		ListPublicationsResolved:   resourceService.ListPublications,
 		WaitReady:                  waitReady,
+		ObserveHealth:              observeHealth,
 		AllowReadinessWithoutProbe: c.Ready != nil,
 		Emit:                       c.emitApplicationEvent,
 		Reconcile:                  reconcile,

@@ -36,6 +36,7 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 			return service.Reconcile
 		},
 		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
+		Health:           newProbeHealthFactory(vsock.Dialer{}),
 		HostArchitecture: runtime.GOARCH,
 	})
 }

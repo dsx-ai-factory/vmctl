@@ -327,6 +327,8 @@ func (c *CLI) emitApplicationEvent(ctx context.Context, event app.Event) error {
 	switch event.Kind {
 	case app.EventMachineWaiting:
 		return c.writeStderr("Waiting for vm %s to be ready...\n", event.Machine)
+	case app.EventMachineHealthWaiting:
+		return c.writeStderr("Waiting for vm %s to be healthy...\n", event.Machine)
 	case app.EventWarning:
 		if event.Err == nil {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "application warning is empty"}
