@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -500,20 +499,6 @@ func machineNetworkValues(values []string) []app.MachineNetworkValue {
 		result = append(result, app.MachineNetworkValue{Network: networkName, Value: value})
 	}
 	return result
-}
-
-func requestedMAC(raw, id string) (string, error) {
-	if raw == "" {
-		return vmnetwork.MACForID(id), nil
-	}
-	mac, err := net.ParseMAC(raw)
-	if err != nil || len(mac) != 6 {
-		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "MAC address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--mac"}, {Label: "received value", Value: raw}, {Label: "expected format", Value: "a unicast 48-bit MAC address"}}, Cause: err}
-	}
-	if mac[0]&1 != 0 {
-		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "MAC address is multicast", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "expected", Value: "a unicast MAC address"}}}
-	}
-	return mac.String(), nil
 }
 
 func attachmentValue(raw string, networkNames []string, byName map[string]int, kind string) (int, string, error) {

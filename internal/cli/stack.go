@@ -9,16 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 	"sync"
 	"text/tabwriter"
 	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
 	vmstack "github.com/awrenn/vm/internal/stack"
 )
 
@@ -64,7 +63,7 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 	if err != nil {
 		return c.fail(err)
 	}
-	if (command == "up" && config.Version == vmstack.FormatVersion) || command == "ps" || command == "stop" || command == "down" {
+	if command == "ps" {
 		if err := c.reconcileRuntimeState(ctx); err != nil {
 			return c.fail(err)
 		}
@@ -98,140 +97,33 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 }
 
 func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []string) int {
-	builds := config.ImageBuilds()
-	buildTargets := make(map[string]struct{})
-	if len(selected) == 0 {
-		for tag := range builds {
-			buildTargets[tag] = struct{}{}
-		}
-	} else {
-		for _, target := range selected {
-			if _, ok := builds[target]; ok {
-				buildTargets[target] = struct{}{}
-				continue
-			}
-			if vm, ok := config.VMs[target]; ok {
-				if _, declared := builds[vm.Image]; !declared {
-					return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target has no declared build", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}, {Label: "image", Value: vm.Image}}, Hint: "select a VM with an image build or select a buildable image tag"})
-				}
-				buildTargets[vm.Image] = struct{}{}
-				continue
-			}
-			return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "requested target", Value: target}}, Hint: "select a buildable image tag or VM"})
-		}
+	service := c.stackApplicationService()
+	if service.Build == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack build capability is unavailable"})
 	}
-	for _, tag := range vmstack.SortedKeys(buildTargets) {
-		build := builds[tag]
-		if code := c.buildImageWithArguments(ctx, tag, build.Path, "", build.Arguments); code != 0 {
-			return code
-		}
+	response, err := service.Build(ctx, app.StackBuildRequest{Config: config, Targets: selected})
+	for _, image := range response.Images {
+		c.printStdout(image.Hash)
+	}
+	if err != nil {
+		return c.fail(err)
 	}
 	return 0
 }
 
 func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force bool) int {
-	resolvedEnvironments := make(map[string]map[string]string, len(config.VMs))
-	for _, name := range vmstack.SortedKeys(config.VMs) {
-		resolved, err := config.VMs[name].ResolveEnv(os.LookupEnv)
-		if err != nil {
-			var missing *vmstack.MissingEnvironmentError
-			if errors.As(err, &missing) {
-				return c.fail(&diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "required environment variable is not set", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "machine", Value: name}, {Label: "guest variable", Value: missing.Guest}, {Label: "expected host variable", Value: missing.Host}}, Hint: fmt.Sprintf("set '%s' before running 'vm stack up'", missing.Host), Cause: err})
-			}
-			return c.fail(err)
-		}
-		resolvedEnvironments[name] = resolved
-	}
-	resolvedImages := make(map[string]domain.Image)
 	service := c.stackApplicationService()
-	if service.ResolveUp == nil || service.Up == nil {
+	if service.PrepareUp == nil || service.Up == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack up capability is unavailable"})
 	}
-	var targets vmstack.UpTargets
-	if config.Version == vmstack.FormatVersion {
-		var err error
-		targets, err = service.ResolveUp(ctx, config)
-		if err != nil {
-			return c.fail(err)
-		}
+	plan, err := service.PrepareUp(ctx, app.StackUpRequest{Config: config, RebuildImages: rebuild, ForceRestart: force})
+	for _, image := range plan.BuiltImages {
+		c.printStdout(image.Hash)
 	}
-	if config.Version == vmstack.FormatVersionV2 {
-		if rebuild {
-			if _, err := c.resolveStackImages(ctx, config, false); err != nil {
-				return c.fail(err)
-			}
-			if code := c.stackBuild(ctx, config, nil); code != 0 {
-				return code
-			}
-		}
-		var err error
-		resolvedImages, err = c.resolveStackImages(ctx, config, true)
-		if err != nil {
-			return c.fail(err)
-		}
-		if err := c.reconcileRuntimeState(ctx); err != nil {
-			return c.fail(err)
-		}
-	} else if rebuild {
-		if code := c.stackBuild(ctx, config, nil); code != 0 {
-			return code
-		}
-	} else {
-		for _, tag := range vmstack.SortedKeys(config.Images) {
-			if _, err := c.Store.ResolveImage(ctx, tag); err != nil {
-				if !errors.Is(err, identifier.ErrNotFound) {
-					return c.fail(err)
-				}
-				if code := c.stackBuild(ctx, config, []string{tag}); code != 0 {
-					return code
-				}
-			}
-		}
+	if err != nil {
+		return c.fail(err)
 	}
-	if config.Version == vmstack.FormatVersionV2 {
-		var err error
-		targets, err = service.ResolveUp(ctx, config)
-		if err != nil {
-			return c.fail(err)
-		}
-	}
-	request := vmstack.UpRequest{
-		Config: config, Machines: make(map[string]vmstack.ResolvedMachine, len(config.VMs)),
-		RestartAuthorized: force, ForceRestart: force,
-	}
-	plannedNetworks := targets.Networks()
-	for _, name := range vmstack.SortedKeys(config.VMs) {
-		vm := config.VMs[name]
-		image, ok := resolvedImages[vm.Image]
-		if !ok {
-			var err error
-			image, err = c.Store.ResolveImage(ctx, vm.Image)
-			if err != nil {
-				return c.fail(err)
-			}
-		}
-		target, ok := targets.Machine(name)
-		if !ok {
-			return c.fail(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "resolved stack machine target is missing", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "machine", Value: name}}})
-		}
-		spec, err := c.resolveStackMachineSpec(
-			ctx, config, name, vm, target.ID, &image, resolvedEnvironments[name], plannedNetworks,
-		)
-		if err != nil {
-			return c.fail(err)
-		}
-		if vm.WaitReady && c.Ready == nil && (spec.Probes == nil || spec.Probes.Readiness == nil) {
-			return c.fail(&diagnostic.Error{
-				Code: diagnostic.CodeInvalidInput, Summary: "machine cannot wait for a disabled readiness probe",
-				Fields: []diagnostic.Field{{Label: "machine", Value: spec.Name}, {Label: "image", Value: spec.Image.Tag}},
-				Hint:   "enable the readiness probe or omit '--wait-ready'",
-			})
-		}
-		request.Machines[name] = vmstack.ResolvedMachine{
-			Spec: spec, Image: image, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
-		}
-	}
-	result, err := service.Up(ctx, config, targets, request)
+	response, err := service.Up(ctx, app.ApplyStackUpRequest{Plan: plan})
 	var restartRequired *vmstack.GuestRestartRequiredError
 	if errors.As(err, &restartRequired) && !force {
 		interactive, inspectErr := c.interactive()
@@ -252,51 +144,15 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 				Hint:   "no stack machine or network state was changed",
 			})
 		}
-		request.RestartAuthorized = true
-		result, err = service.Up(ctx, config, targets, request)
+		response, err = service.Up(ctx, app.ApplyStackUpRequest{Plan: plan, RestartAuthorized: true})
 	}
 	if err != nil {
 		return c.fail(err)
 	}
-	for _, id := range result.ResourceIDs {
+	for _, id := range response.Result.ResourceIDs {
 		c.printStdout(id)
 	}
 	return 0
-}
-
-func (c *CLI) resolveStackImages(ctx context.Context, config vmstack.Config, includeBuildable bool) (map[string]domain.Image, error) {
-	builds := config.ImageBuilds()
-	machinesByImage := make(map[string][]string)
-	for _, name := range vmstack.SortedKeys(config.VMs) {
-		tag := config.VMs[name].Image
-		if !includeBuildable {
-			if _, buildable := builds[tag]; buildable {
-				continue
-			}
-		}
-		machinesByImage[tag] = append(machinesByImage[tag], name)
-	}
-	resolved := make(map[string]domain.Image, len(machinesByImage))
-	var missing []string
-	for _, tag := range vmstack.SortedKeys(machinesByImage) {
-		image, err := c.Store.ResolveImage(ctx, tag)
-		if err == nil {
-			resolved[tag] = image
-			continue
-		}
-		if !errors.Is(err, identifier.ErrNotFound) {
-			return nil, err
-		}
-		missing = append(missing, fmt.Sprintf("%s (machines: %s)", tag, strings.Join(machinesByImage[tag], ", ")))
-	}
-	if len(missing) != 0 {
-		return nil, &diagnostic.Error{
-			Code: diagnostic.CodeNotFound, Summary: "stack images are unavailable",
-			Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "missing images", Lines: missing}},
-			Hint:   "run 'vm stack build' or rerun 'vm stack up --build', then retry",
-		}
-	}
-	return resolved, nil
 }
 
 func stackRestartConfirmationRequired(stackName string, machines []string) error {
@@ -461,11 +317,11 @@ func (c *CLI) stackStop(ctx context.Context, config vmstack.Config, selected []s
 	if service.Stop == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack stop capability is unavailable"})
 	}
-	result, err := service.Stop(ctx, config, selected)
+	response, err := service.Stop(ctx, config, selected)
 	if err != nil {
 		return c.fail(err)
 	}
-	for _, id := range result.ResourceIDs {
+	for _, id := range response.Result.ResourceIDs {
 		c.printStdout(id)
 	}
 	return 0
@@ -476,16 +332,16 @@ func (c *CLI) stackDown(ctx context.Context, config vmstack.Config, force, remov
 	if service.Down == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack down capability is unavailable"})
 	}
-	result, err := service.Down(ctx, config, vmstack.DownOptions{
+	response, err := service.Down(ctx, config, vmstack.DownOptions{
 		Force: force, RemoveOrphans: removeOrphans, Source: config.Source,
 	})
 	if err != nil {
 		return c.fail(err)
 	}
-	for _, id := range result.ResourceIDs {
+	for _, id := range response.Result.ResourceIDs {
 		c.printStdout(id)
 	}
-	c.printStackOrphanWarning(config, result)
+	c.printStackOrphanWarning(config, response.Result)
 	return 0
 }
 

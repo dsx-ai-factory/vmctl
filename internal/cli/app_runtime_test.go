@@ -120,10 +120,10 @@ func TestInjectedRuntimeStackStopReceivesTypedIntent(t *testing.T) {
 	factory := app.RuntimeFactory(func(context.Context, app.Scope) (app.Runtime, error) {
 		return app.Runtime{
 			Store: store,
-			Stacks: app.StackService{Stop: func(_ context.Context, config vmstack.Config, targets []string) (vmstack.Result, error) {
+			Stacks: app.StackService{Stop: func(_ context.Context, config vmstack.Config, targets []string) (app.StackResponse, error) {
 				receivedConfig = config
 				receivedTargets = append([]string(nil), targets...)
-				return vmstack.Result{ResourceIDs: []string{"stopped-id"}}, nil
+				return app.StackResponse{Result: vmstack.Result{ResourceIDs: []string{"stopped-id"}}}, nil
 			}},
 			Close: store.Close,
 		}, nil

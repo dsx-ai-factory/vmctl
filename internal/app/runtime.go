@@ -8,6 +8,7 @@ package app
 import (
 	"context"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -293,6 +294,14 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			UpResolved:        stackResourceService.Up,
 			StopResolved:      stackResourceService.Stop,
 			DownResolved:      stackResourceService.Down,
+			BuildImage:        images.Build,
+			ResolveImage:      store.ResolveImage,
+			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
+				return network.Resolve(ctx, store, target)
+			},
+			Reconcile:        reconcile,
+			LookupEnv:        os.LookupEnv,
+			HostArchitecture: dependencies.HostArchitecture,
 		})
 		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Close: store.Close}, nil
 	}

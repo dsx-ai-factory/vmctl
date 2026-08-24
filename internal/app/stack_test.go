@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/awrenn/vm/internal/domain"
+	vmstack "github.com/awrenn/vm/internal/stack"
+)
+
+func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
+	runtime, err := NewRuntimeFactory(RuntimeDependencies{HostArchitecture: "amd64"})(t.Context(), Scope{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := runtime.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	image := domain.Image{
+		ID: "image-id", Tag: "demo/base", Hash: "sha256:base", Current: true,
+		Arch: "amd64", CPUs: 2, MemoryMiB: 2048,
+	}
+	if err := runtime.Store.AddImage(t.Context(), image); err != nil {
+		t.Fatal(err)
+	}
+	value := "worker"
+	config := vmstack.Config{
+		Version: vmstack.FormatVersion, Name: "demo",
+		VMs: map[string]vmstack.VMConfig{"node": {
+			Image: "demo/base", CPUs: 4,
+			Env: map[string]vmstack.EnvValue{"ROLE": {Value: &value}},
+		}},
+	}
+	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, ok := plan.request.Machines["node"]
+	if !ok {
+		t.Fatalf("plan = %#v", plan)
+	}
+	if resolved.Image.ID != image.ID || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value {
+		t.Fatalf("resolved machine = %#v", resolved)
+	}
+	machines, err := runtime.Store.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(machines) != 0 {
+		t.Fatalf("preparation mutated machines: %#v", machines)
+	}
+}
+
+func TestStackBuildReturnsCompletedImagesBeforeFailure(t *testing.T) {
+	service := NewStackService(StackServiceConfig{
+		BuildImage: func(_ context.Context, request BuildImageRequest) (ImageResponse, error) {
+			if request.Tag == "demo/second" {
+				return ImageResponse{}, errors.New("build failed")
+			}
+			return ImageResponse{Image: domain.Image{Tag: request.Tag, Hash: "sha256:first"}}, nil
+		},
+	})
+	response, err := service.Build(t.Context(), StackBuildRequest{Config: vmstack.Config{
+		Name: "demo", Images: map[string]vmstack.ImageConfig{
+			"demo/first": {Build: "/first"}, "demo/second": {Build: "/second"},
+		},
+	}})
+	if err == nil {
+		t.Fatal("Build() error = nil")
+	}
+	if len(response.Images) != 1 || response.Images[0].Tag != "demo/first" {
+		t.Fatalf("Build() response = %#v", response)
+	}
+}

@@ -5,34 +5,383 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
 
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/machinespec"
+	"github.com/awrenn/vm/internal/network"
 	vmstack "github.com/awrenn/vm/internal/stack"
+	"github.com/awrenn/vm/internal/vsock"
 )
 
+type BuildStack func(context.Context, StackBuildRequest) (StackBuildResponse, error)
+type PrepareStackUp func(context.Context, StackUpRequest) (StackUpPlan, error)
+type ApplyStackUp func(context.Context, ApplyStackUpRequest) (StackResponse, error)
+type StopStack func(context.Context, vmstack.Config, []string) (StackResponse, error)
+type DownStack func(context.Context, vmstack.Config, vmstack.DownOptions) (StackResponse, error)
+
 type ResolveStackUp func(context.Context, vmstack.Config) (vmstack.UpTargets, error)
-type UpStack func(context.Context, vmstack.Config, vmstack.UpTargets, vmstack.UpRequest) (vmstack.Result, error)
-type StopStack func(context.Context, vmstack.Config, []string) (vmstack.Result, error)
-type DownStack func(context.Context, vmstack.Config, vmstack.DownOptions) (vmstack.Result, error)
+type ApplyResolvedStackUp func(context.Context, vmstack.Config, vmstack.UpTargets, vmstack.UpRequest) (vmstack.Result, error)
+type StopResolvedStack func(context.Context, vmstack.Config, []string) (vmstack.Result, error)
+type DownResolvedStack func(context.Context, vmstack.Config, vmstack.DownOptions) (vmstack.Result, error)
+type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
-	ResolveUp ResolveStackUp
-	Up        UpStack
+	Build     BuildStack
+	PrepareUp PrepareStackUp
+	Up        ApplyStackUp
 	Stop      StopStack
 	Down      DownStack
 }
 
 type StackServiceConfig struct {
-	ResolveUpResolved ResolveStackUp
-	UpResolved        UpStack
-	StopResolved      StopStack
-	DownResolved      DownStack
+	ResolveUpResolved          ResolveStackUp
+	UpResolved                 ApplyResolvedStackUp
+	StopResolved               StopResolvedStack
+	DownResolved               DownResolvedStack
+	BuildImage                 BuildImage
+	ResolveImage               ResolveImage
+	ResolveNetwork             ResolveNetworkTarget
+	Reconcile                  ReconcileRuntime
+	LookupEnv                  LookupEnvironment
+	HostArchitecture           string
+	AllowReadinessWithoutProbe bool
+}
+
+type StackBuildRequest struct {
+	Config  vmstack.Config
+	Targets []string
+}
+
+type StackBuildResponse struct {
+	Images []domain.Image
+}
+
+type StackUpRequest struct {
+	Config        vmstack.Config
+	RebuildImages bool
+	ForceRestart  bool
+}
+
+type StackUpPlan struct {
+	config      vmstack.Config
+	targets     vmstack.UpTargets
+	request     vmstack.UpRequest
+	BuiltImages []domain.Image
+}
+
+type ApplyStackUpRequest struct {
+	Plan              StackUpPlan
+	RestartAuthorized bool
+}
+
+type StackResponse struct {
+	Result vmstack.Result
+}
+
+type stackApplication struct {
+	config StackServiceConfig
 }
 
 func NewStackService(config StackServiceConfig) StackService {
-	return StackService{
-		ResolveUp: config.ResolveUpResolved,
-		Up:        config.UpResolved,
-		Stop:      config.StopResolved,
-		Down:      config.DownResolved,
+	service := stackApplication{config: config}
+	result := StackService{}
+	if config.BuildImage != nil {
+		result.Build = service.build
 	}
+	if config.ResolveUpResolved != nil && config.ResolveImage != nil && config.ResolveNetwork != nil {
+		result.PrepareUp = service.prepareUp
+	}
+	if config.UpResolved != nil {
+		result.Up = service.up
+	}
+	if config.StopResolved != nil {
+		result.Stop = service.stop
+	}
+	if config.DownResolved != nil {
+		result.Down = service.down
+	}
+	return result
+}
+
+func (s stackApplication) build(ctx context.Context, request StackBuildRequest) (StackBuildResponse, error) {
+	builds := request.Config.ImageBuilds()
+	buildTargets := make(map[string]struct{})
+	if len(request.Targets) == 0 {
+		for tag := range builds {
+			buildTargets[tag] = struct{}{}
+		}
+	} else {
+		for _, target := range request.Targets {
+			if _, ok := builds[target]; ok {
+				buildTargets[target] = struct{}{}
+				continue
+			}
+			if vm, ok := request.Config.VMs[target]; ok {
+				if _, declared := builds[vm.Image]; !declared {
+					return StackBuildResponse{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target has no declared build", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "requested target", Value: target}, {Label: "image", Value: vm.Image}}, Hint: "select a VM with an image build or select a buildable image tag"}
+				}
+				buildTargets[vm.Image] = struct{}{}
+				continue
+			}
+			return StackBuildResponse{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "stack build target not found", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "requested target", Value: target}}, Hint: "select a buildable image tag or VM"}
+		}
+	}
+	response := StackBuildResponse{Images: make([]domain.Image, 0, len(buildTargets))}
+	for _, tag := range vmstack.SortedKeys(buildTargets) {
+		build := builds[tag]
+		built, err := s.config.BuildImage(ctx, BuildImageRequest{
+			Tag: tag, Directory: build.Path, Arguments: build.Arguments,
+		})
+		if err != nil {
+			return response, err
+		}
+		response.Images = append(response.Images, built.Image)
+	}
+	return response, nil
+}
+
+func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest) (StackUpPlan, error) {
+	plan := StackUpPlan{config: request.Config}
+	environments, err := s.resolveEnvironments(request.Config)
+	if err != nil {
+		return plan, err
+	}
+	resolvedImages := make(map[string]domain.Image)
+	if request.Config.Version == vmstack.FormatVersion {
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+			return plan, err
+		}
+		plan.targets, err = s.config.ResolveUpResolved(ctx, request.Config)
+		if err != nil {
+			return plan, err
+		}
+	}
+	if request.Config.Version == vmstack.FormatVersionV2 {
+		if request.RebuildImages {
+			if _, err := s.resolveImages(ctx, request.Config, false); err != nil {
+				return plan, err
+			}
+			built, err := s.build(ctx, StackBuildRequest{Config: request.Config})
+			plan.BuiltImages = append(plan.BuiltImages, built.Images...)
+			if err != nil {
+				return plan, err
+			}
+		}
+		resolvedImages, err = s.resolveImages(ctx, request.Config, true)
+		if err != nil {
+			return plan, err
+		}
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+			return plan, err
+		}
+	} else if request.RebuildImages {
+		built, err := s.build(ctx, StackBuildRequest{Config: request.Config})
+		plan.BuiltImages = append(plan.BuiltImages, built.Images...)
+		if err != nil {
+			return plan, err
+		}
+	} else {
+		for _, tag := range vmstack.SortedKeys(request.Config.Images) {
+			if _, err := s.config.ResolveImage(ctx, tag); err != nil {
+				if !errors.Is(err, identifier.ErrNotFound) {
+					return plan, err
+				}
+				built, buildErr := s.build(ctx, StackBuildRequest{Config: request.Config, Targets: []string{tag}})
+				plan.BuiltImages = append(plan.BuiltImages, built.Images...)
+				if buildErr != nil {
+					return plan, buildErr
+				}
+			}
+		}
+	}
+	if request.Config.Version == vmstack.FormatVersionV2 {
+		plan.targets, err = s.config.ResolveUpResolved(ctx, request.Config)
+		if err != nil {
+			return plan, err
+		}
+	}
+	plan.request = vmstack.UpRequest{
+		Config: request.Config, Machines: make(map[string]vmstack.ResolvedMachine, len(request.Config.VMs)),
+		RestartAuthorized: request.ForceRestart, ForceRestart: request.ForceRestart,
+	}
+	plannedNetworks := plan.targets.Networks()
+	for _, name := range vmstack.SortedKeys(request.Config.VMs) {
+		vm := request.Config.VMs[name]
+		image, ok := resolvedImages[vm.Image]
+		if !ok {
+			image, err = s.config.ResolveImage(ctx, vm.Image)
+			if err != nil {
+				return plan, err
+			}
+		}
+		target, ok := plan.targets.Machine(name)
+		if !ok {
+			return plan, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "resolved stack machine target is missing", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "machine", Value: name}}}
+		}
+		spec, err := s.resolveMachineSpec(ctx, request.Config, name, vm, target.ID, &image, environments[name], plannedNetworks)
+		if err != nil {
+			return plan, err
+		}
+		if vm.WaitReady && !s.config.AllowReadinessWithoutProbe && (spec.Probes == nil || spec.Probes.Readiness == nil) {
+			return plan, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "machine cannot wait for a disabled readiness probe",
+				Fields: []diagnostic.Field{{Label: "machine", Value: spec.Name}, {Label: "image", Value: spec.Image.Tag}},
+				Hint:   "enable the readiness probe or omit '--wait-ready'",
+			}
+		}
+		plan.request.Machines[name] = vmstack.ResolvedMachine{
+			Spec: spec, Image: image, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
+		}
+	}
+	return plan, nil
+}
+
+func (s stackApplication) resolveEnvironments(config vmstack.Config) (map[string]map[string]string, error) {
+	lookup := s.config.LookupEnv
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
+	result := make(map[string]map[string]string, len(config.VMs))
+	for _, name := range vmstack.SortedKeys(config.VMs) {
+		resolved, err := config.VMs[name].ResolveEnv(lookup)
+		if err != nil {
+			var missing *vmstack.MissingEnvironmentError
+			if errors.As(err, &missing) {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "required environment variable is not set", Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "machine", Value: name}, {Label: "guest variable", Value: missing.Guest}, {Label: "expected host variable", Value: missing.Host}}, Hint: fmt.Sprintf("set '%s' before running 'vm stack up'", missing.Host), Cause: err}
+			}
+			return nil, err
+		}
+		result[name] = resolved
+	}
+	return result, nil
+}
+
+func (s stackApplication) resolveImages(ctx context.Context, config vmstack.Config, includeBuildable bool) (map[string]domain.Image, error) {
+	builds := config.ImageBuilds()
+	machinesByImage := make(map[string][]string)
+	for _, name := range vmstack.SortedKeys(config.VMs) {
+		tag := config.VMs[name].Image
+		if !includeBuildable {
+			if _, buildable := builds[tag]; buildable {
+				continue
+			}
+		}
+		machinesByImage[tag] = append(machinesByImage[tag], name)
+	}
+	resolved := make(map[string]domain.Image, len(machinesByImage))
+	var missing []string
+	for _, tag := range vmstack.SortedKeys(machinesByImage) {
+		image, err := s.config.ResolveImage(ctx, tag)
+		if err == nil {
+			resolved[tag] = image
+			continue
+		}
+		if !errors.Is(err, identifier.ErrNotFound) {
+			return nil, err
+		}
+		missing = append(missing, fmt.Sprintf("%s (machines: %s)", tag, strings.Join(machinesByImage[tag], ", ")))
+	}
+	if len(missing) != 0 {
+		return nil, &diagnostic.Error{
+			Code: diagnostic.CodeNotFound, Summary: "stack images are unavailable",
+			Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "missing images", Lines: missing}},
+			Hint:   "run 'vm stack build' or rerun 'vm stack up --build', then retry",
+		}
+	}
+	return resolved, nil
+}
+
+func (s stackApplication) resolveMachineSpec(ctx context.Context, config vmstack.Config, name string, vm vmstack.VMConfig, machineID string, image *domain.Image, environment map[string]string, networks map[string]domain.Network) (machinespec.ResolvedMachineSpec, error) {
+	nics, err := s.resolveMachineNICs(ctx, config, name, vm, machineID, networks)
+	if err != nil {
+		return machinespec.ResolvedMachineSpec{}, err
+	}
+	publications := make([]domain.PortPublication, len(vm.Publish))
+	for index, publication := range vm.Publish {
+		publications[index] = domain.PortPublication{ListenAddress: "127.0.0.1", HostPort: publication.HostPort, GuestPort: publication.GuestPort, Protocol: publication.Protocol}
+	}
+	var probeOverride *domain.ProbeOverride
+	if vm.Probes != nil {
+		probeOverride = vm.Probes.Override
+	}
+	maxNICSlots := 0
+	if vm.MaxNICSlots != nil {
+		maxNICSlots = *vm.MaxNICSlots
+	}
+	smbios := vmstack.SMBIOSConfig{}
+	if vm.SMBIOS != nil {
+		smbios = *vm.SMBIOS
+	}
+	return machinespec.Resolve(machinespec.Input{
+		ID: machineID, Name: name, Stack: config.Name, Source: machinespec.SourceStack,
+		VsockCID: vsock.CIDForID(machineID), HostArchitecture: s.config.HostArchitecture,
+		Image: image, ImageSource: machinespec.SourceStack,
+		NICs: nics, Publications: publications,
+		Overrides: machinespec.Overrides{
+			Arch: vm.Arch, NICModel: vm.NICModel, SMBIOSManufacturer: smbios.Manufacturer, SMBIOSProduct: smbios.Product, SMBIOSSerial: smbios.Serial, Firmware: vm.Firmware, CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB,
+			MaxNICSlots: maxNICSlots, MaxNICSlotsSet: vm.MaxNICSlots != nil, AllowEgress: vm.AllowEgress,
+			Environment: environment, ProbeOverride: probeOverride, Source: machinespec.SourceStack,
+		},
+	})
+}
+
+func (s stackApplication) resolveMachineNICs(ctx context.Context, config vmstack.Config, machineName string, vm vmstack.VMConfig, machineID string, networks map[string]domain.Network) ([]domain.MachineNIC, error) {
+	nics := make([]domain.MachineNIC, 0, len(vm.NICs))
+	attached := make(map[string]struct{}, len(vm.NICs))
+	for _, requested := range vm.NICs {
+		networkName := vmstack.NICNetworkName(requested.Network, config.Networks)
+		if _, duplicate := attached[networkName]; duplicate {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: machineName}, {Label: "network", Value: networkName}}, Hint: "specify each network only once"}
+		}
+		resolved, ok := networks[networkName]
+		if !ok {
+			var err error
+			resolved, err = s.config.ResolveNetwork(ctx, networkName)
+			if err != nil {
+				return nil, err
+			}
+		}
+		mac := network.MACForAttachment(machineID, resolved.ID)
+		if requested.MAC != "" {
+			requestedValue, err := requestedMAC(requested.MAC, machineID)
+			if err != nil {
+				return nil, err
+			}
+			mac = requestedValue
+		}
+		nics = append(nics, domain.MachineNIC{NetworkID: resolved.ID, NetworkName: resolved.Name, MAC: mac, IP: requested.IP})
+		attached[networkName] = struct{}{}
+	}
+	return nics, nil
+}
+
+func (s stackApplication) up(ctx context.Context, request ApplyStackUpRequest) (StackResponse, error) {
+	resolved := request.Plan.request
+	if request.RestartAuthorized {
+		resolved.RestartAuthorized = true
+	}
+	result, err := s.config.UpResolved(ctx, request.Plan.config, request.Plan.targets, resolved)
+	return StackResponse{Result: result}, err
+}
+
+func (s stackApplication) stop(ctx context.Context, config vmstack.Config, targets []string) (StackResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return StackResponse{}, err
+	}
+	result, err := s.config.StopResolved(ctx, config, targets)
+	return StackResponse{Result: result}, err
+}
+
+func (s stackApplication) down(ctx context.Context, config vmstack.Config, options vmstack.DownOptions) (StackResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return StackResponse{}, err
+	}
+	result, err := s.config.DownResolved(ctx, config, options)
+	return StackResponse{Result: result}, err
 }

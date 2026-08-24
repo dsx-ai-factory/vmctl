@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"os"
 
 	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/domain"
@@ -48,10 +49,22 @@ func (c *CLI) stackApplicationService() app.StackService {
 		Emit:                  c.emitApplicationEvent,
 	})
 	resource := vmstack.NewStackService(c.Store, runtime)
+	images := c.imageApplicationService()
+	var reconcile app.ReconcileRuntime
+	if c.Reconciler != nil {
+		reconcile = c.Reconciler.Reconcile
+	}
 	return app.NewStackService(app.StackServiceConfig{
 		ResolveUpResolved: resource.ResolveUp,
 		UpResolved:        resource.Up,
 		StopResolved:      resource.Stop,
 		DownResolved:      resource.Down,
+		BuildImage:        images.Build,
+		ResolveImage:      c.Store.ResolveImage,
+		ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
+			return c.resolveNetwork(ctx, target)
+		},
+		Reconcile: reconcile, LookupEnv: os.LookupEnv,
+		HostArchitecture: c.HostArchitecture, AllowReadinessWithoutProbe: c.Ready != nil,
 	})
 }
