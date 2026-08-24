@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/pairing"
@@ -32,6 +33,26 @@ func (c *CLI) pairService() pairing.PairingService {
 	service := pairing.NewService(c.Store, c.PairRuntime)
 	service.EndpointCheck = c.PairEndpointCheck
 	return service
+}
+
+func (c *CLI) pairingApplicationService() app.PairingService {
+	if c.useRuntimeFactory {
+		return c.application.Pairing
+	}
+	resource := c.pairService()
+	var discover app.DiscoverPairEndpoints
+	if c.PairEndpoints != nil {
+		discover = c.PairEndpoints.Discover
+	}
+	return app.NewPairingService(app.PairingServiceConfig{
+		ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) { return c.resolveNetwork(ctx, target) },
+		ResolvePair:    c.Store.NetworkPair,
+		OfferResolved:  resource.Offer, AcceptResolved: resource.Accept,
+		CompleteResolved: resource.Complete, ListResolved: resource.List,
+		InspectResolved: resource.Inspect, HintResolved: resource.Hint,
+		ReconcileResolved: resource.Reconcile, CancelResolved: resource.Cancel,
+		RemoveResolved: resource.Remove, DiscoverEndpoints: discover,
+	})
 }
 
 type pairOfferOptions struct {
@@ -63,27 +84,26 @@ func (c *CLI) networkPairOffer(ctx context.Context, args []string, options pairO
 		}
 		options.advertise = selected
 	}
-	network, err := c.resolveNetwork(ctx, args[0])
-	if err != nil {
-		return c.fail(err)
+	service := c.pairingApplicationService()
+	if service.Offer == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair offer capability is unavailable"})
 	}
-	service := c.pairService()
-	pair, offer, err := service.Offer(ctx, network, pairing.OfferOptions{
+	result, err := service.Offer(ctx, app.OfferNetworkPairRequest{Network: args[0], Options: pairing.OfferOptions{
 		Endpoint: options.advertise, ListenPort: options.listenPort, MTU: options.mtu,
-	})
+	}})
 	if err != nil {
 		return c.fail(err)
 	}
-	token, err := pairing.EncodeOffer(offer)
+	token, err := pairing.EncodeOffer(result.Offer)
 	if err != nil {
 		return c.fail(err)
 	}
 	if !options.quiet {
-		fingerprint, err := pairing.Fingerprint(offer)
+		fingerprint, err := pairing.Fingerprint(result.Offer)
 		if err != nil {
 			return c.fail(pairFingerprintError("offer", err))
 		}
-		if err := c.writeStderr("Network: %s\nPair: %s\nFingerprint: %s\nVerify this fingerprint with the responder.\n", network.Name, pair.ID, fingerprint); err != nil {
+		if err := c.writeStderr("Network: %s\nPair: %s\nFingerprint: %s\nVerify this fingerprint with the responder.\n", result.Network.Name, result.Pair.ID, fingerprint); err != nil {
 			return c.fail(err)
 		}
 	}
@@ -133,28 +153,27 @@ func (c *CLI) networkPairAccept(ctx context.Context, args []string, options pair
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair acceptance was cancelled"})
 		}
 	}
-	network, err := c.resolveNetwork(ctx, args[0])
-	if err != nil {
-		return c.fail(err)
+	service := c.pairingApplicationService()
+	if service.Accept == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair accept capability is unavailable"})
 	}
-	service := c.pairService()
-	pair, response, err := service.Accept(ctx, network, offer, pairing.AcceptOptions{
+	result, err := service.Accept(ctx, app.AcceptNetworkPairRequest{Network: args[0], Offer: offer, Options: pairing.AcceptOptions{
 		Endpoint: options.advertise, ListenPort: options.listenPort, PersistentKeepalive: int(options.keepalive.Seconds()),
-	})
+	}})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.tryReconcilePair(ctx, pair)
-	token, err := pairing.EncodeResponse(response)
+	c.printPairRuntimeWarning(result.Pair, result.RuntimeWarning)
+	token, err := pairing.EncodeResponse(result.Response)
 	if err != nil {
 		return c.fail(err)
 	}
 	if !options.quiet {
-		responseFingerprint, err := pairing.Fingerprint(response)
+		responseFingerprint, err := pairing.Fingerprint(result.Response)
 		if err != nil {
 			return c.fail(pairFingerprintError("response", err))
 		}
-		if err := c.writeStderr("Configured network pair %s for %s. Response fingerprint: %s\n", pair.ID, network.Name, responseFingerprint); err != nil {
+		if err := c.writeStderr("Configured network pair %s for %s. Response fingerprint: %s\n", result.Pair.ID, result.Network.Name, responseFingerprint); err != nil {
 			return c.fail(err)
 		}
 	}
@@ -192,17 +211,16 @@ func (c *CLI) networkPairComplete(ctx context.Context, args []string, yes bool) 
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network pair completion was cancelled"})
 		}
 	}
-	network, err := c.resolveNetwork(ctx, args[0])
+	service := c.pairingApplicationService()
+	if service.Complete == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair complete capability is unavailable"})
+	}
+	result, err := service.Complete(ctx, app.CompleteNetworkPairRequest{Network: args[0], Response: response})
 	if err != nil {
 		return c.fail(err)
 	}
-	service := c.pairService()
-	pair, err := service.Complete(ctx, network, response)
-	if err != nil {
-		return c.fail(err)
-	}
-	c.tryReconcilePair(ctx, pair)
-	c.printStdoutf("configured %s %s %s\n", pair.ID, network.Name, pair.RemoteNetworkName)
+	c.printPairRuntimeWarning(result.Pair, result.RuntimeWarning)
+	c.printStdoutf("configured %s %s %s\n", result.Pair.ID, result.Network.Name, result.Pair.RemoteNetworkName)
 	return 0
 }
 
@@ -222,14 +240,19 @@ func (c *CLI) networkPairDecode(_ context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) networkPairEndpoints(_ context.Context, args []string, port int, jsonOutput bool) int {
+func (c *CLI) networkPairEndpoints(ctx context.Context, args []string, port int, jsonOutput bool) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network pair endpoints", args, "vm network pair endpoints [--port PORT] [--json]"))
 	}
-	candidates, err := c.PairEndpoints.Discover(port)
+	service := c.pairingApplicationService()
+	if service.Endpoints == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair endpoints capability is unavailable"})
+	}
+	response, err := service.Endpoints(ctx, app.ListPairEndpointsRequest{Port: port})
 	if err != nil {
 		return c.fail(err)
 	}
+	candidates := response.Candidates
 	if jsonOutput {
 		return c.writeJSON(candidates)
 	}
@@ -243,13 +266,17 @@ func (c *CLI) networkPairList(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network pair list", args, "vm network pair list"))
 	}
-	statuses, err := c.pairService().List(ctx)
+	service := c.pairingApplicationService()
+	if service.List == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair list capability is unavailable"})
+	}
+	response, err := service.List(ctx, app.ListNetworkPairsRequest{})
 	if err != nil {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTable(w, "PAIR\tLOCAL NETWORK\tREMOTE NETWORK\tEXCHANGE\tRUNTIME\tLAST HANDSHAKE\tENDPOINT")
-	for _, status := range statuses {
+	for _, status := range response.Statuses {
 		pair, observation := status.Configuration, status.Runtime
 		c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", pair.ID, pair.LocalNetworkName(),
 			pair.RemoteNetworkName, pair.ExchangeState, observation.Runtime,
@@ -265,22 +292,30 @@ func (c *CLI) networkPairInspect(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair inspect", "vm network pair inspect <pair>"))
 	}
-	status, err := c.pairService().Inspect(ctx, args[0])
+	service := c.pairingApplicationService()
+	if service.Inspect == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair inspect capability is unavailable"})
+	}
+	response, err := service.Inspect(ctx, app.PairTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
-	return c.writeJSON(status)
+	return c.writeJSON(response.Status)
 }
 
 func (c *CLI) networkPairHint(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair hint", "vm network pair hint <pair>"))
 	}
-	hint, err := c.pairService().Hint(ctx, args[0])
+	service := c.pairingApplicationService()
+	if service.Hint == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair hint capability is unavailable"})
+	}
+	response, err := service.Hint(ctx, app.PairTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printPairHint(hint)
+	c.printPairHint(response.Hint)
 	return 0
 }
 
@@ -332,11 +367,15 @@ func (c *CLI) networkPairReconcile(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair reconcile", "vm network pair reconcile <pair>"))
 	}
-	status, err := c.pairService().Reconcile(ctx, args[0])
+	service := c.pairingApplicationService()
+	if service.Reconcile == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair reconcile capability is unavailable"})
+	}
+	response, err := service.Reconcile(ctx, app.PairTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
-	pair, observation := status.Configuration, status.Runtime
+	pair, observation := response.Status.Configuration, response.Status.Runtime
 	c.printStdoutf("applied %s %s runtime=%s last-handshake=%s\n", pair.ID,
 		pair.LocalNetworkName(), observation.Runtime, formatPairHandshake(observation.LatestHandshake))
 	return 0
@@ -346,15 +385,15 @@ func (c *CLI) networkPairCancel(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair cancel", "vm network pair cancel <pair>"))
 	}
-	service := c.pairService()
-	pair, err := c.Store.NetworkPair(ctx, args[0])
+	service := c.pairingApplicationService()
+	if service.Cancel == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair cancel capability is unavailable"})
+	}
+	response, err := service.Cancel(ctx, app.PairTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := service.Cancel(ctx, pair); err != nil {
-		return c.fail(err)
-	}
-	c.printStdoutf("cancelled %s\n", pair.ID)
+	c.printStdoutf("cancelled %s\n", response.Pair.ID)
 	return 0
 }
 
@@ -362,27 +401,19 @@ func (c *CLI) networkPairRemove(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network pair", "vm network pair remove", "vm network pair remove <pair>"))
 	}
-	service := c.pairService()
-	pair, err := c.Store.NetworkPair(ctx, args[0])
+	service := c.pairingApplicationService()
+	if service.Remove == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network pair remove capability is unavailable"})
+	}
+	response, err := service.Remove(ctx, app.PairTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if err := service.Remove(ctx, pair); err != nil {
-		return c.fail(err)
-	}
-	c.printStdoutf("removed %s\n", pair.ID)
+	c.printStdoutf("removed %s\n", response.Pair.ID)
 	return 0
 }
 
-func (c *CLI) reconcilePair(ctx context.Context, pair domain.NetworkPair) error {
-	_, err := c.pairService().Reconcile(ctx, pair.ID)
-	return err
-}
-
-func (c *CLI) tryReconcilePair(ctx context.Context, pair domain.NetworkPair) {
-	err := c.reconcilePair(ctx, pair)
+func (c *CLI) printPairRuntimeWarning(pair domain.NetworkPair, err error) {
 	if err == nil {
 		return
 	}

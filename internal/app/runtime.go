@@ -62,6 +62,7 @@ type Runtime struct {
 	Machines MachineService
 	Images   ImageService
 	Networks NetworkService
+	Pairing  PairingService
 	Close    func() error
 }
 
@@ -94,20 +95,24 @@ type HealthFactory func(*state.Store, EmitEvent) ObserveMachineHealth
 
 type ShellFactory func(*state.Store) PrepareResolvedMachineShell
 
+type DiscoverPairEndpoints func(int) ([]pairing.EndpointCandidate, error)
+
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
-	Backend          backend.VM
-	Disk             lifecycle.MachineDisk
-	Network          NetworkRuntimeFactory
-	Reconciler       ReconcilerFactory
-	Readiness        ReadinessFactory
-	Health           HealthFactory
-	Shell            ShellFactory
-	ImageBuilder     vmimage.Builder
-	HostArchitecture string
-	NewID            func() (string, error)
-	Now              func() time.Time
+	Backend           backend.VM
+	Disk              lifecycle.MachineDisk
+	Network           NetworkRuntimeFactory
+	Reconciler        ReconcilerFactory
+	Readiness         ReadinessFactory
+	Health            HealthFactory
+	Shell             ShellFactory
+	ImageBuilder      vmimage.Builder
+	PairEndpoints     DiscoverPairEndpoints
+	PairEndpointCheck pairing.EndpointAvailabilityChecker
+	HostArchitecture  string
+	NewID             func() (string, error)
+	Now               func() time.Time
 }
 
 // NewRuntimeFactory returns a factory that opens a store and composes the
@@ -148,6 +153,8 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		networkResourceService := network.NewNetworkService(store, networkManager)
 		networkExportService := network.NewExportService(store, networkRuntime.Exports)
 		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile})
+		pairingResourceService := pairing.NewService(store, networkRuntime.Pairs)
+		pairingResourceService.EndpointCheck = dependencies.PairEndpointCheck
 		var openConsole OpenResolvedMachineConsole
 		if console, ok := dependencies.Backend.(backend.ConsoleOpener); ok {
 			openConsole = console.OpenConsole
@@ -216,7 +223,23 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ExportResolved:    networkExportService.Export,
 			UnexportResolved:  networkExportService.Unexport,
 		})
-		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Close: store.Close}, nil
+		pairs := NewPairingService(PairingServiceConfig{
+			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
+				return network.Resolve(ctx, store, target)
+			},
+			ResolvePair:       store.NetworkPair,
+			OfferResolved:     pairingResourceService.Offer,
+			AcceptResolved:    pairingResourceService.Accept,
+			CompleteResolved:  pairingResourceService.Complete,
+			ListResolved:      pairingResourceService.List,
+			InspectResolved:   pairingResourceService.Inspect,
+			HintResolved:      pairingResourceService.Hint,
+			ReconcileResolved: pairingResourceService.Reconcile,
+			CancelResolved:    pairingResourceService.Cancel,
+			RemoveResolved:    pairingResourceService.Remove,
+			DiscoverEndpoints: dependencies.PairEndpoints,
+		})
+		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Close: store.Close}, nil
 	}
 }
 

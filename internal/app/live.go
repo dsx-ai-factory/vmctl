@@ -13,6 +13,7 @@ import (
 	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/pairing"
 	"github.com/awrenn/vm/internal/reconcile"
 	"github.com/awrenn/vm/internal/state"
 	"github.com/awrenn/vm/internal/vsock"
@@ -36,11 +37,13 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 			service := reconcile.New(store, manager, observers...)
 			return service.Reconcile
 		},
-		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
-		Health:           newProbeHealthFactory(vsock.Dialer{}),
-		Shell:            newLiveShellFactory(),
-		ImageBuilder:     vmbuild.NewPacker(),
-		HostArchitecture: runtime.GOARCH,
+		Readiness:         newProbeReadinessFactory(vsock.Dialer{}),
+		Health:            newProbeHealthFactory(vsock.Dialer{}),
+		Shell:             newLiveShellFactory(),
+		ImageBuilder:      vmbuild.NewPacker(),
+		PairEndpoints:     pairing.HostEndpointDiscoverer{}.Discover,
+		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
+		HostArchitecture:  runtime.GOARCH,
 	})
 }
 
