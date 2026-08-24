@@ -51,6 +51,8 @@ qualification and is published. The remaining release gates are explicit in the
 
 ## Reliability and development
 
+- [Application service boundary](application-services.md) defines ownership,
+  per-invocation composition, typed operations, and the future SDK boundary.
 - [Operations and recovery](operations.md) defines validation, effect,
   compensation, retry, and observation rules.
 - [Error handling](error-handling.md) and
