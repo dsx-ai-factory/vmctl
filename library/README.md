@@ -66,17 +66,24 @@ vm --state-dir .state image build -t library/pxe \
 Use `--arg` only for non-confidential artifact inputs: command-line arguments
 may be retained by the invoking shell. Runtime topology remains outside the
 artifact. The capability images consume these VM environment values on first
-boot:
+boot and reapply them on later boots:
 
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
 | `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
-| `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes its uplink resolver on that address, and masquerades through the second NIC. |
+| `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
-The current images use the first NIC as the internal network. NAT uses the
-second NIC as its uplink. Derived recipes may replace those defaults while
-retaining the package and service layer.
+DHCP and PXE use the first non-loopback NIC as their internal network. NAT
+identifies its uplink from the existing IPv4 default route, then uses another
+non-loopback NIC as its internal network. If no default route exists, NAT falls
+back to the first NIC as internal and the second as uplink. Set
+`NAT_INTERNAL_INTERFACE` and `NAT_UPLINK_INTERFACE` to override that detection.
+Derived recipes may replace these defaults while retaining the package and
+service layer. Each capability installs a small oneshot unit after its initial
+configuration. On later boots that unit reapplies the runtime environment,
+restores interface addresses and routes, restarts the relevant services, and
+emits a fresh readiness marker.
 
 The ARM root can use QEMU TCG on an x86_64 host for portable development and is
 correspondingly slow. For performance, build and run arm64 roles on an arm64

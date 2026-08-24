@@ -87,5 +87,22 @@ autoinstall:
 AUTOINSTALL
 touch /srv/http/autoinstall/meta-data /srv/http/autoinstall/network-config /srv/http/autoinstall/vendor-data
 systemctl restart nginx tftpd-hpa
+if [ ! -e /etc/systemd/system/vm-guest-environment.service ]; then
+    cat >/etc/systemd/system/vm-guest-environment.service <<'UNIT'
+[Unit]
+Description=Apply the vm guest environment on boot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/vm-first-boot
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable vm-guest-environment.service >/dev/null
+fi
 printf "%s\n" "VM-GUEST-ENV/1 READY" >/dev/ttyS0
 trap - EXIT

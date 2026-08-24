@@ -33,9 +33,12 @@ those services like appliances on a physical lab network.
 The runtime requires Linux with QEMU and vhost-vsock. KVM is optional but
 strongly preferred: native-ISA guests use it when the current user can open
 `/dev/kvm`, then fall back to slower QEMU software emulation when it is
-unavailable. The checked-in host setup supports Debian and Ubuntu, and building
-`vm` requires `just`. Install the repository's default Go toolchain under
-`~/.local/go`, then add it to the current shell's `PATH`:
+unavailable. The automatic installation path used below supports Debian and
+Ubuntu on amd64; other hosts must provide the equivalent dependencies and
+device policy described in [`docs/host-setup.md`](docs/host-setup.md). Building
+`vm` requires `just`; the Go installer also requires `curl` and `tar`. Install
+the repository's default Go toolchain under `~/.local/go`, then add it to the
+current shell's `PATH`:
 
 ```sh
 just install-golang
@@ -183,10 +186,11 @@ vm stack up --build -f examples/getting-started/stack.yaml
 
 On the first run, the root downloads the pinned Ubuntu cloud image, and
 `stack up --build` builds the DHCP and NAT child layers before creating the
-network and VMs. It can take several minutes. Later runs reuse the versioned
-images and existing machines. Plain `vm stack up` never builds a missing
-format-0.2 image; use `--build` only when the stack's checked-in build requests
-should be executed.
+network and VMs. It can take several minutes. Once those images exist, plain
+`vm stack up -f examples/getting-started/stack.yaml` reuses the catalog images
+and existing machines. Repeating `--build` deliberately creates fresh image
+versions for every checked-in build request. Plain `vm stack up` never builds
+a missing format-0.2 image.
 
 Inspect the result:
 
@@ -211,9 +215,9 @@ vm shell ubuntu -- ping -c 3 10.78.0.1
 vm shell ubuntu -- getent ahostsv4 cloud-images.ubuntu.com
 ```
 
-The Ubuntu VM should have an address between `10.78.0.100` and
-`10.78.0.199`, a default route through `10.78.0.1`, and DNS through the
-gateway.
+The Ubuntu VM should have an address between `10.78.0.10` and `10.78.0.253`, a
+default route through `10.78.0.1`, and DNS through the DHCP service at
+`10.78.0.3`, which forwards upstream queries through the NAT VM.
 
 ## 4. Open a VM-hosted web page from the host
 
@@ -278,7 +282,9 @@ vm shell ubuntu -- uptime
 `vm stop` preserves the machine definition and writable disk. `vm start`
 restarts that same machine; it does not create a replacement. The idempotent
 `stack up` waits for the stack's configured readiness checks before the shell
-command runs.
+command runs. The reusable NAT and DHCP images reapply their runtime
+environment on every boot, so their lab addresses, routes, and services are
+restored before they report ready.
 
 To stop or restart every machine in the stack instead:
 

@@ -37,6 +37,7 @@ vm shell root-amd64 -- sh -ceu '
   test "$(uname -m)" = x86_64
   systemctl is-active --quiet sshd-vsock.socket
   ip route show default | grep -Fq "via 10.88.0.1"
+  ping -c 3 10.88.0.1
   getent ahostsv4 archive.ubuntu.com >/dev/null
 '
 printf 'Validating arm64 root...\n'
@@ -77,5 +78,13 @@ printf 'Validating guest-to-PXE HTTP traffic...\n'
 vm shell root-amd64 -- python3 -c \
   'import urllib.request; urllib.request.urlopen("http://10.88.0.2/autoinstall/meta-data", timeout=10).read()'
 vm shell pxe -- sudo grep -Fq 'GET /autoinstall/meta-data' /var/log/nginx/access.log
+
+printf 'Validating appliance configuration after a cold stack restart...\n'
+vm stack stop -f "$TEST_DIR/vm.yaml"
+vm stack up -f "$TEST_DIR/vm.yaml"
+vm shell nat -- ip -4 -o address show | grep -Fq '10.88.0.1/24'
+vm shell dhcp -- ip -4 -o address show | grep -Fq '10.88.0.3/24'
+vm shell pxe -- ip -4 -o address show | grep -Fq '10.88.0.2/24'
+vm shell root-amd64 -- ping -c 3 10.88.0.1
 
 printf 'All five reusable library images built, booted, and passed their live contracts.\n'

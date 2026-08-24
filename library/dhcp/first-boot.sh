@@ -40,5 +40,22 @@ ip address add "$address" dev "$interface"
 ip route replace default via "$router" dev "$interface"
 dnsmasq --test
 systemctl restart dnsmasq
+if [ ! -e /etc/systemd/system/vm-guest-environment.service ]; then
+    cat >/etc/systemd/system/vm-guest-environment.service <<'UNIT'
+[Unit]
+Description=Apply the vm guest environment on boot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/vm-first-boot
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable vm-guest-environment.service >/dev/null
+fi
 printf "%s\n" "VM-GUEST-ENV/1 READY" >/dev/ttyS0
 trap - EXIT

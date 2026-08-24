@@ -8,10 +8,14 @@ trap 'printf "%s\n" "VM-GUEST-ENV/1 ERROR" >/dev/ttyS0' EXIT
 . /etc/vm/environment
 : "${NAT_CIDR:?NAT_CIDR is required}"
 
-internal=${NAT_INTERNAL_INTERFACE:-$(ip -o link show | awk -F': ' '$2 != "lo" {sub(/@.*/, "", $2); print $2; exit}')}
-uplink=${NAT_UPLINK_INTERFACE:-$(ip -o link show | awk -F': ' -v internal="$internal" '$2 != "lo" {sub(/@.*/, "", $2); if ($2 != internal) {print $2; exit}}')}
+uplink=${NAT_UPLINK_INTERFACE:-$(ip -4 route show default | awk '{print $5; exit}')}
+internal=${NAT_INTERNAL_INTERFACE:-$(ip -o link show | awk -F': ' -v uplink="$uplink" '$2 != "lo" {sub(/@.*/, "", $2); if ($2 != uplink) {print $2; exit}}')}
+if [ -z "$uplink" ]; then
+    uplink=$(ip -o link show | awk -F': ' -v internal="$internal" '$2 != "lo" {sub(/@.*/, "", $2); if ($2 != internal) {print $2; exit}}')
+fi
 test -n "$internal"
 test -n "$uplink"
+test "$internal" != "$uplink"
 
 address=$(python3 - "$NAT_CIDR" <<'PYTHON'
 import ipaddress
@@ -42,5 +46,22 @@ table inet vm_nat {
 NFT
 nft -c -f /etc/nftables.conf
 systemctl restart nftables
+if [ ! -e /etc/systemd/system/vm-guest-environment.service ]; then
+    cat >/etc/systemd/system/vm-guest-environment.service <<'UNIT'
+[Unit]
+Description=Apply the vm guest environment on boot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/vm-first-boot
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+    systemctl daemon-reload
+    systemctl enable vm-guest-environment.service >/dev/null
+fi
 printf "%s\n" "VM-GUEST-ENV/1 READY" >/dev/ttyS0
 trap - EXIT
