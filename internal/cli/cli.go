@@ -403,16 +403,15 @@ func (c *CLI) networkCreate(ctx context.Context, args []string, mtu int) int {
 	if mtu < 576 || mtu > 65535 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network MTU is invalid", Fields: []diagnostic.Field{{Label: "received MTU", Value: strconv.Itoa(mtu)}, {Label: "expected range", Value: "576–65535"}}})
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.networkApplicationService()
+	if service.Create == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network create capability is unavailable"})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	network, err := c.networkService().Create(ctx, vmnetwork.CreationRequest{Name: args[0], MTU: mtu})
+	response, err := service.Create(ctx, app.CreateNetworkRequest{Name: args[0], MTU: mtu})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdout(network.ID)
+	c.printStdout(response.Network.ID)
 	return 0
 }
 
@@ -420,13 +419,17 @@ func (c *CLI) networkList(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network list", args, "vm network list"))
 	}
-	observations, err := c.networkObservationService().List(ctx)
+	service := c.networkApplicationService()
+	if service.List == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network list capability is unavailable"})
+	}
+	response, err := service.List(ctx, app.ListNetworksRequest{})
 	if err != nil {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTable(w, "ID\tNAME\tBRIDGE\tMTU\tEXPORT\tRUNTIME\tHOST IFACE\tMAC")
-	for _, observation := range observations {
+	for _, observation := range response.Observations {
 		network := observation.Network
 		if observation.Export == nil {
 			c.printTablef(w, "%s\t%s\t%s\t%d\t-\t-\t-\t-\n", shortID(network.ID), network.Name, network.Bridge, network.MTU)
@@ -446,16 +449,15 @@ func (c *CLI) networkDestroy(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network", "vm network destroy", "vm network destroy <network>"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.networkApplicationService()
+	if service.Destroy == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network destroy capability is unavailable"})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	network, err := c.networkService().Destroy(ctx, vmnetwork.DestructionRequest{Target: args[0]})
+	response, err := service.Destroy(ctx, app.NetworkTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdout(network.ID)
+	c.printStdout(response.Network.ID)
 	return 0
 }
 

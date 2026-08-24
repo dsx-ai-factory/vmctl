@@ -17,6 +17,7 @@ import (
 	"github.com/awrenn/vm/internal/lifecycle"
 	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/ociregistry"
+	"github.com/awrenn/vm/internal/pairing"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -60,11 +61,17 @@ type Runtime struct {
 	Store    *state.Store
 	Machines MachineService
 	Images   ImageService
+	Networks NetworkService
 	Close    func() error
 }
 
-// NetworkManagerFactory constructs the scoped network runtime for a store.
-type NetworkManagerFactory func(*state.Store) network.Manager
+type NetworkRuntime struct {
+	Attachments network.Manager
+	Exports     network.ExportManager
+	Pairs       pairing.Runtime
+}
+
+type NetworkRuntimeFactory func(*state.Store) NetworkRuntime
 
 // ReconcileRuntime performs one runtime observation and durable-state
 // reconciliation pass.
@@ -92,7 +99,7 @@ type ShellFactory func(*state.Store) PrepareResolvedMachineShell
 type RuntimeDependencies struct {
 	Backend          backend.VM
 	Disk             lifecycle.MachineDisk
-	Network          NetworkManagerFactory
+	Network          NetworkRuntimeFactory
 	Reconciler       ReconcilerFactory
 	Readiness        ReadinessFactory
 	Health           HealthFactory
@@ -117,10 +124,11 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if err != nil {
 			return Runtime{}, err
 		}
-		var networkManager network.Manager
+		var networkRuntime NetworkRuntime
 		if dependencies.Network != nil {
-			networkManager = dependencies.Network(store)
+			networkRuntime = dependencies.Network(store)
 		}
+		networkManager := networkRuntime.Attachments
 		var reconcile ReconcileRuntime
 		if dependencies.Reconciler != nil {
 			reconcile = dependencies.Reconciler(store, networkManager)
@@ -137,6 +145,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		imageResourceService := vmimage.NewImageService(store, resourceService, dependencies.ImageBuilder)
 		registryCredentials := ociregistry.NewCredentialService()
 		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService)
+		networkResourceService := network.NewNetworkService(store, networkManager)
+		networkExportService := network.NewExportService(store, networkRuntime.Exports)
+		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile})
 		var openConsole OpenResolvedMachineConsole
 		if console, ok := dependencies.Backend.(backend.ConsoleOpener); ok {
 			openConsole = console.OpenConsole
@@ -193,6 +204,29 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			Emit:           scope.Emit,
 			Reconcile:      reconcile,
 		})
-		return Runtime{Store: store, Machines: machines, Images: images, Close: store.Close}, nil
+		networks := NewNetworkService(NetworkServiceConfig{
+			CreateResolved:  networkResourceService.Create,
+			DestroyResolved: networkResourceService.Destroy,
+			Resolve: func(ctx context.Context, target string) (domain.Network, error) {
+				return network.Resolve(ctx, store, target)
+			},
+			ListObserved:      networkObservationService.List,
+			InspectObserved:   networkObservationService.Inspect,
+			ReconcileObserved: networkObservationService.Reconcile,
+			ExportResolved:    networkExportService.Export,
+			UnexportResolved:  networkExportService.Unexport,
+		})
+		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Close: store.Close}, nil
 	}
+}
+
+type reconcileRuntimeAdapter struct {
+	reconcile ReconcileRuntime
+}
+
+func (a reconcileRuntimeAdapter) Reconcile(ctx context.Context) error {
+	if a.reconcile == nil {
+		return nil
+	}
+	return a.reconcile(ctx)
 }

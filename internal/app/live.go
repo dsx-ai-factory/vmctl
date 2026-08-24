@@ -24,9 +24,9 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 	return NewRuntimeFactory(RuntimeDependencies{
 		Backend: qemu,
 		Disk:    disk.NewCloner(toolqemuimg.NewLive()),
-		Network: func(store *state.Store) network.Manager {
+		Network: func(store *state.Store) NetworkRuntime {
 			services := network.NewRuntimeServices(store)
-			return services.Attachments
+			return NetworkRuntime{Attachments: services.Attachments, Exports: services.Exports, Pairs: services.Pairs}
 		},
 		Reconciler: func(store *state.Store, manager network.Manager) ReconcileRuntime {
 			var observers []reconcile.RuntimeObserver

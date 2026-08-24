@@ -11,8 +11,8 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
-	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	vmnetwork "github.com/awrenn/vm/internal/network"
@@ -28,20 +28,17 @@ func (c *CLI) networkExport(ctx context.Context, args []string, format string) i
 	if len(args) != 1 || (format != "text" && format != "json") {
 		return c.usageFail(requiredInput("network", "vm network export", "vm network export [--format text|json] <network>"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.networkApplicationService()
+	if service.Export == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network export capability is unavailable"})
 	}
-	network, err := c.resolveNetwork(ctx, args[0])
+	result, err := service.Export(ctx, app.NetworkTargetRequest{Target: args[0]})
 	if err != nil {
-		return c.fail(err)
-	}
-	manager := c.networkExportManager()
-	service := vmnetwork.NewExportService(c.Store, manager)
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	result, err := service.Export(ctx, network)
-	if err != nil {
-		return c.exportFailure(err, network.Name, "export")
+		name := args[0]
+		if result.Network.Name != "" {
+			name = result.Network.Name
+		}
+		return c.exportFailure(err, name, "export")
 	}
 	return c.printNetworkExport(result.Network, result.Export, result.Observed, format)
 }
@@ -50,21 +47,19 @@ func (c *CLI) networkHide(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("network", "vm network unexport", "vm network unexport <network>"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.networkApplicationService()
+	if service.Unexport == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network unexport capability is unavailable"})
 	}
-	network, err := c.resolveNetwork(ctx, args[0])
+	response, err := service.Unexport(ctx, app.NetworkTargetRequest{Target: args[0]})
 	if err != nil {
-		return c.fail(err)
+		name := args[0]
+		if response.Network.Name != "" {
+			name = response.Network.Name
+		}
+		return c.exportFailure(err, name, "unexport")
 	}
-	manager := c.networkExportManager()
-	service := vmnetwork.NewExportService(c.Store, manager)
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	if _, err := service.Unexport(ctx, network); err != nil {
-		return c.exportFailure(err, network.Name, "unexport")
-	}
-	c.printStdout(network.Name)
+	c.printStdout(response.Network.Name)
 	return 0
 }
 
@@ -72,10 +67,15 @@ func (c *CLI) networkInspect(ctx context.Context, args []string, format string) 
 	if len(args) != 1 || (format != "text" && format != "json") {
 		return c.usageFail(requiredInput("network", "vm network inspect", "vm network inspect [--format text|json] <network>"))
 	}
-	observation, err := c.networkObservationService().Inspect(ctx, args[0])
+	service := c.networkApplicationService()
+	if service.Inspect == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network inspect capability is unavailable"})
+	}
+	response, err := service.Inspect(ctx, app.NetworkTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
+	observation := response.Observation
 	if observation.Export == nil {
 		if format == "json" {
 			return c.writeJSON(struct {
@@ -97,11 +97,15 @@ func (c *CLI) networkReconcile(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm network reconcile", args, "vm network reconcile"))
 	}
-	observations, err := c.networkObservationService().Reconcile(ctx)
+	service := c.networkApplicationService()
+	if service.Reconcile == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network reconcile capability is unavailable"})
+	}
+	response, err := service.Reconcile(ctx, app.ReconcileNetworksRequest{})
 	if err != nil {
 		return c.fail(err)
 	}
-	for _, observation := range observations {
+	for _, observation := range response.Observations {
 		if observation.Export == nil {
 			continue
 		}
@@ -113,6 +117,24 @@ func (c *CLI) networkReconcile(ctx context.Context, args []string) int {
 func (c *CLI) networkObservationService() vmnetwork.ObservationService {
 	manager := c.networkExportManager()
 	return vmnetwork.NewObservationService(c.Store, manager, c.Reconciler)
+}
+
+func (c *CLI) networkApplicationService() app.NetworkService {
+	if c.useRuntimeFactory {
+		return c.application.Networks
+	}
+	resource := c.networkService()
+	exports := vmnetwork.NewExportService(c.Store, c.networkExportManager())
+	observations := c.networkObservationService()
+	return app.NewNetworkService(app.NetworkServiceConfig{
+		CreateResolved: resource.Create, DestroyResolved: resource.Destroy,
+		Resolve: func(ctx context.Context, target string) (domain.Network, error) {
+			return vmnetwork.Resolve(ctx, c.Store, target)
+		},
+		ListObserved: observations.List, InspectObserved: observations.Inspect,
+		ReconcileObserved: observations.Reconcile,
+		ExportResolved:    exports.Export, UnexportResolved: exports.Unexport,
+	})
 }
 
 func (c *CLI) networkExportManager() vmnetwork.ExportManager {
