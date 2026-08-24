@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/cli"
 	"github.com/awrenn/vm/internal/diagnostic"
 )
@@ -29,7 +30,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	code := cli.ExitCode(ctx)
+	code := cli.ExitCodeWithRuntimeFactory(ctx, app.NewLiveRuntimeFactory())
 	if profiler != nil {
 		if _, err := fmt.Fprintf(os.Stderr, "vm: command completed with exit status %d; blocking to allow pprof connection; send SIGINT or SIGTERM to exit\n", code); err != nil {
 			code = 1

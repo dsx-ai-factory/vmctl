@@ -266,6 +266,33 @@ effect ordering, compensation, and observation. The CLI composes these
 capabilities statically. Generated private keys and resolved guest environment
 values stay outside diagnostics, traces, provenance, and private snapshots.
 
+## Application and CLI boundary
+
+The executable entry point injects a named `app.RuntimeFactory` function into
+the CLI adapter. For each stateful invocation, the CLI resolves one explicit
+application scope and lazily opens at most one runtime. The runtime owns its
+state store and groups named application capabilities that share that scope.
+Stateless help and version paths do not open a runtime, and a missing factory
+or capability produces a structured unavailable error rather than a panic.
+
+Application operations accept typed user-intent requests and return typed
+responses, following the conventional shape
+`Operation(context.Context, Request) (Response, error)`. They own semantic
+defaults, resource resolution, canonical desired-state construction,
+reconciliation, mutation ordering, and recovery. The CLI owns command syntax,
+input acquisition, confirmation, conversion to those requests, rendering, and
+exit-status mapping. Application packages never import `internal/cli` or an
+urfave command type.
+
+Machine creation is the first migrated vertical slice. Its application
+service resolves selected images and networks, generates identity and creation
+time, normalizes NIC intent, resolves the canonical machine specification, and
+invokes the lifecycle mutation. The CLI reads any selected probe override
+file, converts flags into the typed request, calls the capability, and renders
+the returned machine ID. During the incremental migration, the runtime exposes
+its store only for legacy CLI commands that do not yet have named application
+capabilities.
+
 Saved configuration remains authoritative intent while process, kernel, peer,
 and probe observations are independently derived. Multi-resource stack and
 multi-target commands may retain successful partial progress, but retries must

@@ -1,0 +1,293 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"net"
+	"net/netip"
+	"strings"
+	"time"
+
+	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/awrenn/vm/internal/domain"
+	"github.com/awrenn/vm/internal/identifier"
+	"github.com/awrenn/vm/internal/lifecycle"
+	"github.com/awrenn/vm/internal/machinespec"
+	"github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/vsock"
+)
+
+const (
+	reconcileTimeout     = 15 * time.Second
+	machineCreateTimeout = 15 * time.Second
+)
+
+// CreateMachine is the typed machine-creation application capability.
+type CreateMachine func(context.Context, CreateMachineRequest) (CreateMachineResponse, error)
+
+// ResolveMachineImage resolves a user-selected image reference.
+type ResolveMachineImage func(context.Context, string) (domain.Image, error)
+
+// ResolveMachineNetwork resolves a user-selected network reference.
+type ResolveMachineNetwork func(context.Context, string) (domain.Network, error)
+
+// CreateResolvedMachine performs the canonical resource mutation after user
+// intent has been resolved.
+type CreateResolvedMachine func(context.Context, lifecycle.CreationRequest) (domain.Machine, error)
+
+// MachineService groups machine application capabilities.
+type MachineService struct {
+	Create CreateMachine
+}
+
+// MachineNetworkValue is a typed network-scoped value obtained from command or
+// SDK input. An empty Network never implies a default and is rejected.
+type MachineNetworkValue struct {
+	Network string
+	Value   string
+}
+
+// CreateMachineRequest describes machine intent rather than a preassembled
+// durable machine record.
+type CreateMachineRequest struct {
+	Name          string
+	Image         string
+	Architecture  string
+	CPUs          int
+	MemoryMiB     int
+	AllowEgress   bool
+	Networks      []string
+	NetworkIPs    []MachineNetworkValue
+	NetworkMACs   []MachineNetworkValue
+	ProbeOverride *domain.ProbeOverride
+}
+
+// CreateMachineResponse contains the canonical created machine snapshot.
+type CreateMachineResponse struct {
+	Machine domain.Machine
+}
+
+// MachineServiceConfig supplies the named dependencies used to resolve and
+// execute machine intent.
+type MachineServiceConfig struct {
+	ResolveImage     ResolveMachineImage
+	ResolveNetwork   ResolveMachineNetwork
+	CreateResolved   CreateResolvedMachine
+	Reconcile        ReconcileRuntime
+	HostArchitecture string
+	NewID            func() (string, error)
+	Now              func() time.Time
+}
+
+// NewMachineService constructs the typed machine application capabilities.
+func NewMachineService(config MachineServiceConfig) MachineService {
+	service := machineApplication{config: config}
+	return MachineService{Create: service.create}
+}
+
+type machineApplication struct {
+	config MachineServiceConfig
+}
+
+func (s machineApplication) create(ctx context.Context, request CreateMachineRequest) (CreateMachineResponse, error) {
+	if strings.TrimSpace(request.Name) == "" {
+		return CreateMachineResponse{}, invalidMachineCreate("machine name is empty")
+	}
+	var registeredImage *domain.Image
+	if request.Image != "" {
+		if s.config.ResolveImage == nil {
+			return CreateMachineResponse{}, unavailableMachineCreate("image resolver is unavailable")
+		}
+		image, err := s.config.ResolveImage(ctx, request.Image)
+		if err != nil {
+			return CreateMachineResponse{}, err
+		}
+		registeredImage = &image
+	}
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		return CreateMachineResponse{}, err
+	}
+	newID := s.config.NewID
+	if newID == nil {
+		newID = identifier.New
+	}
+	id, err := newID()
+	if err != nil {
+		return CreateMachineResponse{}, err
+	}
+	operationCtx, cancel := context.WithTimeout(ctx, machineCreateTimeout)
+	defer cancel()
+	nics, err := s.resolveNICs(operationCtx, id, request)
+	if err != nil {
+		return CreateMachineResponse{}, err
+	}
+	resolved, err := machinespec.Resolve(machinespec.Input{
+		ID: id, Name: request.Name, Source: machinespec.SourceCommand, VsockCID: vsock.CIDForID(id),
+		HostArchitecture: s.config.HostArchitecture,
+		Image:            registeredImage, ImageSource: machinespec.SourceCommand,
+		NICs: nics,
+		Overrides: machinespec.Overrides{
+			Arch: request.Architecture, CPUs: request.CPUs, MemoryMiB: request.MemoryMiB,
+			AllowEgress: request.AllowEgress, ProbeOverride: request.ProbeOverride, Source: machinespec.SourceCommand,
+		},
+	})
+	if err != nil {
+		return CreateMachineResponse{}, err
+	}
+	if s.config.CreateResolved == nil {
+		return CreateMachineResponse{}, unavailableMachineCreate("machine mutation service is unavailable")
+	}
+	now := s.config.Now
+	if now == nil {
+		now = time.Now
+	}
+	machine := machineFromResolvedSpec(resolved, now().UTC())
+	created, err := s.config.CreateResolved(operationCtx, lifecycle.CreationRequest{Machine: machine, Image: registeredImage})
+	if err != nil {
+		return CreateMachineResponse{}, err
+	}
+	return CreateMachineResponse{Machine: created}, nil
+}
+
+func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime) error {
+	if reconcile == nil {
+		return nil
+	}
+	reconcileCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	defer cancel()
+	if err := reconcile(reconcileCtx); err != nil {
+		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {
+			return err
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "runtime state could not be reconciled", Hint: "inspect machine and network state before retrying", Cause: err}
+	}
+	return nil
+}
+
+func (s machineApplication) resolveNICs(ctx context.Context, machineID string, request CreateMachineRequest) ([]domain.MachineNIC, error) {
+	if s.config.ResolveNetwork == nil {
+		return nil, unavailableMachineCreate("network resolver is unavailable")
+	}
+	networkNames := append([]string(nil), request.Networks...)
+	if len(networkNames) == 0 {
+		networkNames = []string{"default"}
+	}
+	nics := make([]domain.MachineNIC, 0, len(networkNames))
+	byName := make(map[string]int, len(networkNames))
+	for _, requestedName := range networkNames {
+		if _, duplicate := byName[requestedName]; duplicate {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network is attached more than once", Fields: []diagnostic.Field{{Label: "machine", Value: request.Name}, {Label: "network", Value: requestedName}}, Hint: "specify each network only once"}
+		}
+		resolved, err := s.config.ResolveNetwork(ctx, requestedName)
+		if err != nil {
+			return nil, err
+		}
+		byName[requestedName] = len(nics)
+		nics = append(nics, domain.MachineNIC{
+			NetworkID: resolved.ID, NetworkName: resolved.Name,
+			MAC: network.MACForAttachment(machineID, resolved.ID),
+		})
+	}
+	for _, requested := range request.NetworkIPs {
+		index, err := networkValueIndex(requested, networkNames, byName, "IP")
+		if err != nil {
+			return nil, err
+		}
+		if nics[index].IP != "" {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network has more than one IP address", Fields: []diagnostic.Field{{Label: "network", Value: networkNames[index]}, {Label: "received IPs", Value: nics[index].IP + ", " + requested.Value}}, Hint: "specify at most one --ip value for each network"}
+		}
+		prefix, err := netip.ParsePrefix(requested.Value)
+		if err != nil {
+			return nil, invalidIP(requested, err)
+		}
+		nics[index].IP = prefix.String()
+	}
+	configuredMAC := make(map[int]bool, len(request.NetworkMACs))
+	for _, requested := range request.NetworkMACs {
+		index, err := networkValueIndex(requested, networkNames, byName, "MAC")
+		if err != nil {
+			return nil, err
+		}
+		if configuredMAC[index] {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network has more than one MAC address", Fields: []diagnostic.Field{{Label: "network", Value: networkNames[index]}}, Hint: "specify at most one --mac value for each network"}
+		}
+		nics[index].MAC, err = requestedMAC(requested.Value, machineID)
+		if err != nil {
+			return nil, err
+		}
+		configuredMAC[index] = true
+	}
+	return nics, nil
+}
+
+func networkValueIndex(requested MachineNetworkValue, networkNames []string, byName map[string]int, kind string) (int, error) {
+	raw := requested.Value
+	if requested.Network != "" {
+		raw = requested.Network + ":" + requested.Value
+	}
+	index, found := byName[requested.Network]
+	if found {
+		if requested.Value == "" {
+			return 0, &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: kind + " value is required",
+				Fields: []diagnostic.Field{{Label: "network", Value: requested.Network}, {Label: "received value", Value: raw}},
+				Hint:   fmt.Sprintf("provide a value after '%s:'", requested.Network),
+			}
+		}
+		return index, nil
+	}
+	if kind == "IP" {
+		return 0, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address does not identify a network", Fields: []diagnostic.Field{{Label: "received IP", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: "use '--ip <network>:<CIDR>'"}
+	}
+	return 0, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: kind + " does not identify a network", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "attached networks", Value: strings.Join(networkNames, ", ")}}, Hint: fmt.Sprintf("use '--%s <network>:%s'", strings.ToLower(kind), strings.ToLower(kind))}
+}
+
+func requestedMAC(raw, machineID string) (string, error) {
+	if raw == "" {
+		return network.MACForID(machineID), nil
+	}
+	mac, err := net.ParseMAC(raw)
+	if err != nil || len(mac) != 6 {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "MAC address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--mac"}, {Label: "received value", Value: raw}, {Label: "expected format", Value: "a unicast 48-bit MAC address"}}, Cause: err}
+	}
+	if mac[0]&1 != 0 {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "MAC address is multicast", Fields: []diagnostic.Field{{Label: "received value", Value: raw}, {Label: "expected", Value: "a unicast MAC address"}}}
+	}
+	return mac.String(), nil
+}
+
+func invalidIP(requested MachineNetworkValue, cause error) error {
+	raw := requested.Value
+	if requested.Network != "" {
+		raw = requested.Network + ":" + requested.Value
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "IP address is invalid", Fields: []diagnostic.Field{{Label: "option", Value: "--ip"}, {Label: "received value", Value: raw}, {Label: "expected format", Value: "<network>:<CIDR>"}}, Cause: cause}
+}
+
+func machineFromResolvedSpec(spec machinespec.ResolvedMachineSpec, createdAt time.Time) domain.Machine {
+	return domain.Machine{
+		ID: spec.ID, Name: spec.Name, Stack: spec.Stack,
+		Image: spec.Image.Tag, BackingImageID: spec.Image.ID, BackingImageHash: spec.Image.Hash,
+		Arch: spec.Arch, MachineType: spec.MachineType, CPUModel: spec.CPUModel,
+		SMBIOSManufacturer: spec.SMBIOSManufacturer, SMBIOSProduct: spec.SMBIOSProduct, SMBIOSSerial: spec.SMBIOSSerial,
+		CPUs: spec.CPUs, MemoryMiB: spec.MemoryMiB, MaxNICSlots: spec.MaxNICSlots, NICModel: spec.NICModel, Firmware: spec.Firmware,
+		NICs: append([]domain.MachineNIC(nil), spec.NICs...), AllowEgress: spec.AllowEgress,
+		Publications: append([]domain.PortPublication(nil), spec.Publications...),
+		Env:          maps.Clone(spec.Environment), BootOnceNetwork: spec.BootOnceNetwork,
+		VsockCID: spec.VsockCID, SSHUser: spec.SSHUser,
+		ImageProbes: spec.ImageProbes, ProbeOverride: spec.ProbeOverride, Probes: spec.Probes,
+		State: domain.MachineStopped, CreatedAt: createdAt,
+	}
+}
+
+func invalidMachineCreate(reason string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine creation request is invalid", Fields: []diagnostic.Field{{Label: "reason", Value: reason}}}
+}
+
+func unavailableMachineCreate(reason string) error {
+	return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine creation service is unavailable", Fields: []diagnostic.Field{{Label: "reason", Value: reason}}}
+}

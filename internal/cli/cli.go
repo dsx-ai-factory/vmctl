@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/backend"
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
 	vmbuild "github.com/awrenn/vm/internal/build"
@@ -72,6 +73,10 @@ type CLI struct {
 	HostArchitecture  string
 	BuildInfo         buildinfo.Info
 	networkRuntimes   *vmnetwork.RuntimeServices
+	RuntimeFactory    app.RuntimeFactory
+	application       app.Runtime
+	applicationDir    string
+	useRuntimeFactory bool
 }
 
 type ReadyWaiter interface {
@@ -140,6 +145,16 @@ func New(stdout, stderr io.Writer) *CLI {
 	return c
 }
 
+// NewWithRuntimeFactory constructs a CLI that opens application services
+// through the supplied typed factory. A nil factory intentionally leaves
+// stateful application capabilities unavailable.
+func NewWithRuntimeFactory(stdout, stderr io.Writer, factory app.RuntimeFactory) *CLI {
+	c := New(stdout, stderr)
+	c.RuntimeFactory = factory
+	c.useRuntimeFactory = true
+	return c
+}
+
 func defaultQEMURuntimeDir() string {
 	base := os.Getenv("XDG_RUNTIME_DIR")
 	if base == "" {
@@ -155,7 +170,11 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	c.arguments = append(c.arguments[:0], args...)
 	ctx = context.WithValue(ctx, commandNameSinkKey{}, func(command string) { c.command = command })
 	defer func() {
-		if c.Store != nil {
+		if c.application.Close != nil {
+			if err := c.closeApplicationRuntime(); err != nil && exitCode == 0 {
+				exitCode = c.fail(err)
+			}
+		} else if c.Store != nil {
 			if err := c.Store.Close(); err != nil && exitCode == 0 {
 				exitCode = c.fail(err)
 			}
@@ -189,10 +208,13 @@ func networkAnchor(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) initializeState(dir string) error {
+func (c *CLI) initializeState(ctx context.Context, dir string) error {
 	requested, err := state.New(dir)
 	if err != nil {
 		return err
+	}
+	if c.useRuntimeFactory {
+		return c.initializeApplicationRuntime(ctx, requested.Dir())
 	}
 	if c.Store != nil && c.Store.Dir() == requested.Dir() {
 		c.initializeStateDependencies(c.Store)
@@ -206,6 +228,57 @@ func (c *CLI) initializeState(dir string) error {
 	c.Store = requested
 	c.initializeStateDependencies(requested)
 	return nil
+}
+
+func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string) error {
+	if c.RuntimeFactory == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "application runtime is unavailable"}
+	}
+	if c.application.Store != nil && c.applicationDir == stateDir {
+		c.Store = c.application.Store
+		c.initializeStateDependencies(c.Store)
+		return nil
+	}
+	if c.application.Close != nil {
+		if err := c.closeApplicationRuntime(); err != nil {
+			return err
+		}
+	} else if c.Store != nil {
+		if err := c.Store.Close(); err != nil {
+			return err
+		}
+	}
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
+	}
+	runtime, err := c.RuntimeFactory(ctx, app.Scope{StateDir: stateDir, WorkingDir: workingDir})
+	if err != nil {
+		return err
+	}
+	if runtime.Store == nil {
+		if runtime.Close != nil {
+			if closeErr := runtime.Close(); closeErr != nil {
+				return errors.Join(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "application runtime did not provide state"}, closeErr)
+			}
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "application runtime did not provide state"}
+	}
+	c.application = runtime
+	c.applicationDir = runtime.Store.Dir()
+	c.Store = runtime.Store
+	c.initializeStateDependencies(c.Store)
+	return nil
+}
+
+func (c *CLI) closeApplicationRuntime() error {
+	closeRuntime := c.application.Close
+	c.application = app.Runtime{}
+	c.applicationDir = ""
+	if closeRuntime == nil {
+		return nil
+	}
+	return closeRuntime()
 }
 
 func (c *CLI) initializeStateDependencies(store *state.Store) {
@@ -576,6 +649,12 @@ func Main(ctx context.Context) {
 }
 
 func ExitCode(ctx context.Context) int {
+	return ExitCodeWithRuntimeFactory(ctx, nil)
+}
+
+// ExitCodeWithRuntimeFactory executes the process arguments with an injected
+// application runtime factory.
+func ExitCodeWithRuntimeFactory(ctx context.Context, factory app.RuntimeFactory) int {
 	arguments := os.Args[1:]
 	if shouldUseDaemon(arguments, os.Geteuid(), os.Getenv(vmd.ChildEnvironment)) {
 		stateDirectory, err := resolveDaemonStateDirectory(arguments)
@@ -592,7 +671,10 @@ func ExitCode(ctx context.Context) int {
 		}
 		return code
 	}
-	return New(os.Stdout, os.Stderr).Run(ctx, arguments)
+	if factory == nil {
+		return New(os.Stdout, os.Stderr).Run(ctx, arguments)
+	}
+	return NewWithRuntimeFactory(os.Stdout, os.Stderr, factory).Run(ctx, arguments)
 }
 
 func resolveDaemonStateDirectory(arguments []string) (string, error) {

@@ -166,6 +166,21 @@ app -/-> cli
    `docs/`, decide whether to expose or extract a public Go SDK, and remove this
    TODO when the migration is accepted.
 
+## Current progress
+
+- Phases 1 through 4 are complete for the machine-create vertical slice.
+- `cmd/vm` injects the live named runtime factory; stateful CLI invocations
+  resolve an explicit scope and close the resulting runtime, while stateless
+  commands do not open it.
+- Machine-create user intent, reconciliation, identity and time generation,
+  image and network resolution, NIC normalization, machine-spec resolution,
+  and lifecycle mutation now live in `internal/app`.
+- Direct application tests and CLI adapter tests cover typed invocation, scope
+  isolation, lazy opening, nil factory behavior, response rendering, and
+  runtime closure.
+- Remaining CLI resources continue to use the transitional store and legacy
+  dependency fields until their named application capabilities are migrated.
+
 ## Verification strategy
 
 - Preserve exact CLI output, structured diagnostics, and exit statuses with

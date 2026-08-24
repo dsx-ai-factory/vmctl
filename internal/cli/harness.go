@@ -195,7 +195,7 @@ func (c *CLI) harness() *urfavecli.Command {
 					return ctx, &commandExit{code: 1, cause: err}
 				}
 			}
-			if err := c.initializeState(stateDir); err != nil {
+			if err := c.initializeState(ctx, stateDir); err != nil {
 				return ctx, &commandExit{code: 1, cause: err}
 			}
 			return ctx, nil

@@ -1,0 +1,47 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+
+	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
+	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
+	"github.com/awrenn/vm/internal/disk"
+	"github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/reconcile"
+	"github.com/awrenn/vm/internal/state"
+)
+
+// NewLiveRuntimeFactory composes the production machine application service.
+func NewLiveRuntimeFactory() RuntimeFactory {
+	qemu := qemubackend.New(defaultQEMURuntimeDir())
+	return NewRuntimeFactory(RuntimeDependencies{
+		Backend: qemu,
+		Disk:    disk.NewCloner(toolqemuimg.NewLive()),
+		Network: func(store *state.Store) network.Manager {
+			services := network.NewRuntimeServices(store)
+			return services.Attachments
+		},
+		Reconciler: func(store *state.Store, manager network.Manager) ReconcileRuntime {
+			var observers []reconcile.RuntimeObserver
+			if observer, ok := any(qemu).(reconcile.RuntimeObserver); ok {
+				observers = append(observers, observer)
+			}
+			service := reconcile.New(store, manager, observers...)
+			return service.Reconcile
+		},
+		HostArchitecture: runtime.GOARCH,
+	})
+}
+
+func defaultQEMURuntimeDir() string {
+	base := os.Getenv("XDG_RUNTIME_DIR")
+	if base == "" {
+		return ""
+	}
+	return filepath.Join(base, "vm")
+}

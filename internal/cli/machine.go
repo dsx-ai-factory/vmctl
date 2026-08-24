@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	vmbackend "github.com/awrenn/vm/internal/backend"
 	toolssh "github.com/awrenn/vm/internal/clients/ssh"
 	"github.com/awrenn/vm/internal/diagnostic"
@@ -476,61 +477,60 @@ func (c *CLI) create(ctx context.Context, args []string, options createOptions) 
 		}
 		return c.usageFail(unexpectedArguments("vm create", args, "vm create --name <name> [--image <image>]"))
 	}
-	var registeredImage *domain.Image
-	if options.image != "" {
-		image, err := c.Store.ResolveImage(ctx, options.image)
+	var probeOverride *domain.ProbeOverride
+	if options.probesFile != "" {
+		var err error
+		probeOverride, err = vmprobe.ReadOverride(options.probesFile)
 		if err != nil {
 			return c.fail(err)
 		}
-		registeredImage = &image
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.Create == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine creation capability is unavailable"})
 	}
-	id, err := identifier.New()
-	if err != nil {
-		return c.fail(err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	nics, err := buildMachineNICs(ctx, c.Store, id, options.name, options.networks, options.ips, options.macs)
-	if err != nil {
-		return c.fail(err)
-	}
-	var probeOverride *domain.ProbeOverride
-	if options.probesFile != "" {
-		override, readErr := vmprobe.ReadOverride(options.probesFile)
-		if readErr != nil {
-			return c.fail(readErr)
-		}
-		probeOverride = override
-	}
-	intentSource := machinespec.SourceCommand
-	resolved, err := machinespec.Resolve(machinespec.Input{
-		ID: id, Name: options.name, Source: intentSource, VsockCID: vsock.CIDForID(id),
-		HostArchitecture: c.HostArchitecture,
-		Image:            registeredImage, ImageSource: intentSource,
-		NICs: nics,
-		Overrides: machinespec.Overrides{
-			Arch: options.arch, CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,
-			ProbeOverride: probeOverride, Source: intentSource,
-		},
+	response, err := service.Create(ctx, app.CreateMachineRequest{
+		Name: options.name, Image: options.image, Architecture: options.arch,
+		CPUs: options.cpus, MemoryMiB: options.memory, AllowEgress: options.allowEgress,
+		Networks: options.networks, NetworkIPs: machineNetworkValues(options.ips), NetworkMACs: machineNetworkValues(options.macs),
+		ProbeOverride: probeOverride,
 	})
 	if err != nil {
-		if errors.Is(err, machinespec.ErrInvalidResources) {
-			return c.usageFail(err)
-		}
 		return c.fail(err)
 	}
-	machine := machineFromResolvedSpec(resolved, time.Now().UTC())
-	service := c.machineService()
-	request := lifecycle.CreationRequest{Machine: machine, Image: registeredImage}
-	created, err := service.Create(ctx, request)
-	if err != nil {
-		return c.fail(err)
-	}
-	c.printStdout(created.ID)
+	c.printStdout(response.Machine.ID)
 	return 0
+}
+
+func (c *CLI) machineApplicationService() app.MachineService {
+	if c.useRuntimeFactory {
+		return c.application.Machines
+	}
+	resourceService := c.machineService()
+	var reconcile app.ReconcileRuntime
+	if c.Reconciler != nil {
+		reconcile = c.Reconciler.Reconcile
+	}
+	return app.NewMachineService(app.MachineServiceConfig{
+		ResolveImage: c.Store.ResolveImage,
+		ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
+			return vmnetwork.Resolve(ctx, c.Store, name)
+		},
+		CreateResolved: resourceService.Create, Reconcile: reconcile,
+		HostArchitecture: c.HostArchitecture,
+	})
+}
+
+func machineNetworkValues(values []string) []app.MachineNetworkValue {
+	result := make([]app.MachineNetworkValue, 0, len(values))
+	for _, raw := range values {
+		networkName, value, qualified := strings.Cut(raw, ":")
+		if !qualified {
+			networkName, value = "", raw
+		}
+		result = append(result, app.MachineNetworkValue{Network: networkName, Value: value})
+	}
+	return result
 }
 
 func requestedMAC(raw, id string) (string, error) {
