@@ -28,7 +28,6 @@ import (
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/identifier"
 	vmimage "github.com/awrenn/vm/internal/image"
 	vmnetwork "github.com/awrenn/vm/internal/network"
@@ -75,6 +74,7 @@ type CLI struct {
 	RuntimeFactory    app.RuntimeFactory
 	application       app.Runtime
 	applicationDir    string
+	applicationOpen   bool
 	useRuntimeFactory bool
 }
 
@@ -129,8 +129,6 @@ func New(stdout, stderr io.Writer) *CLI {
 		PairEndpoints:     pairing.HostEndpointDiscoverer{},
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 	}
-	c.HostSetup = host.NewSetupManager(trackedStdout, trackedStderr)
-	c.HostReadiness = host.NewReadinessService()
 	c.DaemonSetup = vmd.NewSetupManager(toolsystemd.NewLive())
 	c.DaemonServer = vmd.NewServer(trackedStderr)
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
@@ -169,7 +167,7 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	c.arguments = append(c.arguments[:0], args...)
 	ctx = context.WithValue(ctx, commandNameSinkKey{}, func(command string) { c.command = command })
 	defer func() {
-		if c.application.Close != nil {
+		if c.applicationOpen {
 			if err := c.closeApplicationRuntime(); err != nil && exitCode == 0 {
 				exitCode = c.fail(err)
 			}
@@ -238,7 +236,7 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 		c.initializeStateDependencies(c.Store)
 		return nil
 	}
-	if c.application.Close != nil {
+	if c.applicationOpen {
 		if err := c.closeApplicationRuntime(); err != nil {
 			return err
 		}
@@ -251,7 +249,10 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
 	}
-	runtime, err := c.RuntimeFactory(ctx, app.Scope{StateDir: stateDir, WorkingDir: workingDir, Emit: c.emitApplicationEvent})
+	runtime, err := c.RuntimeFactory(ctx, app.Scope{
+		StateDir: stateDir, WorkingDir: workingDir,
+		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
+	})
 	if err != nil {
 		return err
 	}
@@ -265,6 +266,7 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 	}
 	c.application = runtime
 	c.applicationDir = runtime.Store.Dir()
+	c.applicationOpen = true
 	c.Store = runtime.Store
 	c.initializeStateDependencies(c.Store)
 	return nil
@@ -274,10 +276,31 @@ func (c *CLI) closeApplicationRuntime() error {
 	closeRuntime := c.application.Close
 	c.application = app.Runtime{}
 	c.applicationDir = ""
+	c.applicationOpen = false
 	if closeRuntime == nil {
 		return nil
 	}
 	return closeRuntime()
+}
+
+func (c *CLI) initializeProcessApplication(ctx context.Context) error {
+	if c.RuntimeFactory == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "application runtime is unavailable"}
+	}
+	workingDir, err := os.Getwd()
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
+	}
+	runtime, err := c.RuntimeFactory(ctx, app.Scope{
+		WorkingDir: workingDir, ProcessOnly: true,
+		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
+	})
+	if err != nil {
+		return err
+	}
+	c.application = runtime
+	c.applicationOpen = true
+	return nil
 }
 
 func (c *CLI) initializeStateDependencies(store *state.Store) {

@@ -7,6 +7,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"strings"
 	"time"
 
@@ -26,9 +27,13 @@ import (
 // application invocation. Context cancellation and deadlines remain in the
 // context.Context passed to each operation.
 type Scope struct {
-	StateDir   string
-	WorkingDir string
-	Emit       EmitEvent
+	StateDir    string
+	WorkingDir  string
+	ProcessOnly bool
+	Stdin       io.Reader
+	Stdout      io.Writer
+	Stderr      io.Writer
+	Emit        EmitEvent
 }
 
 type EventKind string
@@ -68,6 +73,7 @@ type Runtime struct {
 	Networks NetworkService
 	Pairing  PairingService
 	Stacks   StackService
+	Host     HostService
 	Close    func() error
 }
 
@@ -102,6 +108,8 @@ type ShellFactory func(*state.Store) PrepareResolvedMachineShell
 
 type DiscoverPairEndpoints func(int) ([]pairing.EndpointCandidate, error)
 
+type HostServiceFactory func(Scope) HostService
+
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
@@ -115,6 +123,7 @@ type RuntimeDependencies struct {
 	ImageBuilder      vmimage.Builder
 	PairEndpoints     DiscoverPairEndpoints
 	PairEndpointCheck pairing.EndpointAvailabilityChecker
+	Host              HostServiceFactory
 	HostArchitecture  string
 	NewID             func() (string, error)
 	Now               func() time.Time
@@ -124,6 +133,13 @@ type RuntimeDependencies struct {
 // application services for one explicit scope.
 func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 	return func(_ context.Context, scope Scope) (Runtime, error) {
+		var hostService HostService
+		if dependencies.Host != nil {
+			hostService = dependencies.Host(scope)
+		}
+		if scope.ProcessOnly {
+			return Runtime{Host: hostService, Close: func() error { return nil }}, nil
+		}
 		if strings.TrimSpace(scope.StateDir) == "" {
 			return Runtime{}, &diagnostic.Error{
 				Code: diagnostic.CodeInvalidInput, Summary: "application runtime state directory is required",
@@ -267,7 +283,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			StopResolved:      stackResourceService.Stop,
 			DownResolved:      stackResourceService.Down,
 		})
-		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Close: store.Close}, nil
+		return Runtime{Store: store, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Close: store.Close}, nil
 	}
 }
 

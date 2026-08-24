@@ -142,6 +142,43 @@ func TestInjectedRuntimeStackStopReceivesTypedIntent(t *testing.T) {
 	}
 }
 
+func TestInjectedProcessRuntimeReceivesScopeAndHostInspection(t *testing.T) {
+	var receivedScope app.Scope
+	closed := false
+	factory := app.RuntimeFactory(func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+		receivedScope = scope
+		return app.Runtime{
+			Host: app.HostService{Inspect: func(context.Context, app.InspectHostRequest) (app.InspectHostResponse, error) {
+				return app.InspectHostResponse{Ready: true, Checks: []app.HostCheck{{
+					Name: "linux", Required: true, OK: true, Detail: "host operating system is linux",
+				}}}, nil
+			}},
+			Close: func() error { closed = true; return nil },
+		}, nil
+	})
+	var stdout, stderr bytes.Buffer
+	command := NewWithRuntimeFactory(&stdout, &stderr, factory)
+	if code := command.Run(t.Context(), []string{"doctor"}); code != 0 {
+		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
+	}
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !receivedScope.ProcessOnly || receivedScope.StateDir != "" || receivedScope.WorkingDir != workingDir {
+		t.Fatalf("scope = %#v", receivedScope)
+	}
+	if receivedScope.Stdout == nil || receivedScope.Stderr == nil || receivedScope.Emit == nil {
+		t.Fatalf("scope I/O = %#v", receivedScope)
+	}
+	if command.Store != nil || !closed {
+		t.Fatalf("store = %#v, closed = %t", command.Store, closed)
+	}
+	if stdout.String() != "linux      ok       required host operating system is linux\n" || stderr.Len() != 0 {
+		t.Fatalf("stdout/stderr = %q/%q", stdout.String(), stderr.String())
+	}
+}
+
 func TestStatelessCommandDoesNotOpenRuntime(t *testing.T) {
 	opened := false
 	factory := app.RuntimeFactory(func(context.Context, app.Scope) (app.Runtime, error) {

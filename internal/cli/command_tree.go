@@ -7,7 +7,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/host"
 	urfavecli "github.com/urfave/cli/v3"
 )
@@ -173,12 +172,6 @@ func (c *CLI) hostCommand() *urfavecli.Command {
 		Usage:        "inspect, install, and configure host dependencies",
 		Action:       actionFor(c.host),
 		OnUsageError: frameworkUsageError,
-		Before: func(ctx context.Context, _ *urfavecli.Command) (context.Context, error) {
-			if c.HostSetup == nil {
-				return ctx, &commandExit{code: 1, cause: &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "host setup is unavailable"}}
-			}
-			return ctx, nil
-		},
 		Commands: []*urfavecli.Command{
 			commandLeaf("deps", "inspect or install host dependencies", "", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.hostDeps(ctx, command.Args().Slice(), command.Bool("install"), command.Bool("build-tools"))

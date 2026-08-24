@@ -12,6 +12,7 @@ import (
 	vmbuild "github.com/awrenn/vm/internal/build"
 	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
 	"github.com/awrenn/vm/internal/disk"
+	"github.com/awrenn/vm/internal/host"
 	"github.com/awrenn/vm/internal/network"
 	"github.com/awrenn/vm/internal/pairing"
 	"github.com/awrenn/vm/internal/reconcile"
@@ -43,7 +44,16 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 		ImageBuilder:      vmbuild.NewPacker(),
 		PairEndpoints:     pairing.HostEndpointDiscoverer{}.Discover,
 		PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
-		HostArchitecture:  runtime.GOARCH,
+		Host: func(scope Scope) HostService {
+			setup := host.NewSetupManager(scope.Stdout, scope.Stderr)
+			readiness := host.NewReadinessService()
+			return NewHostService(HostServiceConfig{
+				DependenciesResolved: setup.Dependencies,
+				SetupResolved:        setup.Setup,
+				InspectResolved:      readiness.Inspect,
+			})
+		},
+		HostArchitecture: runtime.GOARCH,
 	})
 }
 

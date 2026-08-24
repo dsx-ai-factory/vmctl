@@ -175,6 +175,12 @@ func (c *CLI) harness() *urfavecli.Command {
 					Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path after '--state-dir='"}},
 				}}
 			}
+			if c.useRuntimeFactory && usesProcessApplication(c.arguments) {
+				if err := c.initializeProcessApplication(ctx); err != nil {
+					return ctx, &commandExit{code: 1, cause: err}
+				}
+				return ctx, nil
+			}
 			if !vmd.UsesDaemon(c.arguments) && !completionUsesState(c.arguments) {
 				return ctx, nil
 			}
@@ -226,6 +232,22 @@ func (c *CLI) harness() *urfavecli.Command {
 		},
 		Commands: c.rootCommands(),
 	}
+}
+
+func usesProcessApplication(arguments []string) bool {
+	for index := 0; index < len(arguments); index++ {
+		argument := arguments[index]
+		switch {
+		case argument == "--state-dir":
+			index++
+		case strings.HasPrefix(argument, "--state-dir="):
+		case argument == "--version" || argument == "--help" || argument == "-h":
+		case strings.HasPrefix(argument, "-"):
+		default:
+			return argument == "host" || argument == "doctor"
+		}
+	}
+	return false
 }
 
 func commandExitCode(err error) int {
