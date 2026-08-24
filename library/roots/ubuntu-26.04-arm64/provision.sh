@@ -8,7 +8,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 cloud-init status --wait
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates cloud-init openssh-server socat sudo
+apt-get install -y --no-install-recommends ca-certificates cloud-init openssh-server sudo
 
 printf '%s\n' 'network: {config: disabled}' >/etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
 rm -f /etc/netplan/50-cloud-init.yaml
@@ -23,11 +23,9 @@ network:
       optional: true
 NETPLAN
 
-install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service
-systemctl enable ssh vm-vsock-ssh.service
+systemctl enable ssh
 
 # Child builds and final VMs must see their own NoCloud instance identity.
 cloud-init clean --logs
 rm -f /var/lib/dbus/machine-id
 truncate -s 0 /etc/machine-id
-

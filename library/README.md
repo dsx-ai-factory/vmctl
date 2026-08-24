@@ -87,6 +87,12 @@ image. The current DHCP, NAT, and PXE recipes select the amd64 root; the arm64
 root exists for ARM-specific children such as a future reusable DPU capability
 image.
 
+On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
+CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
+an explicit CPU selection is still honored. Both Ubuntu 26.04 roots rely on
+the distribution's runtime-generated `sshd-vsock.socket` instead of carrying a
+second socat bridge for guest management.
+
 ## Full-system acceptance
 
 Run the dedicated nested suite to build and boot every recipe, verify the root
@@ -102,3 +108,8 @@ just test-library-full
 The suite uses the Ubuntu 26.04 L1 by default because it includes both nested
 KVM and the aarch64 TCG/firmware dependencies. `simple-pxe` in the ordinary
 `just test-full` matrix also consumes the shared DHCP, NAT, and PXE recipes.
+The suite is accepted green on that runner: both root architectures build and
+boot, every capability retains its two-layer ancestry, and all live service
+contracts pass. Follow the
+[reusable-library roadmap](../TODO/reusable-image-build-components.md) for the
+remaining example migrations and publication decisions.

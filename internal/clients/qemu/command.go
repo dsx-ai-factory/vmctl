@@ -58,9 +58,15 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	}
 	cpuModel := request.CPUModel
 	if cpuModel == "" {
-		cpuModel = "max"
-		if acceleration == "kvm" {
+		switch {
+		case acceleration == "kvm":
 			cpuModel = "host"
+		case guestISA == architecture.AArch64:
+			// QEMU 10 TCG can leave AAVMF spinning before disk boot with the
+			// synthetic max CPU. Cortex-A72 is the portable ARM virt baseline.
+			cpuModel = "cortex-a72"
+		default:
+			cpuModel = "max"
 		}
 	}
 	args := []string{

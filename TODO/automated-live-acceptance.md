@@ -12,10 +12,11 @@ Priority: HIGH
 ## Motivation
 
 The repository now has a non-root launcher container, five disposable L1 host
-images, seven self-contained acceptance cases, a `just test-full` entrypoint,
-and a scheduled GitHub workflow. That baseline exercises real QEMU, Packer,
-PXE, systemd, AppArmor, power control, host-network export, WireGuard/VXLAN,
-and OCI registry transfer without sharing the developer's ordinary vm state.
+images, seven default acceptance cases, a separate reusable-library case,
+`just test-full` and `just test-library-full` entrypoints, and a scheduled
+GitHub workflow. That baseline exercises real QEMU, Packer, PXE, systemd,
+AppArmor, power control, host-network export, WireGuard/VXLAN, and OCI registry
+transfer without sharing the developer's ordinary vm state.
 
 The existing multi-L1 pairing case proves guest-transparent Ethernet between
 independently managed amd64 hosts. It does not yet prove the preferred
@@ -29,10 +30,15 @@ complete `vm version` output, immutable L1 reference and verified imported
 image identity, topology, nested-KVM claim, phase result, timing, and cleanup
 outcome, then retain the result directory for 30 days even after failure.
 
-The remaining problem is bounded live evidence: there is no redacted failure
-bundle, phase deadline/cancellation contract, observed cross-ISA cell, or OCI
-manifest digest separate from the imported vm image identity. These are quality
-and example-maintenance gaps, not core vm 1.0 release blockers.
+The reusable-library case now supplies maintained aarch64 TCG behavior: both
+roots build and boot, their guest ISAs are checked live, and all capability
+contracts pass. Its result record still describes the outer L1 as nested KVM;
+the manifest does not yet encode mixed L2 acceleration or observed guest
+capabilities. The remaining problem also includes bounded live evidence: there
+is no redacted failure bundle, phase deadline/cancellation contract, explicit
+cross-ISA result cell, or OCI manifest digest separate from the imported vm
+image identity. These are quality and example-maintenance gaps, not core vm
+1.0 release blockers.
 
 ## Scope
 
@@ -139,8 +145,11 @@ the public repository-built binary rather than importing internal vm services.
    failures are already recorded.
 3. Add bounded failure collection and integrate the accepted diagnostic-bundle
    boundary when available.
-4. Add one explicit native-KVM cell and one maintained aarch64 TCG guest cell;
-   record acceleration and capability observations rather than assuming them.
+4. In progress: retain `library-images` as the maintained aarch64 TCG guest
+   cell. Its root and capability contracts are accepted; record observed L2
+   architecture, acceleration, and capabilities in the result model rather
+   than reporting only the outer L1's nested-KVM claim. Add or identify an
+   explicit native-arm64 KVM result cell.
 5. Add migration, daemon-restart, interrupted mutation, stale runtime, and
    deliberate cleanup-failure scenarios selected from durable product
    contracts and the recovery matrix.
@@ -218,8 +227,8 @@ the public repository-built binary rather than importing internal vm services.
 
 - Which Debian, Ubuntu, and Rocky bases and which existing scenarios remain in
   the scheduled evidence matrix.
-- Which maintained aarch64 guest case supplies cross-ISA evidence and its
-  maximum time budget.
+- How mixed L2 architecture and acceleration observations are represented
+  without overloading the outer L1 acceleration field.
 - The NVCR organization, repository prefix, immutable tag convention, and base
   retention policy.
 - Which self-hosted runner classes own native amd64 KVM, native arm64 KVM, TCG,

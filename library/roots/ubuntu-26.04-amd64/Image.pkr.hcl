@@ -68,23 +68,6 @@ source "qemu" "ubuntu" {
 build {
   sources = ["source.qemu.ubuntu"]
 
-  provisioner "file" {
-    destination = "/tmp/vm-vsock-ssh.service"
-    content     = <<-UNIT
-      [Unit]
-      Description=Bridge VM vsock to local SSH
-      After=ssh.service
-      Requires=ssh.service
-
-      [Service]
-      ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP4:127.0.0.1:22
-      Restart=always
-
-      [Install]
-      WantedBy=multi-user.target
-    UNIT
-  }
-
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "provision.sh"
@@ -99,8 +82,7 @@ build {
       "vm.cpus"       = "1"
       "vm.memory_mib" = "1024"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["systemctl", "is-active", "--quiet", "sshd-vsock.socket"] } })
     }
   }
 }
-

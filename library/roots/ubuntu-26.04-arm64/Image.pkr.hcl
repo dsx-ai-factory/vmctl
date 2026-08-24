@@ -38,10 +38,13 @@ source "qemu" "ubuntu" {
   qemu_binary          = "qemu-system-aarch64"
   accelerator          = "tcg"
   machine_type         = "virt"
-  cpu_model            = "max"
+  # QEMU 10 TCG can leave AAVMF spinning before disk boot with cpu=max.
+  cpu_model            = "cortex-a72"
+  efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"
   efi_drop_efivars     = true
+  qemuargs             = [["-serial", "file:/tmp/vm-library-arm64-serial.log"]]
   headless             = true
   format               = "qcow2"
   disk_size            = "8G"
@@ -74,23 +77,6 @@ source "qemu" "ubuntu" {
 build {
   sources = ["source.qemu.ubuntu"]
 
-  provisioner "file" {
-    destination = "/tmp/vm-vsock-ssh.service"
-    content     = <<-UNIT
-      [Unit]
-      Description=Bridge VM vsock to local SSH
-      After=ssh.service
-      Requires=ssh.service
-
-      [Service]
-      ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP4:127.0.0.1:22
-      Restart=always
-
-      [Install]
-      WantedBy=multi-user.target
-    UNIT
-  }
-
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "provision.sh"
@@ -105,8 +91,7 @@ build {
       "vm.cpus"       = "2"
       "vm.memory_mib" = "2048"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["systemctl", "is-active", "--quiet", "sshd-vsock.socket"] } })
     }
   }
 }
-

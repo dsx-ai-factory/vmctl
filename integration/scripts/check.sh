@@ -25,6 +25,16 @@ while IFS= read -r script; do
   bash -n "$script"
 done < <(find "$INTEGRATION_DIR" -type f -name '*.sh' -print | sort)
 
+retention_line=$(grep -nF 'Retaining failed %s topology and L1 %s' \
+  "$INTEGRATION_DIR/scripts/run.sh" | cut -d: -f1 || true)
+nested_destroy_line=$(grep -nF '"$remote_test_dir/destroy.sh"' \
+  "$INTEGRATION_DIR/scripts/run.sh" | head -n 1 | cut -d: -f1 || true)
+if [[ -z "$retention_line" || -z "$nested_destroy_line" \
+    || "$retention_line" -ge "$nested_destroy_line" ]]; then
+  printf 'Nested failure retention must precede destructive test cleanup.\n' >&2
+  exit 1
+fi
+
 validation_state="$INTEGRATION_DIR/.work/check/state"
 validation_root="$INTEGRATION_DIR/.work/check"
 install -d -m 0700 "$validation_root" "$validation_state"

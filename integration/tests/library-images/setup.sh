@@ -19,8 +19,16 @@ vm() {
 
 install -d -m 0700 "$VM_INTEGRATION_STATE_DIR"
 vm stack validate -f "$TEST_DIR/vm.yaml"
+readonly ARM64_SERIAL_LOG=/tmp/vm-library-arm64-serial.log
+rm -f "$ARM64_SERIAL_LOG"
+if ! vm image build -t library/ubuntu-26.04-arm64 \
+    "$REPOSITORY_DIR/library/roots/ubuntu-26.04-arm64"; then
+  if [[ -r "$ARM64_SERIAL_LOG" ]]; then
+    printf 'arm64 builder serial console:\n' >&2
+    tail -n 200 "$ARM64_SERIAL_LOG" >&2
+  fi
+  exit 1
+fi
 vm image build -t library/ubuntu-26.04-amd64 \
   "$REPOSITORY_DIR/library/roots/ubuntu-26.04-amd64"
-vm image build -t library/ubuntu-26.04-arm64 \
-  "$REPOSITORY_DIR/library/roots/ubuntu-26.04-arm64"
 vm stack up --build -f "$TEST_DIR/vm.yaml"

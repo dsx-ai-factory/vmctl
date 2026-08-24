@@ -238,6 +238,13 @@ run_base() {
         env VM_INTEGRATION_STATE_DIR="$remote_state_dir" \
         "$remote_test_dir/validate.sh" || { test_status=$?; failed_phase=validate; }
     fi
+    if [[ "$test_status" != 0 && "${VM_INTEGRATION_KEEP_FAILED:-}" == 1 ]]; then
+      printf 'Retaining failed %s topology and L1 %s in %s\n' \
+        "$test" "$base" "$state_dir" >&2
+      record_result "$base" "$base_reference" "$base_identity" "$test" nested-l2 \
+        "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" failed "$failed_phase" retained
+      return "$test_status"
+    fi
     "$VM_BINARY" --state-dir "$state_dir" shell l1 -- \
       env VM_INTEGRATION_STATE_DIR="$remote_state_dir" \
       "$remote_test_dir/destroy.sh" || {

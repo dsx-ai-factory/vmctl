@@ -252,6 +252,14 @@ the default `test-full` selection, while ordinary cases may consume library
 images. `simple-pxe` does so to prove the shared DHCP, NAT, and PXE recipes in
 a complete installer flow.
 
+The library suite is accepted green on its Ubuntu 26.04 nested runner. The
+arm64 root builds and boots under QEMU 10 TCG with the portable `cortex-a72`
+CPU, while the amd64 root and capability images use nested KVM. Both roots
+prove Ubuntu's runtime-generated `sshd-vsock.socket`; the suite also proves the
+five image identities, two-layer capability ancestry, and live DHCP, NAT, PXE,
+DNS, and HTTP contracts. Remaining migration and publication work is tracked
+in the [reusable-library roadmap](../TODO/reusable-image-build-components.md).
+
 Select one or more space-separated bases or tests while diagnosing a failure:
 
 ```sh

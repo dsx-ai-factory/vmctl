@@ -21,6 +21,7 @@ expect_layers() {
   fi
 }
 
+printf 'Validating library stack state and image ancestry...\n'
 vm stack ps -f "$TEST_DIR/vm.yaml"
 
 expect_layers library/ubuntu-26.04-amd64 1
@@ -29,21 +30,24 @@ expect_layers library/dhcp 2
 expect_layers library/nat 2
 expect_layers library/pxe 2
 
+printf 'Validating amd64 root...\n'
 vm shell root-amd64 -- sh -ceu '
   . /etc/os-release
   test "$VERSION_ID" = 26.04
   test "$(uname -m)" = x86_64
-  systemctl is-active --quiet vm-vsock-ssh.service
+  systemctl is-active --quiet sshd-vsock.socket
   ip route show default | grep -Fq "via 10.88.0.1"
   getent ahostsv4 archive.ubuntu.com >/dev/null
 '
+printf 'Validating arm64 root...\n'
 vm shell root-arm64 -- sh -ceu '
   . /etc/os-release
   test "$VERSION_ID" = 26.04
   test "$(uname -m)" = aarch64
-  systemctl is-active --quiet vm-vsock-ssh.service
+  systemctl is-active --quiet sshd-vsock.socket
   ip route show default | grep -Fq "via 10.88.0.1"
 '
+printf 'Validating DHCP service...\n'
 vm shell dhcp -- sh -ceu '
   systemctl is-active --quiet dnsmasq
   grep -Fq "dhcp-option=option:router,10.88.0.1" /etc/dnsmasq.d/vm.conf
@@ -51,6 +55,7 @@ vm shell dhcp -- sh -ceu '
   grep -Fiq "02:00:00:88:00:10" /var/lib/misc/dnsmasq.leases
   grep -Fiq "02:00:00:88:00:11" /var/lib/misc/dnsmasq.leases
 '
+printf 'Validating NAT and DNS services...\n'
 vm shell nat -- sh -ceu '
   systemctl is-active --quiet nftables
   systemctl is-active --quiet systemd-resolved
@@ -59,6 +64,7 @@ vm shell nat -- sh -ceu '
   grep -Fq "DNSStubListenerExtra=10.88.0.1" /etc/systemd/resolved.conf.d/vm-internal.conf
   sudo nft list ruleset | grep -Fq masquerade
 '
+printf 'Validating PXE services and payload...\n'
 vm shell pxe -- sh -ceu '
   systemctl is-active --quiet nginx
   systemctl is-active --quiet tftpd-hpa
@@ -67,6 +73,7 @@ vm shell pxe -- sh -ceu '
   test -s /srv/http/vmlinuz
   test -s /srv/http/initrd
 '
+printf 'Validating guest-to-PXE HTTP traffic...\n'
 vm shell root-amd64 -- python3 -c \
   'import urllib.request; urllib.request.urlopen("http://10.88.0.2/autoinstall/meta-data", timeout=10).read()'
 vm shell pxe -- sudo grep -Fq 'GET /autoinstall/meta-data' /var/log/nginx/access.log
