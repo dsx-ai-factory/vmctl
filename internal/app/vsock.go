@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"time"
@@ -35,15 +36,30 @@ func NewVsockService(dial DialVsock) VsockService {
 		return VsockService{}
 	}
 	return VsockService{Connect: func(ctx context.Context, request ConnectVsockRequest) (_ ConnectVsockResponse, returnErr error) {
-		operationCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		defer cancel()
-		connection, err := dial(operationCtx, request.CID, request.Port)
+		dialCtx, cancelDial := context.WithTimeout(ctx, 2*time.Minute)
+		connection, err := dial(dialCtx, request.CID, request.Port)
+		cancelDial()
 		if err != nil {
 			return ConnectVsockResponse{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock endpoint could not be connected", Fields: []diagnostic.Field{{Label: "CID", Value: request.CIDLabel}, {Label: "port", Value: request.PortLabel}}, Cause: err}
 		}
+		closeResult := make(chan error, 1)
+		stopCancellation := context.AfterFunc(ctx, func() {
+			closeResult <- connection.Close()
+		})
 		defer func() {
-			if closeErr := connection.Close(); closeErr != nil && returnErr == nil {
-				returnErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock connection could not be closed", Fields: []diagnostic.Field{{Label: "CID", Value: request.CIDLabel}, {Label: "port", Value: request.PortLabel}}, Cause: closeErr}
+			var closeErr error
+			if stopCancellation() {
+				closeErr = connection.Close()
+			} else {
+				closeErr = <-closeResult
+			}
+			if closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				cleanup := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock connection could not be closed", Fields: []diagnostic.Field{{Label: "CID", Value: request.CIDLabel}, {Label: "port", Value: request.PortLabel}}, Cause: closeErr}
+				if returnErr == nil {
+					returnErr = cleanup
+				} else {
+					returnErr = diagnostic.WithRelated(returnErr, cleanup)
+				}
 			}
 		}()
 		writeDone := make(chan error, 1)
@@ -52,7 +68,13 @@ func NewVsockService(dial DialVsock) VsockService {
 			writeDone <- copyErr
 		}()
 		if _, err := io.Copy(request.Output, connection); err != nil {
+			if cancellationErr := context.Cause(ctx); cancellationErr != nil {
+				return ConnectVsockResponse{}, cancellationErr
+			}
 			return ConnectVsockResponse{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vsock stream failed", Fields: []diagnostic.Field{{Label: "direction", Value: "guest to standard output"}}, Cause: err}
+		}
+		if cancellationErr := context.Cause(ctx); cancellationErr != nil {
+			return ConnectVsockResponse{}, cancellationErr
 		}
 		select {
 		case err := <-writeDone:

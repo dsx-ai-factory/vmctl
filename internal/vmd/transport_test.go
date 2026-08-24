@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +187,77 @@ func TestDaemonDispatchesAcceptedCommandsConcurrently(t *testing.T) {
 	}
 }
 
+func TestDaemonInterruptsShellProcessGroup(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	proxyPIDPath := filepath.Join(root, "proxy.pid")
+	worker := filepath.Join(root, "vm-worker")
+	workerScript := "#!/bin/sh\n" +
+		"test \"$1\" = shell || exit 9\n" +
+		"(\n" +
+		"  trap '' HUP INT TERM\n" +
+		"  while :; do sleep 60; done\n" +
+		") &\n" +
+		"proxy_pid=$!\n" +
+		"printf '%s\\n' \"$proxy_pid\" > \"$VM_DAEMON_PROXY_PID\"\n" +
+		"wait \"$proxy_pid\"\n"
+	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	serverContext, cancelServer := context.WithCancel(t.Context())
+	server := &Server{SocketPath: socketPath, Executable: func() (string, error) { return worker, nil }, EffectiveUID: os.Geteuid}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(serverContext) }()
+	defer func() {
+		cancelServer()
+		select {
+		case err := <-serverDone:
+			if err != nil {
+				t.Errorf("server shutdown: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("server did not stop")
+		}
+	}()
+	waitForSocket(t, socketPath)
+
+	input := openTestStream(t, filepath.Join(root, "input"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	output := openTestStream(t, filepath.Join(root, "output"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	errorOutput := openTestStream(t, filepath.Join(root, "error"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	client := &Client{
+		SocketPath: socketPath, StateDirectory: filepath.Join(root, "state"),
+		Getwd: func() (string, error) { return root, nil },
+		Environ: func() []string {
+			return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_PROXY_PID=" + proxyPIDPath}
+		},
+	}
+	requestContext, cancelRequest := context.WithCancel(t.Context())
+	clientDone := make(chan error, 1)
+	go func() {
+		_, err := client.Execute(requestContext, []string{"shell", "node"}, input, output, errorOutput)
+		clientDone <- err
+	}()
+	proxyPID := waitForPIDFile(t, proxyPIDPath)
+	if !processRunning(proxyPID) {
+		t.Fatalf("proxy process %d exited before interruption", proxyPID)
+	}
+	cancelRequest()
+	select {
+	case err := <-clientDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("shell interruption error = %v, want context cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("vm shell request hung after interruption")
+	}
+	waitForProcessExit(t, proxyPID)
+}
+
 func TestClientReportsMissingDaemonWithSetupHint(t *testing.T) {
 	root := t.TempDir()
 	client := &Client{SocketPath: filepath.Join(root, "missing.sock")}
@@ -239,4 +311,49 @@ func openTestStream(t *testing.T, path string, flags int) *os.File {
 		}
 	})
 	return file
+}
+
+func waitForPIDFile(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		payload, err := os.ReadFile(path)
+		if err == nil {
+			pid, parseErr := strconv.Atoi(strings.TrimSpace(string(payload)))
+			if parseErr != nil {
+				t.Fatalf("parse proxy PID %q: %v", payload, parseErr)
+			}
+			return pid
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("PID file %s was not created", path)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitForProcessExit(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for processRunning(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("proxy process %d survived shell interruption", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func processRunning(pid int) bool {
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	fields := strings.Fields(string(stat))
+	return len(fields) < 3 || fields[2] != "Z"
 }

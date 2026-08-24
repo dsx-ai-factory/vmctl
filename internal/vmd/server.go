@@ -269,6 +269,19 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 	disconnected := make(chan struct{})
 	go watchDisconnect(connection, cancel, disconnected)
 	command := exec.CommandContext(requestCtx, path, received.Arguments...) // #nosec G204 -- the authenticated daemon re-executes its own resolved binary without a shell
+	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.Cancel = func() error {
+		if command.Process == nil {
+			return os.ErrProcessDone
+		}
+		if err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL); err != nil {
+			if errors.Is(err, syscall.ESRCH) {
+				return os.ErrProcessDone
+			}
+			return fmt.Errorf("kill vm daemon request process group: %w", err)
+		}
+		return nil
+	}
 	command.Dir = received.Directory
 	command.Env = childEnvironment(received.Environment)
 	command.Stdin, command.Stdout, command.Stderr = files[0], files[1], files[2]

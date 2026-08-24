@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestVsockServiceClassifiesDialFailure(t *testing.T) {
@@ -28,5 +29,37 @@ func TestVsockServiceClassifiesDialFailure(t *testing.T) {
 func TestVsockServicePreservesAbsentCapability(t *testing.T) {
 	if service := NewVsockService(nil); service.Connect != nil {
 		t.Fatalf("VsockService = %#v", service)
+	}
+}
+
+func TestVsockServiceCancellationInterruptsStream(t *testing.T) {
+	client, server := net.Pipe()
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("close server connection: %v", err)
+		}
+	})
+	dialed := make(chan struct{})
+	service := NewVsockService(func(context.Context, uint32, uint32) (net.Conn, error) {
+		close(dialed)
+		return client, nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() {
+		_, err := service.Connect(ctx, ConnectVsockRequest{
+			CID: 7, Port: 22, CIDLabel: "7", PortLabel: "22", Input: strings.NewReader(""), Output: &bytes.Buffer{},
+		})
+		result <- err
+	}()
+	<-dialed
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Connect() error = %v, want context cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Connect() did not stop after cancellation")
 	}
 }
