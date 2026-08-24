@@ -45,6 +45,8 @@ qualification and is published. The remaining release gates are explicit in the
   [dynamic network attachments](dynamic-network-attachments.md), and
   [cross-host lab networks](cross-node-networks.md) cover machine, host, and
   heterogeneous-lab connectivity.
+- [Running `vm` in Kubernetes](running-vmctl-in-k8s.md) defines the node-local,
+  non-`hostNetwork` Multus topology for a multi-VM runtime pod beside NICo.
 - [Image transfer](image-transfer.md) covers local `.vmi` artifacts and OCI
   registries.
 - [QCOW image layers](image-layering.md) covers parent-aware Packer builds,

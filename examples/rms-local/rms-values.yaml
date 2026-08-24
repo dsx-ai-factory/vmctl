@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+namespace: lab-system
+createNamespace: false
+global:
+  imagePullSecrets: []
+apiServer:
+  firmwarePersistentVolumeClaim: rms-firmware
+  image:
+    repository: 127.0.0.1:5000/nico/rms
+    tag: lab
+    pullPolicy: Always
+  allowInsecure: true
+  insecureSwitch: true
+  tls: {enabled: false}
+  clientTlsCertificates: []
+  switchCertCertificates: []
+  defaultSwitchDomain: ""
