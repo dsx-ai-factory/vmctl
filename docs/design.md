@@ -31,8 +31,9 @@ SPDX-License-Identifier: Apache-2.0
   [project-config.md](project-config.md).
 - Durable state lives in the internal SQLite database `state.db`. Ordered
   Goose SQL migrations are embedded in the binary and applied transactionally
-  when the store opens. Unknown future migration versions fail closed. The
-  database is not a supported user-editing API. See
+  when the store opens. An existing older schema receives a verified,
+  owner-only SQLite rollback point before migration starts; unknown future
+  versions fail closed. The database is not a supported user-editing API. See
   [state-migrations.md](state-migrations.md).
 - State opened through `sudo` retains the invoking user's ownership. Database,
   WAL/SHM, and lock ownership is restored through the validated state-directory

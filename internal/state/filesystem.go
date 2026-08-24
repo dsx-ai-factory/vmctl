@@ -156,5 +156,9 @@ func unsafeStatePathError(summary, path, expected, found string) error {
 }
 
 func stateDatabaseAccessPath(directory *os.File) string {
-	return fmt.Sprintf("/proc/self/fd/%d/%s", directory.Fd(), databaseName)
+	return stateFileAccessPath(directory, databaseName)
+}
+
+func stateFileAccessPath(directory *os.File, name string) string {
+	return fmt.Sprintf("/proc/self/fd/%d/%s", directory.Fd(), name)
 }

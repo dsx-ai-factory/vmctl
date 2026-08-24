@@ -226,7 +226,11 @@ Relative paths are resolved from the config file's directory. The
 `VM_STATE_DIR` environment variable remains available as a process-wide
 fallback; repository-local development uses the ignored `.state/` directory.
 The directory contains the internal `state.db` SQLite database and other
-owned runtime assets; callers should not edit the database directly.
+owned runtime assets; callers should not edit the database directly. Before an
+existing database schema is migrated, `vm` creates a consistent owner-only
+SQLite rollback point in the same directory. This rollback point does not copy
+managed images, machine disks, keys, or other state-directory assets; see
+[`docs/state-migrations.md`](docs/state-migrations.md).
 
 Runtime integration requires Linux plus QEMU and vhost-vsock. KVM is used when
 it is available for the selected native ISA; otherwise `vm` warns and launches

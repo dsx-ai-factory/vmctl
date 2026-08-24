@@ -460,8 +460,14 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := MustNew(dir).List(t.Context()); err == nil {
-		t.Fatal("List() accepted a future database schema")
+	_, err = MustNew(dir).List(t.Context())
+	want := "state database schema is newer than this vm version\n" +
+		"  source: " + filepath.Join(dir, databaseName) + "\n" +
+		"  database version: 21\n" +
+		"  supported version: 20\n" +
+		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
+	if err == nil || err.Error() != want {
+		t.Fatalf("List() error = %q, want %q", err, want)
 	}
 }
 

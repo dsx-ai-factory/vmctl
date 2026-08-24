@@ -27,14 +27,55 @@ exercised and verified. Tests must cover both a fresh database and an upgrade
 fixture from the preceding accepted version.
 
 The repository predates Goose migration 1. On first open, a database carrying
-the former `schema_migrations` version 1 marker is validated, baselined, and
-upgraded. Any other legacy version fails closed. After adoption, only
-`goose_db_version` is retained. Databases whose Goose version is newer than the
-embedded migrations also fail closed.
+the former `schema_migrations` version 1 marker is validated, backed up,
+baselined, and upgraded. Any other legacy version fails closed. After adoption,
+only `goose_db_version` is retained. Databases whose Goose version is newer
+than the embedded migrations also fail closed with rollback guidance.
 
-Migrations are an internal storage contract. Users should back up `state.db`
-before moving durable state to an older `vm` binary and should not run Goose or
-edit the migration table directly.
+Migrations are an internal storage contract. Users must not run Goose or edit
+the migration table directly.
+
+## Automatic migration rollback points
+
+Before an existing recognized database moves to a newer embedded schema, `vm`
+holds the state directory's exclusive `state.lock` and uses SQLite's online
+backup API to capture one consistent rollback point. The backup includes every
+committed transaction visible through the source database, including committed
+WAL content; it does not copy `state.db` as an isolated filesystem file.
+
+The backup is created beside the live database with a name of the form:
+
+```text
+state.db.pre-migration-v19-to-v20-20260824T120000.000000000Z.db
+```
+
+`vm` creates the file with mode `0600` and preserves the invoking user's
+ownership when state is opened through `sudo`. Before migration begins, `vm`
+checks the copied database's SQLite integrity and source schema version, syncs
+the file, publishes it without overwriting another backup, and syncs the state
+directory. Any backup, verification, permission, or durability failure stops
+the open before Goose applies a migration. An interrupted unpublished copy has
+a dot-prefixed `.tmp` name and is not a rollback point.
+
+A fresh database, a database already at the embedded version, and an unknown
+future database do not create backups. Published backups are retained; `vm`
+never overwrites or prunes them. The operator may remove an old rollback point
+after accepting the upgrade and any required downgrade window.
+
+This mechanism protects SQLite schema migration in the same state directory.
+It is not a portable or complete lab backup: managed image artifacts, machine
+disks, config drives, pairing keys, logs, and runtime files are not copied. A
+future migration that also rewrites an owned external artifact must add a
+coordinated rollback contract before making that change.
+
+To roll back, first stop the per-user daemon and ensure no `vm` process is using
+the state directory. Preserve the upgraded directory, select the rollback point
+whose source and target versions match the upgrade, atomically replace
+`state.db` with a copy of that file, and remove the upgraded database's
+`state.db-wal` and `state.db-shm` before starting the compatible older binary.
+Do not restore a backup while the daemon is running, mix it with saved WAL/SHM
+files, or use it as a substitute for an operator-managed copy of the entire
+state directory when host or artifact recovery is required.
 
 Migration 6 separates mutable image names from immutable image versions and
 adds each machine's restrictive backing-version reference. Existing image rows

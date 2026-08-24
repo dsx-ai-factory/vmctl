@@ -78,11 +78,20 @@ still does not expand the core host support table or block a core release.
 ## Upgrade and rollback
 
 Before opening durable state with a newer binary, stop machines and make an
-operator-managed copy of the entire state directory. Version 1.0 does not ship
-a quiesced backup command. If an upgrade must be rolled back, restore that
-pre-upgrade directory before running the older binary. Do not copy only
-`state.db`, edit migration tables, or run two binary versions against one state
-directory.
+operator-managed copy of the entire state directory when host or artifact
+recovery is required. When an existing SQLite schema needs upgrading, `vm`
+holds the state lock and automatically creates a verified, owner-only rollback
+point beside `state.db` before migration starts. That file supports schema
+rollback in the same state directory; it does not include images, machine
+disks, keys, or other owned artifacts.
+
+If a schema upgrade must be rolled back, stop the daemon, preserve the upgraded
+directory, restore the rollback point matching that exact source/target schema
+pair as `state.db`, and discard the upgraded database's WAL/SHM files before
+running the compatible older binary. Do not restore while the daemon is
+running, edit migration tables, or run two binary versions against one state
+directory. See [state-migrations.md](state-migrations.md) for naming,
+durability, retention, and restore constraints.
 
 Run `vm version --format json` to compare binary provenance and supported
 formats before an upgrade. Release notes identify migrations, deprecations,

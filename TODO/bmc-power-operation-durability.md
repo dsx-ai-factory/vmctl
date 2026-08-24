@@ -29,7 +29,8 @@ leave the caller unable to tell whether retry is safe.
   ordinary daemon workers while adding durable phase recovery.
 - Reconcile saved machine state with QEMU observation before resuming or
   declaring a terminal result.
-- Add inspection and backup semantics for incomplete and retained operations.
+- Keep incomplete and retained operations inspectable and included in automatic
+  SQLite migration rollback points.
 - Run the NICo host/DPU Redfish matrix after BMC recreation and daemon restart.
 
 ## Non-goals
@@ -73,7 +74,7 @@ returns the retained result or resumes the same operation; it never retargets.
 1. Define protocol version negotiation, request-ID uniqueness, retention, and
    the action-specific recovery state machines.
 2. Add the operation migration, store invariants, restrictive machine-deletion
-   behavior, inspection, pruning, and backup contract.
+   behavior, inspection, pruning, and migration-rollback contract.
 3. Add phase-aware broker execution with pre/post-effect observation on top of
    the shared per-target lifecycle exclusion.
 4. Exercise interruption, duplicate delivery, concurrent CLI/BMC requests,
@@ -105,8 +106,8 @@ returns the retained result or resumes the same operation; it never retargets.
   runtime observation.
 - Compatibility clients continue to work without gaining stronger replay
   guarantees than the old protocol can represent.
-- Inspection, backup, diagnostics, and live NICo evidence cover retained
-  operation state.
+- Inspection, automatic migration rollback points, diagnostics, and live NICo
+  evidence cover retained operation state.
 
 ## Risks
 

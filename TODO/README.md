@@ -50,7 +50,7 @@ Priorities:
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
 | [Automated live acceptance](automated-live-acceptance.md) | in progress | HIGH | Nested KVM; NVCR L1 images; diagnostic bundles; heterogeneous native-host capacity; cross-ISA TCG tier | Define how mixed L2 ISA and acceleration observations extend the result schema, then add the explicit native-arm64 KVM cell; manifests remain non-gating evidence. |
-| [Crash-safe BMC power operations](bmc-power-operation-durability.md) | in progress | HIGH | Runtime process supervision; automated live acceptance; state backup; releases | Define versioned request identity, retention, and action-specific recovery phases. |
+| [Crash-safe BMC power operations](bmc-power-operation-durability.md) | in progress | HIGH | Runtime process supervision; automated live acceptance; releases | Define versioned request identity, retention, and action-specific recovery phases. |
 | [Runtime NIC reconciliation and live acceptance](dynamic-network-attachments.md) | in progress | HIGH | Automated live acceptance; persistent-storage PCI topology | Select the machine-scoped recovery command and minimum QMP observation contract. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Runtime process supervision; automated live acceptance | Choose the archive format and privileged-collector boundary. |
 | [Wait for machine readiness](machine-wait.md) | planned | MEDIUM | Existing probe and observation contracts | Decide the late cloud-init observation contract. |
@@ -61,7 +61,6 @@ Priorities:
 | [Shared stack network references](shared-network-reference-counting.md) | proposed | MEDIUM | Stable stack deployment identity | Select the durable owner/reference identity model. |
 | [Runtime process supervision](runtime-process-supervision.md) | proposed | HIGH | Automated live acceptance; release compatibility | Select transient user-service versus scope semantics and the logout/lingering/reboot matrix. |
 | [Stack source diagnostics and portable paths](stack-config-inputs-and-diagnostics.md) | in progress | HIGH | Canonical path and diagnostic contracts; persistent-storage path inputs | Define source-span retention and deterministic aggregate errors. |
-| [State backup and restore](state-backup-and-restore.md) | planned | HIGH | BMC operation durability; release and upgrade policy | Define archive inclusion, daemon quiescing, secret handling, and atomic restore. |
 | [Persistent storage and bind mounts](storage-and-bind-mounts.md) | planned | MEDIUM | Runtime process supervision; block topology; `virtiofsd`; stack ownership | Decide whether block volumes and bind mounts become separate deliverables. |
 
 ## Maintenance
