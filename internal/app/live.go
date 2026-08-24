@@ -9,6 +9,7 @@ import (
 	"runtime"
 
 	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
+	vmbuild "github.com/awrenn/vm/internal/build"
 	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
 	"github.com/awrenn/vm/internal/disk"
 	"github.com/awrenn/vm/internal/network"
@@ -38,6 +39,7 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 		Readiness:        newProbeReadinessFactory(vsock.Dialer{}),
 		Health:           newProbeHealthFactory(vsock.Dialer{}),
 		Shell:            newLiveShellFactory(),
+		ImageBuilder:     vmbuild.NewPacker(),
 		HostArchitecture: runtime.GOARCH,
 	})
 }

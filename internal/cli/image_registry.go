@@ -7,6 +7,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/ociregistry"
 )
@@ -32,13 +33,15 @@ func (c *CLI) imageLogin(ctx context.Context, args []string, username string, pa
 	if !passwordStdin {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry secret source is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm image login"}, {Label: "expected option", Value: "--password-stdin"}}, Hint: "pipe the registry token or password through standard input"})
 	}
-	result, err := ociregistry.NewCredentialService().Login(ctx, ociregistry.LoginRequest{
-		Registry: registry.Name(), Username: username, Secret: c.Stdin,
-	})
+	service := c.imageApplicationService()
+	if service.Login == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image registry login capability is unavailable"})
+	}
+	result, err := service.Login(ctx, app.LoginImageRegistryRequest{Registry: registry.Name(), Username: username, Secret: c.Stdin})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdout(result)
+	c.printStdout(result.Registry)
 	return 0
 }
 
@@ -50,11 +53,15 @@ func (c *CLI) imageLogout(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.usageFail(registryInputError("vm image logout", args[0], err))
 	}
-	result, err := ociregistry.NewCredentialService().Logout(ctx, registry.Name())
+	service := c.imageApplicationService()
+	if service.Logout == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image registry logout capability is unavailable"})
+	}
+	result, err := service.Logout(ctx, app.LogoutImageRegistryRequest{Registry: registry.Name()})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdout(result)
+	c.printStdout(result.Registry)
 	return 0
 }
 
@@ -70,13 +77,15 @@ func (c *CLI) imagePush(ctx context.Context, args []string, replace bool) int {
 	if err != nil {
 		return c.usageFail(registryInputError("vm image push", rawReference, err))
 	}
-	metadata, err := c.registryTransferService().Push(ctx, ociregistry.PushRequest{
-		Target: target, Reference: reference, Replace: replace, Progress: registryProgress(c),
-	})
+	service := c.imageApplicationService()
+	if service.Push == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image push capability is unavailable"})
+	}
+	response, err := service.Push(ctx, app.PushImageRequest{Target: target, Reference: reference, Replace: replace})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdout(metadata.ManifestDigest)
+	c.printStdout(response.Metadata.ManifestDigest)
 	return 0
 }
 
@@ -92,9 +101,11 @@ func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace 
 	if err != nil {
 		return c.usageFail(registryInputError("vm image pull", rawReference, err))
 	}
-	result, err := c.registryTransferService().Pull(ctx, ociregistry.PullRequest{
-		Reference: reference, Tag: tag, Replace: replace, Progress: registryProgress(c),
-	})
+	service := c.imageApplicationService()
+	if service.Pull == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image pull capability is unavailable"})
+	}
+	result, err := service.Pull(ctx, app.PullImageRequest{Reference: reference, Tag: tag, Replace: replace})
 	if err != nil {
 		return c.fail(err)
 	}
@@ -104,19 +115,6 @@ func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace 
 
 func (c *CLI) registryTransferService() ociregistry.TransferService {
 	return ociregistry.NewTransferService(c.Store.Dir(), c.imageService())
-}
-
-func registryProgress(c *CLI) ociregistry.ProgressObserver {
-	return func(progress ociregistry.TransferProgress) {
-		switch progress.Phase {
-		case ociregistry.TransferExporting:
-			c.printStderrf("Exporting %s for %s\n", progress.Target, progress.Reference)
-		case ociregistry.TransferPushing:
-			c.printStderrf("Pushing %s\n", progress.Reference)
-		case ociregistry.TransferPulling:
-			c.printStderrf("Pulling %s\n", progress.Reference)
-		}
-	}
 }
 
 func registryInputError(command, received string, cause error) error {

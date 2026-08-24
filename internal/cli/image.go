@@ -10,9 +10,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 	vmimage "github.com/awrenn/vm/internal/image"
+	"github.com/awrenn/vm/internal/ociregistry"
 )
 
 func (c *CLI) buildImage(ctx context.Context, args []string, tag, parent string, rawArguments []string, commandName string) int {
@@ -35,11 +37,15 @@ func (c *CLI) buildImage(ctx context.Context, args []string, tag, parent string,
 func (c *CLI) buildImageWithArguments(ctx context.Context, tag, directory, parent string, arguments map[string]string) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	image, err := c.imageService().Build(ctx, vmimage.BuildRequest{Tag: tag, Directory: directory, Parent: parent, Arguments: arguments})
+	service := c.imageApplicationService()
+	if service.Build == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image build capability is unavailable"})
+	}
+	response, err := service.Build(ctx, app.BuildImageRequest{Tag: tag, Directory: directory, Parent: parent, Arguments: arguments})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdout(image.Hash)
+	c.printStdout(response.Image.Hash)
 	return 0
 }
 
@@ -62,13 +68,15 @@ func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm images list", args, "vm images list [-q]"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.imageApplicationService()
+	if service.List == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image list capability is unavailable"})
 	}
-	images, err := c.Store.ListImages(ctx)
+	response, err := service.List(ctx, app.ListImagesRequest{})
 	if err != nil {
 		return c.fail(err)
 	}
+	images := response.Images
 	if quiet {
 		for _, image := range images {
 			c.printStdout(image.Hash)
@@ -98,15 +106,15 @@ func (c *CLI) imageLayers(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(unexpectedArguments("vm image layers", args[1:], "vm image layers <name|hash>"))
 	}
-	image, err := c.Store.ResolveImage(ctx, args[0])
+	service := c.imageApplicationService()
+	if service.Layers == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image layers capability is unavailable"})
+	}
+	response, err := service.Layers(ctx, app.ImageTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
-	chain, err := c.Store.ResolveImageChain(ctx, image)
-	if err != nil {
-		return c.fail(err)
-	}
-	for _, layer := range chain {
+	for _, layer := range response.Images {
 		c.printStdout(layer.Hash)
 	}
 	return 0
@@ -140,18 +148,16 @@ func (c *CLI) imagesDelete(ctx context.Context, args []string, force bool) int {
 	if len(args) == 0 {
 		return c.usageFail(requiredInput("image", "vm images delete", "vm images delete [--force] <name|hash> [name|hash...]"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.imageApplicationService()
+	if service.Delete == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image delete capability is unavailable"})
 	}
-	service := c.imageService()
-	for _, target := range args {
-		images, err := service.Delete(ctx, vmimage.DeletionRequest{Target: target, Force: force})
-		if err != nil {
-			return c.fail(err)
-		}
-		for _, image := range images {
-			c.printStdout(image.Hash)
-		}
+	response, operationErr := service.Delete(ctx, app.DeleteImagesRequest{Targets: args, Force: force})
+	for _, image := range response.Images {
+		c.printStdout(image.Hash)
+	}
+	if operationErr != nil {
+		return c.fail(operationErr)
 	}
 	return 0
 }
@@ -160,14 +166,15 @@ func (c *CLI) imagesPrune(ctx context.Context, args []string) int {
 	if len(args) != 0 {
 		return c.usageFail(unexpectedArguments("vm images prune", args, "vm images prune"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.imageApplicationService()
+	if service.Prune == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image prune capability is unavailable"})
 	}
-	images, err := c.imageService().Prune(ctx)
+	response, err := service.Prune(ctx, app.PruneImagesRequest{})
 	if err != nil {
 		return c.fail(err)
 	}
-	for _, image := range images {
+	for _, image := range response.Images {
 		c.printStdout(image.Hash)
 	}
 	return 0
@@ -175,4 +182,27 @@ func (c *CLI) imagesPrune(ctx context.Context, args []string) int {
 
 func (c *CLI) imageService() vmimage.ImageService {
 	return vmimage.NewImageService(c.Store, c.machineService(), c.Builder)
+}
+
+func (c *CLI) imageApplicationService() app.ImageService {
+	if c.useRuntimeFactory {
+		return c.application.Images
+	}
+	resource := c.imageService()
+	credentials := ociregistry.NewCredentialService()
+	transfer := c.registryTransferService()
+	var reconcile app.ReconcileRuntime
+	if c.Reconciler != nil {
+		reconcile = c.Reconciler.Reconcile
+	}
+	return app.NewImageService(app.ImageServiceConfig{
+		BuildResolved: resource.Build, ListResolved: c.Store.ListImages,
+		Resolve: c.Store.ResolveImage, ResolveChain: c.Store.ResolveImageChain,
+		DeleteResolved: resource.Delete, PruneResolved: resource.Prune,
+		ExportResolved: resource.Export, ImportResolved: resource.Import,
+		LoginResolved: credentials.Login, LogoutResolved: credentials.Logout,
+		PushResolved: transfer.Push, PullResolved: transfer.Pull,
+		Emit:      c.emitApplicationEvent,
+		Reconcile: reconcile,
+	})
 }

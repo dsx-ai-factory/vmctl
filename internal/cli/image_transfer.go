@@ -5,7 +5,9 @@ package cli
 
 import (
 	"context"
-	vmimage "github.com/awrenn/vm/internal/image"
+
+	"github.com/awrenn/vm/internal/app"
+	"github.com/awrenn/vm/internal/diagnostic"
 )
 
 func (c *CLI) imageExport(ctx context.Context, args []string, output string) int {
@@ -18,7 +20,11 @@ func (c *CLI) imageExport(ctx context.Context, args []string, output string) int
 	if output == "" {
 		return c.usageFail(requiredInput("output path", "vm image export", "vm image export <name|hash> --output <path|->"))
 	}
-	result, err := c.imageService().Export(ctx, vmimage.ExportRequest{
+	service := c.imageApplicationService()
+	if service.Export == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image export capability is unavailable"})
+	}
+	result, err := service.Export(ctx, app.ExportImageRequest{
 		Target: args[0], Destination: output, Output: c.Stdout,
 	})
 	if err != nil {
@@ -37,12 +43,16 @@ func (c *CLI) imageImport(ctx context.Context, args []string, tag string, replac
 	if len(args) > 1 {
 		return c.usageFail(unexpectedArguments("vm image import", []string{args[1]}, "vm image import <path|-> [--tag <name>] [--replace]"))
 	}
-	published, err := c.imageService().Import(ctx, vmimage.ImportRequest{
+	service := c.imageApplicationService()
+	if service.Import == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image import capability is unavailable"})
+	}
+	response, err := service.Import(ctx, app.ImportImageRequest{
 		SourcePath: args[0], Input: c.Stdin, Tag: tag, Replace: replace,
 	})
 	if err != nil {
 		return c.fail(err)
 	}
-	c.printStdout(published.Hash)
+	c.printStdout(response.Image.Hash)
 	return 0
 }

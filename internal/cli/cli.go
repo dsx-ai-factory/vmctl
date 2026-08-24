@@ -334,6 +334,12 @@ func (c *CLI) emitApplicationEvent(ctx context.Context, event app.Event) error {
 			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "application warning is empty"}
 		}
 		return c.probeWarning(event.Err)
+	case app.EventImageExporting:
+		return c.writeStderr("Exporting %s for %s\n", event.Target, event.Reference)
+	case app.EventImagePushing:
+		return c.writeStderr("Pushing %s\n", event.Reference)
+	case app.EventImagePulling:
+		return c.writeStderr("Pulling %s\n", event.Reference)
 	default:
 		return &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "application event is unsupported",

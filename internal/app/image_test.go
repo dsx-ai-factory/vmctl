@@ -1,0 +1,104 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+
+	"github.com/awrenn/vm/internal/domain"
+	vmimage "github.com/awrenn/vm/internal/image"
+	"github.com/awrenn/vm/internal/ociregistry"
+	"github.com/google/go-containerregistry/pkg/name"
+)
+
+func TestImageBuildForwardsTypedIntent(t *testing.T) {
+	var received vmimage.BuildRequest
+	service := NewImageService(ImageServiceConfig{
+		BuildResolved: func(_ context.Context, request vmimage.BuildRequest) (domain.Image, error) {
+			received = request
+			return domain.Image{Hash: "sha256:built", Tag: request.Tag}, nil
+		},
+	})
+	response, err := service.Build(t.Context(), BuildImageRequest{
+		Tag: "demo/base", Directory: "images/base", Parent: "demo/parent", Arguments: map[string]string{"suite": "smoke"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Image.Hash != "sha256:built" || received.Tag != "demo/base" || received.Directory != "images/base" || received.Parent != "demo/parent" || received.Arguments["suite"] != "smoke" {
+		t.Fatalf("response/request = %#v/%#v", response, received)
+	}
+}
+
+func TestImageListOwnsReconciliation(t *testing.T) {
+	var actions []string
+	service := NewImageService(ImageServiceConfig{
+		Reconcile: func(context.Context) error {
+			actions = append(actions, "reconcile")
+			return nil
+		},
+		ListResolved: func(context.Context) ([]domain.Image, error) {
+			actions = append(actions, "list")
+			return []domain.Image{{Hash: "sha256:first"}}, nil
+		},
+	})
+	response, err := service.List(t.Context(), ListImagesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Images) != 1 || !reflect.DeepEqual(actions, []string{"reconcile", "list"}) {
+		t.Fatalf("response/actions = %#v/%#v", response, actions)
+	}
+}
+
+func TestImageDeleteReturnsCompletedPrefix(t *testing.T) {
+	deleteErr := errors.New("simulated second deletion failure")
+	service := NewImageService(ImageServiceConfig{
+		DeleteResolved: func(_ context.Context, request vmimage.DeletionRequest) ([]domain.Image, error) {
+			if request.Target == "second" {
+				return nil, deleteErr
+			}
+			if !request.Force {
+				t.Fatal("delete request did not preserve force")
+			}
+			return []domain.Image{{Hash: "sha256:" + request.Target}}, nil
+		},
+	})
+	response, err := service.Delete(t.Context(), DeleteImagesRequest{Targets: []string{"first", "second"}, Force: true})
+	if !errors.Is(err, deleteErr) {
+		t.Fatalf("Delete() error = %v, want %v", err, deleteErr)
+	}
+	if len(response.Images) != 1 || response.Images[0].Hash != "sha256:first" {
+		t.Fatalf("completed prefix = %#v", response)
+	}
+}
+
+func TestImagePushTranslatesProgressIntoApplicationEvents(t *testing.T) {
+	reference := name.MustParseReference("registry.example.test/team/base:v1")
+	var events []Event
+	service := NewImageService(ImageServiceConfig{
+		PushResolved: func(_ context.Context, request ociregistry.PushRequest) (ociregistry.Metadata, error) {
+			request.Progress(ociregistry.TransferProgress{Phase: ociregistry.TransferExporting, Target: request.Target, Reference: request.Reference.Name()})
+			request.Progress(ociregistry.TransferProgress{Phase: ociregistry.TransferPushing, Target: request.Target, Reference: request.Reference.Name()})
+			return ociregistry.Metadata{ManifestDigest: "sha256:manifest"}, nil
+		},
+		Emit: func(_ context.Context, event Event) error {
+			events = append(events, event)
+			return nil
+		},
+	})
+	response, err := service.Push(t.Context(), PushImageRequest{Target: "demo/base", Reference: reference})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Metadata.ManifestDigest != "sha256:manifest" || len(events) != 2 {
+		t.Fatalf("response/events = %#v/%#v", response, events)
+	}
+	if events[0].Kind != EventImageExporting || events[0].Target != "demo/base" || events[1].Kind != EventImagePushing {
+		t.Fatalf("events = %#v", events)
+	}
+}

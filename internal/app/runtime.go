@@ -13,8 +13,10 @@ import (
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
+	vmimage "github.com/awrenn/vm/internal/image"
 	"github.com/awrenn/vm/internal/lifecycle"
 	"github.com/awrenn/vm/internal/network"
+	"github.com/awrenn/vm/internal/ociregistry"
 	"github.com/awrenn/vm/internal/state"
 )
 
@@ -33,12 +35,17 @@ const (
 	EventMachineWaiting       EventKind = "machine-waiting"
 	EventMachineHealthWaiting EventKind = "machine-health-waiting"
 	EventWarning              EventKind = "warning"
+	EventImageExporting       EventKind = "image-exporting"
+	EventImagePushing         EventKind = "image-pushing"
+	EventImagePulling         EventKind = "image-pulling"
 )
 
 type Event struct {
-	Kind    EventKind
-	Machine string
-	Err     error
+	Kind      EventKind
+	Machine   string
+	Err       error
+	Target    string
+	Reference string
 }
 
 type EmitEvent func(context.Context, Event) error
@@ -52,6 +59,7 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 type Runtime struct {
 	Store    *state.Store
 	Machines MachineService
+	Images   ImageService
 	Close    func() error
 }
 
@@ -89,6 +97,7 @@ type RuntimeDependencies struct {
 	Readiness        ReadinessFactory
 	Health           HealthFactory
 	Shell            ShellFactory
+	ImageBuilder     vmimage.Builder
 	HostArchitecture string
 	NewID            func() (string, error)
 	Now              func() time.Time
@@ -125,6 +134,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			observeHealth = dependencies.Health(store, scope.Emit)
 		}
 		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager)
+		imageResourceService := vmimage.NewImageService(store, resourceService, dependencies.ImageBuilder)
+		registryCredentials := ociregistry.NewCredentialService()
+		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService)
 		var openConsole OpenResolvedMachineConsole
 		if console, ok := dependencies.Backend.(backend.ConsoleOpener); ok {
 			openConsole = console.OpenConsole
@@ -165,6 +177,22 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			NewID:                    dependencies.NewID,
 			Now:                      dependencies.Now,
 		})
-		return Runtime{Store: store, Machines: machines, Close: store.Close}, nil
+		images := NewImageService(ImageServiceConfig{
+			BuildResolved:  imageResourceService.Build,
+			ListResolved:   store.ListImages,
+			Resolve:        store.ResolveImage,
+			ResolveChain:   store.ResolveImageChain,
+			DeleteResolved: imageResourceService.Delete,
+			PruneResolved:  imageResourceService.Prune,
+			ExportResolved: imageResourceService.Export,
+			ImportResolved: imageResourceService.Import,
+			LoginResolved:  registryCredentials.Login,
+			LogoutResolved: registryCredentials.Logout,
+			PushResolved:   registryTransfer.Push,
+			PullResolved:   registryTransfer.Pull,
+			Emit:           scope.Emit,
+			Reconcile:      reconcile,
+		})
+		return Runtime{Store: store, Machines: machines, Images: images, Close: store.Close}, nil
 	}
 }
