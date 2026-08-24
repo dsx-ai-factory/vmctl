@@ -278,16 +278,17 @@ func (c *CLI) inspect(ctx context.Context, args []string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm inspect", "vm inspect <machine>"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.Inspect == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine inspect capability is unavailable"})
 	}
-	machine, err := c.Store.Resolve(ctx, args[0])
+	response, err := service.Inspect(ctx, app.MachineTargetRequest{Target: args[0]})
 	if err != nil {
 		return c.fail(err)
 	}
 	encoder := json.NewEncoder(c.Stdout)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(machine); err != nil {
+	if err := encoder.Encode(response.Machine); err != nil {
 		return c.fail(err)
 	}
 	return 0
@@ -479,7 +480,7 @@ func (c *CLI) machineApplicationService() app.MachineService {
 		}
 	}
 	return app.NewMachineService(app.MachineServiceConfig{
-		ResolveImage: c.Store.ResolveImage,
+		ResolveImage: c.Store.ResolveImage, ResolveMachine: c.Store.Resolve,
 		ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 			return vmnetwork.Resolve(ctx, c.Store, name)
 		},
@@ -488,6 +489,8 @@ func (c *CLI) machineApplicationService() app.MachineService {
 		StopResolved: resourceService.Stop, RestartResolved: resourceService.Restart,
 		KillResolved: resourceService.Kill, FreezeResolved: resourceService.Freeze,
 		UnfreezeResolved: resourceService.Unfreeze, DestroyResolved: resourceService.Destroy,
+		PublishResolved: resourceService.Publish, UnpublishResolved: resourceService.Unpublish,
+		ListPublicationsResolved:   resourceService.ListPublications,
 		WaitReady:                  waitReady,
 		AllowReadinessWithoutProbe: c.Ready != nil,
 		Emit:                       c.emitApplicationEvent,

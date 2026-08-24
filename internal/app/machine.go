@@ -41,17 +41,21 @@ type CreateResolvedMachine func(context.Context, lifecycle.CreationRequest) (dom
 
 // MachineService groups machine application capabilities.
 type MachineService struct {
-	Create   CreateMachine
-	Run      RunMachine
-	List     ListMachines
-	Clone    CloneMachine
-	Start    StartMachine
-	Stop     ChangeMachineState
-	Restart  RestartMachine
-	Kill     ChangeMachineState
-	Freeze   ChangeMachineState
-	Unfreeze ChangeMachineState
-	Destroy  DestroyMachines
+	Create           CreateMachine
+	Run              RunMachine
+	List             ListMachines
+	Inspect          InspectMachine
+	Clone            CloneMachine
+	Start            StartMachine
+	Stop             ChangeMachineState
+	Restart          RestartMachine
+	Kill             ChangeMachineState
+	Freeze           ChangeMachineState
+	Unfreeze         ChangeMachineState
+	Destroy          DestroyMachines
+	Publish          PublishMachinePort
+	Unpublish        UnpublishMachinePort
+	ListPublications ListMachinePublications
 }
 
 // MachineNetworkValue is a typed network-scoped value obtained from command or
@@ -84,19 +88,23 @@ type CreateMachineResponse struct {
 // MachineServiceConfig supplies the named dependencies used to resolve and
 // execute machine intent.
 type MachineServiceConfig struct {
-	ResolveImage     ResolveMachineImage
-	ResolveNetwork   ResolveMachineNetwork
-	CreateResolved   CreateResolvedMachine
-	ListResolved     ListResolvedMachines
-	CloneResolved    CloneResolvedMachine
-	StartResolved    StartResolvedMachine
-	StopResolved     ChangeResolvedMachineState
-	RestartResolved  RestartResolvedMachine
-	KillResolved     ChangeResolvedMachineState
-	FreezeResolved   ChangeResolvedMachineState
-	UnfreezeResolved ChangeResolvedMachineState
-	DestroyResolved  DestroyResolvedMachine
-	WaitReady        WaitMachineReady
+	ResolveImage             ResolveMachineImage
+	ResolveNetwork           ResolveMachineNetwork
+	CreateResolved           CreateResolvedMachine
+	ListResolved             ListResolvedMachines
+	ResolveMachine           ResolveMachine
+	CloneResolved            CloneResolvedMachine
+	StartResolved            StartResolvedMachine
+	StopResolved             ChangeResolvedMachineState
+	RestartResolved          RestartResolvedMachine
+	KillResolved             ChangeResolvedMachineState
+	FreezeResolved           ChangeResolvedMachineState
+	UnfreezeResolved         ChangeResolvedMachineState
+	DestroyResolved          DestroyResolvedMachine
+	PublishResolved          PublishResolvedMachinePort
+	UnpublishResolved        UnpublishResolvedMachinePort
+	ListPublicationsResolved ListResolvedMachinePublications
+	WaitReady                WaitMachineReady
 	// AllowReadinessWithoutProbe supports an injected readiness implementation
 	// that does not depend on the machine's registered probe configuration.
 	AllowReadinessWithoutProbe bool
@@ -111,10 +119,11 @@ type MachineServiceConfig struct {
 func NewMachineService(config MachineServiceConfig) MachineService {
 	service := machineApplication{config: config}
 	return MachineService{
-		Create: service.create, Run: service.run, List: service.list, Clone: service.clone,
+		Create: service.create, Run: service.run, List: service.list, Inspect: service.inspect, Clone: service.clone,
 		Start: service.start, Stop: service.stop, Restart: service.restart,
 		Kill: service.kill, Freeze: service.freeze, Unfreeze: service.unfreeze,
-		Destroy: service.destroy,
+		Destroy: service.destroy, Publish: service.publish, Unpublish: service.unpublish,
+		ListPublications: service.listPublications,
 	}
 }
 

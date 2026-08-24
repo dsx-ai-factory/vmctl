@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"text/tabwriter"
-	"time"
 
+	"github.com/awrenn/vm/internal/app"
 	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 )
@@ -25,15 +25,15 @@ func (c *CLI) publish(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.Publish == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine publish capability is unavailable"})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	result, err := c.machineService().Publish(ctx, target, publication)
+	response, err := service.Publish(ctx, app.PublishMachinePortRequest{Target: target, Publication: publication})
 	if err != nil {
 		return c.fail(err)
 	}
+	result := response.Result
 	c.printStdoutf("%s:%d -> %s:%d/%s\n", result.Publication.ListenAddress, result.Publication.HostPort, result.Machine.Name, result.Publication.GuestPort, result.Publication.Protocol)
 	return 0
 }
@@ -46,15 +46,15 @@ func (c *CLI) unpublish(ctx context.Context, args []string) int {
 	if err != nil {
 		return c.fail(err)
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
+	service := c.machineApplicationService()
+	if service.Unpublish == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine unpublish capability is unavailable"})
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	result, err := c.machineService().Unpublish(ctx, hostPort)
+	response, err := service.Unpublish(ctx, app.UnpublishMachinePortRequest{HostPort: hostPort})
 	if err != nil {
 		return c.fail(err)
 	}
+	result := response.Result
 	c.printStdoutf("%s:%d/%s\n", result.Publication.ListenAddress, result.Publication.HostPort, result.Publication.Protocol)
 	return 0
 }
@@ -63,20 +63,21 @@ func (c *CLI) publishList(ctx context.Context, args []string) int {
 	if len(args) > 1 {
 		return c.usageFail(unexpectedArguments("vm publish list", args[1:], "vm publish list [machine]"))
 	}
-	if err := c.reconcileRuntimeState(ctx); err != nil {
-		return c.fail(err)
-	}
 	target := ""
 	if len(args) == 1 {
 		target = args[0]
 	}
-	publications, err := c.machineService().ListPublications(ctx, target)
+	service := c.machineApplicationService()
+	if service.ListPublications == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine publication list capability is unavailable"})
+	}
+	response, err := service.ListPublications(ctx, app.ListMachinePublicationsRequest{Target: target})
 	if err != nil {
 		return c.fail(err)
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
 	c.printTable(w, "HOST\tMACHINE\tGUEST\tPROTOCOL")
-	for _, result := range publications {
+	for _, result := range response.Results {
 		publication := result.Publication
 		c.printTablef(w, "%s:%d\t%s\t%d\t%s\n", publication.ListenAddress, publication.HostPort, result.Machine.Name, publication.GuestPort, publication.Protocol)
 	}

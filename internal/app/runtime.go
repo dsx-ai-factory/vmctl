@@ -113,26 +113,30 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		}
 		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager)
 		machines := NewMachineService(MachineServiceConfig{
-			ResolveImage: store.ResolveImage,
+			ResolveImage:   store.ResolveImage,
+			ResolveMachine: store.Resolve,
 			ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
 				return network.Resolve(ctx, store, name)
 			},
-			CreateResolved:   resourceService.Create,
-			ListResolved:     store.List,
-			CloneResolved:    resourceService.Clone,
-			StartResolved:    resourceService.Start,
-			StopResolved:     resourceService.Stop,
-			RestartResolved:  resourceService.Restart,
-			KillResolved:     resourceService.Kill,
-			FreezeResolved:   resourceService.Freeze,
-			UnfreezeResolved: resourceService.Unfreeze,
-			DestroyResolved:  resourceService.Destroy,
-			WaitReady:        waitReady,
-			Emit:             scope.Emit,
-			Reconcile:        reconcile,
-			HostArchitecture: dependencies.HostArchitecture,
-			NewID:            dependencies.NewID,
-			Now:              dependencies.Now,
+			CreateResolved:           resourceService.Create,
+			ListResolved:             store.List,
+			CloneResolved:            resourceService.Clone,
+			StartResolved:            resourceService.Start,
+			StopResolved:             resourceService.Stop,
+			RestartResolved:          resourceService.Restart,
+			KillResolved:             resourceService.Kill,
+			FreezeResolved:           resourceService.Freeze,
+			UnfreezeResolved:         resourceService.Unfreeze,
+			DestroyResolved:          resourceService.Destroy,
+			PublishResolved:          resourceService.Publish,
+			UnpublishResolved:        resourceService.Unpublish,
+			ListPublicationsResolved: resourceService.ListPublications,
+			WaitReady:                waitReady,
+			Emit:                     scope.Emit,
+			Reconcile:                reconcile,
+			HostArchitecture:         dependencies.HostArchitecture,
+			NewID:                    dependencies.NewID,
+			Now:                      dependencies.Now,
 		})
 		return Runtime{Store: store, Machines: machines, Close: store.Close}, nil
 	}
