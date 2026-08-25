@@ -38,6 +38,28 @@ func (m *LinkRuntime) Observe(ctx context.Context, network domain.Network, expor
 	return domainLinkRuntimeState(observed.State), nil
 }
 
+func (m *LinkRuntime) Preflight(ctx context.Context, network domain.Network, export domain.NetworkExport, link domain.NetworkLink) error {
+	if m == nil || m.IP == nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network links are not supported by this VM backend"}
+	}
+	observed, err := m.IP.ObserveHostNetworkLink(ctx, ipHostNetworkLink(export, link))
+	if err != nil {
+		return linkProviderError(network, link, "inspect host network link", err)
+	}
+	switch observed.State {
+	case toolip.HostNetworkLinkTargetMissing:
+		return &diagnostic.Error{
+			Code: diagnostic.CodeNotFound, Summary: "network link interface is absent",
+			Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "expected interface", Value: link.ExternalInterface}},
+			Hint:   "create the interface in this network namespace and retry stack up",
+		}
+	case toolip.HostNetworkLinkConflict:
+		return linkConflict(network, link, observed.Detail)
+	default:
+		return nil
+	}
+}
+
 func (m *LinkRuntime) Ensure(ctx context.Context, network domain.Network, export domain.NetworkExport, link domain.NetworkLink) error {
 	if m == nil || m.IP == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network links are not supported by this VM backend"}

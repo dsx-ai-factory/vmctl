@@ -64,6 +64,100 @@ func TestStackGuestRestartConfirmationListsAllMachinesOnce(t *testing.T) {
 	}
 }
 
+func TestStackFormatV3ManagedLinkLifecycle(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := `version: "0.3"
+name: demo
+networks:
+  admin:
+    mtu: 1500
+    link:
+      interface: admin0
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.MustNew(filepath.Join(dir, "state"))
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	exports := &fakeExportManager{runtime: domain.ExportRuntimeAbsent}
+	links := &fakeNetworkLinkManager{state: domain.NetworkLinkRuntimeAbsent}
+	c := newTestCLI(&stdout, &stderr)
+	c.Store, c.Network, c.NetworkExports, c.NetworkLinks, c.Reconciler = store, exports, exports, links, nil
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	network, err := store.ResolveNetwork(t.Context(), "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := store.NetworkLink(t.Context(), network.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if link.OwnerStack != "demo" || link.ExternalInterface != "admin0" || links.ensures != 1 {
+		t.Fatalf("saved link = %#v, ensure calls = %d", link, links.ensures)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "down", "-f", configPath}); code != 0 {
+		t.Fatalf("stack down code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := store.ResolveNetwork(t.Context(), network.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("network after stack down error = %v", err)
+	}
+	if _, err := store.NetworkLink(t.Context(), network.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("link after stack down error = %v", err)
+	}
+	if links.removes != 1 || exports.hides != 1 {
+		t.Fatalf("cleanup calls: links=%d exports=%d", links.removes, exports.hides)
+	}
+}
+
+func TestStackFormatV3ManagedLinkPrivilegeFailureIsRetryable(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := "version: \"0.3\"\nname: demo\nnetworks:\n  admin:\n    link: {interface: admin0}\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.MustNew(filepath.Join(dir, "state"))
+	defer func() {
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	exports := &fakeExportManager{runtime: domain.ExportRuntimeAbsent}
+	permission := &vmnetwork.HostPrivilegeError{Network: "admin", Operation: "configure host network link", Err: errors.New("operation not permitted")}
+	links := &fakeNetworkLinkManager{state: domain.NetworkLinkRuntimeAbsent, ensureErr: permission}
+	c := newTestCLI(&stdout, &stderr)
+	c.Store, c.Network, c.NetworkExports, c.NetworkLinks, c.Reconciler = store, exports, exports, links, nil
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{
+		"host privileges are required to manage the stack network link",
+		"network: admin", "external interface: admin0", "required capability: CAP_NET_ADMIN",
+		"stack up -f " + configPath,
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr lacks %q: %q", want, stderr.String())
+		}
+	}
+	if networks, err := store.ListNetworks(t.Context()); err != nil || len(networks) != 0 {
+		t.Fatalf("networks after failed stack up = %#v, %v", networks, err)
+	}
+	if saved, err := store.ListNetworkLinks(t.Context()); err != nil || len(saved) != 0 {
+		t.Fatalf("links after failed stack up = %#v, %v", saved, err)
+	}
+}
+
 func (w *contextCheckingReadyWaiter) Wait(context.Context, domain.Machine) error {
 	w.waited = true
 	select {

@@ -35,6 +35,10 @@ type LinkManager interface {
 	Remove(context.Context, domain.Network, domain.NetworkExport, domain.NetworkLink) error
 }
 
+type LinkPreflighter interface {
+	Preflight(context.Context, domain.Network, domain.NetworkExport, domain.NetworkLink) error
+}
+
 type HostPrivilegeError struct {
 	Network    string
 	Operation  string

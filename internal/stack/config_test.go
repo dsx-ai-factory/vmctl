@@ -217,7 +217,7 @@ func TestLoadStackFormatVersionCompatibility(t *testing.T) {
 				if !strings.Contains(err.Error(), `problem: field "version" must be a string`) {
 					t.Fatalf("Load() error = %v", err)
 				}
-			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1" and "0.2"`) {
+			} else if !strings.Contains(err.Error(), "stack format version") || !strings.Contains(err.Error(), `supported versions are "0.1", "0.2", and "0.3"`) {
 				t.Fatalf("Load() error = %v", err)
 			}
 		})
@@ -226,8 +226,71 @@ func TestLoadStackFormatVersionCompatibility(t *testing.T) {
 
 func TestMarshalRejectsUnsupportedStackFormatVersion(t *testing.T) {
 	_, err := Marshal(Config{Version: "2"})
-	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1" and "0.2"` {
+	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1", "0.2", and "0.3"` {
 		t.Fatalf("Marshal() error = %v", err)
+	}
+}
+
+func TestLoadStackFormatV3NormalizesManagedNetworkLinks(t *testing.T) {
+	path := writeConfig(t, `version: "0.3"
+name: demo
+networks:
+  admin:
+    mtu: 1500
+    link:
+      interface: admin0
+  private: {}
+`)
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.Version != FormatVersionV3 {
+		t.Fatalf("version = %q, want %q", config.Version, FormatVersionV3)
+	}
+	if got := config.Networks["admin"].Link; got == nil || got.Interface != "admin0" {
+		t.Fatalf("admin link = %#v", got)
+	}
+	if config.Networks["private"].Link != nil || config.Networks["private"].MTU != 1500 {
+		t.Fatalf("private network = %#v", config.Networks["private"])
+	}
+	normalized, err := Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `version: "0.3"
+name: demo
+networks:
+    admin:
+        mtu: 1500
+        link:
+            interface: admin0
+    private:
+        mtu: 1500
+`
+	if string(normalized) != want {
+		t.Fatalf("normalized config =\n%s\nwant:\n%s", normalized, want)
+	}
+}
+
+func TestLoadStackFormatV3RejectsInvalidManagedNetworkLinks(t *testing.T) {
+	for name, data := range map[string]string{
+		"format 0.2":        "version: \"0.2\"\nnetworks:\n  admin: {link: {interface: admin0}}\n",
+		"missing interface": "version: \"0.3\"\nnetworks:\n  admin: {link: {}}\n",
+		"null link":         "version: \"0.3\"\nnetworks:\n  admin: {link: null}\n",
+		"scalar link":       "version: \"0.3\"\nnetworks:\n  admin: {link: admin0}\n",
+		"blank interface":   "version: \"0.3\"\nnetworks:\n  admin: {link: {interface: \" \"}}\n",
+		"numeric interface": "version: \"0.3\"\nnetworks:\n  admin: {link: {interface: 7}}\n",
+		"long interface":    "version: \"0.3\"\nnetworks:\n  admin: {link: {interface: interface-name-16}}\n",
+		"unknown field":     "version: \"0.3\"\nnetworks:\n  admin: {link: {interface: admin0, kind: veth}}\n",
+		"external":          "version: \"0.3\"\nnetworks:\n  admin: {name: shared, external: true, link: {interface: admin0}}\n",
+		"duplicate target":  "version: \"0.3\"\nnetworks:\n  admin: {link: {interface: uplink0}}\n  fabric: {link: {interface: uplink0}}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Load(writeConfig(t, data)); err == nil {
+				t.Fatal("Load() succeeded, want managed-link validation error")
+			}
+		})
 	}
 }
 

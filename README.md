@@ -80,6 +80,7 @@ parent resolution.
 | [`simple-pxe`](examples/simple-pxe) | Four-VM DHCP, PXE, autoinstall, and vsock demonstration. |
 | [`port-publish`](examples/port-publish) | Host-loopback TCP publication to nginx in a guest. |
 | [`stack-pairing`](examples/stack-pairing) | Guest-transparent L2 pairing between two architecture-native lab hosts. |
+| [`stack-network-link`](examples/stack-network-link) | Format 0.3 stack-owned link to an existing Ethernet interface. |
 | [`bmc-redfish`](examples/bmc-redfish) | Dual-plane PXE and Redfish provisioning demonstration. |
 | [`network-services`](examples/network-services) | Reusable DHCP, PXE, endpoint, and behavioral-DPU images. |
 | [`nico-local`](examples/nico-local) | Twelve-VM NICo development lab with explicit simulation boundaries. |

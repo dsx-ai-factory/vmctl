@@ -15,10 +15,11 @@ command remains `vm`.
 
 The design composes the accepted [`vm` runtime daemon](runtime-daemon.md) and
 [managed network link](network-links.md) contracts with operator-owned
-Kubernetes and CNI plumbing. The repository does not currently ship a `vm` container
-image, Kubernetes controller, supervisor, or ready-to-apply manifests. The YAML
-and lifecycle below specify what that integration must provide; they do not add
-Kubernetes behavior to `vm` or change the stack YAML schema.
+Kubernetes and CNI plumbing. The repository does not currently ship a `vm`
+container image, Kubernetes controller, supervisor, or ready-to-apply
+manifests. The YAML and lifecycle below specify what that integration must
+provide. Kubernetes-specific fields remain outside stack YAML; format 0.3 only
+names the existing pod-local interfaces that CNI creates.
 
 ## Result
 
@@ -257,20 +258,21 @@ on a dedicated lab node.
 
 ## Process and privilege split
 
-Ordinary lifecycle commands and the daemon must run as one dedicated,
-non-root VM owner. Only managed network-link operations run with
-`CAP_NET_ADMIN`. In a single-container implementation, a root supervisor can
-launch the daemon and lifecycle commands under the VM owner's UID and use a
-real `sudo vm network link` transition for the privileged operation. Running
-every `vm` command as root would bypass the intended per-user command and state
-ownership boundary.
+Lifecycle commands and the daemon must run as one dedicated, non-root VM
+owner. Because format 0.3 converges links inside `stack up`, the daemon process
+that executes stack operations must retain `CAP_NET_ADMIN`; launching a second
+root-owned `vm stack up` would select the wrong per-user command and state
+boundary. A root container supervisor can enter the VM owner's UID while
+retaining that one ambient capability. Running every `vm` command as root
+would bypass the intended ownership boundary.
 
 A two-container design is possible, but both containers must mount the runtime
 directory, daemon and lifecycle processes must use the same UID, and the pod
-must set `shareProcessNamespace: true`. The privileged helper needs to see the
+must set `shareProcessNamespace: true`. Any privileged helper needs to see the
 namespace-anchor PIDs created by `vm` as well as share the pod network
-namespace. The single-container supervisor is simpler for the first
-implementation.
+namespace, but format 0.3 does not require a helper to issue separate `ip` or
+`vm network link` commands. The single-container supervisor is simpler for the
+first implementation.
 
 Run the full `vm daemon` when guest BMC power control is required. Its host
 AF_VSOCK listener uses port `4051`, which is shared across containers on the
@@ -284,55 +286,43 @@ lab.
 The supervisor owns this order:
 
 1. Wait for `admin-uplink` and `fabric-uplink` to be created by CNI.
-2. Start the full `vm daemon` as the VM owner and wait for
+2. Start the full `vm daemon` as the VM owner with `CAP_NET_ADMIN`, and wait for
    `$XDG_RUNTIME_DIR/vm/daemon.sock`.
-3. Resolve or create the managed `bmc-admin` and `fabric` networks with the
-   expected MTU.
-4. Run `sudo vm network link create --interface admin-uplink bmc-admin` and the
-   corresponding `fabric-uplink` command. The command validates the interface,
-   creates the stable export and owned bridge, and converges both memberships.
-5. Run `vm stack up -f /etc/vm-lab/vm.yaml` as the VM owner only after both L2
-   paths are ready.
-6. Report pod readiness only after the requested VM and network checks pass.
+3. Run `vm stack up -f /etc/vm-lab/vm.yaml` as that VM owner. Stack format 0.3
+   preflights both CNI targets, creates the managed networks, converges their
+   links, and only then starts dependent guests.
+4. Report pod readiness only after the requested VM and network checks pass.
 
 In this deployment, the export's `host_interface` name is relative to the
-process that runs the privileged command. Because that process is inside the
-runtime container, the interface appears in the pod network namespace rather
-than the node network namespace.
+process that executes stack link convergence. Because that process is inside
+the runtime container, the interface appears in the pod network namespace
+rather than the node network namespace.
 
-The complete managed operation for the admin path is:
-
-```sh
-sudo vm --state-dir /var/lib/vm network link create \
-  --interface admin-uplink bmc-admin
-```
-
-The command accepts only an up, unnumbered Ethernet target at the managed
-network's MTU. It tolerates automatic IPv6 link-local state but rejects other
-addresses, routes, or masters without rewriting them. A repeated identical
-create is an idempotent reconcile; an incompatible existing object is a
-structured conflict.
-
-For race-free first boot, the two shared networks should be operator-owned
-external networks rather than stack-owned networks. This uses the existing
-stack format:
+The stack owns both shared links directly:
 
 ```yaml
+version: "0.3"
+name: nico-local
 networks:
   bmc-admin:
-    external: true
-    name: bmc-admin
+    mtu: 1500
+    link:
+      interface: admin-uplink
   fabric:
-    external: true
-    name: fabric
+    mtu: 1500
+    link:
+      interface: fabric-uplink
+  host-link-1:
+    mtu: 1500
 ```
 
-The supervisor can then create and link them before starting any guest.
-Private `host-link-N` networks can remain stack-owned. An unchanged stack that
-owns `bmc-admin` and `fabric` must run `stack up` once to create them before
-they can be linked, so its first guests may begin DHCP before the L2 path is
-complete and rely on client retries. Do not describe that ordering as
-deterministic PXE startup.
+Stack preflight accepts only an up, unnumbered Ethernet target at the managed
+network's MTU. It tolerates automatic IPv6 link-local state but rejects other
+addresses, routes, or masters without rewriting them. A repeated identical
+apply is an idempotent reconcile; an incompatible existing object is a
+structured conflict. Adding, removing, or changing link intent on an existing
+stack network requires `stack down`, preventing a live broadcast domain from
+being silently rewired.
 
 ## Shutdown and recovery
 
@@ -341,20 +331,24 @@ On normal termination, the supervisor must:
 1. fail readiness so no automation treats the runtime as healthy;
 2. run `vm stack stop -f /etc/vm-lab/vm.yaml` as the VM owner and allow guests
    their configured shutdown window;
-3. run `sudo vm --state-dir /var/lib/vm network link remove` for each linked
-   shared network; and
-4. stop the daemon and exit.
+3. stop the daemon and exit.
 
 The supervisor must not delete `admin-uplink` or `fabric-uplink`; kubelet and
 Multus own those interfaces. Pod-local bridges disappear with the pod network
 namespace.
 
+Normal pod replacement deliberately preserves declarative link intent; it is
+not a stack teardown. Kubelet removes the pod-local bridges and CNI interfaces
+with the namespace. Use `vm stack down` only when deleting the lab; it removes
+stack-owned links before their networks and still preserves the CNI-owned
+external interfaces.
+
 An abrupt pod or node failure kills the QEMU processes and removes the pod
 network namespace and CNI veths. The PVC preserves `vm` state, images, and disk
-overlays. On restart, the daemon and `vm network link reconcile` rebuild the
-saved exports and owned bridges after the CNI target names reappear, and then
-`stack up` restores the guests. This is crash recovery, not live
-migration: all guests in the pod share one failure and restart domain.
+overlays. On restart, format 0.3 `stack up` rebuilds the saved exports and owned
+bridges after the CNI target names reappear, and then restores the guests. This
+is crash recovery, not live migration: all guests in the pod share one failure
+and restart domain.
 
 ## L2 and NICo constraints
 

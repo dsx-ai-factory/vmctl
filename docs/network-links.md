@@ -112,6 +112,8 @@ unchanged. Reconcile also finishes an interrupted removal whose saved desired
 state is `absent`.
 
 One network may have only one managed link, and one external interface may be
-used by only one managed link. Managed links do not currently belong to stack
-YAML; the separately versioned stack integration will compose this same
-imperative resource after its schema is approved.
+used by only one managed link. Format 0.3 stack YAML composes this same resource
+through `networks.<name>.link.interface`. Stack-owned links carry the stack
+owner, cannot be removed through the imperative command, converge before any
+stack VM starts, and are removed before their owned networks during
+`vm stack down`.

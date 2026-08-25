@@ -39,6 +39,7 @@ type Config struct {
 const (
 	FormatVersion   = "0.1"
 	FormatVersionV2 = "0.2"
+	FormatVersionV3 = "0.3"
 )
 
 type ImageConfig struct {
@@ -64,9 +65,14 @@ type ImageBuildDefinition struct {
 var yamlLine = regexp.MustCompile(`\bline ([0-9]+)\b`)
 
 type NetworkConfig struct {
-	Name     string `yaml:"name,omitempty"`
-	MTU      int    `yaml:"mtu,omitempty"`
-	External bool   `yaml:"external,omitempty"`
+	Name     string             `yaml:"name,omitempty"`
+	MTU      int                `yaml:"mtu,omitempty"`
+	External bool               `yaml:"external,omitempty"`
+	Link     *NetworkLinkConfig `yaml:"link,omitempty"`
+}
+
+type NetworkLinkConfig struct {
+	Interface string `yaml:"interface"`
 }
 
 type VMConfig struct {
@@ -326,6 +332,9 @@ func decode(abs string, data []byte) (Config, error) {
 	if err := validateSMBIOSMappings(&document); err != nil {
 		return Config{}, err
 	}
+	if err := validateNetworkLinkMappings(&document); err != nil {
+		return Config{}, err
+	}
 	if err := rejectCoercedStrings(&document); err != nil {
 		return Config{}, err
 	}
@@ -441,7 +450,7 @@ func declaredStackVersion(document *yaml.Node) (string, bool, error) {
 			return "", true, fmt.Errorf("line %d: field %q must be a string", value.Line, "version")
 		}
 		if !supportedFormatVersion(value.Value) {
-			return "", true, fmt.Errorf("line %d: stack format version %q is unsupported; supported versions are %q and %q", value.Line, value.Value, FormatVersion, FormatVersionV2)
+			return "", true, fmt.Errorf("line %d: stack format version %q is unsupported; supported versions are %s", value.Line, value.Value, supportedFormatVersionsDescription())
 		}
 		return value.Value, true, nil
 	}
@@ -449,7 +458,11 @@ func declaredStackVersion(document *yaml.Node) (string, bool, error) {
 }
 
 func supportedFormatVersion(version string) bool {
-	return version == FormatVersion || version == FormatVersionV2
+	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3
+}
+
+func supportedFormatVersionsDescription() string {
+	return fmt.Sprintf("%q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3)
 }
 
 func resolvePath(base, path string) string {
@@ -506,10 +519,45 @@ func validateSMBIOSMappings(document *yaml.Node) error {
 	return nil
 }
 
+func validateNetworkLinkMappings(document *yaml.Node) error {
+	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+		return nil
+	}
+	root := document.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	for index := 0; index+1 < len(root.Content); index += 2 {
+		if root.Content[index].Value != "networks" {
+			continue
+		}
+		networks := root.Content[index+1]
+		if networks.Kind != yaml.MappingNode {
+			return nil
+		}
+		for networkIndex := 0; networkIndex+1 < len(networks.Content); networkIndex += 2 {
+			name, network := networks.Content[networkIndex].Value, networks.Content[networkIndex+1]
+			if network.Kind != yaml.MappingNode {
+				continue
+			}
+			for fieldIndex := 0; fieldIndex+1 < len(network.Content); fieldIndex += 2 {
+				if network.Content[fieldIndex].Value != "link" {
+					continue
+				}
+				value := network.Content[fieldIndex+1]
+				if value.Kind != yaml.MappingNode {
+					return fmt.Errorf("line %d: network %q link must be a mapping", value.Line, name)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name": true, "tag": true, "path": true,
-		"build": true, "image": true, "network": true,
+		"build": true, "image": true, "network": true, "interface": true,
 		"ip": true, "mac": true, "arch": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
@@ -579,7 +627,7 @@ func (c Config) Validate() error {
 		version = FormatVersion
 	}
 	if !supportedFormatVersion(version) {
-		return fmt.Errorf("stack format version %q is unsupported; supported versions are %q and %q", c.Version, FormatVersion, FormatVersionV2)
+		return fmt.Errorf("stack format version %q is unsupported; supported versions are %s", c.Version, supportedFormatVersionsDescription())
 	}
 	if strings.TrimSpace(c.Name) == "" {
 		return errors.New("stack name must not be empty")
@@ -587,8 +635,8 @@ func (c Config) Validate() error {
 	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.VMs) == 0 {
 		return errors.New("stack must define at least one image, network, or VM")
 	}
-	if version == FormatVersionV2 && len(c.Images) != 0 {
-		return errors.New("stack format 0.2 does not support top-level images; declare builds under each VM image")
+	if version != FormatVersion && len(c.Images) != 0 {
+		return fmt.Errorf("stack format %s does not support top-level images; declare builds under each VM image", version)
 	}
 	for tag, image := range c.Images {
 		if strings.TrimSpace(tag) == "" || image.Build == "" {
@@ -598,13 +646,32 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
-	for name, network := range c.Networks {
+	linkOwners := make(map[string]string)
+	for _, name := range SortedKeys(c.Networks) {
+		network := c.Networks[name]
 		if network.MTU != 0 && (network.MTU < 576 || network.MTU > 65535) {
 			return fmt.Errorf("network %q MTU must be between 576 and 65535", name)
 		}
 		if network.External && network.Name == "" {
 			return fmt.Errorf("external network %q requires name", name)
 		}
+		if network.Link == nil {
+			continue
+		}
+		if version != FormatVersionV3 {
+			return fmt.Errorf("network %q link requires stack format 0.3", name)
+		}
+		if network.External {
+			return fmt.Errorf("external network %q cannot declare a managed link", name)
+		}
+		iface := network.Link.Interface
+		if iface == "" || strings.TrimSpace(iface) != iface || len(iface) > 15 {
+			return fmt.Errorf("network %q link interface must be a Linux interface name of 1–15 characters", name)
+		}
+		if owner, exists := linkOwners[iface]; exists {
+			return fmt.Errorf("networks %q and %q both link interface %q", owner, name, iface)
+		}
+		linkOwners[iface] = name
 	}
 	published := make(map[string]string)
 	powerOwners := make(map[string]string)
@@ -839,7 +906,7 @@ func SortedKeys[V any](items map[string]V) []string {
 
 func Marshal(config Config) ([]byte, error) {
 	if config.Version != "" && !supportedFormatVersion(config.Version) {
-		return nil, fmt.Errorf("stack format version %q is unsupported; supported versions are %q and %q", config.Version, FormatVersion, FormatVersionV2)
+		return nil, fmt.Errorf("stack format version %q is unsupported; supported versions are %s", config.Version, supportedFormatVersionsDescription())
 	}
 	if config.Version == "" {
 		config.Version = FormatVersion

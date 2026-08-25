@@ -23,11 +23,17 @@ import (
 type ConfigureStackPowerBinding func(context.Context, string, string, time.Time) error
 type AttachStackMachineNetwork func(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
 type UpdateStackMachineNetworks func(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
+type PreflightStackNetworkLink func(context.Context, domain.Network, string, string) error
+type CreateStackNetworkLink func(context.Context, domain.Network, string, string) (network.LinkResult, error)
+type RemoveStackNetworkLink func(context.Context, string, string) (network.LinkResult, error)
 
 type StackRuntimeConfig struct {
 	Store                 *state.Store
 	CreateNetwork         CreateResolvedNetwork
 	DestroyNetwork        DestroyResolvedNetwork
+	PreflightNetworkLink  PreflightStackNetworkLink
+	CreateNetworkLink     CreateStackNetworkLink
+	RemoveNetworkLink     RemoveStackNetworkLink
 	CreateMachine         CreateResolvedMachine
 	ConfigurePowerBinding ConfigureStackPowerBinding
 	AttachMachineNetwork  AttachStackMachineNetwork
@@ -60,6 +66,65 @@ func (r *stackRuntime) CreateNetwork(ctx context.Context, value domain.Network) 
 		Stack: value.Stack, CreatedAt: value.CreatedAt,
 	})
 	return err
+}
+
+func (r *stackRuntime) PreflightNetworkLink(ctx context.Context, value domain.Network, externalInterface, ownerStack, source string) error {
+	if r.config.PreflightNetworkLink == nil {
+		return unavailableNetworkOperation("preflight stack network link")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	err := r.config.PreflightNetworkLink(opCtx, value, externalInterface, ownerStack)
+	return r.stackNetworkLinkError(err, value, externalInterface, "up", vmstack.DownOptions{Source: source})
+}
+
+func (r *stackRuntime) EnsureNetworkLink(ctx context.Context, value domain.Network, externalInterface, ownerStack, source string) (domain.NetworkLink, error) {
+	if r.config.CreateNetworkLink == nil {
+		return domain.NetworkLink{}, unavailableNetworkOperation("create stack network link")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result, err := r.config.CreateNetworkLink(opCtx, value, externalInterface, ownerStack)
+	return result.Link, r.stackNetworkLinkError(err, value, externalInterface, "up", vmstack.DownOptions{Source: source})
+}
+
+func (r *stackRuntime) RemoveNetworkLink(ctx context.Context, value domain.Network, ownerStack string, options vmstack.DownOptions) error {
+	if r.config.RemoveNetworkLink == nil {
+		return unavailableNetworkOperation("remove stack network link")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	_, err := r.config.RemoveNetworkLink(opCtx, value.ID, ownerStack)
+	return r.stackNetworkLinkError(err, value, "", "down", options)
+}
+
+func (r *stackRuntime) stackNetworkLinkError(err error, value domain.Network, externalInterface, command string, options vmstack.DownOptions) error {
+	if err == nil {
+		return nil
+	}
+	var privilege *network.HostPrivilegeError
+	if !errors.As(err, &privilege) {
+		return err
+	}
+	arguments := []string{"stack", command}
+	if command == "down" {
+		if options.Force {
+			arguments = append(arguments, "--force")
+		}
+		if options.RemoveOrphans {
+			arguments = append(arguments, "--remove-orphans")
+		}
+	}
+	if options.Source != "" {
+		arguments = append(arguments, "-f", options.Source)
+	}
+	retry, executableErr := privilegedStackCommand(r.config.Store.Dir(), arguments...)
+	fields := []diagnostic.Field{{Label: "network", Value: value.Name}}
+	if externalInterface != "" {
+		fields = append(fields, diagnostic.Field{Label: "external interface", Value: externalInterface})
+	}
+	fields = append(fields, diagnostic.Field{Label: "required capability", Value: privilege.RequiredCapability()})
+	return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to manage the stack network link", Fields: fields, Hint: fmt.Sprintf("retry stack %s with '%s'", command, retry), Cause: err, Related: []error{executableErr}}
 }
 
 func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.ResolvedMachine) (domain.Machine, error) {

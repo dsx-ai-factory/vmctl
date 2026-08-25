@@ -177,3 +177,78 @@ func TestNetworkLinkReplacesExplicitlyHiddenExportIdentity(t *testing.T) {
 		t.Fatalf("replacement export = %#v", result.Export)
 	}
 }
+
+func TestNetworkLinkOwnedLifecyclePreservesStackOwnership(t *testing.T) {
+	store, service, client, network := linkTestService(t, ipdry.HostInterface{Name: "admin0", Kind: "veth", MTU: 1500, Up: true})
+	if err := service.Preflight(t.Context(), network, "admin0", "demo"); err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.CreateOwned(t.Context(), network, "admin0", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Link.OwnerStack != "demo" {
+		t.Fatalf("owner stack = %q, want demo", created.Link.OwnerStack)
+	}
+	if _, err := service.Create(t.Context(), network, "admin0"); err == nil || err.Error() != "network link is owned by another workflow\n  network: provisioning\n  saved owner: demo\n  requested owner: imperative\n  hint: remove the existing link with its owning workflow before retrying" {
+		t.Fatalf("imperative adoption error = %q", err)
+	}
+	if _, err := service.Remove(t.Context(), network.ID); err == nil || err.Error() != "network link is managed by a stack\n  network: provisioning\n  stack: demo\n  hint: use 'vm stack down -f <path>' with the owning stack file" {
+		t.Fatalf("imperative removal error = %q", err)
+	}
+	if _, err := service.RemoveOwned(t.Context(), network.ID, "other"); err == nil || err.Error() != "network link is owned by another workflow\n  network: provisioning\n  saved owner: demo\n  requested owner: other\n  hint: remove the existing link with its owning workflow before retrying" {
+		t.Fatalf("foreign stack removal error = %q", err)
+	}
+	if _, err := service.RemoveOwned(t.Context(), network.ID, "demo"); err != nil {
+		t.Fatal(err)
+	}
+	if target := client.HostInterfaces()["admin0"]; target.Master != "" {
+		t.Fatalf("external target after owned removal = %#v", target)
+	}
+	if _, err := store.NetworkLink(t.Context(), network.ID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("saved link after owned removal error = %v", err)
+	}
+}
+
+func TestNetworkLinkOwnedCreateDoesNotReverseInterruptedStackRemoval(t *testing.T) {
+	store, service, _, network := linkTestService(t, ipdry.HostInterface{Name: "admin0", Kind: "veth", MTU: 1500, Up: true})
+	created, err := service.CreateOwned(t.Context(), network, "admin0", "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Link.DesiredState = domain.NetworkLinkAbsent
+	created.Link.OperationState = domain.NetworkLinkApplying
+	if err := store.UpdateNetworkLink(t.Context(), created.Link); err != nil {
+		t.Fatal(err)
+	}
+	want := "stack network link removal is incomplete\n  network: provisioning\n  external interface: admin0\n  stack: demo\n  hint: retry 'vm stack down' before applying the stack again"
+	if _, err := service.CreateOwned(t.Context(), network, "admin0", "demo"); err == nil || err.Error() != want {
+		t.Fatalf("CreateOwned() error = %q, want %q", err, want)
+	}
+}
+
+func TestNetworkLinkPreflightChecksAllTargetPropertiesWithoutMutation(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		target ipdry.HostInterface
+		want   string
+	}{
+		{name: "missing", want: "network link interface is absent"},
+		{name: "MTU", target: ipdry.HostInterface{Name: "admin0", Kind: "veth", MTU: 9000, Up: true}, want: "MTU is 9000; expected 1500"},
+		{name: "L3", target: ipdry.HostInterface{Name: "admin0", Kind: "veth", MTU: 1500, Up: true, HasL3: true}, want: "has an address or route"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store, service, client, network := linkTestService(t, test.target)
+			err := service.Preflight(t.Context(), network, "admin0", "demo")
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("Preflight() error = %v, want %q", err, test.want)
+			}
+			if links, listErr := store.ListNetworkLinks(t.Context()); listErr != nil || len(links) != 0 {
+				t.Fatalf("saved links after preflight = %#v, %v", links, listErr)
+			}
+			if target, exists := client.HostInterfaces()["admin0"]; exists && target.Master != "" {
+				t.Fatalf("external target after preflight = %#v", target)
+			}
+		})
+	}
+}

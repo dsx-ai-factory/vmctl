@@ -20,10 +20,27 @@ import (
 type recordingRuntime struct {
 	events        []string
 	createStopped bool
+	preflightErr  map[string]error
+	ensureErr     map[string]error
 }
 
 func (r *recordingRuntime) CreateNetwork(_ context.Context, network domain.Network) error {
 	r.events = append(r.events, "create-network:"+network.Name)
+	return nil
+}
+func (r *recordingRuntime) PreflightNetworkLink(_ context.Context, network domain.Network, externalInterface, _, _ string) error {
+	r.events = append(r.events, "preflight-link:"+network.Name+":"+externalInterface)
+	return r.preflightErr[externalInterface]
+}
+func (r *recordingRuntime) EnsureNetworkLink(_ context.Context, network domain.Network, externalInterface, _, _ string) (domain.NetworkLink, error) {
+	r.events = append(r.events, "ensure-link:"+network.Name+":"+externalInterface)
+	if err := r.ensureErr[externalInterface]; err != nil {
+		return domain.NetworkLink{}, err
+	}
+	return domain.NetworkLink{ID: "link-" + network.ID, NetworkID: network.ID, ExternalInterface: externalInterface}, nil
+}
+func (r *recordingRuntime) RemoveNetworkLink(_ context.Context, network domain.Network, _ string, _ DownOptions) error {
+	r.events = append(r.events, "remove-link:"+network.Name)
 	return nil
 }
 func (r *recordingRuntime) CreateMachine(_ context.Context, machine ResolvedMachine) (domain.Machine, error) {
@@ -101,6 +118,123 @@ func TestStackUpCreatesResourcesInOrder(t *testing.T) {
 	want := []string{"create-network:lab", "create-machine:node", "inspect-exports:demo"}
 	if !reflect.DeepEqual(runtime.events, want) {
 		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+}
+
+func TestStackUpPreflightsEveryLinkBeforeCreatingNetworksAndEnsuresLinksBeforeMachines(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	runtime := &recordingRuntime{}
+	service := deterministicStackService(store, runtime, "admin-id", "fabric-id", "machine-id")
+	config := Config{
+		Version: FormatVersionV3, Name: "demo", Source: "/work/vm.yaml",
+		Networks: map[string]NetworkConfig{
+			"admin":  {MTU: 1500, Link: &NetworkLinkConfig{Interface: "admin0"}},
+			"fabric": {MTU: 1500, Link: &NetworkLinkConfig{Interface: "fabric0"}},
+		},
+		VMs: map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "admin"}}}},
+	}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolvedStackMachine("machine-id", "node", "demo", "")}}
+	result, err := service.Up(t.Context(), config, targets, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"preflight-link:admin:admin0", "preflight-link:fabric:fabric0",
+		"create-network:admin", "create-network:fabric",
+		"ensure-link:admin:admin0", "ensure-link:fabric:fabric0",
+		"create-machine:node", "inspect-exports:demo",
+	}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+	wantIDs := []string{"admin-id", "fabric-id", "link-admin-id", "link-fabric-id", "machine-id"}
+	if !reflect.DeepEqual(result.ResourceIDs, wantIDs) {
+		t.Fatalf("resource IDs = %#v, want %#v", result.ResourceIDs, wantIDs)
+	}
+}
+
+func TestStackUpLinkPreflightFailureOccursBeforeAnyResourceMutation(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	runtime := &recordingRuntime{preflightErr: map[string]error{"fabric0": errors.New("fabric target is unavailable")}}
+	service := deterministicStackService(store, runtime, "admin-id", "fabric-id")
+	config := Config{Version: FormatVersionV3, Name: "demo", Networks: map[string]NetworkConfig{
+		"admin":  {MTU: 1500, Link: &NetworkLinkConfig{Interface: "admin0"}},
+		"fabric": {MTU: 1500, Link: &NetworkLinkConfig{Interface: "fabric0"}},
+	}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{}}); err == nil || !strings.Contains(err.Error(), "fabric target") {
+		t.Fatalf("Up() error = %v", err)
+	}
+	want := []string{"preflight-link:admin:admin0", "preflight-link:fabric:fabric0"}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want preflight only %#v", runtime.events, want)
+	}
+}
+
+func TestStackUpLinkFailureCompensatesNewLinksAndNetworks(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	runtime := &recordingRuntime{ensureErr: map[string]error{"fabric0": errors.New("fabric link failed")}}
+	service := deterministicStackService(store, runtime, "admin-id", "fabric-id")
+	config := Config{Version: FormatVersionV3, Name: "demo", Source: "/work/vm.yaml", Networks: map[string]NetworkConfig{
+		"admin":  {MTU: 1500, Link: &NetworkLinkConfig{Interface: "admin0"}},
+		"fabric": {MTU: 1500, Link: &NetworkLinkConfig{Interface: "fabric0"}},
+	}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{}}); err == nil || !strings.Contains(err.Error(), "fabric link failed") {
+		t.Fatalf("Up() error = %v", err)
+	}
+	want := []string{
+		"preflight-link:admin:admin0", "preflight-link:fabric:fabric0",
+		"create-network:admin", "create-network:fabric",
+		"ensure-link:admin:admin0", "ensure-link:fabric:fabric0",
+		"remove-link:admin", "destroy-network:fabric", "destroy-network:admin",
+	}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want compensated order %#v", runtime.events, want)
+	}
+}
+
+func TestStackResolveUpRequiresDownBeforeAddingOrRemovingLinkOnExistingNetwork(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		configured *NetworkLinkConfig
+		saved      *domain.NetworkLink
+		want       string
+	}{
+		{name: "add", configured: &NetworkLinkConfig{Interface: "admin0"}, want: "stack network link configuration changed\n  network: admin\n  change: the existing stack network has no saved link\n  hint: run 'vm stack down' before changing managed network link intent"},
+		{name: "remove", saved: &domain.NetworkLink{ID: "link-id", NetworkID: "network-id", ExternalInterface: "admin0", MTU: 1500, OwnerStack: "demo"}, want: "stack network link configuration changed\n  network: admin\n  change: the stack no longer declares its saved link\n  saved interface: admin0\n  hint: run 'vm stack down' before changing managed network link intent"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			network := domain.Network{ID: "network-id", Name: "admin", Bridge: "vmbadmin", MTU: 1500, Stack: "demo"}
+			if err := store.AddNetwork(t.Context(), network); err != nil {
+				t.Fatal(err)
+			}
+			if test.saved != nil {
+				now := time.Now().UTC()
+				test.saved.DesiredState = domain.NetworkLinkPresent
+				test.saved.OperationState = domain.NetworkLinkReady
+				test.saved.CreatedAt, test.saved.UpdatedAt = now, now
+				if err := store.AddNetworkLink(t.Context(), *test.saved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			service := NewStackService(store, &recordingRuntime{})
+			_, err := service.ResolveUp(t.Context(), Config{Version: FormatVersionV3, Name: "demo", Networks: map[string]NetworkConfig{"admin": {MTU: 1500, Link: test.configured}}})
+			if err == nil || err.Error() != test.want {
+				t.Fatalf("ResolveUp() error = %q, want %q", err, test.want)
+			}
+		})
 	}
 }
 
@@ -487,6 +621,62 @@ func TestStackDownUsesReverseDependencyAndNetworkNameOrder(t *testing.T) {
 	}
 	if !reflect.DeepEqual(runtime.events, want) {
 		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+}
+
+func TestStackDownRemovesOwnedLinksBeforeNetworks(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	now := time.Now().UTC()
+	for _, network := range []domain.Network{
+		{ID: "a-id", Name: "a", Stack: "demo", MTU: 1500},
+		{ID: "z-id", Name: "z", Stack: "demo", MTU: 1500},
+	} {
+		if err := store.AddNetwork(t.Context(), network); err != nil {
+			t.Fatal(err)
+		}
+		link := domain.NetworkLink{ID: "link-" + network.ID, NetworkID: network.ID, ExternalInterface: network.Name + "0", Bridge: "vml" + network.Name, MTU: 1500, OwnerStack: "demo", DesiredState: domain.NetworkLinkPresent, OperationState: domain.NetworkLinkReady, CreatedAt: now, UpdatedAt: now}
+		if err := store.AddNetworkLink(t.Context(), link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Version: FormatVersionV3, Name: "demo", Networks: map[string]NetworkConfig{
+		"a": {MTU: 1500, Link: &NetworkLinkConfig{Interface: "a0"}},
+		"z": {MTU: 1500, Link: &NetworkLinkConfig{Interface: "z0"}},
+	}}
+	if _, err := service.Down(t.Context(), config, DownOptions{Source: "/work/vm.yaml"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"remove-link:z", "remove-link:a", "destroy-network:z", "destroy-network:a"}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+}
+
+func TestStackDownRejectsForeignLinkBeforeStoppingMachines(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "admin", Stack: "demo", MTU: 1500}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", Stack: "demo", State: domain.MachineRunning}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	link := domain.NetworkLink{ID: "link-id", NetworkID: network.ID, ExternalInterface: "admin0", MTU: 1500, DesiredState: domain.NetworkLinkPresent, OperationState: domain.NetworkLinkReady, CreatedAt: now, UpdatedAt: now}
+	if err := store.AddNetworkLink(t.Context(), link); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	_, err := service.Down(t.Context(), Config{Name: "demo", Networks: map[string]NetworkConfig{"admin": {MTU: 1500}}, VMs: map[string]VMConfig{"node": {}}}, DownOptions{})
+	want := "stack network has a link owned by another workflow\n  network: admin\n  link owner: imperative\n  hint: remove the link with its owning workflow before retrying stack down"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Down() error = %q, want %q", err, want)
+	}
+	if len(runtime.events) != 0 {
+		t.Fatalf("foreign link failure mutated resources: %#v", runtime.events)
 	}
 }
 

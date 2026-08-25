@@ -7,6 +7,7 @@ import (
 	"context"
 	"sort"
 
+	"github.com/awrenn/vm/internal/diagnostic"
 	"github.com/awrenn/vm/internal/domain"
 )
 
@@ -21,6 +22,10 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 		return Result{}, err
 	}
 	networks, err := s.Store.ListNetworks(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	links, err := s.Store.ListNetworkLinks(ctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -77,6 +82,25 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 	}
 	sort.Strings(orphanMachines)
 	sort.Strings(orphanNetworks)
+	linksByNetwork := make(map[string]domain.NetworkLink, len(links))
+	for _, link := range links {
+		linksByNetwork[link.NetworkID] = link
+	}
+	ownedLinks := make(map[string]domain.NetworkLink)
+	for name, network := range ownedNetworks {
+		link, exists := linksByNetwork[network.ID]
+		if !exists {
+			continue
+		}
+		if link.OwnerStack != config.Name {
+			owner := link.OwnerStack
+			if owner == "" {
+				owner = "imperative"
+			}
+			return Result{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack network has a link owned by another workflow", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "link owner", Value: owner}}, Hint: "remove the link with its owning workflow before retrying stack down"}
+		}
+		ownedLinks[name] = link
+	}
 
 	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines, config.Name, options.RemoveOrphans); err != nil {
 		return Result{}, err
@@ -113,6 +137,16 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 			return result, err
 		}
 		result.ResourceIDs = append(result.ResourceIDs, destroyed.ID)
+	}
+	for _, name := range networkNames {
+		link, exists := ownedLinks[name]
+		if !exists {
+			continue
+		}
+		if err := s.Runtime.RemoveNetworkLink(ctx, ownedNetworks[name], config.Name, options); err != nil {
+			return result, err
+		}
+		result.ResourceIDs = append(result.ResourceIDs, link.ID)
 	}
 	for _, name := range networkNames {
 		network := ownedNetworks[name]

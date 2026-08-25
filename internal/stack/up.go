@@ -74,6 +74,24 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 			return Result{}, staleStack("network", network.Name, "saved network configuration changed")
 		}
 	}
+	for networkID, expected := range targets.linkChecks {
+		current, err := s.Store.NetworkLink(ctx, networkID)
+		if expected == nil {
+			if errors.Is(err, identifier.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return Result{}, err
+			}
+			return Result{}, staleStack("network link", current.ExternalInterface, "the expected identity is no longer absent")
+		}
+		if err != nil {
+			return Result{}, err
+		}
+		if !reflect.DeepEqual(current, *expected) {
+			return Result{}, staleStack("network link", expected.ExternalInterface, "saved link configuration or ownership changed")
+		}
+	}
 
 	plans := make(map[string]stackMachineNICPlan, len(order))
 	var restartMachines []string
@@ -129,16 +147,36 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	if s.Runtime == nil {
 		return Result{}, invalidStackOperation("stack runtime is unavailable")
 	}
+	for _, networkName := range SortedKeys(targets.links) {
+		link := targets.links[networkName]
+		if err := s.Runtime.PreflightNetworkLink(ctx, link.Network, link.Interface, config.Name, config.Source); err != nil {
+			return Result{}, err
+		}
+	}
 
 	result := Result{}
+	createdNetworks := make([]domain.Network, 0, len(networks))
 	for _, network := range networks {
 		if !targets.networkNew[network.Name] {
 			continue
 		}
 		if err := s.Runtime.CreateNetwork(ctx, network); err != nil {
-			return result, err
+			return result, cleanupStackNetworkSetup(ctx, s.Runtime, createdNetworks, nil, config, err)
 		}
+		createdNetworks = append(createdNetworks, network)
 		result.ResourceIDs = append(result.ResourceIDs, network.ID)
+	}
+	createdLinks := make([]domain.Network, 0, len(targets.links))
+	for _, networkName := range SortedKeys(targets.links) {
+		target := targets.links[networkName]
+		link, err := s.Runtime.EnsureNetworkLink(ctx, target.Network, target.Interface, config.Name, config.Source)
+		if err != nil {
+			return result, cleanupStackNetworkSetup(ctx, s.Runtime, createdNetworks, createdLinks, config, err)
+		}
+		if target.existing == nil {
+			createdLinks = append(createdLinks, target.Network)
+			result.ResourceIDs = append(result.ResourceIDs, link.ID)
+		}
 	}
 
 	for _, name := range order {
@@ -223,6 +261,33 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		return result, err
 	}
 	return result, nil
+}
+
+func cleanupStackNetworkSetup(ctx context.Context, runtime Runtime, createdNetworks, createdLinks []domain.Network, config Config, primary error) error {
+	cleanupCtx := context.WithoutCancel(ctx)
+	failedLinks := make(map[string]struct{})
+	var cleanup []error
+	options := DownOptions{Source: config.Source}
+	for index := len(createdLinks) - 1; index >= 0; index-- {
+		network := createdLinks[index]
+		if err := runtime.RemoveNetworkLink(cleanupCtx, network, config.Name, options); err != nil {
+			failedLinks[network.ID] = struct{}{}
+			cleanup = append(cleanup, fmt.Errorf("remove newly created link for network %q: %w", network.Name, err))
+		}
+	}
+	for index := len(createdNetworks) - 1; index >= 0; index-- {
+		network := createdNetworks[index]
+		if _, blocked := failedLinks[network.ID]; blocked {
+			continue
+		}
+		if err := runtime.DestroyNetwork(cleanupCtx, network, options); err != nil {
+			cleanup = append(cleanup, fmt.Errorf("remove newly created network %q: %w", network.Name, err))
+		}
+	}
+	if len(cleanup) == 0 {
+		return primary
+	}
+	return diagnostic.WithRelated(primary, errors.Join(cleanup...))
 }
 
 func cleanupNewStackMachine(ctx context.Context, runtime Runtime, target string, primary error) error {

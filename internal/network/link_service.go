@@ -45,11 +45,22 @@ func NewLinkService(store LinkStore, runtime LinkManager, exports ExportService)
 }
 
 func (s LinkService) Create(ctx context.Context, network domain.Network, externalInterface string) (LinkResult, error) {
+	return s.create(ctx, network, externalInterface, "")
+}
+
+func (s LinkService) CreateOwned(ctx context.Context, network domain.Network, externalInterface, ownerStack string) (LinkResult, error) {
+	if strings.TrimSpace(ownerStack) == "" {
+		return LinkResult{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network link stack owner is required"}
+	}
+	return s.create(ctx, network, externalInterface, ownerStack)
+}
+
+func (s LinkService) create(ctx context.Context, network domain.Network, externalInterface, ownerStack string) (LinkResult, error) {
 	if err := s.validate(network); err != nil {
 		return LinkResult{}, err
 	}
-	if externalInterface == "" || strings.TrimSpace(externalInterface) != externalInterface || len(externalInterface) > 15 {
-		return LinkResult{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network link interface name is invalid", Fields: []diagnostic.Field{{Label: "received interface", Value: externalInterface}, {Label: "expected value", Value: "an existing Linux interface name of 1–15 characters"}}}
+	if err := validateNetworkLinkInterface(externalInterface); err != nil {
+		return LinkResult{}, err
 	}
 	links, err := s.Store.ListNetworkLinks(ctx)
 	if err != nil {
@@ -58,6 +69,12 @@ func (s LinkService) Create(ctx context.Context, network domain.Network, externa
 	for _, current := range links {
 		switch {
 		case current.NetworkID == network.ID && current.ExternalInterface == externalInterface:
+			if current.OwnerStack != ownerStack {
+				return LinkResult{}, networkLinkOwnershipError(network, current, ownerStack)
+			}
+			if ownerStack != "" && current.DesiredState == domain.NetworkLinkAbsent {
+				return LinkResult{}, stackNetworkLinkRemovalInProgress(network, current)
+			}
 			return s.reconcileSaved(ctx, network, current)
 		case current.NetworkID == network.ID:
 			return LinkResult{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network already has a managed link", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "saved interface", Value: current.ExternalInterface}, {Label: "requested interface", Value: externalInterface}}, Hint: fmt.Sprintf("remove the existing link before connecting %s", externalInterface)}
@@ -87,6 +104,7 @@ func (s LinkService) Create(ctx context.Context, network domain.Network, externa
 		return LinkResult{}, err
 	}
 	link := NewNetworkLink(network, id, externalInterface, s.now())
+	link.OwnerStack = ownerStack
 	if err := s.Store.AddNetworkLink(ctx, link); err != nil {
 		return LinkResult{}, err
 	}
@@ -98,6 +116,76 @@ func (s LinkService) Create(ctx context.Context, network domain.Network, externa
 		return LinkResult{}, diagnostic.WithRelated(err, cleanupErr)
 	}
 	return LinkResult{}, err
+}
+
+// Preflight verifies durable ownership and the external target without
+// changing saved state or host networking. It deliberately accepts absent or
+// partial owned runtime because CreateOwned can converge those states later.
+func (s LinkService) Preflight(ctx context.Context, network domain.Network, externalInterface, ownerStack string) error {
+	if err := s.validate(network); err != nil {
+		return err
+	}
+	if strings.TrimSpace(ownerStack) == "" {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network link stack owner is required"}
+	}
+	if err := validateNetworkLinkInterface(externalInterface); err != nil {
+		return err
+	}
+	links, err := s.Store.ListNetworkLinks(ctx)
+	if err != nil {
+		return err
+	}
+	var saved *domain.NetworkLink
+	for index := range links {
+		current := links[index]
+		switch {
+		case current.NetworkID == network.ID && current.ExternalInterface == externalInterface:
+			if current.OwnerStack != ownerStack {
+				return networkLinkOwnershipError(network, current, ownerStack)
+			}
+			if current.DesiredState == domain.NetworkLinkAbsent {
+				return stackNetworkLinkRemovalInProgress(network, current)
+			}
+			copy := current
+			saved = &copy
+		case current.NetworkID == network.ID:
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack network link configuration changed", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "saved interface", Value: current.ExternalInterface}, {Label: "requested interface", Value: externalInterface}}, Hint: "run 'vm stack down' before changing the network link"}
+		case current.ExternalInterface == externalInterface:
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "external interface is already used by a managed link", Fields: []diagnostic.Field{{Label: "external interface", Value: externalInterface}}, Hint: "inspect the existing network link before retrying"}
+		}
+	}
+	if saved == nil {
+		if existing, exportErr := s.Store.NetworkExport(ctx, network.ID); exportErr == nil && existing.DesiredState == domain.ExportVisible {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network already has an imperative export", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}}, Hint: fmt.Sprintf("run 'vm network unexport %s' before applying the stack", network.Name)}
+		} else if exportErr != nil && !errors.Is(exportErr, identifier.ErrNotFound) {
+			return exportErr
+		}
+	}
+	link := NewNetworkLink(network, "preflight", externalInterface, s.now())
+	export := NewExport(network, "preflight", s.now())
+	if saved != nil {
+		link = *saved
+		if current, exportErr := s.Store.NetworkExport(ctx, network.ID); exportErr == nil {
+			export = current
+		} else if !errors.Is(exportErr, identifier.ErrNotFound) {
+			return exportErr
+		}
+	}
+	if preflight, ok := s.Runtime.(LinkPreflighter); ok {
+		return preflight.Preflight(ctx, network, export, link)
+	}
+	observed, err := s.Runtime.Observe(ctx, network, export, link)
+	if err != nil {
+		return err
+	}
+	switch observed {
+	case domain.NetworkLinkRuntimeTargetMissing:
+		return &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "network link interface is absent", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "expected interface", Value: externalInterface}}, Hint: "create the interface in this network namespace and retry stack up"}
+	case domain.NetworkLinkRuntimeConflict:
+		return linkConflict(network, link, "external interface or owned link state is incompatible")
+	default:
+		return nil
+	}
 }
 
 func (s LinkService) List(ctx context.Context) ([]LinkResult, error) {
@@ -141,6 +229,24 @@ func (s LinkService) Remove(ctx context.Context, target string) (LinkResult, err
 	if err != nil {
 		return LinkResult{}, err
 	}
+	if link.OwnerStack != "" {
+		return LinkResult{}, managedNetworkLinkError(network, link)
+	}
+	return s.removeResolved(ctx, network, link)
+}
+
+func (s LinkService) RemoveOwned(ctx context.Context, target, ownerStack string) (LinkResult, error) {
+	network, link, err := s.resolve(ctx, target)
+	if err != nil {
+		return LinkResult{}, err
+	}
+	if link.OwnerStack != ownerStack || strings.TrimSpace(ownerStack) == "" {
+		return LinkResult{}, networkLinkOwnershipError(network, link, ownerStack)
+	}
+	return s.removeResolved(ctx, network, link)
+}
+
+func (s LinkService) removeResolved(ctx context.Context, network domain.Network, link domain.NetworkLink) (LinkResult, error) {
 	link.DesiredState = domain.NetworkLinkAbsent
 	link.OperationState = domain.NetworkLinkApplying
 	link.UpdatedAt = s.now()
@@ -172,7 +278,7 @@ func (s LinkService) Remove(ctx context.Context, target string) (LinkResult, err
 
 func (s LinkService) reconcileSaved(ctx context.Context, network domain.Network, link domain.NetworkLink) (LinkResult, error) {
 	if link.DesiredState == domain.NetworkLinkAbsent {
-		return s.Remove(ctx, link.ID)
+		return s.removeResolved(ctx, network, link)
 	}
 	link.OperationState = domain.NetworkLinkApplying
 	link.UpdatedAt = s.now()
@@ -296,4 +402,31 @@ func (s LinkService) now() time.Time {
 		return time.Now().UTC()
 	}
 	return s.Now().UTC()
+}
+
+func validateNetworkLinkInterface(externalInterface string) error {
+	if externalInterface == "" || strings.TrimSpace(externalInterface) != externalInterface || len(externalInterface) > 15 {
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "network link interface name is invalid", Fields: []diagnostic.Field{{Label: "received interface", Value: externalInterface}, {Label: "expected value", Value: "an existing Linux interface name of 1–15 characters"}}}
+	}
+	return nil
+}
+
+func networkLinkOwnershipError(network domain.Network, link domain.NetworkLink, requestedOwner string) error {
+	savedOwner := link.OwnerStack
+	if savedOwner == "" {
+		savedOwner = "imperative"
+	}
+	requested := requestedOwner
+	if requested == "" {
+		requested = "imperative"
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network link is owned by another workflow", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "saved owner", Value: savedOwner}, {Label: "requested owner", Value: requested}}, Hint: "remove the existing link with its owning workflow before retrying"}
+}
+
+func managedNetworkLinkError(network domain.Network, link domain.NetworkLink) error {
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network link is managed by a stack", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stack", Value: link.OwnerStack}}, Hint: "use 'vm stack down -f <path>' with the owning stack file"}
+}
+
+func stackNetworkLinkRemovalInProgress(network domain.Network, link domain.NetworkLink) error {
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack network link removal is incomplete", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "external interface", Value: link.ExternalInterface}, {Label: "stack", Value: link.OwnerStack}}, Hint: "retry 'vm stack down' before applying the stack again"}
 }

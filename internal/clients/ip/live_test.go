@@ -279,6 +279,18 @@ func TestNamespaceEntryCleanupReturnsUnexpectedPriorExit(t *testing.T) {
 	}
 }
 
+func TestNamespaceEntryJoinsOwningUserNamespaceForNonRootCaller(t *testing.T) {
+	nonRoot := strings.Join(namespaceEntryArguments(4242, 1000), " ")
+	if want := "--target 4242 --user --preserve-credentials --net -- sleep infinity"; nonRoot != want {
+		t.Fatalf("non-root namespace entry arguments = %q, want %q", nonRoot, want)
+	}
+
+	root := strings.Join(namespaceEntryArguments(4242, 0), " ")
+	if want := "--net=/proc/4242/ns/net -- sleep infinity"; root != want {
+		t.Fatalf("root namespace entry arguments = %q, want %q", root, want)
+	}
+}
+
 func TestLivePublishesExportThroughSemanticRequest(t *testing.T) {
 	runner := &recordingCommandRunner{}
 	client := &Live{

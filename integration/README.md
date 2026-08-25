@@ -168,6 +168,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | `library-images` | Both Ubuntu 26.04 roots boot on their declared ISA, every capability image retains its two-layer chain, and DHCP, NAT, PXE, DNS, and HTTP behavior work together. This case belongs to the separate library suite. |
 | `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
 | `network-export` | Real iproute2 veth publication, stable export identity, CLI propagation of a deliberate link-name collision, cleanup, and retry |
+| `stack-network-link` | Format-0.3 stack ownership of two external L2 links, DHCP for multiple guest MACs across both prepared paths, isolation of an unlinked private network, idempotent link identity, and preservation of the external veths during teardown |
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
 | `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent lab hosts, distinct host identities, guest-transparent bidirectional L2 traffic, and isolation from a third unpaired host |
 | `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |

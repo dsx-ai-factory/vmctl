@@ -3,6 +3,8 @@
 /dist/
 *.test
 *.out
+__pycache__/
+*.py[cod]
 .vm/
 /.state/
 /examples/**/output/

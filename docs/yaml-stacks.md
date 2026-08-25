@@ -18,9 +18,9 @@ placement or pairing metadata, and `vm` does not synchronize the files. See the
 
 This guide explains lifecycle and operator workflows. The normative field
 reference is the [stack file specification](stack-file-specification.md).
-New stack files declare `version: "0.2"` at the document root. Existing 0.1 and
-unversioned files remain accepted as legacy 0.1 throughout the 1.x release
-line, and `vm stack config` emits the effective explicit quoted marker.
+New stack files declare `version: "0.3"` at the document root. Existing 0.1,
+0.2, and unversioned legacy 0.1 files remain accepted throughout the 1.x
+release line, and `vm stack config` emits the effective explicit quoted marker.
 
 ```sh
 vm stack validate -f path/to/vm.yaml
@@ -41,8 +41,8 @@ references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
 
-In format 0.2, each VM names an existing image tag or owns an inline image
-build. An inline build requires a path containing `Image.pkr.hcl`; its optional
+In formats 0.2 and 0.3, each VM names an existing image tag or owns an inline
+image build. An inline build requires a path containing `Image.pkr.hcl`; its optional
 tag defaults to `<stack-name>/<VM-key>`. A VM may also set `arch`, `smbios`,
 `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
 `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, `depends_on`,
@@ -189,7 +189,28 @@ keys are rejected, and only one BMC may own a given target. Removing either
 machine removes the binding rather than retargeting a later machine with the
 same name.
 Networks declared under `networks` are owned by the stack by default and accept
-an optional `mtu`. A NIC may instead name an existing managed network directly,
+an optional `mtu`. Format 0.3 can connect an owned network to one existing L2
+interface in the current network namespace:
+
+```yaml
+version: "0.3"
+networks:
+  bmc-admin:
+    mtu: 1500
+    link:
+      interface: admin-uplink
+```
+
+The target must be an up, unnumbered Ethernet interface at the network MTU.
+`stack up` preflights every target, creates missing networks, converges all
+links, and only then creates or starts a VM. A repeated unchanged apply repairs
+missing VM-owned runtime while retaining link identity. Adding, changing, or
+removing link intent after the network exists requires `stack down`; an
+imperative or foreign-stack link is never adopted. `stack down` removes the
+owned link before its network and never removes or reconfigures the external
+interface.
+
+A NIC may instead name an existing managed network directly,
 without declaring it in the stack:
 
 ```yaml
@@ -201,7 +222,7 @@ vms:
 ```
 
 `stack validate` accepts this state-independent reference. Before changing
-stack resources, `stack up` verifies that `lab` exists. With format 0.2
+stack resources, `stack up` verifies that `lab` exists. With formats 0.2 and 0.3
 `--build`, explicit image construction occurs before network resolution; plain
 `stack up` performs neither a build nor stack mutation when an image is
 missing. The stack may attach its machines to the network but does not create,
@@ -220,8 +241,8 @@ vms:
       - network: fabric
 ```
 
-Format 0.2 `stack up` verifies images, creates missing owned networks, and creates
-or starts machines. Repeating an unchanged `up` does not rebuild or replace
+Formats 0.2 and 0.3 `stack up` verify images, create missing owned networks, and
+create or start machines. Repeating an unchanged `up` does not rebuild or replace
 resources. A conflicting resource or a changed immutable definition fails
 with instructions to run `down`; convergence never silently replaces a disk.
 When network reconciliation requires one or more running guests to restart,
@@ -252,6 +273,7 @@ are diagnostic and do not cause `stack up` to restart or replace machines.
 The checked-in [simple PXE stack](../examples/simple-pxe/vm.yaml),
 [BMC/Redfish stack](../examples/bmc-redfish/vm.yaml),
 [network-pairing stack](../examples/stack-pairing/vm.yaml), and
+[stack-owned network-link example](../examples/stack-network-link/vm.yaml), and
 [NICo lab](../examples/nico-local/vm.yaml) are executable examples.
 There is no special point-to-point network type; examples compose ordinary L2
 networks, guests, explicit environment values, and optional `power_target`

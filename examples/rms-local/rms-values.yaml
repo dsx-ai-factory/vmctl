@@ -6,7 +6,8 @@ createNamespace: false
 global:
   imagePullSecrets: []
 apiServer:
-  firmwarePersistentVolumeClaim: rms-firmware
+  firmwarePersistentVolumeClaim: ""
+  firmwareStoragePath: /var/lib/rms-local/firmware
   image:
     repository: 127.0.0.1:5000/nico/rms
     tag: lab

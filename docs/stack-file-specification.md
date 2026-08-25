@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Stack file specification
 
-Specification version: 0.2
+Specification version: 0.3
 
 Status: accepted description of the current implementation
 
@@ -21,11 +21,11 @@ schema. Each host applies its own stack and pairs an existing local network
 through the `vm network pair` workflow described in
 [lab-model.md](lab-model.md).
 
-New stack files declare the top-level string `version: "0.2"`. Format 0.1
-remains supported, and an omitted version remains legacy format 0.1 throughout
-the 1.x release line. `vm stack config` emits the effective explicit quoted
-marker. Numeric, blank, malformed, and unsupported versions fail before state
-access, environment resolution, image builds, or runtime mutation.
+New stack files declare the top-level string `version: "0.3"`. Formats 0.1 and
+0.2 remain supported, and an omitted version remains legacy format 0.1
+throughout the 1.x release line. `vm stack config` emits the effective explicit
+quoted marker. Numeric, blank, malformed, and unsupported versions fail before
+state access, environment resolution, image builds, or runtime mutation.
 
 ## Document rules
 
@@ -52,12 +52,14 @@ This example shows every top-level resource type and the main nested forms. It
 is illustrative; values remain subject to the rules in the following sections.
 
 ```yaml
-version: "0.2"
+version: "0.3"
 name: lab
 
 networks:
   admin:
     mtu: 1500
+    link:
+      interface: admin-uplink
   fabric:
     external: true
     name: shared-fabric
@@ -115,9 +117,9 @@ vms:
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | string | yes for 0.2; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"` and `"0.2"`. |
+| `version` | string | yes for 0.2 and 0.3; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, and `"0.3"`. |
 | `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
-| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2. |
+| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2 and 0.3. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
 | `vms` | mapping of local name to VM | no | empty | Machines managed by the stack. |
 
@@ -126,7 +128,7 @@ directory containing the stack file, not from the caller's working directory.
 
 ## Images and builds
 
-In format 0.2, `image` is either an existing catalog tag or a build mapping:
+In formats 0.2 and 0.3, `image` is either an existing catalog tag or a build mapping:
 
 ```yaml
 vms:
@@ -162,7 +164,7 @@ prefix. Values must be YAML strings, including values that look numeric or
 boolean. Build arguments are not a secret transport; use them only for
 non-confidential artifact configuration.
 
-`vm stack up` in format 0.2 never invokes Packer. It resolves every referenced
+`vm stack up` in formats 0.2 and 0.3 never invokes Packer. It resolves every referenced
 image first and reports all missing tags and their VM consumers before runtime
 reconciliation or stack resource mutation. Run `vm stack build` first, or use
 the explicit `vm stack up --build` form to build every inline definition before
@@ -200,6 +202,21 @@ Each `networks` key is the local name used by VM NICs.
 | `name` | string | for external networks | local map key | Actual managed-network name. It permits a local alias for an external network. |
 | `mtu` | integer | no | `1500` for owned networks | Owned-network MTU, from 576 through 65535. |
 | `external` | boolean | no | `false` | When true, use an existing managed network and never create or delete it. |
+| `link` | mapping | no; 0.3 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
+| `link.interface` | string | yes when `link` is present | none | Existing Linux interface name of 1–15 characters. |
+
+Format 0.3 validates every declared link target before creating any stack
+resource. Targets must satisfy the [managed network-link contract](network-links.md):
+they are up, unnumbered Ethernet endpoints at the network MTU with no foreign
+master. Interface names cannot be repeated across the stack because that would
+merge independent L2 domains.
+
+`stack up` creates missing owned networks, converges every declared link, and
+only then creates or starts machines. Link intent is immutable after the owned
+network exists: adding, changing, or removing `link` requires `stack down`
+first. An imperative or foreign-stack link is never adopted. `stack down`
+removes stack-owned links before their networks and preserves every external
+interface.
 
 An undeclared NIC network is also an external reference: validation accepts it
 without reading state, and `stack up` requires a managed network of that name to
@@ -212,7 +229,7 @@ Each `vms` key is the stack-local VM name.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `image` | string or 0.2 build mapping | yes | none | Existing image catalog tag, or inline 0.2 image build. |
+| `image` | string or 0.2/0.3 build mapping | yes | none | Existing image catalog tag, or inline image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
@@ -349,7 +366,7 @@ Omitting a previously owned resource from a later file does not prune it.
 owned resources as orphans, and retains external resources and images.
 `stack down --remove-orphans` also removes omitted owned machines and networks.
 
-This ownership behavior is shared by formats 0.1 and 0.2 because the meaning of a stack
+This ownership behavior is shared by formats 0.1, 0.2, and 0.3 because the meaning of a stack
 file includes both its desired resources and the deliberate absence of
 implicit pruning.
 
@@ -359,8 +376,11 @@ Format 0.1 names the strict grammar implemented before and after stack files
 gained a self-declared version. An omitted marker is legacy 0.1. Format 0.2
 moves build ownership from the top-level `images` map to the consuming VM's
 `image`, adds build arguments, and makes builds during `stack up` explicit.
+Format 0.3 retains the 0.2 image grammar and adds the optional owned-network
+`link.interface` mapping. It does not reinterpret or automatically upgrade
+0.1 or 0.2 files.
 Normalized output always carries the effective marker so generated files are
-self-describing. Within either accepted format:
+self-describing. Within each accepted format:
 
 - normalization may make defaults and canonical forms explicit;
 - unknown fields remain errors rather than forward-compatible extensions;

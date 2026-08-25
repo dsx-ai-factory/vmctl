@@ -469,7 +469,7 @@ func enterNamespace(ctx context.Context, pid int) (int, func() error, error) {
 	if err != nil {
 		return 0, nil, fmt.Errorf("inspect retained network namespace: %w", err)
 	}
-	command := exec.CommandContext(ctx, "nsenter", "--net="+networkPath, "--", "sleep", "infinity") // #nosec G204 -- pid is validated and the fixed argv is passed without a shell
+	command := exec.CommandContext(ctx, "nsenter", namespaceEntryArguments(pid, os.Geteuid())...) // #nosec G204 -- pid and effective UID select fixed nsenter arguments without a shell
 	if err := command.Start(); err != nil {
 		return 0, nil, err
 	}
@@ -511,6 +511,16 @@ func enterNamespace(ctx context.Context, pid int) (int, func() error, error) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func namespaceEntryArguments(pid, effectiveUID int) []string {
+	if effectiveUID != 0 {
+		return []string{
+			"--target", strconv.Itoa(pid), "--user", "--preserve-credentials",
+			"--net", "--", "sleep", "infinity",
+		}
+	}
+	return []string{"--net=/proc/" + strconv.Itoa(pid) + "/ns/net", "--", "sleep", "infinity"}
 }
 
 func namespaceEntryWaitError(stopErr, waitErr error) error {
