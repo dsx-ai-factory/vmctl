@@ -7,11 +7,31 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/awrenn/vm/internal/domain"
 	vmstack "github.com/awrenn/vm/internal/stack"
 	"github.com/awrenn/vm/internal/state"
 )
+
+func TestStackStopAllowsSoftwareEmulatedShutdown(t *testing.T) {
+	machine, err := stackMachineTransition(t.Context(), "node", "stop stack machine", func(ctx context.Context, target string) (domain.Machine, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("stack stop context has no deadline")
+		}
+		if remaining := time.Until(deadline); remaining < 55*time.Second {
+			t.Fatalf("stack stop deadline remaining = %s, want at least 55s", remaining)
+		}
+		return domain.Machine{ID: "machine-id", Name: target, State: domain.MachineStopped}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.State != domain.MachineStopped {
+		t.Fatalf("stopped stack machine = %#v", machine)
+	}
+}
 
 func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	directory := t.TempDir()

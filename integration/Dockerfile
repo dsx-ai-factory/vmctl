@@ -34,16 +34,27 @@ RUN apt-get update \
         xorriso \
     && curl -fsSL https://apt.releases.hashicorp.com/gpg \
         | gpg --dearmor --yes --output /usr/share/keyrings/hashicorp-archive-keyring.gpg \
-    && printf '%s\n' \
-        'deb [arch=amd64 signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com noble main' \
+    && printf 'deb [arch=%s signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com noble main\n' \
+        "$(dpkg --print-architecture)" \
         >/etc/apt/sources.list.d/hashicorp.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends packer \
     && rm -rf /var/lib/apt/lists/*
 
-RUN groupadd --gid "${RUNNER_GID}" runner \
-    && useradd --uid "${RUNNER_UID}" --gid "${RUNNER_GID}" \
-        --create-home --shell /bin/bash runner \
+RUN existing_group="$(getent group "${RUNNER_GID}" | cut -d: -f1 || true)" \
+    && if [ -n "${existing_group}" ]; then \
+        groupmod --new-name runner "${existing_group}"; \
+    else \
+        groupadd --gid "${RUNNER_GID}" runner; \
+    fi \
+    && existing_user="$(getent passwd "${RUNNER_UID}" | cut -d: -f1 || true)" \
+    && if [ -n "${existing_user}" ]; then \
+        usermod --login runner --home /home/runner --move-home \
+            --shell /bin/bash --gid "${RUNNER_GID}" "${existing_user}"; \
+    else \
+        useradd --uid "${RUNNER_UID}" --gid "${RUNNER_GID}" \
+            --create-home --shell /bin/bash runner; \
+    fi \
     && usermod --add-subuids 100000-165535 --add-subgids 100000-165535 runner \
     && install -d -o runner -g runner -m 0700 /home/runner/.config \
     && install -d -o runner -g runner -m 0700 /tmp/vm-integration-runtime

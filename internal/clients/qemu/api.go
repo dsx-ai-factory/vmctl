@@ -154,6 +154,7 @@ const (
 
 var (
 	ErrInvalidPIDFile         = errors.New("invalid QEMU PID file")
+	ErrKVMInitialization      = errors.New("QEMU could not initialize KVM on this host")
 	ErrNotInstalled           = errors.New("QEMU is not installed")
 	ErrUnsupportedArch        = errors.New("unsupported QEMU architecture")
 	ErrRuntimeAlreadyPresent  = errors.New("QEMU runtime already exists")

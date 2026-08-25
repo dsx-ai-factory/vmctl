@@ -26,6 +26,12 @@ type argumentRunner struct {
 	arguments  []string
 }
 
+type kvmFallbackRunner struct {
+	calls         [][]string
+	cause         error
+	logWasRemoved bool
+}
+
 type fixedProcess struct{ alive bool }
 
 func (p fixedProcess) Alive(string) (bool, error)       { return p.alive, nil }
@@ -35,6 +41,43 @@ func (r *argumentRunner) Run(_ context.Context, executable string, _ []*os.File,
 	r.executable = executable
 	r.arguments = append([]string(nil), arguments...)
 	return nil
+}
+
+func (r *kvmFallbackRunner) Run(_ context.Context, _ string, _ []*os.File, arguments ...string) error {
+	r.calls = append(r.calls, append([]string(nil), arguments...))
+	logPath := argumentValue(arguments, "-D")
+	if len(r.calls) == 1 {
+		if err := os.WriteFile(logPath, []byte("qemu-system-aarch64: failed to create scratch VCPU with SVE enabled\n"), 0o600); err != nil {
+			return errors.Join(r.cause, err)
+		}
+		return r.cause
+	}
+	if _, err := os.Stat(logPath); errors.Is(err, os.ErrNotExist) {
+		r.logWasRemoved = true
+	} else if err != nil {
+		return err
+	}
+	serialArgument := ""
+	for _, argument := range arguments {
+		if strings.HasPrefix(argument, "file,id=serial-console,path=") {
+			serialArgument = argument
+			break
+		}
+	}
+	serialPath := strings.TrimPrefix(serialArgument, "file,id=serial-console,path=")
+	if serialPath == "" {
+		return errors.New("serial console path is missing")
+	}
+	return os.WriteFile(serialPath, nil, 0o600)
+}
+
+func argumentValue(arguments []string, name string) string {
+	for index := 0; index+1 < len(arguments); index++ {
+		if arguments[index] == name {
+			return arguments[index+1]
+		}
+	}
+	return ""
 }
 
 func TestStartAdoptsMatchingLiveRuntimeBeforeRemovingArtifacts(t *testing.T) {
@@ -68,7 +111,7 @@ func TestStartFallsBackToTCGWhenNativeKVMIsUnavailable(t *testing.T) {
 	runner := &argumentRunner{}
 	var warning error
 	client := &Live{
-		RuntimeDir: filepath.Join(parent, "vm"), Runner: runner,
+		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner,
 		KVMProbe: func() error { return probeErr }, Warn: func(err error) { warning = err },
 	}
 	_, err := client.Start(t.Context(), StartRequest{ID: "machine-id", Name: "node", Architecture: "host", CPUs: 1, MemoryMiB: 512})
@@ -81,6 +124,93 @@ func TestStartFallsBackToTCGWhenNativeKVMIsUnavailable(t *testing.T) {
 	joined := strings.Join(runner.arguments, " ")
 	if !strings.Contains(joined, "accel=tcg") || !strings.Contains(joined, "-cpu max") {
 		t.Fatalf("fallback QEMU arguments = %q", joined)
+	}
+}
+
+func TestStartUsesConfiguredHostArchitecture(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner := &argumentRunner{}
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "arm64", Runner: runner,
+		KVMProbe: func() error { return nil },
+	}
+	_, err := client.Start(t.Context(), StartRequest{ID: "machine-id", Name: "node", Architecture: "host", CPUs: 1, MemoryMiB: 512})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runner.executable != "qemu-system-aarch64" {
+		t.Fatalf("QEMU executable = %q, want configured arm64 host executable", runner.executable)
+	}
+	joined := strings.Join(runner.arguments, " ")
+	if !strings.Contains(joined, "-machine virt,accel=kvm") || !strings.Contains(joined, "-cpu host") {
+		t.Fatalf("configured-host QEMU arguments = %q", joined)
+	}
+}
+
+func TestStartFallsBackToTCGWhenArmKVMHostCPUProbeFails(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("QEMU launcher failed")
+	runner := &kvmFallbackRunner{cause: cause}
+	var warning error
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "arm64", Runner: runner,
+		KVMProbe: func() error { return nil }, Warn: func(err error) { warning = err },
+	}
+	_, err := client.Start(t.Context(), StartRequest{
+		ID: "machine-id", Name: "node", Architecture: "aarch64", CPUs: 1, MemoryMiB: 512, WaitForCloudInit: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(warning, ErrKVMInitialization) {
+		t.Fatalf("fallback warning = %v, want KVM initialization error", warning)
+	}
+	if !errors.Is(warning, cause) {
+		t.Fatalf("fallback warning = %v, want QEMU launcher failure", warning)
+	}
+	if len(runner.calls) != 2 {
+		t.Fatalf("QEMU calls = %d, want 2", len(runner.calls))
+	}
+	first, second := strings.Join(runner.calls[0], " "), strings.Join(runner.calls[1], " ")
+	if !strings.Contains(first, "-machine virt,accel=kvm") || !strings.Contains(first, "-cpu host") {
+		t.Fatalf("initial QEMU arguments = %q", first)
+	}
+	if !strings.Contains(second, "-machine virt,accel=tcg") || !strings.Contains(second, "-cpu cortex-a72") {
+		t.Fatalf("fallback QEMU arguments = %q", second)
+	}
+	if !runner.logWasRemoved {
+		t.Fatal("KVM failure log was not removed before TCG retry")
+	}
+}
+
+func TestShouldFallbackFromKVMRecognizesHostCPUProbeFailures(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+		want   bool
+	}{
+		{name: "SVE scratch VCPU", output: "failed to create scratch VCPU with SVE enabled", want: true},
+		{name: "host CPU features", output: "Failed to retrieve host CPU features", want: true},
+		{name: "unrelated launch failure", output: "could not open disk image"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			fallback, err := shouldFallbackFromKVM("qemu.log", func(string) ([]byte, error) {
+				return []byte(test.output), nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fallback != test.want {
+				t.Fatalf("shouldFallbackFromKVM() = %t, want %t", fallback, test.want)
+			}
+		})
 	}
 }
 

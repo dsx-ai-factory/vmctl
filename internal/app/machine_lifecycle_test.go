@@ -8,11 +8,34 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/awrenn/vm/internal/backend"
 	"github.com/awrenn/vm/internal/domain"
 	"github.com/awrenn/vm/internal/lifecycle"
 )
+
+func TestMachineStopAllowsSoftwareEmulatedShutdown(t *testing.T) {
+	service := NewMachineService(MachineServiceConfig{
+		StopResolved: func(ctx context.Context, target string) (domain.Machine, error) {
+			deadline, ok := ctx.Deadline()
+			if !ok {
+				t.Fatal("stop context has no deadline")
+			}
+			if remaining := time.Until(deadline); remaining < 55*time.Second {
+				t.Fatalf("stop deadline remaining = %s, want at least 55s", remaining)
+			}
+			return domain.Machine{ID: "machine-id", Name: target, State: domain.MachineStopped}, nil
+		},
+	})
+	response, err := service.Stop(t.Context(), MachineTargetRequest{Target: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Machine.State != domain.MachineStopped {
+		t.Fatalf("stopped machine = %#v", response.Machine)
+	}
+}
 
 func TestMachineStartOwnsReconciliationAndStartOptions(t *testing.T) {
 	var actions []string

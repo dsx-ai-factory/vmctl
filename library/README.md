@@ -96,8 +96,10 @@ image.
 
 On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
-an explicit CPU selection is still honored. Both Ubuntu 26.04 roots rely on
-the distribution's runtime-generated `sshd-vsock.socket` instead of carrying a
+an explicit CPU selection is still honored. The ARM root gives its SSH
+readiness probe 30 seconds per attempt so the same image remains usable when a
+native host falls back to slower TCG. Both Ubuntu 26.04 roots rely on the
+distribution's runtime-generated `sshd-vsock.socket` instead of carrying a
 second socat bridge for guest management.
 
 ## Full-system acceptance

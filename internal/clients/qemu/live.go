@@ -43,21 +43,24 @@ type Process interface {
 }
 
 type Live struct {
-	RuntimeDir string
-	Runner     Runner
-	Monitor    Monitor
-	Process    Process
-	Now        func() time.Time
-	Stat       func(string) (os.FileInfo, error)
-	KVMProbe   func() error
-	Warn       func(error)
+	RuntimeDir       string
+	HostArchitecture string
+	Runner           Runner
+	Monitor          Monitor
+	Process          Process
+	Now              func() time.Time
+	Stat             func(string) (os.FileInfo, error)
+	ReadFile         func(string) ([]byte, error)
+	KVMProbe         func() error
+	Warn             func(error)
 }
 
 var _ Client = (*Live)(nil)
 
 func NewLive(runtimeDir string) *Live {
 	return &Live{
-		RuntimeDir: runtimeDir, Runner: execRunner{}, Monitor: newMonitor(), Process: osProcess{}, Now: time.Now,
+		RuntimeDir: runtimeDir, HostArchitecture: gort.GOARCH,
+		Runner: execRunner{}, Monitor: newMonitor(), Process: osProcess{}, Now: time.Now,
 		KVMProbe: probeKVM, Warn: warnKVMFallback,
 	}
 }
@@ -119,30 +122,22 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			runtime.MaxNICSlots = 8
 		}
 	}
-	for _, stale := range []struct {
-		artifact string
-		name     string
-	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}} {
-		if err := action.Do(ctx, "remove stale QEMU "+stale.artifact, func() error {
-			return removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact)
-		}); err != nil {
-			return Runtime{}, err
-		}
-	}
 	if request.GuestAgent {
 		runtime.GuestAgentPath = filepath.Join(directoryPath, "guest-agent.sock")
-		if err := action.Do(ctx, "remove stale QEMU guest agent socket", func() error {
-			return removeRuntimeArtifact(directory, directoryPath, "guest-agent.sock", "guest agent socket")
-		}); err != nil {
-			return Runtime{}, err
-		}
+	}
+	if err := removeStartArtifacts(ctx, directory, directoryPath, request.GuestAgent); err != nil {
+		return Runtime{}, err
+	}
+	hostArchitecture := c.HostArchitecture
+	if hostArchitecture == "" {
+		hostArchitecture = gort.GOARCH
 	}
 	kvmAvailable := true
-	probeKVMForRequest, err := usesAutomaticNativeKVM(request, gort.GOARCH)
+	probeKVMForRequest, err := usesAutomaticNativeKVM(request, hostArchitecture)
 	if err != nil {
 		received := request.Architecture
 		if received == "" || strings.EqualFold(strings.TrimSpace(received), "host") {
-			received = gort.GOARCH
+			received = hostArchitecture
 		}
 		return Runtime{}, &ArchitectureError{Architecture: received, Cause: err}
 	}
@@ -160,7 +155,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			kvmAvailable = false
 		}
 	}
-	executable, arguments, err := commandForHostKVM(request, runtime, gort.GOARCH, kvmAvailable)
+	executable, arguments, err := commandForHostKVM(request, runtime, hostArchitecture, kvmAvailable)
 	if err != nil {
 		return Runtime{}, err
 	}
@@ -174,29 +169,75 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if runner == nil {
 		runner = execRunner{}
 	}
+	run := func() error {
+		return action.Do(ctx, DescribeOperation(OperationStart), func() error {
+			return runner.Run(ctx, executable, files, arguments...)
+		})
+	}
+	runWithFallback := func() error {
+		runErr := run()
+		if runErr == nil {
+			return nil
+		}
+		alive, observeErr := process.Alive(runtime.PIDFile)
+		if observeErr != nil {
+			return errors.Join(runErr, observeErr)
+		}
+		if alive {
+			return nil
+		}
+		if !probeKVMForRequest || !kvmAvailable {
+			return runErr
+		}
+		readFile := c.ReadFile
+		if readFile == nil {
+			readFile = os.ReadFile
+		}
+		fallback, inspectErr := shouldFallbackFromKVM(runtime.LogPath, readFile)
+		if inspectErr != nil {
+			return errors.Join(runErr, inspectErr)
+		}
+		if !fallback {
+			return runErr
+		}
+		if cleanupErr := removeStartArtifacts(ctx, directory, directoryPath, request.GuestAgent); cleanupErr != nil {
+			return errors.Join(runErr, cleanupErr)
+		}
+		fallbackExecutable, fallbackArguments, commandErr := commandForHostKVM(request, runtime, hostArchitecture, false)
+		if commandErr != nil {
+			return commandErr
+		}
+		warn := c.Warn
+		if warn == nil {
+			warn = warnKVMFallback
+		}
+		warn(fmt.Errorf("%w: %w", ErrKVMInitialization, runErr))
+		executable, arguments = fallbackExecutable, fallbackArguments
+		fallbackErr := run()
+		if fallbackErr == nil {
+			return nil
+		}
+		alive, observeErr = process.Alive(runtime.PIDFile)
+		if observeErr != nil {
+			return errors.Join(fallbackErr, observeErr)
+		}
+		if alive {
+			return nil
+		}
+		return fallbackErr
+	}
 	startError := func(cause error) error {
 		return &StartError{Executable: executable, LogPath: runtime.LogPath, Missing: errors.Is(cause, exec.ErrNotFound) || errors.Is(cause, os.ErrNotExist), Cause: cause}
 	}
 	if !request.WaitForCloudInit || runtime.SerialPath == "" {
-		if err := action.Do(ctx, DescribeOperation(OperationStart), func() error {
-			return runner.Run(ctx, executable, files, arguments...)
-		}); err != nil {
-			alive, observeErr := process.Alive(runtime.PIDFile)
-			if observeErr != nil {
-				return Runtime{}, startError(errors.Join(err, observeErr))
-			}
-			if alive {
-				return runtime, nil
-			}
+		if err := runWithFallback(); err != nil {
 			return Runtime{}, startError(err)
 		}
 		return runtime, nil
 	}
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- action.Do(ctx, DescribeOperation(OperationStart), func() error {
-			return runner.Run(ctx, executable, files, arguments...)
-		})
+		runErr <- runWithFallback()
 	}()
 	var runResult <-chan error = runErr
 	serialReady, runnerDone := false, false
@@ -229,6 +270,47 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		case <-ticker.C:
 		}
 	}
+}
+
+func removeStartArtifacts(ctx context.Context, directory *os.File, directoryPath string, guestAgent bool) error {
+	artifacts := []struct {
+		artifact string
+		name     string
+	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}}
+	if guestAgent {
+		artifacts = append(artifacts, struct {
+			artifact string
+			name     string
+		}{"guest agent socket", "guest-agent.sock"})
+	}
+	for _, stale := range artifacts {
+		if err := action.Do(ctx, "remove stale QEMU "+stale.artifact, func() error {
+			return removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func shouldFallbackFromKVM(logPath string, readFile func(string) ([]byte, error)) (bool, error) {
+	data, err := readFile(logPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("inspect QEMU log for KVM fallback: %w", err)
+	}
+	output := strings.ToLower(string(data))
+	for _, marker := range []string{
+		"failed to create scratch vcpu with sve enabled",
+		"failed to retrieve host cpu features",
+	} {
+		if strings.Contains(output, marker) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func probeKVM() (returnErr error) {

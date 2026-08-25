@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	machineTransitionTimeout = 15 * time.Second
-	machineRestartTimeout    = 30 * time.Second
-	machineDestroyTimeout    = 30 * time.Second
+	machineTransitionTimeout = time.Minute
+	machineRestartTimeout    = 90 * time.Second
+	machineDestroyTimeout    = 90 * time.Second
 	machineCloneTimeout      = 30 * time.Minute
 )
 

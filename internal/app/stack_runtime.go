@@ -247,7 +247,7 @@ func stackMachineTransition(ctx context.Context, target, operation string, chang
 	if change == nil {
 		return domain.Machine{}, unavailableMachineOperation(operation)
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	opCtx, cancel := context.WithTimeout(ctx, machineTransitionTimeout)
 	defer cancel()
 	return change(opCtx, target)
 }

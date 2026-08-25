@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/awrenn/vm/internal/app"
@@ -123,7 +122,7 @@ func newTestCLI(stdout, stderr io.Writer) *testCLI {
 		PairEndpoints: pairing.HostEndpointDiscoverer{}, PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 		HostSetup: host.NewSetupManager(tracked.Stdout, tracked.Stderr), HostReadiness: host.NewReadinessService(),
 		DaemonSetup: vmd.NewSetupManager(toolsystemd.NewLive()), DaemonServer: vmd.NewServer(tracked.Stderr),
-		HostArchitecture: runtime.GOARCH,
+		HostArchitecture: "amd64",
 	}
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
 		var observers []vmreconcile.RuntimeObserver

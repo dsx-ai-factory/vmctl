@@ -75,8 +75,9 @@ The required GitHub status is **Build and unit tests** in the **Required CI**
 workflow. Repository administrators must add that status to the `main` branch
 ruleset; a workflow file creates a check but cannot by itself prevent a merge.
 The scheduled L1 workflow is deliberately not a merge gate because it is slow,
-depends on a dedicated nested-KVM runner, and validates the integrated system
-rather than deterministic pull-request behavior.
+depends on a clean nested-KVM CI runner, and validates the integrated system
+rather than deterministic pull-request behavior. The same full default and
+library suites also run for every commit pushed to `main`.
 
 ## Required layers
 
@@ -251,9 +252,9 @@ evidence. Every run atomically publishes a versioned JSON summary and
 per-cell records containing the source revision, complete `vm version` document,
 L1 reference and image identity, topology, timing, phase outcome, acceleration,
 and cleanup outcome. The scheduled workflow retains that result directory for
-30 days even when the matrix fails. Bounded redacted failure bundles, explicit
-deadlines, and cross-ISA result cells remain tracked in the
-[automated acceptance plan](../TODO/automated-live-acceptance.md).
+30 days even when the matrix fails. Acceleration identifies the outer L1 mode;
+the library case proves the nested amd64 and aarch64 guest ISAs from inside the
+guests and does not require per-L2 acceleration telemetry.
 
 ## Critical contract map
 

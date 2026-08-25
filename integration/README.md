@@ -39,11 +39,9 @@ dedicated Linux runner
 ```
 
 The current multi-L1 pairing case proves independent host state and flat guest
-Ethernet across WireGuard/VXLAN. Its L1 hosts are currently amd64, so it is not
-yet evidence for the preferred native heterogeneous topology of aarch64 guests
-on arm64 hardware paired with x86_64 guests on amd64 hardware. That explicit
-capacity and evidence gap remains in the
-[automated live-acceptance plan](../TODO/automated-live-acceptance.md).
+Ethernet across WireGuard/VXLAN. Its L1 hosts are currently amd64.
+Architecture-native arm64-to-amd64 pairing is outside this harness's accepted
+evidence contract.
 
 ## Requirements
 
@@ -291,6 +289,12 @@ phase, and cleanup result. `manifest.json` uses schema
 embeds the sorted per-cell records. Publication uses a temporary file, file and
 directory sync, and atomic rename.
 
+The record's `acceleration` value describes the outer L1 execution mode. It
+does not claim that every nested L2 guest uses the same accelerator. In the
+library suite, the outer amd64 L1 uses nested KVM while the aarch64 root uses
+TCG; the case validates each root's actual guest ISA from inside that guest.
+Per-L2 acceleration telemetry is not part of the accepted v1 evidence schema.
+
 Scheduled GitHub runs supply the exact source revision and retain the result
 directory as a workflow artifact for 30 days, including after a failed matrix.
 Manual runs without `VM_INTEGRATION_SOURCE_REVISION` explicitly record
@@ -301,9 +305,7 @@ NVCR reference and the verified imported image identity are both retained.
 
 The current harness reports through command output and the versioned result
 manifests above. `VM_INTEGRATION_KEEP_FAILED=1` may retain the exact failed
-run for diagnosis. It does not yet upload bounded redacted failure bundles or
-make explicit cross-ISA TCG cells, and it has no architecture-native arm64 to
-amd64 paired-host cell. A green scheduled or manual run is useful non-gating
-example evidence, but it is not part of core vm 1.0 qualification.
-Those remaining evidence contracts are tracked in the
-[automated live-acceptance plan](../TODO/automated-live-acceptance.md).
+run for diagnosis. Bounded redacted failure bundles, per-L2 acceleration
+records, and an architecture-native arm64-to-amd64 paired-host cell are not
+required by this acceptance tier. A green scheduled or manual run is useful
+non-gating example evidence, but it is not part of core vm 1.0 qualification.

@@ -332,6 +332,7 @@ func testBackend(t *testing.T, runtimeDir string, runner toolqemu.Runner, monito
 		}
 	}
 	live := toolqemu.NewLive(runtimeDir)
+	live.HostArchitecture = "amd64"
 	live.KVMProbe = func() error { return nil }
 	if runner != nil {
 		live.Runner = runner
