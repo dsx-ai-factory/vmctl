@@ -73,8 +73,8 @@ VALUES ('network-id', 'lab', 'vmblab', 1500, '2026-08-24T00:00:00Z', '', 0)`); e
 	if err := backupDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if temporary, err := filepath.Glob(filepath.Join(dir, ".state.db.pre-migration-*.tmp")); err != nil || len(temporary) != 0 {
-		t.Fatalf("temporary migration backups = %v, %v", temporary, err)
+	if temporary, err := filepath.Glob(filepath.Join(dir, ".state.db.pre-migration-*")); err != nil || len(temporary) != 0 {
+		t.Fatalf("temporary migration artifacts = %v, %v, want none", temporary, err)
 	}
 
 	reopened := MustNew(dir)

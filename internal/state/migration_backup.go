@@ -51,12 +51,14 @@ func createMigrationBackup(
 		if !temporaryExists {
 			return
 		}
-		if cleanupErr := unix.Unlinkat(int(directory.Fd()), temporaryName, 0); cleanupErr != nil && !errors.Is(cleanupErr, unix.ENOENT) {
-			cleanup := migrationBackupError("remove incomplete backup", temporaryPath, sourceVersion, targetVersion, cleanupErr)
-			if returnErr == nil {
-				returnErr = cleanup
-			} else {
-				returnErr = diagnostic.WithRelated(returnErr, cleanup)
+		for _, incompleteName := range []string{temporaryName, temporaryName + "-wal", temporaryName + "-shm"} {
+			if cleanupErr := unix.Unlinkat(int(directory.Fd()), incompleteName, 0); cleanupErr != nil && !errors.Is(cleanupErr, unix.ENOENT) {
+				cleanup := migrationBackupError("remove incomplete backup", filepath.Join(stateDir, incompleteName), sourceVersion, targetVersion, cleanupErr)
+				if returnErr == nil {
+					returnErr = cleanup
+				} else {
+					returnErr = diagnostic.WithRelated(returnErr, cleanup)
+				}
 			}
 		}
 	}()
@@ -107,7 +109,7 @@ func copySQLiteDatabase(ctx context.Context, db *sql.DB, destination string) (re
 			}
 		}
 	}()
-	return connection.Raw(func(raw any) error {
+	if err := connection.Raw(func(raw any) error {
 		backuper, ok := raw.(onlineBackuper)
 		if !ok {
 			return errors.New("SQLite driver does not provide the online backup API")
@@ -137,7 +139,33 @@ func copySQLiteDatabase(ctx context.Context, db *sql.DB, destination string) (re
 			closeErr = destinationConnection.Close()
 		}
 		return errors.Join(stepErr, finishErr, closeErr)
-	})
+	}); err != nil {
+		return err
+	}
+	return normalizeMigrationBackup(ctx, destination)
+}
+
+func normalizeMigrationBackup(ctx context.Context, accessPath string) (returnErr error) {
+	dsn := "file:" + filepath.ToSlash(accessPath) + "?mode=rw&_pragma=busy_timeout(5000)&_pragma=synchronous(FULL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, closeErr)
+		}
+	}()
+	var journalMode string
+	if err := db.QueryRowContext(ctx, `PRAGMA journal_mode = DELETE`).Scan(&journalMode); err != nil {
+		return err
+	}
+	if !strings.EqualFold(journalMode, "delete") {
+		return fmt.Errorf("copied SQLite journal mode is %q instead of delete", journalMode)
+	}
+	return nil
 }
 
 func verifyMigrationBackup(ctx context.Context, accessPath string, expectedVersion int64) (returnErr error) {
