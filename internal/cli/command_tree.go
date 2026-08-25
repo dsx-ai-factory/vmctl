@@ -123,7 +123,26 @@ func (c *CLI) networkCommand() *urfavecli.Command {
 			commandLeaf("detach", "detach a network and recycle a running guest", "<network> <machine>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.networkDetach(ctx, command.Args().Slice(), command.Bool("force"))
 			}, boolOption("force", "skip confirmation and force-stop a running guest", "f")),
+			c.networkLinkCommand(),
 			c.networkPairCommand(),
+		},
+	}
+}
+
+func (c *CLI) networkLinkCommand() *urfavecli.Command {
+	return &urfavecli.Command{
+		Name: "link", Usage: "connect managed networks to existing L2 interfaces",
+		Action: actionFor(c.networkLink), OnUsageError: frameworkUsageError,
+		Commands: []*urfavecli.Command{
+			commandLeaf("create", "connect a network to an existing interface", "<network>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkLinkCreate(ctx, command.Args().Slice(), command.String("interface"), command.String("format"))
+			}, stringOption("interface", "", "existing Ethernet interface"), stringOption("format", "text", "output format: text or json")),
+			leaf("list", "list managed network links", "", c.networkLinkList),
+			commandLeaf("inspect", "inspect a managed network link", "<link|network>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkLinkInspect(ctx, command.Args().Slice(), command.String("format"))
+			}, stringOption("format", "text", "output format: text or json")),
+			leaf("reconcile", "reconcile a managed network link", "<link|network>", c.networkLinkReconcile),
+			leaf("remove", "remove a managed network link", "<link|network>", c.networkLinkRemove),
 		},
 	}
 }

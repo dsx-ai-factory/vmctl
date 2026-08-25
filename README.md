@@ -264,6 +264,19 @@ Export identity remains in SQLite when runtime links disappear, so a later
 name and MAC. Stock Multus `host-device` can attach it to one node-local pod;
 see [docs/network-exports.md](docs/network-exports.md).
 
+For a Multus transit veth that already exists inside a runtime pod, let `vm`
+own the export and intermediate bridge as one recoverable resource:
+
+```sh
+sudo vm network link create --interface admin-uplink default
+vm network link inspect default
+sudo vm network link remove default
+```
+
+The target must be an up, unnumbered Ethernet interface at the managed
+network's MTU. Removal preserves that externally owned interface. See the
+[managed network link contract](docs/network-links.md).
+
 Any ordinary managed network—including a stack-owned network—can span exactly
 two hosts through a `vm`-managed WireGuard pair and VXLAN segment. This keeps
 aarch64 guests on arm64 hosts and x86_64 guests on amd64 hosts for native

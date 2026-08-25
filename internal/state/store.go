@@ -218,6 +218,70 @@ func (s *Store) RemoveNetworkExport(ctx context.Context, id string) error {
 	})
 }
 
+func (s *Store) ListNetworkLinks(ctx context.Context) ([]domain.NetworkLink, error) {
+	return readStore(ctx, s, func(r sqlRunner) ([]domain.NetworkLink, error) { return listNetworkLinks(ctx, r) })
+}
+
+func (s *Store) NetworkLink(ctx context.Context, networkID string) (domain.NetworkLink, error) {
+	links, err := s.ListNetworkLinks(ctx)
+	if err != nil {
+		return domain.NetworkLink{}, err
+	}
+	for _, link := range links {
+		if link.NetworkID == networkID || link.ID == networkID {
+			return link, nil
+		}
+	}
+	return domain.NetworkLink{}, identifier.ErrNotFound
+}
+
+func (s *Store) AddNetworkLink(ctx context.Context, link domain.NetworkLink) error {
+	return s.write(ctx, "add network link state", func(conn *sql.Conn) error {
+		if err := insertNetworkLink(ctx, conn, link); err != nil {
+			return fmt.Errorf("add network link: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) UpdateNetworkLink(ctx context.Context, link domain.NetworkLink) error {
+	return s.write(ctx, "update network link state", func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE network_links SET
+external_interface = ?, bridge = ?, mtu = ?, owner_stack = ?, desired_state = ?,
+operation_state = ?, updated_at = ? WHERE id = ?`, link.ExternalInterface,
+			link.Bridge, link.MTU, link.OwnerStack, string(link.DesiredState),
+			string(link.OperationState), formatTime(link.UpdatedAt), link.ID)
+		if err != nil {
+			return fmt.Errorf("update network link: %w", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect network link update: %w", err)
+		}
+		if rows != 1 {
+			return identifier.ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) RemoveNetworkLink(ctx context.Context, id string) error {
+	return s.write(ctx, "remove network link state", func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `DELETE FROM network_links WHERE id = ?`, id)
+		if err != nil {
+			return fmt.Errorf("remove network link: %w", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect network link removal: %w", err)
+		}
+		if rows != 1 {
+			return identifier.ErrNotFound
+		}
+		return nil
+	})
+}
+
 func (s *Store) RemoveNetwork(ctx context.Context, target string) (domain.Network, error) {
 	return s.RemoveNetworkIf(ctx, target, nil)
 }
@@ -289,6 +353,15 @@ ORDER BY p.created_at, p.id LIMIT 1`, network.ID, network.ID).Scan(&pairID)
 			}
 			if !errors.Is(pairErr, sql.ErrNoRows) {
 				return fmt.Errorf("inspect network pair dependency: %w", pairErr)
+			}
+			links, err := listNetworkLinks(ctx, conn)
+			if err != nil {
+				return err
+			}
+			for _, link := range links {
+				if link.NetworkID == network.ID {
+					return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network cannot be deleted while it has a managed link", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "external interface", Value: link.ExternalInterface}}, Hint: fmt.Sprintf("run 'sudo vm --state-dir %q network link remove %s' first, then retry destruction", s.dir, network.Name), Cause: ErrNetworkInUse}
+				}
 			}
 			exports, err := listNetworkExports(ctx, conn)
 			if err != nil {

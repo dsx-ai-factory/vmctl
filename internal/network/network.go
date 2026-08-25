@@ -29,6 +29,12 @@ type ExportManager interface {
 	Observe(context.Context, domain.Network, domain.NetworkExport) (domain.ExportRuntimeState, error)
 }
 
+type LinkManager interface {
+	Observe(context.Context, domain.Network, domain.NetworkExport, domain.NetworkLink) (domain.NetworkLinkRuntimeState, error)
+	Ensure(context.Context, domain.Network, domain.NetworkExport, domain.NetworkLink) error
+	Remove(context.Context, domain.Network, domain.NetworkExport, domain.NetworkLink) error
+}
+
 type HostPrivilegeError struct {
 	Network    string
 	Operation  string

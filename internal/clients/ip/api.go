@@ -26,6 +26,9 @@ type Client interface {
 	ObserveExport(context.Context, int, Export) (ExportObservation, error)
 	PublishExport(context.Context, int, Export) error
 	HideExport(context.Context, string) error
+	ObserveHostNetworkLink(context.Context, HostNetworkLink) (HostNetworkLinkObservation, error)
+	EnsureHostNetworkLink(context.Context, HostNetworkLink) error
+	RemoveHostNetworkLink(context.Context, HostNetworkLink) error
 	EnsureWireGuardLink(context.Context, int, WireGuardLink) error
 	EnsureVXLAN(context.Context, int, VXLAN) error
 	ObserveOverlay(context.Context, int, Overlay) (OverlayObservation, error)
@@ -87,6 +90,12 @@ func DescribeOperation(operation Operation) string {
 		return "publish network export"
 	case OperationHideExport:
 		return "delete network export"
+	case OperationObserveHostNetworkLink:
+		return "inspect host network link"
+	case OperationEnsureHostNetworkLink:
+		return "configure host network link"
+	case OperationRemoveHostNetworkLink:
+		return "remove host network link"
 	case OperationEnsureWGLink:
 		return "configure WireGuard network link"
 	case OperationEnsureVXLAN:
@@ -102,6 +111,58 @@ type ExportObservation struct {
 	State             ExportState
 	InspectionLimited bool
 	Owned             bool
+}
+
+type HostNetworkLink struct {
+	Bridge            string
+	Alias             string
+	ExternalInterface string
+	ExportInterface   string
+	ExportAlias       string
+	MTU               int
+}
+
+type HostNetworkLinkState string
+
+const (
+	HostNetworkLinkReady         HostNetworkLinkState = "ready"
+	HostNetworkLinkAbsent        HostNetworkLinkState = "absent"
+	HostNetworkLinkTargetMissing HostNetworkLinkState = "target-missing"
+	HostNetworkLinkPartial       HostNetworkLinkState = "partial"
+	HostNetworkLinkConflict      HostNetworkLinkState = "conflict"
+)
+
+type HostNetworkLinkObservation struct {
+	State             HostNetworkLinkState
+	Detail            string
+	BridgePresent     bool
+	BridgeOwned       bool
+	ExternalPresent   bool
+	ExternalMaster    string
+	ExportPresent     bool
+	ExportMaster      string
+	UnexpectedMembers []string
+}
+
+type HostNetworkLinkError struct {
+	Operation string
+	Link      string
+	Cause     error
+}
+
+func (e *HostNetworkLinkError) Error() string {
+	return fmt.Sprintf("%s for host network link %q: %v", e.Operation, e.Link, e.Cause)
+}
+
+func (e *HostNetworkLinkError) Unwrap() error { return e.Cause }
+
+type HostNetworkLinkConflictError struct {
+	Link   string
+	Detail string
+}
+
+func (e *HostNetworkLinkConflictError) Error() string {
+	return fmt.Sprintf("host network link %q conflicts with host state: %s", e.Link, e.Detail)
 }
 
 type WireGuardLink struct {
@@ -148,21 +209,24 @@ type OwnedLink struct {
 type Operation string
 
 const (
-	OperationStartNamespace   Operation = "ip.start-namespace"
-	OperationStopNamespace    Operation = "ip.stop-namespace"
-	OperationObserveNamespace Operation = "ip.observe-namespace"
-	OperationEnsureBridge     Operation = "ip.ensure-bridge"
-	OperationDeleteBridge     Operation = "ip.delete-bridge"
-	OperationEnsureTap        Operation = "ip.ensure-tap"
-	OperationDeleteTap        Operation = "ip.delete-tap"
-	OperationOpenTap          Operation = "ip.open-tap"
-	OperationObserveExport    Operation = "ip.observe-export"
-	OperationPublishExport    Operation = "ip.publish-export"
-	OperationHideExport       Operation = "ip.hide-export"
-	OperationEnsureWGLink     Operation = "ip.ensure-wireguard-link"
-	OperationEnsureVXLAN      Operation = "ip.ensure-vxlan"
-	OperationObserveOverlay   Operation = "ip.observe-overlay"
-	OperationRemoveLink       Operation = "ip.remove-owned-link"
+	OperationStartNamespace         Operation = "ip.start-namespace"
+	OperationStopNamespace          Operation = "ip.stop-namespace"
+	OperationObserveNamespace       Operation = "ip.observe-namespace"
+	OperationEnsureBridge           Operation = "ip.ensure-bridge"
+	OperationDeleteBridge           Operation = "ip.delete-bridge"
+	OperationEnsureTap              Operation = "ip.ensure-tap"
+	OperationDeleteTap              Operation = "ip.delete-tap"
+	OperationOpenTap                Operation = "ip.open-tap"
+	OperationObserveExport          Operation = "ip.observe-export"
+	OperationPublishExport          Operation = "ip.publish-export"
+	OperationHideExport             Operation = "ip.hide-export"
+	OperationObserveHostNetworkLink Operation = "ip.observe-host-network-link"
+	OperationEnsureHostNetworkLink  Operation = "ip.ensure-host-network-link"
+	OperationRemoveHostNetworkLink  Operation = "ip.remove-host-network-link"
+	OperationEnsureWGLink           Operation = "ip.ensure-wireguard-link"
+	OperationEnsureVXLAN            Operation = "ip.ensure-vxlan"
+	OperationObserveOverlay         Operation = "ip.observe-overlay"
+	OperationRemoveLink             Operation = "ip.remove-owned-link"
 )
 
 const (

@@ -52,8 +52,9 @@ Machine, image, network, and stack commands are sent to
 stay in the invoking process so recovery remains available when the daemon is
 down. An explicitly root-run stateful command also stays local: the
 unprivileged user daemon cannot inherit or proxy root capabilities. This keeps
-the existing `sudo vm network export`, unexport, and privileged network-pair
-repair boundary; ordinary lifecycle commands must run without `sudo`.
+the existing `sudo vm network export`, unexport, managed-link mutation, and
+privileged network-pair repair boundary; ordinary lifecycle commands must run
+without `sudo`.
 
 Each request carries its original arguments, absolute working directory, and
 process environment. Standard input, output, and error are passed as file

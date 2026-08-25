@@ -541,6 +541,53 @@ operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 	return err
 }
 
+func listNetworkLinks(ctx context.Context, r sqlRunner) ([]domain.NetworkLink, error) {
+	rows, err := r.QueryContext(ctx, `SELECT id, network_id, external_interface, bridge,
+mtu, owner_stack, desired_state, operation_state, created_at, updated_at
+FROM network_links ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("query network links: %w", err)
+	}
+	var links []domain.NetworkLink
+	for rows.Next() {
+		var link domain.NetworkLink
+		var desired, operation, createdAt, updatedAt string
+		if err := rows.Scan(&link.ID, &link.NetworkID, &link.ExternalInterface,
+			&link.Bridge, &link.MTU, &link.OwnerStack, &desired, &operation,
+			&createdAt, &updatedAt); err != nil {
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network link row: %w", err)), rows)
+		}
+		link.DesiredState = domain.NetworkLinkDesiredState(desired)
+		link.OperationState = domain.NetworkLinkOperationState(operation)
+		link.CreatedAt, err = parseTime(createdAt)
+		if err != nil {
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network link creation time: %w", err)), rows)
+		}
+		link.UpdatedAt, err = parseTime(updatedAt)
+		if err != nil {
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network link update time: %w", err)), rows)
+		}
+		links = append(links, link)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("close network link rows: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read network links: %w", err)
+	}
+	return links, nil
+}
+
+func insertNetworkLink(ctx context.Context, r sqlRunner, link domain.NetworkLink) error {
+	_, err := r.ExecContext(ctx, `INSERT INTO network_links (
+id, network_id, external_interface, bridge, mtu, owner_stack, desired_state,
+operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		link.ID, link.NetworkID, link.ExternalInterface, link.Bridge, link.MTU,
+		link.OwnerStack, string(link.DesiredState), string(link.OperationState),
+		formatTime(link.CreatedAt), formatTime(link.UpdatedAt))
+	return err
+}
+
 func listImages(ctx context.Context, r sqlRunner) ([]domain.Image, error) {
 	rows, err := r.QueryContext(ctx, `SELECT v.id, v.name, v.version, a.hash,
 a.disk_path, a.format, a.arch, a.cpus, a.memory_mib, a.boot_once_network, a.ssh_user,

@@ -17,10 +17,12 @@ import (
 )
 
 type recordingCommandRunner struct {
-	specs  []subprocess.Spec
-	failAt int
-	err    error
-	faults map[int]error
+	specs       []subprocess.Spec
+	failAt      int
+	err         error
+	faults      map[int]error
+	outputs     [][]byte
+	outputIndex int
 }
 
 type validatingCommandRunner struct{}
@@ -81,7 +83,103 @@ func (r *recordingCommandRunner) Output(_ context.Context, spec subprocess.Spec)
 	if len(r.specs) == r.failAt {
 		return nil, r.err
 	}
-	return nil, nil
+	if r.outputIndex >= len(r.outputs) {
+		return nil, nil
+	}
+	output := r.outputs[r.outputIndex]
+	r.outputIndex++
+	return output, nil
+}
+
+func TestHostNetworkLinkObservationAndMutationCommands(t *testing.T) {
+	links := []byte(`[
+{"ifname":"admin0","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"veth"},"addr_info":[{"family":"inet6","local":"fe80::1","scope":"link"}]},
+{"ifname":"vmxexport","ifalias":"vm-export:export-id","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"veth"}}
+]`)
+	routes := []byte(`[{"dst":"fe80::/64","dev":"admin0"}]`)
+	runner := &recordingCommandRunner{outputs: [][]byte{links, nil, routes}}
+	client := &Live{runner: runner}
+	link := HostNetworkLink{Bridge: "vmllink", Alias: "vm-network-link:link-id", ExternalInterface: "admin0", ExportInterface: "vmxexport", ExportAlias: "vm-export:export-id", MTU: 1500}
+	if err := client.EnsureHostNetworkLink(t.Context(), link); err != nil {
+		t.Fatal(err)
+	}
+	joined := make([]string, 0, len(runner.specs))
+	for _, spec := range runner.specs {
+		joined = append(joined, spec.Executable+" "+strings.Join(spec.Arguments, " "))
+	}
+	all := strings.Join(joined, "\n")
+	for _, want := range []string{
+		"ip link add name vmllink type bridge",
+		"ip link set dev vmllink alias vm-network-link:link-id",
+		"ip link set dev vmllink mtu 1500 up",
+		"ip link set dev vmxexport master vmllink",
+		"ip link set dev admin0 master vmllink",
+	} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("link commands missing %q:\n%s", want, all)
+		}
+	}
+}
+
+func TestHostNetworkLinkRejectsNumberedExternalInterfaceBeforeMutation(t *testing.T) {
+	links := []byte(`[
+{"ifname":"admin0","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"veth"},"addr_info":[{"family":"inet","local":"192.0.2.10","scope":"global"}]},
+{"ifname":"vmxexport","ifalias":"vm-export:export-id","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"veth"}}
+]`)
+	runner := &recordingCommandRunner{outputs: [][]byte{links, nil, nil}}
+	client := &Live{runner: runner}
+	err := client.EnsureHostNetworkLink(t.Context(), HostNetworkLink{Bridge: "vmllink", Alias: "vm-network-link:link-id", ExternalInterface: "admin0", ExportInterface: "vmxexport", ExportAlias: "vm-export:export-id", MTU: 1500})
+	var conflict *HostNetworkLinkConflictError
+	if !errors.As(err, &conflict) || conflict.Detail != "external interface has an address or route" {
+		t.Fatalf("EnsureHostNetworkLink() error = %v", err)
+	}
+	if len(runner.specs) != 3 {
+		t.Fatalf("commands = %#v, want observation only", runner.specs)
+	}
+}
+
+func TestHostNetworkLinkRollsBackBridgeWhenOwnershipAliasFails(t *testing.T) {
+	links := []byte(`[
+{"ifname":"admin0","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"veth"}},
+{"ifname":"vmxexport","ifalias":"vm-export:export-id","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"veth"}}
+]`)
+	aliasErr := errors.New("cannot set bridge alias")
+	runner := &recordingCommandRunner{outputs: [][]byte{links, nil, nil}, failAt: 5, err: aliasErr}
+	client := &Live{runner: runner}
+	err := client.EnsureHostNetworkLink(t.Context(), HostNetworkLink{Bridge: "vmllink", Alias: "vm-network-link:link-id", ExternalInterface: "admin0", ExportInterface: "vmxexport", ExportAlias: "vm-export:export-id", MTU: 1500})
+	if !errors.Is(err, aliasErr) {
+		t.Fatalf("EnsureHostNetworkLink() error = %v", err)
+	}
+	last := runner.specs[len(runner.specs)-1]
+	if last.Operation != "rollback host network link bridge" || strings.Join(last.Arguments, " ") != "link delete vmllink" {
+		t.Fatalf("rollback command = %#v", last)
+	}
+}
+
+func TestHostNetworkLinkRemovalPreservesExternalInterface(t *testing.T) {
+	links := []byte(`[
+{"ifname":"admin0","master":"vmllink","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"veth"}},
+{"ifname":"vmxexport","ifalias":"vm-export:export-id","master":"vmllink","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"veth"}},
+{"ifname":"vmllink","ifalias":"vm-network-link:link-id","flags":["UP"],"mtu":1500,"link_type":"ether","linkinfo":{"info_kind":"bridge"}}
+]`)
+	runner := &recordingCommandRunner{outputs: [][]byte{links, nil, nil}}
+	client := &Live{runner: runner}
+	link := HostNetworkLink{Bridge: "vmllink", Alias: "vm-network-link:link-id", ExternalInterface: "admin0", ExportInterface: "vmxexport", ExportAlias: "vm-export:export-id", MTU: 1500}
+	if err := client.RemoveHostNetworkLink(t.Context(), link); err != nil {
+		t.Fatal(err)
+	}
+	all := ""
+	for _, spec := range runner.specs {
+		all += spec.Executable + " " + strings.Join(spec.Arguments, " ") + "\n"
+	}
+	for _, want := range []string{"ip link set dev admin0 nomaster", "ip link set dev vmxexport nomaster", "ip link delete vmllink"} {
+		if !strings.Contains(all, want) {
+			t.Fatalf("removal commands missing %q:\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "link delete admin0") {
+		t.Fatalf("external interface was deleted:\n%s", all)
+	}
 }
 
 func TestLiveOwnsBridgeAndTapCommandConstruction(t *testing.T) {

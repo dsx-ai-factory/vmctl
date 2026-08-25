@@ -42,6 +42,7 @@ qualification and is published. The remaining release gates are explicit in the
 - [Readiness and health](health-probes.md) covers probe registration,
   transports, and observations.
 - [Port publishing](port-publishing.md), [network exports](network-exports.md),
+  [managed network links](network-links.md),
   [dynamic network attachments](dynamic-network-attachments.md), and
   [cross-host lab networks](cross-node-networks.md) cover machine, host, and
   heterogeneous-lab connectivity.

@@ -31,7 +31,7 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 		Disk:    disk.NewCloner(toolqemuimg.NewLive()),
 		Network: func(store *state.Store) NetworkRuntime {
 			services := network.NewRuntimeServices(store)
-			return NetworkRuntime{Attachments: services.Attachments, Exports: services.Exports, Pairs: services.Pairs}
+			return NetworkRuntime{Attachments: services.Attachments, Exports: services.Exports, Links: services.Links, Pairs: services.Pairs}
 		},
 		Reconciler: func(store *state.Store, manager network.Manager) ReconcileRuntime {
 			var observers []reconcile.RuntimeObserver

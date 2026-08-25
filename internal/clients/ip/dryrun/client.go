@@ -43,14 +43,25 @@ type Namespace struct {
 }
 
 type Client struct {
-	mu         sync.Mutex
-	now        time.Time
-	nextPID    int
-	actions    []toolip.Action
-	namespaces map[int]Namespace
-	exports    map[string]exportState
-	faults     []Fault
-	calls      map[toolip.Operation]int
+	mu             sync.Mutex
+	now            time.Time
+	nextPID        int
+	actions        []toolip.Action
+	namespaces     map[int]Namespace
+	exports        map[string]exportState
+	hostInterfaces map[string]HostInterface
+	hostLinks      map[string]toolip.HostNetworkLink
+	faults         []Fault
+	calls          map[toolip.Operation]int
+}
+
+type HostInterface struct {
+	Name   string
+	Kind   string
+	MTU    int
+	Up     bool
+	HasL3  bool
+	Master string
 }
 
 type exportState struct {
@@ -65,12 +76,32 @@ var _ toolip.Client = (*Client)(nil)
 
 func New() *Client {
 	return &Client{
-		now:        time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
-		nextPID:    4242,
-		namespaces: make(map[int]Namespace),
-		exports:    make(map[string]exportState),
-		calls:      make(map[toolip.Operation]int),
+		now:            time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
+		nextPID:        4242,
+		namespaces:     make(map[int]Namespace),
+		exports:        make(map[string]exportState),
+		hostInterfaces: make(map[string]HostInterface),
+		hostLinks:      make(map[string]toolip.HostNetworkLink),
+		calls:          make(map[toolip.Operation]int),
 	}
+}
+
+func (c *Client) AddHostInterface(iface HostInterface) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if iface.Kind == "" {
+		iface.Kind = "veth"
+	}
+	if iface.MTU == 0 {
+		iface.MTU = 1500
+	}
+	c.hostInterfaces[iface.Name] = iface
+}
+
+func (c *Client) HostInterfaces() map[string]HostInterface {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cloneMap(c.hostInterfaces)
 }
 
 func (c *Client) SetNextPID(pid int) {
@@ -373,6 +404,116 @@ func (c *Client) HideExport(ctx context.Context, hostInterface string) error {
 			return err
 		}
 		delete(c.exports, hostInterface)
+		return fault.at(AfterEffect)
+	})
+}
+
+func (c *Client) ObserveHostNetworkLink(ctx context.Context, link toolip.HostNetworkLink) (toolip.HostNetworkLinkObservation, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return toolip.HostNetworkLinkObservation{}, err
+	}
+	fault := c.begin(toolip.OperationObserveHostNetworkLink, 0, "", link.Bridge)
+	if err := fault.at(BeforeEffect); err != nil {
+		return toolip.HostNetworkLinkObservation{}, err
+	}
+	observed := c.observeHostNetworkLinkLocked(link)
+	return observed, fault.at(AfterEffect)
+}
+
+func (c *Client) observeHostNetworkLinkLocked(link toolip.HostNetworkLink) toolip.HostNetworkLinkObservation {
+	observed := toolip.HostNetworkLinkObservation{}
+	target, targetExists := c.hostInterfaces[link.ExternalInterface]
+	if targetExists {
+		observed.ExternalPresent = true
+		observed.ExternalMaster = target.Master
+	}
+	export, exportExists := c.exports[link.ExportInterface]
+	exportExists = exportExists && export.hostPresent
+	if exportExists {
+		observed.ExportPresent = true
+	}
+	current, bridgeExists := c.hostLinks[link.Bridge]
+	if bridgeExists {
+		observed.BridgePresent = true
+		observed.BridgeOwned = current.Alias == link.Alias
+		if current.ExportInterface == link.ExportInterface && exportExists {
+			observed.ExportMaster = link.Bridge
+		}
+	}
+	switch {
+	case !targetExists:
+		observed.State, observed.Detail = toolip.HostNetworkLinkTargetMissing, "external interface is absent"
+	case target.Kind != "veth" && target.Kind != "physical":
+		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, "external interface is not an Ethernet endpoint"
+	case target.MTU != link.MTU:
+		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, fmt.Sprintf("external interface MTU is %d; expected %d", target.MTU, link.MTU)
+	case !target.Up:
+		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, "external interface is down"
+	case target.HasL3:
+		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, "external interface has an address or route"
+	case target.Master != "" && target.Master != link.Bridge:
+		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, fmt.Sprintf("external interface is attached to master %s", target.Master)
+	case !exportExists:
+		observed.State, observed.Detail = toolip.HostNetworkLinkPartial, "network export interface is absent"
+	case export.spec.Alias != link.ExportAlias || export.spec.MTU != link.MTU:
+		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, "network export identity does not match"
+	case bridgeExists && current != link:
+		observed.State, observed.Detail = toolip.HostNetworkLinkConflict, "bridge ownership or configuration does not match"
+	case bridgeExists && target.Master == link.Bridge:
+		observed.State = toolip.HostNetworkLinkReady
+	case !bridgeExists && target.Master == "":
+		observed.State = toolip.HostNetworkLinkAbsent
+	default:
+		observed.State, observed.Detail = toolip.HostNetworkLinkPartial, "owned bridge membership is incomplete"
+	}
+	return observed
+}
+
+func (c *Client) EnsureHostNetworkLink(ctx context.Context, link toolip.HostNetworkLink) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fault := c.begin(toolip.OperationEnsureHostNetworkLink, 0, "", link.Bridge)
+	return action.Do(ctx, toolip.DescribeOperation(toolip.OperationEnsureHostNetworkLink), func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		observed := c.observeHostNetworkLinkLocked(link)
+		if observed.State == toolip.HostNetworkLinkTargetMissing || observed.State == toolip.HostNetworkLinkConflict {
+			return &toolip.HostNetworkLinkConflictError{Link: link.Bridge, Detail: observed.Detail}
+		}
+		c.hostLinks[link.Bridge] = link
+		target := c.hostInterfaces[link.ExternalInterface]
+		target.Master = link.Bridge
+		c.hostInterfaces[link.ExternalInterface] = target
+		return fault.at(AfterEffect)
+	})
+}
+
+func (c *Client) RemoveHostNetworkLink(ctx context.Context, link toolip.HostNetworkLink) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fault := c.begin(toolip.OperationRemoveHostNetworkLink, 0, "", link.Bridge)
+	return action.Do(ctx, toolip.DescribeOperation(toolip.OperationRemoveHostNetworkLink), func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		current, exists := c.hostLinks[link.Bridge]
+		if exists && current.Alias != link.Alias {
+			return &toolip.HostNetworkLinkConflictError{Link: link.Bridge, Detail: "bridge ownership does not match"}
+		}
+		if target, ok := c.hostInterfaces[link.ExternalInterface]; ok && target.Master == link.Bridge {
+			target.Master = ""
+			c.hostInterfaces[link.ExternalInterface] = target
+		}
+		delete(c.hostLinks, link.Bridge)
 		return fault.at(AfterEffect)
 	})
 }

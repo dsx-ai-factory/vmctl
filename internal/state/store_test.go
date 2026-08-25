@@ -463,8 +463,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 21\n" +
-		"  supported version: 20\n" +
+		"  database version: 22\n" +
+		"  supported version: 21\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -484,7 +484,7 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if version != latestSchemaVersion {
 		t.Fatalf("migration version = %d, want %d", version, latestSchemaVersion)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)
@@ -1081,6 +1081,46 @@ func TestNetworkExportIsUniquePerNetworkAndCascadesOnDestroy(t *testing.T) {
 	}
 	if exports, err := store.ListNetworkExports(t.Context()); err != nil || len(exports) != 0 {
 		t.Fatalf("exports after network destroy = %#v, %v", exports, err)
+	}
+}
+
+func TestNetworkLinkLifecycleUniquenessAndCascade(t *testing.T) {
+	store := MustNew(t.TempDir())
+	now := time.Date(2026, 8, 24, 12, 0, 0, 0, time.UTC)
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, CreatedAt: now}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.NetworkLink{ID: "link-id", NetworkID: network.ID, ExternalInterface: "admin0", Bridge: "vmllink", MTU: 1500, DesiredState: domain.NetworkLinkPresent, OperationState: domain.NetworkLinkApplying, CreatedAt: now, UpdatedAt: now}
+	if err := store.AddNetworkLink(t.Context(), want); err != nil {
+		t.Fatal(err)
+	}
+	want.OperationState = domain.NetworkLinkReady
+	want.UpdatedAt = now.Add(time.Second)
+	if err := store.UpdateNetworkLink(t.Context(), want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.NetworkLink(t.Context(), network.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSONEqual(t, got, want)
+	duplicate := want
+	duplicate.ID, duplicate.Bridge = "other-id", "vmlother"
+	if err := store.AddNetworkLink(t.Context(), duplicate); err == nil {
+		t.Fatal("second link for one network succeeded")
+	}
+	if _, err := store.RemoveNetwork(t.Context(), network.ID); !errors.Is(err, ErrNetworkInUse) || !strings.Contains(err.Error(), "network link remove provisioning") {
+		t.Fatalf("RemoveNetwork() error = %v", err)
+	}
+	if err := store.RemoveNetworkLink(t.Context(), want.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RemoveNetwork(t.Context(), network.ID); err != nil {
+		t.Fatal(err)
+	}
+	if links, err := store.ListNetworkLinks(t.Context()); err != nil || len(links) != 0 {
+		t.Fatalf("links after network destroy = %#v, %v", links, err)
 	}
 }
 

@@ -125,3 +125,8 @@ QCOW virtual size, expands accepted image identities through version 3, and
 indexes parent references. Existing identity-version-1 and identity-version-2
 artifacts become roots with an unknown virtual size of zero. The restrictive
 self-reference retains a parent artifact until its last child is removed.
+
+Migration 21 adds managed network-link intent. Each row uniquely owns one
+managed network, external-interface name, and generated bridge name, with
+separate desired and applying/ready operation state for recovery. Existing
+networks and exports are unchanged and receive no implicit link.

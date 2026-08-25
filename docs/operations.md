@@ -102,6 +102,17 @@ state.
 - Unexport records applying intent, removes the owned host link, releases an
   unused namespace, and saves hidden/ready state. Runtime failure restores the
   previous ready state.
+- Managed-link create first saves present/applying intent, creates its owned
+  export, validates the external interface, converges the aliased bridge and
+  two memberships, and then saves ready state. A repeated identical create
+  reconciles the same identities. Failed initial setup compensates the bridge,
+  export, and intent only when each earlier cleanup succeeds; incomplete
+  cleanup retains intent so retry can still prove ownership.
+- Managed-link removal first saves absent/applying intent, detaches the
+  external interface without deleting it or changing its L3/MTU state, deletes
+  the owned bridge, withdraws and forgets the link-owned export, and finally
+  removes the saved link. Reconcile finishes either saved present or absent
+  intent.
 
 Network observation joins saved networks and exports with fresh bounded
 runtime inspection. Reconciliation never overwrites declared configuration

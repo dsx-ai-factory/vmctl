@@ -153,6 +153,18 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "network":
+		if len(args) == 4 && args[1] == "link" && (args[2] == "create" || args[2] == "inspect" || args[2] == "reconcile" || args[2] == "remove") {
+			response, err := service.Networks(ctx, app.CompletionRequest{})
+			if err != nil {
+				return c.fail(err)
+			}
+			for _, network := range response.Networks {
+				if strings.HasPrefix(network.Name, prefix) || strings.HasPrefix(strings.ToLower(network.ID), strings.ToLower(prefix)) {
+					c.printStdout(network.Name)
+				}
+			}
+			return 0
+		}
 		if len(args) == 4 && args[1] == "pair" && (args[2] == "offer" || args[2] == "accept" || args[2] == "complete") {
 			response, err := service.Networks(ctx, app.CompletionRequest{})
 			if err != nil {

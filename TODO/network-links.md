@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Managed network links to existing L2 interfaces
 
-Status: proposed
+Status: in progress
 
 Priority: HIGH
 
@@ -105,8 +105,9 @@ master is the exact VM-owned bridge saved for this link.
 
 ## Implementation phases
 
-1. Approve the CLI spelling, exact external-interface preconditions, ownership
-   aliases, idempotency, and partial-operation states.
+1. Implement the approved `link create` spelling with exact-pair idempotency,
+   Ethernet target validation, benign IPv6 link-local tolerance,
+   `vm-network-link:<id>` bridge aliases, and explicit applying/ready states.
 2. Add durable link state and migration with uniqueness and ownership
    invariants, leaving all existing exports unchanged.
 3. Add typed Linux interface and bridge observations and mutations through the
@@ -171,15 +172,7 @@ master is the exact VM-owned bridge saved for this link.
 
 ## Unresolved decisions
 
-- Whether the command is `link create` or an idempotent `link ensure` and what
-  identical repeated creation prints.
-- Which external interface types are initially accepted and whether an existing
-  Linux bridge may be selected directly.
-- Whether IPv6 link-local addresses are rejected, disabled, or ignored on a
-  transit interface.
-- The exact alias format and durable operation phases for the generated bridge.
 - Whether capability-bearing `stack serve` instances isolate link privileges
   from unrelated daemon command workers.
 - Whether an imperative link may coexist with a network pair or any future
   multi-export capability.
-

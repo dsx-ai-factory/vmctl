@@ -14,8 +14,8 @@ fabric Ethernet segments as the NICo DHCP, PXE, and API pods through Multus.
 command remains `vm`.
 
 The design composes the accepted [`vm` runtime daemon](runtime-daemon.md) and
-[network export](network-exports.md) contracts with operator-owned Kubernetes
-and CNI plumbing. The repository does not currently ship a `vm` container
+[managed network link](network-links.md) contracts with operator-owned
+Kubernetes and CNI plumbing. The repository does not currently ship a `vm` container
 image, Kubernetes controller, supervisor, or ready-to-apply manifests. The YAML
 and lifecycle below specify what that integration must provide; they do not add
 Kubernetes behavior to `vm` or change the stack YAML schema.
@@ -37,14 +37,14 @@ vmctl pod network namespace                         node network namespace
      |                                                        |
  vm managed bridge                                           |
      |                                                        |
- exported veth -- podbr-admin -- admin-uplink ==== nico-vm-admin
+ exported veth -- VM-owned link bridge -- admin-uplink ==== nico-vm-admin
                                                        Linux bridge
 
  guest TAPs
      |
  vm managed bridge
      |
- exported veth -- podbr-fabric -- fabric-uplink == nico-vm-fabric
+ exported veth -- VM-owned link bridge -- fabric-uplink == nico-vm-fabric
                                                        Linux bridge
 
  pod eth0 ----------------------------------------- primary cluster CNI
@@ -64,15 +64,15 @@ Multus transit attachment.
 
 A pod network namespace is not limited to its primary `eth0`. Multus can add a
 secondary veth whose node end is a port on an existing Linux bridge and whose
-pod end is named explicitly. A bridge created inside the pod can then join that
-secondary interface to the host-facing side of a `vm network export`.
+pod end is named explicitly. `vm network link create` then joins that secondary
+interface to the managed network through a VM-owned bridge and stable export.
 
 This arrangement keeps the boundaries separate:
 
 - `eth0` remains the pod's cluster-management and default-route interface;
 - `admin-uplink` carries only the NICo admin, DHCP, and PXE broadcast domain;
 - `fabric-uplink` carries only the NICo fabric broadcast domain;
-- `podbr-admin` and `podbr-fabric` are unnumbered L2 switches; and
+- each generated VM-owned link bridge is an unnumbered L2 switch; and
 - the VM-managed bridges and TAPs remain owned by `vm`.
 
 The stock Multus `host-device` pattern is not suitable for these two pod
@@ -258,10 +258,10 @@ on a dedicated lab node.
 ## Process and privilege split
 
 Ordinary lifecycle commands and the daemon must run as one dedicated,
-non-root VM owner. Only network export and pod-bridge manipulation run with
+non-root VM owner. Only managed network-link operations run with
 `CAP_NET_ADMIN`. In a single-container implementation, a root supervisor can
 launch the daemon and lifecycle commands under the VM owner's UID and use a
-real `sudo vm network export` transition for the privileged operation. Running
+real `sudo vm network link` transition for the privileged operation. Running
 every `vm` command as root would bypass the intended per-user command and state
 ownership boundary.
 
@@ -283,48 +283,35 @@ lab.
 
 The supervisor owns this order:
 
-1. Verify `admin-uplink` and `fabric-uplink` exist, carry no L3 configuration,
-   have the expected MTU, and are not the pod's default route.
+1. Wait for `admin-uplink` and `fabric-uplink` to be created by CNI.
 2. Start the full `vm daemon` as the VM owner and wait for
    `$XDG_RUNTIME_DIR/vm/daemon.sock`.
 3. Resolve or create the managed `bmc-admin` and `fabric` networks with the
    expected MTU.
-4. Export both managed networks with the privileged boundary and read each
-   `.host_interface` from `vm network export --format json`.
-5. Idempotently create `podbr-admin` and `podbr-fabric`. Enslave each Multus
-   uplink and corresponding export interface to the correct pod bridge, then
-   bring all links up.
-6. Run `vm stack up -f /etc/vm-lab/vm.yaml` as the VM owner only after both L2
+4. Run `sudo vm network link create --interface admin-uplink bmc-admin` and the
+   corresponding `fabric-uplink` command. The command validates the interface,
+   creates the stable export and owned bridge, and converges both memberships.
+5. Run `vm stack up -f /etc/vm-lab/vm.yaml` as the VM owner only after both L2
    paths are ready.
-7. Report pod readiness only after the requested VM and network checks pass.
+6. Report pod readiness only after the requested VM and network checks pass.
 
 In this deployment, the export's `host_interface` name is relative to the
 process that runs the privileged command. Because that process is inside the
 runtime container, the interface appears in the pod network namespace rather
 than the node network namespace.
 
-The essential bridge operation for the admin path is conceptually:
+The complete managed operation for the admin path is:
 
 ```sh
-# Run as the VM owner; sudo supplies only the export's CAP_NET_ADMIN boundary.
-export_json=$(sudo vm --state-dir /var/lib/vm \
-  network export --format json bmc-admin)
-export_interface=$(printf '%s' "$export_json" | jq -r .host_interface)
-
-# Run idempotently with CAP_NET_ADMIN and validate any existing objects first.
-ip link add name podbr-admin type bridge
-ip link set dev podbr-admin up
-ip link set dev admin-uplink mtu 1500 up
-ip link set dev "$export_interface" mtu 1500 up
-ip link set dev admin-uplink master podbr-admin
-ip link set dev "$export_interface" master podbr-admin
+sudo vm --state-dir /var/lib/vm network link create \
+  --interface admin-uplink bmc-admin
 ```
 
-Production code must treat `File exists` as success only after checking that
-the existing object is the expected bridge or attachment. It must also detach
-a stale interface from the wrong master before failing with actionable
-context; the abbreviated shell above is topology documentation, not an
-entrypoint implementation.
+The command accepts only an up, unnumbered Ethernet target at the managed
+network's MTU. It tolerates automatic IPv6 link-local state but rejects other
+addresses, routes, or masters without rewriting them. A repeated identical
+create is an idempotent reconcile; an incompatible existing object is a
+structured conflict.
 
 For race-free first boot, the two shared networks should be operator-owned
 external networks rather than stack-owned networks. This uses the existing
@@ -340,10 +327,10 @@ networks:
     name: fabric
 ```
 
-The supervisor can then create and export them before starting any guest.
+The supervisor can then create and link them before starting any guest.
 Private `host-link-N` networks can remain stack-owned. An unchanged stack that
 owns `bmc-admin` and `fabric` must run `stack up` once to create them before
-they can be exported, so its first guests may begin DHCP before the L2 path is
+they can be linked, so its first guests may begin DHCP before the L2 path is
 complete and rely on client retries. Do not describe that ordering as
 deterministic PXE startup.
 
@@ -354,10 +341,9 @@ On normal termination, the supervisor must:
 1. fail readiness so no automation treats the runtime as healthy;
 2. run `vm stack stop -f /etc/vm-lab/vm.yaml` as the VM owner and allow guests
    their configured shutdown window;
-3. detach the export interfaces from the pod-local bridges;
-4. run `sudo vm --state-dir /var/lib/vm network unexport` for each exported
+3. run `sudo vm --state-dir /var/lib/vm network link remove` for each linked
    shared network; and
-5. stop the daemon and exit.
+4. stop the daemon and exit.
 
 The supervisor must not delete `admin-uplink` or `fabric-uplink`; kubelet and
 Multus own those interfaces. Pod-local bridges disappear with the pod network
@@ -365,9 +351,9 @@ namespace.
 
 An abrupt pod or node failure kills the QEMU processes and removes the pod
 network namespace and CNI veths. The PVC preserves `vm` state, images, and disk
-overlays. On restart, the daemon and next command reconcile durable intent with
-the missing runtime, the supervisor recreates both exports and pod bridges, and
-then `stack up` restores the guests. This is crash recovery, not live
+overlays. On restart, the daemon and `vm network link reconcile` rebuild the
+saved exports and owned bridges after the CNI target names reappear, and then
+`stack up` restores the guests. This is crash recovery, not live
 migration: all guests in the pod share one failure and restart domain.
 
 ## L2 and NICo constraints
@@ -397,9 +383,9 @@ Before relying on the design for PXE, verify all of the following:
 
 1. The runtime pod has primary `eth0`, `admin-uplink`, and `fabric-uplink`, and
    only `eth0` owns the default route.
-2. `podbr-admin` contains exactly the admin uplink and `bmc-admin` export;
-   `podbr-fabric` contains exactly the fabric uplink and `fabric` export.
-3. `vm network inspect` reports both exports present with the expected MTU.
+2. `vm network link inspect bmc-admin` and its fabric equivalent report
+   `ready`, the intended external interface, and the expected MTU.
+3. Each VM-owned link bridge contains exactly its uplink and saved export.
 4. After guest traffic, the node bridge forwarding database learns each guest
    MAC behind the runtime pod's CNI veth, not behind the NICo pod port.
 5. A guest DHCP exchange is visible at the intended NICo relay or server, and

@@ -34,6 +34,7 @@ type AttachmentService struct {
 type RuntimeServices struct {
 	Attachments *AttachmentService
 	Exports     *ExportRuntime
+	Links       *LinkRuntime
 	Pairs       *PairRuntime
 }
 
@@ -47,6 +48,7 @@ func NewRuntimeServicesWithClients(store *state.Store, client toolip.Client, wir
 	return RuntimeServices{
 		Attachments: &AttachmentService{namespaceRuntime: runtime},
 		Exports:     &ExportRuntime{namespaceRuntime: runtime},
+		Links:       &LinkRuntime{IP: client},
 		Pairs:       &PairRuntime{namespaceRuntime: runtime, WireGuard: wireguard},
 	}
 }

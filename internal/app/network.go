@@ -25,6 +25,11 @@ type DestroyNetwork func(context.Context, NetworkTargetRequest) (NetworkResponse
 type ExportNetwork func(context.Context, NetworkTargetRequest) (NetworkExportResponse, error)
 type UnexportNetwork func(context.Context, NetworkTargetRequest) (NetworkExportResponse, error)
 type ReconcileNetworks func(context.Context, ReconcileNetworksRequest) (ListNetworksResponse, error)
+type CreateNetworkLink func(context.Context, CreateNetworkLinkRequest) (NetworkLinkResponse, error)
+type ListNetworkLinks func(context.Context, ListNetworkLinksRequest) (ListNetworkLinksResponse, error)
+type InspectNetworkLink func(context.Context, NetworkLinkTargetRequest) (NetworkLinkResponse, error)
+type ReconcileNetworkLink func(context.Context, NetworkLinkTargetRequest) (NetworkLinkResponse, error)
+type RemoveNetworkLink func(context.Context, NetworkLinkTargetRequest) (NetworkLinkResponse, error)
 
 type CreateResolvedNetwork func(context.Context, network.CreationRequest) (domain.Network, error)
 type DestroyResolvedNetwork func(context.Context, network.DestructionRequest) (domain.Network, error)
@@ -33,6 +38,9 @@ type ListObservedNetworks func(context.Context) ([]network.Observation, error)
 type InspectObservedNetwork func(context.Context, string) (network.Observation, error)
 type ReconcileObservedNetworks func(context.Context) ([]network.Observation, error)
 type ExportResolvedNetwork func(context.Context, domain.Network) (network.ExportResult, error)
+type CreateResolvedNetworkLink func(context.Context, domain.Network, string) (network.LinkResult, error)
+type ListResolvedNetworkLinks func(context.Context) ([]network.LinkResult, error)
+type ResolveNetworkLink func(context.Context, string) (network.LinkResult, error)
 
 type NetworkService struct {
 	Create    CreateNetwork
@@ -42,17 +50,31 @@ type NetworkService struct {
 	Export    ExportNetwork
 	Unexport  UnexportNetwork
 	Reconcile ReconcileNetworks
+	Links     NetworkLinkService
+}
+
+type NetworkLinkService struct {
+	Create    CreateNetworkLink
+	List      ListNetworkLinks
+	Inspect   InspectNetworkLink
+	Reconcile ReconcileNetworkLink
+	Remove    RemoveNetworkLink
 }
 
 type NetworkServiceConfig struct {
-	CreateResolved    CreateResolvedNetwork
-	DestroyResolved   DestroyResolvedNetwork
-	Resolve           ResolveNetworkTarget
-	ListObserved      ListObservedNetworks
-	InspectObserved   InspectObservedNetwork
-	ReconcileObserved ReconcileObservedNetworks
-	ExportResolved    ExportResolvedNetwork
-	UnexportResolved  ExportResolvedNetwork
+	CreateResolved        CreateResolvedNetwork
+	DestroyResolved       DestroyResolvedNetwork
+	Resolve               ResolveNetworkTarget
+	ListObserved          ListObservedNetworks
+	InspectObserved       InspectObservedNetwork
+	ReconcileObserved     ReconcileObservedNetworks
+	ExportResolved        ExportResolvedNetwork
+	UnexportResolved      ExportResolvedNetwork
+	CreateLinkResolved    CreateResolvedNetworkLink
+	ListLinksResolved     ListResolvedNetworkLinks
+	InspectLinkResolved   ResolveNetworkLink
+	ReconcileLinkResolved ResolveNetworkLink
+	RemoveLinkResolved    ResolveNetworkLink
 }
 
 type CreateNetworkRequest struct {
@@ -64,6 +86,17 @@ type ListNetworksRequest struct{}
 type ReconcileNetworksRequest struct{}
 
 type NetworkTargetRequest struct {
+	Target string
+}
+
+type CreateNetworkLinkRequest struct {
+	Network   string
+	Interface string
+}
+
+type ListNetworkLinksRequest struct{}
+
+type NetworkLinkTargetRequest struct {
 	Target string
 }
 
@@ -91,13 +124,82 @@ type NetworkExportResponse struct {
 	Observed domain.ExportRuntimeState
 }
 
+type NetworkLinkObservation struct {
+	Network  domain.Network
+	Link     domain.NetworkLink
+	Export   *domain.NetworkExport
+	Observed domain.NetworkLinkRuntimeState
+}
+
+type NetworkLinkResponse struct {
+	Observation NetworkLinkObservation
+}
+
+type ListNetworkLinksResponse struct {
+	Observations []NetworkLinkObservation
+}
+
 func NewNetworkService(config NetworkServiceConfig) NetworkService {
 	service := networkApplication{config: config}
 	return NetworkService{
 		Create: service.create, List: service.list, Inspect: service.inspect,
 		Destroy: service.destroy, Export: service.export, Unexport: service.unexport,
 		Reconcile: service.reconcile,
+		Links: NetworkLinkService{Create: service.createLink, List: service.listLinks,
+			Inspect: service.inspectLink, Reconcile: service.reconcileLink, Remove: service.removeLink},
 	}
+}
+
+func (s networkApplication) createLink(ctx context.Context, request CreateNetworkLinkRequest) (NetworkLinkResponse, error) {
+	if s.config.Resolve == nil || s.config.CreateLinkResolved == nil {
+		return NetworkLinkResponse{}, unavailableNetworkOperation("link create")
+	}
+	resolved, err := s.config.Resolve(ctx, request.Network)
+	if err != nil {
+		return NetworkLinkResponse{}, err
+	}
+	opCtx, cancel := context.WithTimeout(ctx, networkExportTimeout)
+	defer cancel()
+	result, err := s.config.CreateLinkResolved(opCtx, resolved, request.Interface)
+	return NetworkLinkResponse{Observation: networkLinkObservation(result)}, err
+}
+
+func (s networkApplication) listLinks(ctx context.Context, _ ListNetworkLinksRequest) (ListNetworkLinksResponse, error) {
+	if s.config.ListLinksResolved == nil {
+		return ListNetworkLinksResponse{}, unavailableNetworkOperation("link list")
+	}
+	results, err := s.config.ListLinksResolved(ctx)
+	observations := make([]NetworkLinkObservation, 0, len(results))
+	for _, result := range results {
+		observations = append(observations, networkLinkObservation(result))
+	}
+	return ListNetworkLinksResponse{Observations: observations}, err
+}
+
+func (s networkApplication) inspectLink(ctx context.Context, request NetworkLinkTargetRequest) (NetworkLinkResponse, error) {
+	return s.resolveLink(ctx, request.Target, "link inspect", s.config.InspectLinkResolved)
+}
+
+func (s networkApplication) reconcileLink(ctx context.Context, request NetworkLinkTargetRequest) (NetworkLinkResponse, error) {
+	return s.resolveLink(ctx, request.Target, "link reconcile", s.config.ReconcileLinkResolved)
+}
+
+func (s networkApplication) removeLink(ctx context.Context, request NetworkLinkTargetRequest) (NetworkLinkResponse, error) {
+	return s.resolveLink(ctx, request.Target, "link remove", s.config.RemoveLinkResolved)
+}
+
+func (s networkApplication) resolveLink(ctx context.Context, target, operation string, resolve ResolveNetworkLink) (NetworkLinkResponse, error) {
+	if resolve == nil {
+		return NetworkLinkResponse{}, unavailableNetworkOperation(operation)
+	}
+	opCtx, cancel := context.WithTimeout(ctx, networkExportTimeout)
+	defer cancel()
+	result, err := resolve(opCtx, target)
+	return NetworkLinkResponse{Observation: networkLinkObservation(result)}, err
+}
+
+func networkLinkObservation(result network.LinkResult) NetworkLinkObservation {
+	return NetworkLinkObservation{Network: result.Network, Link: result.Link, Export: result.Export, Observed: result.Observed}
 }
 
 type networkApplication struct {

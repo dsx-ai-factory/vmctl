@@ -413,7 +413,7 @@ func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2\nstate schema: 20\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2\nstate schema: 21\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -431,7 +431,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\"],\"stateSchema\":20,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageIdentity\":[2,3],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\"],\"stateSchema\":21,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageIdentity\":[2,3],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -449,7 +449,7 @@ func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2\nstate schema: 20\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2\nstate schema: 21\nimage artifacts: vm.image/v1, vm.image/v2\nimage identities: 2, 3\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -477,6 +477,7 @@ func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 	}{
 		{name: "run", args: []string{"run", "--help"}, want: []string{"vm run", "--ready-timeout", "--network"}},
 		{name: "network create", args: []string{"network", "create", "--help"}, want: []string{"vm network create", "--mtu"}},
+		{name: "network link create", args: []string{"network", "link", "create", "--help"}, want: []string{"vm network link create", "--interface", "--format"}},
 		{name: "stack down", args: []string{"stack", "down", "--help"}, want: []string{"vm stack down", "--remove-orphans"}},
 		{name: "shell", args: []string{"shell", "--help"}, want: []string{"vm shell <machine> [-- <command> [args...]]"}},
 		{name: "logs", args: []string{"logs", "--help"}, want: []string{"vm logs", "--follow"}},
@@ -1429,6 +1430,27 @@ func TestCompletionIncludesNetworkExportCommandsAndNames(t *testing.T) {
 	stdout.Reset()
 	if code := c.Run(t.Context(), []string{"__complete", "network", "export", "pro"}); code != 0 || stdout.String() != "provisioning\n" {
 		t.Fatalf("network name completion = %d, %q", code, stdout.String())
+	}
+}
+
+func TestCompletionIncludesNetworkLinkCommandsAndNames(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	c.Reconciler = nil
+	if err := c.Store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning"}); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.Run(t.Context(), []string{"__complete", "network", "l"}); code != 0 || !strings.Contains(stdout.String(), "link") {
+		t.Fatalf("network link completion = %d, %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"__complete", "network", "link", "r"}); code != 0 || !strings.Contains(stdout.String(), "reconcile") || !strings.Contains(stdout.String(), "remove") {
+		t.Fatalf("network link command completion = %d, %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"__complete", "network", "link", "create", "pro"}); code != 0 || stdout.String() != "provisioning\n" {
+		t.Fatalf("network link target completion = %d, %q", code, stdout.String())
 	}
 }
 

@@ -43,6 +43,7 @@ type testCLI struct {
 	Console           backend.ConsoleOpener
 	Network           vmnetwork.Manager
 	NetworkExports    vmnetwork.ExportManager
+	NetworkLinks      vmnetwork.LinkManager
 	Builder           vmimage.Builder
 	Disk              lifecycle.MachineDisk
 	Dialer            readiness.Dialer
@@ -190,6 +191,10 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 			if exports == nil {
 				exports = c.NetworkExports
 			}
+			links := c.NetworkLinks
+			if links == nil {
+				links = services.Links
+			}
 			if exports == nil {
 				exports = services.Exports
 			}
@@ -197,7 +202,7 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 			if pairs == nil {
 				pairs = services.Pairs
 			}
-			return app.NetworkRuntime{Attachments: attachments, Exports: exports, Pairs: pairs}
+			return app.NetworkRuntime{Attachments: attachments, Exports: exports, Links: links, Pairs: pairs}
 		},
 		Reconciler: func(store *state.Store, manager vmnetwork.Manager) app.ReconcileRuntime {
 			if c.Reconciler == nil {

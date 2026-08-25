@@ -55,6 +55,43 @@ const (
 	ExportRuntimeConflict ExportRuntimeState = "conflict"
 )
 
+type NetworkLinkDesiredState string
+
+const (
+	NetworkLinkPresent NetworkLinkDesiredState = "present"
+	NetworkLinkAbsent  NetworkLinkDesiredState = "absent"
+)
+
+type NetworkLinkOperationState string
+
+const (
+	NetworkLinkReady    NetworkLinkOperationState = "ready"
+	NetworkLinkApplying NetworkLinkOperationState = "applying"
+)
+
+type NetworkLink struct {
+	ID                string                    `json:"id"`
+	NetworkID         string                    `json:"network_id"`
+	ExternalInterface string                    `json:"external_interface"`
+	Bridge            string                    `json:"bridge"`
+	MTU               int                       `json:"mtu"`
+	OwnerStack        string                    `json:"owner_stack,omitempty"`
+	DesiredState      NetworkLinkDesiredState   `json:"desired_state"`
+	OperationState    NetworkLinkOperationState `json:"operation_state"`
+	CreatedAt         time.Time                 `json:"created_at"`
+	UpdatedAt         time.Time                 `json:"updated_at"`
+}
+
+type NetworkLinkRuntimeState string
+
+const (
+	NetworkLinkRuntimeReady         NetworkLinkRuntimeState = "ready"
+	NetworkLinkRuntimeAbsent        NetworkLinkRuntimeState = "absent"
+	NetworkLinkRuntimeTargetMissing NetworkLinkRuntimeState = "target-missing"
+	NetworkLinkRuntimePartial       NetworkLinkRuntimeState = "partial"
+	NetworkLinkRuntimeConflict      NetworkLinkRuntimeState = "conflict"
+)
+
 type NetworkAttachment struct {
 	NICs         []NICAttachment
 	AllowEgress  bool

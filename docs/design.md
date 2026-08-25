@@ -144,8 +144,11 @@ SPDX-License-Identifier: Apache-2.0
   public CLI.
 - `--allow-egress` does not alter the ordinary L2 network and does not place a
   VM on the host's physical LAN.
-- Direct attachment to an administrator-owned host bridge is not supported.
-  Explicit host access uses a managed network export and remains distinct from
+- A VM-owned managed network link may connect one managed network export to
+  one existing administrator- or CNI-owned Ethernet interface. It validates
+  but never deletes, renames, moves, addresses, reroutes, or changes the MTU
+  of that external interface. Directly adopting an administrator-owned bridge
+  remains unsupported. Explicit host access remains distinct from
   host-provided egress.
 - The underlay preserves Ethernet semantics so guests may run overlays such as
   Calico VXLAN. `vm` owns underlay MTU validation and propagation.
@@ -155,6 +158,12 @@ SPDX-License-Identifier: Apache-2.0
   removes host access but preserves that identity. Export and unexport require
   explicit host `CAP_NET_ADMIN`; the CLI never elevates itself. See
   [network-exports.md](network-exports.md).
+- `vm network link create --interface <interface> <network>` composes a stable
+  export with a stable, aliased VM-owned bridge and the selected existing L2
+  interface. Saved presence/absence intent permits explicit reconciliation of
+  missing runtime and interrupted removal. One network and one external
+  interface may each belong to only one link. See
+  [network-links.md](network-links.md).
 
 ## Images and extensibility
 
@@ -218,7 +227,8 @@ SPDX-License-Identifier: Apache-2.0
 
 - `vm setup` registers a user-owned `vm-daemon.service`; the service runs the
   same executable as `vm daemon`. Ordinary VM lifecycle remains unprivileged;
-  host network export and unexport are explicit privileged network actions.
+  host network export, unexport, and managed-link mutations are explicit
+  privileged network actions.
   Explicit root invocations stay in the invoking process because the user
   daemon cannot proxy host capabilities.
 - Detached QEMU processes expose QMP for later commands and remain runtime

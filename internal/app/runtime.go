@@ -82,6 +82,7 @@ type Runtime struct {
 type NetworkRuntime struct {
 	Attachments network.Manager
 	Exports     network.ExportManager
+	Links       network.LinkManager
 	Pairs       pairing.Runtime
 }
 
@@ -187,6 +188,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService)
 		networkResourceService := network.NewNetworkService(store, networkManager)
 		networkExportService := network.NewExportService(store, networkRuntime.Exports)
+		networkLinkService := network.NewLinkService(store, networkRuntime.Links, networkExportService)
 		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile})
 		pairingResourceService := pairing.NewService(store, networkRuntime.Pairs)
 		pairingResourceService.EndpointCheck = dependencies.PairEndpointCheck
@@ -255,11 +257,16 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			Resolve: func(ctx context.Context, target string) (domain.Network, error) {
 				return network.Resolve(ctx, store, target)
 			},
-			ListObserved:      networkObservationService.List,
-			InspectObserved:   networkObservationService.Inspect,
-			ReconcileObserved: networkObservationService.Reconcile,
-			ExportResolved:    networkExportService.Export,
-			UnexportResolved:  networkExportService.Unexport,
+			ListObserved:          networkObservationService.List,
+			InspectObserved:       networkObservationService.Inspect,
+			ReconcileObserved:     networkObservationService.Reconcile,
+			ExportResolved:        networkExportService.Export,
+			UnexportResolved:      networkExportService.Unexport,
+			CreateLinkResolved:    networkLinkService.Create,
+			ListLinksResolved:     networkLinkService.List,
+			InspectLinkResolved:   networkLinkService.Inspect,
+			ReconcileLinkResolved: networkLinkService.Reconcile,
+			RemoveLinkResolved:    networkLinkService.Remove,
 		})
 		pairs := NewPairingService(PairingServiceConfig{
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {

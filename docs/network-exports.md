@@ -75,6 +75,12 @@ The plugin moves the host peer into the pod and returns it on CNI deletion.
 While moved, `vm network inspect default` reports the runtime as `attached`.
 One direct export serves one pod at a time.
 
+When CNI has already created an unnumbered transit interface inside the VM
+runtime's network namespace, use `vm network link create` instead of scripting
+a second bridge around an imperative export. The managed-link workflow owns
+its export and bridge as one recoverable resource; see
+[managed network links](network-links.md).
+
 For multiple pods, attach the exported peer to a host Linux bridge or OVS and
 use the corresponding stock CNI plugin for pod fanout. That bridge and pod
 lifecycle remain operator-owned. Avoid connecting the export back into its
