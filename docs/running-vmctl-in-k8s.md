@@ -15,11 +15,13 @@ command remains `vm`.
 
 The design composes the accepted [`vm` runtime daemon](runtime-daemon.md) and
 [managed network link](network-links.md) contracts with operator-owned
-Kubernetes and CNI plumbing. The repository does not currently ship a `vm`
-container image, Kubernetes controller, supervisor, or ready-to-apply
-manifests. The YAML and lifecycle below specify what that integration must
-provide. Kubernetes-specific fields remain outside stack YAML; format 0.3 only
-names the existing pod-local interfaces that CNI creates.
+Kubernetes and CNI plumbing. The repository ships a focused, runnable
+[MicroK8s reference](../examples/k8s-vm-runtime) with a container recipe,
+supervisor, format 0.3 stack, and manifests. It is an executable topology
+example, not a published production image or Kubernetes controller. The
+operator still owns image publication, scheduling, storage, upgrades, and CNI
+configuration. Kubernetes-specific fields remain outside stack YAML; format
+0.3 only names the existing pod-local interfaces that CNI creates.
 
 ## Result
 
@@ -89,6 +91,21 @@ CNI plugin. `nico-vm-admin` and `nico-vm-fabric` are operator-owned,
 unnumbered node bridges. Create and bring them up before any example helper
 that validates their presence; neither bridge should own an IP address,
 default route, or NAT policy.
+
+Run `vm host setup --apply --skip-deps --user-id 1000` on the node before the
+runtime pod starts. That administrator-owned step authorizes rootless network
+namespace creation for the executable path embedded in the image and grants
+the dedicated VM owner access to the required character devices. Reapply host
+setup when the installed executable path changes.
+
+Host firewall policy must also permit IP frames that are being bridged rather
+than routed. Docker commonly changes the node's `FORWARD` policy to `drop`;
+with bridge netfilter enabled, that blocks DHCP replies even though ARP and MAC
+learning appear healthy. The focused example installs a labeled `physdev`
+accept rule for bridged IPv4 and IPv6 frames and removes it during teardown.
+That rule applies to every Linux bridge on the node, so use the reference only
+on a dedicated lab node. A production operator should provide an equivalently
+transparent policy scoped by its own node firewall implementation.
 
 The Linux bridges named by bridge CNI are node-local. The runtime pod and every
 NICo pod that needs the corresponding L2 segment must therefore run on the same
@@ -243,12 +260,16 @@ spec:
             type: CharDevice
 ```
 
-This is a workload skeleton, not a ready-to-apply manifest. The operator must
-supply the image, PVC, stack configuration, node label, resource requests and
-limits, probes, and supervisor. Capacity must include all guest memory, vCPUs,
-images, overlays, and QEMU overhead because Kubernetes accounts for the group
-as one pod. The image must include `vm`, its runtime dependencies and firmware,
-`iproute2`, and the small amount of tooling used by the supervisor.
+This is the production workload shape. The focused reference provides a
+[ready-to-apply MicroK8s variant](../examples/k8s-vm-runtime/k8s/workloads.yaml)
+and the concrete
+[`vm-k8s-supervisor`](../examples/k8s-vm-runtime/entrypoint.sh). A production
+operator must still supply an immutable published image, storage class, node
+label, resource requests and limits, and site-specific stack configuration.
+Capacity must include all guest memory, vCPUs, images, overlays, and QEMU
+overhead because Kubernetes accounts for the group as one pod. The image must
+include `vm`, its runtime dependencies and firmware, `iproute2`, and the small
+amount of tooling used by the supervisor.
 
 A privileged container is the practical first implementation because it needs
 KVM, TUN/TAP, vhost-vsock, nested network namespaces, and `CAP_NET_ADMIN`. This
@@ -265,6 +286,11 @@ root-owned `vm stack up` would select the wrong per-user command and state
 boundary. A root container supervisor can enter the VM owner's UID while
 retaining that one ambient capability. Running every `vm` command as root
 would bypass the intended ownership boundary.
+
+The reference image provides `vm-as-owner` for `kubectl exec` operations. It
+enters UID 1000 with the device groups observed inside the pod, then contacts
+the same UID's daemon and state. Use that wrapper rather than invoking a
+stateful `vm` command as container root.
 
 A two-container design is possible, but both containers must mount the runtime
 directory, daemon and lifecycle processes must use the same UID, and the pod
@@ -323,6 +349,79 @@ apply is an idempotent reconcile; an incompatible existing object is a
 structured conflict. Adding, removing, or changing link intent on an existing
 stack network requires `stack down`, preventing a live broadcast domain from
 being silently rewired.
+
+## Runnable MicroK8s walkthrough
+
+The focused example uses two guests and a `nico-services` pod that stands in
+for NICo's DHCP-facing interfaces. It exercises the same L2 shape without
+requiring NICo images or site configuration. The example is intentionally
+node-local and uses MicroK8s host-path storage; replace those development
+choices before deploying a production lab.
+
+Prerequisites are a single-node MicroK8s cluster with nested KVM available,
+Docker for building the runtime image, and the current `vm` executable in
+`PATH`. Enable the required add-ons, then create the two operator-owned node
+bridges:
+
+```sh
+sudo microk8s enable dns
+sudo microk8s enable hostpath-storage
+sudo microk8s enable community
+sudo microk8s enable multus
+./examples/k8s-vm-runtime/setup-node.sh
+```
+
+Build the reference runtime image from the current `vm` executable and load it
+into MicroK8s's containerd image store:
+
+```sh
+./examples/k8s-vm-runtime/build-image.sh
+```
+
+Apply the L2-only NetworkAttachmentDefinitions, stack ConfigMap, NICo stand-in,
+PVC, and runtime Deployment. `KUBE_SUDO=1` is useful before the current shell
+has picked up membership in the `microk8s` group:
+
+```sh
+KUBE_SUDO=1 ./examples/k8s-vm-runtime/up.sh
+KUBE_SUDO=1 ./examples/k8s-vm-runtime/verify.sh
+```
+
+The first runtime rollout can take several minutes because the supervisor runs
+`stack build` once and records completion on the PVC before it runs `stack up`.
+Later pod replacements skip the build and reuse that image, its overlays, and
+the saved link identities. A file lock on that PVC serializes terminating and
+replacement supervisors, so only one daemon owns the guests and host vsock IDs
+at a time. Recreate the PVC when intentionally changing the example's image
+build. The verifier checks both guest leases on both transit networks, stable
+link IDs across an identical apply, a private unlinked network, and the node
+bridge forwarding database learning both guest MACs behind one runtime CNI
+port.
+
+Inspect the pod-local ownership boundary directly:
+
+```sh
+pod=$(microk8s kubectl get pod -n vm-system -l app=vmctl \
+  -o jsonpath='{.items[0].metadata.name}')
+microk8s kubectl exec -n vm-system "$pod" -- \
+  vm-as-owner vm --state-dir /var/lib/vm network link list
+```
+
+Exercise replacement recovery and verify the topology again:
+
+```sh
+microk8s kubectl delete pod -n vm-system "$pod" --wait
+microk8s kubectl rollout status deployment/vmctl -n vm-system --timeout=15m
+KUBE_SUDO=1 ./examples/k8s-vm-runtime/verify.sh
+```
+
+The example-owned `run-in-vm.sh` performs this entire sequence on a disposable
+Ubuntu nested-virtualization VM. When finished, remove the example namespace,
+its PVC, and the two exact node bridges:
+
+```sh
+KUBE_SUDO=1 ./examples/k8s-vm-runtime/down.sh
+```
 
 ## Shutdown and recovery
 
