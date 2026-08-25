@@ -55,11 +55,12 @@ capacity and evidence gap remains in the
 - at least 40 GiB of available memory and 100 GiB of thin-provisioned storage
 - an NVCR repository and Docker-compatible credentials for it
 
-## Daily GitHub workflow
+## GitHub workflow
 
 `.github/workflows/l1-acceptance.yml` is configured to run the default matrix
-and the separate reusable-library suite every day from the current `main`
-branch. It also supports manual dispatch.
+and the separate reusable-library suite after every push to `main` and every
+day from the current `main` branch. It also supports manual dispatch and does
+not run for pull requests or merge queue groups.
 Because GitHub's hosted runners do not provide nested KVM or the required
 capacity, an actual run requires a dedicated runner with these labels:
 

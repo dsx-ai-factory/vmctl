@@ -1,9 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-name: Daily L1 acceptance
+name: L1 acceptance
 
 on:
+  push:
+    branches:
+      - main
   schedule:
     - cron: "17 8 * * *"
   workflow_dispatch:
@@ -12,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: daily-l1-acceptance
+  group: l1-acceptance
   cancel-in-progress: false
 
 jobs:
@@ -40,10 +43,10 @@ jobs:
       VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.run_suffix }}
       VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
     steps:
-      - name: Check out main
+      - name: Check out source revision
         uses: actions/checkout@v7
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install Go
