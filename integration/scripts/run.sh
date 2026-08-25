@@ -13,6 +13,13 @@ if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
   validate_selection
   export VM_INTEGRATION_RUN_ID="${VM_INTEGRATION_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
   validate_run_id "$VM_INTEGRATION_RUN_ID"
+  if [[ -z "${VM_INTEGRATION_ACCELERATION:-}" ]]; then
+    if [[ -c /dev/kvm ]]; then
+      export VM_INTEGRATION_ACCELERATION=nested-kvm
+    else
+      export VM_INTEGRATION_ACCELERATION=tcg
+    fi
+  fi
   if integration_test_selected release-install; then
     "$INTEGRATION_DIR/scripts/prepare-release.sh" "$VM_INTEGRATION_RUN_ID"
   fi
@@ -35,7 +42,15 @@ readonly RUN_ROOT="$INTEGRATION_DIR/.work/$RUN_ID"
 readonly RESULTS_DIR="$RUN_ROOT/results"
 readonly VM_VERSION_FILE="$RUN_ROOT/vm-version.json"
 readonly SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-unknown}"
+readonly ACCELERATION="${VM_INTEGRATION_ACCELERATION:-nested-kvm}"
 readonly RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+case "$ACCELERATION" in
+  nested-kvm | tcg) ;;
+  *)
+    printf 'Invalid integration acceleration: %s\n' "$ACCELERATION" >&2
+    exit 2
+    ;;
+esac
 install -d -m 0700 "$RUN_ROOT" "$RESULTS_DIR"
 "$VM_BINARY" version --format json >"$VM_VERSION_FILE"
 
@@ -81,7 +96,7 @@ record_result() {
     --image-identity "$image_identity" \
     --test "$test" \
     --topology "$topology" \
-    --acceleration nested-kvm \
+    --acceleration "$ACCELERATION" \
     --started-at "$started_at" \
     --finished-at "$finished_at" \
     --result "$result" \
@@ -207,7 +222,7 @@ run_base() {
   fi
   if [[ "$status" == 0 ]]; then
     "$VM_BINARY" --state-dir "$state_dir" shell l1 -- \
-      sh -ceu 'test -c /dev/kvm; test -r /dev/kvm; test -w /dev/kvm; test -c /dev/vhost-vsock; grep -Eq "(vmx|svm)" /proc/cpuinfo' || status=$?
+      sh -ceu 'test -c /dev/vhost-vsock' || status=$?
   fi
   if [[ "$status" != 0 ]]; then
     record_result "$base" "$base_reference" "$base_identity" _base nested-l2 \

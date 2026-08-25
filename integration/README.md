@@ -14,7 +14,7 @@ model and the guest-transparent L2 boundary between independently managed
 hosts.
 
 ```text
-dedicated Linux runner
+NVIDIA nv-cpu-general Linux runner
 └── non-root launcher container
     ├── Debian, Ubuntu, or Rocky L1 host
     │   ├── VMs owned by tests/simple-pxe
@@ -45,11 +45,9 @@ evidence contract.
 
 ## Requirements
 
-- Linux with nested KVM enabled
+- Linux amd64; KVM is preferred, but QEMU TCG is accepted when it is unavailable
 - Docker
-- `just`
-- `vm` available in `PATH`
-- `vm host setup --development --apply` completed for that executable
+- `sudo` for the workflow's repository-binary AppArmor authorization
 - at least 40 GiB of available memory and 100 GiB of thin-provisioned storage
 - an NVCR repository and Docker-compatible credentials for it
 
@@ -59,12 +57,20 @@ evidence contract.
 and the separate reusable-library suite after every push to `main` and every
 day from the current `main` branch. It also supports manual dispatch and does
 not run for pull requests or merge queue groups.
-Because GitHub's hosted runners do not provide nested KVM or the required
-capacity, an actual run requires a dedicated runner with these labels:
+The repository is enrolled in NVIDIA's `nv-cpu-general` runner group. The
+workflow selects this group and its 64 GiB amd64 runner label:
 
 ```text
-self-hosted, linux, x64, vm-l1
+group: nv-cpu-general
+label: linux-amd64-cpu16
 ```
+
+The smaller `linux-amd64-cpu8` runner has 32 GiB and cannot satisfy the 40 GiB
+acceptance minimum. Before checkout or credential access, the workflow proves
+the selected runner is x86_64, exposes vhost-vsock and TUN, has the required
+available memory and storage, and can use Docker. It records `nested-kvm` when
+the runner exposes `/dev/kvm` and `tcg` otherwise. AWS nested virtualization
+therefore improves execution speed but is not an acceptance prerequisite.
 
 Configure the repository or organization with:
 
@@ -75,20 +81,20 @@ Configure the repository or organization with:
 | `NVCR_USERNAME` | Actions secret | Docker-compatible NVCR username |
 | `NVCR_API_KEY` | Actions secret | Docker-compatible NVCR token or API key |
 
-The runner must satisfy the requirements above and have its selected
-development executable authorized by `vm host setup --development --apply`.
-The workflow creates an isolated Docker configuration, logs in through
-standard input, never prints the credential, logs out even after failure, and
-removes its exact per-run state directory. The shared Packer download and
-plugin caches remain on the runner intentionally.
+After checkout, the workflow installs `just`, builds the repository binary, and
+runs `just setup-dev` to authorize that exact checkout for rootless networking.
+It then creates an isolated Docker configuration, logs in through standard
+input, never prints the credential, logs out even after failure, and removes
+its exact per-run state directory. Packer download and plugin caches are scoped
+to the ephemeral job workspace.
 
 The launcher container is deliberately privileged and AppArmor-unconfined so
-it can access KVM, TUN, and vhost-vsock. Run it only on a dedicated acceptance
-worker. Ubuntu's host-level unprivileged-user-namespace policy still applies,
-so the repository is mounted at the same absolute path inside the launcher.
-That preserves the exact executable attachment installed by
-`vm host setup --development`; mounting it as `/workspace` would bypass the
-attachment and break rootless networking.
+it can access KVM, TUN, and vhost-vsock. Run it only on the isolated ephemeral
+acceptance worker. Ubuntu's host-level unprivileged-user-namespace policy still
+applies, so the repository is mounted at the same absolute path inside the
+launcher. That preserves the exact executable attachment installed by
+`just setup-dev`; mounting it as `/workspace` would bypass the attachment and
+break rootless networking.
 
 The physical host's Docker credential directory is mounted read-only.
 Credentials are used only by `vm image push` and `vm image pull`; they are not
@@ -252,13 +258,14 @@ the default `test-full` selection, while ordinary cases may consume library
 images. `simple-pxe` does so to prove the shared DHCP, NAT, and PXE recipes in
 a complete installer flow.
 
-The library suite is accepted green on its Ubuntu 26.04 nested runner. The
-arm64 root builds and boots under QEMU 10 TCG with the portable `cortex-a72`
-CPU, while the amd64 root and capability images use nested KVM. Both roots
-prove Ubuntu's runtime-generated `sshd-vsock.socket`; the suite also proves the
-five image identities, two-layer capability ancestry, and live DHCP, NAT, PXE,
-DNS, and HTTP contracts. Remaining migration and publication work is tracked
-in the [reusable-library roadmap](../TODO/reusable-image-build-components.md).
+The library suite is accepted green on its Ubuntu 26.04 L1 runner. The arm64
+root builds and boots under QEMU 10 TCG with the portable `cortex-a72` CPU.
+The amd64 root and capability images use nested KVM when the L1 exposes it and
+fall back to TCG otherwise. Both roots prove Ubuntu's runtime-generated
+`sshd-vsock.socket`; the suite also proves the five image identities, two-layer
+capability ancestry, and live DHCP, NAT, PXE, DNS, and HTTP contracts.
+Remaining migration and publication work is tracked in the
+[reusable-library roadmap](../TODO/reusable-image-build-components.md).
 
 Select one or more space-separated bases or tests while diagnosing a failure:
 
@@ -289,11 +296,13 @@ phase, and cleanup result. `manifest.json` uses schema
 embeds the sorted per-cell records. Publication uses a temporary file, file and
 directory sync, and atomic rename.
 
-The record's `acceleration` value describes the outer L1 execution mode. It
-does not claim that every nested L2 guest uses the same accelerator. In the
-library suite, the outer amd64 L1 uses nested KVM while the aarch64 root uses
-TCG; the case validates each root's actual guest ISA from inside that guest.
-Per-L2 acceleration telemetry is not part of the accepted v1 evidence schema.
+The record's `acceleration` value describes the outer L1 execution mode:
+`nested-kvm` when the runner exposes KVM and `tcg` otherwise. It does not claim
+that every nested L2 guest uses the same accelerator. In the library suite,
+the aarch64 root always uses TCG; native amd64 L2 guests use KVM when the L1
+exposes it and fall back to TCG otherwise. The case validates each root's
+actual guest ISA from inside that guest. Per-L2 acceleration telemetry is not
+part of the accepted v1 evidence schema.
 
 Scheduled GitHub runs supply the exact source revision and retain the result
 directory as a workflow artifact for 30 days, including after a failed matrix.

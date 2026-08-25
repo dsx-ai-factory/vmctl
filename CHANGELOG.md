@@ -21,8 +21,9 @@ not part of the core compatibility promise.
   NIC attachment, and guest-transparent two-host WireGuard/VXLAN pairing for
   architecture-native lab placement.
 - Versioned `.vmi` image artifacts with OCI registry transfer.
-- Strict stack formats 0.1 and 0.2, including VM-owned image builds, optional
-  inferred tags, typed build arguments, and explicit build-before-up behavior.
+- Strict stack formats 0.1, 0.2, and 0.3, including VM-owned image builds,
+  optional inferred tags, typed build arguments, explicit build-before-up
+  behavior, and stack-owned links to existing Ethernet interfaces.
 - Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
   DHCP, NAT, and PXE image recipes.
 - Apache-2.0 licensing with NVIDIA copyright notices and enforced SPDX headers
@@ -31,6 +32,24 @@ not part of the core compatibility promise.
   HashiCorp APT repository for required Packer.
 - Host-safe unit, recovery, race, vet, and build gates plus supplemental nested
   L1 product and reusable-library acceptance suites.
+
+### Upgrade and compatibility
+
+- This is the first supported release, so no earlier stable version requires a
+  migration. State created by unreleased development revisions is not a
+  supported upgrade source.
+- Later 1.x state upgrades are forward-only and create a verified owner-only
+  SQLite rollback point before migration. Whole-state-directory recovery
+  remains operator managed.
+
+### Deprecated
+
+- None.
+
+### Security
+
+- No security fixes are carried from an earlier published version because
+  1.0.0 is the initial release. Vulnerability reporting follows `SECURITY.md`.
 
 ### Known limitations
 

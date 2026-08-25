@@ -22,10 +22,8 @@ jobs:
   l1-acceptance:
     name: L1 acceptance (${{ matrix.suite }})
     runs-on:
-      - self-hosted
-      - linux
-      - x64
-      - vm-l1
+      group: nv-cpu-general
+      labels: linux-amd64-cpu16
     timeout-minutes: 720
     strategy:
       fail-fast: false
@@ -43,6 +41,49 @@ jobs:
       VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.run_suffix }}
       VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
     steps:
+      - name: Validate runner hardware
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -m)" != x86_64 ]]; then
+            printf 'L1 acceptance requires x86_64; observed %s.\n' "$(uname -m)" >&2
+            exit 1
+          fi
+          for device in /dev/vhost-vsock /dev/net/tun; do
+            if [[ ! -c "$device" ]]; then
+              printf 'L1 acceptance requires character device %s.\n' "$device" >&2
+              exit 1
+            fi
+          done
+          if [[ -c /dev/kvm ]]; then
+            acceleration=nested-kvm
+          else
+            acceleration=tcg
+            printf 'L1 acceptance runner has no KVM device; using QEMU software emulation.\n' >&2
+          fi
+          printf 'VM_INTEGRATION_ACCELERATION=%s\n' "$acceleration" >> "$GITHUB_ENV"
+          memory_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
+          if [[ ! "$memory_kib" =~ ^[0-9]+$ ]]; then
+            printf 'L1 acceptance could not determine available memory.\n' >&2
+            exit 1
+          fi
+          if (( memory_kib < 40 * 1024 * 1024 )); then
+            printf 'L1 acceptance requires 40 GiB available memory; observed %s KiB.\n' "$memory_kib" >&2
+            exit 1
+          fi
+          storage_bytes=$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4; exit }')
+          if [[ ! "$storage_bytes" =~ ^[0-9]+$ ]]; then
+            printf 'L1 acceptance could not determine available storage.\n' >&2
+            exit 1
+          fi
+          if (( storage_bytes < 100 * 1024 * 1024 * 1024 )); then
+            printf 'L1 acceptance requires 100 GiB available storage; observed %s bytes.\n' "$storage_bytes" >&2
+            exit 1
+          fi
+          command -v docker
+          command -v sudo
+          docker info
+
       - name: Check out source revision
         uses: actions/checkout@v7
         with:
@@ -60,6 +101,9 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
+      - name: Authorize repository binary
+        run: just setup-dev
+
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
@@ -72,10 +116,7 @@ jobs:
           test -n "$VM_INTEGRATION_TAG"
           test -n "$NVCR_USERNAME"
           test -n "$NVCR_API_KEY"
-          command -v docker
           command -v just
-          test -c /dev/kvm
-          docker info
 
       - name: Log in to NVCR
         env:

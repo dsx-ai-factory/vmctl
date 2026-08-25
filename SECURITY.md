@@ -16,8 +16,8 @@ release notes rather than implied indefinitely.
 
 Do not open a public issue for a suspected vulnerability. Use **Report a
 vulnerability** on this repository's Security page to create a private GitHub
-security advisory. If that control is unavailable, open a public issue that
-contains no vulnerability details and asks the maintainer to enable a private
+security advisory. If that control is unavailable, open an issue that contains
+no vulnerability details and asks the maintainer to establish a private
 reporting channel.
 
 Include the affected version and revision from `vm version --format json`, host

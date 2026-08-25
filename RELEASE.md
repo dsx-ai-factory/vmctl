@@ -16,8 +16,10 @@ state.
 
 ## Before tagging
 
-- Confirm `CHANGELOG.md` has a dated entry for the version with migrations,
-  deprecations, security changes, and known limitations.
+- Confirm `CHANGELOG.md` has a complete entry for the intended final version
+  with migrations, deprecations, security changes, and known limitations. A
+  prerelease may retain that entry as `Unreleased`; before the final tag, date
+  the entry and open a new `Unreleased` section above it.
 - Confirm the [compatibility policy](docs/compatibility.md), supported host
   table, [security policy](SECURITY.md), README release status, and installation
   documentation are current.
@@ -33,8 +35,10 @@ state.
   The checked-in `release-install` L1 case automates this flow; retain its result
   manifest from the exact candidate revision.
 - Confirm the worktree contains no uncommitted release changes.
-- Confirm the repository has immutable releases enabled and private
-  vulnerability reporting configured.
+- Confirm the repository has immutable releases enabled and the security
+  reporting route in `SECURITY.md` is available for the repository's current
+  visibility. Enable private vulnerability reporting when GitHub offers it for
+  that visibility.
 
 ## Reproduce artifacts locally
 
@@ -66,7 +70,7 @@ Verify a downloaded archive with both mechanisms:
 
 ```sh
 sha256sum --check SHA256SUMS
-gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R awrenn/vm
+gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R nvidia-dev/vmctl
 ```
 
 ## After publishing
@@ -79,7 +83,8 @@ gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R awrenn/vm
   1.0.
 - Confirm the GitHub release, tag, changelog, archive names, checksum, binary
   metadata, and attestation all identify the same version and revision.
-- Move the changelog heading from `Unreleased` to the release date, then open a
-  new `Unreleased` section for subsequent development.
+- For a final release, confirm the tagged changelog entry carries the release
+  date and a new `Unreleased` section is already open for subsequent
+  development.
 - Retain the required workflow results and release attestation. Scheduled L1
   manifests remain useful supplemental evidence, not a release requirement.

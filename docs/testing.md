@@ -26,8 +26,8 @@ policy, or ambient VM state.
 | Host-safe integration | The internal suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as internal tests | `just test-integration` | Every pull request and `main` push |
 | Race and static | Concurrency diagnostics, gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
-| Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and the two-host lab network boundary inside disposable L1 hosts | Dedicated nested-virtualization worker and disposable L1/L2 machines | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
-| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/NAT/PXE image, including layer ancestry and live service behavior | Ubuntu 26.04 L1 with nested KVM and aarch64 TCG | `just test-library-full` | Every `main` push, daily from `main`, and manual dispatch |
+| Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and the two-host lab network boundary inside disposable L1 hosts | Dedicated amd64 worker using KVM when available and TCG otherwise, plus disposable L1/L2 machines | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
+| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/NAT/PXE image, including layer ancestry and live service behavior | Ubuntu 26.04 L1 with optional KVM and required aarch64 TCG | `just test-library-full` | Every `main` push, daily from `main`, and manual dispatch |
 
 The three canonical suite entrypoints are:
 
@@ -75,9 +75,10 @@ The required GitHub status is **Build and unit tests** in the **Required CI**
 workflow. Repository administrators must add that status to the `main` branch
 ruleset; a workflow file creates a check but cannot by itself prevent a merge.
 The scheduled L1 workflow is deliberately not a merge gate because it is slow,
-depends on a clean nested-KVM CI runner, and validates the integrated system
-rather than deterministic pull-request behavior. The same full default and
-library suites also run for every commit pushed to `main`.
+depends on a clean amd64 CI runner with enough memory and storage, and validates
+the integrated system rather than deterministic pull-request behavior. KVM
+improves its speed, while TCG remains an accepted execution mode. The same full
+default and library suites also run for every commit pushed to `main`.
 
 ## Required layers
 

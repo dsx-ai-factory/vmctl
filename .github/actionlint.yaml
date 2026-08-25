@@ -3,4 +3,4 @@
 
 self-hosted-runner:
   labels:
-    - vm-l1
+    - linux-amd64-cpu16

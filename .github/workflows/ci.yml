@@ -41,6 +41,12 @@ jobs:
       - name: Check workflow tool bootstraps
         run: ./scripts/check-workflow-tool-bootstrap.sh
 
+      - name: Check release publication arguments
+        run: ./scripts/check-release-publish.sh
+
+      - name: Check L1 workflow routing
+        run: ./scripts/check-l1-workflow.sh
+
       - name: Install just
         env:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin

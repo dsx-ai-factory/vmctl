@@ -93,7 +93,7 @@ and build provenance before installing it:
 
 ```sh
 grep 'vm-1.0.0-linux-amd64.tar.gz' SHA256SUMS | sha256sum --check
-gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R awrenn/vm
+gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R nvidia-dev/vmctl
 tar -xzf vm-1.0.0-linux-amd64.tar.gz
 sudo install -m 0755 vm-1.0.0-linux-amd64/vm /usr/local/bin/vm
 vm host deps

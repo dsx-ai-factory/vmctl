@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+
+readonly REPOSITORY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+readonly WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
+readonly RUNNER="$REPOSITORY_DIR/integration/scripts/run.sh"
+readonly LIBRARY="$REPOSITORY_DIR/integration/scripts/lib.sh"
+
+require_line() {
+  local expected=$1
+  if ! grep -Fx -- "$expected" "$WORKFLOW" >/dev/null; then
+    printf 'L1 workflow is missing the required line: %s\n' "$expected" >&2
+    return 1
+  fi
+}
+
+require_text() {
+  local expected=$1
+  if ! grep -F -- "$expected" "$WORKFLOW" >/dev/null; then
+    printf 'L1 workflow is missing the required capability check: %s\n' "$expected" >&2
+    return 1
+  fi
+}
+
+require_line '      group: nv-cpu-general'
+require_line '      labels: linux-amd64-cpu16'
+for capability in 'if [[ -c /dev/kvm ]]' VM_INTEGRATION_ACCELERATION /dev/vhost-vsock /dev/net/tun MemAvailable 'df -PB1'; do
+  require_text "$capability"
+done
+if grep -F -- 'vm-l1' "$WORKFLOW" >/dev/null; then
+  printf 'L1 workflow still targets the retired vm-l1 runner label.\n' >&2
+  exit 1
+fi
+for expected in 'readonly ACCELERATION="${VM_INTEGRATION_ACCELERATION:-nested-kvm}"' '--acceleration "$ACCELERATION"'; do
+  if ! grep -F -- "$expected" "$RUNNER" >/dev/null; then
+    printf 'L1 harness is missing the required acceleration behavior: %s\n' "$expected" >&2
+    exit 1
+  fi
+done
+if ! grep -F -- '--env VM_INTEGRATION_ACCELERATION="${VM_INTEGRATION_ACCELERATION:-}"' "$LIBRARY" >/dev/null; then
+  printf 'L1 launcher does not forward VM_INTEGRATION_ACCELERATION.\n' >&2
+  exit 1
+fi
+
+printf 'L1 workflow runner routing and capability checks are correct.\n'
