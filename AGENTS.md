@@ -67,6 +67,13 @@ SPDX-License-Identifier: Apache-2.0
 - Do not push commits or branches automatically. Run `git push` only when the
   user explicitly asks to push the current work; do not infer permission from
   an earlier request or from permission to commit.
+- Cryptographically sign every commit intended for the `vmctl` remote by using
+  `git commit -S` with the user's configured signing key. Before an authorized
+  push to `vmctl`, verify that every outgoing commit has a valid signature and
+  do not push if any commit is unsigned or has an invalid signature.
+- Do not amend, rebase, or otherwise rewrite unsigned commits merely to add
+  signatures. Report the affected commits and obtain explicit authorization
+  for the required history-rewriting Git operations.
 
 ## Error handling
 
