@@ -8,6 +8,8 @@ readonly REPOSITORY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
 readonly RUNNER="$REPOSITORY_DIR/integration/scripts/run.sh"
 readonly LIBRARY="$REPOSITORY_DIR/integration/scripts/lib.sh"
+readonly ROOTS_DIR="$REPOSITORY_DIR/integration/roots"
+readonly BASES_DIR="$REPOSITORY_DIR/integration/bases"
 
 require_line() {
   local expected=$1
@@ -57,4 +59,16 @@ if ! grep -F -- '--env VM_INTEGRATION_ACCELERATION="${VM_INTEGRATION_ACCELERATIO
   exit 1
 fi
 
-printf 'L1 workflow runner routing and capability checks are correct.\n'
+for template in "$ROOTS_DIR"/*/Image.pkr.hcl "$BASES_DIR"/*/Image.pkr.hcl; do
+  if grep -Eq '^[[:space:]]*accelerator[[:space:]]*=' "$template"; then
+    printf 'L1 image template forces an accelerator instead of allowing KVM/TCG fallback: %s\n' \
+      "$template" >&2
+    exit 1
+  fi
+  if grep -Eq '^[[:space:]]*cpu_model[[:space:]]*=[[:space:]]*"host"' "$template"; then
+    printf 'L1 image template forces the KVM-only host CPU model: %s\n' "$template" >&2
+    exit 1
+  fi
+done
+
+printf 'L1 workflow runner routing, acceleration fallback, and capability checks are correct.\n'

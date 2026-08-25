@@ -25,7 +25,6 @@ source "qemu" "integration_root" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-amd64.img"
   iso_checksum         = "sha256:6e40c07ae715f744f84af0bec76415cc1987dd115b4b8de437818561f01a3733"
   disk_image           = true
-  accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
   disk_size            = "16G"

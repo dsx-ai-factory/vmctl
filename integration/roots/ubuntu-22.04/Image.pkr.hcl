@@ -25,7 +25,6 @@ source "qemu" "integration_root" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/jammy/release/ubuntu-22.04-server-cloudimg-amd64.img"
   iso_checksum         = "sha256:ff271290a23279ce764561dbe2e9c3ec29da899535b571a987c37b47970c2ad9"
   disk_image           = true
-  accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
   disk_size            = "16G"

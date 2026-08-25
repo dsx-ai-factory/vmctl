@@ -96,6 +96,11 @@ tag. Workflow concurrency serializes publication and consumption of the
 mutable tag. Exact release qualification must instead set
 `VM_INTEGRATION_L1_TAG` to an immutable candidate tag.
 
+The L1 image templates leave QEMU acceleration unspecified. Packer therefore
+uses KVM when it is available and falls back to TCG when the image-build runner
+does not expose KVM. The templates also avoid the KVM-only `host` CPU model so
+that the same image inputs work with either accelerator.
+
 The launcher container is deliberately privileged and AppArmor-unconfined so
 it can access KVM, TUN, and vhost-vsock. Run it only on the isolated ephemeral
 acceptance worker. Ubuntu's host-level unprivileged-user-namespace policy still

@@ -25,7 +25,6 @@ source "qemu" "integration_root" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
   iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
   disk_image           = true
-  accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
   disk_size            = "16G"

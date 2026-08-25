@@ -37,7 +37,6 @@ source "qemu" "integration_host" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
-  accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
   use_backing_file     = true
