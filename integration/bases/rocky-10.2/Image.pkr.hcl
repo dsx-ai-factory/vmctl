@@ -46,6 +46,7 @@ source "qemu" "integration_host" {
   vm_name              = "rocky-10.2.qcow2"
   memory               = 4096
   cpus                 = 4
+  cpu_model            = "max"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "15m"

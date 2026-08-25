@@ -71,4 +71,14 @@ for template in "$ROOTS_DIR"/*/Image.pkr.hcl "$BASES_DIR"/*/Image.pkr.hcl; do
   fi
 done
 
+for template in \
+    "$ROOTS_DIR/rocky-10.2/Image.pkr.hcl" \
+    "$BASES_DIR/rocky-10.2/Image.pkr.hcl"; do
+  if ! grep -Eq '^[[:space:]]*cpu_model[[:space:]]*=[[:space:]]*"max"' "$template"; then
+    printf 'Rocky Linux 10 L1 image template does not expose the x86-64-v3 CPU baseline under TCG: %s\n' \
+      "$template" >&2
+    exit 1
+  fi
+done
+
 printf 'L1 workflow runner routing, acceleration fallback, and capability checks are correct.\n'
