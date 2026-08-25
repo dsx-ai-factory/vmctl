@@ -27,7 +27,19 @@ require_text() {
 
 require_line '      group: nv-cpu-general'
 require_line '      labels: linux-amd64-cpu16'
-for capability in 'if [[ -c /dev/kvm ]]' VM_INTEGRATION_ACCELERATION /dev/vhost-vsock /dev/net/tun MemAvailable 'df -PB1'; do
+for capability in \
+    'l1-image-build:' \
+    'needs: l1-image-build' \
+    'NVCR_USERNAME: $oauthtoken' \
+    'NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}' \
+    'VM_INTEGRATION_PUSH_REPLACE: "1"' \
+    'just --justfile integration/Justfile build-push' \
+    'if [[ -c /dev/kvm ]]' \
+    VM_INTEGRATION_ACCELERATION \
+    /dev/vhost-vsock \
+    /dev/net/tun \
+    MemAvailable \
+    'df -PB1'; do
   require_text "$capability"
 done
 if grep -F -- 'vm-l1' "$WORKFLOW" >/dev/null; then

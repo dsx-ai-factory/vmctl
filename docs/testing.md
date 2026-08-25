@@ -78,7 +78,10 @@ The scheduled L1 workflow is deliberately not a merge gate because it is slow,
 depends on a clean amd64 CI runner with enough memory and storage, and validates
 the integrated system rather than deterministic pull-request behavior. KVM
 improves its speed, while TCG remains an accepted execution mode. The same full
-default and library suites also run for every commit pushed to `main`.
+default and library suites also run for every commit pushed to `main`. Changes
+to the L1 image definitions or build harness first rebuild and publish the
+rolling NVCR image set; both suites wait for that publication job. Other pushes,
+scheduled runs, and manual runs consume the currently configured image tag.
 
 ## Required layers
 

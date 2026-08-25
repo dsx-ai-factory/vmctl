@@ -1,6 +1,8 @@
 module github.com/awrenn/vm
 
-go 1.27.0
+go 1.26.0
+
+toolchain go1.26.7
 
 require (
 	github.com/diskfs/go-diskfs v1.9.2

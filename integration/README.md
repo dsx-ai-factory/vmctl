@@ -77,16 +77,24 @@ Configure the repository or organization with:
 | Setting | Kind | Purpose |
 | --- | --- | --- |
 | `NVCR_REPOSITORY` | Actions variable | Repository prefix containing the L1 base artifacts, for example `nvcr.io/example/vm-integration` |
-| `VM_INTEGRATION_L1_TAG` | Actions variable | Immutable tag shared by the published L1 base artifacts |
-| `NVCR_USERNAME` | Actions secret | Docker-compatible NVCR username |
-| `NVCR_API_KEY` | Actions secret | Docker-compatible NVCR token or API key |
+| `VM_INTEGRATION_L1_TAG` | Actions variable | Tag shared by the published L1 base artifacts; continuous `main` testing uses `latest` |
+| `NGC_CLI_API_KEY` | Actions secret | NGC personal API key with pull and push access to the configured repository |
 
 After checkout, the workflow installs `just`, builds the repository binary, and
 runs `just setup-dev` to authorize that exact checkout for rootless networking.
-It then creates an isolated Docker configuration, logs in through standard
-input, never prints the credential, logs out even after failure, and removes
-its exact per-run state directory. Packer download and plugin caches are scoped
-to the ephemeral job workspace.
+It then creates an isolated Docker configuration, logs in as the standard
+`$oauthtoken` NVCR username through standard input, never prints the credential,
+logs out even after failure, and removes its exact per-run state directory.
+Packer download and plugin caches are scoped to the ephemeral job workspace.
+
+For pushes that change the L1 roots, bases, launcher, or build harness, the
+workflow first rebuilds all L1 base artifacts and replaces their shared
+`latest` tag in NVCR. The default and library acceptance jobs depend on that
+publication job, so they never test an older rolling tag after an image-input
+change. Scheduled and manually dispatched runs reuse the currently published
+tag. Workflow concurrency serializes publication and consumption of the
+mutable tag. Exact release qualification must instead set
+`VM_INTEGRATION_L1_TAG` to an immutable candidate tag.
 
 The launcher container is deliberately privileged and AppArmor-unconfined so
 it can access KVM, TUN, and vhost-vsock. Run it only on the isolated ephemeral
@@ -127,8 +135,7 @@ supplied by `vm build`. A first-boot hook replaces that build-time key with the
 ephemeral key of a different acceptance runner, making an NVCR-pulled image
 usable without publishing a shared private key.
 
-Set an immutable tag and the repository that will contain one OCI artifact per
-L1 base:
+Set a tag and the repository that will contain one OCI artifact per L1 base:
 
 ```sh
 export NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration
@@ -136,9 +143,9 @@ export VM_INTEGRATION_TAG=<immutable-tag>
 just --justfile integration/Justfile build-push
 ```
 
-Immutable tags remain the default. For an intentionally mutable tag such as
-`latest`, set `VM_INTEGRATION_PUSH_REPLACE=1` to allow the harness to move an
-existing remote tag after the two-layer check passes.
+Immutable tags remain the default for manual publication. The continuous
+`main` workflow intentionally sets `VM_INTEGRATION_PUSH_REPLACE=1` so it can
+move `latest` after the two-layer check passes.
 
 This publishes:
 

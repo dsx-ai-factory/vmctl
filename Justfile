@@ -3,7 +3,7 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-go_version := "1.27.0"
+go_version := "1.26.7"
 gosec_version := "v2.28.0"
 staticcheck_version := "v0.8.0-rc.1"
 go_os := "linux"

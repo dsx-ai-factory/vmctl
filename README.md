@@ -190,7 +190,7 @@ the ISO authoring support used by the build templates, a root-owned
 `/usr/local/bin/vm`, and the Ubuntu AppArmor/device-access policy needed for
 rootless namespaces and vsock. The AppArmor user-namespace profile is installed
 only when the host provides policy ABI 4.0 (Ubuntu 24.04 and newer); Ubuntu
-22.04 remains supported without that profile. The recipe expects Go 1.27 or
+22.04 remains supported without that profile. The recipe expects Go 1.26 or
 newer to already be installed. On an x86_64 host, optional aarch64 QEMU and
 UEFI firmware are available through `just install-aarch64`; run `just --list`
 for individual recipes.

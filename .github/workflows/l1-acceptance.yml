@@ -19,8 +19,113 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  l1-image-build:
+    name: Build and publish L1 images
+    runs-on:
+      group: nv-cpu-general
+      labels: linux-amd64-cpu16
+    timeout-minutes: 720
+    env:
+      NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
+      NVCR_USERNAME: $oauthtoken
+      VM_INTEGRATION_TAG: ${{ vars.VM_INTEGRATION_L1_TAG }}
+      VM_INTEGRATION_PUSH_REPLACE: "1"
+    steps:
+      - name: Check out source history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect changed image inputs
+        id: changes
+        shell: bash
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          rebuild=false
+          if [[ "$EVENT_NAME" == push ]]; then
+            if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" =~ ^0+$ ]]; then
+              rebuild=true
+            else
+              status=0
+              git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- \
+                .github/workflows/l1-acceptance.yml \
+                integration/Dockerfile \
+                integration/Justfile \
+                integration/bases \
+                integration/roots \
+                integration/scripts/build.sh \
+                integration/scripts/lib.sh || status=$?
+              case "$status" in
+                0) ;;
+                1) rebuild=true ;;
+                *) exit "$status" ;;
+              esac
+            fi
+          fi
+          printf 'rebuild=%s\n' "$rebuild" >> "$GITHUB_OUTPUT"
+
+      - name: Install Go
+        if: steps.changes.outputs.rebuild == 'true'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install just
+        if: steps.changes.outputs.rebuild == 'true'
+        env:
+          INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
+        run: ./install_just.sh
+
+      - name: Authorize repository binary
+        if: steps.changes.outputs.rebuild == 'true'
+        run: just setup-dev
+
+      - name: Isolate Docker credentials
+        if: steps.changes.outputs.rebuild == 'true'
+        run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Validate registry configuration
+        if: steps.changes.outputs.rebuild == 'true'
+        env:
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n "$NVCR_REPOSITORY" ]] || { printf 'Missing GitHub Actions variable NVCR_REPOSITORY.\n' >&2; exit 1; }
+          [[ -n "$VM_INTEGRATION_TAG" ]] || { printf 'Missing GitHub Actions variable VM_INTEGRATION_L1_TAG.\n' >&2; exit 1; }
+          [[ -n "$NGC_CLI_API_KEY" ]] || { printf 'Missing GitHub Actions secret NGC_CLI_API_KEY.\n' >&2; exit 1; }
+
+      - name: Log in to NVCR
+        if: steps.changes.outputs.rebuild == 'true'
+        env:
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+        run: |
+          install -d -m 0700 "$DOCKER_CONFIG"
+          printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
+
+      - name: Build and publish L1 images
+        if: steps.changes.outputs.rebuild == 'true'
+        run: just --justfile integration/Justfile build-push
+
+      - name: Log out of NVCR
+        if: always() && steps.changes.outputs.rebuild == 'true'
+        run: docker logout nvcr.io || true
+
+      - name: Remove Docker credentials
+        if: always() && steps.changes.outputs.rebuild == 'true'
+        run: |
+          case "$DOCKER_CONFIG" in
+            "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;
+            *) printf 'Refusing unsafe Docker-config cleanup: %s\n' "$DOCKER_CONFIG" >&2; exit 1 ;;
+          esac
+
   l1-acceptance:
     name: L1 acceptance (${{ matrix.suite }})
+    needs: l1-image-build
     runs-on:
       group: nv-cpu-general
       labels: linux-amd64-cpu16
@@ -37,6 +142,7 @@ jobs:
             run_suffix: -library
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
+      NVCR_USERNAME: $oauthtoken
       VM_INTEGRATION_TAG: ${{ vars.VM_INTEGRATION_L1_TAG }}
       VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.run_suffix }}
       VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
@@ -109,28 +215,27 @@ jobs:
 
       - name: Validate runner configuration
         env:
-          NVCR_USERNAME: ${{ secrets.NVCR_USERNAME }}
-          NVCR_API_KEY: ${{ secrets.NVCR_API_KEY }}
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
         run: |
-          test -n "$NVCR_REPOSITORY"
-          test -n "$VM_INTEGRATION_TAG"
-          test -n "$NVCR_USERNAME"
-          test -n "$NVCR_API_KEY"
+          set -euo pipefail
+          [[ -n "$NVCR_REPOSITORY" ]] || { printf 'Missing GitHub Actions variable NVCR_REPOSITORY.\n' >&2; exit 1; }
+          [[ -n "$VM_INTEGRATION_TAG" ]] || { printf 'Missing GitHub Actions variable VM_INTEGRATION_L1_TAG.\n' >&2; exit 1; }
+          [[ -n "$NGC_CLI_API_KEY" ]] || { printf 'Missing GitHub Actions secret NGC_CLI_API_KEY.\n' >&2; exit 1; }
           command -v just
 
       - name: Log in to NVCR
         env:
-          NVCR_USERNAME: ${{ secrets.NVCR_USERNAME }}
-          NVCR_API_KEY: ${{ secrets.NVCR_API_KEY }}
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
         run: |
           install -d -m 0700 "$DOCKER_CONFIG"
-          printf '%s' "$NVCR_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
+          printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
 
       - name: Run nested L1 acceptance
+        id: acceptance
         run: just ${{ matrix.command }}
 
       - name: Retain L1 result manifests
-        if: always()
+        if: always() && steps.acceptance.outcome != 'skipped'
         uses: actions/upload-artifact@v7
         with:
           name: l1-results-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
