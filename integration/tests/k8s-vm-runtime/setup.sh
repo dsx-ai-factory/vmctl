@@ -32,9 +32,12 @@ tar -C "$REPOSITORY_DIR" \
   | outer_vm shell kube-host -- tar -C /home/vm -xf -
 
 outer_vm shell kube-host -- sh -ceu '
-  test -c /dev/kvm
   test -c /dev/vhost-vsock
-  grep -Eq "(vmx|svm)" /proc/cpuinfo
+  if test -c /dev/kvm; then
+    grep -Eq "(vmx|svm)" /proc/cpuinfo
+  else
+    printf "k8s-vm-runtime: nested KVM is unavailable; using QEMU software emulation.\n" >&2
+  fi
 
   sudo install -m 0755 /home/vm/build/bin/vm /usr/local/bin/vm
 

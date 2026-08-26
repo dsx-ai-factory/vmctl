@@ -206,9 +206,11 @@ same offer/accept/complete tokens and privileged kernel runtime as separate
 machines without requiring two L1 guests for every test cell.
 
 The `k8s-vm-runtime` case contains an `l1-topology` marker and runs only in its
-focused Ubuntu 24.04 selection because it requires nested KVM. The launcher
+focused Ubuntu 24.04 selection because it is resource-intensive. The launcher
 boots a single L1, copies the current repository binary plus the example and
-library inputs, installs MicroK8s, and deploys the runtime pod.
+library inputs, installs MicroK8s, and deploys the runtime pod. It uses nested
+KVM when `/dev/kvm` is available and otherwise exercises the same path with
+QEMU software emulation.
 Acceptance—not the example—owns the assertion that no systemd manager or
 manager socket exists in that container. It then runs the example's functional
 verifier before and after pod replacement. Select it through the standard L1

@@ -101,7 +101,7 @@ build {
       "vm.cpus"       = "1"
       "vm.memory_mib" = "1024"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "command -v podman; test -x /usr/local/libexec/vm-bmc-virsh; systemctl cat vm-bmc-mock.service >/dev/null"] } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "command -v podman; test -x /usr/local/libexec/vm-bmc-virsh; systemctl cat vm-bmc-mock.service >/dev/null"] } })
     }
   }
 }

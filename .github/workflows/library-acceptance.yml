@@ -60,8 +60,8 @@ jobs:
           just build
           sudo build/bin/vm host deps --install
 
-      - name: Authorize repository binary
-        run: just setup-dev
+      - name: Prepare repository VM host
+        run: sudo build/bin/vm host setup --apply --development --skip-deps --user-id "$(id -u)"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -156,8 +156,8 @@ jobs:
           just build
           sudo build/bin/vm host deps --install
 
-      - name: Authorize repository binary
-        run: just setup-dev
+      - name: Prepare repository VM host
+        run: sudo build/bin/vm host setup --apply --development --skip-deps --user-id "$(id -u)"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -239,8 +239,8 @@ jobs:
           just build
           sudo build/bin/vm host deps --install
 
-      - name: Authorize repository binary
-        run: just setup-dev
+      - name: Prepare repository VM host
+        run: sudo build/bin/vm host setup --apply --development --skip-deps --user-id "$(id -u)"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"

@@ -28,6 +28,12 @@ kube create configmap vmctl-stack -n vm-system \
   --dry-run=client -o yaml | kube apply -f -
 sed "s|image: vm-runtime:dev|image: $image|g" \
   "$example_dir/k8s/workloads.yaml" | kube apply -f -
+if [[ -c /dev/kvm ]]; then
+  kube patch deployment/vmctl -n vm-system --type=strategic \
+    --patch-file "$example_dir/k8s/kvm-patch.yaml"
+else
+  printf 'KVM is unavailable; the runtime pod will use QEMU software emulation.\n' >&2
+fi
 
 kube rollout status deployment/nico-services -n vm-system --timeout=5m
 kube rollout status deployment/vmctl -n vm-system --timeout=30m
