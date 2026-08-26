@@ -277,6 +277,13 @@ and cleanup outcome. The scheduled workflow retains that result directory for
 the library case proves the nested amd64 and aarch64 guest ISAs from inside the
 guests and does not require per-L2 acceleration telemetry.
 
+Direct runtime process reconciliation was accepted at source revision
+`78fab40` by nested-KVM run `direct-runtime-78fab40-20260826-02` on Ubuntu
+22.04. Its `release-install` record and cleanup both passed after rebuilding and
+verifying the release archives, then exercising daemon restart, abrupt daemon
+death and stale-worker pruning, uninstall and reinstall, explicit runtime
+teardown, user-manager teardown, and host reboot without automatic VM restart.
+
 ## Critical contract map
 
 | Contract | Primary tests | Additional evidence |
