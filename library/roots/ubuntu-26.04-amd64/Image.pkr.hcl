@@ -35,7 +35,6 @@ source "qemu" "ubuntu" {
   iso_url              = var.ubuntu_image_url
   iso_checksum         = var.ubuntu_image_checksum
   disk_image           = true
-  accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
   disk_size            = "8G"
