@@ -22,6 +22,7 @@ type Client interface {
 	DeleteBridge(context.Context, int, string) error
 	EnsureTap(context.Context, int, Tap) error
 	DeleteTap(context.Context, int, string) error
+	ObserveTap(context.Context, int, string, string) (TapObservation, error)
 	OpenTap(context.Context, int, string) (*os.File, error)
 	ObserveExport(context.Context, int, Export) (ExportObservation, error)
 	PublishExport(context.Context, int, Export) error
@@ -49,6 +50,12 @@ type Tap struct {
 	Name   string
 	Bridge string
 	MTU    int
+}
+
+type TapObservation struct {
+	NamespaceAlive bool
+	NamespaceOwned bool
+	Present        bool
 }
 
 type Export struct {
@@ -84,6 +91,8 @@ func DescribeOperation(operation Operation) string {
 		return "configure TAP interface"
 	case OperationDeleteTap:
 		return "delete TAP interface"
+	case OperationObserveTap:
+		return "inspect TAP interface"
 	case OperationOpenTap:
 		return "open TAP interface"
 	case OperationPublishExport:
@@ -216,6 +225,7 @@ const (
 	OperationDeleteBridge           Operation = "ip.delete-bridge"
 	OperationEnsureTap              Operation = "ip.ensure-tap"
 	OperationDeleteTap              Operation = "ip.delete-tap"
+	OperationObserveTap             Operation = "ip.observe-tap"
 	OperationOpenTap                Operation = "ip.open-tap"
 	OperationObserveExport          Operation = "ip.observe-export"
 	OperationPublishExport          Operation = "ip.publish-export"

@@ -241,6 +241,22 @@ func TestNamespaceLinkStateUsesWrappedExitStatus(t *testing.T) {
 	}
 }
 
+func TestObserveTapDistinguishesPresentAndAbsentInterface(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		code    string
+		present bool
+	}{{name: "present", code: "0", present: true}, {name: "absent", code: "3"}} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &Live{runner: exitingCommandRunner{code: test.code}}
+			observation, err := client.ObserveTap(t.Context(), os.Getpid(), "", "vmttest")
+			if err != nil || !observation.NamespaceAlive || !observation.NamespaceOwned || observation.Present != test.present {
+				t.Fatalf("ObserveTap() = %#v, %v", observation, err)
+			}
+		})
+	}
+}
+
 func TestMissingHostLinkClassificationDoesNotHideOtherNetworkErrors(t *testing.T) {
 	missing := &net.OpError{Op: "route", Net: "ip+net", Err: errors.New("no such network interface")}
 	if !missingHostLinkError(missing) {

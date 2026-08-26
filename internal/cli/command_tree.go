@@ -115,7 +115,9 @@ func (c *CLI) networkCommand() *urfavecli.Command {
 				return c.networkExport(ctx, command.Args().Slice(), command.String("format"))
 			}, stringOption("format", "text", "output format: text or json")),
 			leaf("unexport", "hide a network export", "<network>", c.networkHide),
-			leaf("reconcile", "reconcile network runtime state", "", c.networkReconcile),
+			commandLeaf("reconcile", "reconcile network runtime state", "", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.networkReconcile(ctx, command.Args().Slice(), command.String("machine"))
+			}, stringOption("machine", "", "reconcile managed NICs for one machine")),
 			leaf("destroy", "destroy a network", "<network>", c.networkDestroy),
 			commandLeaf("attach", "attach a network to a machine", "<network> <machine>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.networkAttach(ctx, command.Args().Slice(), command.String("ip"), command.String("mac"))

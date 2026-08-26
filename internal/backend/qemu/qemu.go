@@ -215,6 +215,53 @@ func (b *Backend) AttachNetwork(ctx context.Context, machine domain.Machine, nic
 	}, nil
 }
 
+func (b *Backend) ObserveNetworkAttachment(ctx context.Context, machine domain.Machine, nic domain.RuntimeNIC) (backend.NetworkAttachmentObservation, error) {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return backend.NetworkAttachmentObservation{}, err
+	}
+	observer, ok := b.tool().(toolqemu.NICObserver)
+	if !ok {
+		return backend.NetworkAttachmentObservation{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine network attachment cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "device ID", Value: nic.DeviceID}},
+			Hint:   "stop and start the machine to reconcile its network attachments",
+		}
+	}
+	observation, err := observer.ObserveNIC(ctx, target, toolqemu.NIC{Slot: nic.Slot, DeviceID: nic.DeviceID, NetdevID: nic.NetdevID})
+	if err != nil {
+		return backend.NetworkAttachmentObservation{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine network attachment cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "device ID", Value: nic.DeviceID}, {Label: "netdev ID", Value: nic.NetdevID}},
+			Hint:   fmt.Sprintf("stop and start %s if the runtime cannot be inspected", machine.Name), Cause: err,
+		}
+	}
+	return backend.NetworkAttachmentObservation{DevicePresent: observation.DevicePresent, NetdevID: observation.NetdevID}, nil
+}
+
+func (b *Backend) RemoveNetworkAttachmentBackend(ctx context.Context, machine domain.Machine, nic domain.RuntimeNIC) error {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return err
+	}
+	cleaner, ok := b.tool().(toolqemu.NICBackendCleaner)
+	if !ok {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine network backend cannot be cleaned up",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "netdev ID", Value: nic.NetdevID}},
+			Hint:   fmt.Sprintf("stop and start %s to reconcile the prepared attachment", machine.Name),
+		}
+	}
+	if err := cleaner.RemoveNICBackend(ctx, target, toolqemu.NIC{Slot: nic.Slot, DeviceID: nic.DeviceID, NetdevID: nic.NetdevID}); err != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine network backend could not be cleaned up",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "netdev ID", Value: nic.NetdevID}},
+			Hint:   fmt.Sprintf("stop and start %s before retrying", machine.Name), Cause: err,
+		}
+	}
+	return nil
+}
+
 func deviceID(slot int) string { return fmt.Sprintf("nic-device-%d", slot) }
 func netdevID(slot int) string { return fmt.Sprintf("nic-netdev-%d", slot) }
 

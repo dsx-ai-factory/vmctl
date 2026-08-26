@@ -227,6 +227,37 @@ func (c *Live) DeleteTap(ctx context.Context, pid int, name string) error {
 	return c.deleteNamespaceLink(ctx, pid, name, "delete TAP interface")
 }
 
+func (c *Live) ObserveTap(ctx context.Context, pid int, owner, name string) (TapObservation, error) {
+	namespace, err := c.ObserveNamespace(pid, owner)
+	if err != nil {
+		return TapObservation{}, err
+	}
+	observation := TapObservation{NamespaceAlive: namespace.Alive, NamespaceOwned: namespace.Owned}
+	if !namespace.Alive || !namespace.Owned {
+		return observation, nil
+	}
+	const script = `
+if ! ip link show dev "$1" >/dev/null 2>&1; then
+    exit 3
+fi
+`
+	arguments := []string{"--target", strconv.Itoa(pid)}
+	if os.Geteuid() != 0 {
+		arguments = append(arguments, "--user", "--preserve-credentials")
+	}
+	arguments = append(arguments, "--net", "--", "sh", "-c", script, "sh", name)
+	err = c.commandRunner().Run(ctx, subprocess.Spec{Operation: DescribeOperation(OperationObserveTap), Executable: "nsenter", Arguments: arguments})
+	if err == nil {
+		observation.Present = true
+		return observation, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 3 {
+		return observation, nil
+	}
+	return TapObservation{}, err
+}
+
 func (c *Live) deleteNamespaceLink(ctx context.Context, pid int, name, operation string) error {
 	const script = `
 if ip link show dev "$1" >/dev/null 2>&1; then

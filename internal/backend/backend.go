@@ -38,6 +38,24 @@ type NetworkAttacher interface {
 	AttachNetwork(context.Context, domain.Machine, domain.MachineNIC, domain.NICAttachment) (domain.RuntimeNIC, error)
 }
 
+// NetworkAttachmentObservation reports the independently observable QEMU
+// effects for one VM-owned managed NIC identity.
+type NetworkAttachmentObservation struct {
+	DevicePresent bool
+	NetdevID      string
+}
+
+// NetworkAttachmentObserver inspects one managed NIC without changing it.
+type NetworkAttachmentObserver interface {
+	ObserveNetworkAttachment(context.Context, domain.Machine, domain.RuntimeNIC) (NetworkAttachmentObservation, error)
+}
+
+// NetworkAttachmentCleaner removes an unreferenced netdev-only QEMU effect.
+// Callers must first prove that the corresponding frontend device is absent.
+type NetworkAttachmentCleaner interface {
+	RemoveNetworkAttachmentBackend(context.Context, domain.Machine, domain.RuntimeNIC) error
+}
+
 type ConsoleOpener interface {
 	OpenConsole(domain.Machine) (io.ReadCloser, error)
 }

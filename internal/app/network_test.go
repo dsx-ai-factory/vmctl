@@ -67,3 +67,25 @@ func TestNetworkExportPreservesResolvedNetworkOnFailure(t *testing.T) {
 		t.Fatalf("response = %#v", response)
 	}
 }
+
+func TestNetworkReconcileRoutesMachineScopeWithDeadline(t *testing.T) {
+	service := NewNetworkService(NetworkServiceConfig{
+		ReconcileMachine: func(ctx context.Context, target string) (domain.Machine, error) {
+			if _, ok := ctx.Deadline(); !ok {
+				t.Fatal("machine reconciliation context has no deadline")
+			}
+			return domain.Machine{ID: "machine-id", Name: target}, nil
+		},
+		ReconcileObserved: func(context.Context) ([]network.Observation, error) {
+			t.Fatal("network-wide reconciliation was called for machine scope")
+			return nil, nil
+		},
+	})
+	response, err := service.Reconcile(t.Context(), ReconcileNetworksRequest{Machine: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Machine == nil || response.Machine.Name != "node" || len(response.Observations) != 0 {
+		t.Fatalf("response = %#v", response)
+	}
+}

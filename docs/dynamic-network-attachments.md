@@ -40,8 +40,34 @@ realizes all desired attachments in their stable slots. A running attach
 prepares one managed TAP, saves a `prepared` runtime phase, passes the TAP
 descriptor to QEMU through QMP, adds the netdev and device, and then saves the
 `attached` phase. An interrupted or ambiguous QMP result preserves `prepared`
-state; stopping and starting the machine reconciles it through the ordinary
-whole-machine lifecycle.
+state. Reconcile it without restarting when the observable effects are safe:
+
+```sh
+vm network reconcile --machine node
+```
+
+The machine-scoped command is idempotent and does not change desired NIC
+intent. Omitting `--machine` retains the existing network-export reconciliation
+behavior.
+
+For each saved managed NIC, reconciliation verifies the current runtime boot
+identity, finds the exact PCI frontend through structured `query-pci`, reads
+its `netdev` property through QMP, and checks that the saved TAP exists in the
+owned network namespace. A `prepared` NIC converges as follows:
+
+- device, expected netdev, and TAP all present: save `attached`;
+- device absent: idempotently remove any netdev-only remnant, prepare or reopen
+  the TAP, retry the QMP attach, then save `attached`;
+- device present with a different netdev, missing TAP, foreign namespace, or
+  another contradictory observation: make no guessed mutation and require a
+  stop/start.
+
+An `attached` NIC whose QEMU or TAP effects no longer match saved state also
+requires stop/start. An unreferenced `prepared` record is removed live only
+when QEMU proves that its frontend device is absent; cleanup removes its
+netdev-only effect, TAP, and saved runtime record in retry-safe order. Every
+state update rechecks the boot ID and exact runtime-NIC snapshot, so a replaced
+runtime cannot receive an attachment prepared for an earlier boot.
 
 Other architectures, machine types, and NIC models can still attach a network
 while stopped, but do not claim live-attach support.
@@ -86,3 +112,14 @@ confirmation and force-stops each affected guest before restarting it. A
 gracefully confirmed operation uses normal guest shutdown. Successful changes
 to earlier machines remain visible if a later machine fails, and a repeated
 `stack up` continues from saved intent.
+
+## Live acceptance
+
+The maintained nested-L1 case `dynamic-network-attachments` uses the
+repository-built `vm` CLI to boot an x86_64/Q35 node and peer, attach the
+node's second NIC live, discover it in the guest by its requested MAC,
+configure addresses, and verify bidirectional Ethernet traffic. It reconciles
+the attached NIC twice, detaches it through the documented restart path,
+proves the guest NIC and old TAP are absent, and repeats the attach path before
+final cleanup. Deterministic protocol and lifecycle tests inject the partial
+QMP, TAP, and saved-state boundaries that the live case cannot safely force.

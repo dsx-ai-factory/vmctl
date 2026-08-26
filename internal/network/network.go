@@ -23,6 +23,16 @@ type NICManager interface {
 	ReleaseNIC(context.Context, domain.NICAttachment) error
 }
 
+type NICRuntimeObservation struct {
+	NamespaceAlive bool
+	NamespaceOwned bool
+	TapPresent     bool
+}
+
+type NICObserver interface {
+	ObserveNIC(context.Context, domain.RuntimeNIC) (NICRuntimeObservation, error)
+}
+
 type ExportManager interface {
 	Publish(context.Context, domain.Network, domain.NetworkExport) error
 	Hide(context.Context, domain.Network, domain.NetworkExport) error

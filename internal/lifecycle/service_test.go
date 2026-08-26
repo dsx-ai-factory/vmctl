@@ -19,8 +19,29 @@ type fakeBackend struct {
 	commands     []string
 	startErr     error
 	attachErr    error
+	observeErr   error
+	cleanupErr   error
+	observations []backend.NetworkAttachmentObservation
 	publishErr   error
 	unpublishErr error
+}
+
+func (b *fakeBackend) ObserveNetworkAttachment(_ context.Context, _ domain.Machine, nic domain.RuntimeNIC) (backend.NetworkAttachmentObservation, error) {
+	b.commands = append(b.commands, "observe-network")
+	if b.observeErr != nil {
+		return backend.NetworkAttachmentObservation{}, b.observeErr
+	}
+	if len(b.observations) != 0 {
+		observation := b.observations[0]
+		b.observations = b.observations[1:]
+		return observation, nil
+	}
+	return backend.NetworkAttachmentObservation{DevicePresent: true, NetdevID: nic.NetdevID}, nil
+}
+
+func (b *fakeBackend) RemoveNetworkAttachmentBackend(_ context.Context, _ domain.Machine, _ domain.RuntimeNIC) error {
+	b.commands = append(b.commands, "cleanup-network-backend")
+	return b.cleanupErr
 }
 
 type catalogNetwork struct{ store *state.Store }

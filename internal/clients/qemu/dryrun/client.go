@@ -40,6 +40,7 @@ type Machine struct {
 	Runtime      qemu.Runtime
 	State        qemu.RuntimeState
 	PortForwards []qemu.PortForward
+	NICBackends  map[string]struct{}
 }
 
 type Client struct {
@@ -92,7 +93,16 @@ func (c *Client) Machines() map[string]Machine {
 	for id, machine := range c.machines {
 		machine.Request.NICs = append([]qemu.NIC(nil), machine.Request.NICs...)
 		machine.PortForwards = append([]qemu.PortForward(nil), machine.PortForwards...)
+		machine.NICBackends = cloneSet(machine.NICBackends)
 		result[id] = machine
+	}
+	return result
+}
+
+func cloneSet(source map[string]struct{}) map[string]struct{} {
+	result := make(map[string]struct{}, len(source))
+	for value := range source {
+		result[value] = struct{}{}
 	}
 	return result
 }
@@ -140,9 +150,14 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		if request.GuestAgent {
 			runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")
 		}
+		backends := make(map[string]struct{}, len(request.NICs))
+		for _, nic := range request.NICs {
+			backends[nic.NetdevID] = struct{}{}
+		}
 		c.machines[request.ID] = Machine{
 			Request: request, Runtime: runtime, State: qemu.RuntimeRunning,
 			PortForwards: append([]qemu.PortForward(nil), request.PortForwards...),
+			NICBackends:  backends,
 		}
 		return runtime, fault.at(AfterEffect)
 	})
@@ -185,6 +200,58 @@ func (c *Client) AttachNIC(ctx context.Context, target qemu.Target, nic qemu.NIC
 			}
 		}
 		machine.Request.NICs = append(machine.Request.NICs, nic)
+		if machine.NICBackends == nil {
+			machine.NICBackends = make(map[string]struct{})
+		}
+		machine.NICBackends[nic.NetdevID] = struct{}{}
+		c.machines[target.ID] = machine
+		return fault.at(AfterEffect)
+	})
+}
+
+func (c *Client) ObserveNIC(ctx context.Context, target qemu.Target, nic qemu.NIC) (qemu.NICObservation, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return qemu.NICObservation{}, err
+	}
+	fault := c.beginNIC(qemu.OperationObserveNIC, target.ID, nic)
+	if err := fault.at(BeforeEffect); err != nil {
+		return qemu.NICObservation{}, err
+	}
+	machine, ok := c.machines[target.ID]
+	if !ok || machine.State == qemu.RuntimeStopped {
+		return qemu.NICObservation{}, fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+	}
+	for _, existing := range machine.Request.NICs {
+		if existing.DeviceID == nic.DeviceID {
+			return qemu.NICObservation{DevicePresent: true, NetdevID: existing.NetdevID}, fault.at(AfterEffect)
+		}
+	}
+	return qemu.NICObservation{}, fault.at(AfterEffect)
+}
+
+func (c *Client) RemoveNICBackend(ctx context.Context, target qemu.Target, nic qemu.NIC) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fault := c.beginNIC(qemu.OperationRemoveNICBackend, target.ID, nic)
+	return action.Do(ctx, qemu.DescribeOperation(qemu.OperationRemoveNICBackend), func() error {
+		if err := fault.at(BeforeEffect); err != nil {
+			return err
+		}
+		machine, ok := c.machines[target.ID]
+		if !ok || machine.State == qemu.RuntimeStopped {
+			return fmt.Errorf("%w: %s", qemu.ErrRuntimeNotFound, target.ID)
+		}
+		for _, existing := range machine.Request.NICs {
+			if existing.NetdevID == nic.NetdevID {
+				return fmt.Errorf("%w: NIC backend %s is still referenced", qemu.ErrRuntimeAlreadyPresent, nic.NetdevID)
+			}
+		}
+		delete(machine.NICBackends, nic.NetdevID)
 		c.machines[target.ID] = machine
 		return fault.at(AfterEffect)
 	})

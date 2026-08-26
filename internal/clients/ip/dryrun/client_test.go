@@ -75,6 +75,29 @@ func TestObserveNamespaceReturnsInjectedFailure(t *testing.T) {
 	}
 }
 
+func TestObserveTapRequiresOwnedLiveNamespaceAndExactInterface(t *testing.T) {
+	client := New()
+	pid, err := client.StartNamespace(t.Context(), "network-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EnsureTap(t.Context(), pid, toolip.Tap{Name: "vmttest"}); err != nil {
+		t.Fatal(err)
+	}
+	present, err := client.ObserveTap(t.Context(), pid, "network-id", "vmttest")
+	if err != nil || !present.NamespaceAlive || !present.NamespaceOwned || !present.Present {
+		t.Fatalf("present ObserveTap() = %#v, %v", present, err)
+	}
+	foreign, err := client.ObserveTap(t.Context(), pid, "other-network", "vmttest")
+	if err != nil || !foreign.NamespaceAlive || foreign.NamespaceOwned || foreign.Present {
+		t.Fatalf("foreign ObserveTap() = %#v, %v", foreign, err)
+	}
+	missing, err := client.ObserveTap(t.Context(), pid, "network-id", "missing")
+	if err != nil || missing.Present {
+		t.Fatalf("missing ObserveTap() = %#v, %v", missing, err)
+	}
+}
+
 func TestAfterEffectFaultPreservesAppliedStateForRecoveryTests(t *testing.T) {
 	client := New()
 	pid, err := client.StartNamespace(t.Context(), "network-id")

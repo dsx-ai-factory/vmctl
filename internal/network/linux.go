@@ -124,6 +124,18 @@ func (m *AttachmentService) ReleaseNIC(ctx context.Context, nic domain.NICAttach
 	return m.Release(ctx, domain.NetworkAttachment{NICs: []domain.NICAttachment{nic}})
 }
 
+func (m *AttachmentService) ObserveNIC(ctx context.Context, nic domain.RuntimeNIC) (NICRuntimeObservation, error) {
+	observation, err := m.ipClient().ObserveTap(ctx, nic.NamespacePID, nic.NetworkID, nic.Tap)
+	if err != nil {
+		return NICRuntimeObservation{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine TAP interface could not be inspected",
+			Fields: []diagnostic.Field{{Label: "network ID", Value: nic.NetworkID}, {Label: "interface", Value: nic.Tap}, {Label: "namespace PID", Value: strconv.Itoa(nic.NamespacePID)}},
+			Hint:   "inspect the machine network namespace before retrying", Cause: err,
+		}
+	}
+	return NICRuntimeObservation{NamespaceAlive: observation.NamespaceAlive, NamespaceOwned: observation.NamespaceOwned, TapPresent: observation.Present}, nil
+}
+
 func networkPreparationError(machine domain.Machine, stage, network, iface string, cause error) error {
 	if diagnostic.Primary(cause) != nil {
 		return cause

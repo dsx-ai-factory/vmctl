@@ -71,6 +71,35 @@ func TestInjectedRuntimeFactoryReceivesScopeAndMachineIntent(t *testing.T) {
 	}
 }
 
+func TestInjectedRuntimeRoutesMachineScopedNetworkReconciliation(t *testing.T) {
+	stateDir := t.TempDir()
+	var target string
+	factory := app.RuntimeFactory(func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+		return app.Runtime{
+			StateDir: scope.StateDir,
+			Networks: app.NewNetworkService(app.NetworkServiceConfig{
+				ReconcileMachine: func(_ context.Context, received string) (domain.Machine, error) {
+					target = received
+					return domain.Machine{
+						Name:    "node",
+						NICs:    []domain.MachineNIC{{AttachmentID: "data-id", NetworkName: "data"}},
+						Runtime: &domain.Runtime{NICs: []domain.RuntimeNIC{{AttachmentID: "data-id", NetworkID: "data-id", Phase: domain.RuntimeNICAttached}}},
+					}, nil
+				},
+			}),
+			Close: func() error { return nil },
+		}, nil
+	})
+	var stdout, stderr bytes.Buffer
+	command := NewWithRuntimeFactory(&stdout, &stderr, factory)
+	if code := command.Run(t.Context(), []string{"--state-dir", stateDir, "network", "reconcile", "--machine", "node"}); code != 0 {
+		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
+	}
+	if target != "node" || stdout.String() != "node\tdata\tattached\n" {
+		t.Fatalf("target/output = %q, %q", target, stdout.String())
+	}
+}
+
 func TestInjectedRuntimeMachineRunReceivesTypedIntent(t *testing.T) {
 	stateDir := t.TempDir()
 	store := state.MustNew(stateDir)

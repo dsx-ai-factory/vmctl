@@ -251,6 +251,24 @@ func (c *Client) DeleteTap(ctx context.Context, pid int, name string) error {
 	})
 }
 
+func (c *Client) ObserveTap(ctx context.Context, pid int, owner, name string) (toolip.TapObservation, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return toolip.TapObservation{}, err
+	}
+	fault := c.begin(toolip.OperationObserveTap, pid, owner, name)
+	if err := fault.at(BeforeEffect); err != nil {
+		return toolip.TapObservation{}, err
+	}
+	namespace, ok := c.namespaces[pid]
+	alive := ok && namespace.Alive
+	owned := alive && (owner == "" || namespace.Owner == owner)
+	_, present := namespace.Taps[name]
+	observation := toolip.TapObservation{NamespaceAlive: alive, NamespaceOwned: owned, Present: owned && present}
+	return observation, fault.at(AfterEffect)
+}
+
 func (c *Client) changeLink(ctx context.Context, operation toolip.Operation, pid int, link string, effect func(*Namespace)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

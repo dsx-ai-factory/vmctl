@@ -37,7 +37,10 @@ func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime back
 	transitions := transitionService{Store: store, Backend: runtime, Network: networks}
 	publisher, _ := runtime.(backend.PortPublisher)
 	attacher, _ := runtime.(backend.NetworkAttacher)
+	attachmentObserver, _ := runtime.(backend.NetworkAttachmentObserver)
+	attachmentCleaner, _ := runtime.(backend.NetworkAttachmentCleaner)
 	nicManager, _ := networks.(network.NICManager)
+	nicObserver, _ := networks.(network.NICObserver)
 	publications := publicationService{Store: store, Runtime: publisher}
 	return MachineService{
 		store:        store,
@@ -48,8 +51,14 @@ func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime back
 		destruction: destructionService{
 			Store: store, Transitions: transitions, Publications: publications,
 		},
-		attachments: attachmentService{Store: store, Runtime: attacher, Networks: nicManager, Transitions: transitions},
+		attachments: attachmentService{Store: store, Runtime: attacher, Observer: attachmentObserver, Cleaner: attachmentCleaner, Networks: nicManager, NetworkObserver: nicObserver, Transitions: transitions},
 	}
+}
+
+func (s MachineService) ReconcileNetworkAttachments(ctx context.Context, target string) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.attachments.Reconcile(ctx, machineID)
+	})
 }
 
 func (s MachineService) AttachNetwork(ctx context.Context, target string, nic domain.MachineNIC) (domain.Machine, error) {

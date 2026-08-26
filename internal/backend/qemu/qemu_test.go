@@ -311,16 +311,30 @@ func (r *recordingRunner) Run(_ context.Context, name string, files []*os.File, 
 }
 
 type recordingQMP struct {
-	socket  string
-	command string
-	nic     *toolqemu.NIC
-	output  string
-	err     error
+	socket      string
+	command     string
+	nic         *toolqemu.NIC
+	output      string
+	err         error
+	observation toolqemu.NICObservation
+	removed     *toolqemu.NIC
 }
 
 func (q *recordingQMP) AttachNIC(_ context.Context, socket string, nic toolqemu.NIC) error {
 	q.socket = socket
 	q.nic = &nic
+	return q.err
+}
+
+func (q *recordingQMP) ObserveNIC(_ context.Context, socket string, nic toolqemu.NIC) (toolqemu.NICObservation, error) {
+	q.socket = socket
+	q.nic = &nic
+	return q.observation, q.err
+}
+
+func (q *recordingQMP) RemoveNICBackend(_ context.Context, socket string, nic toolqemu.NIC) error {
+	q.socket = socket
+	q.removed = &nic
 	return q.err
 }
 
@@ -521,6 +535,26 @@ func TestAttachNetworkPassesStableSlotAndTapDescriptorToQMP(t *testing.T) {
 	}
 	if _, err := tap.Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("TAP descriptor after attach = %v, want closed", err)
+	}
+}
+
+func TestNetworkAttachmentObservationAndCleanupUseSavedQMPIdentity(t *testing.T) {
+	q := &recordingQMP{observation: toolqemu.NICObservation{DevicePresent: true, NetdevID: "nic-netdev-2"}}
+	backend := testBackend(t, "", nil, q)
+	machine := domain.Machine{ID: "machine-id", Name: "node", Runtime: &domain.Runtime{QMPPath: "/run/qmp.sock"}}
+	nic := domain.RuntimeNIC{Slot: 2, DeviceID: "nic-device-2", NetdevID: "nic-netdev-2"}
+	observation, err := backend.ObserveNetworkAttachment(t.Context(), machine, nic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !observation.DevicePresent || observation.NetdevID != nic.NetdevID || q.nic == nil || q.nic.DeviceID != nic.DeviceID {
+		t.Fatalf("observation/QMP NIC = %#v, %#v", observation, q.nic)
+	}
+	if err := backend.RemoveNetworkAttachmentBackend(t.Context(), machine, nic); err != nil {
+		t.Fatal(err)
+	}
+	if q.removed == nil || q.removed.NetdevID != nic.NetdevID || q.socket != machine.Runtime.QMPPath {
+		t.Fatalf("removed QMP NIC/socket = %#v, %q", q.removed, q.socket)
 	}
 }
 

@@ -37,6 +37,7 @@ type ResolveNetworkTarget func(context.Context, string) (domain.Network, error)
 type ListObservedNetworks func(context.Context) ([]network.Observation, error)
 type InspectObservedNetwork func(context.Context, string) (network.Observation, error)
 type ReconcileObservedNetworks func(context.Context) ([]network.Observation, error)
+type ReconcileMachineNetworkAttachments func(context.Context, string) (domain.Machine, error)
 type ExportResolvedNetwork func(context.Context, domain.Network) (network.ExportResult, error)
 type CreateResolvedNetworkLink func(context.Context, domain.Network, string) (network.LinkResult, error)
 type ListResolvedNetworkLinks func(context.Context) ([]network.LinkResult, error)
@@ -68,6 +69,7 @@ type NetworkServiceConfig struct {
 	ListObserved          ListObservedNetworks
 	InspectObserved       InspectObservedNetwork
 	ReconcileObserved     ReconcileObservedNetworks
+	ReconcileMachine      ReconcileMachineNetworkAttachments
 	ExportResolved        ExportResolvedNetwork
 	UnexportResolved      ExportResolvedNetwork
 	CreateLinkResolved    CreateResolvedNetworkLink
@@ -83,7 +85,9 @@ type CreateNetworkRequest struct {
 }
 
 type ListNetworksRequest struct{}
-type ReconcileNetworksRequest struct{}
+type ReconcileNetworksRequest struct {
+	Machine string
+}
 
 type NetworkTargetRequest struct {
 	Target string
@@ -112,6 +116,7 @@ type NetworkResponse struct {
 
 type ListNetworksResponse struct {
 	Observations []NetworkObservation
+	Machine      *domain.Machine
 }
 
 type NetworkObservationResponse struct {
@@ -267,7 +272,16 @@ func (s networkApplication) changeExport(ctx context.Context, target, operation 
 	return NetworkExportResponse{Network: result.Network, Export: result.Export, Observed: result.Observed}, err
 }
 
-func (s networkApplication) reconcile(ctx context.Context, _ ReconcileNetworksRequest) (ListNetworksResponse, error) {
+func (s networkApplication) reconcile(ctx context.Context, request ReconcileNetworksRequest) (ListNetworksResponse, error) {
+	if request.Machine != "" {
+		if s.config.ReconcileMachine == nil {
+			return ListNetworksResponse{}, unavailableNetworkOperation("machine attachment reconcile")
+		}
+		opCtx, cancel := context.WithTimeout(ctx, networkExportTimeout)
+		defer cancel()
+		machine, err := s.config.ReconcileMachine(opCtx, request.Machine)
+		return ListNetworksResponse{Machine: &machine}, err
+	}
 	if s.config.ReconcileObserved == nil {
 		return ListNetworksResponse{}, unavailableNetworkOperation("reconcile")
 	}

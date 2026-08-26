@@ -129,7 +129,9 @@ inside the BMC broker. Supported reset actions are `On`, `ForceOn`, `ForceOff`,
 `GracefulShutdown`, `GracefulRestart`, `ForceRestart`, `PowerCycle`, and
 `ACPowerCycle`. Target state is returned as `on` or `off` after a successful
 semantic operation. Durable request IDs and crash-recoverable multi-phase
-restart remain roadmap work.
+restart are not part of the current contract. If a connection or daemon fails
+during a restart or power cycle, inspect the target and recover it explicitly;
+retrying the versionless request has no replay guarantee.
 
 ## Recovery
 

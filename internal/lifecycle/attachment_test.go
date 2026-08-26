@@ -6,15 +6,22 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type attachmentNetwork struct {
-	events *[]string
+	events      *[]string
+	observation vmnetwork.NICRuntimeObservation
+	observeErr  error
+	releaseErr  error
+	prepareNIC  func(context.Context, domain.Machine, domain.MachineNIC) (domain.NICAttachment, error)
 }
 
 func (n attachmentNetwork) Prepare(_ context.Context, machine domain.Machine) (domain.NetworkAttachment, error) {
@@ -35,7 +42,10 @@ func (n attachmentNetwork) Release(_ context.Context, _ domain.NetworkAttachment
 
 func (attachmentNetwork) Destroy(context.Context, domain.Network) error { return nil }
 
-func (n attachmentNetwork) PrepareNIC(_ context.Context, _ domain.Machine, nic domain.MachineNIC) (domain.NICAttachment, error) {
+func (n attachmentNetwork) PrepareNIC(ctx context.Context, machine domain.Machine, nic domain.MachineNIC) (domain.NICAttachment, error) {
+	if n.prepareNIC != nil {
+		return n.prepareNIC(ctx, machine, nic)
+	}
 	*n.events = append(*n.events, "prepare-network")
 	return domain.NICAttachment{
 		AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID,
@@ -45,7 +55,12 @@ func (n attachmentNetwork) PrepareNIC(_ context.Context, _ domain.Machine, nic d
 
 func (n attachmentNetwork) ReleaseNIC(_ context.Context, _ domain.NICAttachment) error {
 	*n.events = append(*n.events, "release-network")
-	return nil
+	return n.releaseErr
+}
+
+func (n attachmentNetwork) ObserveNIC(_ context.Context, _ domain.RuntimeNIC) (vmnetwork.NICRuntimeObservation, error) {
+	*n.events = append(*n.events, "observe-network")
+	return n.observation, n.observeErr
 }
 
 func TestStoppedNetworkAttachmentUsesStableLowestAvailableSlot(t *testing.T) {
@@ -212,6 +227,191 @@ func TestFailedLiveAttachRetainsPreparedStateForRestartReconciliation(t *testing
 	if len(saved.NICs) != 1 || len(saved.Runtime.NICs) != 1 || saved.Runtime.NICs[0].Phase != domain.RuntimeNICPrepared {
 		t.Fatalf("saved machine after interrupted attach = %#v", saved)
 	}
+}
+
+func TestPreparedNetworkReconciliationFinalizesObservedAttachment(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := preparedAttachmentMachine()
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	var networkEvents []string
+	backend := &fakeBackend{observations: []backend.NetworkAttachmentObservation{{DevicePresent: true, NetdevID: "nic-netdev-1"}}}
+	service := NewMachineService(store, nil, backend, attachmentNetwork{events: &networkEvents, observation: presentTapObservation()})
+	updated, err := service.ReconcileNetworkAttachments(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Runtime.NICs[0].Phase != domain.RuntimeNICAttached || join(backend.commands) != "observe-network" || join(networkEvents) != "observe-network" {
+		t.Fatalf("reconciled machine/events = %#v, %q, %q", updated, join(backend.commands), join(networkEvents))
+	}
+}
+
+func TestPreparedNetworkReconciliationCleansAndRetriesMissingDevice(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := preparedAttachmentMachine()
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	var networkEvents []string
+	backend := &fakeBackend{observations: []backend.NetworkAttachmentObservation{{}}}
+	service := NewMachineService(store, nil, backend, attachmentNetwork{events: &networkEvents, observation: presentTapObservation()})
+	updated, err := service.ReconcileNetworkAttachments(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Runtime.NICs[0].Phase != domain.RuntimeNICAttached {
+		t.Fatalf("reconciled runtime = %#v", updated.Runtime)
+	}
+	if got := join(backend.commands); got != "observe-network,cleanup-network-backend,attach-network" {
+		t.Fatalf("backend commands = %q", got)
+	}
+	if got := join(networkEvents); got != "observe-network,prepare-network" {
+		t.Fatalf("network events = %q", got)
+	}
+}
+
+func TestPreparedNetworkReconciliationResolvesAmbiguousAttachByObservation(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := preparedAttachmentMachine()
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	disconnect := errors.New("QMP disconnected after device_add")
+	backend := &fakeBackend{
+		attachErr: disconnect,
+		observations: []backend.NetworkAttachmentObservation{
+			{}, {DevicePresent: true, NetdevID: "nic-netdev-1"},
+		},
+	}
+	var networkEvents []string
+	service := NewMachineService(store, nil, backend, attachmentNetwork{events: &networkEvents, observation: presentTapObservation()})
+	updated, err := service.ReconcileNetworkAttachments(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Runtime.NICs[0].Phase != domain.RuntimeNICAttached {
+		t.Fatalf("reconciled machine = %#v", updated)
+	}
+	if got := join(backend.commands); got != "observe-network,cleanup-network-backend,attach-network,observe-network" {
+		t.Fatalf("backend commands = %q", got)
+	}
+}
+
+func TestPreparedNetworkReconciliationRejectsDeviceWithoutTapExactly(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := preparedAttachmentMachine()
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	backend := &fakeBackend{observations: []backend.NetworkAttachmentObservation{{DevicePresent: true, NetdevID: "nic-netdev-1"}}}
+	service := NewMachineService(store, nil, backend, attachmentNetwork{events: new([]string), observation: vmnetwork.NICRuntimeObservation{NamespaceAlive: true, NamespaceOwned: true}})
+	_, err := service.ReconcileNetworkAttachments(t.Context(), machine.ID)
+	want := "machine network attachments require restart reconciliation\n" +
+		"  machine: node\n" +
+		"  reason: prepared NIC has contradictory runtime effects\n" +
+		"  network ID: data-id\n" +
+		"  saved attachment phase: prepared\n" +
+		"  device ID: nic-device-1\n" +
+		"  netdev ID: nic-netdev-1\n" +
+		"  QEMU device present: true\n" +
+		"  observed QEMU netdev: nic-netdev-1\n" +
+		"  TAP present: false\n" +
+		"  network namespace owned: true\n" +
+		"  hint: stop and start node to rebuild its network attachments"
+	if err == nil || err.Error() != want {
+		t.Fatalf("ReconcileNetworkAttachments error = %q, want %q", err, want)
+	}
+}
+
+func TestPreparedOrphanReconciliationRemovesUnreferencedEffects(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := preparedAttachmentMachine()
+	machine.NICs = nil
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	var networkEvents []string
+	backend := &fakeBackend{observations: []backend.NetworkAttachmentObservation{{}}}
+	service := NewMachineService(store, nil, backend, attachmentNetwork{events: &networkEvents, observation: presentTapObservation()})
+	updated, err := service.ReconcileNetworkAttachments(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated.Runtime.NICs) != 0 || join(backend.commands) != "observe-network,cleanup-network-backend" || join(networkEvents) != "observe-network,release-network" {
+		t.Fatalf("orphan result/events = %#v, %q, %q", updated, join(backend.commands), join(networkEvents))
+	}
+}
+
+func TestPreparedNetworkReconciliationRejectsReplacedBootBeforeAttach(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := preparedAttachmentMachine()
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	tap, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var networkEvents []string
+	networks := attachmentNetwork{
+		events: &networkEvents, observation: presentTapObservation(),
+		prepareNIC: func(ctx context.Context, _ domain.Machine, nic domain.MachineNIC) (domain.NICAttachment, error) {
+			networkEvents = append(networkEvents, "prepare-network")
+			if _, err := store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+				current.Runtime.BootID = "replacement-boot"
+				return nil
+			}); err != nil {
+				return domain.NICAttachment{}, err
+			}
+			return domain.NICAttachment{AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID, Tap: "tap-data", NamespacePID: 4242, TapFile: tap}, nil
+		},
+	}
+	backend := &fakeBackend{observations: []backend.NetworkAttachmentObservation{{}}}
+	service := NewMachineService(store, nil, backend, networks)
+	_, err = service.ReconcileNetworkAttachments(t.Context(), machine.ID)
+	if err == nil || !errors.Is(err, ErrAttachmentChanged) || !strings.Contains(err.Error(), "changed during reconcile") {
+		t.Fatalf("ReconcileNetworkAttachments error = %v", err)
+	}
+	if got := join(backend.commands); got != "observe-network,cleanup-network-backend" {
+		t.Fatalf("backend commands = %q", got)
+	}
+	if _, statErr := tap.Stat(); !errors.Is(statErr, os.ErrClosed) {
+		t.Fatalf("prepared TAP descriptor state = %v, want closed", statErr)
+	}
+}
+
+func TestAttachedNetworkReconciliationRequiresRestartWhenDeviceIsMissing(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := preparedAttachmentMachine()
+	machine.Runtime.NICs[0].Phase = domain.RuntimeNICAttached
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	backend := &fakeBackend{observations: []backend.NetworkAttachmentObservation{{}}}
+	service := NewMachineService(store, nil, backend, attachmentNetwork{events: new([]string), observation: presentTapObservation()})
+	_, err := service.ReconcileNetworkAttachments(t.Context(), machine.ID)
+	if err == nil || !strings.Contains(err.Error(), "attached NIC effects do not match saved state") || !strings.Contains(err.Error(), "stop and start node") {
+		t.Fatalf("ReconcileNetworkAttachments error = %v", err)
+	}
+	if got := join(backend.commands); got != "observe-network" {
+		t.Fatalf("backend commands = %q", got)
+	}
+}
+
+func preparedAttachmentMachine() domain.Machine {
+	return domain.Machine{
+		ID: "machine-id", Name: "node", Arch: "x86_64", State: domain.MachineRunning, MaxNICSlots: 8,
+		NICs: []domain.MachineNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02"}},
+		Runtime: &domain.Runtime{
+			QMPPath: "/qmp", BootID: "boot", NetworkTopologyVersion: 1, MaxNICSlots: 8,
+			NICs: []domain.RuntimeNIC{{AttachmentID: "data-id", Slot: 1, NetworkID: "data-id", Tap: "tap-data", NamespacePID: 4242, DeviceID: "nic-device-1", NetdevID: "nic-netdev-1", Phase: domain.RuntimeNICPrepared}},
+		},
+	}
+}
+
+func presentTapObservation() vmnetwork.NICRuntimeObservation {
+	return vmnetwork.NICRuntimeObservation{NamespaceAlive: true, NamespaceOwned: true, TapPresent: true}
 }
 
 func TestDetachRestartFailureLeavesDetachedMachineStopped(t *testing.T) {

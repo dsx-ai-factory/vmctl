@@ -42,6 +42,18 @@ type RuntimeStateObserver interface {
 	RuntimeState(context.Context, Target) (RuntimeState, error)
 }
 
+// NICObserver reports whether a VM-owned PCI frontend exists and, when it
+// does, which network backend it references.
+type NICObserver interface {
+	ObserveNIC(context.Context, Target, NIC) (NICObservation, error)
+}
+
+// NICBackendCleaner removes a VM-owned network backend after its frontend has
+// been proven absent.
+type NICBackendCleaner interface {
+	RemoveNICBackend(context.Context, Target, NIC) error
+}
+
 type StartRequest struct {
 	ID                 string
 	Name               string
@@ -77,6 +89,11 @@ type NIC struct {
 	MAC          string
 	File         *os.File
 	NamespacePID int
+}
+
+type NICObservation struct {
+	DevicePresent bool
+	NetdevID      string
 }
 
 type PortForward struct {
@@ -125,6 +142,10 @@ func DescribeOperation(operation Operation) string {
 		return "resume QEMU execution"
 	case OperationAttachNIC:
 		return "attach QEMU network interface"
+	case OperationObserveNIC:
+		return "inspect QEMU network interface"
+	case OperationRemoveNICBackend:
+		return "remove QEMU network backend"
 	case OperationPublishPort:
 		return "publish QEMU port forward"
 	case OperationUnpublishPort:
@@ -141,16 +162,30 @@ type Observation struct {
 type Operation string
 
 const (
-	OperationStart         Operation = "qemu.start"
-	OperationStop          Operation = "qemu.stop"
-	OperationKill          Operation = "qemu.kill"
-	OperationPause         Operation = "qemu.pause"
-	OperationResume        Operation = "qemu.resume"
-	OperationAttachNIC     Operation = "qemu.attach-nic"
-	OperationPublishPort   Operation = "qemu.publish-port"
-	OperationUnpublishPort Operation = "qemu.unpublish-port"
-	OperationObserve       Operation = "qemu.observe"
+	OperationStart            Operation = "qemu.start"
+	OperationStop             Operation = "qemu.stop"
+	OperationKill             Operation = "qemu.kill"
+	OperationPause            Operation = "qemu.pause"
+	OperationResume           Operation = "qemu.resume"
+	OperationAttachNIC        Operation = "qemu.attach-nic"
+	OperationObserveNIC       Operation = "qemu.observe-nic"
+	OperationRemoveNICBackend Operation = "qemu.remove-nic-backend"
+	OperationPublishPort      Operation = "qemu.publish-port"
+	OperationUnpublishPort    Operation = "qemu.unpublish-port"
+	OperationObserve          Operation = "qemu.observe"
 )
+
+// QMPCommandError preserves the structured QMP error class at the protocol
+// boundary so callers never need to parse human-oriented descriptions.
+type QMPCommandError struct {
+	Command     string
+	Class       string
+	Description string
+}
+
+func (e *QMPCommandError) Error() string {
+	return fmt.Sprintf("QMP %s failed (%s): %s", e.Command, e.Class, e.Description)
+}
 
 var (
 	ErrInvalidPIDFile         = errors.New("invalid QEMU PID file")

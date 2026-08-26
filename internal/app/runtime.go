@@ -260,6 +260,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ListObserved:          networkObservationService.List,
 			InspectObserved:       networkObservationService.Inspect,
 			ReconcileObserved:     networkObservationService.Reconcile,
+			ReconcileMachine:      resourceService.ReconcileNetworkAttachments,
 			ExportResolved:        networkExportService.Export,
 			UnexportResolved:      networkExportService.Unexport,
 			CreateLinkResolved:    networkLinkService.Create,

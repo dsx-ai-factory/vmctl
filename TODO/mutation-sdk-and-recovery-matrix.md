@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Status: in progress
 
-Priority: HIGH
+Priority: MEDIUM
 
 ## Motivation
 
@@ -196,11 +196,11 @@ Each custom case records:
 | Tier | Dry, scripted adapter, host, L1, or crash test, with rationale. |
 
 Remaining initial custom-case candidates are registry tag publication with a
-lost acknowledgement, daemon power execution across process death, hard
-process termination between publication and its durable catalog update, and
-network destruction when runtime cleanup fails and catalog restoration is
-itself interrupted. The last case needs a durable cleanup locator or tombstone;
-an in-process retry loop cannot make repeated restoration failure recoverable.
+lost acknowledgement, hard process termination between publication and its
+durable catalog update, and network destruction when runtime cleanup fails and
+catalog restoration is itself interrupted. The last case needs a durable
+cleanup locator or tombstone; an in-process retry loop cannot make repeated
+restoration failure recoverable.
 
 ## Implementation phases
 

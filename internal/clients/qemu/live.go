@@ -37,6 +37,14 @@ type NICMonitor interface {
 	AttachNIC(context.Context, string, NIC) error
 }
 
+type NICObservationMonitor interface {
+	ObserveNIC(context.Context, string, NIC) (NICObservation, error)
+}
+
+type NICBackendMonitor interface {
+	RemoveNICBackend(context.Context, string, NIC) error
+}
+
 type Process interface {
 	Alive(string) (bool, error)
 	Wait(context.Context, string) error
@@ -367,6 +375,33 @@ func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
 		return monitor.AttachNIC(ctx, target.Runtime.QMPPath, nic)
 	}); err != nil {
 		return &ControlError{Operation: "attach network interface", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	return nil
+}
+
+func (c *Live) ObserveNIC(ctx context.Context, target Target, nic NIC) (NICObservation, error) {
+	monitor, ok := c.monitor().(NICObservationMonitor)
+	if !ok {
+		return NICObservation{}, &ControlError{Operation: "inspect network interface", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network observation")}
+	}
+	observation, err := action.DoValue(ctx, DescribeOperation(OperationObserveNIC), func() (NICObservation, error) {
+		return monitor.ObserveNIC(ctx, target.Runtime.QMPPath, nic)
+	})
+	if err != nil {
+		return NICObservation{}, &ControlError{Operation: "inspect network interface", Socket: target.Runtime.QMPPath, Cause: err}
+	}
+	return observation, nil
+}
+
+func (c *Live) RemoveNICBackend(ctx context.Context, target Target, nic NIC) error {
+	monitor, ok := c.monitor().(NICBackendMonitor)
+	if !ok {
+		return &ControlError{Operation: "remove network backend", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network backend cleanup")}
+	}
+	if err := action.Do(ctx, DescribeOperation(OperationRemoveNICBackend), func() error {
+		return monitor.RemoveNICBackend(ctx, target.Runtime.QMPPath, nic)
+	}); err != nil {
+		return &ControlError{Operation: "remove network backend", Socket: target.Runtime.QMPPath, Cause: err}
 	}
 	return nil
 }

@@ -22,6 +22,19 @@ type queryStatusResult struct {
 	Status string `json:"status"`
 }
 
+type queryPCIBus struct {
+	Devices []queryPCIDevice `json:"devices"`
+}
+
+type queryPCIDevice struct {
+	QDevID string          `json:"qdev_id"`
+	Bridge *queryPCIBridge `json:"pci_bridge,omitempty"`
+}
+
+type queryPCIBridge struct {
+	Devices []queryPCIDevice `json:"devices,omitempty"`
+}
+
 func newMonitor() qmpMonitor {
 	dialer := &net.Dialer{}
 	return qmpMonitor{dial: dialer.DialContext}
@@ -135,6 +148,58 @@ func (m qmpMonitor) AttachNIC(ctx context.Context, socket string, nic NIC) (retu
 	return returnErr
 }
 
+func (m qmpMonitor) ObserveNIC(ctx context.Context, socket string, nic NIC) (NICObservation, error) {
+	result, err := m.execute(ctx, socket, "query-pci", nil)
+	if err != nil {
+		return NICObservation{}, err
+	}
+	var buses []queryPCIBus
+	if err := json.Unmarshal(result, &buses); err != nil {
+		return NICObservation{}, fmt.Errorf("decode QMP query-pci response: %w", err)
+	}
+	matches := 0
+	for _, bus := range buses {
+		matches += countPCIDevice(bus.Devices, nic.DeviceID)
+	}
+	if matches == 0 {
+		return NICObservation{}, nil
+	}
+	if matches != 1 {
+		return NICObservation{}, fmt.Errorf("QMP query-pci returned %d devices with ID %q", matches, nic.DeviceID)
+	}
+	result, err = m.execute(ctx, socket, "qom-get", map[string]any{"path": nic.DeviceID, "property": "netdev"})
+	if err != nil {
+		return NICObservation{}, err
+	}
+	var netdev string
+	if err := json.Unmarshal(result, &netdev); err != nil {
+		return NICObservation{}, fmt.Errorf("decode QMP qom-get netdev response: %w", err)
+	}
+	return NICObservation{DevicePresent: true, NetdevID: netdev}, nil
+}
+
+func countPCIDevice(devices []queryPCIDevice, id string) int {
+	count := 0
+	for _, device := range devices {
+		if device.QDevID == id {
+			count++
+		}
+		if device.Bridge != nil {
+			count += countPCIDevice(device.Bridge.Devices, id)
+		}
+	}
+	return count
+}
+
+func (m qmpMonitor) RemoveNICBackend(ctx context.Context, socket string, nic NIC) error {
+	_, err := m.execute(ctx, socket, "netdev_del", map[string]any{"id": nic.NetdevID})
+	var commandErr *QMPCommandError
+	if errors.As(err, &commandErr) && commandErr.Class == "DeviceNotFound" {
+		return nil
+	}
+	return err
+}
+
 func (m qmpMonitor) execute(ctx context.Context, socket, command string, arguments map[string]any) (_ json.RawMessage, returnErr error) {
 	conn, err := m.dial(ctx, "unix", socket)
 	if err != nil {
@@ -186,7 +251,14 @@ func qmpReadResponse(decoder *json.Decoder, command string) (json.RawMessage, er
 			continue
 		}
 		if raw, failed := response["error"]; failed {
-			return nil, fmt.Errorf("QMP %s failed: %s", command, raw)
+			var failure struct {
+				Class       string `json:"class"`
+				Description string `json:"desc"`
+			}
+			if err := json.Unmarshal(raw, &failure); err != nil {
+				return nil, fmt.Errorf("decode QMP %s error response: %w", command, err)
+			}
+			return nil, &QMPCommandError{Command: command, Class: failure.Class, Description: failure.Description}
 		}
 		if raw, returned := response["return"]; returned {
 			return raw, nil

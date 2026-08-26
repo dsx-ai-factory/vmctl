@@ -419,3 +419,123 @@ func TestQMPMonitorSendsHumanCommandAndReturnsText(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestQMPMonitorObservesNestedManagedNICAndNetdevIdentity(t *testing.T) {
+	dial, wait := scriptedQMP(t,
+		qmpTestReply{command: "query-pci", result: []any{
+			map[string]any{"bus": 0, "devices": []any{
+				map[string]any{"qdev_id": "nic-slot-2", "pci_bridge": map[string]any{"devices": []any{
+					map[string]any{"qdev_id": "nic-device-2"},
+				}}},
+			}},
+		}},
+		qmpTestReply{command: "qom-get", result: "nic-netdev-2"},
+	)
+	monitor := qmpMonitor{dial: dial}
+	observation, err := monitor.ObserveNIC(t.Context(), "ignored", NIC{DeviceID: "nic-device-2", NetdevID: "nic-netdev-2"})
+	if err != nil || !observation.DevicePresent || observation.NetdevID != "nic-netdev-2" {
+		t.Fatalf("ObserveNIC() = %#v, %v", observation, err)
+	}
+	wait()
+}
+
+func TestQMPMonitorReportsMissingAndDuplicateManagedNICs(t *testing.T) {
+	t.Run("missing", func(t *testing.T) {
+		dial, wait := scriptedQMP(t, qmpTestReply{command: "query-pci", result: []any{map[string]any{"bus": 0, "devices": []any{}}}})
+		observation, err := (qmpMonitor{dial: dial}).ObserveNIC(t.Context(), "ignored", NIC{DeviceID: "nic-device-2"})
+		if err != nil || observation.DevicePresent {
+			t.Fatalf("ObserveNIC() = %#v, %v", observation, err)
+		}
+		wait()
+	})
+	t.Run("duplicate", func(t *testing.T) {
+		dial, wait := scriptedQMP(t, qmpTestReply{command: "query-pci", result: []any{map[string]any{"bus": 0, "devices": []any{
+			map[string]any{"qdev_id": "nic-device-2"}, map[string]any{"qdev_id": "nic-device-2"},
+		}}}})
+		_, err := (qmpMonitor{dial: dial}).ObserveNIC(t.Context(), "ignored", NIC{DeviceID: "nic-device-2"})
+		if err == nil || !strings.Contains(err.Error(), "returned 2 devices") {
+			t.Fatalf("ObserveNIC() error = %v", err)
+		}
+		wait()
+	})
+}
+
+func TestQMPMonitorNetdevCleanupTreatsStructuredMissingErrorAsConverged(t *testing.T) {
+	dial, wait := scriptedQMP(t, qmpTestReply{command: "netdev_del", failureClass: "DeviceNotFound", failureDescription: "network backend was not found"})
+	if err := (qmpMonitor{dial: dial}).RemoveNICBackend(t.Context(), "ignored", NIC{NetdevID: "nic-netdev-2"}); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+}
+
+type qmpTestReply struct {
+	command            string
+	result             any
+	failureClass       string
+	failureDescription string
+}
+
+func scriptedQMP(t *testing.T, replies ...qmpTestReply) (func(context.Context, string, string) (net.Conn, error), func()) {
+	t.Helper()
+	clients := make([]net.Conn, 0, len(replies))
+	done := make([]chan error, 0, len(replies))
+	for _, reply := range replies {
+		client, server := net.Pipe()
+		clients = append(clients, client)
+		finished := make(chan error, 1)
+		done = append(done, finished)
+		go func() {
+			var runErr error
+			defer func() { finished <- errors.Join(runErr, server.Close()) }()
+			writer := json.NewEncoder(server)
+			reader := json.NewDecoder(bufio.NewReader(server))
+			if err := writer.Encode(map[string]any{"QMP": map[string]any{}}); err != nil {
+				runErr = err
+				return
+			}
+			for _, want := range []string{"qmp_capabilities", reply.command} {
+				var request struct {
+					Execute string `json:"execute"`
+				}
+				if err := reader.Decode(&request); err != nil {
+					runErr = err
+					return
+				}
+				if request.Execute != want {
+					runErr = fmt.Errorf("command = %q, want %q", request.Execute, want)
+					return
+				}
+				response := map[string]any{"return": map[string]any{}}
+				if want == reply.command {
+					if reply.failureClass != "" {
+						response = map[string]any{"error": map[string]any{"class": reply.failureClass, "desc": reply.failureDescription}}
+					} else {
+						response = map[string]any{"return": reply.result}
+					}
+				}
+				if err := writer.Encode(response); err != nil {
+					runErr = err
+					return
+				}
+			}
+		}()
+	}
+	index := 0
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		if index >= len(clients) {
+			return nil, errors.New("unexpected QMP connection")
+		}
+		connection := clients[index]
+		index++
+		return connection, nil
+	}
+	wait := func() {
+		t.Helper()
+		for _, finished := range done {
+			if err := <-finished; err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	return dial, wait
+}

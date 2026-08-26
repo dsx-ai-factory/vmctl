@@ -93,17 +93,34 @@ func (c *CLI) networkInspect(ctx context.Context, args []string, format string) 
 	return c.printNetworkExport(observation.Network, *observation.Export, observation.Runtime, format)
 }
 
-func (c *CLI) networkReconcile(ctx context.Context, args []string) int {
+func (c *CLI) networkReconcile(ctx context.Context, args []string, machine string) int {
 	if len(args) != 0 {
-		return c.usageFail(unexpectedArguments("vm network reconcile", args, "vm network reconcile"))
+		return c.usageFail(unexpectedArguments("vm network reconcile", args, "vm network reconcile [--machine <machine>]"))
 	}
 	service := c.networkApplicationService()
 	if service.Reconcile == nil {
 		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "network reconcile capability is unavailable"})
 	}
-	response, err := service.Reconcile(ctx, app.ReconcileNetworksRequest{})
+	response, err := service.Reconcile(ctx, app.ReconcileNetworksRequest{Machine: machine})
 	if err != nil {
 		return c.fail(err)
+	}
+	if response.Machine != nil {
+		machine := *response.Machine
+		names := make(map[string]string, len(machine.NICs))
+		for _, nic := range machine.NICs {
+			names[nic.AttachmentID] = nic.NetworkName
+		}
+		if machine.Runtime != nil {
+			for _, nic := range machine.Runtime.NICs {
+				name := names[nic.AttachmentID]
+				if name == "" {
+					name = nic.NetworkID
+				}
+				c.printStdoutf("%s\t%s\t%s\n", machine.Name, name, nic.Phase)
+			}
+		}
+		return 0
 	}
 	for _, observation := range response.Observations {
 		if observation.Export == nil {

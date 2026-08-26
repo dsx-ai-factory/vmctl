@@ -19,10 +19,258 @@ import (
 var ErrAttachmentChanged = errors.New("machine network attachments changed during operation")
 
 type attachmentService struct {
-	Store       MachineStore
-	Runtime     backend.NetworkAttacher
-	Networks    vmnetwork.NICManager
-	Transitions transitionService
+	Store           MachineStore
+	Runtime         backend.NetworkAttacher
+	Observer        backend.NetworkAttachmentObserver
+	Cleaner         backend.NetworkAttachmentCleaner
+	Networks        vmnetwork.NICManager
+	NetworkObserver vmnetwork.NICObserver
+	Transitions     transitionService
+}
+
+func (s attachmentService) Reconcile(ctx context.Context, target string) (domain.Machine, error) {
+	if s.Store == nil {
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine network reconciliation service is unavailable"}
+	}
+	machine, err := s.Store.Resolve(ctx, target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	domain.NormalizeMachineNICs(&machine)
+	if machine.State == domain.MachineStopped && machine.Runtime == nil {
+		return machine, nil
+	}
+	if machine.State == domain.MachineFrozen {
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "frozen machine network attachments cannot be reconciled",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}},
+			Hint:   fmt.Sprintf("run 'vm unfreeze %s' first", machine.Name),
+		}
+	}
+	if machine.State != domain.MachineRunning || machine.Runtime == nil {
+		return domain.Machine{}, restartRequired(machine, "saved machine and runtime state disagree", nil, vmnetwork.NICRuntimeObservation{})
+	}
+	if machine.Runtime.BootID == "" {
+		return domain.Machine{}, restartRequired(machine, "current runtime has no boot identity", nil, vmnetwork.NICRuntimeObservation{})
+	}
+	if !supportsLiveNetworkAttach(machine) || machine.Runtime.NetworkTopologyVersion == 0 || machine.Runtime.MaxNICSlots != machine.MaxNICSlots {
+		return domain.Machine{}, restartRequired(machine, "current runtime does not support managed NIC reconciliation", nil, vmnetwork.NICRuntimeObservation{})
+	}
+	if s.Runtime == nil || s.Observer == nil || s.Cleaner == nil || s.Networks == nil || s.NetworkObserver == nil {
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine network reconciliation is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   fmt.Sprintf("stop and start %s to reconcile its network attachments", machine.Name),
+		}
+	}
+
+	desired := make(map[string]domain.MachineNIC, len(machine.NICs))
+	for _, nic := range machine.NICs {
+		desired[nic.AttachmentID] = nic
+	}
+	for index := 0; index < len(machine.Runtime.NICs); {
+		runtimeNIC := machine.Runtime.NICs[index]
+		wanted, referenced := desired[runtimeNIC.AttachmentID]
+		if referenced && (runtimeNIC.NetworkID != wanted.NetworkID || runtimeNIC.Slot != wanted.Slot) {
+			return domain.Machine{}, restartRequired(machine, "saved NIC identity does not match desired attachment", &runtimeNIC, vmnetwork.NICRuntimeObservation{})
+		}
+		if !referenced {
+			machine, err = s.reconcileOrphan(ctx, machine, runtimeNIC)
+			if err != nil {
+				return domain.Machine{}, err
+			}
+			continue
+		}
+		machine, err = s.reconcileReferenced(ctx, machine, wanted, runtimeNIC)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		delete(desired, runtimeNIC.AttachmentID)
+		index++
+	}
+	if len(desired) != 0 {
+		names := make([]string, 0, len(desired))
+		for _, nic := range desired {
+			names = append(names, nic.NetworkName)
+		}
+		slices.Sort(names)
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "running machine is missing saved network runtime state",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "networks", Lines: names}},
+			Hint:   fmt.Sprintf("stop and start %s to rebuild its network attachments", machine.Name), Cause: ErrAttachmentChanged,
+		}
+	}
+	return machine, nil
+}
+
+func (s attachmentService) reconcileReferenced(ctx context.Context, machine domain.Machine, desired domain.MachineNIC, runtimeNIC domain.RuntimeNIC) (domain.Machine, error) {
+	qemuState, tapState, err := s.observeNIC(ctx, machine, runtimeNIC)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	consistent := qemuState.DevicePresent && qemuState.NetdevID == runtimeNIC.NetdevID &&
+		tapState.NamespaceAlive && tapState.NamespaceOwned && tapState.TapPresent
+	switch runtimeNIC.Phase {
+	case domain.RuntimeNICAttached:
+		if !consistent {
+			return domain.Machine{}, restartRequired(machine, "attached NIC effects do not match saved state", &runtimeNIC, tapState, qemuState)
+		}
+		return machine, nil
+	case domain.RuntimeNICPrepared:
+		if qemuState.DevicePresent {
+			if !consistent {
+				return domain.Machine{}, restartRequired(machine, "prepared NIC has contradictory runtime effects", &runtimeNIC, tapState, qemuState)
+			}
+			runtimeNIC.Phase = domain.RuntimeNICAttached
+			return s.saveRuntimeNIC(ctx, machine, machine.Runtime.NICs[runtimeNICIndex(machine, runtimeNIC.AttachmentID)], runtimeNIC, desired.NetworkName)
+		}
+	default:
+		return domain.Machine{}, restartRequired(machine, "saved NIC phase is invalid", &runtimeNIC, tapState, qemuState)
+	}
+
+	if err := s.Cleaner.RemoveNetworkAttachmentBackend(ctx, machine, runtimeNIC); err != nil {
+		return domain.Machine{}, err
+	}
+	prepared, err := s.Networks.PrepareNIC(ctx, machine, desired)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	refreshed := runtimeNIC
+	refreshed.Tap = prepared.Tap
+	refreshed.NamespacePID = prepared.NamespacePID
+	refreshed.Phase = domain.RuntimeNICPrepared
+	saved, err := s.saveRuntimeNIC(ctx, machine, runtimeNIC, refreshed, desired.NetworkName)
+	if err != nil {
+		return domain.Machine{}, closePreparedDescriptor(prepared, err)
+	}
+	attached, attachErr := s.Runtime.AttachNetwork(ctx, saved, desired, prepared)
+	if attachErr != nil {
+		qemuState, tapState, observeErr := s.observeNIC(context.WithoutCancel(ctx), saved, refreshed)
+		if observeErr == nil && qemuState.DevicePresent && qemuState.NetdevID == refreshed.NetdevID && tapState.NamespaceAlive && tapState.NamespaceOwned && tapState.TapPresent {
+			attached = refreshed
+			attached.Phase = domain.RuntimeNICAttached
+		} else {
+			if observeErr != nil {
+				attachErr = diagnostic.WithRelated(attachErr, observeErr)
+			}
+			return domain.Machine{}, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "prepared network attachment did not converge",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "network", Value: desired.NetworkName}, {Label: "saved attachment phase", Value: string(domain.RuntimeNICPrepared)}},
+				Hint:   fmt.Sprintf("retry 'vm network reconcile --machine %s'; stop and start the machine if the state remains ambiguous", machine.Name), Cause: attachErr,
+			}
+		}
+	}
+	if attached.AttachmentID != refreshed.AttachmentID || attached.NetworkID != refreshed.NetworkID || attached.Slot != refreshed.Slot ||
+		attached.DeviceID != refreshed.DeviceID || attached.NetdevID != refreshed.NetdevID || attached.Tap != refreshed.Tap ||
+		attached.NamespacePID != refreshed.NamespacePID || attached.Phase != domain.RuntimeNICAttached {
+		return domain.Machine{}, restartRequired(saved, "network backend returned a contradictory attached identity", &refreshed, tapState)
+	}
+	return s.saveRuntimeNIC(ctx, saved, refreshed, attached, desired.NetworkName)
+}
+
+func (s attachmentService) reconcileOrphan(ctx context.Context, machine domain.Machine, runtimeNIC domain.RuntimeNIC) (domain.Machine, error) {
+	qemuState, tapState, err := s.observeNIC(ctx, machine, runtimeNIC)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if runtimeNIC.Phase != domain.RuntimeNICPrepared || qemuState.DevicePresent {
+		return domain.Machine{}, restartRequired(machine, "unreferenced NIC cannot be removed safely while the guest is running", &runtimeNIC, tapState, qemuState)
+	}
+	if err := s.Cleaner.RemoveNetworkAttachmentBackend(ctx, machine, runtimeNIC); err != nil {
+		return domain.Machine{}, err
+	}
+	if err := s.Networks.ReleaseNIC(ctx, domain.NICAttachment{AttachmentID: runtimeNIC.AttachmentID, Slot: runtimeNIC.Slot, NetworkID: runtimeNIC.NetworkID, Tap: runtimeNIC.Tap, NamespacePID: runtimeNIC.NamespacePID}); err != nil {
+		return domain.Machine{}, err
+	}
+	return s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		index := matchingRuntimeNIC(*current, machine.Runtime.BootID, runtimeNIC)
+		if index < 0 {
+			return attachmentRace(current, "remove unreferenced prepared attachment", runtimeNIC.NetworkID)
+		}
+		current.Runtime.NICs = append(current.Runtime.NICs[:index], current.Runtime.NICs[index+1:]...)
+		return nil
+	})
+}
+
+func (s attachmentService) observeNIC(ctx context.Context, machine domain.Machine, runtimeNIC domain.RuntimeNIC) (backend.NetworkAttachmentObservation, vmnetwork.NICRuntimeObservation, error) {
+	qemuState, err := s.Observer.ObserveNetworkAttachment(ctx, machine, runtimeNIC)
+	if err != nil {
+		return backend.NetworkAttachmentObservation{}, vmnetwork.NICRuntimeObservation{}, err
+	}
+	tapState, err := s.NetworkObserver.ObserveNIC(ctx, runtimeNIC)
+	if err != nil {
+		return backend.NetworkAttachmentObservation{}, vmnetwork.NICRuntimeObservation{}, err
+	}
+	return qemuState, tapState, nil
+}
+
+func (s attachmentService) saveRuntimeNIC(ctx context.Context, machine domain.Machine, expected, desired domain.RuntimeNIC, networkName string) (domain.Machine, error) {
+	return s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		index := matchingRuntimeNIC(*current, machine.Runtime.BootID, expected)
+		if index < 0 {
+			return attachmentRace(current, "reconcile", networkName)
+		}
+		current.Runtime.NICs[index] = desired
+		return nil
+	})
+}
+
+func matchingRuntimeNIC(machine domain.Machine, bootID string, expected domain.RuntimeNIC) int {
+	if machine.Runtime == nil || machine.Runtime.BootID != bootID {
+		return -1
+	}
+	for index, nic := range machine.Runtime.NICs {
+		if nic.AttachmentID == expected.AttachmentID && nic == expected {
+			return index
+		}
+	}
+	return -1
+}
+
+func runtimeNICIndex(machine domain.Machine, attachmentID string) int {
+	if machine.Runtime == nil {
+		return -1
+	}
+	for index, nic := range machine.Runtime.NICs {
+		if nic.AttachmentID == attachmentID {
+			return index
+		}
+	}
+	return -1
+}
+
+func closePreparedDescriptor(prepared domain.NICAttachment, primary error) error {
+	if prepared.TapFile == nil {
+		return primary
+	}
+	if err := prepared.TapFile.Close(); err != nil {
+		return diagnostic.WithRelated(primary, fmt.Errorf("close TAP descriptor: %w", err))
+	}
+	return primary
+}
+
+func restartRequired(machine domain.Machine, reason string, nic *domain.RuntimeNIC, tap vmnetwork.NICRuntimeObservation, qemu ...backend.NetworkAttachmentObservation) error {
+	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "reason", Value: reason}}
+	if nic != nil {
+		fields = append(fields,
+			diagnostic.Field{Label: "network ID", Value: nic.NetworkID},
+			diagnostic.Field{Label: "saved attachment phase", Value: string(nic.Phase)},
+			diagnostic.Field{Label: "device ID", Value: nic.DeviceID},
+			diagnostic.Field{Label: "netdev ID", Value: nic.NetdevID},
+		)
+	}
+	if len(qemu) != 0 {
+		fields = append(fields,
+			diagnostic.Field{Label: "QEMU device present", Value: fmt.Sprint(qemu[0].DevicePresent)},
+			diagnostic.Field{Label: "observed QEMU netdev", Value: qemu[0].NetdevID},
+			diagnostic.Field{Label: "TAP present", Value: fmt.Sprint(tap.TapPresent)},
+			diagnostic.Field{Label: "network namespace owned", Value: fmt.Sprint(tap.NamespaceOwned)},
+		)
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "machine network attachments require restart reconciliation",
+		Fields: fields, Hint: fmt.Sprintf("stop and start %s to rebuild its network attachments", machine.Name), Cause: ErrAttachmentChanged,
+	}
 }
 
 func (s attachmentService) DetachRequiresRestart(ctx context.Context, target, networkID string) (bool, error) {
