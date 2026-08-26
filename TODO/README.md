@@ -50,6 +50,7 @@ Priorities:
 
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
+| [Docker-aligned CLI command tree](docker-aligned-cli-command-tree.md) | proposed | HIGH | Releases and compatibility policy; foreground stack serving; mutation/recovery scenario paths; future storage command groups | Approve the canonical resource/verb mapping, Compose-aligned stack subset, and exact top-level shortcut set. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Runtime daemon and direct-process contract; nested-L1 harness | Choose the archive format and privileged-collector boundary. |
 | [Mutation actions and recovery matrix](mutation-sdk-and-recovery-matrix.md) | in progress | MEDIUM | Operations and recovery; nested-L1 harness | Register the remaining mutating CLI scenarios and define canonical dry-client oracles without expanding the production action API. |
 | [NICo host lifecycle lab adapter source ownership](nico-lab-adapter-ownership.md) | blocked | MEDIUM | External source owner; NICo example maintenance; reusable BMC layer complete | Choose the owner for the remaining host-lifecycle adapter before the next clean example rebuild; this work never gates the core vm release. |
