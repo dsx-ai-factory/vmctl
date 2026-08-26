@@ -231,9 +231,16 @@ SPDX-License-Identifier: Apache-2.0
   privileged network actions.
   Explicit root invocations stay in the invoking process because the user
   daemon cannot proxy host capabilities.
-- Detached QEMU processes expose QMP for later commands and remain runtime
-  lifecycle anchors below the daemon. The user service uses `KillMode=process`
-  so those processes survive a daemon restart and can be reconciled.
+- Detached QEMU processes expose QMP for later commands. QEMU and network
+  anchors are direct processes rather than per-resource systemd units. Their
+  PID, procfs start time, and host boot ID are persisted and must all match
+  before reconciliation or teardown controls a live process. Daemon restart or
+  uninstall preserves them; user-manager teardown and host reboot stop them,
+  and no runtime has an automatic restart policy.
+- The daemon records command-worker process groups in an owner-only generation
+  ledger. Orderly shutdown cancels them; after abrupt daemon death the next
+  generation prunes only workers whose process identity, executable, process
+  group, private environment markers, and preceding generation all match.
 - Per-machine network release is idempotent and best-effort. Every managed NIC
   has an independent TAP; TAPs and bridges are disposable kernel state, and
   their namespace may vanish concurrently with VM termination.
@@ -255,8 +262,10 @@ SPDX-License-Identifier: Apache-2.0
   SQLite WAL transactions allow concurrent readers while serializing focused
   mutations; no system SQLite installation is required. Kernel namespaces,
   bridges, TAPs, PIDs, and sockets are disposable runtime state and are
-  recreated or reconciled by daemon-supervised command workers. Namespace PIDs
-  are persisted per network and per running NIC only as owned runtime locators.
+  recreated or reconciled by daemon-supervised command workers. Machine and
+  namespace PIDs are persisted with process start time and host boot ID as
+  strong owned runtime locators. Daemon startup reconciles all state directories
+  in its owner-only registry without adopting unreferenced host processes.
 - The userspace egress NIC opens ordinary host sockets, so it follows wired,
   Wi-Fi, VPN, DNS, and route changes without selecting a host interface.
 - On Ubuntu, the root-owned installed `vm` executable has a narrowly scoped

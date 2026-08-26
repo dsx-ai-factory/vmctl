@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 )
 
 type immediateRunner struct{}
@@ -36,6 +38,17 @@ type fixedProcess struct{ alive bool }
 
 func (p fixedProcess) Alive(string) (bool, error)       { return p.alive, nil }
 func (fixedProcess) Wait(context.Context, string) error { return nil }
+
+type recordingControlMonitor struct{ commands []string }
+
+func (m *recordingControlMonitor) Execute(_ context.Context, _, command string) error {
+	m.commands = append(m.commands, command)
+	return nil
+}
+
+func (*recordingControlMonitor) HumanMonitorCommand(context.Context, string, string) (string, error) {
+	return "", nil
+}
 
 func (r *argumentRunner) Run(_ context.Context, executable string, _ []*os.File, arguments ...string) error {
 	r.executable = executable
@@ -147,6 +160,62 @@ func TestStartUsesConfiguredHostArchitecture(t *testing.T) {
 	joined := strings.Join(runner.arguments, " ")
 	if !strings.Contains(joined, "-machine virt,accel=kvm") || !strings.Contains(joined, "-cpu host") {
 		t.Fatalf("configured-host QEMU arguments = %q", joined)
+	}
+}
+
+func TestStartRecordsDurableProcessIdentity(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: immediateRunner{},
+		KVMProbe: func() error { return nil },
+		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
+			return runtimeprocess.Identity{PID: 4242, StartTime: 77, HostBootID: "host-boot"}, true, nil
+		},
+	}
+	runtime, err := client.Start(t.Context(), StartRequest{ID: "machine-id", Name: "node", Architecture: "host", CPUs: 1, MemoryMiB: 512})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.PID != 4242 || runtime.ProcessStartTime != 77 || runtime.HostBootID != "host-boot" {
+		t.Fatalf("runtime identity = %#v", runtime)
+	}
+}
+
+func TestObserveRejectsReusedSavedPID(t *testing.T) {
+	client := &Live{
+		Process: fixedProcess{alive: true},
+		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
+			return runtimeprocess.Identity{PID: 4242, StartTime: 88, HostBootID: "host-boot"}, true, nil
+		},
+	}
+	_, err := client.Observe(t.Context(), Target{Runtime: Runtime{
+		PIDFile: "/runtime/qemu.pid", PID: 4242, ProcessStartTime: 77, HostBootID: "host-boot",
+	}})
+	if !errors.Is(err, ErrProcessIdentityMismatch) {
+		t.Fatalf("Observe() error = %v, want process identity mismatch", err)
+	}
+}
+
+func TestControlRejectsReusedSavedPIDBeforeQMP(t *testing.T) {
+	monitor := &recordingControlMonitor{}
+	client := &Live{
+		Monitor: monitor,
+		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
+			return runtimeprocess.Identity{PID: 4242, StartTime: 88, HostBootID: "host-boot"}, true, nil
+		},
+	}
+	target := Target{Runtime: Runtime{
+		PIDFile: "/runtime/qemu.pid", PID: 4242, ProcessStartTime: 77, HostBootID: "host-boot", QMPPath: "/runtime/qmp.sock",
+	}}
+	err := client.Kill(t.Context(), target)
+	if !errors.Is(err, ErrProcessIdentityMismatch) {
+		t.Fatalf("Kill() error = %v, want process identity mismatch", err)
+	}
+	if len(monitor.commands) != 0 {
+		t.Fatalf("QMP commands = %#v, want none", monitor.commands)
 	}
 }
 

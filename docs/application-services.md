@@ -59,6 +59,13 @@ typed event sink. Cancellation, deadlines, and request tracing remain in the
 `context.Context` passed to each operation; configuration and dependencies do
 not use context values.
 
+An operation context owns only the request and its launch handshake. It does
+not become the lifetime owner of an acknowledged QEMU process or network
+anchor. Those long-lived resources run as direct detached processes and are
+reconciled from their durable process identities on later requests. Canceling
+a request therefore stops unfinished command work without making daemon or
+transport lifetime an implicit VM lifecycle policy.
+
 A stateful invocation lazily opens at most one runtime after resolving its
 effective state directory. All services in that runtime share the same store
 and scoped dependencies. The CLI closes the runtime and handles a close error

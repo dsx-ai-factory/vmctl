@@ -39,6 +39,9 @@ func publicationDiagnostic(summary string, machine domain.Machine, publication d
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, toolqemu.ErrProcessIdentityMismatch) {
+		return processIdentityDiagnostic(machine, err)
+	}
 	var control *toolqemu.ControlError
 	if errors.As(err, &control) {
 		return qmpControlError(machine, control.Operation, control.Cause)

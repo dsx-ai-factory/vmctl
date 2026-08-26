@@ -33,7 +33,8 @@ sudo vm host deps --install --build-tools
 ```
 
 The required set includes QEMU, `qemu-img`, iPXE ROMs, iproute2, OpenSSH,
-ACL, util-linux, WireGuard tools, AppArmor, and Packer. Before updating package
+ACL, util-linux, WireGuard tools, AppArmor, Packer, and the host's systemd user
+manager with `systemctl`. Before updating package
 metadata, `vm` installs HashiCorp's HTTPS APT source with a repository-specific
 ASCII signing key under `/etc/apt/keyrings` and a deb822 source under
 `/etc/apt/sources.list.d`. It does not use the deprecated `apt-key` command or

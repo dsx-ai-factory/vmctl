@@ -21,6 +21,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"golang.org/x/sys/unix"
 )
 
@@ -31,6 +32,8 @@ type Server struct {
 	Stderr       io.Writer
 	Registry     StateRegistry
 	Power        PowerServer
+	Startup      func(context.Context) ([]error, error)
+	Workers      *WorkerLedger
 	warningMu    sync.Mutex
 }
 
@@ -88,6 +91,44 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 			returnErr = retainCleanup(returnErr, cleanup)
 		}
 	}()
+	workers := s.Workers
+	if workers == nil {
+		generation, generationErr := identifier.New()
+		if generationErr != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon generation cannot be created", Cause: generationErr}
+		}
+		workers = NewWorkerLedger(filepath.Join(filepath.Dir(socketPath), "workers"), generation)
+		s.Workers = workers
+	} else if workers.Generation == "" {
+		generation, generationErr := identifier.New()
+		if generationErr != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon generation cannot be created", Cause: generationErr}
+		}
+		workers.Generation = generation
+	}
+	workerWarnings, err := workers.Prepare(ctx)
+	if err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command worker inventory cannot be prepared", Cause: err}
+	}
+	for _, warning := range workerWarnings {
+		if warningErr := s.writeWarning("command worker reconciliation", warning); warningErr != nil {
+			return warningErr
+		}
+	}
+	if s.Startup != nil {
+		warnings, startupErr := s.Startup(ctx)
+		for _, warning := range warnings {
+			if warning == nil {
+				continue
+			}
+			if warningErr := s.writeWarning("startup reconciliation", warning); warningErr != nil {
+				return warningErr
+			}
+		}
+		if startupErr != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon startup reconciliation could not be completed", Cause: startupErr}
+		}
+	}
 	if err := action.Do(ctx, "remove stale vm daemon socket", func() error {
 		return removeStaleSocket(socketPath)
 	}); err != nil {
@@ -206,14 +247,18 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 }
 
 func (s *Server) writeRequestWarning(requestErr error) error {
+	return s.writeWarning("request could not be completed", requestErr)
+}
+
+func (s *Server) writeWarning(stage string, warning error) error {
 	if s.Stderr == nil {
-		log.Printf("vm daemon: warning: request could not be completed: %v", requestErr)
+		log.Printf("vm daemon: warning: %s: %v", stage, warning)
 		return nil
 	}
 	s.warningMu.Lock()
 	defer s.warningMu.Unlock()
-	if _, err := fmt.Fprintf(s.Stderr, "vm daemon: warning: request could not be completed: %v\n", requestErr); err != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon warning cannot be written", Cause: errors.Join(requestErr, err)}
+	if _, err := fmt.Fprintf(s.Stderr, "vm daemon: warning: %s: %v\n", stage, warning); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon warning cannot be written", Cause: errors.Join(warning, err)}
 	}
 	return nil
 }
@@ -283,9 +328,28 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 		return nil
 	}
 	command.Dir = received.Directory
-	command.Env = childEnvironment(received.Environment)
+	command.Env = childEnvironment(received.Environment, s.Workers.Generation)
 	command.Stdin, command.Stdout, command.Stderr = files[0], files[1], files[2]
-	commandErr := command.Run()
+	commandErr := command.Start()
+	var warningErr error
+	var worker workerRecord
+	if commandErr == nil {
+		worker, commandErr = s.Workers.Register(command)
+		if commandErr != nil {
+			stopErr := command.Cancel()
+			waitErr := command.Wait()
+			var exitErr *exec.ExitError
+			if errors.As(waitErr, &exitErr) {
+				waitErr = nil
+			}
+			commandErr = errors.Join(commandErr, stopErr, waitErr)
+		} else {
+			commandErr = command.Wait()
+			if removeErr := s.Workers.Remove(worker); removeErr != nil {
+				warningErr = s.writeWarning("command worker record could not be removed", removeErr)
+			}
+		}
+	}
 	if deadlineErr := connection.SetReadDeadline(time.Now()); deadlineErr != nil {
 		return errors.Join(commandErr, fmt.Errorf("stop disconnect watcher: %w", deadlineErr))
 	}
@@ -309,7 +373,7 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 			result.Error = encodeError(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command process could not be started", Fields: []diagnostic.Field{{Label: "executable", Value: path}}, Cause: commandErr})
 		}
 	}
-	return s.writeResponse(connection, result)
+	return errors.Join(s.writeResponse(connection, result), warningErr)
 }
 
 func watchDisconnect(connection *net.UnixConn, cancel context.CancelFunc, done chan<- struct{}) {
@@ -444,16 +508,17 @@ func validateRequest(received request) error {
 	return nil
 }
 
-func childEnvironment(environment []string) []string {
-	result := make([]string, 0, len(environment)+1)
-	prefix := ChildEnvironment + "="
+func childEnvironment(environment []string, generation string) []string {
+	result := make([]string, 0, len(environment)+2)
+	childPrefix := ChildEnvironment + "="
+	generationPrefix := DaemonGenerationEnvironment + "="
 	for _, entry := range environment {
-		if strings.HasPrefix(entry, prefix) {
+		if strings.HasPrefix(entry, childPrefix) || strings.HasPrefix(entry, generationPrefix) {
 			continue
 		}
 		result = append(result, entry)
 	}
-	return append(result, ChildEnvironment+"=1")
+	return append(result, ChildEnvironment+"=1", DaemonGenerationEnvironment+"="+generation)
 }
 
 func verifyPeerUID(connection *net.UnixConn, expected int) error {

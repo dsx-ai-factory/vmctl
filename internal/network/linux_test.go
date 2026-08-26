@@ -18,6 +18,7 @@ import (
 	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
 	ipdry "github.com/nvidia-dev/vmctl/internal/clients/ip/dryrun"
 	wgdry "github.com/nvidia-dev/vmctl/internal/clients/wireguard/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -173,6 +174,55 @@ func TestDestroyReportsNamespaceStopFailure(t *testing.T) {
 	}
 }
 
+func TestStopOwnedNamespaceDoesNotSignalUnownedProcess(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", NamespacePID: 4242}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	services, client := dryServices(store)
+	client.AddNamespace(4242, "another-network")
+
+	stopped, err := services.Attachments.stopOwnedNamespace(t.Context(), 4242, network.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stopped {
+		t.Fatal("unowned process was reported stopped")
+	}
+	if countActions(client.Actions(), toolip.OperationStopNamespace) != 0 {
+		t.Fatalf("actions = %#v, want no stop", client.Actions())
+	}
+	if !client.Namespaces()[4242].Alive {
+		t.Fatal("unowned process was signaled")
+	}
+}
+
+func TestDestroyDoesNotSignalReusedNamespacePID(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	network := domain.Network{
+		ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", NamespacePID: 4242,
+		NamespaceProcessStartTime: 1, NamespaceHostBootID: "older-host-boot",
+	}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
+	services, client := dryServices(store)
+	client.AddNamespace(4242, network.ID)
+
+	err := services.Attachments.Destroy(t.Context(), network)
+	var conflict *diagnostic.Error
+	if !errors.As(err, &conflict) || conflict.Code != diagnostic.CodeConflict {
+		t.Fatalf("Destroy error = %v, want process identity conflict", err)
+	}
+	if countActions(client.Actions(), toolip.OperationStopNamespace) != 0 {
+		t.Fatalf("actions = %#v, want no stop", client.Actions())
+	}
+	if !client.Namespaces()[4242].Alive {
+		t.Fatal("reused process was signaled")
+	}
+}
+
 type capturedCommandError struct {
 	err    error
 	output string
@@ -306,21 +356,28 @@ func TestPrepareRejectsRunningLegacySharedNamespace(t *testing.T) {
 
 func TestReleaseIsIdempotentWhenNamespaceDisappears(t *testing.T) {
 	store := state.MustNew(t.TempDir())
+	network := domain.Network{
+		ID: "network-id", Name: "lab", Bridge: "vmblab", MTU: 1500, NamespacePID: 4242,
+		NamespaceProcessStartTime: 4242, NamespaceHostBootID: "dry-run-host-boot",
+	}
+	if err := store.AddNetwork(t.Context(), network); err != nil {
+		t.Fatal(err)
+	}
 	pidFile := filepath.Join(t.TempDir(), "qemu.pid")
 	if err := os.WriteFile(pidFile, []byte("4242\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Add(t.Context(), domain.Machine{
 		ID: "abcdef00-0000-4000-8000-000000000000", Name: "node", State: domain.MachineRunning,
-		Runtime: &domain.Runtime{PIDFile: pidFile, NICs: []domain.RuntimeNIC{{NetworkID: "network-id", Tap: "vmttest", NamespacePID: 4242}}, NamespacePID: 4242},
+		Runtime: &domain.Runtime{PIDFile: pidFile, NICs: []domain.RuntimeNIC{{NetworkID: network.ID, Tap: "vmttest", NamespacePID: 4242}}, NamespacePID: 4242},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	services, client := dryServices(store)
 	manager := services.Attachments
-	client.AddNamespace(4242, "network-id")
+	client.AddNamespace(4242, network.ID)
 	client.AddFault(ipdry.Fault{Operation: toolip.OperationDeleteTap, Err: syscall.EINVAL})
-	if err := manager.Release(t.Context(), domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: "network-id", Tap: "vmttest", NamespacePID: 4242}}}); err != nil {
+	if err := manager.Release(t.Context(), domain.NetworkAttachment{NICs: []domain.NICAttachment{{NetworkID: network.ID, Tap: "vmttest", NamespacePID: 4242}}}); err != nil {
 		t.Fatalf("Release returned an error after namespace teardown: %v", err)
 	}
 	if countActions(client.Actions(), toolip.OperationDeleteTap) != 1 {

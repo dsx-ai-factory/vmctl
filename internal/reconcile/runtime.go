@@ -19,17 +19,25 @@ type RuntimeObserver interface {
 	Alive(context.Context, domain.Machine) (bool, error)
 }
 
+type RuntimeIdentityObserver interface {
+	RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
+}
+
 type Reconciler struct {
 	Store    *state.Store
 	Network  network.Manager
 	Alive    RuntimeAlive
 	Observer RuntimeObserver
+	Identity RuntimeIdentityObserver
 }
 
 func New(store *state.Store, manager network.Manager, observers ...RuntimeObserver) Reconciler {
 	reconciler := Reconciler{Store: store, Network: manager, Alive: QEMUAlive}
 	if len(observers) != 0 {
 		reconciler.Observer = observers[0]
+		if identity, ok := observers[0].(RuntimeIdentityObserver); ok {
+			reconciler.Identity = identity
+		}
 	}
 	return reconciler
 }
@@ -43,22 +51,45 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 	if alive == nil {
 		alive = QEMUAlive
 	}
-	stale := make(map[string]string)
+	stale := make(map[string]state.RuntimeSnapshot)
 	for _, machine := range machines {
 		if machine.State == domain.MachineStopped || machine.Runtime == nil {
 			continue
 		}
 		isAlive, aliveErr := alive(machine)
-		if r.Observer != nil {
+		var identity domain.ProcessIdentity
+		if r.Identity != nil {
+			identity, isAlive, aliveErr = r.Identity.RuntimeIdentity(ctx, machine)
+		} else if r.Observer != nil {
 			isAlive, aliveErr = r.Observer.Alive(ctx, machine)
 		}
 		if aliveErr != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime could not be inspected during reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: aliveErr}
 		}
 		if isAlive {
+			if r.Identity != nil && !identity.Complete() {
+				return &diagnostic.Error{
+					Code: diagnostic.CodeUnavailable, Summary: "machine runtime process identity is incomplete during reconciliation",
+					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+					Hint:   "inspect the saved QEMU runtime before retrying",
+				}
+			}
+			saved := domain.ProcessIdentity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID}
+			if !saved.Complete() && identity.Complete() {
+				_, updateErr := r.Store.CompareAndSwapMachineRuntimeIdentity(ctx, machine.ID, machine.Runtime.PIDFile, identity)
+				if updateErr != nil {
+					return &diagnostic.Error{
+						Code: diagnostic.CodeUnavailable, Summary: "machine runtime process identity could not be saved during reconciliation",
+						Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: updateErr,
+					}
+				}
+			}
 			continue
 		}
-		stale[machine.ID] = machine.Runtime.PIDFile
+		stale[machine.ID] = state.RuntimeSnapshot{
+			PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
+			ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
+		}
 		if r.Network != nil {
 			attachment := domain.NetworkAttachment{NamespacePID: machine.Runtime.NamespacePID}
 			for _, nic := range machine.Runtime.NICs {

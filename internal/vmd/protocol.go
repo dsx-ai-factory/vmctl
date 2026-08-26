@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	protocolVersion    = 2
-	maximumPacketBytes = 1 << 20
-	ChildEnvironment   = "VM_DAEMON_CHILD"
+	protocolVersion             = 2
+	maximumPacketBytes          = 1 << 20
+	ChildEnvironment            = "VM_DAEMON_CHILD"
+	DaemonGenerationEnvironment = "VM_DAEMON_GENERATION"
 )
 
 type request struct {

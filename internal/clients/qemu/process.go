@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 )
 
 type osProcess struct{}
@@ -22,6 +24,34 @@ func WaitForExit(ctx context.Context, pidFile string) error {
 }
 
 func ProcessAlive(pidFile string) (bool, error) { return osProcess{}.Alive(pidFile) }
+
+// InspectProcess returns the identity of the exact QEMU process named by an
+// owner-controlled PID file. A PID occupied by another command is not alive
+// for this runtime.
+func InspectProcess(pidFile string) (runtimeprocess.Identity, bool, error) {
+	pid, err := readPID(pidFile)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return runtimeprocess.Identity{}, false, nil
+		}
+		return runtimeprocess.Identity{}, false, err
+	}
+	matches, err := processMatches(pid, pidFile)
+	if err != nil || !matches {
+		return runtimeprocess.Identity{}, matches, err
+	}
+	identity, err := runtimeprocess.Live().Identity(pid)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return runtimeprocess.Identity{}, false, nil
+		}
+		return runtimeprocess.Identity{}, false, err
+	}
+	if identity.State == 'Z' || identity.State == 'X' || identity.State == 'x' {
+		return identity, false, nil
+	}
+	return identity, true, nil
+}
 
 func (osProcess) Alive(pidFile string) (bool, error) {
 	pid, err := readPID(pidFile)

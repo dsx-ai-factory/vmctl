@@ -4,6 +4,7 @@
 package ip
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
@@ -39,13 +41,29 @@ func (liveRunner) Output(ctx context.Context, spec subprocess.Spec) ([]byte, err
 }
 
 type Live struct {
-	runner commandRunner
-	enter  func(context.Context, int) (int, func() error, error)
+	runner           commandRunner
+	enter            func(context.Context, int) (int, func() error, error)
+	processAliveByID func(int) (bool, error)
+	inspectProcess   func(int) (runtimeprocess.Identity, error)
 }
 
 var _ Client = (*Live)(nil)
 
-func NewLive() *Live { return &Live{runner: liveRunner{}} }
+func NewLive() *Live {
+	return &Live{runner: liveRunner{}, inspectProcess: runtimeprocess.Live().Identity}
+}
+
+type namespaceProcess interface {
+	PID() int
+	Wait() error
+	Kill() error
+}
+
+type localNamespaceProcess struct{ command *exec.Cmd }
+
+func (p localNamespaceProcess) PID() int    { return p.command.Process.Pid }
+func (p localNamespaceProcess) Wait() error { return p.command.Wait() }
+func (p localNamespaceProcess) Kill() error { return p.command.Process.Kill() }
 
 func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 	hostNamespace, err := os.Readlink("/proc/self/ns/net")
@@ -56,25 +74,27 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("resolve vm executable for network namespace: %w", err)
 	}
-	command := exec.Command("unshare", "--user", "--map-root-user", "--net", "--", executable, "_network-anchor", owner) // #nosec G204 -- executable is this process's resolved path and arguments are passed without a shell
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	credential, ok, err := invokingUserCredential()
+	arguments := []string{"--user", "--map-root-user", "--net", "--", executable, "_network-anchor", owner}
+	credential, _, err := invokingUserCredential()
 	if err != nil {
-		return 0, &StartError{Executable: command.Args[0], Cause: err}
-	}
-	if ok {
-		command.SysProcAttr.Credential = credential
+		return 0, &StartError{Executable: "unshare", Cause: err}
 	}
 	started := false
+	var process namespaceProcess
 	if err := action.Do(ctx, "start network namespace anchor", func() error {
+		command := exec.Command("unshare", arguments...) // #nosec G204 -- executable and arguments are fixed and passed without a shell
+		command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: credential}
 		startErr := command.Start()
+		if startErr == nil {
+			process = localNamespaceProcess{command: command}
+		}
 		started = startErr == nil
 		return startErr
 	}); err != nil {
 		if started {
 			stopErr := action.Do(context.WithoutCancel(ctx), "stop unacknowledged network namespace anchor", func() error {
-				killErr := command.Process.Kill()
-				waitErr := command.Wait()
+				killErr := process.Kill()
+				waitErr := process.Wait()
 				var exitErr *exec.ExitError
 				if errors.As(waitErr, &exitErr) {
 					waitErr = nil
@@ -84,24 +104,24 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 			err = errors.Join(err, stopErr)
 		}
 		return 0, &StartError{
-			Executable: command.Args[0],
+			Executable: "unshare",
 			Missing:    errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist),
 			Cause:      err,
 		}
 	}
-	pid := command.Process.Pid
+	pid := process.PID()
 	waitResult := make(chan error, 1)
-	go func() { waitResult <- command.Wait() }()
+	go func() { waitResult <- process.Wait() }()
 
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		alive, aliveErr := processAlive(pid)
 		if aliveErr != nil {
-			return 0, &StartError{Executable: command.Args[0], Cause: aliveErr}
+			return 0, &StartError{Executable: "unshare", Cause: aliveErr}
 		}
 		if !alive {
-			return 0, &StartError{Executable: command.Args[0], Policy: true, Cause: errors.New("blocked by host security policy")}
+			return 0, &StartError{Executable: "unshare", Policy: true, Cause: errors.New("blocked by host security policy")}
 		}
 		targetNamespace, readErr := os.Readlink(fmt.Sprintf("/proc/%d/ns/net", pid))
 		if readErr == nil && targetNamespace != hostNamespace {
@@ -112,9 +132,9 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 			killErr := action.Do(context.WithoutCancel(ctx), "stop canceled network namespace anchor", func() error {
 				return syscall.Kill(pid, syscall.SIGTERM)
 			})
-			return 0, namespaceStartCancellationError(command.Args[0], ctx.Err(), killErr)
+			return 0, namespaceStartCancellationError("unshare", ctx.Err(), killErr)
 		case waitErr := <-waitResult:
-			return 0, &StartError{Executable: command.Args[0], Policy: true, Cause: waitErr}
+			return 0, &StartError{Executable: "unshare", Policy: true, Cause: waitErr}
 		case <-ticker.C:
 		}
 	}
@@ -155,22 +175,89 @@ func (c *Live) StopNamespace(ctx context.Context, pid int) error {
 	if pid < 1 {
 		return nil
 	}
+	var identity runtimeprocess.Identity
+	if c.inspectProcess != nil {
+		observed, err := c.inspectProcess(pid)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return &NamespaceError{Operation: OperationStopNamespace, PID: pid, Cause: fmt.Errorf("inspect network namespace process identity: %w", err)}
+		}
+		identity = observed
+	}
 	err := action.Do(ctx, "stop network namespace anchor", func() error {
 		return syscall.Kill(pid, syscall.SIGTERM)
 	})
-	if err != nil && err != syscall.ESRCH {
-		return err
+	if err != nil && !errors.Is(err, syscall.ESRCH) {
+		return &NamespaceError{Operation: OperationStopNamespace, PID: pid, Cause: err}
+	}
+	if err != nil || !identity.Complete() {
+		return nil
+	}
+	if err := c.waitForNamespaceExit(ctx, identity); err != nil {
+		return &NamespaceError{Operation: OperationStopNamespace, PID: pid, Cause: err}
 	}
 	return nil
 }
 
+func (c *Live) waitForNamespaceExit(ctx context.Context, expected runtimeprocess.Identity) error {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	for {
+		observed, err := c.inspectProcess(expected.PID)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return fmt.Errorf("wait for network namespace process exit: %w", err)
+		}
+		if observed.StartTime != expected.StartTime || observed.HostBootID != expected.HostBootID || observed.State == 'Z' || observed.State == 'X' || observed.State == 'x' {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for network namespace process exit: %w", ctx.Err())
+		case <-timeout.C:
+			return errors.New("network namespace process did not exit after SIGTERM")
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *Live) namespaceProcessAlive(pid int) (bool, error) {
+	if c.processAliveByID != nil {
+		return c.processAliveByID(pid)
+	}
+	return processAlive(pid)
+}
+
 func (c *Live) ObserveNamespace(pid int, owner string) (NamespaceObservation, error) {
-	alive, err := processAlive(pid)
+	alive, err := c.namespaceProcessAlive(pid)
 	if err != nil {
 		return NamespaceObservation{}, fmt.Errorf("inspect network namespace process %d: %w", pid, err)
 	}
 	observation := NamespaceObservation{Alive: alive, Owned: alive && owner == ""}
-	if !alive || owner == "" {
+	if !alive {
+		return observation, nil
+	}
+	if c.inspectProcess != nil {
+		identity, inspectErr := c.inspectProcess(pid)
+		if inspectErr != nil {
+			if errors.Is(inspectErr, os.ErrNotExist) {
+				return NamespaceObservation{}, nil
+			}
+			return observation, fmt.Errorf("inspect network namespace process identity: %w", inspectErr)
+		}
+		if identity.State == 'Z' || identity.State == 'X' || identity.State == 'x' {
+			return NamespaceObservation{}, nil
+		}
+		observation.ProcessStartTime = identity.StartTime
+		observation.HostBootID = identity.HostBootID
+	}
+	if owner == "" {
 		return observation, nil
 	}
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
@@ -180,9 +267,18 @@ func (c *Live) ObserveNamespace(pid int, owner string) (NamespaceObservation, er
 		}
 		return observation, fmt.Errorf("inspect network namespace owner: %w", err)
 	}
-	command := strings.ReplaceAll(string(data), "\x00", " ")
-	observation.Owned = strings.Contains(command, "_network-anchor "+owner)
+	observation.Owned = namespaceCommandOwned(data, owner)
 	return observation, nil
+}
+
+func namespaceCommandOwned(commandLine []byte, owner string) bool {
+	arguments := bytes.Split(bytes.TrimSuffix(commandLine, []byte{0}), []byte{0})
+	for index := 0; index+1 < len(arguments); index++ {
+		if string(arguments[index]) == "_network-anchor" && string(arguments[index+1]) == owner {
+			return true
+		}
+	}
+	return false
 }
 
 func processAlive(pid int) (bool, error) {

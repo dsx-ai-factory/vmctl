@@ -32,6 +32,9 @@ not part of the core compatibility promise.
   HashiCorp APT repository for required Packer.
 - Host-safe unit, recovery, race, vet, and build gates plus supplemental nested
   L1 product and reusable-library acceptance suites.
+- Direct QEMU and network-anchor processes with strong persisted identities,
+  daemon-start reconciliation, validated stale-worker pruning, and exact owned
+  process teardown.
 
 ### Upgrade and compatibility
 
@@ -56,6 +59,7 @@ not part of the core compatibility promise.
 - Automatic host dependency installation supports Debian and Ubuntu on amd64.
 - State upgrades are automatic and forward-only; 1.0 has no built-in backup or
   restore command.
-- Runtime supervision across every user-manager teardown and host reboot is
-  post-1.0 work.
+- Direct VM and network runtime processes stop on user-manager teardown and
+  host reboot and are not restarted automatically; lingering preserves them
+  only across ordinary logout.
 - Crash-safe replay of multi-effect BMC power requests is post-1.0 work.

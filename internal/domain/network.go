@@ -9,13 +9,15 @@ import (
 )
 
 type Network struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	Bridge       string    `json:"bridge"`
-	MTU          int       `json:"mtu"`
-	NamespacePID int       `json:"namespace_pid,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
-	Stack        string    `json:"stack,omitempty"`
+	ID                        string    `json:"id"`
+	Name                      string    `json:"name"`
+	Bridge                    string    `json:"bridge"`
+	MTU                       int       `json:"mtu"`
+	NamespacePID              int       `json:"namespace_pid,omitempty"`
+	NamespaceProcessStartTime uint64    `json:"namespace_process_start_time,omitempty"`
+	NamespaceHostBootID       string    `json:"namespace_host_boot_id,omitempty"`
+	CreatedAt                 time.Time `json:"created_at"`
+	Stack                     string    `json:"stack,omitempty"`
 }
 
 type ExportDesiredState string

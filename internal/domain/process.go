@@ -1,0 +1,16 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package domain
+
+// ProcessIdentity distinguishes one allocation of a PID on one host boot.
+// It is durable evidence used to reject recycled PIDs during reconciliation.
+type ProcessIdentity struct {
+	PID        int
+	StartTime  uint64
+	HostBootID string
+}
+
+func (i ProcessIdentity) Complete() bool {
+	return i.PID > 0 && i.StartTime > 0 && i.HostBootID != ""
+}

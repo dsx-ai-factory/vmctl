@@ -206,7 +206,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
 | `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent lab hosts, distinct host identities, guest-transparent bidirectional L2 traffic, and isolation from a third unpaired host |
 | `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |
-| `release-install` | A fresh L1 host installs only the checksummed amd64 release archive, verifies build provenance, exercises full dependency and Packer-repository setup on Debian/Ubuntu, runs daemon setup plus `vm doctor`, exports and imports an L2 image between independent state directories, and verifies the imported workload's systemd supervision across daemon replacement, logout, user-manager teardown, and L1 reboot |
+| `release-install` | A fresh L1 host installs only the checksummed amd64 release archive, verifies build provenance, exercises full dependency and Packer-repository setup on Debian/Ubuntu, runs daemon setup plus `vm doctor`, exports and imports an L2 image between independent state directories, and verifies the imported workload's direct-process reconciliation across daemon replacement, logout, user-manager teardown, and L1 reboot |
 
 The network-pairing case represents two hosts with two state directories in
 one disposable L1. The pair uses distinct UDP ports on the L1 underlay, while
@@ -262,11 +262,12 @@ Packer and repository state on Debian/Ubuntu, installs the binary through full
 `vm host setup`, verifies the repository-specific ASCII key and deb822 source,
 registers its user daemon, runs `vm doctor`, builds and exports one image,
 imports it into an independent state directory, and exercises the imported VM
-lifecycle. The validation records stable machine and network scope identities,
-proves daemon restart and `vm setup --uninstall` preserve active scopes, proves
-lingering preserves them across an ordinary logout, and proves explicit
+lifecycle. The validation records stable machine and network process identities,
+proves daemon restart and `vm setup --uninstall` preserve active runtimes,
+proves a replacement daemon prunes a validated dangling command worker, proves
+lingering preserves runtimes across an ordinary logout, and proves explicit
 user-manager teardown and L1 reboot stop them without automatic restart. It
-then starts the workload explicitly and verifies the same stable scope names.
+also proves that later runtime starts receive new strong process identities.
 Rocky remains on the documented manual dependency path. The checked-in case
 automates the release-artifact smoke contract; an accepted run from the exact
 release-candidate revision remains the qualification evidence.

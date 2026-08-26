@@ -93,7 +93,7 @@ func TestSetupInstallsAndStartsUserUnit(t *testing.T) {
 		"Daemon socket: " + result.SocketPath + "\n" +
 		"Started user service: vm-daemon.service\n" +
 		"User lingering: disabled (" + result.Username + ")\n" +
-		"BMC power control will stop when this user's service manager exits and will not start at boot.\n" +
+		"VM and network runtimes plus BMC power control may stop when this user's service manager exits; the daemon will not start at boot.\n" +
 		"hint: enable lingering and verify it:\n" +
 		"    sudo loginctl enable-linger " + result.Username + "\n" +
 		"    loginctl show-user " + result.Username + " -p Linger\n" +

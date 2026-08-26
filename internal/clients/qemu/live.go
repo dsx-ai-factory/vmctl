@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
@@ -61,6 +62,7 @@ type Live struct {
 	ReadFile         func(string) ([]byte, error)
 	KVMProbe         func() error
 	Warn             func(error)
+	InspectProcess   func(string) (runtimeprocess.Identity, bool, error)
 }
 
 var _ Client = (*Live)(nil)
@@ -69,7 +71,7 @@ func NewLive(runtimeDir string) *Live {
 	return &Live{
 		RuntimeDir: runtimeDir, HostArchitecture: gort.GOARCH,
 		Runner: execRunner{}, Monitor: newMonitor(), Process: osProcess{}, Now: time.Now,
-		KVMProbe: probeKVM, Warn: warnKVMFallback,
+		KVMProbe: probeKVM, Warn: warnKVMFallback, InspectProcess: InspectProcess,
 	}
 }
 
@@ -121,6 +123,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		return Runtime{}, err
 	}
 	if alive {
+		if err := c.captureProcessIdentity(&runtime); err != nil {
+			return runtime, err
+		}
 		return runtime, nil
 	}
 	if SupportsNetworkHotplug(request) {
@@ -241,6 +246,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		if err := runWithFallback(); err != nil {
 			return Runtime{}, startError(err)
 		}
+		if err := c.captureProcessIdentity(&runtime); err != nil {
+			return runtime, startError(err)
+		}
 		return runtime, nil
 	}
 	runErr := make(chan error, 1)
@@ -264,6 +272,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			}
 		}
 		if serialReady && runnerDone {
+			if err := c.captureProcessIdentity(&runtime); err != nil {
+				return runtime, startError(err)
+			}
 			return runtime, nil
 		}
 		select {
@@ -278,6 +289,23 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		case <-ticker.C:
 		}
 	}
+}
+
+func (c *Live) captureProcessIdentity(runtime *Runtime) error {
+	if c.InspectProcess == nil {
+		return nil
+	}
+	identity, alive, err := c.InspectProcess(runtime.PIDFile)
+	if err != nil {
+		return fmt.Errorf("inspect started QEMU process identity: %w", err)
+	}
+	if !alive || !identity.Complete() {
+		return errors.New("started QEMU process identity is unavailable")
+	}
+	runtime.PID = identity.PID
+	runtime.ProcessStartTime = identity.StartTime
+	runtime.HostBootID = identity.HostBootID
+	return nil
 }
 
 func removeStartArtifacts(ctx context.Context, directory *os.File, directoryPath string, guestAgent bool) error {
@@ -367,6 +395,9 @@ func (c *Live) Resume(ctx context.Context, target Target) error {
 }
 
 func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
+	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+		return err
+	}
 	monitor, ok := c.monitor().(NICMonitor)
 	if !ok {
 		return &ControlError{Operation: "attach network interface", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network attachment")}
@@ -380,6 +411,9 @@ func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
 }
 
 func (c *Live) ObserveNIC(ctx context.Context, target Target, nic NIC) (NICObservation, error) {
+	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+		return NICObservation{}, err
+	}
 	monitor, ok := c.monitor().(NICObservationMonitor)
 	if !ok {
 		return NICObservation{}, &ControlError{Operation: "inspect network interface", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network observation")}
@@ -394,6 +428,9 @@ func (c *Live) ObserveNIC(ctx context.Context, target Target, nic NIC) (NICObser
 }
 
 func (c *Live) RemoveNICBackend(ctx context.Context, target Target, nic NIC) error {
+	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+		return err
+	}
 	monitor, ok := c.monitor().(NICBackendMonitor)
 	if !ok {
 		return &ControlError{Operation: "remove network backend", Socket: target.Runtime.QMPPath, Cause: errors.New("QMP monitor does not support network backend cleanup")}
@@ -407,6 +444,9 @@ func (c *Live) RemoveNICBackend(ctx context.Context, target Target, nic NIC) err
 }
 
 func (c *Live) control(ctx context.Context, target Target, operation, command string) error {
+	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+		return err
+	}
 	description := "send QEMU control command"
 	switch command {
 	case "system_powerdown":
@@ -427,6 +467,9 @@ func (c *Live) control(ctx context.Context, target Target, operation, command st
 }
 
 func (c *Live) PublishPort(ctx context.Context, target Target, forward PortForward) error {
+	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+		return err
+	}
 	command := fmt.Sprintf("hostfwd_add egress %s:%s:%d-:%d", forward.Protocol, forward.ListenAddress, forward.HostPort, forward.GuestPort)
 	output, err := action.DoValue(ctx, DescribeOperation(OperationPublishPort), func() (string, error) {
 		return c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
@@ -441,6 +484,9 @@ func (c *Live) PublishPort(ctx context.Context, target Target, forward PortForwa
 }
 
 func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortForward) error {
+	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+		return err
+	}
 	command := fmt.Sprintf("hostfwd_remove egress %s:%s:%d", forward.Protocol, forward.ListenAddress, forward.HostPort)
 	output, err := action.DoValue(ctx, DescribeOperation(OperationUnpublishPort), func() (string, error) {
 		return c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, command)
@@ -455,15 +501,50 @@ func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortFor
 	return nil
 }
 
-func (c *Live) Observe(_ context.Context, target Target) (Observation, error) {
+func (c *Live) Observe(ctx context.Context, target Target) (Observation, error) {
 	alive, err := c.process().Alive(target.Runtime.PIDFile)
 	if err != nil {
 		return Observation{}, err
 	}
 	if alive {
+		if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+			return Observation{}, err
+		}
 		return Observation{State: RuntimeRunning}, nil
 	}
 	return Observation{State: RuntimeStopped}, nil
+}
+
+func (c *Live) ObserveProcess(_ context.Context, target Target) (ProcessObservation, error) {
+	inspect := c.InspectProcess
+	if inspect == nil {
+		inspect = InspectProcess
+	}
+	identity, alive, err := inspect(target.Runtime.PIDFile)
+	if err != nil {
+		return ProcessObservation{}, err
+	}
+	return ProcessObservation{Alive: alive, PID: identity.PID, StartTime: identity.StartTime, HostBootID: identity.HostBootID}, nil
+}
+
+func (c *Live) validateSavedProcessIdentity(runtime Runtime) error {
+	if c.InspectProcess == nil || runtime.PID < 1 || runtime.ProcessStartTime == 0 || runtime.HostBootID == "" {
+		return nil
+	}
+	observed, alive, err := c.InspectProcess(runtime.PIDFile)
+	if err != nil {
+		return fmt.Errorf("inspect QEMU process identity: %w", err)
+	}
+	if !alive {
+		return nil
+	}
+	if observed.PID == runtime.PID && observed.StartTime == runtime.ProcessStartTime && observed.HostBootID == runtime.HostBootID {
+		return nil
+	}
+	return &ProcessIdentityError{
+		SavedPID: runtime.PID, SavedStartTime: runtime.ProcessStartTime, SavedHostBootID: runtime.HostBootID,
+		ObservedPID: observed.PID, ObservedStartTime: observed.StartTime, ObservedHostBootID: observed.HostBootID,
+	}
 }
 
 func (c *Live) RuntimeState(ctx context.Context, target Target) (RuntimeState, error) {
@@ -479,6 +560,9 @@ func (c *Live) RuntimeState(ctx context.Context, target Target) (RuntimeState, e
 }
 
 func (c *Live) PortForwardPresent(ctx context.Context, target Target, forward PortForward) (bool, error) {
+	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+		return false, err
+	}
 	output, err := c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, "info usernet")
 	if err != nil {
 		return false, &ControlError{Operation: "inspect port publications", Socket: target.Runtime.QMPPath, Cause: err}

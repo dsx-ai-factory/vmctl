@@ -8,11 +8,13 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 
+	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
@@ -28,6 +30,80 @@ type recordingCommandRunner struct {
 type validatingCommandRunner struct{}
 
 type exitingCommandRunner struct{ code string }
+
+func TestObserveNamespaceRecordsStrongProcessIdentity(t *testing.T) {
+	client := &Live{
+		processAliveByID: func(int) (bool, error) { return true, nil },
+		inspectProcess: func(pid int) (runtimeprocess.Identity, error) {
+			return runtimeprocess.Identity{PID: pid, StartTime: 77, HostBootID: "host-boot", State: 'S'}, nil
+		},
+	}
+	observation, err := client.ObserveNamespace(4242, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !observation.Alive || !observation.Owned || observation.ProcessStartTime != 77 || observation.HostBootID != "host-boot" {
+		t.Fatalf("namespace observation = %#v", observation)
+	}
+}
+
+func TestObserveNamespaceTreatsZombieAsStopped(t *testing.T) {
+	client := &Live{
+		processAliveByID: func(int) (bool, error) { return true, nil },
+		inspectProcess: func(pid int) (runtimeprocess.Identity, error) {
+			return runtimeprocess.Identity{PID: pid, StartTime: 77, HostBootID: "host-boot", State: 'Z'}, nil
+		},
+	}
+	observation, err := client.ObserveNamespace(4242, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observation.Alive || observation.Owned {
+		t.Fatalf("zombie namespace observation = %#v, want stopped", observation)
+	}
+}
+
+func TestNamespaceCommandOwnershipRequiresExactOwnerArgument(t *testing.T) {
+	command := []byte("/usr/local/bin/vm\x00_network-anchor\x00network-id-longer\x00")
+	if namespaceCommandOwned(command, "network-id") {
+		t.Fatal("owner prefix matched a different network anchor")
+	}
+	if !namespaceCommandOwned(command, "network-id-longer") {
+		t.Fatal("exact network anchor owner did not match")
+	}
+}
+
+func TestStopNamespaceWaitsForExactProcessExit(t *testing.T) {
+	command := exec.Command("sleep", "60")
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := false
+	defer func() {
+		if waited {
+			return
+		}
+		killErr := command.Process.Kill()
+		waitErr := command.Wait()
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			waitErr = nil
+		}
+		if err := errors.Join(killErr, waitErr); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("cleanup process: %v", err)
+		}
+	}()
+	client := NewLive()
+	if err := client.StopNamespace(t.Context(), command.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	waitErr := command.Wait()
+	var exitErr *exec.ExitError
+	if !errors.As(waitErr, &exitErr) {
+		t.Fatalf("Wait() error = %v, want signal exit", waitErr)
+	}
+	waited = true
+}
 
 func TestParseInvokingUserCredentialReturnsMalformedIdentity(t *testing.T) {
 	for _, identity := range [][2]string{{"not-a-uid", "1000"}, {"4294967296", "1000"}, {"1000", "4294967296"}} {

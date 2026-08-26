@@ -6,6 +6,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -13,6 +14,20 @@ import (
 )
 
 type recordingNetwork struct{ released []domain.NetworkAttachment }
+
+type identityObserver struct {
+	identity domain.ProcessIdentity
+	alive    bool
+	err      error
+}
+
+func (o identityObserver) Alive(context.Context, domain.Machine) (bool, error) {
+	return o.alive, o.err
+}
+
+func (o identityObserver) RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error) {
+	return o.identity, o.alive, o.err
+}
 
 func (n *recordingNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
 	return domain.NetworkAttachment{}, nil
@@ -73,5 +88,41 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 	alive, err := store.Resolve(t.Context(), "alive")
 	if err != nil || alive.State != domain.MachineRunning || alive.Runtime == nil {
 		t.Fatalf("alive = %#v, %v", alive, err)
+	}
+}
+
+func TestReconcileBackfillsIdentityForLiveLegacyRuntime(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/runtime/qemu.pid"}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	identity := domain.ProcessIdentity{PID: 4242, StartTime: 91, HostBootID: "host-boot"}
+	reconciler := New(store, &recordingNetwork{}, identityObserver{identity: identity, alive: true})
+	if err := reconciler.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil || current.Runtime == nil || current.Runtime.PID != identity.PID || current.Runtime.ProcessStartTime != identity.StartTime || current.Runtime.HostBootID != identity.HostBootID {
+		t.Fatalf("reconciled runtime = %#v, %v", current.Runtime, err)
+	}
+}
+
+func TestReconcileRejectsIncompleteLiveProcessIdentity(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "machine", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/runtime/qemu.pid"}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	reconciler := New(store, &recordingNetwork{}, identityObserver{
+		identity: domain.ProcessIdentity{PID: 4242}, alive: true,
+	})
+	err := reconciler.Reconcile(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "process identity is incomplete") {
+		t.Fatalf("Reconcile() error = %v, want incomplete identity failure", err)
+	}
+	current, resolveErr := store.Resolve(t.Context(), machine.ID)
+	if resolveErr != nil || current.Runtime == nil || current.Runtime.PID != 0 {
+		t.Fatalf("machine changed after incomplete identity: %#v, %v", current, resolveErr)
 	}
 }

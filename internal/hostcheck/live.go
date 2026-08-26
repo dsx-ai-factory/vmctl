@@ -48,6 +48,7 @@ var baseRequirements = []Check{
 	{Name: "ip", Executable: "ip", Required: true},
 	{Name: "unshare", Executable: "unshare", Required: true},
 	{Name: "nsenter", Executable: "nsenter", Required: true},
+	{Name: "systemctl", Executable: "systemctl", Required: true},
 	{Name: "wireguard", Executable: "wg", Required: true},
 	{Name: "packer", Executable: "packer", Required: true},
 }

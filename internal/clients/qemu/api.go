@@ -42,6 +42,18 @@ type RuntimeStateObserver interface {
 	RuntimeState(context.Context, Target) (RuntimeState, error)
 }
 
+// ProcessObserver reports the exact durable identity behind a QEMU PID file.
+type ProcessObserver interface {
+	ObserveProcess(context.Context, Target) (ProcessObservation, error)
+}
+
+type ProcessObservation struct {
+	Alive      bool
+	PID        int
+	StartTime  uint64
+	HostBootID string
+}
+
 // NICObserver reports whether a VM-owned PCI frontend exists and, when it
 // does, which network backend it references.
 type NICObserver interface {
@@ -105,6 +117,9 @@ type PortForward struct {
 
 type Runtime struct {
 	PIDFile                string
+	PID                    int
+	ProcessStartTime       uint64
+	HostBootID             string
 	QMPPath                string
 	LogPath                string
 	BootID                 string
@@ -188,15 +203,31 @@ func (e *QMPCommandError) Error() string {
 }
 
 var (
-	ErrInvalidPIDFile         = errors.New("invalid QEMU PID file")
-	ErrKVMInitialization      = errors.New("QEMU could not initialize KVM on this host")
-	ErrNotInstalled           = errors.New("QEMU is not installed")
-	ErrUnsupportedArch        = errors.New("unsupported QEMU architecture")
-	ErrRuntimeAlreadyPresent  = errors.New("QEMU runtime already exists")
-	ErrRuntimeNotFound        = errors.New("QEMU runtime was not found")
-	ErrInvalidTransition      = errors.New("invalid QEMU runtime transition")
-	ErrUnsafeRuntimeDirectory = errors.New("unsafe QEMU runtime directory")
+	ErrInvalidPIDFile          = errors.New("invalid QEMU PID file")
+	ErrKVMInitialization       = errors.New("QEMU could not initialize KVM on this host")
+	ErrNotInstalled            = errors.New("QEMU is not installed")
+	ErrUnsupportedArch         = errors.New("unsupported QEMU architecture")
+	ErrRuntimeAlreadyPresent   = errors.New("QEMU runtime already exists")
+	ErrRuntimeNotFound         = errors.New("QEMU runtime was not found")
+	ErrInvalidTransition       = errors.New("invalid QEMU runtime transition")
+	ErrUnsafeRuntimeDirectory  = errors.New("unsafe QEMU runtime directory")
+	ErrProcessIdentityMismatch = errors.New("QEMU process identity does not match saved runtime")
 )
+
+type ProcessIdentityError struct {
+	SavedPID           int
+	SavedStartTime     uint64
+	SavedHostBootID    string
+	ObservedPID        int
+	ObservedStartTime  uint64
+	ObservedHostBootID string
+}
+
+func (e *ProcessIdentityError) Error() string {
+	return fmt.Sprintf("%v: saved PID %d, observed PID %d", ErrProcessIdentityMismatch, e.SavedPID, e.ObservedPID)
+}
+
+func (e *ProcessIdentityError) Unwrap() error { return ErrProcessIdentityMismatch }
 
 type PathOperation string
 

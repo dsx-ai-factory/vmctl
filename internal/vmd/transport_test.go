@@ -6,6 +6,7 @@ package vmd
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -109,6 +110,71 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not stop")
+	}
+}
+
+func TestDaemonCompletesStartupReconciliationBeforeServing(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	serverContext, cancelServer := context.WithCancel(t.Context())
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		Startup: func(ctx context.Context) ([]error, error) {
+			close(started)
+			select {
+			case <-release:
+				return nil, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.ServeCommands(serverContext) }()
+	<-started
+	if connection, err := net.DialTimeout("unixpacket", socketPath, 50*time.Millisecond); err == nil {
+		if closeErr := connection.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		t.Fatal("daemon accepted a connection before startup reconciliation completed")
+	}
+	close(release)
+	waitForSocket(t, socketPath)
+	cancelServer()
+	select {
+	case err := <-serverDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not stop")
+	}
+}
+
+func TestDaemonFailsWhenStartupInventoryCannotBeRead(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("registry is corrupt")
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		Startup: func(context.Context) ([]error, error) { return nil, cause },
+	}
+	err := server.ServeCommands(t.Context())
+	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "startup reconciliation could not be completed") {
+		t.Fatalf("ServeCommands() error = %v, want startup inventory failure", err)
+	}
+	if _, statErr := os.Lstat(socketPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("socket after startup failure = %v, want absent", statErr)
 	}
 }
 

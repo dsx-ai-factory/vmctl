@@ -226,15 +226,23 @@ func tapDescriptorCleanupFailure(nic domain.NICAttachment, cause error) attachme
 }
 
 func (m *AttachmentService) stopOwnedNamespace(ctx context.Context, pid int, networkID string) (bool, error) {
-	err := m.ipClient().StopNamespace(ctx, pid)
-	if err == nil {
+	observation, err := m.ipClient().ObserveNamespace(pid, networkID)
+	if err != nil {
+		return false, err
+	}
+	if !observation.Alive {
 		return true, nil
 	}
-	observation, observeErr := m.ipClient().ObserveNamespace(pid, networkID)
-	if observeErr != nil {
-		return false, diagnostic.WithRelated(err, observeErr)
+	if !observation.Owned {
+		return false, nil
 	}
-	if !observation.Alive || !observation.Owned {
+	if networkID != "" {
+		if identityErr := m.validateSavedNetworkNamespace(ctx, pid, networkID, observation); identityErr != nil {
+			return false, identityErr
+		}
+	}
+	err = m.ipClient().StopNamespace(ctx, pid)
+	if err == nil || errors.Is(err, syscall.ESRCH) {
 		return true, nil
 	}
 	return false, err
@@ -311,6 +319,12 @@ func (m *AttachmentService) Release(ctx context.Context, attachment domain.Netwo
 				failures = append(failures, clearNamespaceCleanupFailure(anchor, nic.NetworkID, err))
 			}
 			continue
+		}
+		if nic.NamespacePID > 0 && observation.Alive && observation.Owned {
+			if identityErr := m.validateSavedNetworkNamespace(ctx, anchor, nic.NetworkID, observation); identityErr != nil {
+				failures = append(failures, consumerInspectionCleanupFailure(nic.NetworkID, identityErr))
+				continue
+			}
 		}
 		var tapFailure *attachmentCleanupFailure
 		if anchor > 0 && observation.Alive && nic.Tap != "" {
@@ -403,6 +417,9 @@ func (m *AttachmentService) Destroy(ctx context.Context, network domain.Network)
 	if !observation.Alive || !observation.Owned {
 		return nil
 	}
+	if err := validateNetworkProcessIdentity(network, observation); err != nil {
+		return err
+	}
 	if err := m.ipClient().DeleteBridge(ctx, anchor, network.Bridge); err != nil {
 		if isPermissionError(err) {
 			return &HostPrivilegeError{Network: network.Name, Operation: "delete managed bridge", Capability: "CAP_SYS_ADMIN", Err: syscall.EPERM}
@@ -429,6 +446,20 @@ func (m *namespaceRuntime) networkNamespace(ctx context.Context, network domain.
 			return 0, 0, err
 		}
 		if current.NamespacePID > 0 && observation.Alive && observation.Owned {
+			observedIdentity := domain.ProcessIdentity{PID: current.NamespacePID, StartTime: observation.ProcessStartTime, HostBootID: observation.HostBootID}
+			savedIdentity := domain.ProcessIdentity{PID: current.NamespacePID, StartTime: current.NamespaceProcessStartTime, HostBootID: current.NamespaceHostBootID}
+			if err := validateNetworkProcessIdentity(current, observation); err != nil {
+				return 0, 0, err
+			}
+			if !savedIdentity.Complete() && observedIdentity.Complete() {
+				updated, updateErr := m.Store.CompareAndSwapNetworkNamespacePID(ctx, current.ID, current.NamespacePID, current.NamespacePID, observedIdentity)
+				if updateErr != nil {
+					return 0, 0, updateErr
+				}
+				if !updated {
+					continue
+				}
+			}
 			return current.NamespacePID, 0, nil
 		}
 		if current.NamespacePID > 0 {
@@ -455,7 +486,16 @@ func (m *namespaceRuntime) networkNamespace(ctx context.Context, network domain.
 		if err != nil {
 			return 0, 0, namespaceStartError(err)
 		}
-		claimed, err := m.Store.CompareAndSwapNetworkNamespacePID(ctx, current.ID, 0, holder)
+		started, err := m.ipClient().ObserveNamespace(holder, current.ID)
+		identity := domain.ProcessIdentity{PID: holder, StartTime: started.ProcessStartTime, HostBootID: started.HostBootID}
+		if err != nil || !started.Alive || !started.Owned || !identity.Complete() {
+			cleanupErr := m.ipClient().StopNamespace(context.WithoutCancel(ctx), holder)
+			if err == nil {
+				err = errors.New("started network namespace identity is unavailable")
+			}
+			return 0, 0, diagnostic.WithRelated(err, cleanupErr)
+		}
+		claimed, err := m.Store.CompareAndSwapNetworkNamespacePID(ctx, current.ID, 0, holder, identity)
 		if err != nil {
 			cleanupErr := m.ipClient().StopNamespace(context.WithoutCancel(ctx), holder)
 			return 0, 0, diagnostic.WithRelated(err, cleanupErr)
@@ -540,12 +580,68 @@ func (m *namespaceRuntime) networkRuntimeInUse(ctx context.Context, networkID, e
 	return false, nil
 }
 
-func (m *namespaceRuntime) networkAnchorOwned(pid int, networkID string) (bool, error) {
+func (m *namespaceRuntime) networkAnchorOwned(ctx context.Context, pid int, networkID string) (bool, error) {
 	observation, err := m.ipClient().ObserveNamespace(pid, networkID)
 	if err != nil {
 		return false, err
 	}
-	return observation.Owned, nil
+	if !observation.Owned {
+		return false, nil
+	}
+	network, err := m.Store.ResolveNetwork(ctx, networkID)
+	if err != nil {
+		return false, err
+	}
+	if network.NamespacePID != pid {
+		return false, nil
+	}
+	if err := validateNetworkProcessIdentity(network, observation); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (m *namespaceRuntime) validateSavedNetworkNamespace(ctx context.Context, pid int, networkID string, observation toolip.NamespaceObservation) error {
+	network, err := m.Store.ResolveNetwork(ctx, networkID)
+	if err != nil {
+		return err
+	}
+	if network.NamespacePID != pid {
+		return networkProcessIdentityConflict(network, pid, "the saved namespace PID changed before use")
+	}
+	return validateNetworkProcessIdentity(network, observation)
+}
+
+func validateNetworkProcessIdentity(network domain.Network, observation toolip.NamespaceObservation) error {
+	if !observation.Alive || !observation.Owned {
+		return nil
+	}
+	saved := domain.ProcessIdentity{
+		PID: network.NamespacePID, StartTime: network.NamespaceProcessStartTime, HostBootID: network.NamespaceHostBootID,
+	}
+	if !saved.Complete() {
+		return nil
+	}
+	observed := domain.ProcessIdentity{
+		PID: network.NamespacePID, StartTime: observation.ProcessStartTime, HostBootID: observation.HostBootID,
+	}
+	if observed.Complete() && observed == saved {
+		return nil
+	}
+	return networkProcessIdentityConflict(network, network.NamespacePID, "the saved PID was reused by another network anchor")
+}
+
+func networkProcessIdentityConflict(network domain.Network, observedPID int, reason string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "network namespace process identity does not match saved state",
+		Fields: []diagnostic.Field{
+			{Label: "network", Value: network.Name},
+			{Label: "saved PID", Value: strconv.Itoa(network.NamespacePID)},
+			{Label: "observed PID", Value: strconv.Itoa(observedPID)},
+			{Label: "reason", Value: reason},
+		},
+		Hint: "inspect the saved network namespace before retrying",
+	}
 }
 
 func (m *namespaceRuntime) ensureBridge(ctx context.Context, anchor int, network domain.Network) error {

@@ -59,7 +59,7 @@ func TestQEMUStartErrorShowsOriginalErrorWhenRequested(t *testing.T) {
 	}
 }
 
-func TestQEMUStartFailureWritesConfiguredDebugLog(t *testing.T) {
+func TestQEMUStartMissingExecutableIsClassified(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")
 	t.Setenv(subprocess.DebugDirectoryEnvironment, directory)
 	t.Setenv("PATH", t.TempDir())
@@ -69,13 +69,8 @@ func TestQEMUStartFailureWritesConfiguredDebugLog(t *testing.T) {
 	}
 	backend := New(runtimeDir)
 	_, err := backend.Start(t.Context(), domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
-	var failure *subprocess.Failure
-	if !errors.As(err, &failure) || failure.LogPath == "" || !strings.Contains(err.Error(), "debug log: "+failure.LogPath) {
-		t.Fatalf("start error = %v, failure = %#v", err, failure)
-	}
-	data, readErr := os.ReadFile(failure.LogPath)
-	if readErr != nil || !strings.Contains(string(data), "operation: qemu start") || !strings.Contains(string(data), "executable: qemu-system-x86_64") {
-		t.Fatalf("debug log = %q, %v", data, readErr)
+	if err == nil || !strings.HasPrefix(err.Error(), "QEMU is not installed\n") {
+		t.Fatalf("start error = %v", err)
 	}
 }
 
@@ -348,6 +343,7 @@ func testBackend(t *testing.T, runtimeDir string, runner toolqemu.Runner, monito
 	live := toolqemu.NewLive(runtimeDir)
 	live.HostArchitecture = "amd64"
 	live.KVMProbe = func() error { return nil }
+	live.InspectProcess = nil
 	if runner != nil {
 		live.Runner = runner
 	}

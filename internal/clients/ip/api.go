@@ -37,9 +37,23 @@ type Client interface {
 }
 
 type NamespaceObservation struct {
-	Alive bool
-	Owned bool
+	Alive            bool
+	Owned            bool
+	ProcessStartTime uint64
+	HostBootID       string
 }
+
+type NamespaceError struct {
+	Operation Operation
+	PID       int
+	Cause     error
+}
+
+func (e *NamespaceError) Error() string {
+	return fmt.Sprintf("%s for network namespace process %d: %v", e.Operation, e.PID, e.Cause)
+}
+
+func (e *NamespaceError) Unwrap() error { return e.Cause }
 
 type Bridge struct {
 	Name string

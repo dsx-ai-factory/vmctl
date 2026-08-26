@@ -223,7 +223,10 @@ func (c *Client) ObserveNamespace(pid int, owner string) (toolip.NamespaceObserv
 	}
 	namespace, ok := c.namespaces[pid]
 	alive := ok && namespace.Alive
-	observation := toolip.NamespaceObservation{Alive: alive, Owned: alive && (owner == "" || namespace.Owner == owner)}
+	observation := toolip.NamespaceObservation{
+		Alive: alive, Owned: alive && (owner == "" || namespace.Owner == owner),
+		ProcessStartTime: uint64(pid), HostBootID: "dry-run-host-boot", // #nosec G115 -- dry-run namespace PIDs are generated as non-negative values
+	}
 	return observation, fault.at(AfterEffect)
 }
 

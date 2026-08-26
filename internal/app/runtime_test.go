@@ -4,11 +4,25 @@
 package app
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
+
+func TestStartupStateValidationDoesNotRecreateMissingDirectory(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "removed-state")
+	err := validateStartupState(directory)
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("validateStartupState() error = %v, want missing state", err)
+	}
+	if _, statErr := os.Lstat(directory); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("removed state directory was recreated: %v", statErr)
+	}
+}
 
 func TestRuntimeFactoryScopesMachineServiceToStore(t *testing.T) {
 	directory := t.TempDir()

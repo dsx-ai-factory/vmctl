@@ -157,9 +157,10 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		return fmt.Errorf("read NICs for machine %q: %w", machine.Name, err)
 	}
 	var runtime domain.Runtime
-	err = r.QueryRowContext(ctx, `SELECT pid_file, qmp_path, log_path, boot_id,
-guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
-		&runtime.PIDFile, &runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
+	err = r.QueryRowContext(ctx, `SELECT pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
+	guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+		&runtime.PIDFile, &runtime.PID, &runtime.ProcessStartTime, &runtime.HostBootID,
+		&runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
 		&runtime.NetworkTopologyVersion, &runtime.MaxNICSlots,
 	)
@@ -363,16 +364,18 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 	}
 	runtime := machine.Runtime
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
-machine_id, pid_file, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
-network_topology_version, max_nic_slots
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(machine_id) DO UPDATE SET
-pid_file = excluded.pid_file, qmp_path = excluded.qmp_path,
+	machine_id, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
+	network_topology_version, max_nic_slots
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT(machine_id) DO UPDATE SET
+	pid_file = excluded.pid_file, pid = excluded.pid,
+	process_start_time = excluded.process_start_time, host_boot_id = excluded.host_boot_id,
+	qmp_path = excluded.qmp_path,
 log_path = excluded.log_path, boot_id = excluded.boot_id,
-guest_agent_path = excluded.guest_agent_path, serial_path = excluded.serial_path,
+	guest_agent_path = excluded.guest_agent_path, serial_path = excluded.serial_path,
 namespace_pid = excluded.namespace_pid,
 network_topology_version = excluded.network_topology_version,
-max_nic_slots = excluded.max_nic_slots`, machine.ID, runtime.PIDFile, runtime.QMPPath,
+		max_nic_slots = excluded.max_nic_slots`, machine.ID, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
 		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
 		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots); err != nil {
 		return err
@@ -460,7 +463,7 @@ func updateMachine(ctx context.Context, r sqlRunner, oldID string, machine domai
 }
 
 func listNetworks(ctx context.Context, r sqlRunner) ([]domain.Network, error) {
-	rows, err := r.QueryContext(ctx, `SELECT id, name, bridge, mtu, namespace_pid, created_at, stack
+	rows, err := r.QueryContext(ctx, `SELECT id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack
 FROM networks ORDER BY created_at, id`)
 	if err != nil {
 		return nil, fmt.Errorf("query networks: %w", err)
@@ -469,7 +472,8 @@ FROM networks ORDER BY created_at, id`)
 	for rows.Next() {
 		var network domain.Network
 		var createdAt string
-		if err := rows.Scan(&network.ID, &network.Name, &network.Bridge, &network.MTU, &network.NamespacePID, &createdAt, &network.Stack); err != nil {
+		if err := rows.Scan(&network.ID, &network.Name, &network.Bridge, &network.MTU, &network.NamespacePID,
+			&network.NamespaceProcessStartTime, &network.NamespaceHostBootID, &createdAt, &network.Stack); err != nil {
 			return nil, closeRows(stateDecodeError(fmt.Errorf("decode network row: %w", err)), rows)
 		}
 		network.CreatedAt, err = parseTime(createdAt)
@@ -489,8 +493,9 @@ FROM networks ORDER BY created_at, id`)
 
 func insertNetwork(ctx context.Context, r sqlRunner, network domain.Network) error {
 	_, err := r.ExecContext(ctx, `INSERT INTO networks
-(id, name, bridge, mtu, namespace_pid, created_at, stack) VALUES (?, ?, ?, ?, ?, ?, ?)`, network.ID,
-		network.Name, network.Bridge, network.MTU, network.NamespacePID, formatTime(network.CreatedAt), network.Stack)
+	(id, name, bridge, mtu, namespace_pid, namespace_process_start_time, namespace_host_boot_id, created_at, stack) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, network.ID,
+		network.Name, network.Bridge, network.MTU, network.NamespacePID, network.NamespaceProcessStartTime,
+		network.NamespaceHostBootID, formatTime(network.CreatedAt), network.Stack)
 	return err
 }
 

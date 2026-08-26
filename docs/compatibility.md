@@ -68,7 +68,16 @@ KVM is optional; native guests fall back to QEMU TCG when it is unavailable.
 `/dev/vhost-vsock` is required for the supported runtime. Packer is a required
 host dependency because image construction is a core `vm` operation, although
 running or transferring an existing image does not invoke it. `vm doctor`
-reports the effective host capabilities before mutation.
+reports the effective host capabilities, including the `systemctl` and
+user-manager support required to register the daemon, before mutation.
+
+Long-lived QEMU and network-anchor processes are launched directly and are
+identified by PID, procfs start time, and host boot ID rather than by
+per-resource systemd units. Enabling lingering keeps the user manager and its
+processes available across ordinary logout, but does not turn runtimes into
+boot-persistent services. User-manager teardown and host reboot stop active
+runtimes; daemon startup reconciles saved state without automatically restarting
+a VM.
 
 Nested L1 acceptance on the checked-in Ubuntu and Rocky images supplies useful
 example and integration evidence. A clean L1 VM can also qualify core host

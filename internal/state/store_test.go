@@ -351,7 +351,8 @@ func TestCompareAndSwapNetworkNamespacePID(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	swapped, err := store.CompareAndSwapNetworkNamespacePID(t.Context(), network.ID, 0, 4242)
+	identity := domain.ProcessIdentity{PID: 4242, StartTime: 77, HostBootID: "host-boot"}
+	swapped, err := store.CompareAndSwapNetworkNamespacePID(t.Context(), network.ID, 0, 4242, identity)
 	if err != nil || !swapped {
 		t.Fatalf("initial namespace claim = %t, %v", swapped, err)
 	}
@@ -360,8 +361,12 @@ func TestCompareAndSwapNetworkNamespacePID(t *testing.T) {
 		t.Fatalf("stale namespace claim = %t, %v", swapped, err)
 	}
 	stored, err := store.ResolveNetwork(t.Context(), network.ID)
-	if err != nil || stored.NamespacePID != 4242 {
+	if err != nil || stored.NamespacePID != 4242 || stored.NamespaceProcessStartTime != 77 || stored.NamespaceHostBootID != "host-boot" {
 		t.Fatalf("network after stale claim = %#v, %v", stored, err)
+	}
+	cleared, err := store.CompareAndClearNetworkNamespaceIdentity(t.Context(), network.ID, domain.ProcessIdentity{PID: 4242, StartTime: 78, HostBootID: "host-boot"})
+	if err != nil || cleared {
+		t.Fatalf("reused namespace clear = %t, %v", cleared, err)
 	}
 	swapped, err = store.CompareAndSwapNetworkNamespacePID(t.Context(), network.ID, 4242, 4343)
 	if err != nil || !swapped {
@@ -369,6 +374,31 @@ func TestCompareAndSwapNetworkNamespacePID(t *testing.T) {
 	}
 	if _, err := store.CompareAndSwapNetworkNamespacePID(t.Context(), "missing", 0, 1); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("missing network error = %v, want identifier.ErrNotFound", err)
+	}
+}
+
+func TestCompareAndSwapMachineRuntimeIdentityRequiresSamePIDFile(t *testing.T) {
+	store := MustNew(t.TempDir())
+	machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/runtime/qemu.pid"}}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	identity := domain.ProcessIdentity{PID: 4242, StartTime: 88, HostBootID: "host-boot"}
+	swapped, err := store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, "/runtime/other.pid", identity)
+	if err != nil || swapped {
+		t.Fatalf("stale identity update = %t, %v", swapped, err)
+	}
+	swapped, err = store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, machine.Runtime.PIDFile, identity)
+	if err != nil || !swapped {
+		t.Fatalf("matching identity update = %t, %v", swapped, err)
+	}
+	swapped, err = store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, machine.Runtime.PIDFile, domain.ProcessIdentity{PID: 4343, StartTime: 99, HostBootID: "new-host-boot"})
+	if err != nil || swapped {
+		t.Fatalf("complete identity overwrite = %t, %v", swapped, err)
+	}
+	stored, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil || stored.Runtime == nil || stored.Runtime.PID != identity.PID || stored.Runtime.ProcessStartTime != identity.StartTime || stored.Runtime.HostBootID != identity.HostBootID {
+		t.Fatalf("stored runtime = %#v, %v", stored.Runtime, err)
 	}
 }
 
@@ -393,12 +423,12 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		ReadinessObservation: &domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, ObservedAt: now, BootID: "boot", ExitCode: &exitCode, Detail: "ready\nnow"},
 		HealthObservation:    &domain.ProbeObservation{Kind: "health", Status: domain.ProbeUnhealthy, ObservedAt: now, BootID: "boot", Detail: "not ready"},
 		State:                domain.MachineRunning,
-		Runtime: &domain.Runtime{PIDFile: "/pid", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
+		Runtime: &domain.Runtime{PIDFile: "/pid", PID: 321, ProcessStartTime: 654, HostBootID: "host-boot", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
 			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
 		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, MaxNICSlots: 8},
 		CreatedAt: now, Stack: "demo",
 	}
-	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, CreatedAt: now, Stack: "demo"}
+	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, NamespaceProcessStartTime: 456, NamespaceHostBootID: "host-boot", CreatedAt: now, Stack: "demo"}
 	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
 	store := MustNew(dir)
 	if err := store.AddNetwork(t.Context(), wantNetwork); err != nil {
@@ -463,8 +493,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 22\n" +
-		"  supported version: 21\n" +
+		"  database version: 24\n" +
+		"  supported version: 23\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -1498,15 +1528,18 @@ func TestNetworkCannotBeRemovedWhileOnlyRuntimeAttachmentReferencesIt(t *testing
 func TestReconcileRuntimesOnlyClearsMatchingSnapshot(t *testing.T) {
 	store := MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
-		{ID: "stale", Name: "stale", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/stale.pid"}},
-		{ID: "restarted", Name: "restarted", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/new.pid"}},
+		{ID: "stale", Name: "stale", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/stale.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"}},
+		{ID: "restarted", Name: "restarted", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/new.pid", PID: 42, ProcessStartTime: 52, HostBootID: "host-boot"}},
+		{ID: "reused", Name: "reused", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/reused.pid", PID: 43, ProcessStartTime: 53, HostBootID: "host-boot"}},
 	} {
 		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
-	reconciled, err := store.ReconcileRuntimes(t.Context(), map[string]string{
-		"stale": "/run/stale.pid", "restarted": "/run/old.pid",
+	reconciled, err := store.ReconcileRuntimes(t.Context(), map[string]RuntimeSnapshot{
+		"stale":     {PIDFile: "/run/stale.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"},
+		"restarted": {PIDFile: "/run/old.pid", PID: 42, ProcessStartTime: 52, HostBootID: "host-boot"},
+		"reused":    {PIDFile: "/run/reused.pid", PID: 43, ProcessStartTime: 52, HostBootID: "host-boot"},
 	})
 
 	if err != nil {
@@ -1522,5 +1555,9 @@ func TestReconcileRuntimesOnlyClearsMatchingSnapshot(t *testing.T) {
 	restarted, err := store.Resolve(t.Context(), "restarted")
 	if err != nil || restarted.State != domain.MachineRunning || restarted.Runtime == nil {
 		t.Fatalf("restarted machine = %#v, %v", restarted, err)
+	}
+	reused, err := store.Resolve(t.Context(), "reused")
+	if err != nil || reused.State != domain.MachineRunning || reused.Runtime == nil || reused.Runtime.ProcessStartTime != 53 {
+		t.Fatalf("reused machine = %#v, %v", reused, err)
 	}
 }

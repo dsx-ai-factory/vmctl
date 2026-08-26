@@ -65,6 +65,9 @@ type PortPublication struct {
 
 type Runtime struct {
 	PIDFile                string       `json:"pid_file"`
+	PID                    int          `json:"pid,omitempty"`
+	ProcessStartTime       uint64       `json:"process_start_time,omitempty"`
+	HostBootID             string       `json:"host_boot_id,omitempty"`
 	QMPPath                string       `json:"qmp_path"`
 	LogPath                string       `json:"log_path"`
 	NICs                   []RuntimeNIC `json:"nics,omitempty"`

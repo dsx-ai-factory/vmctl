@@ -4,14 +4,17 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
 
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
+	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
 	toolqemuimg "github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
+	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/host"
 	"github.com/nvidia-dev/vmctl/internal/network"
@@ -59,6 +62,35 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr)
+			startup := reconcile.StartupService{
+				Registry: server.Registry,
+				Open: func(directory string) (reconcile.StartupRuntime, error) {
+					if err := validateStartupState(directory); err != nil {
+						return reconcile.StartupRuntime{}, err
+					}
+					store, err := state.New(directory)
+					if err != nil {
+						return reconcile.StartupRuntime{}, err
+					}
+					ip := toolip.NewLive()
+					networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
+					machines := reconcile.New(store, networks.Attachments, qemu)
+					anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
+					return reconcile.StartupRuntime{
+						Reconcile: func(ctx context.Context) error {
+							if err := machines.Reconcile(ctx); err != nil {
+								return err
+							}
+							return anchors.Reconcile(ctx)
+						},
+						Close: store.Close,
+					}, nil
+				},
+			}
+			server.Startup = func(ctx context.Context) ([]error, error) {
+				report, err := startup.Reconcile(ctx)
+				return report.Warnings, err
+			}
 			return NewDaemonService(DaemonServiceConfig{
 				InstallResolved: setup.Install, UninstallResolved: setup.Uninstall,
 				ServeResolved: server.Serve, ServeCommandsResolved: server.ServeCommands,
@@ -67,6 +99,11 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 		DialVsock:        vsockDialer.DialContext,
 		HostArchitecture: runtime.GOARCH,
 	})
+}
+
+func validateStartupState(directory string) error {
+	_, err := os.Lstat(filepath.Join(directory, "state.db"))
+	return err
 }
 
 func defaultQEMURuntimeDir() string {

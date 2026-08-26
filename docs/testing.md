@@ -291,7 +291,7 @@ guests and does not require per-L2 acceleration telemetry.
 | Probes, shell, and vsock identity | `internal/probe`, `internal/readiness`, `internal/shell`, `internal/vsock` | live shell and health checks |
 | Structured errors and debug artifacts | `internal/diagnostic`, boundary package tests | repository-built CLI error checks |
 | Host setup and dependency inspection | `internal/host`, `internal/acceptance` | explicit setup dry runs |
-| User daemon, command transport, and runtime scopes | `internal/vmd`, `internal/clients/systemd`, `internal/clients/qemu`, `internal/clients/ip`, `internal/supervisor`, `internal/cli` | repository-built logout, user-manager teardown, and reboot acceptance |
+| User daemon, command transport, direct runtime identity, and startup reconciliation | `internal/vmd`, `internal/reconcile`, `internal/clients/qemu`, `internal/clients/ip`, `internal/cli` | repository-built daemon replacement, stale-worker pruning, logout, user-manager teardown, and reboot acceptance |
 
 The Linux AF_VSOCK dial syscall, privileged namespace realization, and actual
 hypervisor behavior are intentionally not treated as ordinary unit-test

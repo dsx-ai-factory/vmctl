@@ -343,7 +343,7 @@ func (r SetupResult) String() string {
 	if r.LingerEnabled {
 		return output + fmt.Sprintf("User lingering: enabled (%s)\n", r.Username)
 	}
-	return output + fmt.Sprintf("User lingering: disabled (%s)\nBMC power control will stop when this user's service manager exits and will not start at boot.\nhint: enable lingering and verify it:\n    sudo loginctl enable-linger %s\n    loginctl show-user %s -p Linger\n  disable it later with:\n    sudo loginctl disable-linger %s\n", r.Username, r.Username, r.Username, r.Username)
+	return output + fmt.Sprintf("User lingering: disabled (%s)\nVM and network runtimes plus BMC power control may stop when this user's service manager exits; the daemon will not start at boot.\nhint: enable lingering and verify it:\n    sudo loginctl enable-linger %s\n    loginctl show-user %s -p Linger\n  disable it later with:\n    sudo loginctl disable-linger %s\n", r.Username, r.Username, r.Username, r.Username)
 }
 
 func (r UninstallResult) String() string {

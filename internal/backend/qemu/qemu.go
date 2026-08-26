@@ -12,9 +12,7 @@ import (
 	"io"
 	"os"
 	"strings"
-	"syscall"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -83,31 +81,16 @@ func (b *Backend) Start(ctx context.Context, machine domain.Machine, attachment 
 			}(nic.TapFile)
 		}
 	}
-	holders := make(map[int]struct{})
-	for _, nic := range attachment.NICs {
-		if nic.NamespaceHolderPID > 0 {
-			holders[nic.NamespaceHolderPID] = struct{}{}
-		}
-	}
-	defer func() {
-		if started {
-			return
-		}
-		for pid := range holders {
-			err := action.Do(context.WithoutCancel(ctx), "stop abandoned network namespace anchor", func() error {
-				return syscall.Kill(pid, syscall.SIGTERM)
-			})
-			if err != nil && !errors.Is(err, syscall.ESRCH) && returnErr != nil {
-				returnErr = diagnostic.WithRelated(returnErr, fmt.Errorf("stop network namespace holder %d: %w", pid, err))
-			}
-		}
-	}()
 	request := startRequest(machine, attachment, options)
 	client := b.tool()
 	runtime, err := client.Start(ctx, request)
 	result := runtimeResult(runtime, attachment)
 	if err != nil {
+		identity := domain.ProcessIdentity{}
 		if result != nil {
+			identity = domain.ProcessIdentity{PID: result.PID, StartTime: result.ProcessStartTime, HostBootID: result.HostBootID}
+		}
+		if result != nil && identity.Complete() {
 			observation, observeErr := client.Observe(ctx, toolqemu.Target{ID: machine.ID, Name: machine.Name, Runtime: runtime})
 			if observeErr == nil && (observation.State == toolqemu.RuntimeRunning || observation.State == toolqemu.RuntimePaused) {
 				started = true
@@ -126,7 +109,8 @@ func runtimeResult(runtime toolqemu.Runtime, attachment domain.NetworkAttachment
 		return nil
 	}
 	result := &domain.Runtime{
-		PIDFile: runtime.PIDFile, QMPPath: runtime.QMPPath, LogPath: runtime.LogPath, BootID: runtime.BootID,
+		PIDFile: runtime.PIDFile, PID: runtime.PID, ProcessStartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID,
+		QMPPath: runtime.QMPPath, LogPath: runtime.LogPath, BootID: runtime.BootID,
 		GuestAgentPath: runtime.GuestAgentPath, SerialPath: runtime.SerialPath, NamespacePID: attachment.NamespacePID,
 		NetworkTopologyVersion: runtime.NetworkTopologyVersion, MaxNICSlots: runtime.MaxNICSlots,
 	}
@@ -230,6 +214,9 @@ func (b *Backend) ObserveNetworkAttachment(ctx context.Context, machine domain.M
 	}
 	observation, err := observer.ObserveNIC(ctx, target, toolqemu.NIC{Slot: nic.Slot, DeviceID: nic.DeviceID, NetdevID: nic.NetdevID})
 	if err != nil {
+		if errors.Is(err, toolqemu.ErrProcessIdentityMismatch) {
+			return backend.NetworkAttachmentObservation{}, processIdentityDiagnostic(machine, err)
+		}
 		return backend.NetworkAttachmentObservation{}, &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "machine network attachment cannot be inspected",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "device ID", Value: nic.DeviceID}, {Label: "netdev ID", Value: nic.NetdevID}},
@@ -253,6 +240,9 @@ func (b *Backend) RemoveNetworkAttachmentBackend(ctx context.Context, machine do
 		}
 	}
 	if err := cleaner.RemoveNICBackend(ctx, target, toolqemu.NIC{Slot: nic.Slot, DeviceID: nic.DeviceID, NetdevID: nic.NetdevID}); err != nil {
+		if errors.Is(err, toolqemu.ErrProcessIdentityMismatch) {
+			return processIdentityDiagnostic(machine, err)
+		}
 		return &diagnostic.Error{
 			Code: diagnostic.CodeUnavailable, Summary: "machine network backend could not be cleaned up",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "netdev ID", Value: nic.NetdevID}},
@@ -331,9 +321,55 @@ func (b *Backend) Alive(ctx context.Context, machine domain.Machine) (bool, erro
 	}
 	observation, err := b.tool().Observe(ctx, target)
 	if err != nil {
+		if errors.Is(err, toolqemu.ErrProcessIdentityMismatch) {
+			return false, processIdentityDiagnostic(machine, err)
+		}
 		return false, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine process cannot be inspected", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err}
 	}
 	return observation.State != toolqemu.RuntimeStopped, nil
+}
+
+func (b *Backend) RuntimeIdentity(ctx context.Context, machine domain.Machine) (domain.ProcessIdentity, bool, error) {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return domain.ProcessIdentity{}, false, err
+	}
+	observer, ok := b.tool().(toolqemu.ProcessObserver)
+	if !ok {
+		return domain.ProcessIdentity{}, false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine process identity cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+		}
+	}
+	observed, err := observer.ObserveProcess(ctx, target)
+	if err != nil {
+		return domain.ProcessIdentity{}, false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine process identity cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
+		}
+	}
+	identity := domain.ProcessIdentity{PID: observed.PID, StartTime: observed.StartTime, HostBootID: observed.HostBootID}
+	if observed.Alive && machine.Runtime != nil {
+		saved := domain.ProcessIdentity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID}
+		if saved.Complete() && saved != identity {
+			return domain.ProcessIdentity{}, false, processIdentityDiagnostic(machine, &toolqemu.ProcessIdentityError{
+				SavedPID: saved.PID, SavedStartTime: saved.StartTime, SavedHostBootID: saved.HostBootID,
+				ObservedPID: identity.PID, ObservedStartTime: identity.StartTime, ObservedHostBootID: identity.HostBootID,
+			})
+		}
+	}
+	return identity, observed.Alive, nil
+}
+
+func processIdentityDiagnostic(machine domain.Machine, cause error) error {
+	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
+	if machine.Runtime != nil {
+		fields = append(fields, diagnostic.Field{Label: "saved PID", Value: fmt.Sprint(machine.Runtime.PID)})
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeConflict, Summary: "machine runtime process identity does not match saved state",
+		Fields: fields, Hint: "inspect the saved QEMU runtime before retrying", Cause: cause,
+	}
 }
 
 func runtimeTarget(machine domain.Machine) (toolqemu.Target, error) {
@@ -341,7 +377,8 @@ func runtimeTarget(machine domain.Machine) (toolqemu.Target, error) {
 		return toolqemu.Target{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine runtime information is incomplete", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "missing field", Value: "QMP endpoint"}}, Hint: "inspect the machine and recreate it if its runtime state is corrupt"}
 	}
 	return toolqemu.Target{ID: machine.ID, Name: machine.Name, Runtime: toolqemu.Runtime{
-		PIDFile: machine.Runtime.PIDFile, QMPPath: machine.Runtime.QMPPath, LogPath: machine.Runtime.LogPath,
+		PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID, ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
+		QMPPath: machine.Runtime.QMPPath, LogPath: machine.Runtime.LogPath,
 		BootID: machine.Runtime.BootID, GuestAgentPath: machine.Runtime.GuestAgentPath, SerialPath: machine.Runtime.SerialPath,
 	}}, nil
 }
@@ -407,6 +444,9 @@ func qemuStartError(machine domain.Machine, logPath string, cause error) error {
 func controlDiagnostic(machine domain.Machine, err error, ctx context.Context) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, toolqemu.ErrProcessIdentityMismatch) {
+		return processIdentityDiagnostic(machine, err)
 	}
 	var wait *toolqemu.WaitError
 	if errors.As(err, &wait) {

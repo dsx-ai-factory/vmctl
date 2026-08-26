@@ -91,10 +91,18 @@ func (s *Store) ListNetworks(ctx context.Context) ([]domain.Network, error) {
 	return readStore(ctx, s, func(r sqlRunner) ([]domain.Network, error) { return listNetworks(ctx, r) })
 }
 
-func (s *Store) CompareAndSwapNetworkNamespacePID(ctx context.Context, id string, expected, desired int) (bool, error) {
+func (s *Store) CompareAndSwapNetworkNamespacePID(ctx context.Context, id string, expected, desired int, identity ...domain.ProcessIdentity) (bool, error) {
 	swapped := false
+	process := domain.ProcessIdentity{PID: desired}
+	if len(identity) != 0 {
+		process = identity[0]
+	}
+	if desired == 0 {
+		process = domain.ProcessIdentity{}
+	}
 	err := s.write(ctx, "compare and swap network namespace state", func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(ctx, `UPDATE networks SET namespace_pid = ? WHERE id = ? AND namespace_pid = ?`, desired, id, expected)
+		result, err := conn.ExecContext(ctx, `UPDATE networks SET namespace_pid = ?, namespace_process_start_time = ?, namespace_host_boot_id = ? WHERE id = ? AND namespace_pid = ?`,
+			desired, process.StartTime, process.HostBootID, id, expected)
 		if err != nil {
 			return fmt.Errorf("compare and swap network namespace: %w", err)
 		}
@@ -123,7 +131,7 @@ func (s *Store) CompareAndSwapNetworkNamespacePID(ctx context.Context, id string
 
 func (s *Store) ClearNetworkNamespacePID(ctx context.Context, id string, pid int) error {
 	return s.write(ctx, "clear network namespace state", func(conn *sql.Conn) error {
-		result, err := conn.ExecContext(ctx, `UPDATE networks SET namespace_pid = 0 WHERE id = ? AND namespace_pid = ?`, id, pid)
+		result, err := conn.ExecContext(ctx, `UPDATE networks SET namespace_pid = 0, namespace_process_start_time = 0, namespace_host_boot_id = '' WHERE id = ? AND namespace_pid = ?`, id, pid)
 		if err != nil {
 			return fmt.Errorf("clear network namespace: %w", err)
 		}
@@ -142,6 +150,67 @@ func (s *Store) ClearNetworkNamespacePID(ctx context.Context, id string, pid int
 		}
 		return nil
 	})
+}
+
+func (s *Store) CompareAndClearNetworkNamespaceIdentity(ctx context.Context, id string, identity domain.ProcessIdentity) (bool, error) {
+	if !identity.Complete() {
+		return false, errors.New("network namespace process identity is incomplete")
+	}
+	cleared := false
+	err := s.write(ctx, "compare and clear network namespace state", func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE networks
+SET namespace_pid = 0, namespace_process_start_time = 0, namespace_host_boot_id = ''
+WHERE id = ? AND namespace_pid = ? AND namespace_process_start_time = ? AND namespace_host_boot_id = ?`,
+			id, identity.PID, identity.StartTime, identity.HostBootID)
+		if err != nil {
+			return fmt.Errorf("compare and clear network namespace: %w", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect network namespace clear comparison: %w", err)
+		}
+		if rows == 1 {
+			cleared = true
+			return nil
+		}
+		if rows != 0 {
+			return fmt.Errorf("compare and clear network namespace: updated %d rows", rows)
+		}
+		var exists int
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM networks WHERE id = ?)`, id).Scan(&exists); err != nil {
+			return fmt.Errorf("inspect network namespace clear target: %w", err)
+		}
+		if exists == 0 {
+			return identifier.ErrNotFound
+		}
+		return nil
+	})
+	return cleared, err
+}
+
+// CompareAndSwapMachineRuntimeIdentity backfills process identity only while
+// the same incomplete acknowledged PID-file runtime remains saved.
+func (s *Store) CompareAndSwapMachineRuntimeIdentity(ctx context.Context, id, pidFile string, identity domain.ProcessIdentity) (bool, error) {
+	swapped := false
+	err := s.write(ctx, "compare and swap machine runtime process identity", func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE machine_runtimes
+SET pid = ?, process_start_time = ?, host_boot_id = ?
+WHERE machine_id = ? AND pid_file = ?
+  AND (pid = 0 OR process_start_time = 0 OR host_boot_id = '')`, identity.PID, identity.StartTime, identity.HostBootID, id, pidFile)
+		if err != nil {
+			return fmt.Errorf("compare and swap machine runtime process identity: %w", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect machine runtime identity comparison: %w", err)
+		}
+		if rows > 1 {
+			return fmt.Errorf("compare and swap machine runtime process identity: updated %d rows", rows)
+		}
+		swapped = rows == 1
+		return nil
+	})
+	return swapped, err
 }
 
 func (s *Store) ResolveNetwork(ctx context.Context, target string) (domain.Network, error) {
@@ -615,10 +684,19 @@ func (*Store) ValidateMachineRemoval(machine domain.Machine) error {
 	return nil
 }
 
+// RuntimeSnapshot identifies the exact saved runtime generation inspected by a
+// reconciliation pass.
+type RuntimeSnapshot struct {
+	PIDFile          string
+	PID              int
+	ProcessStartTime uint64
+	HostBootID       string
+}
+
 // ReconcileRuntimes atomically clears runtime records that still match a stale
-// snapshot inspected by the caller. Matching the PID file prevents an older
-// reconciliation pass from stopping a machine that has since been restarted.
-func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]string) ([]domain.Machine, error) {
+// snapshot inspected by the caller. Matching the full process identity prevents
+// an older reconciliation pass from stopping a machine that has since restarted.
+func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]RuntimeSnapshot) ([]domain.Machine, error) {
 	var reconciled []domain.Machine
 	err := s.write(ctx, "reconcile machine runtime state", func(conn *sql.Conn) error {
 		machines, err := listMachines(ctx, conn)
@@ -626,15 +704,19 @@ func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]string) 
 			return err
 		}
 		for _, machine := range machines {
-			pidFile, ok := stale[machine.ID]
-			if !ok || machine.Runtime == nil || machine.Runtime.PIDFile != pidFile || machine.State == domain.MachineStopped {
+			snapshot, ok := stale[machine.ID]
+			if !ok || machine.Runtime == nil || machine.State == domain.MachineStopped ||
+				machine.Runtime.PIDFile != snapshot.PIDFile || machine.Runtime.PID != snapshot.PID ||
+				machine.Runtime.ProcessStartTime != snapshot.ProcessStartTime || machine.Runtime.HostBootID != snapshot.HostBootID {
 				continue
 			}
 			reconciled = append(reconciled, machine)
 			result, err := conn.ExecContext(ctx, `UPDATE machines SET state = 'stopped'
 WHERE id = ? AND state != 'stopped' AND EXISTS (
-    SELECT 1 FROM machine_runtimes WHERE machine_id = machines.id AND pid_file = ?
-)`, machine.ID, pidFile)
+    SELECT 1 FROM machine_runtimes
+    WHERE machine_id = machines.id AND pid_file = ? AND pid = ?
+      AND process_start_time = ? AND host_boot_id = ?
+)`, machine.ID, snapshot.PIDFile, snapshot.PID, snapshot.ProcessStartTime, snapshot.HostBootID)
 			if err != nil {
 				return fmt.Errorf("reconcile machine %q: %w", machine.Name, err)
 			}

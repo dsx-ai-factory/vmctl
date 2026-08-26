@@ -23,6 +23,7 @@ func availableCommands() []hostcheck.Check {
 		{Name: "ip", Executable: "ip", Required: true, Available: true, Path: "/usr/bin/ip"},
 		{Name: "unshare", Executable: "unshare", Required: true, Available: true, Path: "/usr/bin/unshare"},
 		{Name: "nsenter", Executable: "nsenter", Required: true, Available: true, Path: "/usr/bin/nsenter"},
+		{Name: "systemctl", Executable: "systemctl", Required: true, Available: true, Path: "/usr/bin/systemctl"},
 		{Name: "wireguard", Executable: "wg", Required: true, Available: true, Path: "/usr/bin/wg"},
 		{Name: "packer", Executable: "packer", Required: true, Available: true, Path: "/usr/bin/packer"},
 	}
@@ -114,7 +115,7 @@ func TestReadinessServiceReturnsReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Ready || len(report.Checks) != 12 || report.Checks[len(report.Checks)-1].Name != "packer" || !report.Checks[len(report.Checks)-1].OK || !report.Checks[len(report.Checks)-1].Required {
+	if !report.Ready || len(report.Checks) != 13 || report.Checks[len(report.Checks)-1].Name != "packer" || !report.Checks[len(report.Checks)-1].OK || !report.Checks[len(report.Checks)-1].Required {
 		t.Fatalf("readiness report = %#v", report)
 	}
 }

@@ -39,7 +39,7 @@ remove a conflicting or customized unit at the expected path. Run it without
 
 This operation unregisters the daemon; it is not VM teardown. It does not
 delete state databases, images, disks, runtime directories, or network intent,
-and it does not request that detached VM or network runtime processes stop.
+and it does not request that direct VM or network runtime processes stop.
 Stopping the daemon can cancel a command currently in flight. Run `vm setup`
 again before ordinary lifecycle operations; the next command reconciles saved
 state with any surviving runtime.
@@ -78,15 +78,42 @@ runtime while allowing operations on different machines to proceed. The claim
 uses an owner-only file in the selected state directory and is released by the
 kernel if a worker exits.
 
-Workers are bounded by the daemon request and remain in the daemon's
-user-service cgroup; detached QEMU and network-anchor processes survive a
-daemon restart because the unit uses `KillMode=process`. The next command
-reconciles durable SQLite intent against the surviving runtime before mutation.
-Stopping the whole user service manager or user slice can still stop those
-runtime processes.
+Each worker leads its own process group and is bounded by the daemon request.
+Orderly daemon shutdown cancels active requests and waits for their workers.
+The service uses `KillMode=process`, so systemd never owns worker cleanup and
+never kills a successfully detached runtime as a daemon descendant. An
+owner-only ledger records each worker's PID, process group, procfs start time,
+host boot ID, executable, and daemon generation. If the daemon itself is
+killed, the next generation prunes a recorded process group only after all of
+those ownership signals and its private environment markers still match.
+Ambiguous records produce a warning and are never signaled.
 
-For BMC control after logout and automatic daemon startup after host reboot,
-the host administrator must explicitly enable lingering for the VM owner:
+QEMU processes and network namespace anchors are detached direct processes;
+they do not run in per-resource systemd units. SQLite records each runtime's
+PID, procfs start time, and host boot ID. Runtime observation and teardown
+require that complete identity to match, preventing an old record from
+controlling a recycled PID. An unexpected QEMU or anchor exit is observed and
+reconciled, never automatically restarted. Restarting or uninstalling the
+daemon does not stop a successfully launched runtime. Explicit VM or network
+teardown signals only the exact observed owned process.
+
+When the daemon starts, it reads its owner-only state-directory registry and
+reconciles the machines and network anchors in every registered SQLite store.
+It clears identities for processes proven absent, backfills a complete identity
+for a live legacy record, and reports an identity conflict without adopting or
+signaling a different live process. A corrupt or unavailable state directory
+is reported as a recoverable warning and does not block unrelated directories.
+Startup reconciliation inventories saved resources; it does not scan for and
+adopt unreferenced host processes.
+
+The direct processes still belong to the user's systemd slice. Stopping the
+user manager or user slice therefore stops them, and a host reboot also ends
+them even when lingering is enabled. They are deliberately not recreated at
+boot. The next daemon start reconciles saved intent against the absent process
+instead of silently starting a VM. To keep the daemon, direct runtimes, and BMC
+control available across an ordinary logout, and to start the daemon
+automatically at boot, the host administrator must explicitly enable lingering
+for the VM owner:
 
 ```sh
 sudo loginctl enable-linger <username>
@@ -96,7 +123,8 @@ sudo loginctl disable-linger <username>
 
 The last command is the explicit rollback. `vm setup` reports the current
 `Linger` value and these commands when it is disabled, but never changes login
-policy. `vm setup --uninstall` likewise leaves lingering unchanged.
+policy. `vm setup --uninstall` likewise leaves lingering and active runtime
+processes unchanged.
 
 One daemon serves all of the user's state directories. The foreground CLI
 resolves `--state-dir`, nearest `.vm.cfg`, `VM_STATE_DIR`, or the default user

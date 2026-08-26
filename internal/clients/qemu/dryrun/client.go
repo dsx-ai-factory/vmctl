@@ -48,6 +48,7 @@ type Client struct {
 	runtimeDir string
 	now        time.Time
 	nextBoot   int
+	nextStart  uint64
 	actions    []qemu.Action
 	machines   map[string]Machine
 	faults     []Fault
@@ -60,6 +61,7 @@ func New(runtimeDir string) *Client {
 	return &Client{
 		runtimeDir: runtimeDir,
 		now:        time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC),
+		nextStart:  5000,
 		machines:   make(map[string]Machine),
 		calls:      make(map[qemu.Operation]int),
 	}
@@ -116,6 +118,21 @@ func (c *Client) OpenSerial(target qemu.Target) (io.ReadCloser, error) {
 	return io.NopCloser(strings.NewReader("")), nil
 }
 
+func (c *Client) ObserveProcess(ctx context.Context, target qemu.Target) (qemu.ProcessObservation, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return qemu.ProcessObservation{}, err
+	}
+	machine, ok := c.machines[target.ID]
+	if !ok || machine.State == qemu.RuntimeStopped {
+		return qemu.ProcessObservation{}, nil
+	}
+	return qemu.ProcessObservation{
+		Alive: true, PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
+	}, nil
+}
+
 func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Runtime, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -134,9 +151,12 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 			return qemu.Runtime{}, fmt.Errorf("%w: %s", qemu.ErrRuntimeAlreadyPresent, request.ID)
 		}
 		c.nextBoot++
+		c.nextStart++
 		directory := filepath.Join(c.runtimeDir, request.ID)
 		runtime := qemu.Runtime{
-			PIDFile: filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
+			PIDFile: filepath.Join(directory, "qemu.pid"), PID: 5000 + c.nextBoot,
+			ProcessStartTime: c.nextStart, HostBootID: "dry-run-host-boot",
+			QMPPath: filepath.Join(directory, "qmp.sock"),
 			LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
 			BootID: fmt.Sprintf("dry-boot-%d", c.nextBoot),
 		}

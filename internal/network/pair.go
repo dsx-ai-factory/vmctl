@@ -166,6 +166,11 @@ func (m *PairRuntime) ObservePair(ctx context.Context, pair domain.NetworkPair) 
 		observation.Detail = "pair namespace is absent"
 		return observation, nil
 	}
+	if err := validateNetworkProcessIdentity(network, anchor); err != nil {
+		observation.Runtime = domain.PairRuntimeUnknown
+		observation.Detail = "pair namespace identity does not match saved state"
+		return observation, m.pairObservationError(pair, "validate pair namespace identity", err)
+	}
 	configured, err := pairConfigureRequest(pair, network)
 	if err != nil {
 		observation.Runtime = domain.PairRuntimePartial
@@ -253,6 +258,9 @@ func (m *PairRuntime) Remove(ctx context.Context, pair domain.NetworkPair) error
 		return m.pairRemovalError(pair, fmt.Errorf("inspect local network namespace: %w", err))
 	}
 	if network.NamespacePID > 0 && observed.Alive && observed.Owned {
+		if err := validateNetworkProcessIdentity(network, observed); err != nil {
+			return m.pairRemovalError(pair, fmt.Errorf("validate local network namespace identity: %w", err))
+		}
 		canonicalAnchor = network.NamespacePID
 	}
 	if pairOwned {
@@ -344,6 +352,9 @@ func (m *PairRuntime) pairNamespace(ctx context.Context, pair domain.NetworkPair
 		return 0, err
 	}
 	if current.NamespacePID > 0 && pair.NamespacePID == current.NamespacePID && currentObservation.Alive && currentObservation.Owned {
+		if err := validateNetworkProcessIdentity(current, currentObservation); err != nil {
+			return 0, err
+		}
 		return current.NamespacePID, nil
 	}
 	legacy, err := m.legacyNetworkConsumers(ctx, current.ID)
@@ -371,7 +382,7 @@ func (m *PairRuntime) pairNamespace(ctx context.Context, pair domain.NetworkPair
 	}
 	networkOwned := false
 	if pair.NamespacePID > 0 && pairAlive {
-		networkOwned, err = m.networkAnchorOwned(pair.NamespacePID, current.ID)
+		networkOwned, err = m.networkAnchorOwned(ctx, pair.NamespacePID, current.ID)
 		if err != nil {
 			return 0, err
 		}
