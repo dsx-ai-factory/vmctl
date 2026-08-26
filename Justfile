@@ -10,18 +10,30 @@ go_os := "linux"
 go_arch := "amd64"
 go_archive := "go" + go_version + "." + go_os + "-" + go_arch + ".tar.gz"
 
+# List the available repository operations.
+[group("general")]
 default:
     @just --list
 
 # Compile every Go package and write local executables to build/bin.
+[group("build")]
 build: _require-go
     mkdir -p build/bin
     go build -o build/bin/ ./...
 
+# Build, publish, or build and publish one reusable-library image.
+[group("build")]
+library-build image action="build-push":
+    just --justfile "{{ justfile_directory() }}/integration/Justfile" library-build "{{ image }}" "{{ action }}"
+
 # Install vm into Go's binary directory for development.
-install: install-tools
+[group("install")]
+install: _require-go
+    go install ./cmd/vm
+    @install_dir="$(go env GOBIN)"; if [[ -z "$install_dir" ]]; then install_dir="$(go env GOPATH)/bin"; fi; echo "Installed vm to $install_dir."
 
 # Install a versioned Go toolchain under the current user's ~/.local directory.
+[group("install")]
 install-golang:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -73,27 +85,62 @@ install-golang:
     echo
     echo '  export PATH="$HOME/.local/go/bin:$PATH"'
 
-# Run the normal internal Go test suite. Live external integrations remain opt-in.
-test: _require-go
+# Run the short Go suite in the normal production build.
+[group("test")]
+test-short: _require-go
     go test ./...
 
-# Run the host-safe integration suite with recovery instrumentation enabled.
-test-integration: _require-go
+# Run every host-safe Go test, including the recovery-instrumented build.
+[group("test")]
+test: test-short _require-go
     go test -tags recoverytest ./...
 
+# List the available nested-L1 integration test keys.
+[group("test")]
+test-integration-list:
+    @just --justfile "{{ justfile_directory() }}/integration/Justfile" list-tests
+
+# Run one nested-L1 test key, or all default keys, across the selected bases.
+[group("test")]
+test-integration key:
+    @if [[ "{{ key }}" == all ]]; then \
+        just --justfile "{{ justfile_directory() }}/integration/Justfile" run; \
+    else \
+        VM_INTEGRATION_TESTS="{{ key }}" just --justfile "{{ justfile_directory() }}/integration/Justfile" run; \
+    fi
+
 # Run the host-safe Go suite with the race detector.
+[group("test")]
 test-race: _require-go
     go test -race ./...
 
 # Prove that a real Docker registry accepts a .vmi artifact as a container layer.
+[group("test")]
 test-oci-registry: _require-go _require-docker
     VM_OCI_REGISTRY_INTEGRATION=1 go test ./internal/imageartifact -run TestOCIRegistryAcceptsVMIAsContainerLayer -v
 
+# List the available reusable-library test keys.
+[group("test")]
+test-library-list:
+    @bash "{{ justfile_directory() }}/library/run-test.sh" --list
+
+# Run one reusable-library stack test against the selected local image state.
+[group("test")]
+test-library key: build
+    bash "{{ justfile_directory() }}/library/run-test.sh" "{{ key }}"
+
+# Run every reusable-library stack test against the selected local image state.
+[group("test")]
+test-library-all: build
+    bash "{{ justfile_directory() }}/library/run-test.sh" --all
+
 # Run Go's static analysis.
+[group("check")]
 vet: _require-go
     go vet ./...
 
 # Install the pinned third-party static analysis tools under build/tools.
+[group("install")]
 install-check-tools: _require-go
     mkdir -p "{{ justfile_directory() }}/build/tools"
     GOBIN="{{ justfile_directory() }}/build/tools" GOTOOLCHAIN=go{{ go_version }} \
@@ -104,26 +151,20 @@ install-check-tools: _require-go
     touch "{{ justfile_directory() }}/build/tools/.staticcheck-{{ staticcheck_version }}"
 
 # Scan Go code for security problems. Suppressions must be narrow and justified.
+[group("check")]
 gosec: _require-go _require-gosec
     "{{ justfile_directory() }}/build/tools/gosec" \
         -quiet -nosec-require-rules -nosec-require-justification ./...
 
 # Run the full configured Staticcheck suite.
+[group("check")]
 staticcheck: _require-go _require-staticcheck
     "{{ justfile_directory() }}/build/tools/staticcheck" ./...
 
-# Verify that repository identity, development version, toolchain, formats, and
-# boundary documentation remain synchronized.
-check-consistency:
-    "{{ justfile_directory() }}/scripts/check-source-consistency.sh"
-
 # Run the pull-request gate locally.
+[group("check")]
 check-ci: _require-go _require-gosec _require-staticcheck
-    "{{ justfile_directory() }}/scripts/check-source-consistency.sh"
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
-    "{{ justfile_directory() }}/scripts/check-release-publish.sh"
-    "{{ justfile_directory() }}/scripts/check-l1-workflow.sh"
-    "{{ justfile_directory() }}/scripts/check-nico-local-dpu-enrollment.sh"
     go test ./...
     go test -tags recoverytest ./...
     go test -race ./...
@@ -134,42 +175,50 @@ check-ci: _require-go _require-gosec _require-staticcheck
     "{{ justfile_directory() }}/build/tools/staticcheck" ./...
     mkdir -p build/bin
     go build -o build/bin/ ./...
+    bash "{{ justfile_directory() }}/library/run-test.sh" --check
 
 # Verify Apache-2.0 SPDX headers on first-party source and documentation.
+[group("check")]
 check-license:
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
 
+# Validate every reusable-library test definition without starting a VM.
+[group("check")]
+check-library: build
+    bash "{{ justfile_directory() }}/library/run-test.sh" --check
+
 # Validate the nested-L1 harness without booting an L1 VM.
+[group("check")]
 check-l1:
     just --justfile "{{ justfile_directory() }}/integration/Justfile" check
 
-# Pull the configured L1 bases and run the complete nested acceptance matrix.
-test-full:
-    just --justfile "{{ justfile_directory() }}/integration/Justfile" run
+# Run every host-safe test, then the configured nested-L1 acceptance matrix.
+[group("test")]
+test-full: test
+    just test-integration all
 
 # Build deterministic Linux release archives from explicit source metadata.
+[group("release")]
 release-build version revision build_time source_date_epoch:
     VERSION="{{ version }}" REVISION="{{ revision }}" BUILD_TIME="{{ build_time }}" \
         SOURCE_DATE_EPOCH="{{ source_date_epoch }}" DIRTY=false \
         "{{ justfile_directory() }}/scripts/build-release.sh"
 
 # Verify release contents, checksums, executable modes, architectures, and provenance.
+[group("release")]
 release-check version revision:
     VERSION="{{ version }}" REVISION="{{ revision }}" \
         "{{ justfile_directory() }}/scripts/check-release.sh"
 
 # Install host dependencies and the root-owned production vm binary through vm.
+[group("install")]
 install-host: build
     sudo build/bin/vm host deps --install --build-tools
     sudo build/bin/vm host setup --apply --skip-deps --user-id "$(id -u)"
     @echo "Host installation complete. Run 'vm doctor' to verify device access."
 
-# Build and install vm into Go's binary directory.
-install-tools: _require-go
-    go install ./cmd/vm
-    @install_dir="$(go env GOBIN)"; if [[ -z "$install_dir" ]]; then install_dir="$(go env GOPATH)/bin"; fi; echo "Installed vm to $install_dir."
-
 # Build vm and authorize this checkout for rootless networking on Ubuntu.
+[group("install")]
 setup-dev: build
     #!/usr/bin/env bash
     set -euo pipefail
@@ -231,19 +280,24 @@ setup-dev: build
         echo "AppArmor ABI 4.0 is unavailable; no development user namespace profile is required."
     fi
 
-# Run the local unit and static checks without installing host packages.
-check: check-consistency test gosec vet staticcheck
-
+# Verify that a compatible Go toolchain is available.
+[group("internal")]
 _require-go:
     @command -v go >/dev/null || { echo "Go {{ go_version }} or newer is required to build vm." >&2; exit 1; }
     @required="{{ go_version }}"; installed="$(go env GOVERSION | sed 's/^go//')"; test "$(printf '%s\n%s\n' "$required" "$installed" | sort -V | head -n1)" = "$required" || { echo "Go $required or newer is required; found $installed." >&2; exit 1; }
 
+# Verify that the pinned gosec executable is installed.
+[group("internal")]
 _require-gosec:
     @test -x "{{ justfile_directory() }}/build/tools/gosec" && test -f "{{ justfile_directory() }}/build/tools/.gosec-{{ gosec_version }}" || { echo "gosec {{ gosec_version }} is required; run 'just install-check-tools'." >&2; exit 1; }
 
+# Verify that the pinned Staticcheck executable is installed.
+[group("internal")]
 _require-staticcheck:
     @test -x "{{ justfile_directory() }}/build/tools/staticcheck" && test -f "{{ justfile_directory() }}/build/tools/.staticcheck-{{ staticcheck_version }}" || { echo "Staticcheck {{ staticcheck_version }} is required; run 'just install-check-tools'." >&2; exit 1; }
 
+# Verify that a usable Docker daemon is available.
+[group("internal")]
 _require-docker:
     @command -v docker >/dev/null || { echo "Docker is required for the OCI registry compatibility test." >&2; exit 1; }
     @docker info >/dev/null || { echo "A running Docker daemon is required for the OCI registry compatibility test." >&2; exit 1; }

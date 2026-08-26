@@ -197,7 +197,7 @@ For development without changing host packages:
 
 ```sh
 just install
-just check
+just check-ci
 vm setup
 vm --state-dir .state doctor
 ```

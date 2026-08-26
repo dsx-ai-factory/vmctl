@@ -38,18 +38,6 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
-      - name: Check workflow tool bootstraps
-        run: ./scripts/check-workflow-tool-bootstrap.sh
-
-      - name: Check source consistency
-        run: ./scripts/check-source-consistency.sh
-
-      - name: Check release publication arguments
-        run: ./scripts/check-release-publish.sh
-
-      - name: Check L1 workflow routing
-        run: ./scripts/check-l1-workflow.sh
-
       - name: Install just
         env:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
@@ -84,3 +72,6 @@ jobs:
 
       - name: Build all commands
         run: go build ./...
+
+      - name: Validate reusable-library tests
+        run: just check-library

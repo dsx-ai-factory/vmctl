@@ -22,47 +22,45 @@ policy, or ambient VM state.
 
 | Level | Purpose | Real effects | Local command | Automation |
 | --- | --- | --- | --- | --- |
-| Internal | Package, state, service, CLI, adapter-construction, and simulated workflow behavior in the normal production build | Temporary per-test files, SQLite, local sockets, and controlled child helpers only | `just test` | Every pull request and `main` push |
-| Host-safe integration | The internal suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as internal tests | `just test-integration` | Every pull request and `main` push |
+| Short | Package, state, service, CLI, adapter-construction, and simulated workflow behavior in the normal production build | Temporary per-test files, SQLite, local sockets, and controlled child helpers only | `just test-short` | Every pull request and `main` push |
+| Host-safe | The short suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as the short suite | `just test` | Every pull request and `main` push |
 | Race and static | Concurrency diagnostics, gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
-| Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and the two-host lab network boundary inside disposable L1 hosts | Dedicated amd64 worker using KVM when available and TCG otherwise, plus disposable L1/L2 machines | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
-| Focused Kubernetes L1 acceptance | MicroK8s, Multus, the systemd-free runtime container, guest boot, pod replacement, and runtime reconciliation inside one disposable Ubuntu L1 | Dedicated amd64 worker with nested KVM plus disposable L1/L2 machines | `VM_INTEGRATION_BASES=ubuntu-24.04 VM_INTEGRATION_TESTS=k8s-vm-runtime just test-full` | Manual before Kubernetes or runtime-supervision contract changes |
-| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/DPU/NAT/PXE image, including layer ancestry and live service behavior | Six NVCR-published image builds followed by one combined Ubuntu 26.04 L1 topology | `VM_INTEGRATION_BASES=ubuntu-26.04 VM_INTEGRATION_TESTS=library-images just test-full` | Parallel build pipeline plus L1 acceptance on every `main` push, daily from `main`, and manual dispatch |
+| Nested-L1 integration | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and multi-host lab boundaries inside disposable L1 hosts | Dedicated amd64 worker using KVM when available and TCG otherwise, plus disposable L1/L2 machines | `just test-integration <key>` | Every `main` push, daily from `main`, and manual dispatch |
+| Full aggregate | Every host-safe test followed by the configured nested-L1 matrix | Host-safe effects followed by the nested-L1 boundary above | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
+| Reusable-library acceptance | Per-image boot and functional contracts plus explicit multi-image composition | Direct VM stacks on a dedicated runner; native KVM when available and TCG fallback where supported | `just test-library <key>` | Each library build and publication workflow |
 
-The three canonical suite entrypoints are:
+The three suite layers are:
 
 ```sh
+just test-short
 just test
-just test-integration
-just test-full
+just test-integration <key>
 ```
 
-Each step increases scope. `test` exercises the normal production build,
-`test-integration` recompiles the host-safe suite with recovery instrumentation,
-and `test-full` exercises the real product through nested L1 and L2 machines.
+Each step increases scope. `test-short` exercises the normal production build,
+`test` adds the recovery-instrumented host-safe build, and `test-integration`
+dispatches one real product case through nested L1 and L2 machines. `test-full`
+runs the complete host-safe layer followed by the configured L1 matrix.
 
-Reusable images have an additional full-system selection:
+Reusable images have a separate discoverable suite:
 
 ```sh
-VM_INTEGRATION_BASES=ubuntu-26.04 \
-VM_INTEGRATION_TESTS=library-images \
-just test-full
+just test-library-list
+just test-library pxe/services
+just test-library network-stack
 ```
 
-The selection is separate from the default test list because the ARM root and
-DPU child are built and booted under TCG and are materially slower than the
-amd64 images. CI builds both roots in
-parallel, then builds the DHCP, DPU, NAT, and PXE children in four parallel
-jobs. The combined `library-images` L1 case starts only after every publication
-succeeds, pulls the six revision-tagged images from NVCR, and exercises them
-together. The ordinary `simple-pxe` case also uses the shared DHCP, NAT, and
-PXE recipes, so the default suite continues to cover their build composition
-in a real PXE install.
+Each root or capability image owns a stack and assertion script under its
+`tests/` directory. CI builds the roots in parallel, then builds DHCP, DPU,
+NAT, and PXE in four parallel jobs and runs each image's colocated contract.
+After publication, the separate `network-stack` case pulls the revision-tagged
+amd64 root, DHCP, NAT, and PXE images and exercises them together. Library
+results do not belong to the core L1 acceptance matrix.
 
 After publication, the workflow creates one default L1 job for each of Debian
-13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2, plus the combined
-Ubuntu 26.04 library job. At most three of these six jobs run concurrently.
+13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2. At most three of
+these five jobs run concurrently.
 Tests remain sequential inside each OS job so its L1 setup and image pull are
 shared without expanding the workflow into a per-test matrix.
 
@@ -89,13 +87,11 @@ The scheduled L1 workflow is deliberately not a merge gate because it is slow,
 depends on a clean amd64 CI runner with enough memory and storage, and validates
 the integrated system rather than deterministic pull-request behavior. KVM
 improves its speed, while TCG remains an accepted execution mode. The five
-default OS jobs and combined library job also run for every commit pushed to
-`main`, but only after the reusable-library build pipeline succeeds. Changes to
-the L1 image definitions or build harness first rebuild and publish the rolling
-NVCR L1 image set; all six acceptance jobs wait for that publication job as
-well.
-Scheduled runs and manual runs consume the configured L1 tag while publishing
-library images under the exact source revision.
+default OS jobs also run for every commit pushed to `main`. Changes to the L1
+image definitions or build harness first rebuild and publish the rolling NVCR
+L1 image set; the five acceptance jobs wait for that publication job. Library
+build and acceptance jobs publish and test their exact source revision without
+blocking the core L1 matrix.
 
 ## Required layers
 
@@ -274,8 +270,7 @@ per-cell records containing the source revision, complete `vm version` document,
 L1 reference and image identity, topology, timing, phase outcome, acceleration,
 and cleanup outcome. The scheduled workflow retains that result directory for
 30 days even when the matrix fails. Acceleration identifies the outer L1 mode;
-the library case proves the nested amd64 and aarch64 guest ISAs from inside the
-guests and does not require per-L2 acceleration telemetry.
+per-L2 acceleration telemetry is not required by the current evidence schema.
 
 Direct runtime process reconciliation was accepted at source revision
 `78fab40` by nested-KVM run `direct-runtime-78fab40-20260826-02` on Ubuntu

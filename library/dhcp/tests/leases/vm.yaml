@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.1"
+name: library-dhcp-leases
+
+vms:
+  dhcp:
+    image: library/dhcp
+    env:
+      DHCP_CIDR: {value: 10.83.0.0/24}
+      VM_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
+    nics:
+      - network: default
+        ip: 10.83.0.3/24
+        mac: "02:00:00:83:00:03"
+    wait_ready: true
+
+  client:
+    image: library/ubuntu-26.04-amd64
+    env:
+      VM_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
+    nics:
+      - network: default
+        mac: "02:00:00:83:00:10"
+    wait_ready: true
+    depends_on: [dhcp]

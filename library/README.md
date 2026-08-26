@@ -123,30 +123,47 @@ native host falls back to slower TCG. Both Ubuntu 26.04 roots rely on the
 distribution's runtime-generated `sshd-vsock.socket` instead of carrying a
 second socat bridge for guest management.
 
-## Full-system acceptance
+## Image tests
 
-Run the dedicated nested suite to boot every published recipe, verify the root
-architectures and image ancestry, exercise the DPU package, shim, and agent-unit
-contract, and exercise the live DHCP, NAT, PXE, DNS, and HTTP contracts:
+Library tests belong to the image that owns their contract. Each case contains
+an ordinary `vm.yaml`, an `images` list, and an assertion-focused `test.sh`.
+The shared runner validates and starts the stack, runs the assertions, and
+always tears the stack down:
+
+```text
+library/pxe/tests/services/
+├── images
+├── vm.yaml
+└── test.sh
+```
+
+List and run cases from the repository root:
+
+```sh
+just test-library-list
+just test-library pxe/services
+just test-library roots/ubuntu-26.04-arm64/boots
+```
+
+Tests use images already present in `.state` by default. Select another local
+catalog with `VM_LIBRARY_TEST_STATE_DIR`. To pull a missing revision-tagged
+image explicitly from the CI registry, supply the registry inputs and opt in:
 
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
-VM_INTEGRATION_TAG=<immutable-l1-tag> \
 VM_INTEGRATION_LIBRARY_TAG=<source-revision> \
-VM_INTEGRATION_BASES=ubuntu-26.04 \
-VM_INTEGRATION_TESTS=library-images \
-just test-full
+VM_LIBRARY_TEST_PULL=1 \
+VM_LIBRARY_TEST_STATE_DIR=.state/library-test-network-stack \
+just test-library network-stack
 ```
 
-CI builds the amd64 and arm64 roots in parallel, then builds DHCP, DPU, NAT,
-and PXE in a four-cell matrix under an immutable source-revision tag. The L1
-suite starts only after all six publications succeed, pulls each image from
-NVCR, and exercises them together on an Ubuntu 26.04 host with nested KVM and
-the aarch64 TCG/firmware dependencies.
-`simple-pxe` in the ordinary `just test-full` matrix consumes the shared DHCP,
-NAT, and PXE recipes. The primary `getting-started` example consumes the Ubuntu
-root directly and the shared DHCP and NAT recipes. The build matrix and L1
-suite together prove both root architectures, every capability's two-layer
-ancestry, the packaged DPU boundary, and all live service contracts. Follow the
-[reusable-library roadmap](../TODO/reusable-image-build-components.md) for the
-remaining example migrations and publication decisions.
+The root and capability build jobs run their colocated case independently.
+After all publications succeed, the separate `network-stack` composition case
+proves DHCP, NAT, PXE, DNS, and HTTP interoperability. These checks are library
+acceptance in `.github/workflows/library-acceptance.yml`, not core nested-L1
+`vm` acceptance. The primary `getting-started` example and the core
+`simple-pxe` case may consume the recipes, but their own acceptance remains
+independently owned.
+
+Follow the [reusable-library roadmap](../TODO/reusable-image-build-components.md)
+for the remaining example migrations and publication decisions.
