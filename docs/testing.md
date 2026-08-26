@@ -27,7 +27,7 @@ policy, or ambient VM state.
 | Race and static | Concurrency diagnostics, gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and the two-host lab network boundary inside disposable L1 hosts | Dedicated amd64 worker using KVM when available and TCG otherwise, plus disposable L1/L2 machines | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
-| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/NAT/PXE image, including layer ancestry and live service behavior | Five NVCR-published image builds followed by one combined Ubuntu 26.04 L1 topology | `just test-library-full` | Parallel build pipeline plus L1 acceptance on every `main` push, daily from `main`, and manual dispatch |
+| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/DPU/NAT/PXE image, including layer ancestry and live service behavior | Six NVCR-published image builds followed by one combined Ubuntu 26.04 L1 topology | `just test-library-full` | Parallel build pipeline plus L1 acceptance on every `main` push, daily from `main`, and manual dispatch |
 
 The three canonical suite entrypoints are:
 
@@ -49,14 +49,14 @@ Reusable images have the additional full-system entrypoint:
 just test-library-full
 ```
 
-It is separate because the ARM root is built and booted under TCG and is
-materially slower than the amd64 images. CI publishes the amd64 root first,
-then builds the arm64 root and the DHCP, NAT, and PXE children in four parallel
+It is separate because the ARM root and DPU child are built and booted under
+TCG and are materially slower than the amd64 images. CI builds both roots in
+parallel, then builds the DHCP, DPU, NAT, and PXE children in four parallel
 jobs. The combined `library-images` L1 case starts only after every publication
-succeeds, pulls the five revision-tagged images from NVCR, and exercises them
-together. The ordinary `simple-pxe` case also uses the shared capability
-recipes, so the default suite continues to cover their build composition in a
-real PXE install.
+succeeds, pulls the six revision-tagged images from NVCR, and exercises them
+together. The ordinary `simple-pxe` case also uses the shared DHCP, NAT, and
+PXE recipes, so the default suite continues to cover their build composition
+in a real PXE install.
 
 The pull-request gate is equivalent to:
 
@@ -282,7 +282,7 @@ guests and does not require per-L2 acceleration telemetry.
 | Probes, shell, and vsock identity | `internal/probe`, `internal/readiness`, `internal/shell`, `internal/vsock` | live shell and health checks |
 | Structured errors and debug artifacts | `internal/diagnostic`, boundary package tests | repository-built CLI error checks |
 | Host setup and dependency inspection | `internal/host`, `internal/acceptance` | explicit setup dry runs |
-| User daemon setup and command transport | `internal/vmd`, `internal/clients/systemd`, `internal/cli` | repository-built user-service acceptance |
+| User daemon, command transport, and runtime scopes | `internal/vmd`, `internal/clients/systemd`, `internal/clients/qemu`, `internal/clients/ip`, `internal/supervisor`, `internal/cli` | repository-built logout, user-manager teardown, and reboot acceptance |
 
 The Linux AF_VSOCK dial syscall, privileged namespace realization, and actual
 hypervisor behavior are intentionally not treated as ordinary unit-test

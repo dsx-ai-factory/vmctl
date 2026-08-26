@@ -10,7 +10,7 @@ readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launche
 readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
 readonly DEFAULT_INTEGRATION_TESTS="simple-pxe power-control dynamic-network-attachments network-export stack-network-link network-pairing network-pairing-multihost registry-transfer release-install"
 readonly LIBRARY_INTEGRATION_TESTS="library-images"
-readonly LIBRARY_IMAGE_TAGS="library/ubuntu-26.04-amd64 library/ubuntu-26.04-arm64 library/dhcp library/nat library/pxe"
+readonly LIBRARY_IMAGE_TAGS="library/ubuntu-26.04-amd64 library/ubuntu-26.04-arm64 library/dhcp library/dpu library/nat library/pxe"
 
 integration_bases() {
   local -a bases

@@ -24,7 +24,7 @@ NVIDIA nv-cpu-general Linux runner
     │   └── two vm state directories owned by tests/network-pairing
     ├── parallel reusable-library build jobs → revision-tagged NVCR images
     ├── Ubuntu 26.04 L1 library suite
-    │   └── pulled amd64/arm64 roots plus DHCP, NAT, and PXE capability VMs
+    │   └── pulled amd64/arm64 roots plus DHCP, DPU, NAT, and PXE capability VMs
     ├── tests/network-pairing-multihost L1 topology
     │   ├── site A → node A
     │   ├── site B → node B
@@ -91,13 +91,13 @@ It then creates an isolated Docker configuration, logs in as the standard
 logs out even after failure, and removes its exact per-run state directory.
 Packer download and plugin caches are scoped to the ephemeral job workspace.
 
-The reusable-library pipeline publishes the amd64 root first. A four-cell
-matrix then builds the arm64 root under TCG and builds DHCP, NAT, and PXE in
-parallel after pulling the amd64 parent. Every remote reference uses
-`github.sha` as its immutable NVCR tag. Both L1 acceptance jobs depend on all
-five publications. The library test pulls those images in the launcher and
-streams their verified image chains into the nested test state, so registry
-credentials are never copied into the L1 guest.
+The reusable-library pipeline builds the amd64 and arm64 roots in parallel. A
+four-cell matrix then builds DHCP, DPU, NAT, and PXE after pulling the required
+architecture-specific parent. Every remote reference uses `github.sha` as its
+immutable NVCR tag. Both L1 acceptance jobs depend on all six publications.
+The library test pulls those images in the launcher and streams their verified
+image chains into the nested test state, so registry credentials are never
+copied into the L1 guest.
 
 For pushes that change the L1 roots, bases, launcher, or build harness, the
 workflow first rebuilds all L1 base artifacts and replaces their shared
@@ -276,19 +276,20 @@ just test-library-full
 ```
 
 The command pulls and boots `library/ubuntu-26.04-amd64`,
-`library/ubuntu-26.04-arm64`, `library/dhcp`, `library/nat`, and `library/pxe`.
-Override `VM_INTEGRATION_BASES` only when the selected L1 has equivalent ARM
-emulation and firmware support. The library case is intentionally absent from
-the default `test-full` selection, while ordinary cases may consume library
-images. `simple-pxe` does so to prove the shared DHCP, NAT, and PXE recipes in
-a complete installer flow.
+`library/ubuntu-26.04-arm64`, `library/dhcp`, `library/dpu`, `library/nat`, and
+`library/pxe`. Override `VM_INTEGRATION_BASES` only when the selected L1 has
+equivalent ARM emulation and firmware support. The library case is
+intentionally absent from the default `test-full` selection, while ordinary
+cases may consume library images. `simple-pxe` does so to prove the shared
+DHCP, NAT, and PXE recipes in a complete installer flow.
 
 The library suite is accepted green on its Ubuntu 26.04 L1 runner. The arm64
-root boots under QEMU 10 TCG with the portable `cortex-a72` CPU. The amd64 root
-and capability images use nested KVM when the L1 exposes it and fall back to
-TCG otherwise. The suite proves both roots' runtime-generated
-`sshd-vsock.socket`, all five pulled image identities, two-layer capability
-ancestry, and the live DHCP, NAT, PXE, DNS, and HTTP contracts.
+root and DPU capability boot under QEMU 10 TCG with the portable `cortex-a72`
+CPU. The amd64 root and capabilities use nested KVM when the L1 exposes it and
+fall back to TCG otherwise. The suite proves both roots' runtime-generated
+`sshd-vsock.socket`, all six pulled image identities, two-layer capability
+ancestry, the DPU package/service boundary, and the live DHCP, NAT, PXE, DNS,
+and HTTP contracts.
 Remaining migration and publication work is tracked in the
 [reusable-library roadmap](../TODO/reusable-image-build-components.md).
 

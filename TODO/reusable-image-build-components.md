@@ -12,7 +12,7 @@ Priority: HIGH
 ## Motivation
 
 The recipe-owned parent, catalog-only resolution, image build arguments,
-stack format 0.2, optional inferred tags, and initial Ubuntu/DHCP/NAT/PXE
+stack format 0.2, optional inferred tags, and Ubuntu/DHCP/DPU/NAT/PXE
 library are implemented. Their durable contracts live in
 [`docs/image-layering.md`](../docs/image-layering.md),
 [`docs/stack-file-specification.md`](../docs/stack-file-specification.md), and
@@ -21,14 +21,19 @@ library are implemented. Their durable contracts live in
 The cross-ISA live-acceptance slice is complete. `simple-pxe` consumes the
 shared DHCP, NAT, and PXE recipes; the primary `getting-started` walkthrough
 consumes the Ubuntu root plus the shared DHCP and NAT recipes. CI publishes the
-amd64 root first, then builds the arm64 root and the DHCP, NAT, and PXE children
-in a four-job matrix. The combined `library-images` L1 case waits for all five
-revision-tagged publications, pulls them from NVCR, boots both roots, verifies
-capability ancestry, and passes its live DHCP, NAT, PXE, DNS, and HTTP
-contracts. The arm64 builder and runtime use `cortex-a72` under QEMU 10 TCG
-because the synthetic `max` CPU can leave AAVMF spinning before disk boot.
-Ubuntu's runtime-generated `sshd-vsock.socket` provides management transport
-without a duplicate socat bridge.
+amd64 and arm64 roots in parallel, then builds the DHCP, DPU, NAT, and PXE
+children in a four-job matrix. The combined `library-images` L1 case waits for
+all six revision-tagged publications, pulls them from NVCR, boots both roots,
+verifies capability ancestry, and passes the DPU package/service plus live
+DHCP, NAT, PXE, DNS, and HTTP contracts. The arm64 builder and runtime use
+`cortex-a72` under QEMU 10 TCG because the synthetic `max` CPU can leave AAVMF
+spinning before disk boot. Ubuntu's runtime-generated `sshd-vsock.socket`
+provides management transport without a duplicate socat bridge.
+
+The accepted DPU layer is an arm64 workload base containing curl, the TPM2
+runtime libraries, Open vSwitch, OpenSSL, and Podman. NICo agents, BlueField
+hardware and firmware simulation, credentials, control-plane defaults,
+topology, and product readiness remain outside the reusable layer.
 
 The remaining work is migration and publication policy. Other examples still
 contain candidate duplicate or derived recipes that must be compared by
@@ -43,8 +48,8 @@ transfer explicit and network pairing independent from catalog ownership.
 
 - Inventory exact duplicate and narrowly derived example recipes, then migrate
   one independently reviewable consumer group at a time.
-- Add a reusable DPU capability image only after its stable package, service,
-  ISA, firmware, and simulation boundary is explicit.
+- Preserve the generic DPU package and service boundary while evaluating
+  derived example recipes; keep product agents and simulation in consumers.
 - Remove an example-local recipe only after its migrated consumer passes its
   existing validation.
 - Decide which library artifacts remain build-only and which are published
@@ -71,6 +76,10 @@ vm image build -t library/ubuntu-26.04-amd64 \
   ./library/roots/ubuntu-26.04-amd64
 vm image build -t library/dhcp ./library/dhcp
 vm image layers library/dhcp
+vm image build -t library/ubuntu-26.04-arm64 \
+  ./library/roots/ubuntu-26.04-arm64
+vm image build -t library/dpu ./library/dpu
+vm image layers library/dpu
 ```
 
 Child recipes declare `local.vm_from`; the named parent must already exist in
@@ -79,17 +88,18 @@ the accepted VM-local `image.build` mapping. Plain `vm stack up` does not build
 or pull, and `vm stack up --build` authorizes only the build requests present
 in the stack.
 
-Runtime topology such as DHCP, NAT, and PXE CIDRs remains in VM `env`. Packer
-`--arg` and stack `build.args` remain non-secret artifact inputs. No migration
-may add a second source of truth for those lifecycle inputs.
+Runtime topology such as DHCP, NAT, and PXE CIDRs remains in VM `env`. The DPU
+base has no runtime topology contract. Packer `--arg` and stack `build.args`
+remain non-secret artifact inputs. No migration may add a second source of
+truth for those lifecycle inputs.
 
 ## Implementation phases
 
 1. Compare remaining example recipes structurally and behaviorally, select one
    exact duplicate or derived group, migrate it, and run its existing checks.
-2. Define the DPU capability boundary before adding a shared ARM image; keep
-   NICo-specific hardware simulation and external source ownership outside the
-   generic layer.
+2. Compare DPU-capable consumers with the shared ARM layer and migrate only
+   those whose generic package and service prerequisites are equivalent; keep
+   NICo-specific hardware simulation and external source ownership outside it.
 3. Decide immutable publication names and retention, update durable docs, then
    remove this TODO when the selected migrations and acceptance criteria are
    complete.
@@ -100,8 +110,8 @@ may add a second source of truth for those lifecycle inputs.
   vet, build, and SPDX-header coverage.
 - `just check-l1` for launcher, shell, and checked-in stack validation without
   starting L1 guests.
-- `just test-library-full` for root ISA, layer ancestry, boot, and live
-  DHCP/NAT/PXE/DNS/HTTP behavior.
+- `just test-library-full` for root ISA, layer ancestry, boot, the generic DPU
+  contract, and live DHCP/NAT/PXE/DNS/HTTP behavior.
 - A targeted `just test-full` selection for `simple-pxe` and every subsequently
   migrated example.
 - Exact missing-parent and missing-image tests proving no implicit build, pull,
@@ -114,8 +124,8 @@ may add a second source of truth for those lifecycle inputs.
 
 - Every selected migrated consumer retains its previous behavior and contains
   no now-unused duplicate recipe.
-- A future DPU capability layer has a documented generic boundary and does not
-  absorb NICo-specific mock behavior.
+- The DPU capability layer retains its documented generic boundary and does
+  not absorb NICo-specific mock behavior.
 - Build-only versus published library artifacts have an explicit immutable
   naming and retention policy.
 - Durable docs describe the accepted behavior and this TODO is removed.
@@ -137,7 +147,5 @@ may add a second source of truth for those lifecycle inputs.
 ## Unresolved decisions
 
 - Which exact example recipe group follows `getting-started`.
-- Which stable DPU prerequisites belong in a generic library image rather than
-  the NICo example or its external shim product.
 - Which library artifacts are published and what immutable tag or digest
   convention examples use.

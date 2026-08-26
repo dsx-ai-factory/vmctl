@@ -23,6 +23,7 @@ vm --state-dir .state image build \
   ./library/roots/ubuntu-26.04-arm64
 
 vm --state-dir .state image build -t library/dhcp ./library/dhcp
+vm --state-dir .state image build -t library/dpu ./library/dpu
 vm --state-dir .state image build -t library/nat ./library/nat
 vm --state-dir .state image build -t library/pxe ./library/pxe
 ```
@@ -71,6 +72,7 @@ boot and reapply them on later boots:
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
 | `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
+| `library/dpu` | None | Supplies the generic ARM64 DPU workload prerequisites: Open vSwitch, Podman, OpenSSL, curl, and TPM2 runtime libraries. |
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
@@ -86,10 +88,10 @@ non-loopback NIC as its internal network. If no default route exists, NAT falls
 back to the first NIC as internal and the second as uplink. Set
 `NAT_INTERNAL_INTERFACE` and `NAT_UPLINK_INTERFACE` to override that detection.
 Derived recipes may replace these defaults while retaining the package and
-service layer. Each capability installs a small oneshot unit after its initial
-configuration. On later boots that unit reapplies the runtime environment,
-restores interface addresses and routes, restarts the relevant services, and
-emits a fresh readiness marker.
+service layer. Each configurable network capability installs a small oneshot
+unit after its initial configuration. On later boots that unit reapplies the
+runtime environment, restores interface addresses and routes, restarts the
+relevant services, and emits a fresh readiness marker.
 
 The ARM root can use QEMU TCG on an x86_64 host for portable development and is
 correspondingly slow. For performance, build and run arm64 roles on an arm64
@@ -97,8 +99,13 @@ lab host and x86_64 roles on an amd64 lab host, then pair the managed networks
 that should remain one guest-visible L2. Catalogs remain host-local; use the
 documented image export/import or registry workflow when another host needs an
 image. The current DHCP, NAT, and PXE recipes select the amd64 root; the arm64
-root exists for ARM-specific children such as a future reusable DPU capability
-image.
+root is the parent of `library/dpu`.
+
+The DPU layer is deliberately a generic workload base, not a BlueField
+simulator. It does not contain NICo agents, hardware or firmware shims, DPU
+identity, credentials, control-plane defaults, network topology, or readiness
+claims about physical acceleration. Consumers own those product- and
+lab-specific pieces in their derived recipes.
 
 On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
@@ -110,9 +117,9 @@ second socat bridge for guest management.
 
 ## Full-system acceptance
 
-Run the dedicated nested suite to build and boot every recipe, verify the root
-architectures and image ancestry, and exercise the live DHCP, NAT, PXE, DNS,
-and HTTP contracts:
+Run the dedicated nested suite to boot every published recipe, verify the root
+architectures and image ancestry, exercise the generic DPU package/service
+contract, and exercise the live DHCP, NAT, PXE, DNS, and HTTP contracts:
 
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
@@ -121,15 +128,15 @@ VM_INTEGRATION_LIBRARY_TAG=<source-revision> \
 just test-library-full
 ```
 
-CI publishes the amd64 root first, then builds the arm64 root and all three
-capability images in parallel under an immutable source-revision tag. The L1
-suite starts only after all five publications succeed, pulls each image from
+CI builds the amd64 and arm64 roots in parallel, then builds DHCP, DPU, NAT,
+and PXE in a four-cell matrix under an immutable source-revision tag. The L1
+suite starts only after all six publications succeed, pulls each image from
 NVCR, and exercises them together on an Ubuntu 26.04 host with nested KVM and
 the aarch64 TCG/firmware dependencies.
 `simple-pxe` in the ordinary `just test-full` matrix consumes the shared DHCP,
 NAT, and PXE recipes. The primary `getting-started` example consumes the Ubuntu
 root directly and the shared DHCP and NAT recipes. The build matrix and L1
 suite together prove both root architectures, every capability's two-layer
-ancestry, and all live service contracts. Follow the
+ancestry, the generic DPU boundary, and all live service contracts. Follow the
 [reusable-library roadmap](../TODO/reusable-image-build-components.md) for the
 remaining example migrations and publication decisions.

@@ -10,6 +10,9 @@ readonly RUNNER="$REPOSITORY_DIR/integration/scripts/run.sh"
 readonly LIBRARY="$REPOSITORY_DIR/integration/scripts/lib.sh"
 readonly LIBRARY_BUILD="$REPOSITORY_DIR/integration/scripts/build-library.sh"
 readonly LIBRARY_SETUP="$REPOSITORY_DIR/integration/tests/library-images/setup.sh"
+readonly LIBRARY_VALIDATE="$REPOSITORY_DIR/integration/tests/library-images/validate.sh"
+readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/Image.pkr.hcl"
+readonly DPU_PROVISION="$REPOSITORY_DIR/library/dpu/provision.sh"
 readonly JUSTFILE="$REPOSITORY_DIR/Justfile"
 readonly ROOTS_DIR="$REPOSITORY_DIR/integration/roots"
 readonly BASES_DIR="$REPOSITORY_DIR/integration/bases"
@@ -35,18 +38,22 @@ require_line '      labels: linux-amd64-cpu16'
 for capability in \
     'l1-image-build:' \
     'library-amd64-root-build:' \
+    'library-arm64-root-build:' \
     'library-build:' \
-    'needs: library-amd64-root-build' \
+    '- library-amd64-root-build' \
+    '- library-arm64-root-build' \
     'VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}' \
     'NVCR_USERNAME: $oauthtoken' \
     'NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}' \
     'VM_INTEGRATION_PUSH_REPLACE: "1"' \
     'just --justfile integration/Justfile build-push' \
     'library-build ubuntu-26.04-amd64' \
+    'library-build ubuntu-26.04-arm64' \
     'library-build "${{ matrix.image }}"' \
     'image:' \
     'ubuntu-26.04-arm64' \
     'dhcp' \
+    'dpu' \
     'nat' \
     'pxe' \
     'suite: library' \
@@ -67,6 +74,10 @@ fi
 if ! grep -Fx -- 'readonly LIBRARY_INTEGRATION_TESTS="library-images"' \
     "$LIBRARY" >/dev/null; then
   printf 'L1 harness does not register the combined reusable-library case.\n' >&2
+  exit 1
+fi
+if ! grep -F -- 'library/dpu' "$LIBRARY" >/dev/null; then
+  printf 'L1 harness does not preload the reusable DPU image.\n' >&2
   exit 1
 fi
 if grep -F -- 'vm-l1' "$WORKFLOW" >/dev/null; then
@@ -117,6 +128,39 @@ for capability in dhcp nat pxe; do
   if ! grep -F -- '/usr/local/libexec/vm-library-authorize-key' \
       "$REPOSITORY_DIR/library/$capability/first-boot.sh" >/dev/null; then
     printf 'Reusable-library capability does not rotate the build identity: %s\n' "$capability" >&2
+    exit 1
+  fi
+done
+for expected in \
+    'vm_from = "library/ubuntu-26.04-arm64"' \
+    'qemu_binary          = "qemu-system-aarch64"' \
+    'accelerator          = "tcg"' \
+    '"vm.arch"       = "aarch64"'; do
+  if ! grep -F -- "$expected" "$DPU_TEMPLATE" >/dev/null; then
+    printf 'Reusable DPU template is missing its ARM capability contract: %s\n' \
+      "$expected" >&2
+    exit 1
+  fi
+done
+for expected in \
+    curl \
+    libtss2-esys-3.0.2-0t64 \
+    libtss2-tctildr0t64 \
+    openvswitch-switch \
+    openssl \
+    podman; do
+  if ! grep -F -- "$expected" "$DPU_PROVISION" >/dev/null; then
+    printf 'Reusable DPU provisioner is missing prerequisite: %s\n' "$expected" >&2
+    exit 1
+  fi
+done
+for expected in \
+    'expect_layers library/dpu 2' \
+    'test "$(uname -m)" = aarch64' \
+    'systemctl is-active --quiet openvswitch-switch' \
+    'command -v podman'; do
+  if ! grep -F -- "$expected" "$LIBRARY_VALIDATE" >/dev/null; then
+    printf 'Reusable DPU L1 validation is missing contract check: %s\n' "$expected" >&2
     exit 1
   fi
 done
