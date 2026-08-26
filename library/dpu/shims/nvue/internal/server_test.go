@@ -14,7 +14,29 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestShutdownContextOutlivesCanceledServiceContext(t *testing.T) {
+	type contextKey struct{}
+	serviceContext, cancelService := context.WithCancel(
+		context.WithValue(t.Context(), contextKey{}, "service-value"),
+	)
+	cancelService()
+
+	shutdownContext, cancelShutdown := newShutdownContext(serviceContext)
+	defer cancelShutdown()
+	if err := shutdownContext.Err(); err != nil {
+		t.Fatalf("shutdown context inherited service cancellation: %v", err)
+	}
+	if value := shutdownContext.Value(contextKey{}); value != "service-value" {
+		t.Fatalf("shutdown context value = %v", value)
+	}
+	deadline, present := shutdownContext.Deadline()
+	if !present || time.Until(deadline) <= 0 || time.Until(deadline) > 10*time.Second {
+		t.Fatalf("shutdown context deadline = %v, present = %t", deadline, present)
+	}
+}
 
 func TestReadyFilesCoverServiceAndVMProbeLifecycles(t *testing.T) {
 	directory := t.TempDir()

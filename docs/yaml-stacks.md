@@ -89,9 +89,10 @@ when present, it must set at least one of them. These values set the QEMU system
 and baseboard information exposed to the guest. Mirroring the values
 into both SMBIOS records lets software identify a modeled platform through
 either the DMI system or baseboard fields. For example, manufacturer `Nvidia`
-and product `BlueField-3 DPU` make NICo Scout inventory a DPU, while the serial
-participates in its stable machine identity. Commas and newlines are rejected
-because QEMU uses commas to separate SMBIOS option fields.
+and product `BlueField-3 DPU` let NICo's DPU-agent hardware inventory classify
+the guest as a DPU, while the serial participates in its stable machine
+identity. Commas and newlines are rejected because QEMU uses commas to separate
+SMBIOS option fields.
 
 ```yaml
 vms:

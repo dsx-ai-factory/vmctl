@@ -160,8 +160,8 @@ for capability in dhcp nat pxe; do
 done
 for expected in \
     'vm_from = "library/ubuntu-26.04-arm64"' \
-    'qemu_binary          = "qemu-system-aarch64"' \
-    'accelerator          = "tcg"' \
+    'qemu_binary  = "qemu-system-aarch64"' \
+    'accelerator  = "tcg"' \
     '"vm.arch"       = "aarch64"'; do
   if ! grep -F -- "$expected" "$DPU_TEMPLATE" >/dev/null; then
     printf 'Reusable DPU template is missing its ARM capability contract: %s\n' \
@@ -181,9 +181,14 @@ for expected in \
     exit 1
   fi
 done
-for excluded in nico-hardware-shim nico-flint; do
-  if grep -F -- "$excluded" "$DPU_TEMPLATE" "$DPU_PROVISION" >/dev/null; then
-    printf 'Reusable DPU image installs example-specific shim: %s\n' "$excluded" >&2
+for expected in \
+    'source      = "output/shims/nico-hardware-shim"' \
+    'source      = "output/shims/nico-flint"' \
+    'source      = "vm-nico-dpu-agent.service"' \
+    'source      = "vm-nico-dhcp-server.service"'; do
+  if ! grep -F -- "$expected" "$DPU_TEMPLATE" >/dev/null; then
+    printf 'Reusable DPU template is missing NICo agent or shim packaging: %s\n' \
+      "$expected" >&2
     exit 1
   fi
 done
@@ -192,9 +197,10 @@ for expected in \
     'test "$(uname -m)" = aarch64' \
     'systemctl is-active --quiet openvswitch-switch' \
     'command -v podman' \
-    '! command -v nico-hardware-shim' \
-    '! command -v nico-flint' \
-    '! command -v flint'; do
+    'command -v nico-hardware-shim' \
+    'command -v flint' \
+    'systemctl cat vm-nico-dpu-agent.service' \
+    'systemctl cat vm-nico-dhcp-server.service'; do
   if ! grep -F -- "$expected" "$LIBRARY_VALIDATE" >/dev/null; then
     printf 'Reusable DPU L1 validation is missing contract check: %s\n' "$expected" >&2
     exit 1

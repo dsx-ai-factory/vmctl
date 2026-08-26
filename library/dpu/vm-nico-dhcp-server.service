@@ -6,6 +6,7 @@ Description=Real NICo forge DHCP server (QEMU lab)
 After=network-online.target nico-hardware-shim.service
 Requires=nico-hardware-shim.service
 Before=vm-nico-dpu-agent.service
+
 [Service]
 EnvironmentFile=/etc/vm/environment
 Environment=RUST_LOG=info

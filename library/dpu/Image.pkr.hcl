@@ -30,12 +30,12 @@ variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
 source "qemu" "dpu" {
-  iso_url              = var.vm_parent_url
-  iso_checksum         = var.vm_parent_checksum
-  disk_image           = true
-  qemu_binary          = "qemu-system-aarch64"
-  accelerator          = "tcg"
-  machine_type         = "virt"
+  iso_url      = var.vm_parent_url
+  iso_checksum = var.vm_parent_checksum
+  disk_image   = true
+  qemu_binary  = "qemu-system-aarch64"
+  accelerator  = "tcg"
+  machine_type = "virt"
   # QEMU 10 TCG can leave AAVMF spinning before disk boot with cpu=max.
   cpu_model            = "cortex-a72"
   efi_boot             = true
@@ -77,6 +77,42 @@ source "qemu" "dpu" {
 build {
   sources = ["source.qemu.dpu"]
 
+  provisioner "shell-local" {
+    inline = ["./shims/build-arm64.sh output/shims"]
+  }
+
+  provisioner "file" {
+    source      = "output/shims/nico-hardware-shim"
+    destination = "/tmp/nico-hardware-shim"
+    generated   = true
+  }
+
+  provisioner "file" {
+    source      = "output/shims/nico-flint"
+    destination = "/tmp/nico-flint"
+    generated   = true
+  }
+
+  provisioner "file" {
+    source      = "shims/nvue/nico-hardware-shim.service"
+    destination = "/tmp/nico-hardware-shim.service"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-dpu-agent.service"
+    destination = "/tmp/vm-nico-dpu-agent.service"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-dhcp-server.service"
+    destination = "/tmp/vm-nico-dhcp-server.service"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-agent-filesystem.conf"
+    destination = "/tmp/vm-nico-agent-filesystem.conf"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "provision.sh"
@@ -91,7 +127,7 @@ build {
       "vm.cpus"       = "2"
       "vm.memory_mib" = "2048"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test \"$(uname -m)\" = aarch64; systemctl is-active --quiet openvswitch-switch; command -v podman; command -v ovs-vsctl; command -v openssl"] } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test \"$(uname -m)\" = aarch64; systemctl is-active --quiet openvswitch-switch; command -v podman; command -v ovs-vsctl; command -v openssl; command -v nico-hardware-shim; command -v flint; systemctl cat nico-hardware-shim.service vm-nico-dpu-agent.service vm-nico-dhcp-server.service >/dev/null"] } })
     }
   }
 }

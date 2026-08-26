@@ -11,6 +11,10 @@ packer {
   }
 }
 
+locals {
+  vm_from = "library/dpu"
+}
+
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -19,21 +23,6 @@ variable "vm_ssh_authorized_key" {
 variable "vm_ssh_private_key_file" {
   type      = string
   sensitive = true
-}
-
-variable "nico_hardware_shim_binary" {
-  type    = string
-  default = "../../../build/linux-arm64/nico-hardware-shim"
-}
-
-variable "nico_hardware_shim_service" {
-  type    = string
-  default = "../../../library/dpu/shims/nvue/nico-hardware-shim.service"
-}
-
-variable "nico_flint_binary" {
-  type    = string
-  default = "../../../build/linux-arm64/nico-flint"
 }
 
 variable "nico_forge_root_ca" {
@@ -51,20 +40,27 @@ variable "nico_dhcp_server_image" {
   default = "10.0.2.2:5000/nico/forge-dhcp-server:nico-local"
 }
 
+variable "vm_parent_url" { type = string }
+variable "vm_parent_checksum" { type = string }
+variable "vm_parent_virtual_size_bytes" { type = string }
+
 source "qemu" "dpu" {
-  iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-arm64.img"
-  iso_checksum         = "sha256:3e113fdd41f39e13729375173bb2ae793f87dc6db4294e5251ff2476971788ba"
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   qemu_binary          = "qemu-system-aarch64"
   accelerator          = "tcg"
   machine_type         = "virt"
-  cpu_model            = "max"
+  cpu_model            = "cortex-a72"
+  efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"
   efi_drop_efivars     = true
   qemuargs             = [["-serial", "file:output/dpu/serial.log"]]
   headless             = true
   format               = "qcow2"
+  use_backing_file     = true
+  skip_compaction      = true
   disk_size            = "8G"
   output_directory     = "output/dpu"
   vm_name              = "dpu.qcow2"
@@ -357,62 +353,13 @@ build {
   }
 
   provisioner "file" {
-    destination = "/tmp/vm-vsock-ssh.service"
-    content     = <<-UNIT
-      [Unit]
-      Description=Bridge VM vsock to local SSH
-      After=ssh.service
-      Requires=ssh.service
-
-      [Service]
-      ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP:127.0.0.1:22
-      Restart=always
-
-      [Install]
-      WantedBy=multi-user.target
-    UNIT
-  }
-
-  provisioner "file" {
-    source      = var.nico_hardware_shim_binary
-    destination = "/tmp/nico-hardware-shim"
-  }
-
-  provisioner "file" {
-    source      = var.nico_hardware_shim_service
-    destination = "/tmp/nico-hardware-shim.service"
-  }
-
-  provisioner "file" {
-    source      = var.nico_flint_binary
-    destination = "/tmp/nico-flint"
-  }
-
-  provisioner "file" {
     source      = var.nico_forge_root_ca
     destination = "/tmp/forge_root.pem"
-  }
-
-  provisioner "file" {
-    source      = "vm-nico-dpu-agent.service"
-    destination = "/tmp/vm-nico-dpu-agent.service"
-  }
-
-  provisioner "file" {
-    source      = "vm-nico-dhcp-server.service"
-    destination = "/tmp/vm-nico-dhcp-server.service"
-  }
-
-  provisioner "file" {
-    source      = "vm-nico-agent-filesystem.conf"
-    destination = "/tmp/vm-nico-agent-filesystem.conf"
   }
 
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
-      "sudo apt-get update",
-      "sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y curl libtss2-esys-3.0.2-0t64 libtss2-tctildr0t64 openvswitch-switch openssl podman socat",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
@@ -421,22 +368,13 @@ build {
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
       "sudo install -m 0644 /tmp/vm-machine-interface-id /usr/local/libexec/vm-machine-interface-id",
-      "sudo install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim",
-      "sudo install -m 0755 /tmp/nico-flint /usr/local/bin/flint",
       "sudo install -m 0644 /tmp/forge_root.pem /opt/forge/forge_root.pem",
-      "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
-      "sudo install -m 0644 /tmp/nico-hardware-shim.service /etc/systemd/system/nico-hardware-shim.service",
-      "sudo install -m 0644 /tmp/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dpu-agent.service",
-      "sudo install -m 0644 /tmp/vm-nico-dhcp-server.service /etc/systemd/system/vm-nico-dhcp-server.service",
-      "sudo install -m 0644 /tmp/vm-nico-agent-filesystem.conf /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf",
-      "sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf",
       "sudo install -d -m 0700 /opt/forge",
       "sudo install -d -m 0700 /etc/nico-hardware-shim",
       "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=nico-hardware-shim -keyout /etc/nico-hardware-shim/tls.key -out /etc/nico-hardware-shim/tls.crt",
       "sudo chmod 0600 /etc/nico-hardware-shim/tls.key",
       "sudo install -d -m 0755 /etc/containers/registries.conf.d",
       "printf '%s\n' '[[registry]]' 'location = \"10.120.0.1:5000\"' 'insecure = true' | sudo tee /etc/containers/registries.conf.d/nico-lab.conf >/dev/null",
-      "sudo systemctl enable vm-vsock-ssh.service",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
       "sudo truncate -s 0 /etc/machine-id"

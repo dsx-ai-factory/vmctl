@@ -7,9 +7,13 @@ set -euo pipefail
 readonly REPOSITORY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly EXAMPLE_DIR="$REPOSITORY_DIR/examples/nico-local"
 readonly IMAGE="$EXAMPLE_DIR/dpu/Image.pkr.hcl"
-readonly AGENT_SERVICE="$EXAMPLE_DIR/dpu/vm-nico-dpu-agent.service"
+readonly DPU_LIBRARY_DIR="$REPOSITORY_DIR/library/dpu"
+readonly DPU_LIBRARY_IMAGE="$DPU_LIBRARY_DIR/Image.pkr.hcl"
+readonly AGENT_SERVICE="$DPU_LIBRARY_DIR/vm-nico-dpu-agent.service"
 readonly RUNNER="$EXAMPLE_DIR/run.sh"
 readonly BUILDER="$EXAMPLE_DIR/build-arm64-nico.sh"
+readonly PXE_ARTIFACT_BUILDER="$EXAMPLE_DIR/build-pxe-artifacts.sh"
+readonly PXE_ARTIFACT_IMAGE="$EXAMPLE_DIR/boot-artifacts/Dockerfile"
 readonly REFRESH="$EXAMPLE_DIR/refresh-dpu-shim.sh"
 readonly VERIFY="$EXAMPLE_DIR/verify-agents.sh"
 readonly PXE_BOOT="$EXAMPLE_DIR/pxe-boot-dpus.sh"
@@ -70,8 +74,8 @@ for expected in \
   '-n cert-manager get secret site-root' \
   'go-template={{index .data "tls.crt" | base64decode}}' \
   'openssl x509 -in "$site_root_tmp" -checkend 0 -noout' \
-  'shim_source=$repo_root/library/dpu/shims' \
-  '"$shim_source/build-arm64.sh" "$shim_build_dir"' \
+  'image build -t library/ubuntu-26.04-arm64' \
+  'image build -t library/dpu' \
   'export PKR_VAR_nico_forge_root_ca="$site_root"'; do
   require_text "$RUNNER" "$expected"
 done
@@ -86,10 +90,16 @@ done
 require_text "$DPU_SHIM_BUILD" 'shims/nvue/cmd/nico-hardware-shim'
 require_text "$DPU_SHIM_BUILD" 'shims/flint/cmd/nico-flint'
 require_text "$REFRESH" 'shim_source=$repo_root/library/dpu/shims'
+require_text "$REFRESH" 'agent_service_source=$repo_root/library/dpu'
 reject_text "$REFRESH" 'NICO_HARDWARE_SHIM_SOURCE'
-require_text "$IMAGE" '../../../library/dpu/shims/nvue/nico-hardware-shim.service'
-require_text "$IMAGE" '../../../build/linux-arm64/nico-hardware-shim'
-require_text "$IMAGE" '../../../build/linux-arm64/nico-flint'
+require_text "$IMAGE" 'vm_from = "library/dpu"'
+require_text "$IMAGE" 'iso_url              = var.vm_parent_url'
+require_text "$DPU_LIBRARY_IMAGE" 'source      = "output/shims/nico-hardware-shim"'
+require_text "$DPU_LIBRARY_IMAGE" 'source      = "output/shims/nico-flint"'
+require_text "$DPU_LIBRARY_IMAGE" 'source      = "vm-nico-dpu-agent.service"'
+require_text "$DPU_LIBRARY_IMAGE" 'source      = "vm-nico-dhcp-server.service"'
+reject_text "$IMAGE" 'nico_hardware_shim_binary'
+reject_text "$IMAGE" 'nico_flint_binary'
 
 for file in "$IMAGE" "$AGENT_SERVICE" "$RUNNER" "$BUILDER"; do
   for retired in \
@@ -130,6 +140,13 @@ reject_text "$DHCP_RELAY" 'PXE_TFTP_BOOT_FILE = b"ipxe.efi"'
 reject_text "$BUILDER" 'bin-arm64-efi/ipxe.efi'
 reject_text "$BUILDER" 'boot-artifacts/arm64.ipxe'
 reject_text "$BUILDER" 'nico-local-disk-imaging.service'
+require_text "$PXE_ARTIFACT_BUILDER" 'image export'
+require_text "$PXE_ARTIFACT_BUILDER" 'NICO_LOCAL_DPU_OS_IMAGE'
+require_text "$PXE_ARTIFACT_BUILDER" 'dpu-image/layers/$dpu_digest/disk.qcow2'
+reject_text "$PXE_ARTIFACT_BUILDER" 'NICO_LOCAL_DPU_OS_PATH'
+require_text "$PXE_ARTIFACT_IMAGE" 'COPY dpu-image /dpu-image'
+require_text "$EXAMPLE_DIR/k8s/pxe-patch.json" 'cp -a /dpu-image/.'
+require_text "$ENVIRONMENT_VERIFY" 'dpu_root=/forge-boot-artifacts/blobs/internal/dpu-image'
 require_text "$IMAGER_NETWORK" \
   'MACAddress=02:00:00:01:00:03 02:00:00:02:00:03 02:00:00:03:00:03'
 require_text "$PXE_BOOT" 'wanted["nico-local-dpu-bmc-" number] = 1'
@@ -202,8 +219,8 @@ fi
 for file in \
   "$IMAGE" \
   "$AGENT_SERVICE" \
-  "$EXAMPLE_DIR/dpu/vm-nico-dhcp-server.service" \
-  "$EXAMPLE_DIR/dpu/vm-nico-agent-filesystem.conf"; do
+  "$DPU_LIBRARY_DIR/vm-nico-dhcp-server.service" \
+  "$DPU_LIBRARY_DIR/vm-nico-agent-filesystem.conf"; do
   reject_text "$file" '/var/lib/nico-hardware-shim/hbn'
 done
 

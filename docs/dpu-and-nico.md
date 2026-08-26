@@ -19,11 +19,13 @@ this example's accepted boundary.
 
 ## Production components
 
-The lab runs NICo's real `bmc-mock`, `forge-scout`, `forge-dpu-agent`, and
-`forge-dhcp-server` components. NICo remains authoritative for discovery,
-machine identity, lifecycle, VPC allocation, and VNI selection. The example
-uses the public NICo APIs and does not patch infra-controller or write its
-database directly.
+The lab runs NICo's real `bmc-mock`, `forge-dpu-agent`, and
+`forge-dhcp-server` components. Its QEMU hosts currently use the narrower
+disk-based lifecycle adapter documented by the example rather than booting
+NICo's production host Scout artifact. NICo remains authoritative for
+discovery, machine identity, lifecycle, VPC allocation, and VNI selection. The
+example uses the public NICo APIs and does not patch infra-controller or write
+its database directly.
 
 The repository-built `vm daemon` owns local QEMU lifecycle. A BMC can request
 power only for its stack-declared `power_target`; the host derives that target
@@ -45,6 +47,12 @@ Open vSwitch is the HBN/ASIC stand-in. It must fail closed, carry only the VNI
 chosen by NICo, and never create a host-side tenant bypass. The shims do not
 implement NICo discovery, agent bootstrap, DHCP, Redfish, BMC power control,
 or Core behavior.
+
+The reusable `library/dpu` guest layer installs both shim binaries, their
+independent service packaging, the real NICo agent and DHCP launcher units, and
+the writable HBN layout. A deployment-derived child still owns its live site
+trust, OCI payload references, credentials, control-plane defaults, topology,
+and decision to enable those services.
 
 ## Acceptance
 

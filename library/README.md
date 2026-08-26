@@ -72,7 +72,7 @@ boot and reapply them on later boots:
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
 | `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
-| `library/dpu` | None | Supplies the generic ARM64 DPU workload prerequisites: Open vSwitch, Podman, OpenSSL, curl, and TPM2 runtime libraries. |
+| `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
@@ -101,17 +101,19 @@ documented image export/import or registry workflow when another host needs an
 image. The current DHCP, NAT, and PXE recipes select the amd64 root; the arm64
 root is the parent of `library/dpu`.
 
-The DPU layer is deliberately a generic workload base, not a BlueField
-simulator. It does not contain NICo agents, hardware or firmware shims, DPU
-identity, credentials, control-plane defaults, network topology, or readiness
-claims about physical acceleration. Consumers own those product- and
-lab-specific pieces in their derived recipes.
+The DPU layer packages the NICo agent launcher units and the independent NVUE
+and flint behavioral boundaries under [`library/dpu/shims`](dpu/shims). The
+build cross-compiles and installs both shims, while keeping their implementations
+and tests separate. It also installs the writable HBN filesystem layout needed
+by the production agent containers. These services remain disabled in the
+unconfigured library image.
 
-Development sources for the independent NVUE and flint behavioral boundaries
-live under [`library/dpu/shims`](dpu/shims). Keeping the source beside the DPU
-library makes derived images reproducible without installing either shim into
-the generic image. Each component has its own implementation and tests; the
-NICo-local child image explicitly cross-builds and installs both.
+The agent and DHCP executable payloads remain NICo-owned OCI images; the guest
+units pull the references supplied by a configured consumer. DPU identity,
+site trust, credentials, control-plane addresses, container references,
+per-machine topology, and service enablement belong to the derived deployment
+image or runtime configuration. The layer makes no readiness claim about
+physical BlueField firmware or acceleration.
 
 On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
@@ -124,7 +126,7 @@ second socat bridge for guest management.
 ## Full-system acceptance
 
 Run the dedicated nested suite to boot every published recipe, verify the root
-architectures and image ancestry, exercise the generic DPU package/service
+architectures and image ancestry, exercise the DPU package, shim, and agent-unit
 contract, and exercise the live DHCP, NAT, PXE, DNS, and HTTP contracts:
 
 ```sh
@@ -145,6 +147,6 @@ the aarch64 TCG/firmware dependencies.
 NAT, and PXE recipes. The primary `getting-started` example consumes the Ubuntu
 root directly and the shared DHCP and NAT recipes. The build matrix and L1
 suite together prove both root architectures, every capability's two-layer
-ancestry, the generic DPU boundary, and all live service contracts. Follow the
+ancestry, the packaged DPU boundary, and all live service contracts. Follow the
 [reusable-library roadmap](../TODO/reusable-image-build-components.md) for the
 remaining example migrations and publication decisions.

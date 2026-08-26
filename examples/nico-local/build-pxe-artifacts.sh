@@ -13,12 +13,13 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 source_dir=$(CDPATH= cd -- "$1" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 vendor_source=${NICO_LOCAL_PXE_VENDOR_SOURCE:-$source_dir}
-dpu_image=${NICO_LOCAL_DPU_OS_PATH:-$example_dir/dpu/output/dpu/dpu.qcow2}
+VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
+dpu_image_name=${NICO_LOCAL_DPU_OS_IMAGE:-nico-local/dpu-os}
 artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:5000/nico/nico-local-pxe-artifacts:nico-local}
 builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-localhost:5000/nico/nvmetal-carbide:dns-bringup-local-20260818}
 builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:nico-local}
 artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-$builder_base_image}
-pxe_dpu_url=${NICO_LOCAL_PXE_DPU_URL:-http://192.168.49.201:8080/public/blobs/internal/aarch64/nico-local-dpu.qcow2}
 mkosi_cache=${NICO_LOCAL_MKOSI_CACHE:-/var/tmp/nico-local-mkosi-cache-$(id -u)}
 
 if [ ! -f "$vendor_source/pxe/mkosi/bin/mkosi" ]; then
@@ -33,7 +34,7 @@ for required in \
   "$example_dir/boot-artifacts/dhcp.network" \
   "$vendor_source/pxe/mkosi/bin/mkosi" \
   "$example_dir/boot-artifacts/disk-imaging.sh" \
-  "$dpu_image"; do
+  "$VM_BIN"; do
   [ -f "$required" ] || {
     echo "required PXE input is missing: $required" >&2
     exit 1
@@ -50,12 +51,35 @@ cleanup() {
 }
 trap cleanup EXIT
 
-dpu_sha=$(sha256sum "$dpu_image" | awk '{print $1}')
 install -d -m 0755 \
+  "$work_dir/dpu-image" \
   "$work_dir/qcow-extra/opt/forge" \
   "$work_dir/qcow-extra/etc/systemd/network" \
   "$work_dir/qcow-output" \
   "$mkosi_cache"
+dpu_export="$work_dir/dpu-image.vmi"
+dpu_hash=$("$VM_BIN" --state-dir "$STATE_DIR" image export \
+  "$dpu_image_name" --output "$dpu_export")
+dpu_digest=${dpu_hash#sha256:}
+case "$dpu_digest" in
+  *[!0-9a-f]*|'')
+    echo "vm returned an invalid DPU image hash: $dpu_hash" >&2
+    exit 1
+    ;;
+esac
+[ "${#dpu_digest}" -eq 64 ] || {
+  echo "vm returned an invalid DPU image hash: $dpu_hash" >&2
+  exit 1
+}
+tar -xzf "$dpu_export" -C "$work_dir/dpu-image"
+dpu_layer="$work_dir/dpu-image/layers/$dpu_digest/disk.qcow2"
+[ -s "$dpu_layer" ] || {
+  echo "exported DPU image is missing its top layer: $dpu_layer" >&2
+  exit 1
+}
+printf '%s\n' "$dpu_hash" >"$work_dir/dpu-image/top-hash"
+dpu_sha=$(sha256sum "$dpu_layer" | awk '{print $1}')
+pxe_dpu_url=${NICO_LOCAL_PXE_DPU_URL:-http://192.168.49.201:8080/public/blobs/internal/dpu-image/layers/$dpu_digest/disk.qcow2}
 awk -v image_url="$pxe_dpu_url" -v image_sha="$dpu_sha" '
   $0 == "image_url=NICO_LOCAL_IMAGE_URL" { print "image_url=" image_url; next }
   $0 == "image_sha=NICO_LOCAL_IMAGE_SHA256" { print "image_sha=" image_sha; next }
@@ -114,11 +138,12 @@ install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
   "$context_dir/aarch64/qcow-imager.efi"
 install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
   "$context_dir/aarch64/scout.efi"
-install -m 0644 "$dpu_image" "$context_dir/aarch64/nico-local-dpu.qcow2"
+mv "$work_dir/dpu-image" "$context_dir/dpu-image"
 
 docker buildx build --platform linux/amd64 --push \
   --build-arg "ARTIFACT_BASE_IMAGE=$artifact_base_image" \
   --build-arg "DPU_IMAGE_SHA256=$dpu_sha" \
+  --build-arg "DPU_IMAGE_HASH=$dpu_hash" \
   --file "$example_dir/boot-artifacts/Dockerfile" \
   --tag "$artifact_image" "$context_dir"
 

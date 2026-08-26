@@ -59,9 +59,12 @@ vm shell dpu -- sh -ceu '
   command -v podman
   command -v ovs-vsctl
   command -v openssl
-  ! command -v nico-hardware-shim
-  ! command -v nico-flint
-  ! command -v flint
+  command -v nico-hardware-shim
+  command -v flint
+  systemctl cat nico-hardware-shim.service >/dev/null
+  systemctl cat vm-nico-dpu-agent.service >/dev/null
+  systemctl cat vm-nico-dhcp-server.service >/dev/null
+  test -d /var/lib/hbn/var/support/forge-dhcp
   test -e /usr/lib/aarch64-linux-gnu/libtss2-esys.so.0
   test -e /usr/lib/aarch64-linux-gnu/libtss2-tctildr.so.0
 '

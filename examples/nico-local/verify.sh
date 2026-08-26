@@ -79,9 +79,18 @@ check_attachment nico-api bmcadmin 192.168.49.176 >/dev/null
 relay_pod=$(check_attachment nico-local-dhcp-relay bmcadmin 192.168.50.1)
 check_attachment nico-local-dhcp-relay bmcadmin 192.168.49.1 >/dev/null
 
-for artifact in qcow-imager.efi scout.efi nico-local-dpu.qcow2; do
+for artifact in qcow-imager.efi scout.efi; do
   kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/aarch64/$artifact"
 done
+kube exec -n nico-system "$pxe_pod" -- sh -ceu '
+  dpu_root=/forge-boot-artifacts/blobs/internal/dpu-image
+  test -s "$dpu_root/manifest.json"
+  top_hash=$(cat "$dpu_root/top-hash")
+  top_digest=${top_hash#sha256:}
+  case "$top_digest" in *[!0-9a-f]*|"") exit 1 ;; esac
+  test "${#top_digest}" -eq 64
+  test -s "$dpu_root/layers/$top_digest/disk.qcow2"
+'
 
 # DHCP leases, Redfish readiness, the DPU image install, and agent enrollment
 # are intentionally checked after Expected Machines are registered. NICo does

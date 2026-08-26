@@ -13,8 +13,6 @@ KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 NICO_LOCAL_BMC_TAG=${NICO_LOCAL_BMC_TAG:-nico-local}
 NICO_LOCAL_DPU_AGENT_TAG=${NICO_LOCAL_DPU_AGENT_TAG:-nico-local}
 NICO_LOCAL_DHCP_SERVER_TAG=${NICO_LOCAL_DHCP_SERVER_TAG:-nico-local}
-shim_source=$repo_root/library/dpu/shims
-shim_build_dir=$repo_root/build/linux-arm64
 export NICO_LOCAL_BMC_TAG
 export NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:$NICO_LOCAL_BMC_TAG}
 export NICO_LOCAL_DPU_AGENT_IMAGE=${NICO_LOCAL_DPU_AGENT_IMAGE:-10.0.2.2:5000/nico/forge-dpu-agent:$NICO_LOCAL_DPU_AGENT_TAG}
@@ -59,10 +57,6 @@ trap - EXIT HUP INT TERM
 
 "$example_dir/build-arm64-nico.sh" "$infra_source"
 
-"$shim_source/build-arm64.sh" "$shim_build_dir"
-export PKR_VAR_nico_hardware_shim_binary="$shim_build_dir/nico-hardware-shim"
-export PKR_VAR_nico_hardware_shim_service="$shim_source/nvue/nico-hardware-shim.service"
-export PKR_VAR_nico_flint_binary="$shim_build_dir/nico-flint"
 export PKR_VAR_nico_forge_root_ca="$site_root"
 
 # These host and BMC lab-integration adapters are intentionally not part of the
@@ -96,7 +90,11 @@ fi
 
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" \
   "$example_dir/start-power-controller.sh"
-"$VM_BIN" --state-dir "$STATE_DIR" build -t nico-local/dpu-os \
+"$VM_BIN" --state-dir "$STATE_DIR" image build -t library/ubuntu-26.04-arm64 \
+  "$repo_root/library/roots/ubuntu-26.04-arm64"
+"$VM_BIN" --state-dir "$STATE_DIR" image build -t library/dpu \
+  "$repo_root/library/dpu"
+"$VM_BIN" --state-dir "$STATE_DIR" image build -t nico-local/dpu-os \
   "$example_dir/dpu"
 "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
 "$example_dir/build-pxe-artifacts.sh" "$infra_source"

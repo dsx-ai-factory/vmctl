@@ -10,7 +10,7 @@
             "command": [
               "/bin/sh",
               "-c",
-              "set -eu; destination=/forge-boot-artifacts/blobs/internal/aarch64; mkdir -p \"$destination\"; cp -a /aarch64/. \"$destination/\"; for artifact in qcow-imager.efi scout.efi nico-local-dpu.qcow2; do test -s \"$destination/$artifact\"; done"
+              "set -eu; artifact_root=/forge-boot-artifacts/blobs/internal; aarch64_destination=$artifact_root/aarch64; dpu_destination=$artifact_root/dpu-image; mkdir -p \"$aarch64_destination\" \"$dpu_destination\"; cp -a /aarch64/. \"$aarch64_destination/\"; cp -a /dpu-image/. \"$dpu_destination/\"; for artifact in qcow-imager.efi scout.efi; do test -s \"$aarch64_destination/$artifact\"; done; top_hash=$(cat \"$dpu_destination/top-hash\"); top_digest=${top_hash#sha256:}; case \"$top_digest\" in *[!0-9a-f]*|'') exit 1;; esac; test \"${#top_digest}\" -eq 64; test -s \"$dpu_destination/layers/$top_digest/disk.qcow2\""
             ],
             "volumeMounts": [
               {

@@ -9,6 +9,7 @@ repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 shim_source=$repo_root/library/dpu/shims
+agent_service_source=$repo_root/library/dpu
 shim_build_dir=$repo_root/build/linux-arm64
 shim_binary=$shim_build_dir/nico-hardware-shim
 flint_binary=$shim_build_dir/nico-flint
@@ -51,7 +52,7 @@ for number in "$@"; do
       -C "$(dirname "$shim_binary")" "$(basename "$shim_binary")" \
       -C "$(dirname "$flint_binary")" "$(basename "$flint_binary")" \
       -C "$(dirname "$shim_service")" "$(basename "$shim_service")" \
-      -C "$example_dir/dpu" \
+      -C "$agent_service_source" \
       vm-nico-dpu-agent.service vm-nico-dhcp-server.service |
     "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sudo sh -ceu '
     staged=$(mktemp -d /tmp/nico-dpu-refresh.XXXXXX)

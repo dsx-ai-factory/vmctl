@@ -318,7 +318,7 @@ root and DPU capability boot under QEMU 10 TCG with the portable `cortex-a72`
 CPU. The amd64 root and capabilities use nested KVM when the L1 exposes it and
 fall back to TCG otherwise. The suite proves both roots' runtime-generated
 `sshd-vsock.socket`, all six pulled image identities, two-layer capability
-ancestry, the DPU package/service boundary, and the live DHCP, NAT, PXE, DNS,
+ancestry, the DPU package/shim/agent-unit boundary, and the live DHCP, NAT, PXE, DNS,
 and HTTP contracts.
 Remaining migration and publication work is tracked in the
 [reusable-library roadmap](../TODO/reusable-image-build-components.md).

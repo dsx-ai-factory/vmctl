@@ -37,6 +37,13 @@ source. Hosts and BMCs remain native x86_64/KVM guests. Each DPU is an arm64
 guest under QEMU TCG, matching the architecture NICo expects from a real
 BlueField while keeping the lab usable on an x86_64 workstation.
 
+The DPU guest is a child of [`library/dpu`](../../library/dpu). That reusable
+layer owns the NICo agent launcher units, their writable HBN layout, and the two
+compiled QEMU hardware-boundary shims. The local child adds only the live site
+trust anchor, NICo-local defaults, and first-boot topology discovery. The real
+agent and DHCP payloads remain NICo-owned OCI images selected through the
+child's build inputs and pulled by the library-owned units.
+
 That single-workstation TCG path favors portability, not performance. The
 preferred heterogeneous-lab model places arm64 workloads on an arm64 host and
 x86_64 workloads on an amd64 host, then pairs only the networks that should be
@@ -118,6 +125,15 @@ fallback preserves the mTLS path needed for the reboot report without changing
 NICo. The service never creates its own Machine or interface ID, and it never
 chooses NICo's next state.
 
+A production host Scout image is a NICo boot artifact, not a VM image-library
+artifact. NICo's release and deployment path builds, versions, selects, and
+serves Scout; a physical host or host VM only supplies PXE-capable firmware and
+consumes the selected artifact. This local example does not boot its host VMs
+through the production Scout image: its deliberately smaller host lifecycle
+adapter runs from the disk image described above. The `scout.efi` name used by
+the blank-DPU installer below is only an AAVMF compatibility alias for
+`qcow-imager.efi`, not the host Scout payload.
+
 Each DPU has static VXLAN peers for the other two fabric addresses. This small
 full mesh replaces underlay peer discovery/BGP in the three-node lab. NICo
 remains authoritative for the tunnel key: the Go projector accepts either an
@@ -143,20 +159,25 @@ chain:
 1. `vm` builds a blank 12 GiB arm64 DPU target with AAVMF and a virtio NIC.
    AAVMF falls through from the empty disk to its network boot device; QEMU's
    x86-only legacy `-boot once` device list is deliberately not used for ARM.
-2. `vm` separately builds the behavioral DPU qcow.
-3. `build-pxe-artifacts.sh` builds NICo's existing `qcow-imager-aarch64` UKI
-   profile, whose installer is pinned to that qcow URL and SHA-256 digest.
-4. The artifact container publishes the UKI as both `qcow-imager.efi` and
-   `scout.efi`, plus the example's small read-only Go TFTP server. For a blank
+2. `vm` builds the reusable ARM64 `library/dpu` layer and then the thin
+   NICo-local behavioral child qcow.
+3. `build-pxe-artifacts.sh` uses `vm image export` to obtain and verify the
+   complete immutable QCOW chain, preserving its canonical relative backing
+   paths. It then builds NICo's existing `qcow-imager-aarch64` UKI profile,
+   whose installer is pinned to the top-layer URL and SHA-256 digest.
+4. The artifact container publishes every exported QCOW layer, the UKI as both
+   `qcow-imager.efi` and `scout.efi`, and the example's small read-only Go TFTP
+   server. For a blank
    target, the lab relay supplies the PXE pod's direct Multus address,
    `192.168.49.231`, and `scout.efi` to AAVMF's legacy PXE client. The TFTP
    sidecar transfers the UKI directly. This avoids carrying the firmware PXE
    loader's EFI initrd registration through a second iPXE executable, which
    systemd-stub rejects as already started.
-   The UKI verifies the remote qcow as a stream and then
-   uses HTTP byte ranges to convert it directly onto `/dev/vda`. The two-pass
-   flow preserves the pinned digest without storing the 3 GiB qcow in the
-   installer's RAM-backed root filesystem. The UKI explicitly includes
+   The UKI verifies the remote top layer as a stream and then uses HTTP byte
+   ranges to convert the complete relative-backing chain directly onto
+   `/dev/vda`. The two-pass flow preserves the pinned top-layer digest without
+   storing the multi-gigabyte image chain in the installer's RAM-backed root
+   filesystem. The UKI explicitly includes
    Ubuntu's `qemu-block-extra` package, which provides the HTTP block driver.
    The example replaces the stock imager's all-Ethernet DHCP match with the
    three fixed synthetic DPU admin MACs. This keeps `network-online.target`
@@ -360,8 +381,10 @@ VM_BIN=vm \
   /home/awrenn/Projects/infra-controller-dante-lab
 ```
 
-The first run is intentionally substantial: it builds an Ubuntu DPU image, a
-qcow-imager UKI, the Go hardware shim, and several containers. Finished
+The first run is intentionally substantial: it builds the ARM Ubuntu root, the
+reusable DPU layer, the thin NICo-local child, a qcow-imager UKI, and several
+containers. The reusable DPU build cross-compiles both Go hardware shims.
+Finished
 artifacts are reused where possible. Cross-build the two DPU container binaries
 from the same NICo checkout supplied to `run.sh`, using NICo's supported
 cross-build container:
@@ -379,10 +402,6 @@ The individual example commands are:
 ./examples/nico-local/build-dpu-agent.sh /path/to/infra-controller
 ./examples/nico-local/build-dhcp-server.sh /path/to/infra-controller
 
-./library/dpu/shims/build-arm64.sh
-export PKR_VAR_nico_hardware_shim_binary=build/linux-arm64/nico-hardware-shim
-export PKR_VAR_nico_hardware_shim_service=library/dpu/shims/nvue/nico-hardware-shim.service
-export PKR_VAR_nico_flint_binary=build/linux-arm64/nico-flint
 export PKR_VAR_nico_host_discovery_binary=/path/to/x86_64/nico-host-discovery
 export PKR_VAR_nico_host_discovery_service=/path/to/nico-host-discovery.service
 export PKR_VAR_nico_redfish_overlay_binary=/path/to/x86_64/nico-redfish-overlay
@@ -402,7 +421,10 @@ export PKR_VAR_nico_bmc_image="$NICO_LOCAL_BMC_IMAGE"
 export PKR_VAR_nico_dpu_agent_image="$NICO_LOCAL_DPU_AGENT_IMAGE"
 export PKR_VAR_nico_dhcp_server_image="$NICO_LOCAL_DHCP_SERVER_IMAGE"
 vm setup
-vm --state-dir .state build -t nico-local/dpu-os \
+vm --state-dir .state image build -t library/ubuntu-26.04-arm64 \
+  library/roots/ubuntu-26.04-arm64
+vm --state-dir .state image build -t library/dpu library/dpu
+vm --state-dir .state image build -t nico-local/dpu-os \
   examples/nico-local/dpu
 vm --state-dir .state stack build -f examples/nico-local/vm.yaml
 

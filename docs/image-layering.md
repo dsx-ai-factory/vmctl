@@ -113,10 +113,10 @@ contribute to the immutable artifact digest.
 
 The checked-in [`library`](../library/README.md) demonstrates explicit root and
 capability build order with Ubuntu, DHCP, DPU, NAT, and PXE images. The arm64
-DPU layer is a generic package and service boundary: it contains Podman, Open
-vSwitch, TLS tooling, and TPM2 userspace libraries, while derived images retain
-ownership of hardware simulation, site trust, agent payloads, credentials, and
-network topology.
+DPU layer contains Podman, Open vSwitch, TLS tooling, TPM2 userspace libraries,
+NICo agent launcher units, and the independent NVUE/flint QEMU shims. Derived
+images retain ownership of site trust, agent payload references, credentials,
+control-plane defaults, service enablement, and network topology.
 
 The checksum covers the exact parent file presented to Packer. For a parent
 that is itself layered, `vm` prepares a temporary self-resolving copy of its

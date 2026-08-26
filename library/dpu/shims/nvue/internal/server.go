@@ -84,7 +84,7 @@ func (s *Service) Run(ctx context.Context) error {
 	shutdownErrors := make(chan error, 1)
 	go func() {
 		<-serviceContext.Done()
-		shutdownContext, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownContext, cancel := newShutdownContext(serviceContext)
 		defer cancel()
 		if err := server.Shutdown(shutdownContext); err != nil {
 			shutdownErrors <- errors.Join(
@@ -103,6 +103,10 @@ func (s *Service) Run(ctx context.Context) error {
 		runErr = nil
 	}
 	return errors.Join(runErr, shutdownErr, removeErr)
+}
+
+func newShutdownContext(serviceContext context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(serviceContext), 10*time.Second)
 }
 
 func wrapOptionalError(operation string, err error) error {

@@ -24,16 +24,19 @@ consumes the Ubuntu root plus the shared DHCP and NAT recipes. CI publishes the
 amd64 and arm64 roots in parallel, then builds the DHCP, DPU, NAT, and PXE
 children in a four-job matrix. The combined `library-images` L1 case waits for
 all six revision-tagged publications, pulls them from NVCR, boots both roots,
-verifies capability ancestry, and passes the DPU package/service plus live
+verifies capability ancestry, and passes the DPU package, shim, and agent-unit
+contract plus live
 DHCP, NAT, PXE, DNS, and HTTP contracts. The arm64 builder and runtime use
 `cortex-a72` under QEMU 10 TCG because the synthetic `max` CPU can leave AAVMF
 spinning before disk boot. Ubuntu's runtime-generated `sshd-vsock.socket`
 provides management transport without a duplicate socat bridge.
 
-The accepted DPU layer is an arm64 workload base containing curl, the TPM2
-runtime libraries, Open vSwitch, OpenSSL, and Podman. NICo agents, BlueField
-hardware and firmware simulation, credentials, control-plane defaults,
-topology, and product readiness remain outside the reusable layer.
+The accepted DPU layer is an arm64 NICo guest base containing curl, the TPM2
+runtime libraries, Open vSwitch, OpenSSL, Podman, the real agent launcher
+units, their HBN filesystem layout, and the independently testable NVUE and
+flint QEMU shims. NICo-owned agent payloads remain OCI images. Site trust,
+credentials, control-plane defaults, topology, container references, service
+enablement, and product readiness remain outside the reusable layer.
 
 The remaining work is migration and publication policy. Other examples still
 contain candidate duplicate or derived recipes that must be compared by
@@ -48,8 +51,8 @@ transfer explicit and network pairing independent from catalog ownership.
 
 - Inventory exact duplicate and narrowly derived example recipes, then migrate
   one independently reviewable consumer group at a time.
-- Preserve the generic DPU package and service boundary while evaluating
-  derived example recipes; keep product agents and simulation in consumers.
+- Migrate NICo-local onto the shared DPU package, agent-unit, and shim boundary
+  while keeping site-specific trust and topology in its derived child.
 - Remove an example-local recipe only after its migrated consumer passes its
   existing validation.
 - Decide which library artifacts remain build-only and which are published
@@ -60,7 +63,8 @@ transfer explicit and network pairing independent from catalog ownership.
 - Changing the accepted image-build CLI, parent metadata, or stack 0.2 schema
   as part of migration.
 - Automatically discovering, building, or pulling missing parents.
-- Hiding example-specific behavior inside a generic capability image.
+- Hiding site trust, credentials, topology, or control-plane defaults inside
+  the reusable DPU artifact.
 - Treating build arguments as runtime environment or as a secret-input path.
 - Making library or example acceptance a core 1.0 release gate.
 - Migrating recipes that merely look similar without proving their package,
@@ -89,7 +93,8 @@ or pull, and `vm stack up --build` authorizes only the build requests present
 in the stack.
 
 Runtime topology such as DHCP, NAT, and PXE CIDRs remains in VM `env`. The DPU
-base has no runtime topology contract. Packer `--arg` and stack `build.args`
+base installs inert agent and shim units but has no runtime topology contract.
+Packer `--arg` and stack `build.args`
 remain non-secret artifact inputs. No migration may add a second source of
 truth for those lifecycle inputs.
 
@@ -97,9 +102,8 @@ truth for those lifecycle inputs.
 
 1. Compare remaining example recipes structurally and behaviorally, select one
    exact duplicate or derived group, migrate it, and run its existing checks.
-2. Compare DPU-capable consumers with the shared ARM layer and migrate only
-   those whose generic package and service prerequisites are equivalent; keep
-   NICo-specific hardware simulation and external source ownership outside it.
+2. Complete the NICo-local migration onto the shared ARM DPU layer and retain
+   its live site CA, control-plane defaults, and topology in the derived child.
 3. Decide immutable publication names and retention, update durable docs, then
    remove this TODO when the selected migrations and acceptance criteria are
    complete.
@@ -111,7 +115,7 @@ truth for those lifecycle inputs.
 - `just check-l1` for launcher, shell, and checked-in stack validation without
   starting L1 guests.
 - `VM_INTEGRATION_BASES=ubuntu-26.04 VM_INTEGRATION_TESTS=library-images just
-  test-full` for root ISA, layer ancestry, boot, the generic DPU contract, and
+  test-full` for root ISA, layer ancestry, boot, the packaged DPU contract, and
   live DHCP/NAT/PXE/DNS/HTTP behavior.
 - A targeted `just test-full` selection for `simple-pxe` and every subsequently
   migrated example.
@@ -125,8 +129,8 @@ truth for those lifecycle inputs.
 
 - Every selected migrated consumer retains its previous behavior and contains
   no now-unused duplicate recipe.
-- The DPU capability layer retains its documented generic boundary and does
-  not absorb NICo-specific mock behavior.
+- The DPU capability layer packages the agent units and shims without absorbing
+  live site trust, credentials, topology, or control-plane defaults.
 - Build-only versus published library artifacts have an explicit immutable
   naming and retention policy.
 - Durable docs describe the accepted behavior and this TODO is removed.

@@ -8,9 +8,6 @@ export DEBIAN_FRONTEND=noninteractive
 
 cloud-init status --wait
 apt-get update
-# Keep this layer limited to architecture-neutral DPU workload prerequisites.
-# Hardware simulation, firmware behavior, and control-plane agents belong to
-# their consuming examples or products.
 apt-get install -y --no-install-recommends \
   curl \
   libtss2-esys-3.0.2-0t64 \
@@ -19,6 +16,25 @@ apt-get install -y --no-install-recommends \
   openssl \
   podman
 
+install -d -m 0755 \
+  /etc/containers/registries.conf.d \
+  /usr/local/bin \
+  /usr/lib/tmpfiles.d \
+  /var/lib/hbn
+install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim
+install -m 0755 /tmp/nico-flint /usr/local/bin/flint
+install -m 0644 \
+  /tmp/nico-hardware-shim.service \
+  /tmp/vm-nico-dpu-agent.service \
+  /tmp/vm-nico-dhcp-server.service \
+  /etc/systemd/system/
+install -m 0644 \
+  /tmp/vm-nico-agent-filesystem.conf \
+  /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/vm-nico-agent-filesystem.conf
+
+# Consumers enable the NICo services only after installing their site trust,
+# agent image references, credentials, and machine topology.
 systemctl enable openvswitch-switch
 
 # Child builds and final VMs must see their own NoCloud instance identity.
