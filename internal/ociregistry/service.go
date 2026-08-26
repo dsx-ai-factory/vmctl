@@ -15,8 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -26,6 +24,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -483,10 +483,29 @@ func isStatus(err error, status int) bool {
 	return errors.As(err, &transportError) && transportError.StatusCode == status
 }
 
-func IsUnauthorized(err error) bool {
-	return isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden)
+func hasRegistryErrorCode(err error, codes ...transport.ErrorCode) bool {
+	var transportError *transport.Error
+	if !errors.As(err, &transportError) {
+		return false
+	}
+	for _, registryError := range transportError.Errors {
+		for _, code := range codes {
+			if registryError.Code == code {
+				return true
+			}
+		}
+	}
+	return false
 }
-func IsNotFound(err error) bool { return isStatus(err, http.StatusNotFound) }
+
+func IsUnauthorized(err error) bool {
+	return isStatus(err, http.StatusUnauthorized) || isStatus(err, http.StatusForbidden) ||
+		hasRegistryErrorCode(err, transport.UnauthorizedErrorCode, transport.DeniedErrorCode)
+}
+func IsNotFound(err error) bool {
+	return isStatus(err, http.StatusNotFound) ||
+		hasRegistryErrorCode(err, transport.NameUnknownErrorCode, transport.ManifestUnknownErrorCode)
+}
 
 func toOCIArchitecture(architecture string) string {
 	if architecture == "x86_64" {
