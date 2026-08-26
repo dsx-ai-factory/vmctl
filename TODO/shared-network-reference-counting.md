@@ -9,8 +9,9 @@ Status: proposed
 
 Priority: MEDIUM
 
-Progress: current networks have one lifecycle owner and external consumer
-references are not stored durably.
+Progress: current networks have one lifecycle owner by stack name and external
+consumer references are not stored durably. The earlier `stack_deployments`
+identity used by network pairing has been retired from the current schema.
 
 ## Motivation
 
@@ -28,7 +29,8 @@ general design review.
 
 - Define the difference between lifecycle ownership, attachment use, and a
   declarative stack reference.
-- Investigate durable references from stack deployments to managed networks.
+- Introduce a stable, host-local stack identity and use it for durable
+  references to managed networks.
 - Decide whether one stack remains the sole owner or ownership itself may be
   shared.
 - Define creation, stack-up, stack-down, network-destroy, and failed-operation
@@ -51,29 +53,47 @@ general design review.
 - Treating a reference count as authorization to adopt an unmanaged network.
 - Automatically transferring ownership during destructive operations without
   an explicit and recoverable contract.
+- Adding or changing a stack YAML field; stack identity remains host-local
+  state derived from the resolved stack name.
 - Changing `vm network pair` token exchange or WireGuard/VXLAN semantics as
   part of the initial investigation.
 
 ## Proposed CLI and data model
 
 The leading model keeps one lifecycle owner and adds durable consumer
-references. A possible SQLite relation is:
+references. Stack identity is local to one state directory and is represented
+by a generated UUID with a unique stack-name lookup key:
 
 ```text
+stack_instances
+  id             TEXT PRIMARY KEY
+  name           TEXT NOT NULL UNIQUE
+  created_at
+  updated_at
+
 stack_network_references
-  deployment_id  -> stack_deployments.id
+  stack_id       -> stack_instances.id
   network_id     -> networks.id
   role           owner | consumer
   created_at
   updated_at
-  PRIMARY KEY (deployment_id, network_id)
+  PRIMARY KEY (stack_id, network_id)
 ```
 
-The existing `networks.stack` value may remain during migration or be replaced
-by the single `owner` row after invariants and rollback behavior are proven.
-An owner is responsible for creating runtime state. A consumer may attach
-machines but cannot change MTU, export state, cross-host segment identity, or
-delete the network.
+The state database scopes the identity, so the same stack name in another state
+directory is unrelated. A moved stack file with the same resolved stack name
+reuses the identity; canonical source path is invocation and diagnostic
+metadata, not identity. Renaming a stack creates a new identity and never
+silently transfers ownership or references.
+
+The existing `networks.stack` value remains authoritative during the initial
+compatibility migration. Migration creates one stack instance for each
+non-empty saved owner name and backfills its owner reference without changing
+network IDs or names. Ownership may move entirely to the normalized owner row
+only after forward and rollback invariants are accepted. An owner is
+responsible for creating runtime state. A consumer may attach machines but
+cannot change MTU, export state, cross-host segment identity, or delete the
+network.
 
 Candidate behavior:
 
@@ -106,19 +126,23 @@ Ownership transfer, if supported, should require a separate explicit command
 such as `vm network transfer --to-stack <stack> <network>` and must never be an
 implicit effect of `stack down`.
 
+Lost or moved stack files do not trigger reference garbage collection. Stale
+references remain inspectable and require an explicit, preflighted release
+operation whose exact CLI is decided before implementation.
+
 ## Implementation phases
 
-1. Audit current network ownership, external resolution, stack deployment,
+1. Audit current network ownership, external resolution, stack identity,
    machine attachment, export, pair, and teardown transactions.
-2. Write a decision record comparing sole-owner-plus-references, shared
-   ownership, leases, and attachment-derived reference counts.
-3. Prototype the schema and migration with invariant tests; do not mutate live
-   runtime behavior until rollback is reliable.
+2. Record the sole-owner-plus-references decision and the stable stack-instance
+   identity, rename, and source-move contracts.
+3. Prototype the schema and compatibility migration with invariant tests; do
+   not mutate live runtime behavior until rollback is reliable.
 4. Record references during stack convergence and expose them through network
    inspection.
 5. Enforce reference-aware stack and imperative deletion with structured
    diagnostics.
-6. Add reconciliation for stale deployments, missing networks, partially
+6. Add reconciliation for stale stack instances, missing networks, partially
    failed stack-up/down, and state imported from older versions.
 7. Exercise ordinary, exported, and paired networks in live lifecycle tests,
    then document the accepted behavior and verification requirements in
@@ -128,6 +152,11 @@ implicit effect of `stack down`.
 
 - Unit-test schema migration, uniqueness, foreign keys, and transaction
   rollback under injected failures.
+- Prove migration backfills exactly one stable owner identity and owner
+  reference for every distinct non-empty `networks.stack` value while a fresh
+  database does not recreate the retired `stack_deployments` table.
+- Prove the same stack name loaded from a moved source path reuses its identity,
+  while a renamed stack cannot adopt or release the old identity implicitly.
 - Test two stacks referencing one network before either consumer creates a VM.
 - Test that consumer down releases only its reference and resources.
 - Test that owner down and imperative destroy fail while any consumer reference
@@ -161,8 +190,9 @@ implicit effect of `stack down`.
 
 - A naive integer counter can drift because it cannot identify which stack owns
   each reference; normalized reference rows are safer but more complex.
-- Stack source paths, stack names, and deployment IDs have different lifecycle
-  semantics and choosing the wrong identity can create orphan references.
+- Treating canonical source path as identity would strand references when a
+  stack file moves; treating a renamed stack as the same identity would permit
+  implicit adoption.
 - A failed owner teardown may partially remove machines before discovering a
   consumer unless dependency checks happen before mutation.
 - Reference rows can outlive deleted or moved stack files, requiring an
@@ -176,14 +206,14 @@ implicit effect of `stack down`.
 
 - Whether `networks.stack` remains authoritative or ownership moves entirely
   into the reference relation.
-- Whether references bind to stack deployment ID, canonical source path, stack
-  name, or a new stable stack identity.
+- Whether stack rename is permanently modeled as a new identity or gains a
+  separate explicit transfer operation later.
 - Whether `stack validate` remains state-free while `stack config` may report
   unresolved external networks.
 - Whether stopped consumer machines and declaration-only consumers have the
   same teardown weight.
 - Whether an explicit ownership-transfer command is useful or unnecessary.
-- How stale references are released when a stack file is lost without making
-  destructive garbage collection automatic.
+- The exact inspection and explicit release CLI for a stale reference when its
+  stack file is lost.
 - How reference semantics would interact with any future explicitly approved
   cross-host storage model.

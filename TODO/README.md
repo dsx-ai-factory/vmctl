@@ -13,9 +13,10 @@ status, priority, dependencies, and the next decision.
 Completed work does not remain in this index. Its lasting behavior and
 verification requirements belong in the relevant contract under `docs/`.
 
-The source reports `1.0.0`, but release preparation is still active. Do not
-interpret that source version as a published compatibility promise or create a
-release tag until the release row's acceptance criteria are satisfied.
+Checkout builds report `1.0.0-dev`, and release preparation is still active.
+Do not create a release tag until the release row's acceptance criteria are
+satisfied; tagged builds replace the development marker with the exact release
+version.
 Roadmap priority is not a release gate: only the release plan identifies core
 1.0 gates. NICo and every other example are consumers of the tool and never
 block the core release.
@@ -49,15 +50,13 @@ Priorities:
 
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
-| [Crash-safe BMC power operations](bmc-power-operation-durability.md) | in progress | HIGH | Runtime process supervision; nested-L1 harness; releases | Define versioned request identity, retention, and action-specific recovery phases. |
 | [Runtime NIC reconciliation and live acceptance](dynamic-network-attachments.md) | in progress | HIGH | Nested-L1 harness; persistent-storage PCI topology | Select the machine-scoped recovery command and minimum QMP observation contract. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Runtime process supervision; nested-L1 harness | Choose the archive format and privileged-collector boundary. |
-| [Wait for machine readiness](machine-wait.md) | planned | MEDIUM | Existing probe and observation contracts | Decide the late cloud-init observation contract. |
-| [Mutation actions and recovery matrix](mutation-sdk-and-recovery-matrix.md) | in progress | HIGH | Operations and recovery; nested-L1 harness; BMC operation durability; runtime NIC reconciliation | Register the remaining mutating CLI scenarios and define canonical dry-client oracles without expanding the production action API. |
+| [Mutation actions and recovery matrix](mutation-sdk-and-recovery-matrix.md) | in progress | HIGH | Operations and recovery; nested-L1 harness; runtime NIC reconciliation | Register the remaining mutating CLI scenarios and define canonical dry-client oracles without expanding the production action API. |
 | [NICo host/BMC lab adapter source ownership](nico-lab-adapter-ownership.md) | blocked | MEDIUM | External source owner; NICo example maintenance | Choose the owner for the remaining host-lifecycle and BMC-power adapters before the next clean example rebuild; this work never gates the core vm release. |
 | [Releases and compatibility policy](release-and-compatibility.md) | in progress | HIGH | Core compatibility policy; build provenance; release artifacts; required CI | Enforce required CI on `main` and qualify one exact prerelease revision on the assigned NVIDIA runner before deciding whether to cut `v1.0.0`. |
 | [Reusable image library migration and acceptance](reusable-image-build-components.md) | in progress | HIGH | QCOW image layering; stack format compatibility; nested-L1 harness; example acceptance | Select the next exact duplicate example group to migrate, then decide the generic DPU capability boundary and immutable publication policy. |
-| [Shared stack network references](shared-network-reference-counting.md) | proposed | MEDIUM | Stable stack deployment identity | Select the durable owner/reference identity model. |
+| [Shared stack network references](shared-network-reference-counting.md) | proposed | MEDIUM | Stack source identity; stack-serve claims | Approve the state-local stack-instance migration and explicit stale-reference release semantics. |
 | [Runtime process supervision](runtime-process-supervision.md) | proposed | HIGH | Nested-L1 harness; release compatibility | Select transient user-service versus scope semantics and the logout/lingering/reboot matrix. |
 | [Stack source diagnostics and portable paths](stack-config-inputs-and-diagnostics.md) | in progress | HIGH | Canonical path and diagnostic contracts; persistent-storage path inputs | Define source-span retention and deterministic aggregate errors. |
 | [Foreground stack serving](stack-serve.md) | proposed | HIGH | Stack format 0.3 links; managed network links; overlap with runtime process supervision and daemon BMC ownership | Approve signal, startup-failure, serve-claim, command-only, and cleanup semantics. |
