@@ -60,6 +60,10 @@ current `main` branch. At most three L1 acceptance jobs run concurrently. The
 workflow also supports manual dispatch and does not run for pull requests or
 merge queue groups. Reusable images are owned by the separate
 `.github/workflows/library-acceptance.yml` workflow.
+That workflow builds BMC, DHCP, DPU, NAT, and PXE after their architecture
+roots. Its BMC-owned test pairs a derived BMC with a target VM and proves an
+authenticated Redfish `ForceRestart` through the packaged virsh-to-vmd shim;
+it is not part of the nested-L1 matrix described here.
 The repository is enrolled in NVIDIA's `nv-cpu-general` runner group. The
 workflow selects this group and its 64 GiB amd64 runner label:
 
@@ -186,7 +190,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | --- | --- |
 | `simple-pxe` | DHCP, PXE installation, nested guest boot, and vsock SSH |
 | `k8s-vm-runtime` | MicroK8s inside one disposable Ubuntu L1 builds and deploys the Kubernetes runtime example, proves its container uses `vm-k8s-supervisor` without a systemd manager, verifies both guests across two Multus networks, replaces the pod, and verifies reconciliation. |
-| `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
+| `power-control` | Virsh-compatible guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
 | `dynamic-network-attachments` | Live x86_64/Q35 managed-NIC attach, guest discovery by MAC, bidirectional Ethernet traffic, idempotent machine-scoped reconciliation, restart-based detach, TAP cleanup, and attach retry |
 | `network-export` | Real iproute2 veth publication, stable export identity, CLI propagation of a deliberate link-name collision, cleanup, and retry |
 | `stack-network-link` | Format-0.3 stack ownership of two external L2 links, DHCP for multiple guest MACs across both prepared paths, isolation of an unlinked private network, idempotent link identity, and preservation of the external veths during teardown |

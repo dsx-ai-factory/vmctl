@@ -47,13 +47,17 @@ Reusable images have a separate discoverable suite:
 
 ```sh
 just test-library-list
+just test-library bmc/redfish-power
 just test-library pxe/services
 just test-library network-stack
 ```
 
 Each root or capability image owns a stack and assertion script under its
-`tests/` directory. CI builds the roots in parallel, then builds DHCP, DPU,
-NAT, and PXE in four parallel jobs and runs each image's colocated contract.
+`tests/` directory. CI builds the roots in parallel, then builds BMC, DHCP,
+DPU, NAT, and PXE in five parallel jobs and runs each image's colocated
+contract. The BMC case derives a fixture image, starts a paired target and BMC,
+and proves that authenticated Redfish `ForceRestart` reaches vmd through the
+packaged virsh shim and changes the target's boot ID.
 After publication, the separate `network-stack` case pulls the revision-tagged
 amd64 root, DHCP, NAT, and PXE images and exercises them together. Library
 results do not belong to the core L1 acceptance matrix.

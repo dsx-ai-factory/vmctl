@@ -12,8 +12,8 @@ Priority: HIGH
 ## Motivation
 
 The recipe-owned parent, catalog-only resolution, image build arguments,
-stack format 0.2, optional inferred tags, and Ubuntu/DHCP/DPU/NAT/PXE
-library are implemented. Their durable contracts live in
+stack format 0.2, optional inferred tags, and Ubuntu, BMC, DHCP, DPU, NAT, and
+PXE library images are implemented. Their durable contracts live in
 [`docs/image-layering.md`](../docs/image-layering.md),
 [`docs/stack-file-specification.md`](../docs/stack-file-specification.md), and
 [`library/README.md`](../library/README.md).
@@ -21,9 +21,11 @@ library are implemented. Their durable contracts live in
 The cross-ISA live-acceptance slice is complete. `simple-pxe` consumes the
 shared DHCP, NAT, and PXE recipes; the primary `getting-started` walkthrough
 consumes the Ubuntu root plus the shared DHCP and NAT recipes. CI publishes the
-amd64 and arm64 roots in parallel, then builds the DHCP, DPU, NAT, and PXE
-children in a four-job matrix. Each image owns a colocated stack test for its
-boot, ancestry, and functional contract. The separate `network-stack`
+amd64 and arm64 roots in parallel, then builds the BMC, DHCP, DPU, NAT, and PXE
+children in a five-job matrix. Each image owns a colocated stack test for its
+boot, ancestry, and functional contract. The BMC case derives a test fixture,
+pairs it with the amd64 root, and proves authenticated Redfish `ForceRestart`
+through the packaged virsh shim into vmd. The separate `network-stack`
 composition case waits for its revision-tagged inputs, pulls them from NVCR,
 and passes the live DHCP, NAT, PXE, DNS, and HTTP contracts without making
 library validation part of core L1 acceptance. The arm64 builder and runtime use
@@ -37,6 +39,13 @@ units, their HBN filesystem layout, and the independently testable NVUE and
 flint QEMU shims. NICo-owned agent payloads remain OCI images. Site trust,
 credentials, control-plane defaults, topology, container references, service
 enablement, and product readiness remain outside the reusable layer.
+
+The accepted BMC layer is an amd64 guest base containing Podman, the inert
+`bmc-mock` launcher unit, and an independently tested Go shim that maps the
+bounded virsh power subset to vm's existing AF_VSOCK protocol. The derived
+deployment owns the `bmc-mock` OCI reference, hardware profile, role, instance
+identity, network topology, and service enablement. Boot override, virtual
+media, suspend, resume, and NMI remain outside the current power-only contract.
 
 The remaining work is migration and publication policy. Other examples still
 contain candidate duplicate or derived recipes that must be compared by
@@ -84,6 +93,8 @@ vm image build -t library/ubuntu-26.04-arm64 \
   ./library/roots/ubuntu-26.04-arm64
 vm image build -t library/dpu ./library/dpu
 vm image layers library/dpu
+vm image build -t library/bmc ./library/bmc
+vm image layers library/bmc
 ```
 
 Child recipes declare `local.vm_from`; the named parent must already exist in
@@ -114,9 +125,10 @@ truth for those lifecycle inputs.
   vet, build, and SPDX-header coverage.
 - `just check-l1` for launcher, shell, and checked-in stack validation without
   starting L1 guests.
-- `just test-library-all` for root ISA, layer ancestry, boot, the packaged DPU
-  contract, and live DHCP/NAT/PXE/DNS/HTTP behavior when every image exists in
-  the selected local catalog.
+- `just test-library-all` for root ISA, layer ancestry, boot, the packaged BMC
+  and DPU contracts, the paired Redfish power path, and live
+  DHCP/NAT/PXE/DNS/HTTP behavior when every image exists in the selected local
+  catalog.
 - A targeted `just test-integration simple-pxe` run for `simple-pxe` and every
   subsequently migrated example.
 - Exact missing-parent and missing-image tests proving no implicit build, pull,
@@ -131,6 +143,8 @@ truth for those lifecycle inputs.
   no now-unused duplicate recipe.
 - The DPU capability layer packages the agent units and shims without absorbing
   live site trust, credentials, topology, or control-plane defaults.
+- The BMC capability layer packages the launcher and power shim without
+  absorbing a deployment's `bmc-mock` image, identity, profile, or topology.
 - Build-only versus published library artifacts have an explicit immutable
   naming and retention policy.
 - Durable docs describe the accepted behavior and this TODO is removed.

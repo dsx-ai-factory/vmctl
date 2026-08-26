@@ -6,16 +6,12 @@ set -eu
 
 . /etc/vm/nico-local-defaults
 . /etc/vm/environment
-: "${NICO_BMC_IMAGE:?NICO_BMC_IMAGE is required}"
+. /usr/local/libexec/vm-interface-discovery
+: "${BMC_MOCK_IMAGE:?BMC_MOCK_IMAGE is required}"
+: "${BMC_HARDWARE_PROFILE:?BMC_HARDWARE_PROFILE is required}"
+: "${BMC_DPU_COUNT:?BMC_DPU_COUNT is required}"
 
-interface_for_pci_slot() {
-  for net_path in /sys/bus/pci/devices/*:"$1"/net/*; do
-    [ -e "$net_path" ] || continue
-    basename "$net_path"
-    return 0
-  done
-  return 1
-}
+/usr/local/libexec/vm-library-authorize-key
 
 append_environment() {
   while [ "$#" -gt 0 ]; do
@@ -49,6 +45,7 @@ interface=$(interface_for_pci_slot 01:00.0) || {
 }
 BMC_MAC=$(cat "/sys/class/net/$interface/address")
 
+rm -f /etc/netplan/50-vm-library.yaml
 cat >/etc/netplan/90-vm-nico-bmc.yaml <<EOF
 network:
   version: 2
@@ -63,20 +60,15 @@ if [ "$BMC_MACHINE_ROLE" = dpu ]; then
 [DHCPv4]
 VendorClassIdentifier=NVIDIA/BF/BMC
 EOF
-  : "${NICO_REDFISH_SYSTEM_ID:?NICO_REDFISH_SYSTEM_ID is required for a DPU BMC}"
-else
-  : "${NICO_REDFISH_HOST_MAC:?NICO_REDFISH_HOST_MAC is required for a host BMC}"
 fi
 
 append_environment \
   BMC_MAC "$BMC_MAC" \
+  BMC_MOCK_IMAGE "$BMC_MOCK_IMAGE" \
+  BMC_HARDWARE_PROFILE "$BMC_HARDWARE_PROFILE" \
+  BMC_DPU_COUNT "$BMC_DPU_COUNT" \
   BMC_MACHINE_ROLE "$BMC_MACHINE_ROLE" \
-  BMC_INSTANCE_INDEX "$BMC_INSTANCE_INDEX" \
-  NICO_BMC_IMAGE "$NICO_BMC_IMAGE" \
-  NICO_REDFISH_POWER_VSOCK_PORT "$NICO_REDFISH_POWER_VSOCK_PORT"
-if [ "$BMC_MACHINE_ROLE" = dpu ]; then
-  append_environment NICO_REDFISH_SYSTEM_ID "$NICO_REDFISH_SYSTEM_ID"
-fi
+  BMC_INSTANCE_INDEX "$BMC_INSTANCE_INDEX"
 
 netplan apply
-systemctl enable --now vm-nico-bmc.service nico-redfish-overlay.service
+systemctl enable --now vm-bmc-mock.service

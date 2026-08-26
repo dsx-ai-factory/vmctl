@@ -15,7 +15,7 @@ BMC_PASSWORD=${NICO_LOCAL_BMC_PASSWORD:-nico-local-rotated}
 
 case "$number" in 1|2|3) ;; *) echo "usage: $0 [1|2|3] [host|dpu]" >&2; exit 2 ;; esac
 case "$role" in
-  host) system_id=Self ;;
+  host) system_id=1 ;;
   dpu) system_id=Bluefield ;;
   *) echo "usage: $0 [1|2|3] [host|dpu]" >&2; exit 2 ;;
 esac

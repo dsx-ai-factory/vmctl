@@ -27,6 +27,7 @@ if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
 fi
 
 require_file "$REPOSITORY_DIR/build/bin/vm"
+require_file "$REPOSITORY_DIR/build/bin/vm-bmc-virsh"
 require_file "$REPOSITORY_DIR/build/bin/vm-integration-result"
 validate_selection
 if [[ "${VM_INTEGRATION_USE_LOCAL:-}" != 1 ]]; then
@@ -197,7 +198,7 @@ run_base() {
   fi
   if tar -C "$REPOSITORY_DIR" \
       --exclude='*/output' --exclude='*/output/*' \
-      -cf - build/bin/vm integration/tests library \
+      -cf - build/bin/vm build/bin/vm-bmc-virsh integration/tests library \
       | "$VM_BINARY" --state-dir "$state_dir" shell l1 -- tar -C /home/vm -xf -; then
     :
   else

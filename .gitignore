@@ -11,3 +11,4 @@ __pycache__/
 /examples/**/packer-manifest.json
 /library/**/output/
 /library/**/packer-manifest.json
+**/.state/

@@ -28,6 +28,30 @@ list_tests() {
   done < <(library_test_cases) | LC_ALL=C sort
 }
 
+library_runtime_parent() {
+  local parent=${VM_LIBRARY_TEST_RUNTIME_PARENT:-${TMPDIR:-/tmp}}
+  parent=${parent%/}
+  case "$parent" in
+    /*) ;;
+    *) printf 'Library test runtime parent must be absolute: %s\n' "$parent" >&2; return 1 ;;
+  esac
+  [[ "$parent" != / ]] \
+    || { printf 'Refusing broad library test runtime parent: %s\n' "$parent" >&2; return 1; }
+  [[ -d "$parent" && -w "$parent" ]] \
+    || { printf 'Library test runtime parent must be a writable directory: %s\n' "$parent" >&2; return 1; }
+  printf '%s\n' "$parent"
+}
+
+validate_runtime_socket_length() {
+  local runtime_dir=$1
+  local qmp_path="$runtime_dir/vm/00000000-0000-0000-0000-000000000000/qmp.sock"
+  if (( ${#qmp_path} >= 108 )); then
+    printf 'Library test runtime path is too long for a QEMU Unix socket: %s\n' "$qmp_path" >&2
+    printf 'Set VM_LIBRARY_TEST_RUNTIME_PARENT to a shorter owner-writable directory.\n' >&2
+    return 1
+  fi
+}
+
 resolve_test() {
   local requested=$1 key case_dir
   while IFS=$'\t' read -r key case_dir; do
@@ -58,6 +82,8 @@ if [[ ${1:-} == --check ]]; then
     *) check_vm_binary="$REPOSITORY_DIR/$check_vm_binary" ;;
   esac
   [[ -x "$check_vm_binary" ]] || { printf 'Repository-built vm is missing: %s\n' "$check_vm_binary" >&2; exit 1; }
+  check_runtime_parent=$(library_runtime_parent)
+  validate_runtime_socket_length "$check_runtime_parent/vm-library-test.XXXXXX"
   install -d -m 0700 "$REPOSITORY_DIR/.state"
   check_state=$(mktemp -d "$REPOSITORY_DIR/.state/.library-test-check.XXXXXX")
   case "$check_state" in
@@ -78,6 +104,9 @@ if [[ ${1:-} == --check ]]; then
     [[ -f "$case_dir/images" ]] \
       || { printf 'Library test image list is missing: %s/images\n' "$case_dir" >&2; exit 1; }
     bash -n "$case_dir/test.sh"
+    if [[ -f "$case_dir/prepare.sh" ]]; then
+      bash -n "$case_dir/prepare.sh"
+    fi
     image_count=0
     while IFS= read -r image; do
       [[ -n "$image" ]] || continue
@@ -131,6 +160,13 @@ esac
 readonly STATE_DIR=$state_dir
 install -d -m 0700 "$STATE_DIR"
 
+ambient_runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+case "$ambient_runtime_dir" in
+  /*) ;;
+  *) printf 'Ambient runtime directory must be absolute: %s\n' "$ambient_runtime_dir" >&2; exit 1 ;;
+esac
+readonly AMBIENT_DAEMON_SOCKET="$ambient_runtime_dir/vm/daemon.sock"
+
 identity_dir="$STATE_DIR/ssh"
 if [[ ! -f "$identity_dir/identity" || ! -f "$identity_dir/identity.pub" ]]; then
   if [[ -e "$identity_dir/identity" || -e "$identity_dir/identity.pub" ]]; then
@@ -146,22 +182,29 @@ fi
 export VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
 VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY=$(tr -d '\n' <"$identity_dir/identity.pub")
 
-runtime_parent="$REPOSITORY_DIR/.state"
-install -d -m 0700 "$runtime_parent"
-runtime_dir=$(mktemp -d "$runtime_parent/.library-test-runtime.XXXXXX")
+runtime_parent=$(library_runtime_parent)
+runtime_dir=$(mktemp -d "$runtime_parent/vm-library-test.XXXXXX")
 case "$runtime_dir" in
-  "$runtime_parent"/.library-test-runtime.*) ;;
+  "$runtime_parent"/vm-library-test.*) ;;
   *) printf 'Refusing unsafe library test runtime path: %s\n' "$runtime_dir" >&2; exit 1 ;;
 esac
+validate_runtime_socket_length "$runtime_dir"
 readonly RUNTIME_DIR=$runtime_dir
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"
 
 daemon_pid=
+power_daemon_pid=
+power_runtime_dir=
 stack_touched=0
 cleanup() {
-  local status=$? cleanup_status=0 wait_status=0
+  local status=$? cleanup_status=0 wait_status=0 keep_failed=0
   trap - EXIT INT TERM
-  if [[ "$stack_touched" == 1 ]]; then
+  if [[ "$status" != 0 && "${VM_LIBRARY_TEST_KEEP_FAILED:-}" == 1 ]]; then
+    keep_failed=1
+    printf 'Retaining failed library test %s in %s; runtime logs remain in %s.\n' \
+      "$TEST_KEY" "$STATE_DIR" "$RUNTIME_DIR" >&2
+  fi
+  if [[ "$stack_touched" == 1 && "$keep_failed" == 0 ]]; then
     if ! "$VM_BINARY" --state-dir "$STATE_DIR" stack down \
         --force --remove-orphans -f "$STACK_FILE"; then
       printf 'Library test stack cleanup failed: %s\n' "$TEST_KEY" >&2
@@ -180,8 +223,26 @@ cleanup() {
       cleanup_status=1
     fi
   fi
-  if ! rm -rf -- "$RUNTIME_DIR"; then
+  if [[ -n "$power_daemon_pid" ]] && kill -0 "$power_daemon_pid" 2>/dev/null; then
+    wait_status=0
+    if kill "$power_daemon_pid" 2>/dev/null; then
+      wait "$power_daemon_pid" || wait_status=$?
+      case "$wait_status" in
+        0 | 143) ;;
+        *) printf 'Library test power daemon exited with status %s during cleanup.\n' "$wait_status" >&2; cleanup_status=1 ;;
+      esac
+    else
+      printf 'Library test power daemon could not be stopped.\n' >&2
+      cleanup_status=1
+    fi
+  fi
+  if [[ "$keep_failed" == 0 ]] && ! rm -rf -- "$RUNTIME_DIR"; then
     printf 'Library test runtime directory could not be removed: %s\n' "$RUNTIME_DIR" >&2
+    cleanup_status=1
+  fi
+  if [[ "$keep_failed" == 0 && -n "$power_runtime_dir" ]] \
+      && ! rm -rf -- "$power_runtime_dir"; then
+    printf 'Library test power runtime directory could not be removed: %s\n' "$power_runtime_dir" >&2
     cleanup_status=1
   fi
   if [[ "$status" == 0 && "$cleanup_status" != 0 ]]; then
@@ -193,22 +254,45 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+wait_for_daemon_socket() {
+  local pid=$1 socket_path=$2 label=$3 log_path=$4
+  for _ in $(seq 1 100); do
+    if [[ -S "$socket_path" ]]; then
+      return
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      printf '%s exited before creating %s.\n' "$label" "$socket_path" >&2
+      sed -n '1,200p' "$log_path" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  printf '%s did not create %s.\n' "$label" "$socket_path" >&2
+  return 1
+}
+
+if [[ -f "$TEST_DIR/requires-power-daemon" && ! -S "$AMBIENT_DAEMON_SOCKET" ]]; then
+  power_runtime_dir=$(mktemp -d "$runtime_parent/vm-library-power.XXXXXX")
+  case "$power_runtime_dir" in
+    "$runtime_parent"/vm-library-power.*) ;;
+    *) printf 'Refusing unsafe library test power runtime path: %s\n' "$power_runtime_dir" >&2; exit 1 ;;
+  esac
+  XDG_RUNTIME_DIR="$power_runtime_dir" \
+    "$VM_BINARY" daemon >"$power_runtime_dir/vm-daemon.log" 2>&1 &
+  power_daemon_pid=$!
+  wait_for_daemon_socket \
+    "$power_daemon_pid" "$power_runtime_dir/vm/daemon.sock" \
+    'Library test power daemon' "$power_runtime_dir/vm-daemon.log"
+fi
+readonly power_daemon_pid power_runtime_dir
+
 "$VM_BINARY" daemon --command-only >"$RUNTIME_DIR/vm-daemon.log" 2>&1 &
 daemon_pid=$!
 readonly daemon_pid
 socket_path="$RUNTIME_DIR/vm/daemon.sock"
-for _ in $(seq 1 100); do
-  if [[ -S "$socket_path" ]]; then
-    break
-  fi
-  if ! kill -0 "$daemon_pid" 2>/dev/null; then
-    printf 'Library test daemon exited before creating %s.\n' "$socket_path" >&2
-    sed -n '1,200p' "$RUNTIME_DIR/vm-daemon.log" >&2
-    exit 1
-  fi
-  sleep 0.1
-done
-[[ -S "$socket_path" ]] || { printf 'Library test daemon did not create %s.\n' "$socket_path" >&2; exit 1; }
+wait_for_daemon_socket \
+  "$daemon_pid" "$socket_path" \
+  'Library test daemon' "$RUNTIME_DIR/vm-daemon.log"
 
 remote_reference() {
   local image=$1
@@ -234,9 +318,15 @@ while IFS= read -r image; do
     --tag "$image" "$(remote_reference "$image")"
 done <"$IMAGE_LIST"
 
+if [[ -f "$TEST_DIR/prepare.sh" ]]; then
+  # Preparation may export Packer variables consumed by a case-owned image.
+  # shellcheck source=/dev/null
+  . "$TEST_DIR/prepare.sh"
+fi
+
 "$VM_BINARY" --state-dir "$STATE_DIR" stack validate -f "$STACK_FILE"
 stack_touched=1
-"$VM_BINARY" --state-dir "$STATE_DIR" stack up -f "$STACK_FILE"
+"$VM_BINARY" --state-dir "$STATE_DIR" stack up --build -f "$STACK_FILE"
 
 export VM_LIBRARY_TEST_VM_BINARY="$VM_BINARY"
 export VM_LIBRARY_TEST_STATE_DIR="$STATE_DIR"
