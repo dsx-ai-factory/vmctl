@@ -1,0 +1,57 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -eu
+
+. /etc/vm/environment
+
+: "${BMC_MOCK_IMAGE:?BMC_MOCK_IMAGE is required}"
+: "${BMC_HARDWARE_PROFILE:?BMC_HARDWARE_PROFILE is required}"
+: "${BMC_MACHINE_ROLE:?BMC_MACHINE_ROLE is required}"
+: "${BMC_INSTANCE_INDEX:?BMC_INSTANCE_INDEX is required}"
+
+BMC_DPU_COUNT=${BMC_DPU_COUNT:-1}
+BMC_DPU_INDEX=${BMC_DPU_INDEX:-0}
+BMC_PORT=${BMC_PORT:-443}
+
+case "$BMC_MOCK_IMAGE" in *[!A-Za-z0-9._:/@-]*|'') echo "invalid BMC_MOCK_IMAGE" >&2; exit 2 ;; esac
+case "$BMC_HARDWARE_PROFILE" in *[!A-Za-z0-9_-]*|'') echo "invalid BMC_HARDWARE_PROFILE" >&2; exit 2 ;; esac
+case "$BMC_MACHINE_ROLE" in host|dpu) ;; *) echo "invalid BMC_MACHINE_ROLE" >&2; exit 2 ;; esac
+for numeric in "$BMC_INSTANCE_INDEX" "$BMC_DPU_COUNT" "$BMC_DPU_INDEX" "$BMC_PORT"; do
+  case "$numeric" in *[!0-9]*|'') echo "invalid numeric BMC configuration" >&2; exit 2 ;; esac
+done
+
+registry=${BMC_MOCK_IMAGE%%/*}
+case "$registry" in
+  *.*|*:*|localhost)
+    printf '%s\n' '[[registry]]' "location = \"$registry\"" 'insecure = true' \
+      >/etc/containers/registries.conf.d/vm-bmc.conf
+    ;;
+esac
+
+if ! podman image exists "$BMC_MOCK_IMAGE"; then
+  podman pull "$BMC_MOCK_IMAGE"
+fi
+set -- \
+  --port "$BMC_PORT" \
+  --machine-role "$BMC_MACHINE_ROLE" \
+  --state-backend libvirt \
+  --hardware-profile "$BMC_HARDWARE_PROFILE" \
+  --dpu-count "$BMC_DPU_COUNT" \
+  --instance-index "$BMC_INSTANCE_INDEX" \
+  --libvirt-domain power-target \
+  --libvirt-uri vm:///system \
+  --virsh-path /usr/local/libexec/vm-bmc-virsh
+if [ "$BMC_MACHINE_ROLE" = dpu ]; then
+  set -- "$@" --dpu-index "$BMC_DPU_INDEX"
+fi
+
+exec podman run \
+  --rm \
+  --replace \
+  --name vm-bmc-mock \
+  --network host \
+  --security-opt seccomp=unconfined \
+  --volume /usr/local/libexec/vm-bmc-virsh:/usr/local/libexec/vm-bmc-virsh:ro \
+  "$BMC_MOCK_IMAGE" "$@"

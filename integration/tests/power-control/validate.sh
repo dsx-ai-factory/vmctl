@@ -12,11 +12,10 @@ vm() {
   "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" "$@"
 }
 
-power_request() {
-  local machine=$1 payload=$2
-  vm shell "$machine" -- sh -ceu \
-    'printf "%s\n" "$1" | socat STDIO,ignoreeof VSOCK-CONNECT:2:4051' \
-    vm-power-request "$payload"
+virsh_request() {
+  local machine=$1 command=$2
+  vm shell "$machine" -- /usr/local/bin/vm-bmc-virsh \
+    --connect vm:///system "$command" power-target
 }
 
 expect_response() {
@@ -45,25 +44,29 @@ wait_for_new_boot() {
 
 vm stack ps -f "$TEST_DIR/vm.yaml"
 
-state=$(power_request bmc '{"operation":"state"}')
-expect_response 'authorized state query' "$state" '{"power_state":"on"}'
+state=$(virsh_request bmc domstate)
+expect_response 'authorized state query' "$state" 'running'
 
-rejected=$(power_request intruder '{"operation":"state"}')
-expect_response 'unauthorized state query' "$rejected" \
-  '{"error":"BMC peer is not authorized to control a machine"}'
+if rejected=$(virsh_request intruder domstate 2>&1); then
+  printf 'unauthorized virsh-compatible state query unexpectedly succeeded\n' >&2
+  exit 1
+fi
+if [[ "$rejected" != *"BMC peer is not authorized to control a machine"* ]]; then
+  printf 'unauthorized state query returned an unexpected error: %s\n' "$rejected" >&2
+  exit 1
+fi
+printf 'power-control: unauthorized state query passed\n'
 
 initial_boot=$(vm shell target -- cat /proc/sys/kernel/random/boot_id)
-restarted=$(power_request bmc \
-  '{"operation":"apply","action":"ForceRestart"}')
-expect_response 'forced restart' "$restarted" '{"power_state":"on"}'
+restarted=$(virsh_request bmc reset)
+expect_response 'forced restart' "$restarted" ''
 restart_boot=$(wait_for_new_boot "$initial_boot")
 printf 'power-control: forced restart changed the guest boot ID\n'
 
-powered_off=$(power_request bmc \
-  '{"operation":"apply","action":"ForceOff"}')
-expect_response 'forced power off' "$powered_off" '{"power_state":"off"}'
-off_state=$(power_request bmc '{"operation":"state"}')
-expect_response 'powered-off state query' "$off_state" '{"power_state":"off"}'
+powered_off=$(virsh_request bmc destroy)
+expect_response 'forced power off' "$powered_off" ''
+off_state=$(virsh_request bmc domstate)
+expect_response 'powered-off state query' "$off_state" 'shut off'
 target_status=$(vm inspect target)
 if ! grep -Fq '"state": "stopped"' <<<"$target_status"; then
   printf 'forced power off left an unexpected target record:\n%s\n' \
@@ -71,11 +74,11 @@ if ! grep -Fq '"state": "stopped"' <<<"$target_status"; then
   exit 1
 fi
 
-powered_on=$(power_request bmc '{"operation":"apply","action":"On"}')
-expect_response 'power on' "$powered_on" '{"power_state":"on"}'
+powered_on=$(virsh_request bmc start)
+expect_response 'power on' "$powered_on" ''
 power_on_boot=$(wait_for_new_boot "$restart_boot")
 printf 'power-control: power on returned with a new guest boot ID\n'
-on_state=$(power_request bmc '{"operation":"state"}')
-expect_response 'powered-on state query' "$on_state" '{"power_state":"on"}'
+on_state=$(virsh_request bmc domstate)
+expect_response 'powered-on state query' "$on_state" 'running'
 
-printf 'power-control authorized one BMC, rejected an intruder, and verified restart, off, and on.\n'
+printf 'power-control authorized one virsh-compatible BMC, rejected an intruder, and verified restart, off, and on.\n'

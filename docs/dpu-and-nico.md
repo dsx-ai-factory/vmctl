@@ -54,6 +54,14 @@ the writable HBN layout. A deployment-derived child still owns its live site
 trust, OCI payload references, credentials, control-plane defaults, topology,
 and decision to enable those services.
 
+The independent reusable `library/bmc` guest layer installs NICo's real
+`bmc-mock` service packaging and the image-only `vm-bmc-virsh` Go shim. The
+shim implements only `domstate`, `start`, `shutdown`, `destroy`, `reboot`, and
+`reset`, translating them to the existing host-vsock power protocol. It never
+sends a target identity: `vm daemon` derives the only authorized target from
+the caller's CID and `power_target` binding. Boot overrides, virtual media,
+suspend, resume, and NMI are rejected rather than simulated.
+
 ## Acceptance
 
 The recorded checks prove that all twelve VMs and their network attachments
@@ -62,11 +70,11 @@ paired QEMU processes, and a two-host VPC permits hosts 1 and 2 while isolating
 host 3. Detailed build, provisioning, verification, and cleanup commands stay
 with the [example README](../examples/nico-local/README.md).
 
-That behavioral result is accepted, but a clean checkout cannot currently
-rebuild the host-lifecycle and BMC-power VM-lab adapters named by the example.
-The NVUE and flint shim sources are in-tree; existing cached images are not
-reproducible evidence for the two remaining adapters. Their source ownership,
-versioning, and a clean-build acceptance run are tracked in the
+That behavioral result is accepted, and the BMC power boundary is now
+reproducible from the in-tree `library/bmc` source. A clean checkout still
+cannot rebuild the external host-lifecycle VM-lab adapter named by the
+example. Its source ownership, versioning, and a clean-build acceptance run
+are tracked in the
 [NICo adapter roadmap](../TODO/nico-lab-adapter-ownership.md).
 The entire NICo lab is example work built on vm; none of its components,
 adapters, external repositories, or acceptance results are part of the core vm

@@ -25,7 +25,7 @@ not part of the core compatibility promise.
   optional inferred tags, typed build arguments, explicit build-before-up
   behavior, and stack-owned links to existing Ethernet interfaces.
 - Recipe-owned QCOW parents, direct image build arguments, and reusable Ubuntu,
-  DHCP, NAT, and PXE image recipes.
+  BMC, DHCP, DPU, NAT, and PXE image recipes.
 - Apache-2.0 licensing with NVIDIA copyright notices and enforced SPDX headers
   across first-party source and documentation.
 - Executable-owned Debian/Ubuntu host dependency installation with a scoped

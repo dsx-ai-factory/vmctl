@@ -114,6 +114,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - image: bmc
+            test: bmc/redfish-power
           - image: dhcp
             test: dhcp/leases
           - image: dpu

@@ -81,8 +81,10 @@ vms:
         mac: "02:00:00:01:00:04"
     allow_egress: true
     env:
-      NICO_REDFISH_HOST_MAC:
-        value: "02:00:00:01:00:02"
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
 
   nico-local-dpu-bmc-1:
     image: nico-local/bmc
@@ -96,8 +98,10 @@ vms:
         mac: "02:00:00:01:00:01"
     allow_egress: true
     env:
-      NICO_REDFISH_SYSTEM_ID:
-        value: Bluefield
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
 
   nico-local-host-2:
     image: nico-local/node
@@ -155,8 +159,10 @@ vms:
         mac: "02:00:00:02:00:04"
     allow_egress: true
     env:
-      NICO_REDFISH_HOST_MAC:
-        value: "02:00:00:02:00:02"
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
 
   nico-local-dpu-bmc-2:
     image: nico-local/bmc
@@ -170,8 +176,10 @@ vms:
         mac: "02:00:00:02:00:01"
     allow_egress: true
     env:
-      NICO_REDFISH_SYSTEM_ID:
-        value: Bluefield
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
 
   nico-local-host-3:
     image: nico-local/node
@@ -229,8 +237,10 @@ vms:
         mac: "02:00:00:03:00:04"
     allow_egress: true
     env:
-      NICO_REDFISH_HOST_MAC:
-        value: "02:00:00:03:00:02"
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"
 
   nico-local-dpu-bmc-3:
     image: nico-local/bmc
@@ -244,5 +254,7 @@ vms:
         mac: "02:00:00:03:00:01"
     allow_egress: true
     env:
-      NICO_REDFISH_SYSTEM_ID:
-        value: Bluefield
+      BMC_HARDWARE_PROFILE:
+        value: hpe_proliant_dl380a_gen11
+      BMC_DPU_COUNT:
+        value: "1"

@@ -143,7 +143,7 @@ submit requests; the socket is not a cross-user privilege boundary and does
 not grant root capabilities.
 
 Guest-originated BMC power uses a separate host AF_VSOCK listener on port
-`4051`. It accepts the bmc-mock overlay's bounded `state` and `apply` JSON
+`4051`. It accepts the reusable BMC shim's bounded `state` and `apply` JSON
 requests. The kernel-reported peer CID must identify one running BMC with a
 durable UUID-to-UUID `power_target` binding. The request contains no target;
 the broker derives it from that binding and invokes only the allowlisted power

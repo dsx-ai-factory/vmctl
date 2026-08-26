@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [Unit]
-Description=NICo local lab Redfish BMC hardware boundary
-After=network.target
+Description=Redfish BMC simulator with vm power control
+Wants=network-online.target
+After=network-online.target
 
 [Service]
-ExecStart=/usr/local/libexec/vm-nico-run-bmc
+ExecStart=/usr/local/libexec/vm-run-bmc-mock
 Restart=always
 RestartSec=5
 

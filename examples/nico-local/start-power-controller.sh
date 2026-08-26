@@ -22,6 +22,12 @@ STATE_DIR=$(absolute_path "$STATE_DIR")
 
 [ -x "$VM_BIN" ] || { echo "repository-built vm binary is missing: $VM_BIN" >&2; exit 1; }
 
+if systemctl --user is-active --quiet vm-daemon.service &&
+  "$VM_BIN" --state-dir "$STATE_DIR" list -q >/dev/null 2>&1; then
+  echo "vm-daemon.service owns BMC power control on host vsock port $POWER_CONTROLLER_PORT"
+  exit 0
+fi
+
 # Free the compatibility port if an older checkout left the transient
 # controller installed. vm-daemon.service owns this port from now on.
 if [ "$(systemctl --user show "$legacy_unit" --property LoadState --value 2>/dev/null || true)" != not-found ]; then

@@ -22,6 +22,7 @@ vm --state-dir .state image build \
   -t library/ubuntu-26.04-arm64 \
   ./library/roots/ubuntu-26.04-arm64
 
+vm --state-dir .state image build -t library/bmc ./library/bmc
 vm --state-dir .state image build -t library/dhcp ./library/dhcp
 vm --state-dir .state image build -t library/dpu ./library/dpu
 vm --state-dir .state image build -t library/nat ./library/nat
@@ -71,6 +72,7 @@ boot and reapply them on later boots:
 
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
+| `library/bmc` | None until configured by a derived deployment | Supplies the AMD64 `bmc-mock` service boundary and compiled virsh-to-vmd power shim. |
 | `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
@@ -98,7 +100,7 @@ correspondingly slow. For performance, build and run arm64 roles on an arm64
 lab host and x86_64 roles on an amd64 lab host, then pair the managed networks
 that should remain one guest-visible L2. Catalogs remain host-local; use the
 documented image export/import or registry workflow when another host needs an
-image. The current DHCP, NAT, and PXE recipes select the amd64 root; the arm64
+image. The current BMC, DHCP, NAT, and PXE recipes select the amd64 root; the arm64
 root is the parent of `library/dpu`.
 
 The DPU layer packages the NICo agent launcher units and the independent NVUE
@@ -115,6 +117,15 @@ per-machine topology, and service enablement belong to the derived deployment
 image or runtime configuration. The layer makes no readiness claim about
 physical BlueField firmware or acceleration.
 
+The BMC layer packages an inert `bmc-mock` service unit and the independent Go
+shim under [`library/bmc/shims`](bmc/shims). A derived deployment supplies the
+OCI image reference, hardware profile, machine role, instance index, topology,
+and decision to enable the service. The service bind-mounts the static shim
+into the real `bmc-mock` container as its `--virsh-path`. The shim calls vm's
+existing AF_VSOCK power protocol directly and supports the bounded virsh power
+surface only; boot override, virtual media, suspend, resume, and NMI are not
+part of this layer's contract.
+
 On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
 an explicit CPU selection is still honored. The ARM root gives its SSH
@@ -128,7 +139,10 @@ second socat bridge for guest management.
 Library tests belong to the image that owns their contract. Each case contains
 an ordinary `vm.yaml`, an `images` list, and an assertion-focused `test.sh`.
 The shared runner validates and starts the stack, runs the assertions, and
-always tears the stack down:
+always tears the stack down. A case may also provide `prepare.sh` to build a
+test-owned fixture and export its Packer input before stack validation and
+startup. A `requires-power-daemon` marker asks the runner to provide the
+host-wide BMC power listener when the ambient daemon does not already own it:
 
 ```text
 library/pxe/tests/services/
@@ -141,13 +155,20 @@ List and run cases from the repository root:
 
 ```sh
 just test-library-list
+just test-library bmc/redfish-power
 just test-library pxe/services
 just test-library roots/ubuntu-26.04-arm64/boots
 ```
 
 Tests use images already present in `.state` by default. Select another local
-catalog with `VM_LIBRARY_TEST_STATE_DIR`. To pull a missing revision-tagged
-image explicitly from the CI registry, supply the registry inputs and opt in:
+catalog with `VM_LIBRARY_TEST_STATE_DIR`. Set
+`VM_LIBRARY_TEST_KEEP_FAILED=1` to retain a failed stack and its runtime logs
+for diagnosis; clean up that exact stack through `vm stack down` afterward.
+Ephemeral sockets default to a short owner-only directory under `/tmp`; set
+`VM_LIBRARY_TEST_RUNTIME_PARENT` to another short, absolute, owner-writable
+directory when `/tmp` is unsuitable.
+To pull a missing revision-tagged image explicitly from the CI registry,
+supply the registry inputs and opt in:
 
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
@@ -158,6 +179,11 @@ just test-library network-stack
 ```
 
 The root and capability build jobs run their colocated case independently.
+The BMC case derives a fixture image from `library/bmc`, preloads a local
+Redfish contract container, pairs it with an amd64 target, and verifies that an
+authenticated `ForceRestart` changes the target guest's boot ID through the
+production service runner and packaged virsh shim. Production `bmc-mock`
+remains deployment-supplied.
 After all publications succeed, the separate `network-stack` composition case
 proves DHCP, NAT, PXE, DNS, and HTTP interoperability. These checks are library
 acceptance in `.github/workflows/library-acceptance.yml`, not core nested-L1
