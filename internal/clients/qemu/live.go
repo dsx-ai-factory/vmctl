@@ -66,6 +66,7 @@ type Live struct {
 }
 
 var _ Client = (*Live)(nil)
+var _ StartPlanner = (*Live)(nil)
 
 func NewLive(runtimeDir string) *Live {
 	return &Live{
@@ -79,6 +80,35 @@ type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, files []*os.File, args ...string) error {
 	return subprocess.Run(ctx, subprocess.Spec{Operation: "qemu start", Executable: name, Arguments: args, ExtraFiles: files})
+}
+
+func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, error) {
+	if err := ctx.Err(); err != nil {
+		return Runtime{}, err
+	}
+	directoryPath, err := c.plannedMachineRuntimePath(request.ID)
+	if err != nil {
+		return Runtime{}, err
+	}
+	return plannedRuntime(request, directoryPath), nil
+}
+
+func plannedRuntime(request StartRequest, directoryPath string) Runtime {
+	runtime := Runtime{
+		PIDFile: filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
+		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
+	}
+	if SupportsNetworkHotplug(request) {
+		runtime.NetworkTopologyVersion = NetworkTopologyVersion
+		runtime.MaxNICSlots = request.MaxNICSlots
+		if runtime.MaxNICSlots == 0 {
+			runtime.MaxNICSlots = 8
+		}
+	}
+	if request.GuestAgent {
+		runtime.GuestAgentPath = filepath.Join(directoryPath, "guest-agent.sock")
+	}
+	return runtime
 }
 
 func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, returnErr error) {
@@ -109,11 +139,8 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if c.Now != nil {
 		now = c.Now
 	}
-	runtime := Runtime{
-		PIDFile: filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
-		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
-		BootID: strconv.FormatInt(now().UTC().UnixNano(), 36),
-	}
+	runtime := plannedRuntime(request, directoryPath)
+	runtime.BootID = strconv.FormatInt(now().UTC().UnixNano(), 36)
 	process := c.Process
 	if process == nil {
 		process = osProcess{}
@@ -127,16 +154,6 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			return runtime, err
 		}
 		return runtime, nil
-	}
-	if SupportsNetworkHotplug(request) {
-		runtime.NetworkTopologyVersion = NetworkTopologyVersion
-		runtime.MaxNICSlots = request.MaxNICSlots
-		if runtime.MaxNICSlots == 0 {
-			runtime.MaxNICSlots = 8
-		}
-	}
-	if request.GuestAgent {
-		runtime.GuestAgentPath = filepath.Join(directoryPath, "guest-agent.sock")
 	}
 	if err := removeStartArtifacts(ctx, directory, directoryPath, request.GuestAgent); err != nil {
 		return Runtime{}, err

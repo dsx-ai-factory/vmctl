@@ -93,6 +93,38 @@ func argumentValue(arguments []string, name string) string {
 	return ""
 }
 
+func TestPlanStartValidatesWithoutCreatingRuntimeDirectory(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(parent, "vm")
+	client := &Live{RuntimeDir: runtimeDir}
+	runtime, err := client.PlanStart(t.Context(), StartRequest{ID: "machine-id", Architecture: "x86_64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.PIDFile != filepath.Join(runtimeDir, "machine-id", "qemu.pid") || runtime.QMPPath != filepath.Join(runtimeDir, "machine-id", "qmp.sock") {
+		t.Fatalf("planned runtime = %#v", runtime)
+	}
+	if _, err := os.Stat(runtimeDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("PlanStart created or could not inspect runtime directory: %v", err)
+	}
+}
+
+func TestPlanStartRejectsUnsafeRuntimeParent(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	client := &Live{RuntimeDir: filepath.Join(parent, "vm")}
+	_, err := client.PlanStart(t.Context(), StartRequest{ID: "machine-id", Architecture: "x86_64"})
+	want := "validate-runtime-directory " + parent + ": directory permissions are 0755; expected 0700"
+	if err == nil || err.Error() != want || !errors.Is(err, ErrUnsafeRuntimeDirectory) {
+		t.Fatalf("PlanStart() error = %q, want %q", err, want)
+	}
+}
+
 func TestStartAdoptsMatchingLiveRuntimeBeforeRemovingArtifacts(t *testing.T) {
 	parent := t.TempDir()
 	if err := os.Chmod(parent, 0o700); err != nil {

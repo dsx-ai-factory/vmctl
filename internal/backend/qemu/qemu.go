@@ -31,6 +31,28 @@ func New(runtimeDir string) *Backend {
 
 func NewWithClient(client toolqemu.Client) *Backend { return &Backend{Client: client} }
 
+func (b *Backend) PrepareStart(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
+	planner, ok := b.tool().(toolqemu.StartPlanner)
+	if !ok {
+		return nil, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine runtime launch cannot be prepared",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "use a QEMU runtime that supports durable launch preparation",
+		}
+	}
+	runtime, err := planner.PlanStart(ctx, startRequest(machine, attachment, options))
+	if err != nil {
+		return nil, startDiagnostic(machine, err)
+	}
+	prepared := runtimeResult(runtime, attachment)
+	if prepared != nil {
+		for index := range prepared.NICs {
+			prepared.NICs[index].Phase = domain.RuntimeNICPrepared
+		}
+	}
+	return prepared, nil
+}
+
 type serialClient interface {
 	OpenSerial(toolqemu.Target) (io.ReadCloser, error)
 }

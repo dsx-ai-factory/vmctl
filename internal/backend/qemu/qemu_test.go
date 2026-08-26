@@ -34,6 +34,38 @@ func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {
 	}
 }
 
+func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *testing.T) {
+	client := qemudry.New(t.TempDir())
+	backend := NewWithClient(client)
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
+		NICs: []domain.MachineNIC{{AttachmentID: "network-id", NetworkID: "network-id", Slot: 0}},
+	}
+	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{
+		AttachmentID: "network-id", Slot: 0, NetworkID: "network-id", Tap: "vmtap0", NamespacePID: 41,
+	}}}
+	prepared, err := backend.PrepareStart(t.Context(), machine, attachment, vmbackend.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared == nil || prepared.PIDFile == "" || prepared.QMPPath == "" || prepared.PID != 0 || prepared.ProcessStartTime != 0 || prepared.HostBootID != "" || prepared.BootID != "" {
+		t.Fatalf("prepared runtime = %#v, want durable locators without process or boot identity", prepared)
+	}
+	if len(prepared.NICs) != 1 || prepared.NICs[0].Phase != domain.RuntimeNICPrepared {
+		t.Fatalf("prepared runtime NICs = %#v", prepared.NICs)
+	}
+	started, err := backend.Start(t.Context(), machine, attachment, vmbackend.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started == nil || started.PIDFile != prepared.PIDFile || started.QMPPath != prepared.QMPPath || started.PID == 0 || started.ProcessStartTime == 0 || started.HostBootID == "" || started.BootID == "" {
+		t.Fatalf("started runtime = %#v, prepared = %#v", started, prepared)
+	}
+	if len(started.NICs) != 1 || started.NICs[0].Phase != domain.RuntimeNICAttached {
+		t.Fatalf("started runtime NICs = %#v", started.NICs)
+	}
+}
+
 func TestQEMUStartErrorHidesRawLog(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "qemu.log")
 	if err := os.WriteFile(logPath, []byte("earlier detail\nqemu-system: failed to open /dev/example: Permission denied\n"), 0o600); err != nil {

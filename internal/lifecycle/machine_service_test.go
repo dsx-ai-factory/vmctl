@@ -13,6 +13,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -50,6 +51,139 @@ type concurrentStartBackend struct {
 	stopCalls    int
 	startEntered chan struct{}
 	releaseStart chan struct{}
+}
+
+type pendingRuntimeBackend struct {
+	fakeBackend
+	startEntered chan struct{}
+	releaseStart chan struct{}
+}
+
+func (b *pendingRuntimeBackend) PrepareStart(_ context.Context, _ domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
+	return &domain.Runtime{
+		PIDFile: "/runtime/pending/qemu.pid",
+		QMPPath: "/runtime/pending/qmp.sock",
+		LogPath: "/runtime/pending/qemu.log",
+	}, nil
+}
+
+func (b *pendingRuntimeBackend) Start(_ context.Context, _ domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
+	close(b.startEntered)
+	<-b.releaseStart
+	return &domain.Runtime{
+		PIDFile:          "/runtime/pending/qemu.pid",
+		PID:              4242,
+		ProcessStartTime: 73,
+		HostBootID:       "host-boot",
+		QMPPath:          "/runtime/pending/qmp.sock",
+		LogPath:          "/runtime/pending/qemu.log",
+		BootID:           "guest-boot",
+	}, nil
+}
+
+func TestStartPersistsPendingRuntimeBeforeLaunch(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "pending-machine", Name: "node", State: domain.MachineStopped}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &pendingRuntimeBackend{startEntered: make(chan struct{}), releaseStart: make(chan struct{})}
+	service := NewMachineService(store, nil, runtime, nil)
+
+	type result struct {
+		machine domain.Machine
+		err     error
+	}
+	completed := make(chan result, 1)
+	go func() {
+		started, err := service.Start(t.Context(), machine.ID)
+		completed <- result{machine: started, err: err}
+	}()
+	select {
+	case <-runtime.startEntered:
+	case <-time.After(time.Second):
+		t.Fatal("machine start did not reach the runtime")
+	}
+	pending, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.State != domain.MachineStopped || pending.Runtime == nil || pending.Runtime.PIDFile != "/runtime/pending/qemu.pid" || pending.Runtime.PID != 0 {
+		t.Fatalf("pending machine = %#v, want stopped machine with incomplete durable runtime locator", pending)
+	}
+	close(runtime.releaseStart)
+	select {
+	case result := <-completed:
+		if result.err != nil || result.machine.State != domain.MachineRunning || result.machine.Runtime == nil || result.machine.Runtime.PID != 4242 {
+			t.Fatalf("Start() = %#v, %v", result.machine, result.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("machine start did not complete")
+	}
+}
+
+type livePendingRuntimeObserver struct{}
+
+func (livePendingRuntimeObserver) Alive(context.Context, domain.Machine) (bool, error) {
+	return true, nil
+}
+
+func (livePendingRuntimeObserver) RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error) {
+	return domain.ProcessIdentity{PID: 4242, StartTime: 73, HostBootID: "host-boot"}, true, nil
+}
+
+func TestReconcileWaitsForActiveStartToPromotePendingRuntime(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "pending-machine", Name: "node", State: domain.MachineStopped}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &pendingRuntimeBackend{startEntered: make(chan struct{}), releaseStart: make(chan struct{})}
+	service := NewMachineService(store, nil, runtime, nil)
+	startDone := make(chan error, 1)
+	go func() {
+		_, err := service.Start(t.Context(), machine.ID)
+		startDone <- err
+	}()
+	select {
+	case <-runtime.startEntered:
+	case <-time.After(time.Second):
+		t.Fatal("machine start did not reach the runtime")
+	}
+
+	reconcileDone := make(chan error, 1)
+	go func() {
+		reconcileDone <- reconcile.New(store, nil, livePendingRuntimeObserver{}).Reconcile(t.Context())
+	}()
+	select {
+	case err := <-reconcileDone:
+		t.Fatalf("reconciliation completed before the active start released its machine claim: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(runtime.releaseStart)
+	select {
+	case err := <-startDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("machine start did not complete")
+	}
+	select {
+	case err := <-reconcileDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("reconciliation did not resume after machine start completed")
+	}
+	stored, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.MachineRunning || stored.Runtime == nil || stored.Runtime.PID != 4242 {
+		t.Fatalf("stored machine = %#v, want promoted running runtime", stored)
+	}
 }
 
 func (b *concurrentStartBackend) Start(_ context.Context, _ domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
