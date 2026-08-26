@@ -6,11 +6,11 @@ package reconcile
 import (
 	"context"
 
-	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/network"
-	"github.com/awrenn/vm/internal/state"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type RuntimeAlive func(domain.Machine) (bool, error)

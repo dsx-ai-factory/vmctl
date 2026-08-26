@@ -7,8 +7,8 @@ import (
 	"context"
 	"sort"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 // Down validates stack ownership and network dependencies, then stops and

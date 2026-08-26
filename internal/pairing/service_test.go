@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type endpointCheckFunc func(netip.AddrPort) error

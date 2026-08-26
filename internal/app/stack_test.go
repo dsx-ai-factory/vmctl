@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	vmstack "github.com/awrenn/vm/internal/stack"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func TestStackStopAllowsSoftwareEmulatedShutdown(t *testing.T) {

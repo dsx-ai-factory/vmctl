@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/backend"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	vmnetwork "github.com/awrenn/vm/internal/network"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type privilegeFailingNetwork struct{}

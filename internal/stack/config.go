@@ -18,12 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/awrenn/vm/internal/architecture"
-	vmbuild "github.com/awrenn/vm/internal/build"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/guestenv"
-	vmimage "github.com/awrenn/vm/internal/image"
-	vmprobe "github.com/awrenn/vm/internal/probe"
+	"github.com/nvidia-dev/vmctl/internal/architecture"
+	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/guestenv"
+	vmimage "github.com/nvidia-dev/vmctl/internal/image"
+	vmprobe "github.com/nvidia-dev/vmctl/internal/probe"
 	"gopkg.in/yaml.v3"
 )
 

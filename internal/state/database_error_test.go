@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 func TestStateReadErrorUsesTypedDecodeClassification(t *testing.T) {

@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	vmbackend "github.com/awrenn/vm/internal/backend"
-	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
-	qemudry "github.com/awrenn/vm/internal/clients/qemu/dryrun"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/subprocess"
+	vmbackend "github.com/nvidia-dev/vmctl/internal/backend"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {

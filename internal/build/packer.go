@@ -16,11 +16,11 @@ import (
 	"strconv"
 	"strings"
 
-	toolpacker "github.com/awrenn/vm/internal/clients/packer"
-	"github.com/awrenn/vm/internal/clients/qemuimg"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/probe"
+	toolpacker "github.com/nvidia-dev/vmctl/internal/clients/packer"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/probe"
 )
 
 const Entrypoint = toolpacker.Entrypoint

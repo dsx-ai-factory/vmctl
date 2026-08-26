@@ -10,9 +10,9 @@ import (
 	"reflect"
 	"strconv"
 
-	"github.com/awrenn/vm/internal/backend"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 var (

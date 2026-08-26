@@ -11,9 +11,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/cli"
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/cli"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 func main() {

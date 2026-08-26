@@ -56,7 +56,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-readonly package="github.com/awrenn/vm/internal/buildinfo"
+readonly package="github.com/nvidia-dev/vmctl/internal/buildinfo"
 readonly ldflags="-s -w -X ${package}.Version=${VERSION} -X ${package}.Revision=${REVISION} -X ${package}.BuildTime=${BUILD_TIME} -X ${package}.Dirty=${DIRTY}"
 
 for arch in amd64 arm64; do

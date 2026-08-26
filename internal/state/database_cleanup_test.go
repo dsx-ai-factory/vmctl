@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 var errDatabaseDriverClose = errors.New("database driver close failed")

@@ -9,10 +9,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/awrenn/vm/internal/action"
-	toolqemuimg "github.com/awrenn/vm/internal/clients/qemuimg"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	toolqemuimg "github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 type Cloner interface {

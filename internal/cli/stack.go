@@ -13,9 +13,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/diagnostic"
-	vmstack "github.com/awrenn/vm/internal/stack"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 )
 
 type stackOptions struct {

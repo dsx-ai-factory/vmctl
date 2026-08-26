@@ -16,10 +16,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/pairing"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/pairing"
 )
 
 func (c *CLI) networkPair(_ context.Context, args []string) int {

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/awrenn/vm/internal/architecture"
+	"github.com/nvidia-dev/vmctl/internal/architecture"
 )
 
 func command(request StartRequest, qemuRuntime Runtime) (string, []string, error) {

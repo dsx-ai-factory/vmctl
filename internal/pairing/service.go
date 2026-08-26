@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 	"golang.org/x/sys/unix"
 )
 

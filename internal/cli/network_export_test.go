@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/domain"
-	vmnetwork "github.com/awrenn/vm/internal/network"
-	vmstack "github.com/awrenn/vm/internal/stack"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
+	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type fakeExportManager struct {

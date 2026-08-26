@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func TestMachineNetworkAttachResolvesAndNormalizesIntent(t *testing.T) {

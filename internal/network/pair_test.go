@@ -13,13 +13,13 @@ import (
 	"testing"
 	"time"
 
-	toolip "github.com/awrenn/vm/internal/clients/ip"
-	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
-	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
-	wgdry "github.com/awrenn/vm/internal/clients/wireguard/dryrun"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/state"
-	"github.com/awrenn/vm/internal/subprocess"
+	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
+	ipdry "github.com/nvidia-dev/vmctl/internal/clients/ip/dryrun"
+	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
+	wgdry "github.com/nvidia-dev/vmctl/internal/clients/wireguard/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 func dryPairRuntime(store *state.Store, client *ipdry.Client) (*PairRuntime, *wgdry.Client) {

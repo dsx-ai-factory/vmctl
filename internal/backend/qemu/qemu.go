@@ -14,11 +14,11 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/backend"
-	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/backend"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 type Backend struct {

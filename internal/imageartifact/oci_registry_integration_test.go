@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/imageartifact"
-	"github.com/awrenn/vm/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 const (

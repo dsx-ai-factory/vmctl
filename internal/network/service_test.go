@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 const testNetworkID = "aa000000-0000-4000-8000-000000000000"

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
+	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
 )
 
 func TestClientRecordsSessionsAndOutcomes(t *testing.T) {

@@ -6,8 +6,8 @@ package app
 import (
 	"testing"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func TestRuntimeFactoryScopesMachineServiceToStore(t *testing.T) {

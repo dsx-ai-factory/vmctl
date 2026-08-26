@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 type Live struct{}

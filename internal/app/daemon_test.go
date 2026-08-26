@@ -7,7 +7,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/awrenn/vm/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
 func TestDaemonServiceDispatchesNamedOperations(t *testing.T) {

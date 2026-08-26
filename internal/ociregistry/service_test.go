@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"

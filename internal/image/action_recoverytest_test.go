@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identity"
-	"github.com/awrenn/vm/internal/recoverymatrix"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identity"
+	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type buildRecoveryFixture struct {

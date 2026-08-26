@@ -5,8 +5,10 @@ package buildinfo
 
 import "strings"
 
+const developmentVersion = "1.0.0-dev"
+
 var (
-	Version   = "1.0.0"
+	Version   = developmentVersion
 	Revision  = "unknown"
 	BuildTime = "unknown"
 	Dirty     = "unknown"

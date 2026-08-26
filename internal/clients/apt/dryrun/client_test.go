@@ -8,7 +8,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/clients/apt"
+	"github.com/nvidia-dev/vmctl/internal/clients/apt"
 )
 
 func TestUnavailableReturnsUnsupportedOSSentinel(t *testing.T) {

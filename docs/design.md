@@ -295,7 +295,7 @@ input acquisition, confirmation, conversion to those requests, rendering, and
 exit-status mapping. Application packages never import `internal/cli` or an
 urfave command type.
 
-Machine creation is the first migrated vertical slice. Its application
+Machine creation was the first migrated vertical slice. Its application
 service resolves selected images and networks, generates identity and creation
 time, normalizes NIC intent, resolves the canonical machine specification, and
 invokes the lifecycle mutation. The CLI reads any selected probe override
@@ -303,9 +303,9 @@ file, converts flags into the typed request, calls the capability, and renders
 the returned machine ID. Machine listing, cloning, lifecycle transitions, and
 multi-target destruction follow the same boundary; partial destruction results
 are returned with an error so the CLI can render every completed target before
-the terminal diagnostic. During the incremental migration, the runtime exposes
-its store only for legacy CLI commands that do not yet have named application
-capabilities.
+the terminal diagnostic. Stateful CLI handlers use named application
+capabilities; the runtime keeps its shared store private to application and
+resource-service composition.
 
 Saved configuration remains authoritative intent while process, kernel, peer,
 and probe observations are independently derived. Multi-resource stack and

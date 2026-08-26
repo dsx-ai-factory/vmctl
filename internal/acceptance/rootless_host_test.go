@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	vmbackend "github.com/awrenn/vm/internal/backend"
-	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
-	"github.com/awrenn/vm/internal/domain"
-	vmnetwork "github.com/awrenn/vm/internal/network"
-	"github.com/awrenn/vm/internal/state"
+	vmbackend "github.com/nvidia-dev/vmctl/internal/backend"
+	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func TestRootlessQEMUsUsePerNetworkNamespaces(t *testing.T) {

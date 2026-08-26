@@ -7,9 +7,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/pairing"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/pairing"
 )
 
 const pairRemoveTimeout = 30 * time.Second

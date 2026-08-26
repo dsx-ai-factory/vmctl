@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/clients/qemu"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemu"
 )
 
 type EffectPoint string

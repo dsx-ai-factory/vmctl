@@ -8,8 +8,8 @@ package identity
 import (
 	"testing"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/recoverymatrix"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 )
 
 func TestEnsureConvergesWhenPrivateKeyPublicationAcknowledgementIsLost(t *testing.T) {

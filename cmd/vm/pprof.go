@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/awrenn/vm/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
 const (

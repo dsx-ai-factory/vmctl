@@ -7,14 +7,14 @@ import (
 	"context"
 	"time"
 
-	"github.com/awrenn/vm/internal/backend"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/lifecycle"
-	"github.com/awrenn/vm/internal/machinespec"
-	"github.com/awrenn/vm/internal/probe"
-	"github.com/awrenn/vm/internal/vsock"
+	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/machinespec"
+	"github.com/nvidia-dev/vmctl/internal/probe"
+	"github.com/nvidia-dev/vmctl/internal/vsock"
 )
 
 const machineRunTimeout = 2 * time.Minute

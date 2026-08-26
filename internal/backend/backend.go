@@ -7,7 +7,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 type VM interface {

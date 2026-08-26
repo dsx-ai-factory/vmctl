@@ -14,10 +14,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/awrenn/vm/internal/action"
-	toolloginctl "github.com/awrenn/vm/internal/clients/loginctl"
-	toolsystemd "github.com/awrenn/vm/internal/clients/systemd"
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	toolloginctl "github.com/nvidia-dev/vmctl/internal/clients/loginctl"
+	toolsystemd "github.com/nvidia-dev/vmctl/internal/clients/systemd"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 const ServiceName = "vm-daemon.service"

@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/clients/qemuimg"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
 )
 
 func TestClientRecordsArtifactsAndSemanticActions(t *testing.T) {

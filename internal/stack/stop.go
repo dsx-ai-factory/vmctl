@@ -7,8 +7,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 )
 
 // Stop validates the selected stack machines, then stops the running machines

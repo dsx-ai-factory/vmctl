@@ -8,8 +8,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/network"
 )
 
 func TestNetworkCreateForwardsIntentWithDeadline(t *testing.T) {

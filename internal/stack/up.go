@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"reflect"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/lifecycle"
-	"github.com/awrenn/vm/internal/machinespec"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/machinespec"
 )
 
 // Up validates the resolved stack inputs, creates missing networks and

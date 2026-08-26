@@ -9,10 +9,11 @@ This directory contains accepted product and engineering contracts. Runnable
 example-specific instructions stay beside their examples, and work not yet
 implemented and accepted belongs in the [roadmap](../TODO/README.md).
 
-The source currently prints version `1.0.0`, is Apache-2.0 licensed, and has
-defined compatibility, artifact, and provenance contracts. It remains a
-development version until one exact prerelease revision completes the clean-host
-qualification and is published. The remaining release gates are explicit in the
+Checkout builds print version `1.0.0-dev`, are Apache-2.0 licensed, and have
+defined compatibility, artifact, and provenance contracts. Release builds
+replace that marker with the exact tag version. One prerelease revision must
+still complete clean-host qualification before publication; the remaining gates
+are explicit in the
 [release and compatibility plan](../TODO/release-and-compatibility.md).
 
 ## Lab and resource model

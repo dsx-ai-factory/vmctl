@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	internalerrors "github.com/awrenn/vm/internal/errors"
+	internalerrors "github.com/nvidia-dev/vmctl/internal/errors"
 )
 
 type rejectingWriter struct{ err error }

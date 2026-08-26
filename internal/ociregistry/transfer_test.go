@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	vmimage "github.com/awrenn/vm/internal/image"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmimage "github.com/nvidia-dev/vmctl/internal/image"
+	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/google/go-containerregistry/pkg/name"
 	registryserver "github.com/google/go-containerregistry/pkg/registry"
 )

@@ -12,11 +12,11 @@ import (
 	"strings"
 	"testing"
 
-	toolpacker "github.com/awrenn/vm/internal/clients/packer"
-	packerdry "github.com/awrenn/vm/internal/clients/packer/dryrun"
-	"github.com/awrenn/vm/internal/clients/qemuimg"
-	qemuimgdry "github.com/awrenn/vm/internal/clients/qemuimg/dryrun"
-	"github.com/awrenn/vm/internal/domain"
+	toolpacker "github.com/nvidia-dev/vmctl/internal/clients/packer"
+	packerdry "github.com/nvidia-dev/vmctl/internal/clients/packer/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	qemuimgdry "github.com/nvidia-dev/vmctl/internal/clients/qemuimg/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func packerForArtifact(artifact toolpacker.Artifact) Packer {

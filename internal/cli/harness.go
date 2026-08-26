@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/projectconfig"
-	"github.com/awrenn/vm/internal/state"
-	"github.com/awrenn/vm/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/projectconfig"
+	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 	urfavecli "github.com/urfave/cli/v3"
 )
 

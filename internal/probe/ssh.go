@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"time"
 
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identity"
+	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identity"
 )
 
 type Dialer interface {

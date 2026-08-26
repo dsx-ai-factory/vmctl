@@ -75,7 +75,7 @@ func TestThirdPartyProcessBoundariesDoNotExpand(t *testing.T) {
 	firstParty := map[string]map[string]bool{
 		"internal/vmd/server.go": {"os/exec": true},
 	}
-	guarded := map[string]bool{"github.com/awrenn/vm/internal/subprocess": true}
+	guarded := map[string]bool{"github.com/nvidia-dev/vmctl/internal/subprocess": true}
 	seen := make(map[string]map[string]bool)
 	var violations []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {

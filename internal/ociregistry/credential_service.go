@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 const maximumRegistrySecretSize = 64 << 10

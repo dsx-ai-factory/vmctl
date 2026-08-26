@@ -4,7 +4,7 @@
 // Package dryrun provides deterministic host executable observations.
 package dryrun
 
-import "github.com/awrenn/vm/internal/hostcheck"
+import "github.com/nvidia-dev/vmctl/internal/hostcheck"
 
 type Client struct{ ChecksValue []hostcheck.Check }
 

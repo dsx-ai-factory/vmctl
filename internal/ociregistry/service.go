@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"

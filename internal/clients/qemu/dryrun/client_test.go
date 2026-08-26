@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/clients/qemu"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemu"
 )
 
 func TestClientMaintainsRuntimeAndPortState(t *testing.T) {

@@ -13,14 +13,14 @@ import (
 	"testing"
 	"time"
 
-	qemubackend "github.com/awrenn/vm/internal/backend/qemu"
-	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
-	qemudry "github.com/awrenn/vm/internal/clients/qemu/dryrun"
-	qemuimgdry "github.com/awrenn/vm/internal/clients/qemuimg/dryrun"
-	"github.com/awrenn/vm/internal/disk"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/recoverymatrix"
-	"github.com/awrenn/vm/internal/state"
+	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
+	qemuimgdry "github.com/nvidia-dev/vmctl/internal/clients/qemuimg/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/disk"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 const recoveryMachineID = "bb000000-0000-4000-8000-000000000020"

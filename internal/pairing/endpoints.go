@@ -15,7 +15,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 type EndpointCandidate struct {

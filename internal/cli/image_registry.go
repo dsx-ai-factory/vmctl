@@ -7,9 +7,9 @@ import (
 	"context"
 	"strings"
 
-	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/ociregistry"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 )
 
 func (c *CLI) imageLogin(ctx context.Context, args []string, username string, passwordStdin bool) int {

@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 var yamlLocationPattern = regexp.MustCompile(`(?m)^\s*(?:yaml:\s*)?line ([0-9]+)(?:, column ([0-9]+))?:\s*(.+)$`)

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/clients/qemuimg"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type bundleLayerInspector struct {

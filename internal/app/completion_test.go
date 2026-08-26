@@ -7,7 +7,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func TestCompletionServiceReturnsRawResourceSnapshots(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/awrenn/vm/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/action"
 )
 
 const MaximumDiscoveryDepth = 3

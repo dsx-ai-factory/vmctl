@@ -11,10 +11,10 @@ import (
 	"syscall"
 	"time"
 
-	toolip "github.com/awrenn/vm/internal/clients/ip"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/macaddr"
+	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/macaddr"
 )
 
 type ExportRuntime struct {

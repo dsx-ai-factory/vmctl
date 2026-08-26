@@ -8,8 +8,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func testPublication(host, guest int) domain.PortPublication {

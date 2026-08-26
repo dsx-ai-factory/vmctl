@@ -13,8 +13,8 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 type commandRunner interface {

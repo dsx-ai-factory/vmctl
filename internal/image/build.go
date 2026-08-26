@@ -12,10 +12,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 )
 
 var imageBuildArgumentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

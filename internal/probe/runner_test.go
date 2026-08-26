@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
-	sshdry "github.com/awrenn/vm/internal/clients/ssh/dryrun"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
+	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
+	sshdry "github.com/nvidia-dev/vmctl/internal/clients/ssh/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 type fakeProvider struct {

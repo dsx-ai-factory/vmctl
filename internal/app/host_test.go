@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/awrenn/vm/internal/host"
+	"github.com/nvidia-dev/vmctl/internal/host"
 )
 
 func TestHostServiceTranslatesTypedRequestsAndPartialInspection(t *testing.T) {

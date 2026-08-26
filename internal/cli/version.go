@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/awrenn/vm/internal/buildinfo"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/imageartifact"
-	"github.com/awrenn/vm/internal/pairing"
-	"github.com/awrenn/vm/internal/stack"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/buildinfo"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/pairing"
+	"github.com/nvidia-dev/vmctl/internal/stack"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type supportedFormats struct {

@@ -6,9 +6,9 @@ package vmworker
 import (
 	"context"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 const childEnvironment = "VM_DAEMON_CHILD=1"

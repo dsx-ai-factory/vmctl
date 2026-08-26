@@ -13,13 +13,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/machinespec"
-	"github.com/awrenn/vm/internal/network"
-	vmstack "github.com/awrenn/vm/internal/stack"
-	"github.com/awrenn/vm/internal/vsock"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/machinespec"
+	"github.com/nvidia-dev/vmctl/internal/network"
+	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
+	"github.com/nvidia-dev/vmctl/internal/vsock"
 )
 
 type BuildStack func(context.Context, StackBuildRequest) (StackBuildResponse, error)

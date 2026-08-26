@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 func (c *Live) EnsureWireGuardLink(ctx context.Context, pid int, link WireGuardLink) error {

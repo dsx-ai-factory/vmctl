@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
-	toolwireguard "github.com/awrenn/vm/internal/clients/wireguard"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
+	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 type PairRuntime struct {

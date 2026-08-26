@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/awrenn/vm/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 type recordingRunner struct {

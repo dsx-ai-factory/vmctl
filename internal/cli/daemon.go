@@ -6,8 +6,8 @@ package cli
 import (
 	"context"
 
-	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 func (c *CLI) daemonApplicationService() app.DaemonService {

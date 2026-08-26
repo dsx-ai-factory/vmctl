@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/clients/wireguard"
+	"github.com/nvidia-dev/vmctl/internal/clients/wireguard"
 )
 
 func TestClientModelsConfigureObserveRemoveLifecycle(t *testing.T) {

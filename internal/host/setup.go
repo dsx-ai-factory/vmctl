@@ -15,14 +15,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/awrenn/vm/internal/action"
-	toolacl "github.com/awrenn/vm/internal/clients/acl"
-	toolapparmor "github.com/awrenn/vm/internal/clients/apparmor"
-	toolapt "github.com/awrenn/vm/internal/clients/apt"
-	toolaptrepository "github.com/awrenn/vm/internal/clients/aptrepository"
-	toolmodule "github.com/awrenn/vm/internal/clients/module"
-	tooludev "github.com/awrenn/vm/internal/clients/udev"
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	toolacl "github.com/nvidia-dev/vmctl/internal/clients/acl"
+	toolapparmor "github.com/nvidia-dev/vmctl/internal/clients/apparmor"
+	toolapt "github.com/nvidia-dev/vmctl/internal/clients/apt"
+	toolaptrepository "github.com/nvidia-dev/vmctl/internal/clients/aptrepository"
+	toolmodule "github.com/nvidia-dev/vmctl/internal/clients/module"
+	tooludev "github.com/nvidia-dev/vmctl/internal/clients/udev"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 var RuntimePackages = []string{

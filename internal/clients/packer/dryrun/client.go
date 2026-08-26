@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/clients/packer"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/clients/packer"
 )
 
 type EffectPoint string

@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 )
 
 func resourceLookupError(resource, target, idKind, listCommand string, err error) error {

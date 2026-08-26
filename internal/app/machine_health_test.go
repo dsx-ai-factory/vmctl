@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func TestMachineHealthReturnsOrderedTypedResults(t *testing.T) {

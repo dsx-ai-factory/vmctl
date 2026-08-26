@@ -8,8 +8,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type recordingNetwork struct{ released []domain.NetworkAttachment }

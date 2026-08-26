@@ -7,9 +7,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/clients/qemuimg"
-	qemuimgdry "github.com/awrenn/vm/internal/clients/qemuimg/dryrun"
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	qemuimgdry "github.com/nvidia-dev/vmctl/internal/clients/qemuimg/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func TestCloneCreatesQCOW2Overlay(t *testing.T) {

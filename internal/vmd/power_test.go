@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	clientvsock "github.com/awrenn/vm/internal/clients/vsock"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/state"
+	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 type fixedStateRegistry struct{ directories []string }

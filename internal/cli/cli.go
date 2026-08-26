@@ -15,14 +15,14 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/buildinfo"
-	toolip "github.com/awrenn/vm/internal/clients/ip"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/projectconfig"
-	"github.com/awrenn/vm/internal/state"
-	"github.com/awrenn/vm/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/buildinfo"
+	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/projectconfig"
+	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
 type CLI struct {

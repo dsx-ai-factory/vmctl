@@ -17,11 +17,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 )
 
 // PublishImage copies a completed builder artifact into immutable state-owned

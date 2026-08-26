@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"golang.org/x/sys/unix"
 	"modernc.org/sqlite"
 )

@@ -27,12 +27,11 @@ Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) to build a three-VM
 Ubuntu lab from reusable images, exercise its lifecycle, and extend its
 guest-visible network across two hosts.
 
-The source tree currently identifies the CLI as `1.0.0`, but no supported
-public release has been cut yet. The core compatibility policy, reproducible
-release archives, and provenance workflow are now defined; final qualification
-remains tracked in the [release roadmap](TODO/release-and-compatibility.md).
-Until a release is published, treat `1.0.0` as a development version rather
-than a compatibility guarantee.
+Checkout builds identify the CLI as `1.0.0-dev`; no supported public release
+has been cut yet. Release builds replace that marker with the exact tag version.
+The core compatibility policy, reproducible release archives, and provenance
+workflow are now defined; final qualification remains tracked in the
+[release roadmap](TODO/release-and-compatibility.md).
 
 The project is licensed under the [Apache License 2.0](LICENSE). First-party
 source and documentation carry SPDX identifiers, enforced by

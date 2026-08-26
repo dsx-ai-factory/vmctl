@@ -15,12 +15,12 @@ import (
 	"sync"
 	"time"
 
-	clientvmworker "github.com/awrenn/vm/internal/clients/vmworker"
-	clientvsock "github.com/awrenn/vm/internal/clients/vsock"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/state"
+	clientvmworker "github.com/nvidia-dev/vmctl/internal/clients/vmworker"
+	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 const (

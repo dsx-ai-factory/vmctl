@@ -1,4 +1,4 @@
-module github.com/awrenn/vm
+module github.com/nvidia-dev/vmctl
 
 go 1.26.0
 

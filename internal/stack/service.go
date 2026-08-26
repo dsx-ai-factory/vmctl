@@ -10,11 +10,11 @@ import (
 	"sort"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/machinespec"
-	vmnetwork "github.com/awrenn/vm/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/machinespec"
+	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
 )
 
 var ErrStackChanged = errors.New("stack changed during operation")

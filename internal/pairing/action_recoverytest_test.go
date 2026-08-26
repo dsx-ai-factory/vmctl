@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/recoverymatrix"
-	"github.com/awrenn/vm/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func TestOfferRemovesKeyWhenPublicationAcknowledgementIsLost(t *testing.T) {

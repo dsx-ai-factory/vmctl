@@ -6,7 +6,7 @@ package machinespec
 import (
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func TestFirstMachineDifferenceCoversPersistedDesiredFields(t *testing.T) {

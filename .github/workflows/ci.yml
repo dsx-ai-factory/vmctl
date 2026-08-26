@@ -41,6 +41,9 @@ jobs:
       - name: Check workflow tool bootstraps
         run: ./scripts/check-workflow-tool-bootstrap.sh
 
+      - name: Check source consistency
+        run: ./scripts/check-source-consistency.sh
+
       - name: Check release publication arguments
         run: ./scripts/check-release-publish.sh
 

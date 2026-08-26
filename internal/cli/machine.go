@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/awrenn/vm/internal/app"
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	vmprobe "github.com/awrenn/vm/internal/probe"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmprobe "github.com/nvidia-dev/vmctl/internal/probe"
 )
 
 type runOptions struct {

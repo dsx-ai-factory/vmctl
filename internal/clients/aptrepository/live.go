@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/awrenn/vm/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/action"
 )
 
 const maximumSigningKeyBytes = 1 << 20

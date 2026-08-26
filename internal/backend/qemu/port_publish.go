@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 
-	toolqemu "github.com/awrenn/vm/internal/clients/qemu"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func (b *Backend) Publish(ctx context.Context, machine domain.Machine, publication domain.PortPublication) error {

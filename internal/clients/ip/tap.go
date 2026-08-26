@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"unsafe"
 
-	"github.com/awrenn/vm/internal/action"
-	"github.com/awrenn/vm/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
 func (c *Live) OpenTap(ctx context.Context, namespacePID int, tap string) (tapFile *os.File, returnErr error) {

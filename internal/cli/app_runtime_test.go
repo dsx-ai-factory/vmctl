@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/awrenn/vm/internal/app"
-	"github.com/awrenn/vm/internal/domain"
-	vmstack "github.com/awrenn/vm/internal/stack"
-	"github.com/awrenn/vm/internal/state"
-	"github.com/awrenn/vm/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
+	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
 func TestInjectedRuntimeFactoryReceivesScopeAndMachineIntent(t *testing.T) {

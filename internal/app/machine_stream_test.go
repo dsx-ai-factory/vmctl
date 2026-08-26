@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 func TestMachineLogsReturnsResolvedConsoleStream(t *testing.T) {

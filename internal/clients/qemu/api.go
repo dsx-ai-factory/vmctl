@@ -14,7 +14,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/awrenn/vm/internal/architecture"
+	"github.com/nvidia-dev/vmctl/internal/architecture"
 )
 
 type Client interface {

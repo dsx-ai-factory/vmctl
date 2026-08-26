@@ -6,7 +6,7 @@ package aptrepository
 import (
 	"errors"
 
-	internalerrors "github.com/awrenn/vm/internal/errors"
+	internalerrors "github.com/nvidia-dev/vmctl/internal/errors"
 )
 
 var (

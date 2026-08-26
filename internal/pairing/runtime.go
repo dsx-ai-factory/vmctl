@@ -6,7 +6,7 @@ package pairing
 import (
 	"context"
 
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 type Runtime interface {

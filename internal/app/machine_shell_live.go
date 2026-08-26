@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 
-	toolssh "github.com/awrenn/vm/internal/clients/ssh"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identity"
-	"github.com/awrenn/vm/internal/shell"
-	"github.com/awrenn/vm/internal/state"
+	toolssh "github.com/nvidia-dev/vmctl/internal/clients/ssh"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identity"
+	"github.com/nvidia-dev/vmctl/internal/shell"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func newLiveShellFactory() ShellFactory {

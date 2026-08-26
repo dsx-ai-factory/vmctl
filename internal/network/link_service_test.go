@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	toolip "github.com/awrenn/vm/internal/clients/ip"
-	ipdry "github.com/awrenn/vm/internal/clients/ip/dryrun"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/identifier"
-	"github.com/awrenn/vm/internal/state"
+	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
+	ipdry "github.com/nvidia-dev/vmctl/internal/clients/ip/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
 func linkTestService(t *testing.T, target ipdry.HostInterface) (*state.Store, LinkService, *ipdry.Client, domain.Network) {

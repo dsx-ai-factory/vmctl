@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	internalerrors "github.com/awrenn/vm/internal/errors"
+	internalerrors "github.com/nvidia-dev/vmctl/internal/errors"
 )
 
 const DebugDirectoryEnvironment = "VM_SUBCOMMAND_DEBUG_DIR"

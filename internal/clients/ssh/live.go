@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/awrenn/vm/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/action"
 )
 
 const maximumCapturedOutput = 4096

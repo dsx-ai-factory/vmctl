@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	toolip "github.com/awrenn/vm/internal/clients/ip"
+	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
 )
 
 func TestClientModelsNamespaceLinkAndExportLifecycle(t *testing.T) {

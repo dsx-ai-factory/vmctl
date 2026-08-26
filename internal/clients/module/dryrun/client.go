@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/awrenn/vm/internal/action"
-	toolmodule "github.com/awrenn/vm/internal/clients/module"
+	"github.com/nvidia-dev/vmctl/internal/action"
+	toolmodule "github.com/nvidia-dev/vmctl/internal/clients/module"
 )
 
 type EffectPoint string

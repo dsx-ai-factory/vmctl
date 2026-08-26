@@ -7,8 +7,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 )
 
 const machinePublicationTimeout = 15 * time.Second

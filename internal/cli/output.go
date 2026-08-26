@@ -8,7 +8,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 type trackedWriter struct {

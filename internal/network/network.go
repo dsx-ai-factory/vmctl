@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/awrenn/vm/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
 type Manager interface {

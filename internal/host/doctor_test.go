@@ -9,9 +9,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/hostcheck"
-	hostcheckdry "github.com/awrenn/vm/internal/hostcheck/dryrun"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/hostcheck"
+	hostcheckdry "github.com/nvidia-dev/vmctl/internal/hostcheck/dryrun"
 )
 
 func availableCommands() []hostcheck.Check {

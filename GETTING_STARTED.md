@@ -46,7 +46,7 @@ export PATH="$HOME/.local/go/bin:$PATH"
 go version
 ```
 
-The final command should report Go 1.27.0 for Linux on amd64. The installer
+The final command should report Go 1.26.7 for Linux on amd64. The installer
 replaces an existing `~/.local/go` installation but does not modify shell
 startup files; add the printed `export` line to the appropriate startup file
 to retain it in future shells.

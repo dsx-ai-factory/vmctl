@@ -6,10 +6,10 @@ package lifecycle
 import (
 	"context"
 
-	"github.com/awrenn/vm/internal/backend"
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/network"
 )
 
 // MachineService is the application boundary for machine mutations. Domain

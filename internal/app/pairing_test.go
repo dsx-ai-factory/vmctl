@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/pairing"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/pairing"
 )
 
 func TestPairAcceptReturnsRecoverableRuntimeWarning(t *testing.T) {

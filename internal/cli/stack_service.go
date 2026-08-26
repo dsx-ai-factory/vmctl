@@ -4,7 +4,7 @@
 package cli
 
 import (
-	"github.com/awrenn/vm/internal/app"
+	"github.com/nvidia-dev/vmctl/internal/app"
 )
 
 func (c *CLI) stackApplicationService() app.StackService {

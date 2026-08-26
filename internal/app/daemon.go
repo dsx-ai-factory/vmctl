@@ -6,7 +6,7 @@ package app
 import (
 	"context"
 
-	"github.com/awrenn/vm/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
 type InstallDaemonRequest struct{}

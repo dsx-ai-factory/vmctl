@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/awrenn/vm/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/google/go-containerregistry/pkg/authn"
 )
 

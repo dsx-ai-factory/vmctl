@@ -118,8 +118,14 @@ gosec: _require-go _require-gosec
 staticcheck: _require-go _require-staticcheck
     "{{ justfile_directory() }}/build/tools/staticcheck" ./...
 
+# Verify that repository identity, development version, toolchain, formats, and
+# boundary documentation remain synchronized.
+check-consistency:
+    "{{ justfile_directory() }}/scripts/check-source-consistency.sh"
+
 # Run the pull-request gate locally.
 check-ci: _require-go _require-gosec _require-staticcheck
+    "{{ justfile_directory() }}/scripts/check-source-consistency.sh"
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
     "{{ justfile_directory() }}/scripts/check-release-publish.sh"
     "{{ justfile_directory() }}/scripts/check-l1-workflow.sh"
@@ -320,7 +326,7 @@ install-aarch64: _require-apt
     sudo apt-get install -y qemu-system-arm qemu-efi-aarch64
 
 # Run the local unit and static checks without installing host packages.
-check: test gosec vet staticcheck
+check: check-consistency test gosec vet staticcheck
 
 _require-apt:
     @command -v apt-get >/dev/null || { echo "These recipes currently support Debian and Ubuntu hosts with apt-get." >&2; exit 1; }

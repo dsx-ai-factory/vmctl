@@ -10,7 +10,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/awrenn/vm/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 type DialVsock func(context.Context, uint32, uint32) (net.Conn, error)

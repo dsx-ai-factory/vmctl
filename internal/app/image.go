@@ -8,10 +8,10 @@ import (
 	"io"
 	"sync"
 
-	"github.com/awrenn/vm/internal/diagnostic"
-	"github.com/awrenn/vm/internal/domain"
-	vmimage "github.com/awrenn/vm/internal/image"
-	"github.com/awrenn/vm/internal/ociregistry"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	vmimage "github.com/nvidia-dev/vmctl/internal/image"
+	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"github.com/google/go-containerregistry/pkg/name"
 )
 

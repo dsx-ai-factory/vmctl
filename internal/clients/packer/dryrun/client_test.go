@@ -7,7 +7,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/awrenn/vm/internal/clients/packer"
+	"github.com/nvidia-dev/vmctl/internal/clients/packer"
 )
 
 func TestClientRecordsBuildAndArtifact(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/awrenn/vm/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/action"
 )
 
 // Scenario describes one retryable service operation over a fresh fixture.

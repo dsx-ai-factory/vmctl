@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/awrenn/vm/internal/domain"
-	"github.com/awrenn/vm/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 )
 
 func TestMachineInspectReconcilesBeforeResolving(t *testing.T) {
