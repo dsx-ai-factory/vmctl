@@ -58,6 +58,12 @@ together. The ordinary `simple-pxe` case also uses the shared DHCP, NAT, and
 PXE recipes, so the default suite continues to cover their build composition
 in a real PXE install.
 
+After publication, the workflow creates one default L1 job for each of Debian
+13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2, plus the combined
+Ubuntu 26.04 library job. At most three of these six jobs run concurrently.
+Tests remain sequential inside each OS job so its L1 setup and image pull are
+shared without expanding the workflow into a per-test matrix.
+
 The pull-request gate is equivalent to:
 
 ```sh
@@ -80,11 +86,12 @@ ruleset; a workflow file creates a check but cannot by itself prevent a merge.
 The scheduled L1 workflow is deliberately not a merge gate because it is slow,
 depends on a clean amd64 CI runner with enough memory and storage, and validates
 the integrated system rather than deterministic pull-request behavior. KVM
-improves its speed, while TCG remains an accepted execution mode. The full
-default and library acceptance jobs also run for every commit pushed to
+improves its speed, while TCG remains an accepted execution mode. The five
+default OS jobs and combined library job also run for every commit pushed to
 `main`, but only after the reusable-library build pipeline succeeds. Changes to
 the L1 image definitions or build harness first rebuild and publish the rolling
-NVCR L1 image set; both acceptance jobs wait for that publication job as well.
+NVCR L1 image set; all six acceptance jobs wait for that publication job as
+well.
 Scheduled runs and manual runs consume the configured L1 tag while publishing
 library images under the exact source revision.
 

@@ -351,7 +351,7 @@ jobs:
           esac
 
   l1-acceptance:
-    name: L1 acceptance (${{ matrix.suite }})
+    name: L1 acceptance (${{ matrix.job }})
     needs:
       - l1-image-build
       - library-amd64-root-build
@@ -363,12 +363,31 @@ jobs:
     timeout-minutes: 720
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         include:
-          - suite: default
+          - job: default-debian-13
+            base: debian-13
             command: test-full
-            run_suffix: ""
-          - suite: library
+            run_suffix: -default-debian-13
+          - job: default-ubuntu-22.04
+            base: ubuntu-22.04
+            command: test-full
+            run_suffix: -default-ubuntu-22.04
+          - job: default-ubuntu-24.04
+            base: ubuntu-24.04
+            command: test-full
+            run_suffix: -default-ubuntu-24.04
+          - job: default-ubuntu-26.04
+            base: ubuntu-26.04
+            command: test-full
+            run_suffix: -default-ubuntu-26.04
+          - job: default-rocky-10.2
+            base: rocky-10.2
+            command: test-full
+            run_suffix: -default-rocky-10.2
+          - job: library-ubuntu-26.04
+            base: ubuntu-26.04
             command: test-library-full
             run_suffix: -library
     env:
@@ -376,6 +395,7 @@ jobs:
       NVCR_USERNAME: $oauthtoken
       VM_INTEGRATION_TAG: ${{ vars.VM_INTEGRATION_L1_TAG }}
       VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}
+      VM_INTEGRATION_BASES: ${{ matrix.base }}
       VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.run_suffix }}
       VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
     steps:
@@ -470,7 +490,7 @@ jobs:
         if: always() && steps.acceptance.outcome != 'skipped'
         uses: actions/upload-artifact@v7
         with:
-          name: l1-results-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: l1-results-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: integration/.work/${{ env.VM_INTEGRATION_RUN_ID }}/results
           if-no-files-found: error
           retention-days: 30

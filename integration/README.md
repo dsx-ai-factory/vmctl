@@ -57,10 +57,11 @@ evidence contract.
 ## GitHub workflow
 
 `.github/workflows/l1-acceptance.yml` is configured to publish the reusable
-library through a multi-job build pipeline, then run the default and combined
-library L1 suites after every push to `main` and every day from the current
-`main` branch. It also supports manual dispatch and does not run for pull
-requests or merge queue groups.
+library through a multi-job build pipeline, then run one default L1 job for
+each of the five supported OS bases plus one combined library job after every
+push to `main` and every day from the current `main` branch. At most three
+acceptance jobs run concurrently. The workflow also supports manual dispatch
+and does not run for pull requests or merge queue groups.
 The repository is enrolled in NVIDIA's `nv-cpu-general` runner group. The
 workflow selects this group and its 64 GiB amd64 runner label:
 
@@ -94,18 +95,18 @@ Packer download and plugin caches are scoped to the ephemeral job workspace.
 The reusable-library pipeline builds the amd64 and arm64 roots in parallel. A
 four-cell matrix then builds DHCP, DPU, NAT, and PXE after pulling the required
 architecture-specific parent. Every remote reference uses `github.sha` as its
-immutable NVCR tag. Both L1 acceptance jobs depend on all six publications.
+immutable NVCR tag. All six L1 acceptance jobs depend on all six publications.
 The library test pulls those images in the launcher and streams their verified
 image chains into the nested test state, so registry credentials are never
 copied into the L1 guest.
 
 For pushes that change the L1 roots, bases, launcher, or build harness, the
 workflow first rebuilds all L1 base artifacts and replaces their shared
-`latest` tag in NVCR. The default and library acceptance jobs depend on that
-publication job, so none tests an older rolling tag after an image-input
-change. Scheduled and manually dispatched runs reuse the currently published
-tag. Workflow concurrency serializes publication and consumption of the
-mutable tag. Exact release qualification must instead set
+`latest` tag in NVCR. Every acceptance job depends on that publication job, so
+none tests an older rolling tag after an image-input change. Scheduled and
+manually dispatched runs reuse the currently published tag. Workflow
+concurrency serializes publication and consumption of the mutable tag. Exact
+release qualification must instead set
 `VM_INTEGRATION_L1_TAG` to an immutable candidate tag.
 
 The L1 image templates leave QEMU acceleration unspecified. Packer therefore
@@ -202,7 +203,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | `network-pairing` | Image export/import between independent state directories, WireGuard/VXLAN reconciliation, bidirectional guest traffic, and isolation of an unpaired network |
 | `network-pairing-multihost` | WireGuard/VXLAN pairing between two independent lab hosts, distinct host identities, guest-transparent bidirectional L2 traffic, and isolation from a third unpaired host |
 | `registry-transfer` | Three sibling L1 hosts: an authenticated Docker-compatible registry, an image builder/publisher, and an independent puller that boots the transferred image using Docker-format credentials |
-| `release-install` | A fresh L1 host installs only the checksummed amd64 release archive, verifies build provenance, exercises full dependency and Packer-repository setup on Debian/Ubuntu, runs daemon setup plus `vm doctor`, exports and imports an L2 image between independent state directories, and force-stops and restarts the imported workload |
+| `release-install` | A fresh L1 host installs only the checksummed amd64 release archive, verifies build provenance, exercises full dependency and Packer-repository setup on Debian/Ubuntu, runs daemon setup plus `vm doctor`, exports and imports an L2 image between independent state directories, and verifies the imported workload's systemd supervision across daemon replacement, logout, user-manager teardown, and L1 reboot |
 
 The network-pairing case represents two hosts with two state directories in
 one disposable L1. The pair uses distinct UDP ports on the L1 underlay, while
@@ -243,9 +244,13 @@ Packer and repository state on Debian/Ubuntu, installs the binary through full
 `vm host setup`, verifies the repository-specific ASCII key and deb822 source,
 registers its user daemon, runs `vm doctor`, builds and exports one image,
 imports it into an independent state directory, and exercises the imported VM
-lifecycle with explicit force-stop and restart operations. Rocky remains on
-the documented manual dependency path. The checked-in case automates the
-release-artifact smoke contract; an accepted run from the exact
+lifecycle. The validation records stable machine and network scope identities,
+proves daemon restart and `vm setup --uninstall` preserve active scopes, proves
+lingering preserves them across an ordinary logout, and proves explicit
+user-manager teardown and L1 reboot stop them without automatic restart. It
+then starts the workload explicitly and verifies the same stable scope names.
+Rocky remains on the documented manual dependency path. The checked-in case
+automates the release-artifact smoke contract; an accepted run from the exact
 release-candidate revision remains the qualification evidence.
 
 The harness uses `VM_INTEGRATION_SOURCE_REVISION` as the candidate's linked
@@ -256,14 +261,18 @@ integration sentinel. Release qualification may override
 
 ## Run the matrix
 
-The default run pulls all five L1 images and executes every default test case
-in each one, sequentially:
+The local default run pulls all five L1 images and executes every default test
+case in each one, sequentially:
 
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
 VM_INTEGRATION_TAG=<immutable-tag> \
 just test-full
 ```
+
+CI selects one base per default job and runs up to three jobs at once. Tests
+within a selected OS remain sequential. This keeps the local command simple
+while avoiding repeated L1 setup for a per-test job matrix.
 
 The reusable image library has one combined acceptance case on Ubuntu 26.04,
 which supplies the supported aarch64 firmware and TCG tools:
@@ -302,7 +311,7 @@ just test-full
 ```
 
 `VM_INTEGRATION_USE_LOCAL=1` skips the registry pull and uses L1 images already
-present in the isolated integration state. For `test-library-full`, the five
+present in the isolated integration state. For `test-library-full`, the six
 library tags must also exist in `.state/`; set
 `VM_INTEGRATION_LIBRARY_STATE_DIR` to select another local catalog. This mode
 is intended for the immediate build-then-test development loop.

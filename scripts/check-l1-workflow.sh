@@ -56,9 +56,23 @@ for capability in \
     'dpu' \
     'nat' \
     'pxe' \
-    'suite: library' \
+    'name: L1 acceptance (${{ matrix.job }})' \
+    'max-parallel: 3' \
+    'job: default-debian-13' \
+    'job: default-ubuntu-22.04' \
+    'job: default-ubuntu-24.04' \
+    'job: default-ubuntu-26.04' \
+    'job: default-rocky-10.2' \
+    'job: library-ubuntu-26.04' \
+    'base: debian-13' \
+    'base: ubuntu-22.04' \
+    'base: ubuntu-24.04' \
+    'base: ubuntu-26.04' \
+    'base: rocky-10.2' \
     'command: test-library-full' \
     'run_suffix: -library' \
+    'VM_INTEGRATION_BASES: ${{ matrix.base }}' \
+    'name: l1-results-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}' \
     'if [[ -c /dev/kvm ]]' \
     VM_INTEGRATION_ACCELERATION \
     /dev/vhost-vsock \
@@ -67,6 +81,14 @@ for capability in \
     'df -PB1'; do
   require_text "$capability"
 done
+if [[ $(grep -Ec '^[[:space:]]+- job: default-' "$WORKFLOW") -ne 5 ]]; then
+  printf 'L1 workflow must contain exactly five per-base default acceptance jobs.\n' >&2
+  exit 1
+fi
+if [[ $(grep -Fc -- 'command: test-full' "$WORKFLOW") -ne 5 ]]; then
+  printf 'L1 workflow must run test-full exactly once for each default L1 base.\n' >&2
+  exit 1
+fi
 if ! grep -Fx -- 'test-library-full:' "$JUSTFILE" >/dev/null; then
   printf 'L1 workflow command has no matching Just recipe: test-library-full\n' >&2
   exit 1
