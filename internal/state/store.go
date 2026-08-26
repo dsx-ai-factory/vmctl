@@ -693,9 +693,11 @@ type RuntimeSnapshot struct {
 	HostBootID       string
 }
 
-// ReconcileRuntimes atomically clears runtime records that still match a stale
-// snapshot inspected by the caller. Matching the full process identity prevents
-// an older reconciliation pass from stopping a machine that has since restarted.
+// ReconcileRuntimes atomically clears active or pending runtime records that
+// still match a stale snapshot inspected by the caller. Matching the full
+// process identity prevents an older reconciliation pass from stopping a
+// machine that has since restarted. A pending runtime already belongs to a
+// stopped machine, so only its runtime and observations need removal.
 func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]RuntimeSnapshot) ([]domain.Machine, error) {
 	var reconciled []domain.Machine
 	err := s.write(ctx, "reconcile machine runtime state", func(conn *sql.Conn) error {
@@ -705,24 +707,27 @@ func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]RuntimeS
 		}
 		for _, machine := range machines {
 			snapshot, ok := stale[machine.ID]
-			if !ok || machine.Runtime == nil || machine.State == domain.MachineStopped ||
+			if !ok || machine.Runtime == nil ||
 				machine.Runtime.PIDFile != snapshot.PIDFile || machine.Runtime.PID != snapshot.PID ||
 				machine.Runtime.ProcessStartTime != snapshot.ProcessStartTime || machine.Runtime.HostBootID != snapshot.HostBootID {
 				continue
 			}
 			reconciled = append(reconciled, machine)
-			result, err := conn.ExecContext(ctx, `UPDATE machines SET state = 'stopped'
+			changed := int64(1)
+			if machine.State != domain.MachineStopped {
+				result, err := conn.ExecContext(ctx, `UPDATE machines SET state = 'stopped'
 WHERE id = ? AND state != 'stopped' AND EXISTS (
     SELECT 1 FROM machine_runtimes
     WHERE machine_id = machines.id AND pid_file = ? AND pid = ?
       AND process_start_time = ? AND host_boot_id = ?
-)`, machine.ID, snapshot.PIDFile, snapshot.PID, snapshot.ProcessStartTime, snapshot.HostBootID)
-			if err != nil {
-				return fmt.Errorf("reconcile machine %q: %w", machine.Name, err)
-			}
-			changed, err := result.RowsAffected()
-			if err != nil {
-				return fmt.Errorf("reconcile machine %q: %w", machine.Name, err)
+				)`, machine.ID, snapshot.PIDFile, snapshot.PID, snapshot.ProcessStartTime, snapshot.HostBootID)
+				if err != nil {
+					return fmt.Errorf("reconcile machine %q: %w", machine.Name, err)
+				}
+				changed, err = result.RowsAffected()
+				if err != nil {
+					return fmt.Errorf("reconcile machine %q: %w", machine.Name, err)
+				}
 			}
 			if changed == 0 {
 				reconciled = reconciled[:len(reconciled)-1]

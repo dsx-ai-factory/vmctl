@@ -227,6 +227,17 @@ stop, one invalid-state loser, and a running catalog record with the winner's
 boot identity. State tests separately prove that claims for different machine
 IDs proceed independently.
 
+Pending-launch regressions hold a worker after it has durably saved its QEMU
+locator and prove that reconciliation waits for the active machine claim rather
+than stopping an in-flight start. A recovery-tagged case injects failure after
+the QEMU start effect, abandons the incomplete stopped-machine runtime as a
+crashed worker would, and verifies that reconciliation captures the exact
+process identity, force-stops the dry QEMU runtime, releases networking, and
+clears the incomplete record. A creation-path case combines that post-effect
+failure with an unavailable first runtime observation, then verifies that
+failed-creation registration cleanup cannot leave the dry QEMU runtime alive
+after its machine row is removed.
+
 Generated single-action cases are supplemented by custom cases for mutations
 with several possible partial states, concurrency and crash windows,
 data-dependent failure branches, filesystem safety failures, and partially
