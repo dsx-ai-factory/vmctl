@@ -29,6 +29,13 @@ type Client interface {
 	Observe(context.Context, Target) (Observation, error)
 }
 
+// StartPlanner resolves owner-controlled runtime paths without launching a
+// process. The returned runtime intentionally has no process identity or boot
+// ID; those values are captured only after QEMU starts.
+type StartPlanner interface {
+	PlanStart(context.Context, StartRequest) (Runtime, error)
+}
+
 // PortForwardObserver reports whether one exact forwarding rule is present in
 // the QEMU userspace network backend.
 type PortForwardObserver interface {

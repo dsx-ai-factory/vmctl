@@ -1561,3 +1561,27 @@ func TestReconcileRuntimesOnlyClearsMatchingSnapshot(t *testing.T) {
 		t.Fatalf("reused machine = %#v, %v", reused, err)
 	}
 }
+
+func TestReconcileRuntimesClearsMatchingPendingRuntime(t *testing.T) {
+	store := MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "pending", Name: "node", State: domain.MachineStopped,
+		Runtime: &domain.Runtime{PIDFile: "/run/pending.pid", QMPPath: "/run/pending.qmp"},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	reconciled, err := store.ReconcileRuntimes(t.Context(), map[string]RuntimeSnapshot{
+		machine.ID: {PIDFile: machine.Runtime.PIDFile},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reconciled) != 1 || reconciled[0].ID != machine.ID {
+		t.Fatalf("reconciled = %#v", reconciled)
+	}
+	current, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil || current.State != domain.MachineStopped || current.Runtime != nil {
+		t.Fatalf("pending machine = %#v, %v", current, err)
+	}
+}

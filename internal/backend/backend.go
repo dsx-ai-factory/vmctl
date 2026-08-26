@@ -18,6 +18,14 @@ type VM interface {
 	Unfreeze(context.Context, domain.Machine) error
 }
 
+// StartPreparer resolves the durable runtime locator and network attachment
+// metadata before a VM process is launched. Lifecycle services persist this
+// incomplete runtime while the machine remains stopped so a replacement
+// worker can clean up a launch whose owner exits before acknowledging it.
+type StartPreparer interface {
+	PrepareStart(context.Context, domain.Machine, domain.NetworkAttachment, StartOptions) (*domain.Runtime, error)
+}
+
 type StartOptions struct {
 	WaitForCloudInit bool
 }

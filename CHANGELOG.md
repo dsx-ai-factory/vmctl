@@ -35,6 +35,9 @@ not part of the core compatibility promise.
 - Direct QEMU and network-anchor processes with strong persisted identities,
   daemon-start reconciliation, validated stale-worker pruning, and exact owned
   process teardown.
+- Crash-recoverable QEMU launch preparation that durably records pending
+  runtime ownership before process creation and prunes incomplete launches
+  after an interrupted worker.
 
 ### Upgrade and compatibility
 

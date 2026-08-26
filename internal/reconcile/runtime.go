@@ -23,12 +23,17 @@ type RuntimeIdentityObserver interface {
 	RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
 }
 
+type RuntimeCleaner interface {
+	Kill(context.Context, domain.Machine) error
+}
+
 type Reconciler struct {
 	Store    *state.Store
 	Network  network.Manager
 	Alive    RuntimeAlive
 	Observer RuntimeObserver
 	Identity RuntimeIdentityObserver
+	Cleaner  RuntimeCleaner
 }
 
 func New(store *state.Store, manager network.Manager, observers ...RuntimeObserver) Reconciler {
@@ -38,11 +43,17 @@ func New(store *state.Store, manager network.Manager, observers ...RuntimeObserv
 		if identity, ok := observers[0].(RuntimeIdentityObserver); ok {
 			reconciler.Identity = identity
 		}
+		if cleaner, ok := observers[0].(RuntimeCleaner); ok {
+			reconciler.Cleaner = cleaner
+		}
 	}
 	return reconciler
 }
 
 func (r Reconciler) Reconcile(ctx context.Context) error {
+	if err := r.reconcilePendingRuntimes(ctx); err != nil {
+		return err
+	}
 	machines, err := r.Store.List(ctx)
 	if err != nil {
 		return err
@@ -112,6 +123,152 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 		fields = append([]diagnostic.Field{{Label: "machine", Value: reconciled[0].Name}}, fields...)
 	}
 	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stale machine runtime was cleaned but its saved state could not be updated", Fields: fields, Hint: "resolve the state database problem and retry machine inspection", Cause: err}
+}
+
+func (r Reconciler) reconcilePendingRuntimes(ctx context.Context) error {
+	machines, err := r.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, machine := range machines {
+		if machine.State != domain.MachineStopped || machine.Runtime == nil {
+			continue
+		}
+		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
+			return r.reconcilePendingRuntime(ctx, machine.ID)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r Reconciler) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func() error) (returnErr error) {
+	release, err := r.Store.ClaimMachineOperation(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		releaseErr := release()
+		if returnErr == nil {
+			returnErr = releaseErr
+		} else {
+			returnErr = diagnostic.WithRelated(returnErr, releaseErr)
+		}
+	}()
+	return reconcile()
+}
+
+func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID string) error {
+	machine, err := r.Store.Resolve(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	if machine.State != domain.MachineStopped || machine.Runtime == nil {
+		return nil
+	}
+
+	identity := domain.ProcessIdentity{
+		PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
+	}
+	alive := false
+	if r.Identity != nil {
+		identity, alive, err = r.Identity.RuntimeIdentity(ctx, machine)
+	} else if r.Observer != nil {
+		alive, err = r.Observer.Alive(ctx, machine)
+	} else {
+		alive, err = QEMUAlive(machine)
+	}
+	if err != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime could not be inspected during reconciliation",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
+		}
+	}
+	if alive {
+		if !identity.Complete() {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime process identity is incomplete during reconciliation",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+				Hint:   "inspect the pending QEMU runtime before retrying",
+			}
+		}
+		saved := domain.ProcessIdentity{
+			PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
+		}
+		if !saved.Complete() {
+			swapped, updateErr := r.Store.CompareAndSwapMachineRuntimeIdentity(ctx, machine.ID, machine.Runtime.PIDFile, identity)
+			if updateErr != nil {
+				return &diagnostic.Error{
+					Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime process identity could not be saved during reconciliation",
+					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: updateErr,
+				}
+			}
+			if !swapped {
+				return &diagnostic.Error{
+					Code: diagnostic.CodeConflict, Summary: "pending machine runtime changed during reconciliation",
+					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+					Hint:   "retry machine runtime reconciliation",
+				}
+			}
+			machine.Runtime.PID = identity.PID
+			machine.Runtime.ProcessStartTime = identity.StartTime
+			machine.Runtime.HostBootID = identity.HostBootID
+		}
+		if r.Cleaner == nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime cannot be cleaned during reconciliation",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+				Hint:   "retry with the QEMU runtime cleanup provider available",
+			}
+		}
+		if err := r.Cleaner.Kill(ctx, machine); err != nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime could not be stopped during reconciliation",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
+			}
+		}
+	}
+
+	if r.Network != nil {
+		if err := r.Network.Release(ctx, runtimeAttachment(machine.Runtime)); err != nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime networking could not be released during reconciliation",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
+			}
+		}
+	}
+	snapshot := state.RuntimeSnapshot{
+		PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
+		ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
+	}
+	reconciled, err := r.Store.ReconcileRuntimes(ctx, map[string]state.RuntimeSnapshot{machine.ID: snapshot})
+	if err != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInternal, Summary: "pending machine runtime was cleaned but its saved state could not be updated",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "resolve the state database problem and retry machine inspection", Cause: err,
+		}
+	}
+	if len(reconciled) != 1 {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "pending machine runtime changed during reconciliation",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "retry machine runtime reconciliation",
+		}
+	}
+	return nil
+}
+
+func runtimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {
+	attachment := domain.NetworkAttachment{NamespacePID: runtime.NamespacePID}
+	for _, nic := range runtime.NICs {
+		attachment.NICs = append(attachment.NICs, domain.NICAttachment{
+			AttachmentID: nic.AttachmentID, Slot: nic.Slot, NetworkID: nic.NetworkID,
+			Tap: nic.Tap, NamespacePID: nic.NamespacePID,
+		})
+	}
+	return attachment
 }
 
 func QEMUAlive(machine domain.Machine) (bool, error) {

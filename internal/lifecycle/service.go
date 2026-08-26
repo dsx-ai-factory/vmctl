@@ -7,7 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -18,6 +21,8 @@ var (
 	ErrInvalidState             = errors.New("invalid machine state")
 	ErrRuntimeStateDisagreement = errors.New("machine runtime and saved state may disagree")
 )
+
+const startCleanupTimeout = 30 * time.Second
 
 type transitionService struct {
 	Store   MachineStore
@@ -34,21 +39,37 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 			return domain.Machine{}, err
 		}
 	}
-	runtime, err := s.Backend.Start(ctx, machine, attachment, change.startOptions)
+	pendingRuntime, err := s.preparePendingRuntime(ctx, machine, attachment, change.startOptions)
 	if err != nil {
-		var releaseErr error
-		if change.prepareNetwork {
-			releaseErr = s.Network.Release(ctx, attachment)
+		return domain.Machine{}, s.releaseFailedStartNetwork(ctx, machine, attachment, change.prepareNetwork, err)
+	}
+	if pendingRuntime != nil {
+		pending, saveErr := s.savePendingRuntime(ctx, change, machine, pendingRuntime)
+		if saveErr != nil {
+			return domain.Machine{}, s.releaseFailedStartNetwork(ctx, machine, attachment, change.prepareNetwork, saveErr)
 		}
-		if releaseErr != nil {
-			return domain.Machine{}, runtimeDisagreement(machine.Name, "start", "stopped", "partially started", err, releaseErr)
+		machine = pending
+	}
+	runtime, err := action.DoValue(ctx, "launch machine runtime", func() (*domain.Runtime, error) {
+		return s.Backend.Start(ctx, machine, attachment, change.startOptions)
+	})
+	if err != nil {
+		if pendingRuntime == nil {
+			return domain.Machine{}, s.releaseFailedStartNetwork(ctx, machine, attachment, change.prepareNetwork, err)
 		}
-		return domain.Machine{}, err
+		return domain.Machine{}, s.cleanupFailedPendingStart(ctx, machine, attachment, change.prepareNetwork, pendingRuntime, runtime, err)
+	}
+	if pendingRuntime != nil && !runtimeMatchesPreparation(pendingRuntime, runtime) {
+		mismatch := invalidMachineOperation(transitionChange{operation: operationStart, target: transitionTarget{MachineID: machine.ID}})
+		return domain.Machine{}, s.cleanupFailedPendingStart(ctx, machine, attachment, change.prepareNetwork, pendingRuntime, runtime, mismatch)
 	}
 
 	running, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.State != change.target.CurrentState {
 			return stateRace("start", current, string(change.target.CurrentState))
+		}
+		if pendingRuntime != nil && !reflect.DeepEqual(current.Runtime, pendingRuntime) {
+			return stateRace("start", current, "the prepared runtime locator")
 		}
 		current.Runtime = runtime
 		current.State = change.target.ResultState
@@ -63,17 +84,168 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		}
 		machine.Runtime = runtime
 		machine.State = domain.MachineRunning
-		stopErr := s.Backend.Stop(ctx, machine)
+		cleanupCtx, cancelCleanup := startCleanupContext(ctx)
+		defer cancelCleanup()
+		stopErr := s.Backend.Stop(cleanupCtx, machine)
 		var releaseErr error
 		if change.prepareNetwork {
-			releaseErr = s.Network.Release(ctx, attachment)
+			releaseErr = s.Network.Release(cleanupCtx, attachment)
 		}
-		if stopErr == nil && releaseErr == nil {
+		var clearErr error
+		if pendingRuntime != nil && stopErr == nil && releaseErr == nil {
+			clearErr = s.clearPendingRuntime(cleanupCtx, machine.ID, pendingRuntime)
+		}
+		if stopErr == nil && releaseErr == nil && clearErr == nil {
 			return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine start could not be saved", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "recovery", Value: "the machine was stopped and its network was released"}}, Hint: "retry the operation", Cause: err}
 		}
-		return domain.Machine{}, runtimeDisagreement(machine.Name, "start", "stopped", "running", err, stopErr, releaseErr)
+		return domain.Machine{}, runtimeDisagreement(machine.Name, "start", "stopped", "running", err, stopErr, releaseErr, clearErr)
 	}
 	return running, nil
+}
+
+func runtimeMatchesPreparation(prepared, runtime *domain.Runtime) bool {
+	if prepared == nil || runtime == nil {
+		return false
+	}
+	observed := cloneRuntime(runtime)
+	observed.PID = 0
+	observed.ProcessStartTime = 0
+	observed.HostBootID = ""
+	observed.BootID = ""
+	for index := range observed.NICs {
+		observed.NICs[index].Phase = domain.RuntimeNICPrepared
+	}
+	return reflect.DeepEqual(prepared, observed)
+}
+
+func (s transitionService) preparePendingRuntime(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
+	preparer, ok := s.Backend.(backend.StartPreparer)
+	if !ok {
+		return nil, nil
+	}
+	runtime, err := preparer.PrepareStart(ctx, machine, attachment, options)
+	if err != nil {
+		return nil, err
+	}
+	if runtime == nil || runtime.PIDFile == "" || runtime.QMPPath == "" {
+		return nil, invalidMachineOperation(transitionChange{operation: operationStart, target: transitionTarget{MachineID: machine.ID}})
+	}
+	return runtime, nil
+}
+
+func (s transitionService) savePendingRuntime(ctx context.Context, change transitionChange, machine domain.Machine, runtime *domain.Runtime) (domain.Machine, error) {
+	pending, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		if current.State != change.target.CurrentState || current.Runtime != nil {
+			return stateRace("start", current, string(change.target.CurrentState)+" without a prepared runtime")
+		}
+		current.Runtime = cloneRuntime(runtime)
+		return nil
+	})
+	if err == nil {
+		return pending, nil
+	}
+	observed, observeErr := s.Store.Resolve(ctx, machine.ID)
+	if observeErr == nil && observed.State == change.target.CurrentState && reflect.DeepEqual(observed.Runtime, runtime) {
+		return observed, nil
+	}
+	return domain.Machine{}, diagnostic.WithRelated(err, observeErr)
+}
+
+func (s transitionService) cleanupFailedPendingStart(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, prepareNetwork bool, prepared, returned *domain.Runtime, primary error) error {
+	cleanupCtx, cancelCleanup := startCleanupContext(ctx)
+	defer cancelCleanup()
+	if returned == nil {
+		pending := machine
+		pending.Runtime = prepared
+		observer, ok := s.Backend.(interface {
+			Alive(context.Context, domain.Machine) (bool, error)
+		})
+		if !ok {
+			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly running", primary)
+		}
+		alive, observeErr := observer.Alive(cleanupCtx, pending)
+		if observeErr != nil {
+			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly running", primary, observeErr)
+		}
+		if !alive {
+			return s.finishPendingStartCleanup(cleanupCtx, machine, attachment, prepareNetwork, prepared, primary, nil)
+		}
+		identityObserver, ok := s.Backend.(interface {
+			RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
+		})
+		if !ok {
+			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "running", primary)
+		}
+		identity, stillAlive, identityErr := identityObserver.RuntimeIdentity(cleanupCtx, pending)
+		if identityErr != nil {
+			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly running", primary, identityErr)
+		}
+		if !stillAlive {
+			return s.finishPendingStartCleanup(cleanupCtx, machine, attachment, prepareNetwork, prepared, primary, nil)
+		}
+		if !identity.Complete() {
+			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "running with incomplete process identity", primary)
+		}
+		returned = cloneRuntime(prepared)
+		returned.PID = identity.PID
+		returned.ProcessStartTime = identity.StartTime
+		returned.HostBootID = identity.HostBootID
+	}
+	running := machine
+	running.State = domain.MachineRunning
+	running.Runtime = returned
+	killErr := s.Backend.Kill(cleanupCtx, running)
+	return s.finishPendingStartCleanup(cleanupCtx, machine, attachment, prepareNetwork, prepared, primary, killErr)
+}
+
+func (s transitionService) finishPendingStartCleanup(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, prepareNetwork bool, prepared *domain.Runtime, primary, killErr error) error {
+	var releaseErr error
+	if killErr == nil && prepareNetwork {
+		releaseErr = s.Network.Release(ctx, attachment)
+	}
+	var clearErr error
+	if killErr == nil && releaseErr == nil {
+		clearErr = s.clearPendingRuntime(ctx, machine.ID, prepared)
+	}
+	if killErr == nil && releaseErr == nil && clearErr == nil {
+		return primary
+	}
+	return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "running", primary, killErr, releaseErr, clearErr)
+}
+
+func (s transitionService) clearPendingRuntime(ctx context.Context, machineID string, expected *domain.Runtime) error {
+	_, err := s.Store.Update(ctx, machineID, func(current *domain.Machine) error {
+		if current.State != domain.MachineStopped || !reflect.DeepEqual(current.Runtime, expected) {
+			return stateRace("clean up failed start", current, "stopped with the prepared runtime")
+		}
+		current.Runtime = nil
+		return nil
+	})
+	if err == nil {
+		return nil
+	}
+	observed, observeErr := s.Store.Resolve(ctx, machineID)
+	if observeErr == nil && observed.State == domain.MachineStopped && observed.Runtime == nil {
+		return nil
+	}
+	return diagnostic.WithRelated(err, observeErr)
+}
+
+func (s transitionService) releaseFailedStartNetwork(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, prepared bool, primary error) error {
+	if !prepared {
+		return primary
+	}
+	cleanupCtx, cancelCleanup := startCleanupContext(ctx)
+	defer cancelCleanup()
+	releaseErr := s.Network.Release(cleanupCtx, attachment)
+	if releaseErr == nil {
+		return primary
+	}
+	return runtimeDisagreement(machine.Name, "start", "stopped", "partially prepared", primary, releaseErr)
+}
+
+func startCleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), startCleanupTimeout)
 }
 
 func startStateApplied(machine domain.Machine, change transitionChange, runtime *domain.Runtime) bool {

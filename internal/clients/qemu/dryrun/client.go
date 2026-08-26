@@ -56,6 +56,7 @@ type Client struct {
 }
 
 var _ qemu.Client = (*Client)(nil)
+var _ qemu.StartPlanner = (*Client)(nil)
 
 func New(runtimeDir string) *Client {
 	return &Client{
@@ -107,6 +108,28 @@ func cloneSet(source map[string]struct{}) map[string]struct{} {
 		result[value] = struct{}{}
 	}
 	return result
+}
+
+func (c *Client) PlanStart(ctx context.Context, request qemu.StartRequest) (qemu.Runtime, error) {
+	if err := ctx.Err(); err != nil {
+		return qemu.Runtime{}, err
+	}
+	directory := filepath.Join(c.runtimeDir, request.ID)
+	runtime := qemu.Runtime{
+		PIDFile: filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
+		LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
+	}
+	if qemu.SupportsNetworkHotplug(request) {
+		runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion
+		runtime.MaxNICSlots = request.MaxNICSlots
+		if runtime.MaxNICSlots == 0 {
+			runtime.MaxNICSlots = 8
+		}
+	}
+	if request.GuestAgent {
+		runtime.GuestAgentPath = filepath.Join(directory, "guest-agent.sock")
+	}
+	return runtime, nil
 }
 
 func (c *Client) OpenSerial(target qemu.Target) (io.ReadCloser, error) {

@@ -126,3 +126,26 @@ func TestReconcileRejectsIncompleteLiveProcessIdentity(t *testing.T) {
 		t.Fatalf("machine changed after incomplete identity: %#v, %v", current, resolveErr)
 	}
 }
+
+func TestReconcileReportsUnavailablePendingRuntimeCleaner(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "machine", Name: "node", State: domain.MachineStopped,
+		Runtime: &domain.Runtime{PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	identity := domain.ProcessIdentity{PID: 4242, StartTime: 91, HostBootID: "host-boot"}
+	err := New(store, &recordingNetwork{}, identityObserver{identity: identity, alive: true}).Reconcile(t.Context())
+	want := "pending machine runtime cannot be cleaned during reconciliation\n" +
+		"  machine: node\n" +
+		"  hint: retry with the QEMU runtime cleanup provider available"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Reconcile() error = %q, want %q", err, want)
+	}
+	current, resolveErr := store.Resolve(t.Context(), machine.ID)
+	if resolveErr != nil || current.State != domain.MachineStopped || current.Runtime == nil || current.Runtime.PID != identity.PID {
+		t.Fatalf("pending machine after unavailable cleanup = %#v, %v", current, resolveErr)
+	}
+}

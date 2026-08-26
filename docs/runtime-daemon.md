@@ -97,14 +97,24 @@ reconciled, never automatically restarted. Restarting or uninstalling the
 daemon does not stop a successfully launched runtime. Explicit VM or network
 teardown signals only the exact observed owned process.
 
+Before launching QEMU, a worker saves the owner-controlled PID-file, QMP, log,
+and network-attachment locators as an incomplete runtime on the stopped
+machine. A successful launch atomically replaces that preparation with the
+complete process identity and running state. If the worker exits between those
+steps, its kernel operation claim is released while the incomplete runtime
+remains durable. Reconciliation claims that machine, observes the exact process
+behind the saved PID file, records its complete identity, force-stops it,
+releases its networking, and clears the incomplete runtime. It never promotes
+or adopts a launch whose owning worker disappeared.
+
 When the daemon starts, it reads its owner-only state-directory registry and
 reconciles the machines and network anchors in every registered SQLite store.
-It clears identities for processes proven absent, backfills a complete identity
-for a live legacy record, and reports an identity conflict without adopting or
-signaling a different live process. A corrupt or unavailable state directory
-is reported as a recoverable warning and does not block unrelated directories.
-Startup reconciliation inventories saved resources; it does not scan for and
-adopt unreferenced host processes.
+It clears identities for processes proven absent, cleans incomplete launches,
+backfills a complete identity for a live legacy record, and reports an identity
+conflict without adopting or signaling a different live process. A corrupt or
+unavailable state directory is reported as a recoverable warning and does not
+block unrelated directories. Startup reconciliation inventories saved
+resources; it does not scan for and adopt unreferenced host processes.
 
 The direct processes still belong to the user's systemd slice. Stopping the
 user manager or user slice therefore stops them, and a host reboot also ends

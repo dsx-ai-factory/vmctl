@@ -13,12 +13,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/action"
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
 	qemuimgdry "github.com/nvidia-dev/vmctl/internal/clients/qemuimg/dryrun"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -131,8 +133,61 @@ func TestMachineStartRecoversAfterEveryDiscoveredAction(t *testing.T) {
 				t.Fatalf("saved machine = %#v; QEMU runtime = %#v, present = %t", machine, runtime, exists)
 			}
 		},
-		WantPlan: []string{"start QEMU process", "update machine state"},
+		WantPlan: []string{"update machine state", "launch machine runtime", "start QEMU process", "update machine state"},
 	})
+}
+
+type runningCreateRecoveryFixture struct {
+	createRecoveryFixture
+	runtime *qemudry.Client
+}
+
+func newRunningCreateRecoveryFixture(t *testing.T) runningCreateRecoveryFixture {
+	t.Helper()
+	fixture := newCreateRecoveryFixture(t)
+	runtime := qemudry.New(t.TempDir())
+	fixture.service = NewMachineService(fixture.store, disk.NewCloner(fixture.disks), qemubackend.NewWithClient(runtime), nil)
+	fixture.request.Start = true
+	return runningCreateRecoveryFixture{createRecoveryFixture: fixture, runtime: runtime}
+}
+
+func TestMachineCreateCleansAmbiguousRuntimeBeforeRegistrationCleanup(t *testing.T) {
+	discoveryFixture := newRunningCreateRecoveryFixture(t)
+	discovery := recoverymatrix.NewRecorder()
+	if _, err := discoveryFixture.service.Create(action.WithController(t.Context(), discovery), discoveryFixture.request); err != nil {
+		t.Fatal(err)
+	}
+	startOccurrence := 0
+	for _, event := range discovery.Events() {
+		if event.Phase == recoverymatrix.Before && event.Description == "start QEMU process" {
+			startOccurrence = event.Occurrence
+			break
+		}
+	}
+	if startOccurrence == 0 {
+		t.Fatalf("start QEMU process action is absent from plan: %#v", discovery.Plan())
+	}
+
+	fixture := newRunningCreateRecoveryFixture(t)
+	observationFailure := errors.New("QEMU start result could not be observed")
+	fixture.runtime.AddFault(qemudry.Fault{
+		Operation: toolqemu.OperationObserve, Occurrence: 1,
+		Point: qemudry.BeforeEffect, Err: observationFailure,
+	})
+	injector := recoverymatrix.NewInjector(recoverymatrix.Injection{
+		Occurrence: startOccurrence, Phase: recoverymatrix.After,
+	})
+	_, startErr := fixture.service.Create(action.WithController(t.Context(), injector), fixture.request)
+	if !errors.Is(startErr, recoverymatrix.ErrInjected) || !errors.Is(startErr, observationFailure) {
+		t.Fatalf("Create error = %v, want injected launch and observation failures", startErr)
+	}
+
+	if _, err := fixture.store.Resolve(t.Context(), recoveryMachineID); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("Resolve after failed creation error = %v, want identifier.ErrNotFound", err)
+	}
+	if runtime := fixture.runtime.Machines()[recoveryMachineID]; runtime.State != toolqemu.RuntimeStopped {
+		t.Fatalf("QEMU runtime survived failed-creation registration cleanup: %#v", runtime)
+	}
 }
 
 type transitionRecoveryCase struct {
