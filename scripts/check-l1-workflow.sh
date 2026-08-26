@@ -15,6 +15,7 @@ readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/Image.pkr.hcl"
 readonly DPU_PROVISION="$REPOSITORY_DIR/library/dpu/provision.sh"
 readonly ROOTS_DIR="$REPOSITORY_DIR/integration/roots"
 readonly BASES_DIR="$REPOSITORY_DIR/integration/bases"
+readonly TESTS_DIR="$REPOSITORY_DIR/integration/tests"
 
 require_line() {
   local expected=$1
@@ -137,6 +138,19 @@ for expected in 'image pull' 'image build' 'image push' 'remote_library_referenc
     exit 1
   fi
 done
+for expected in \
+    'start_vm_daemon "$VM_BINARY" "$STATE_DIR/vm-daemon.log"' \
+    'trap stop_vm_daemon EXIT'; do
+  if ! grep -F -- "$expected" "$LIBRARY_BUILD" >/dev/null; then
+    printf 'Reusable-library build worker is missing daemon lifecycle behavior: %s\n' \
+      "$expected" >&2
+    exit 1
+  fi
+done
+if grep -F -- '/dev/kvm' "$LIBRARY_BUILD" >/dev/null; then
+  printf 'Reusable-library build worker still requires KVM instead of allowing TCG fallback.\n' >&2
+  exit 1
+fi
 if grep -F -- 'image build' "$LIBRARY_SETUP" >/dev/null \
     || grep -F -- 'stack up --build' "$LIBRARY_SETUP" >/dev/null; then
   printf 'Reusable-library L1 setup still builds images instead of consuming NVCR publications.\n' >&2
@@ -207,14 +221,32 @@ for expected in \
   fi
 done
 
-for template in "$ROOTS_DIR"/*/Image.pkr.hcl "$BASES_DIR"/*/Image.pkr.hcl; do
+while IFS= read -r template; do
   if grep -Eq '^[[:space:]]*accelerator[[:space:]]*=' "$template"; then
-    printf 'L1 image template forces an accelerator instead of allowing KVM/TCG fallback: %s\n' \
+    printf 'Native L1 image template forces an accelerator instead of allowing KVM/TCG fallback: %s\n' \
       "$template" >&2
     exit 1
   fi
   if grep -Eq '^[[:space:]]*cpu_model[[:space:]]*=[[:space:]]*"host"' "$template"; then
-    printf 'L1 image template forces the KVM-only host CPU model: %s\n' "$template" >&2
+    printf 'Native L1 image template forces the KVM-only host CPU model: %s\n' "$template" >&2
+    exit 1
+  fi
+done < <(find "$ROOTS_DIR" "$BASES_DIR" "$TESTS_DIR" \
+  -type f -name 'Image.pkr.hcl' -print | sort)
+
+for template in \
+    "$REPOSITORY_DIR/library/roots/ubuntu-26.04-amd64/Image.pkr.hcl" \
+    "$REPOSITORY_DIR/library/dhcp/Image.pkr.hcl" \
+    "$REPOSITORY_DIR/library/nat/Image.pkr.hcl" \
+    "$REPOSITORY_DIR/library/pxe/Image.pkr.hcl"; do
+  if grep -Eq '^[[:space:]]*accelerator[[:space:]]*=' "$template"; then
+    printf 'Native reusable-library template forces an accelerator instead of allowing KVM/TCG fallback: %s\n' \
+      "$template" >&2
+    exit 1
+  fi
+  if grep -Eq '^[[:space:]]*cpu_model[[:space:]]*=[[:space:]]*"host"' "$template"; then
+    printf 'Native reusable-library template forces the KVM-only host CPU model: %s\n' \
+      "$template" >&2
     exit 1
   fi
 done

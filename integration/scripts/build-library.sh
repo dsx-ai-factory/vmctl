@@ -34,6 +34,9 @@ require_file "$REPOSITORY_DIR/build/bin/vm"
 readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
 readonly STATE_DIR="$REPOSITORY_DIR/.state/integration-library-$TARGET"
 readonly LOCAL_TAG="library/$TARGET"
+install -d -m 0700 "$STATE_DIR"
+start_vm_daemon "$VM_BINARY" "$STATE_DIR/vm-daemon.log"
+trap stop_vm_daemon EXIT
 
 case "$TARGET" in
   ubuntu-26.04-amd64 | ubuntu-26.04-arm64)
@@ -47,20 +50,11 @@ case "$TARGET" in
     ;;
   dhcp | nat | pxe)
     source_dir="$REPOSITORY_DIR/library/$TARGET"
-    if [[ ! -c /dev/kvm ]]; then
-      printf 'Reusable %s image build requires /dev/kvm.\n' "$TARGET" >&2
-      exit 1
-    fi
     parent=library/ubuntu-26.04-amd64
     "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
       --tag "$parent" "$(remote_library_reference "$parent")"
     ;;
 esac
-
-if [[ "$TARGET" == ubuntu-26.04-amd64 && ! -c /dev/kvm ]]; then
-  printf 'Reusable amd64 root build requires /dev/kvm.\n' >&2
-  exit 1
-fi
 
 "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$source_dir"
 "$VM_BINARY" --state-dir "$STATE_DIR" image push \
