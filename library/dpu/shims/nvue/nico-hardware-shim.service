@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Behavioral NICo NVUE boundary
+After=openvswitch-switch.service
+Requires=openvswitch-switch.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/vm/environment
+ExecStart=/usr/local/bin/nico-hardware-shim
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

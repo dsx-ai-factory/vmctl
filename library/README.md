@@ -107,6 +107,12 @@ identity, credentials, control-plane defaults, network topology, or readiness
 claims about physical acceleration. Consumers own those product- and
 lab-specific pieces in their derived recipes.
 
+Development sources for the independent NVUE and flint behavioral boundaries
+live under [`library/dpu/shims`](dpu/shims). Keeping the source beside the DPU
+library makes derived images reproducible without installing either shim into
+the generic image. Each component has its own implementation and tests; the
+NICo-local child image explicitly cross-builds and installs both.
+
 On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
 an explicit CPU selection is still honored. The ARM root gives its SSH

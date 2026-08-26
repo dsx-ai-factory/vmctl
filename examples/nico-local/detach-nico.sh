@@ -59,5 +59,9 @@ kube patch deployment nico-bmc-proxy -n nico-system --type merge \
 for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api; do
   kube rollout status deployment/"$deployment" -n nico-system --timeout=8m
 done
+for service in nico-pxe-external nico-pxe-external-80; do
+  kube patch service "$service" -n nico-system --type merge \
+    -p '{"spec":{"type":"LoadBalancer"}}' >/dev/null
+done
 kube delete -f "$example_dir/k8s/networks.yaml" --ignore-not-found
 echo "removed NICo Multus attachments and the local PXE artifact injection"

@@ -10,7 +10,7 @@
             "command": [
               "/bin/sh",
               "-c",
-              "set -eu; destination=/forge-boot-artifacts/blobs/internal/aarch64; mkdir -p \"$destination\"; cp -a /aarch64/. \"$destination/\"; for artifact in ipxe.efi qcow-imager.efi scout.efi nico-local-dpu.qcow2; do test -s \"$destination/$artifact\"; done"
+              "set -eu; destination=/forge-boot-artifacts/blobs/internal/aarch64; mkdir -p \"$destination\"; cp -a /aarch64/. \"$destination/\"; for artifact in qcow-imager.efi scout.efi nico-local-dpu.qcow2; do test -s \"$destination/$artifact\"; done"
             ],
             "volumeMounts": [
               {
@@ -43,15 +43,7 @@
                 "add": ["NET_BIND_SERVICE"],
                 "drop": ["ALL"]
               }
-            },
-            "volumeMounts": [
-              {
-                "name": "nico-local-pxe-autoexec",
-                "mountPath": "/aarch64/autoexec.ipxe",
-                "subPath": "autoexec.ipxe",
-                "readOnly": true
-              }
-            ]
+            }
           },
           {
             "name": "nico-pxe",
@@ -67,12 +59,6 @@
           {
             "name": "nico-local-boot-artifacts",
             "emptyDir": {}
-          },
-          {
-            "name": "nico-local-pxe-autoexec",
-            "configMap": {
-              "name": "nico-local-pxe-autoexec"
-            }
           }
         ]
       }

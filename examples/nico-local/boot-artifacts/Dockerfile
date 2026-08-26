@@ -6,7 +6,7 @@ FROM ${ARTIFACT_BASE_IMAGE}
 
 ARG DPU_IMAGE_SHA256
 LABEL org.opencontainers.image.title="NICo local fake-DPU PXE artifacts"
-LABEL org.opencontainers.image.description="ARM iPXE, a lab qcow imager, and the behavioral DPU OS"
+LABEL org.opencontainers.image.description="An ARM lab qcow imager and the behavioral DPU OS"
 LABEL io.vm.nico-local.dpu-image-sha256="${DPU_IMAGE_SHA256}"
 
 COPY nico-local-tftpd /usr/local/bin/nico-local-tftpd

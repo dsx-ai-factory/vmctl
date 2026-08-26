@@ -45,21 +45,26 @@ done
 
 [ -n "$blank_targets" ] || exit 0
 
-# A process restart is not enough to re-arm every OVMF/iPXE failure mode: the
+# A process restart is not enough to re-arm every AAVMF PXE failure mode: the
 # target disk and firmware boot state may already have been consumed. Destroy
-# only the still-blank members through a scoped stack manifest, then let the
-# complete manifest recreate those missing members with fresh blank disks.
+# only the still-blank members and their disposable DPU BMCs through a scoped
+# stack manifest, then let the complete manifest recreate both sides with fresh
+# disks, current immutable configuration, and new durable power bindings.
 reset_manifest=$(mktemp "${TMPDIR:-/tmp}/nico-local-dpu-reset.XXXXXX.yaml")
 recreate_manifest=$(mktemp "${TMPDIR:-/tmp}/nico-local-dpu-recreate.XXXXXX.yaml")
 trap 'rm -f "$reset_manifest" "$recreate_manifest"' EXIT HUP INT TERM
 printf '%s\n' 'name: nico-local' 'vms:' >"$reset_manifest"
 for machine in $blank_targets; do
+  number=${machine#nico-local-dpu-}
   printf '  %s:\n    image: nico-local/dpu-target\n' "$machine" >>"$reset_manifest"
+  printf '  nico-local-dpu-bmc-%s:\n    image: nico-local/bmc\n' "$number" >>"$reset_manifest"
 done
 
-# Materialize complete definitions for only the blank targets. Evaluating the
-# full stack here would make a one-DPU PXE retry depend on mutable image tags
-# and configuration belonging to every retained VM.
+# Materialize complete definitions for the blank targets and their paired DPU
+# BMCs. Destroying a target removes its durable power binding, so reconciling
+# the retained BMC is required to authorize post-flash Redfish power control.
+# Avoid evaluating the rest of the stack so a one-DPU PXE retry does not depend
+# on mutable image tags and configuration belonging to unrelated retained VMs.
 awk -v targets="$blank_targets" '
   BEGIN {
     print "name: nico-local"
@@ -77,6 +82,7 @@ awk -v targets="$blank_targets" '
       wanted[machines[item_index]] = 1
       number = machines[item_index]
       sub(/^nico-local-dpu-/, "", number)
+      wanted["nico-local-dpu-bmc-" number] = 1
       print "  host-link-" number ":"
       print "    mtu: 1500"
     }

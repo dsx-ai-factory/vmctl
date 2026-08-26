@@ -13,7 +13,8 @@ KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 NICO_LOCAL_BMC_TAG=${NICO_LOCAL_BMC_TAG:-nico-local}
 NICO_LOCAL_DPU_AGENT_TAG=${NICO_LOCAL_DPU_AGENT_TAG:-nico-local}
 NICO_LOCAL_DHCP_SERVER_TAG=${NICO_LOCAL_DHCP_SERVER_TAG:-nico-local}
-NICO_HARDWARE_SHIM_SOURCE=${NICO_HARDWARE_SHIM_SOURCE:-$repo_root/../nico-hardware-shim}
+shim_source=$repo_root/library/dpu/shims
+shim_build_dir=$repo_root/build/linux-arm64
 export NICO_LOCAL_BMC_TAG
 export NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:$NICO_LOCAL_BMC_TAG}
 export NICO_LOCAL_DPU_AGENT_IMAGE=${NICO_LOCAL_DPU_AGENT_IMAGE:-10.0.2.2:5000/nico/forge-dpu-agent:$NICO_LOCAL_DPU_AGENT_TAG}
@@ -58,20 +59,14 @@ trap - EXIT HUP INT TERM
 
 "$example_dir/build-arm64-nico.sh" "$infra_source"
 
-[ -f "$NICO_HARDWARE_SHIM_SOURCE/go.mod" ] || {
-  echo "NICo hardware shim source is missing: $NICO_HARDWARE_SHIM_SOURCE" >&2
-  echo "set NICO_HARDWARE_SHIM_SOURCE to the standalone Go product checkout" >&2
-  exit 1
-}
-just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-amd64
-just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-arm64
-export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-hardware-shim"
-export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
-export PKR_VAR_nico_flint_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-flint"
+"$shim_source/build-arm64.sh" "$shim_build_dir"
+export PKR_VAR_nico_hardware_shim_binary="$shim_build_dir/nico-hardware-shim"
+export PKR_VAR_nico_hardware_shim_service="$shim_source/nvue/nico-hardware-shim.service"
+export PKR_VAR_nico_flint_binary="$shim_build_dir/nico-flint"
 export PKR_VAR_nico_forge_root_ca="$site_root"
 
 # These host and BMC lab-integration adapters are intentionally not part of the
-# HBN/flint hardware-shim product. Require their owner to provide explicit
+# in-tree NVUE/flint shims. Require their owner to provide explicit
 # build inputs instead of silently reaching into the slimmed product checkout.
 : "${PKR_VAR_nico_host_discovery_binary:?set PKR_VAR_nico_host_discovery_binary to the x86_64 host lifecycle adapter}"
 : "${PKR_VAR_nico_host_discovery_service:?set PKR_VAR_nico_host_discovery_service to its systemd unit}"

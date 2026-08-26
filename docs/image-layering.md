@@ -112,7 +112,11 @@ arguments have no durable request record. The resulting disk bytes always
 contribute to the immutable artifact digest.
 
 The checked-in [`library`](../library/README.md) demonstrates explicit root and
-capability build order with Ubuntu, DHCP, NAT, and PXE images.
+capability build order with Ubuntu, DHCP, DPU, NAT, and PXE images. The arm64
+DPU layer is a generic package and service boundary: it contains Podman, Open
+vSwitch, TLS tooling, and TPM2 userspace libraries, while derived images retain
+ownership of hardware simulation, site trust, agent payloads, credentials, and
+network topology.
 
 The checksum covers the exact parent file presented to Packer. For a parent
 that is itself layered, `vm` prepares a temporary self-resolving copy of its

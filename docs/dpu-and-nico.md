@@ -33,8 +33,8 @@ state path, QMP socket, arbitrary machine selector, or general daemon API.
 ## Simulated hardware
 
 Generic QEMU does not emulate BlueField PFs, VFs, representors, firmware VPD,
-HBN, or an accelerated dataplane. The standalone Go `devtech-dpu-shim`
-therefore contains exactly two development boundaries:
+HBN, or an accelerated dataplane. The reusable-library source tree therefore
+contains two independent development boundaries under `library/dpu/shims`:
 
 - `nico-hardware-shim` serves the small authenticated HTTPS NVUE surface used
   by the real DPU agent and projects accepted NICo VNI intent onto OVS;
@@ -42,7 +42,7 @@ therefore contains exactly two development boundaries:
   VPD that real NICo hardware enumeration expects.
 
 Open vSwitch is the HBN/ASIC stand-in. It must fail closed, carry only the VNI
-chosen by NICo, and never create a host-side tenant bypass. The shim does not
+chosen by NICo, and never create a host-side tenant bypass. The shims do not
 implement NICo discovery, agent bootstrap, DHCP, Redfish, BMC power control,
 or Core behavior.
 
@@ -55,9 +55,10 @@ host 3. Detailed build, provisioning, verification, and cleanup commands stay
 with the [example README](../examples/nico-local/README.md).
 
 That behavioral result is accepted, but a clean checkout cannot currently
-rebuild all three VM-lab adapters named by the example. Existing cached images
-are not reproducible release evidence. Source ownership, versioning, and a
-clean-build acceptance run are tracked in the
+rebuild the host-lifecycle and BMC-power VM-lab adapters named by the example.
+The NVUE and flint shim sources are in-tree; existing cached images are not
+reproducible evidence for the two remaining adapters. Their source ownership,
+versioning, and a clean-build acceptance run are tracked in the
 [NICo adapter roadmap](../TODO/nico-lab-adapter-ownership.md).
 The entire NICo lab is example work built on vm; none of its components,
 adapters, external repositories, or acceptance results are part of the core vm

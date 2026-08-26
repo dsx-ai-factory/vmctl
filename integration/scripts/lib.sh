@@ -27,9 +27,11 @@ integration_tests() {
 }
 
 integration_test_definitions() {
-  local -a tests
-  read -r -a tests <<<"$DEFAULT_INTEGRATION_TESTS $LIBRARY_INTEGRATION_TESTS"
-  printf '%s\n' "${tests[@]}" | sort -u
+  local definition
+  for definition in "$INTEGRATION_DIR"/tests/*; do
+    [[ -d "$definition" ]] || continue
+    basename "$definition"
+  done | sort
 }
 
 integration_test_selected() {

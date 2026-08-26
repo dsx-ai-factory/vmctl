@@ -59,6 +59,9 @@ vm shell dpu -- sh -ceu '
   command -v podman
   command -v ovs-vsctl
   command -v openssl
+  ! command -v nico-hardware-shim
+  ! command -v nico-flint
+  ! command -v flint
   test -e /usr/lib/aarch64-linux-gnu/libtss2-esys.so.0
   test -e /usr/lib/aarch64-linux-gnu/libtss2-tctildr.so.0
 '

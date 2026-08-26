@@ -21,28 +21,18 @@ artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-$builder_base_image}
 pxe_dpu_url=${NICO_LOCAL_PXE_DPU_URL:-http://192.168.49.201:8080/public/blobs/internal/aarch64/nico-local-dpu.qcow2}
 mkosi_cache=${NICO_LOCAL_MKOSI_CACHE:-/var/tmp/nico-local-mkosi-cache-$(id -u)}
 
-if [ ! -f "$vendor_source/pxe/ipxe/upstream/src/Makefile" ] ||
-   [ ! -f "$vendor_source/pxe/mkosi/bin/mkosi" ]; then
+if [ ! -f "$vendor_source/pxe/mkosi/bin/mkosi" ]; then
   sibling_source=$(CDPATH= cd -- "$source_dir/.." && pwd)/infra-controller
-  if [ -f "$sibling_source/pxe/ipxe/upstream/src/Makefile" ] &&
-     [ -f "$sibling_source/pxe/mkosi/bin/mkosi" ]; then
+  if [ -f "$sibling_source/pxe/mkosi/bin/mkosi" ]; then
     vendor_source=$sibling_source
-    echo "using populated PXE vendor trees from $vendor_source"
+    echo "using populated PXE mkosi tree from $vendor_source"
   fi
 fi
 
 for required in \
-  "$example_dir/boot-artifacts/arm64.ipxe" \
   "$example_dir/boot-artifacts/dhcp.network" \
-  "$source_dir/pxe/ipxe/local/settings.h" \
-  "$source_dir/pxe/ipxe/local/general.h" \
-  "$source_dir/pxe/ipxe/local/branding.h" \
-  "$source_dir/pxe/ipxe/local/0001-efi-Add-TPM-measurement-API-via-TCG-v1-and-TCG-v2-EF.patch" \
-  "$source_dir/pxe/ipxe/local/0003-efi-prevent-load-image-watchdog-timeout.patch" \
-  "$vendor_source/pxe/ipxe/upstream/src/Makefile" \
   "$vendor_source/pxe/mkosi/bin/mkosi" \
   "$example_dir/boot-artifacts/disk-imaging.sh" \
-  "$example_dir/boot-artifacts/nico-local-disk-imaging.service" \
   "$dpu_image"; do
   [ -f "$required" ] || {
     echo "required PXE input is missing: $required" >&2
@@ -60,32 +50,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ipxe_dir="$work_dir/ipxe"
-install -d -m 0755 "$ipxe_dir"
-cp -a "$vendor_source/pxe/ipxe/upstream/." "$ipxe_dir/"
-cp "$source_dir"/pxe/ipxe/local/*.h "$ipxe_dir/src/config/local/"
-for patch_file in \
-  "$source_dir/pxe/ipxe/local/0001-efi-Add-TPM-measurement-API-via-TCG-v1-and-TCG-v2-EF.patch" \
-  "$source_dir/pxe/ipxe/local/0003-efi-prevent-load-image-watchdog-timeout.patch"; do
-  if patch --dry-run --reverse --forward -p1 -d "$ipxe_dir" -i "$patch_file" >/dev/null 2>&1; then
-    continue
-  fi
-  patch --forward -p1 -d "$ipxe_dir" -i "$patch_file"
-done
-
-jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2\n')
-make -C "$ipxe_dir/src" -j "$jobs" \
-  bin-arm64-efi/ipxe.efi \
-  CROSS_COMPILE=aarch64-linux-gnu- \
-  VERSION=nico-local \
-  EMBED="$example_dir/boot-artifacts/arm64.ipxe" \
-  DEBUG=tls
-
 dpu_sha=$(sha256sum "$dpu_image" | awk '{print $1}')
 install -d -m 0755 \
   "$work_dir/qcow-extra/opt/forge" \
   "$work_dir/qcow-extra/etc/systemd/network" \
-  "$work_dir/qcow-extra/etc/systemd/system/multi-user.target.wants" \
   "$work_dir/qcow-output" \
   "$mkosi_cache"
 awk -v image_url="$pxe_dpu_url" -v image_sha="$dpu_sha" '
@@ -96,11 +64,6 @@ awk -v image_url="$pxe_dpu_url" -v image_sha="$dpu_sha" '
 chmod 0755 "$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
 install -m 0644 "$example_dir/boot-artifacts/dhcp.network" \
   "$work_dir/qcow-extra/etc/systemd/network/dhcp.network"
-install -m 0644 \
-  "$example_dir/boot-artifacts/nico-local-disk-imaging.service" \
-  "$work_dir/qcow-extra/etc/systemd/system/nico-local-disk-imaging.service"
-ln -s ../nico-local-disk-imaging.service \
-  "$work_dir/qcow-extra/etc/systemd/system/multi-user.target.wants/nico-local-disk-imaging.service"
 
 if ! docker image inspect "$builder_image" >/dev/null 2>&1; then
   prep_container="nico-local-pxe-builder-$(id -u)-$$"
@@ -147,9 +110,6 @@ install -d -m 0755 "$context_dir/aarch64"
 (CDPATH= cd -- "$repo_root" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -trimpath -o "$context_dir/nico-local-tftpd" \
   ./examples/nico-local/cmd/nico-local-tftpd)
-install -m 0644 \
-  "$ipxe_dir/src/bin-arm64-efi/ipxe.efi" \
-  "$context_dir/aarch64/ipxe.efi"
 install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
   "$context_dir/aarch64/qcow-imager.efi"
 install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \

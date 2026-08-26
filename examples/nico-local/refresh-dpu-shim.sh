@@ -8,13 +8,13 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
-shim_source=${NICO_HARDWARE_SHIM_SOURCE:-$repo_root/../nico-hardware-shim}
-shim_binary=${NICO_HARDWARE_SHIM_BINARY:-$shim_source/build/linux-arm64/nico-hardware-shim}
-flint_binary=$shim_source/build/linux-arm64/nico-flint
+shim_source=$repo_root/library/dpu/shims
+shim_build_dir=$repo_root/build/linux-arm64
+shim_binary=$shim_build_dir/nico-hardware-shim
+flint_binary=$shim_build_dir/nico-flint
+shim_service=$shim_source/nvue/nico-hardware-shim.service
 
-if [ -z "${NICO_HARDWARE_SHIM_BINARY:-}" ]; then
-  just --justfile "$shim_source/Justfile" build-linux-arm64
-fi
+"$shim_source/build-arm64.sh" "$shim_build_dir"
 [ -x "$shim_binary" ] && [ -x "$flint_binary" ] || {
   echo "NICo DPU boundary binaries are missing" >&2
   echo "shim: $shim_binary" >&2
@@ -50,7 +50,7 @@ for number in "$@"; do
   tar -cf - \
       -C "$(dirname "$shim_binary")" "$(basename "$shim_binary")" \
       -C "$(dirname "$flint_binary")" "$(basename "$flint_binary")" \
-      -C "$shim_source/packaging/systemd" nico-hardware-shim.service \
+      -C "$(dirname "$shim_service")" "$(basename "$shim_service")" \
       -C "$example_dir/dpu" \
       vm-nico-dpu-agent.service vm-nico-dhcp-server.service |
     "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sudo sh -ceu '
@@ -81,5 +81,5 @@ for number in "$@"; do
     systemctl status --no-pager nico-hardware-shim.service vm-nico-dpu-agent.service >&2
     exit 1
   '
-  echo "refreshed Go DPU boundary in $machine"
+  echo "refreshed in-tree Go DPU shims in $machine"
 done

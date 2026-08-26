@@ -12,13 +12,13 @@ Priority: MEDIUM
 Blocked on: selecting an owning repository and release boundary for two Go
 VM-lab adapters whose binaries and systemd units are required by
 `examples/nico-local` but whose source is not present in this checkout or the
-standalone hardware-shim product.
+in-tree NVUE and flint shim components.
 
 ## Motivation
 
-The NICo lab has accepted behavioral evidence and deliberately keeps HBN/flint
-simulation in the small `devtech-dpu-shim` product. DPU enrollment no longer
-needs an example-owned adapter: the real `forge-dpu-agent` init-container uses
+The NICo lab has accepted behavioral evidence and deliberately keeps NVUE and
+flint simulation in separate `library/dpu/shims` components. DPU enrollment no
+longer needs an example-owned adapter: the real `forge-dpu-agent` init-container uses
 the live site root and guest hardware snapshot before the ordinary agent
 registers. Two different integration boundaries still remain around the
 production NICo components:
@@ -55,7 +55,7 @@ the core product or its 1.0 release qualification.
 
 ## Non-goals
 
-- Moving the adapters into `devtech-dpu-shim` merely to make Packer inputs
+- Moving the adapters into the NVUE or flint shims merely to make Packer inputs
   available.
 - Reintroducing a DPU bootstrap adapter or standalone Scout guest process; DPU
   enrollment belongs to the real agent's supported init-container workflow.

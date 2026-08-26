@@ -44,11 +44,11 @@ guest-transparent across them. This example does not yet provide split-host
 stacks or automate that placement.
 The simulated boundaries are below the production NICo services:
 
-- the standalone Go [`devtech-dpu-shim`](https://github.com/NVIDIA-dev/devtech-dpu-shim)
-  product provides `nico-hardware-shim`, which implements the HTTPS NVUE calls
-  the agent expects;
-- the same product provides `nico-flint`, installed as `flint`, for the minimum
-  BlueField firmware VPD unavailable from generic QEMU;
+- the in-tree [`nvue` shim](../../library/dpu/shims/nvue) provides
+  `nico-hardware-shim`, which implements the HTTPS NVUE calls the agent expects;
+- the independent in-tree [`flint` shim](../../library/dpu/shims/flint) provides
+  `nico-flint`, installed as `flint`, for the minimum BlueField firmware VPD
+  unavailable from generic QEMU;
 - the real NICo `forge-dpu-agent` init-container inventories the arm64 guest
   and prepares the agent's persisted hardware snapshot before the ordinary
   agent process enrolls and reconciles the DPU;
@@ -66,11 +66,11 @@ The simulated boundaries are below the production NICo services:
 
 Two VM-lab adapters remain necessary around those production components: a
 host lifecycle reporter and a BMC Redfish inventory/power adapter. They are not
-HBN hardware and are intentionally not part of `devtech-dpu-shim`. Existing
+HBN hardware and are intentionally not part of the NVUE or flint shims. Existing
 cached VM images contain them, but this checkout currently has no source owner
 for those two adapters. A clean image rebuild must provide their four Packer
-inputs explicitly; do not add them back to the HBN/flint product merely to make
-the build pass.
+inputs explicitly; do not add them to either DPU shim merely to make the build
+pass.
 
 The DPU uses NICo's production agent bootstrap instead of an example-owned
 enrollment binary. Before building the image, `run.sh` exports the public site
@@ -166,8 +166,14 @@ chain:
    and reboots only after the write and partition-table verification succeed.
 5. The installer reboots. AAVMF now finds the flashed EFI disk before falling
    through to network, and the behavioral image consumes the still-attached
-   NoCloud seed, runs the real DPU agent init-container, and starts the hardware
-   shim, DHCP server, and ordinary agent process.
+   NoCloud seed. On first boot it requests NICo's generated cloud-init
+   user-data through the PXE endpoint, using the DPU admin address that NICo
+   assigned. The image extracts the unique `--machine-interface-id` from that
+   response and writes it as `[machine].interface-id` in the real agent
+   configuration. This preserves DANTE's NICo-issued interface-identity
+   contract while keeping the example's behavioral first-boot setup. It then
+   runs the real DPU agent init-container and starts the hardware shim, DHCP
+   server, and ordinary agent process.
 
 That `scout.efi` alias is exclusively a blank-DPU installer. The DHCP relay
 keeps a separate allowlist for its three `…:00:03` DPU MACs, so a host
@@ -261,8 +267,10 @@ endpoints. The DPU image contains its control mode, admin subnet, NICo service
 addresses, disposable NVUE credential, and pinned agent/container image
 references. The BMC image contains its mock image reference and Redfish power
 port. First boot combines those defaults with SMBIOS and PCI inventory, then
-writes the complete environment consumed by the installed services. Runtime
-NoCloud values still override image defaults when deliberately supplied.
+writes the complete environment consumed by the installed services. In agent
+mode, the environment also records the machine-interface UUID resolved from
+NICo's cloud-init response before the agent starts. Runtime NoCloud values
+still override image defaults when deliberately supplied.
 
 There is one intentionally lab-only compatibility behavior in that relay.
 AAVMF's selecting-phase DHCPREQUEST may omit the vendor and architecture fields
@@ -317,18 +325,11 @@ neither setting belongs in a production site.
 The host needs Linux/KVM for the x86 guests, TCG for the emulated ARM DPU
 guests, OVMF at `/usr/share/ovmf/OVMF.fd`, AAVMF at
 `/usr/share/AAVMF`, `qemu-system-aarch64`, Packer 1.14 or
-newer, Docker Buildx, a registry on host port 5000, MicroK8s, Multus, Rust,
-`jq`, `just`, `make`, and roughly 20 GiB of available RAM. A checkout of the
-standalone Go [`devtech-dpu-shim`](https://github.com/NVIDIA-dev/devtech-dpu-shim)
-product is expected at the sibling path `../nico-hardware-shim`:
-
-```sh
-git clone https://github.com/NVIDIA-dev/devtech-dpu-shim.git ../nico-hardware-shim
-```
-
-Set `NICO_HARDWARE_SHIM_SOURCE` to use another checkout. The NICo source tree
-is required for its mkosi qcow-imager profile, `bmc-mock`, and agent
-packaging files.
+newer, Docker Buildx, a registry on host port 5000, MicroK8s, Multus, Go, Rust,
+`jq`, `just`, `make`, and roughly 20 GiB of available RAM. The two Go DPU shims
+are maintained in this repository under `library/dpu/shims`; no sibling shim
+checkout is required. The NICo source tree is still required for its mkosi
+qcow-imager profile, `bmc-mock`, and agent packaging files.
 If that checkout has unpopulated vendor submodules, the artifact builder uses
 a populated sibling `infra-controller` checkout, or the path named by
 `NICO_LOCAL_PXE_VENDOR_SOURCE`, for the mkosi tool tree only.
@@ -378,12 +379,10 @@ The individual example commands are:
 ./examples/nico-local/build-dpu-agent.sh /path/to/infra-controller
 ./examples/nico-local/build-dhcp-server.sh /path/to/infra-controller
 
-export NICO_HARDWARE_SHIM_SOURCE=/home/awrenn/Projects/nico-hardware-shim
-just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-amd64
-just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-arm64
-export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-hardware-shim"
-export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
-export PKR_VAR_nico_flint_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-flint"
+./library/dpu/shims/build-arm64.sh
+export PKR_VAR_nico_hardware_shim_binary=build/linux-arm64/nico-hardware-shim
+export PKR_VAR_nico_hardware_shim_service=library/dpu/shims/nvue/nico-hardware-shim.service
+export PKR_VAR_nico_flint_binary=build/linux-arm64/nico-flint
 export PKR_VAR_nico_host_discovery_binary=/path/to/x86_64/nico-host-discovery
 export PKR_VAR_nico_host_discovery_service=/path/to/nico-host-discovery.service
 export PKR_VAR_nico_redfish_overlay_binary=/path/to/x86_64/nico-redfish-overlay
@@ -446,8 +445,8 @@ VM_BIN=vm ./examples/nico-local/refresh-dpu-shim.sh
 ```
 
 Pass DPU numbers to target a subset, for example
-`refresh-dpu-shim.sh 2 3`. The helper builds the standalone Go product, streams
-only the HBN shim, modeled `flint` resource, and current agent/DHCP systemd
+`refresh-dpu-shim.sh 2 3`. The helper builds the separate in-tree NVUE and
+flint components, streams only those shims and the current agent/DHCP systemd
 units through `vm shell`, installs them atomically, and restarts the hardware
 shim and real DPU agent. Images containing the retired bootstrap or standalone
 Scout path must be recreated so the agent init-container can establish the
@@ -472,8 +471,9 @@ NICo onboarding remains the real supported flow:
 4. Let BMC DHCP and Site Explorer create the host predictions. The Redfish
    overlay supplies the host PXE MAC; the host's Go discovery command obtains
    its NICo lease and promotes the prediction through Core.
-5. Recreate blank DPU targets once so AAVMF obtains the now-authorized admin
-   lease and enters the PXE flow with a fresh disk and one-shot boot state.
+5. Recreate blank DPU targets and their disposable DPU BMCs once so AAVMF
+   obtains the now-authorized admin lease and enters the PXE flow with a fresh
+   disk, one-shot boot state, and a current durable power binding.
 6. Wait for the flashed image to enroll and start its real `dpu-agent`.
 
 Step 2 is a cluster-operator prerequisite and deliberately does not go through
@@ -539,9 +539,10 @@ registers:
 aarch64 DPU that already finished installation. It treats a retained VM from
 the old x86_64 example as a stale target and recreates it. For only the
 remaining blank or stale targets,
-it uses a scoped stack teardown and the full stack manifest to recreate fresh
-disks and re-arm AAVMF's one-shot network boot; the other nine VMs, all networks,
-and any already-installed DPU remain intact. Set
+it uses a scoped stack teardown and the full definitions for each target and
+its paired DPU BMC to recreate fresh disks, restore Redfish power authorization,
+and re-arm AAVMF's one-shot network boot. All hosts, host BMCs, networks, and
+already-installed DPUs remain intact. Set
 `NICO_LOCAL_DISCOVERY_WAIT_SECONDS=0` when the inventory already exists.
 Set `NICO_LOCAL_DPU_NUMBERS=1` for a single-DPU ARM smoke test; the value may
 contain any space-separated subset of `1 2 3`.

@@ -9,7 +9,7 @@ KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-127.0.0.1:5000/nico/nico-local-pxe-artifacts:nico-local}
 X86_PXE_BOOT_URL=${NICO_LOCAL_X86_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/x86_64/ipxe.efi}
-ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/aarch64/ipxe.efi}
+ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi}
 STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.201:8080}
 LEGACY_STATIC_PXE_URL=http://192.168.49.202:8080
 
@@ -79,14 +79,16 @@ kube get configmap nico-api-site-config-files -n nico-system -o json |
     )
   ' | kube apply -f - >/dev/null
 
-kube apply -f "$example_dir/k8s/networks.yaml"
-kube create configmap nico-local-pxe-autoexec -n nico-system \
-  --from-file="autoexec.ipxe=$example_dir/boot-artifacts/arm64.ipxe" \
-  --dry-run=client -o yaml | kube apply -f - >/dev/null
-
+kube apply --server-side --field-manager=nico-local --force-conflicts \
+  -f "$example_dir/k8s/networks.yaml"
 for service in nico-pxe-external nico-pxe-external-80; do
   kube annotate service "$service" -n nico-system \
     metallb.universe.tf/loadBalancerIPs=192.168.49.201 --overwrite >/dev/null
+  # The one-node local bridge cannot carry MetalLB VIP traffic through
+  # kube-proxy. Keep the chart services available inside the cluster while the
+  # PXE pod owns the public lab address directly through Multus.
+  kube patch service "$service" -n nico-system --type merge \
+    -p '{"spec":{"type":"ClusterIP"}}' >/dev/null
 done
 
 pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" \
@@ -94,6 +96,18 @@ pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" \
    (.spec.template.spec.containers[] | select(.name == "nico-local-tftp") | .image) = $image' \
   "$example_dir/k8s/pxe-patch.json")
 kube patch deployment nico-pxe -n nico-system --type strategic -p "$pxe_patch" >/dev/null
+# Remove the previous iPXE autoexec injection when upgrading an already
+# attached local cluster to the direct AAVMF-to-UKI flow.
+kube patch deployment nico-pxe -n nico-system --type strategic -p '
+  {"spec":{"template":{"spec":{
+    "containers":[{"name":"nico-local-tftp","volumeMounts":[
+      {"mountPath":"/aarch64/autoexec.ipxe","$patch":"delete"}
+    ]}],
+    "volumes":[{"name":"nico-local-pxe-autoexec","$patch":"delete"}]
+  }}}}
+' >/dev/null
+kube delete configmap/nico-local-pxe-autoexec -n nico-system \
+  --ignore-not-found >/dev/null
 
 existing_static_pxe_url=$(kube get configmap nico-pxe-env-config -n nico-system \
   -o jsonpath='{.data.CARBIDE_STATIC_PXE_URL}' 2>/dev/null || true)
@@ -120,7 +134,7 @@ update_attachment() {
 
 admin_dhcp='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.200/24","192.168.50.200/24"]}]'
 admin_proxy='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.210/24","192.168.50.210/24"]}]'
-admin_pxe='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.231/24"]}]'
+admin_pxe='[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.231/24","192.168.49.201/32"]}]'
 api_networks='[{"name":"vm-fabric","interface":"fabric","ips":["10.120.0.176/24"]},{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.176/24","192.168.50.176/24"]}]'
 
 kube get configmap nico-dhcp-config -n nico-system -o json |

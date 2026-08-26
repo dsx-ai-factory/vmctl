@@ -12,6 +12,20 @@ readonly RUNNER="$EXAMPLE_DIR/run.sh"
 readonly BUILDER="$EXAMPLE_DIR/build-arm64-nico.sh"
 readonly REFRESH="$EXAMPLE_DIR/refresh-dpu-shim.sh"
 readonly VERIFY="$EXAMPLE_DIR/verify-agents.sh"
+readonly PXE_BOOT="$EXAMPLE_DIR/pxe-boot-dpus.sh"
+readonly POWER_CONTROLLER="$EXAMPLE_DIR/start-power-controller.sh"
+readonly ATTACH="$EXAMPLE_DIR/attach-nico.sh"
+readonly DETACH="$EXAMPLE_DIR/detach-nico.sh"
+readonly ENVIRONMENT_VERIFY="$EXAMPLE_DIR/verify.sh"
+readonly DHCP_RELAY="$EXAMPLE_DIR/k8s/dhcp-relay.yaml"
+readonly IMAGER_NETWORK="$EXAMPLE_DIR/boot-artifacts/dhcp.network"
+readonly INTERFACE_DISCOVERY="$EXAMPLE_DIR/dpu/interface-discovery.sh"
+readonly MACHINE_INTERFACE_ID="$EXAMPLE_DIR/dpu/machine-interface-id.sh"
+readonly DPU_SHIM_DIR="$REPOSITORY_DIR/library/dpu/shims"
+readonly DPU_SHIM_BUILD="$DPU_SHIM_DIR/build-arm64.sh"
+readonly NVUE_SHIM_MAIN="$DPU_SHIM_DIR/nvue/cmd/nico-hardware-shim/main.go"
+readonly NVUE_SHIM_SERVICE="$DPU_SHIM_DIR/nvue/nico-hardware-shim.service"
+readonly FLINT_SHIM_MAIN="$DPU_SHIM_DIR/flint/cmd/nico-flint/main.go"
 
 require_text() {
   local file=$1
@@ -56,9 +70,26 @@ for expected in \
   '-n cert-manager get secret site-root' \
   'go-template={{index .data "tls.crt" | base64decode}}' \
   'openssl x509 -in "$site_root_tmp" -checkend 0 -noout' \
+  'shim_source=$repo_root/library/dpu/shims' \
+  '"$shim_source/build-arm64.sh" "$shim_build_dir"' \
   'export PKR_VAR_nico_forge_root_ca="$site_root"'; do
   require_text "$RUNNER" "$expected"
 done
+reject_text "$RUNNER" 'NICO_HARDWARE_SHIM_SOURCE'
+
+for file in "$DPU_SHIM_BUILD" "$NVUE_SHIM_MAIN" "$NVUE_SHIM_SERVICE" "$FLINT_SHIM_MAIN"; do
+  if [[ ! -f "$file" ]]; then
+    printf 'NICo local DPU workflow is missing in-tree shim component %s.\n' "$file" >&2
+    exit 1
+  fi
+done
+require_text "$DPU_SHIM_BUILD" 'shims/nvue/cmd/nico-hardware-shim'
+require_text "$DPU_SHIM_BUILD" 'shims/flint/cmd/nico-flint'
+require_text "$REFRESH" 'shim_source=$repo_root/library/dpu/shims'
+reject_text "$REFRESH" 'NICO_HARDWARE_SHIM_SOURCE'
+require_text "$IMAGE" '../../../library/dpu/shims/nvue/nico-hardware-shim.service'
+require_text "$IMAGE" '../../../build/linux-arm64/nico-hardware-shim'
+require_text "$IMAGE" '../../../build/linux-arm64/nico-flint'
 
 for file in "$IMAGE" "$AGENT_SERVICE" "$RUNNER" "$BUILDER"; do
   for retired in \
@@ -80,6 +111,93 @@ for guard in nico-dpu-bootstrap forge-scout vm-nico-scout.service; do
   require_text "$REFRESH" "$guard"
   require_text "$VERIFY" "$guard"
 done
+
+require_text "$DHCP_RELAY" \
+  'socket.gethostbyname("nico-dhcp.nico-system.svc.cluster.local.")'
+reject_text "$DHCP_RELAY" \
+  'socket.gethostbyname("nico-dhcp.nico-system.svc.cluster.local")'
+
+require_text "$ATTACH" '"192.168.49.231/24","192.168.49.201/32"'
+require_text "$ATTACH" '-p '\''{"spec":{"type":"ClusterIP"}}'\'''
+require_text "$ATTACH" 'apply --server-side --field-manager=nico-local --force-conflicts'
+require_text "$ATTACH" '"mountPath":"/aarch64/autoexec.ipxe","$patch":"delete"'
+require_text "$ATTACH" 'configmap/nico-local-pxe-autoexec'
+reject_text "$ATTACH" '--from-file="autoexec.ipxe='
+require_text "$DETACH" '-p '\''{"spec":{"type":"LoadBalancer"}}'\'''
+require_text "$ENVIRONMENT_VERIFY" 'nico-pxe bmcadmin 192.168.49.201'
+require_text "$DHCP_RELAY" 'PXE_TFTP_BOOT_FILE = b"scout.efi"'
+reject_text "$DHCP_RELAY" 'PXE_TFTP_BOOT_FILE = b"ipxe.efi"'
+reject_text "$BUILDER" 'bin-arm64-efi/ipxe.efi'
+reject_text "$BUILDER" 'boot-artifacts/arm64.ipxe'
+reject_text "$BUILDER" 'nico-local-disk-imaging.service'
+require_text "$IMAGER_NETWORK" \
+  'MACAddress=02:00:00:01:00:03 02:00:00:02:00:03 02:00:00:03:00:03'
+require_text "$PXE_BOOT" 'wanted["nico-local-dpu-bmc-" number] = 1'
+require_text "$PXE_BOOT" 'nico-local-dpu-bmc-%s:'
+require_text "$POWER_CONTROLLER" \
+  '"$VM_BIN" --state-dir "$STATE_DIR" list -q >/dev/null 2>&1'
+
+require_text "$IMAGE" '. /usr/local/libexec/vm-interface-discovery'
+require_text "$IMAGE" \
+  'sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery'
+require_text "$IMAGE" $'printf \'%s=%s\\n\' "$name" "$value"'
+reject_text "$IMAGE" $'printf \'%s=%s\\\\n\' "$name" "$value"'
+require_text "$IMAGE" '>/dev/console'
+reject_text "$IMAGE" '>/dev/ttyS0'
+require_text "$IMAGE" '. /usr/local/libexec/vm-machine-interface-id'
+require_text "$IMAGE" 'interface-id = "$DPU_MACHINE_INTERFACE_ID"'
+require_text "$IMAGE" \
+  'sudo install -m 0644 /tmp/vm-machine-interface-id /usr/local/libexec/vm-machine-interface-id'
+
+readonly EXPECTED_MACHINE_INTERFACE_ID=09e956ad-af6c-4852-8e84-311fcbd6ae21
+# shellcheck source=../examples/nico-local/dpu/machine-interface-id.sh
+source "$MACHINE_INTERFACE_ID"
+machine_interface_id=$(cat <<EOF | nico_machine_interface_id_from_user_data
+run-scout --machine-interface-id=$EXPECTED_MACHINE_INTERFACE_ID --mode=standalone
+report-error --machine-interface-id=$EXPECTED_MACHINE_INTERFACE_ID
+EOF
+)
+if [[ $machine_interface_id != "$EXPECTED_MACHINE_INTERFACE_ID" ]]; then
+  printf 'NICo local did not extract the machine interface ID from NICo cloud-init data.\n' >&2
+  exit 1
+fi
+if printf '%s\n' 'cloud-init without an interface identity' |
+  nico_machine_interface_id_from_user_data >/dev/null 2>&1; then
+  printf 'NICo local accepted cloud-init data without a machine interface ID.\n' >&2
+  exit 1
+fi
+if printf '%s\n' \
+  "--machine-interface-id=$EXPECTED_MACHINE_INTERFACE_ID" \
+  '--machine-interface-id=11111111-1111-1111-1111-111111111111' |
+  nico_machine_interface_id_from_user_data >/dev/null 2>&1; then
+  printf 'NICo local accepted conflicting machine interface IDs.\n' >&2
+  exit 1
+fi
+
+interface_fixture=$(mktemp -d)
+trap 'rm -rf -- "$interface_fixture"' EXIT
+mkdir -p \
+  "$interface_fixture/class/net/enp0s3" \
+  "$interface_fixture/devices/pci0000:00/0000:00:03.0/virtio2"
+ln -s \
+  "$interface_fixture/devices/pci0000:00/0000:00:03.0/virtio2" \
+  "$interface_fixture/class/net/enp0s3/device"
+# shellcheck source=../examples/nico-local/dpu/interface-discovery.sh
+source "$INTERFACE_DISCOVERY"
+VM_SYS_CLASS_NET_DIR="$interface_fixture/class/net"
+if [[ $(interface_for_pci_slot 00:03.0) != enp0s3 ]]; then
+  printf 'NICo local cannot discover a virtio-net interface beneath its PCI device.\n' >&2
+  exit 1
+fi
+if interface_for_pci_slot 00:04.0 >/dev/null; then
+  printf 'NICo local matched a network interface from the wrong PCI slot.\n' >&2
+  exit 1
+fi
+
+if [[ -e "$EXAMPLE_DIR/boot-artifacts/nico-local-disk-imaging.service" ]]; then
+  printf 'NICo local still installs a duplicate qcow-imager systemd unit.\n' >&2
+  exit 1
+fi
 
 for file in \
   "$IMAGE" \

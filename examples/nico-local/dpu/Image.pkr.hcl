@@ -23,17 +23,17 @@ variable "vm_ssh_private_key_file" {
 
 variable "nico_hardware_shim_binary" {
   type    = string
-  default = "../../../../nico-hardware-shim/build/linux-arm64/nico-hardware-shim"
+  default = "../../../build/linux-arm64/nico-hardware-shim"
 }
 
 variable "nico_hardware_shim_service" {
   type    = string
-  default = "../../../../nico-hardware-shim/packaging/systemd/nico-hardware-shim.service"
+  default = "../../../library/dpu/shims/nvue/nico-hardware-shim.service"
 }
 
 variable "nico_flint_binary" {
   type    = string
-  default = "../../../../nico-hardware-shim/build/linux-arm64/nico-flint"
+  default = "../../../build/linux-arm64/nico-flint"
 }
 
 variable "nico_forge_root_ca" {
@@ -118,7 +118,7 @@ build {
     content     = <<-SCRIPT
       #!/bin/sh
       set -eu
-      trap 'printf "%s\\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/ttyS0' EXIT
+      trap 'printf "%s\n" "VM-BEHAVIORAL-DPU/1 ERROR" >/dev/console' EXIT
       . /etc/vm/nico-local-defaults
       . /etc/vm/environment
 
@@ -133,14 +133,8 @@ build {
         *[!0-9]*|'') echo "invalid DPU_MTU" >&2; exit 1 ;;
       esac
 
-      interface_for_pci_slot() {
-        for net_path in /sys/bus/pci/devices/*:"$1"/net/*; do
-          [ -e "$net_path" ] || continue
-          basename "$net_path"
-          return 0
-        done
-        return 1
-      }
+      . /usr/local/libexec/vm-interface-discovery
+      . /usr/local/libexec/vm-machine-interface-id
 
       rename_interface() {
         current=$1
@@ -161,7 +155,7 @@ build {
               exit 1
               ;;
           esac
-          printf '%s=%s\\n' "$name" "$value"
+          printf '%s=%s\n' "$name" "$value"
         done >>/etc/vm/environment
         chmod 0600 /etc/vm/environment
       }
@@ -271,6 +265,17 @@ build {
       UseRoutes=no
       EOF
           systemctl restart systemd-networkd
+          if [ -z "$${DPU_MACHINE_INTERFACE_ID:-}" ]; then
+            DPU_MACHINE_INTERFACE_ID=$(
+              curl --fail --silent --show-error \
+                --retry 12 --retry-all-errors --retry-delay 2 --connect-timeout 5 \
+                "$${NICO_PXE_URL%/}/api/v0/cloud-init/user-data" |
+                nico_machine_interface_id_from_user_data
+            ) || {
+              echo "DPU machine interface ID could not be resolved from NICo" >&2
+              exit 1
+            }
+          fi
           grep -q '[[:space:]]carbide-api\.forge\([[:space:]]\|$\)' /etc/hosts ||
             printf '%s\n' '10.120.0.176 carbide-api.forge nico-api.lab.nico' >>/etc/hosts
           grep -q '[[:space:]]carbide-pxe\.forge\([[:space:]]\|$\)' /etc/hosts ||
@@ -295,6 +300,7 @@ build {
             DPU_ADMIN_CIDR "$DPU_ADMIN_CIDR" \
             DPU_ADMIN_GATEWAY "$DPU_ADMIN_GATEWAY" \
             DPU_FABRIC_IP "$DPU_FABRIC_IP" \
+            DPU_MACHINE_INTERFACE_ID "$DPU_MACHINE_INTERFACE_ID" \
             NICO_CORE_API "$NICO_CORE_API" \
             NICO_CORE_DNS_ADDRESS "$NICO_CORE_DNS_ADDRESS" \
             NICO_NTP_DNS_ADDRESSES "$NICO_NTP_DNS_ADDRESSES" \
@@ -312,6 +318,7 @@ build {
       client-key = "/opt/forge/machine_cert.key"
 
       [machine]
+      interface-id = "$DPU_MACHINE_INTERFACE_ID"
       is-fake-dpu = false
 
       [hbn]
@@ -334,9 +341,19 @@ build {
       esac
 
       : > /run/vm-behavioral-dpu-ready
-      printf "%s\\n" "VM-BEHAVIORAL-DPU/1 READY" >/dev/ttyS0
+      printf "%s\n" "VM-BEHAVIORAL-DPU/1 READY" >/dev/console
       trap - EXIT
     SCRIPT
+  }
+
+  provisioner "file" {
+    source      = "interface-discovery.sh"
+    destination = "/tmp/vm-interface-discovery"
+  }
+
+  provisioner "file" {
+    source      = "machine-interface-id.sh"
+    destination = "/tmp/vm-machine-interface-id"
   }
 
   provisioner "file" {
@@ -402,6 +419,8 @@ build {
       "sudo install -d -m 0755 /usr/local/libexec /etc/vm /opt/forge /data /var/lib/hbn",
       "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
+      "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
+      "sudo install -m 0644 /tmp/vm-machine-interface-id /usr/local/libexec/vm-machine-interface-id",
       "sudo install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim",
       "sudo install -m 0755 /tmp/nico-flint /usr/local/bin/flint",
       "sudo install -m 0644 /tmp/forge_root.pem /opt/forge/forge_root.pem",

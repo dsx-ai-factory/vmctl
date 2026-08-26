@@ -181,11 +181,20 @@ for expected in \
     exit 1
   fi
 done
+for excluded in nico-hardware-shim nico-flint; do
+  if grep -F -- "$excluded" "$DPU_TEMPLATE" "$DPU_PROVISION" >/dev/null; then
+    printf 'Reusable DPU image installs example-specific shim: %s\n' "$excluded" >&2
+    exit 1
+  fi
+done
 for expected in \
     'expect_layers library/dpu 2' \
     'test "$(uname -m)" = aarch64' \
     'systemctl is-active --quiet openvswitch-switch' \
-    'command -v podman'; do
+    'command -v podman' \
+    '! command -v nico-hardware-shim' \
+    '! command -v nico-flint' \
+    '! command -v flint'; do
   if ! grep -F -- "$expected" "$LIBRARY_VALIDATE" >/dev/null; then
     printf 'Reusable DPU L1 validation is missing contract check: %s\n' "$expected" >&2
     exit 1
