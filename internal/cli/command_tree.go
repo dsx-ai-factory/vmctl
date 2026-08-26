@@ -165,24 +165,24 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 		Name:  "stack",
 		Usage: "manage a declarative YAML stack",
 		Flags: []urfavecli.Flag{stackFile},
-		Action: commandActionFor(func(ctx context.Context, command *urfavecli.Command) int {
+		Action: c.localAction(commandActionFor(func(ctx context.Context, command *urfavecli.Command) int {
 			return c.stack(ctx, command.Args().Slice(), stackOptions{file: command.String("f"), checkTimeout: 2 * time.Minute})
-		}),
+		})),
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
-			stackLeaf("validate", "validate a stack file", ""),
-			stackLeaf("config", "print normalized stack configuration", ""),
-			stackLeaf("build", "build stack images", "[target...]"),
-			stackLeaf("up", "create and start a stack", "",
+			c.localActions(stackLeaf("validate", "validate a stack file", "")),
+			c.localActions(stackLeaf("config", "print normalized stack configuration", "")),
+			c.daemonActions(stackLeaf("build", "build stack images", "[target...]")),
+			c.daemonActions(stackLeaf("up", "create and start a stack", "",
 				boolOption("build", "rebuild all stack images"),
-				boolOption("force", "skip confirmation and force-stop guests requiring network reconciliation")),
-			stackLeaf("ps", "list stack machines", "",
+				boolOption("force", "skip confirmation and force-stop guests requiring network reconciliation"))),
+			c.daemonActions(stackLeaf("ps", "list stack machines", "",
 				boolOption("check", "actively check VM health probes"), boolOption("quiet", "print stable name and health fields only", "q"),
-				durationOption("timeout", 2*time.Minute, "overall health-check deadline")),
-			stackLeaf("stop", "stop stack machines", "[machine...]"),
-			stackLeaf("down", "destroy a stack", "",
+				durationOption("timeout", 2*time.Minute, "overall health-check deadline"))),
+			c.daemonActions(stackLeaf("stop", "stop stack machines", "[machine...]")),
+			c.daemonActions(stackLeaf("down", "destroy a stack", "",
 				boolOption("force", "force immediate termination of running VMs"),
-				boolOption("remove-orphans", "also destroy stack-owned resources absent from the file")),
+				boolOption("remove-orphans", "also destroy stack-owned resources absent from the file"))),
 		},
 	}
 }
@@ -270,6 +270,7 @@ func (c *CLI) publishCommand() *urfavecli.Command {
 }
 
 func (c *CLI) shellCommand() *urfavecli.Command {
+	shellAction := c.passToDaemon(actionFor(c.shell))
 	return &urfavecli.Command{
 		Name: "shell", Usage: "open a shell or run a command in a machine", UsageText: "vm shell <machine> [-- <command> [args...]]",
 		SkipFlagParsing: true, OnUsageError: frameworkUsageError,
@@ -277,7 +278,7 @@ func (c *CLI) shellCommand() *urfavecli.Command {
 			if command.Args().Len() == 1 && (command.Args().First() == "--help" || command.Args().First() == "-h") {
 				return urfavecli.ShowSubcommandHelp(command)
 			}
-			return actionFor(c.shell)(ctx, command)
+			return shellAction(ctx, command)
 		},
 	}
 }
@@ -299,62 +300,62 @@ func (c *CLI) lifecycleCommand(name, usage string) *urfavecli.Command {
 
 func (c *CLI) rootCommands() []*urfavecli.Command {
 	return []*urfavecli.Command{
-		commandLeaf("setup", "install, start, or uninstall the user runtime daemon", "", func(ctx context.Context, command *urfavecli.Command) int {
+		c.localProcessActions(commandLeaf("setup", "install, start, or uninstall the user runtime daemon", "", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.setupDaemon(ctx, command.Args().Slice(), command.Bool("uninstall"))
-		}, boolOption("uninstall", "stop and remove the user runtime daemon service")),
-		commandLeaf("daemon", "run the user runtime daemon", "", func(ctx context.Context, command *urfavecli.Command) int {
+		}, boolOption("uninstall", "stop and remove the user runtime daemon service"))),
+		c.localProcessActions(commandLeaf("daemon", "run the user runtime daemon", "", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.daemon(ctx, command.Args().Slice(), command.Bool("command-only"))
-		}, boolOption("command-only", "serve local vm commands without the guest BMC power listener")),
-		c.createCommand(),
-		commandLeaf("list", "list machines", "", func(ctx context.Context, command *urfavecli.Command) int {
+		}, boolOption("command-only", "serve local vm commands without the guest BMC power listener"))),
+		c.daemonActions(c.createCommand()),
+		c.daemonActions(commandLeaf("list", "list machines", "", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.list(ctx, command.Args().Slice(), command.Bool("quiet"))
-		}, boolOption("quiet", "print only machine IDs", "q")),
-		commandLeaf("clone", "clone a stopped machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
+		}, boolOption("quiet", "print only machine IDs", "q"))),
+		c.daemonActions(commandLeaf("clone", "clone a stopped machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.clone(ctx, command.Args().Slice(), command.String("name"))
-		}, stringOption("name", "", "new machine name")),
-		commandLeaf("destroy", "destroy machines", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
+		}, stringOption("name", "", "new machine name"))),
+		c.daemonActions(commandLeaf("destroy", "destroy machines", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.destroy(ctx, command.Args().Slice(), command.Bool("force"))
-		}, boolOption("force", "force immediate termination of running machines", "f")),
-		c.publishCommand(),
-		leaf("unpublish", "remove a host-loopback TCP publication", "<host-port>[/tcp]", c.unpublish),
-		c.runCommand(),
-		c.lifecycleCommand("start", "start a stopped machine"),
-		c.lifecycleCommand("stop", "stop a running machine"),
-		commandLeaf("restart", "restart a running machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
+		}, boolOption("force", "force immediate termination of running machines", "f"))),
+		c.daemonActions(c.publishCommand()),
+		c.daemonActions(leaf("unpublish", "remove a host-loopback TCP publication", "<host-port>[/tcp]", c.unpublish)),
+		c.daemonActions(c.runCommand()),
+		c.daemonActions(c.lifecycleCommand("start", "start a stopped machine")),
+		c.daemonActions(c.lifecycleCommand("stop", "stop a running machine")),
+		c.daemonActions(commandLeaf("restart", "restart a running machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.restart(ctx, command.Args().Slice(), command.Bool("force"))
-		}, boolOption("force", "force immediate termination before restarting", "f")),
-		c.lifecycleCommand("kill", "force-stop a running or frozen machine"),
-		c.lifecycleCommand("freeze", "freeze a running machine"),
-		c.lifecycleCommand("unfreeze", "resume a frozen machine"),
+		}, boolOption("force", "force immediate termination before restarting", "f"))),
+		c.daemonActions(c.lifecycleCommand("kill", "force-stop a running or frozen machine")),
+		c.daemonActions(c.lifecycleCommand("freeze", "freeze a running machine")),
+		c.daemonActions(c.lifecycleCommand("unfreeze", "resume a frozen machine")),
 		c.shellCommand(),
-		commandLeaf("logs", "show a machine serial console", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
+		c.daemonActions(commandLeaf("logs", "show a machine serial console", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.logs(ctx, command.Args().Slice(), command.Bool("follow"))
-		}, boolOption("follow", "follow new serial console output", "f")),
-		c.healthCommand(),
-		leaf("inspect", "show machine diagnostics", "<machine>", c.inspect),
-		commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
+		}, boolOption("follow", "follow new serial console output", "f"))),
+		c.daemonActions(c.healthCommand()),
+		c.daemonActions(leaf("inspect", "show machine diagnostics", "<machine>", c.inspect)),
+		c.daemonActions(commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), "vm build")
-		}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE")),
-		c.imageCommand(),
-		c.networkCommand(),
+		}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE"))),
+		c.daemonActions(c.imageCommand()),
+		c.daemonActions(c.networkCommand()),
 		c.stackCommand(),
-		leaf("completion", "generate a shell completion script", "<bash|zsh|fish>", c.completion),
-		leaf("doctor", "check host readiness", "", func(ctx context.Context, args []string) int {
+		c.localActions(leaf("completion", "generate a shell completion script", "<bash|zsh|fish>", c.completion)),
+		c.localProcessActions(leaf("doctor", "check host readiness", "", func(ctx context.Context, args []string) int {
 			if len(args) != 0 {
 				return c.usageFail(unexpectedArguments("vm doctor", args, "vm doctor"))
 			}
 			return c.doctor(ctx)
-		}),
-		c.hostCommand(),
-		commandLeaf("version", "print build provenance and supported formats", "", func(_ context.Context, command *urfavecli.Command) int {
+		})),
+		c.localProcessActions(c.hostCommand()),
+		c.localActions(commandLeaf("version", "print build provenance and supported formats", "", func(_ context.Context, command *urfavecli.Command) int {
 			if command.Args().Len() != 0 {
 				return c.usageFail(unexpectedArguments("vm version", command.Args().Slice(), "vm version [--format text|json]"))
 			}
 			return c.printVersion(command.String("format"))
-		}, stringOption("format", "text", "output format: text or json")),
-		{Name: "__complete", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.complete)},
-		{Name: "_network-anchor", Hidden: true, SkipFlagParsing: true, Action: actionFor(networkAnchor)},
-		{Name: "_vsock-connect", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.vsockConnect)},
-		{Name: "_tap-open", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.tapOpen)},
+		}, stringOption("format", "text", "output format: text or json"))),
+		c.localStateActions(&urfavecli.Command{Name: "__complete", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.complete)}),
+		c.workerLocalActions(&urfavecli.Command{Name: "_network-anchor", Hidden: true, SkipFlagParsing: true, Action: actionFor(networkAnchor)}),
+		c.workerLocalProcessActions(&urfavecli.Command{Name: "_vsock-connect", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.vsockConnect)}),
+		c.workerLocalActions(&urfavecli.Command{Name: "_tap-open", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.tapOpen)}),
 	}
 }

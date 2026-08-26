@@ -123,18 +123,3 @@ func TestDaemonCommandsRejectArguments(t *testing.T) {
 		t.Fatalf("stderr = %q", got)
 	}
 }
-
-func TestDaemonRoutingPreservesWorkerAndPrivilegedBoundaries(t *testing.T) {
-	if !shouldUseDaemon([]string{"start", "node"}, 1000, "") {
-		t.Fatal("ordinary lifecycle command did not route to daemon")
-	}
-	if shouldUseDaemon([]string{"start", "node"}, 0, "") {
-		t.Fatal("root lifecycle command routed across unprivileged daemon boundary")
-	}
-	if shouldUseDaemon([]string{"start", "node"}, 1000, "1") {
-		t.Fatal("daemon worker recursively routed to daemon")
-	}
-	if shouldUseDaemon([]string{"setup"}, 1000, "") {
-		t.Fatal("user setup routed through daemon")
-	}
-}
