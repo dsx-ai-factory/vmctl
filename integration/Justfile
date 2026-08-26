@@ -20,6 +20,8 @@ test-tools:
     CGO_ENABLED=0 go build \
         -o "{{ justfile_directory() }}/../build/bin/vm-integration-result" \
         ./cmd/result
+    "{{ justfile_directory() }}/../library/bmc/shims/build-amd64.sh" \
+        "{{ justfile_directory() }}/../build/bin"
 
 # Build the non-root container that launches L1 VMs.
 launcher:

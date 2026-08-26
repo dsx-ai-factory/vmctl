@@ -59,14 +59,11 @@ trap - EXIT HUP INT TERM
 
 export PKR_VAR_nico_forge_root_ca="$site_root"
 
-# These host and BMC lab-integration adapters are intentionally not part of the
-# in-tree NVUE/flint shims. Require their owner to provide explicit
-# build inputs instead of silently reaching into the slimmed product checkout.
+# The host lifecycle adapter remains outside the in-tree NVUE/flint shims.
+# Require its owner to provide explicit build inputs instead of silently
+# reaching into the slimmed product checkout.
 : "${PKR_VAR_nico_host_discovery_binary:?set PKR_VAR_nico_host_discovery_binary to the x86_64 host lifecycle adapter}"
 : "${PKR_VAR_nico_host_discovery_service:?set PKR_VAR_nico_host_discovery_service to its systemd unit}"
-: "${PKR_VAR_nico_redfish_overlay_binary:?set PKR_VAR_nico_redfish_overlay_binary to the x86_64 BMC power adapter}"
-: "${PKR_VAR_nico_redfish_overlay_service:?set PKR_VAR_nico_redfish_overlay_service to its systemd unit}"
-
 [ -f "$PKR_VAR_nico_forge_root_ca" ] || {
   echo "live NICo Forge root CA is missing: $PKR_VAR_nico_forge_root_ca" >&2
   exit 1
@@ -90,6 +87,10 @@ fi
 
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" \
   "$example_dir/start-power-controller.sh"
+"$VM_BIN" --state-dir "$STATE_DIR" image build -t library/ubuntu-26.04-amd64 \
+  "$repo_root/library/roots/ubuntu-26.04-amd64"
+"$VM_BIN" --state-dir "$STATE_DIR" image build -t library/bmc \
+  "$repo_root/library/bmc"
 "$VM_BIN" --state-dir "$STATE_DIR" image build -t library/ubuntu-26.04-arm64 \
   "$repo_root/library/roots/ubuntu-26.04-arm64"
 "$VM_BIN" --state-dir "$STATE_DIR" image build -t library/dpu \

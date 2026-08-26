@@ -11,6 +11,10 @@ packer {
   }
 }
 
+locals {
+  vm_from = "library/bmc"
+}
+
 variable "vm_ssh_authorized_key" {
   type      = string
   sensitive = true
@@ -21,26 +25,23 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
-variable "nico_redfish_overlay_binary" {
-  type = string
-}
-
-variable "nico_redfish_overlay_service" {
-  type = string
-}
-
 variable "nico_bmc_image" {
   type    = string
   default = "10.0.2.2:5000/nico/bmc-mock:nico-local"
 }
 
+variable "vm_parent_url" { type = string }
+variable "vm_parent_checksum" { type = string }
+variable "vm_parent_virtual_size_bytes" { type = string }
+
 source "qemu" "bmc" {
-  iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
-  iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
   disk_image           = true
-  accelerator          = "kvm"
   headless             = true
   format               = "qcow2"
+  use_backing_file     = true
+  skip_compaction      = true
   disk_size            = "8G"
   output_directory     = "output/bmc"
   vm_name              = "bmc.qcow2"
@@ -74,8 +75,9 @@ build {
   provisioner "file" {
     destination = "/tmp/nico-local-defaults"
     content     = <<-ENVIRONMENT
-      NICO_BMC_IMAGE='${var.nico_bmc_image}'
-      NICO_REDFISH_POWER_VSOCK_PORT='4051'
+      BMC_MOCK_IMAGE='${var.nico_bmc_image}'
+      BMC_HARDWARE_PROFILE='hpe_proliant_dl380a_gen11'
+      BMC_DPU_COUNT='1'
     ENVIRONMENT
   }
   provisioner "file" {
@@ -83,51 +85,16 @@ build {
     destination = "/tmp/vm-first-boot"
   }
   provisioner "file" {
-    source      = "run-bmc.sh"
-    destination = "/tmp/run-bmc"
-  }
-  provisioner "file" {
-    source      = "vm-nico-bmc.service"
-    destination = "/tmp/vm-nico-bmc.service"
-  }
-  provisioner "file" {
-    source      = var.nico_redfish_overlay_binary
-    destination = "/tmp/nico-redfish-overlay"
-  }
-  provisioner "file" {
-    source      = var.nico_redfish_overlay_service
-    destination = "/tmp/nico-redfish-overlay.service"
-  }
-  provisioner "file" {
-    destination = "/tmp/vm-vsock-ssh.service"
-    content = <<-UNIT
-      [Unit]
-      Description=Bridge VM vsock to local SSH
-      After=ssh.service
-      Requires=ssh.service
-      [Service]
-      ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP:127.0.0.1:22
-      Restart=always
-      [Install]
-      WantedBy=multi-user.target
-    UNIT
+    source      = "interface-discovery.sh"
+    destination = "/tmp/vm-interface-discovery"
   }
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
-      "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y podman socat",
-      "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
-      "sudo rm -f /etc/netplan/50-cloud-init.yaml",
-      "sudo install -d -m 0755 /usr/local/bin /usr/local/libexec /etc/containers/registries.conf.d /etc/vm",
+      "sudo install -d -m 0755 /etc/vm",
       "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
+      "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
-      "sudo install -m 0755 /tmp/run-bmc /usr/local/libexec/vm-nico-run-bmc",
-      "sudo install -m 0755 /tmp/nico-redfish-overlay /usr/local/bin/nico-redfish-overlay",
-      "sudo install -m 0644 /tmp/vm-nico-bmc.service /etc/systemd/system/vm-nico-bmc.service",
-      "sudo install -m 0644 /tmp/nico-redfish-overlay.service /etc/systemd/system/nico-redfish-overlay.service",
-      "sudo install -m 0644 /tmp/vm-vsock-ssh.service /etc/systemd/system/vm-vsock-ssh.service",
-      "sudo systemctl enable vm-vsock-ssh.service",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
       "sudo truncate -s 0 /etc/machine-id"
@@ -143,7 +110,7 @@ build {
       "vm.cpus"       = "1"
       "vm.memory_mib" = "1024"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-nico-bmc-ready"], attempts = 100, interval = "4s", timeout = "3s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["curl", "--fail", "--silent", "--show-error", "--insecure", "https://127.0.0.1/redfish/v1/"], attempts = 100, interval = "4s", timeout = "3s" } })
     }
   }
 }

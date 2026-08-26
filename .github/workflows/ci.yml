@@ -49,6 +49,9 @@ jobs:
       - name: Check Apache-2.0 license headers
         run: ./scripts/check-license-headers.sh
 
+      - name: Validate library acceptance workflow
+        run: ./scripts/check-library-workflow.sh
+
       - name: Run internal tests
         run: go test ./...
 

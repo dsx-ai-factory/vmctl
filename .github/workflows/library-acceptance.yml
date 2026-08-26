@@ -55,6 +55,11 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
+      - name: Install VM host dependencies
+        run: |
+          just build
+          sudo build/bin/vm host deps --install
+
       - name: Authorize repository binary
         run: just setup-dev
 
@@ -114,6 +119,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - image: bmc
+            test: bmc/redfish-power
           - image: dhcp
             test: dhcp/leases
           - image: dpu
@@ -143,6 +150,11 @@ jobs:
         env:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
+
+      - name: Install VM host dependencies
+        run: |
+          just build
+          sudo build/bin/vm host deps --install
 
       - name: Authorize repository binary
         run: just setup-dev
@@ -221,6 +233,11 @@ jobs:
         env:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
+
+      - name: Install VM host dependencies
+        run: |
+          just build
+          sudo build/bin/vm host deps --install
 
       - name: Authorize repository binary
         run: just setup-dev

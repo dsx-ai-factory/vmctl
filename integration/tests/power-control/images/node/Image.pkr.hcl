@@ -21,6 +21,10 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
+variable "bmc_virsh_binary" {
+  type = string
+}
+
 source "qemu" "node" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
   iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
@@ -57,11 +61,17 @@ source "qemu" "node" {
 build {
   sources = ["source.qemu.node"]
 
+  provisioner "file" {
+    source      = var.bmc_virsh_binary
+    destination = "/tmp/vm-bmc-virsh"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
       "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y socat",
+      "sudo install -m 0755 /tmp/vm-bmc-virsh /usr/local/bin/vm-bmc-virsh",
       "sudo cloud-init clean --logs"
     ]
   }

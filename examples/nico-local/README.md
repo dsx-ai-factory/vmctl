@@ -59,9 +59,11 @@ The simulated boundaries are below the production NICo services:
 - the real NICo `forge-dpu-agent` init-container inventories the arm64 guest
   and prepares the agent's persisted hardware snapshot before the ordinary
   agent process enrolls and reconciles the DPU;
-- the repository-built `vm daemon` accepts the overlay's narrow host-vsock
-  power protocol, authenticates each BMC by its kernel-reported CID, and
-  resolves the paired host or DPU from a durable `power_target` binding;
+- the reusable [`library/bmc`](../../library/bmc) layer packages the real
+  `bmc-mock` service and a narrow Go virsh shim that calls the repository-built
+  `vm daemon` over host vsock; the daemon authenticates each BMC by its
+  kernel-reported CID and resolves the paired host or DPU from a durable
+  `power_target` binding;
 - Open vSwitch stands in for HBN and an ASIC dataplane;
 - a DPU-image tmpfiles declaration supplies the real agent's writable
   `/var/lib/hbn` file layout;
@@ -71,13 +73,13 @@ The simulated boundaries are below the production NICo services:
 - a small NoCloud environment carries only per-machine topology that cannot be
   inferred locally.
 
-Two VM-lab adapters remain necessary around those production components: a
-host lifecycle reporter and a BMC Redfish inventory/power adapter. They are not
-HBN hardware and are intentionally not part of the NVUE or flint shims. Existing
-cached VM images contain them, but this checkout currently has no source owner
-for those two adapters. A clean image rebuild must provide their four Packer
-inputs explicitly; do not add them to either DPU shim merely to make the build
-pass.
+One externally owned VM-lab adapter remains around those production
+components: the host lifecycle reporter. It is not HBN hardware and is
+intentionally not part of the NVUE or flint shims. The BMC boundary is owned by
+`library/bmc`: `bmc-mock` supplies the production Redfish behavior and the
+image-only Go shim translates its bounded power commands to vm's existing
+guest protocol. A clean build therefore needs only the host adapter's binary
+and unit as explicit Packer inputs.
 
 The DPU uses NICo's production agent bootstrap instead of an example-owned
 enrollment binary. Before building the image, `run.sh` exports the public site
@@ -261,7 +263,7 @@ The checked-in values match the local NICo deployment:
 
 Each host declares `bmc-admin` first and its private `host-link-N` second. Its
 deterministic admin MAC `02:00:00:<pair>:00:02` is the same interface exposed
-by the paired host BMC's Redfish overlay. The host runs DHCP continuously until
+by the paired host's generated `bmc-mock` profile. The host runs DHCP continuously until
 Site Explorer has created that predicted interface, then obtains the real NICo
 lease and PXE user-data identity.
 
@@ -381,9 +383,10 @@ VM_BIN=vm \
   /home/awrenn/Projects/infra-controller-dante-lab
 ```
 
-The first run is intentionally substantial: it builds the ARM Ubuntu root, the
-reusable DPU layer, the thin NICo-local child, a qcow-imager UKI, and several
-containers. The reusable DPU build cross-compiles both Go hardware shims.
+The first run is intentionally substantial: it builds the AMD64 Ubuntu root,
+the reusable BMC layer, the ARM Ubuntu root, the reusable DPU layer, the thin
+NICo-local children, a qcow-imager UKI, and several containers. The reusable
+BMC and DPU builds compile their Go shims.
 Finished
 artifacts are reused where possible. Cross-build the two DPU container binaries
 from the same NICo checkout supplied to `run.sh`, using NICo's supported
@@ -404,8 +407,6 @@ The individual example commands are:
 
 export PKR_VAR_nico_host_discovery_binary=/path/to/x86_64/nico-host-discovery
 export PKR_VAR_nico_host_discovery_service=/path/to/nico-host-discovery.service
-export PKR_VAR_nico_redfish_overlay_binary=/path/to/x86_64/nico-redfish-overlay
-export PKR_VAR_nico_redfish_overlay_service=/path/to/nico-redfish-overlay.service
 
 install -d -m 0700 .state/nico-local-inputs
 kubectl -n cert-manager get secret site-root \
@@ -421,6 +422,9 @@ export PKR_VAR_nico_bmc_image="$NICO_LOCAL_BMC_IMAGE"
 export PKR_VAR_nico_dpu_agent_image="$NICO_LOCAL_DPU_AGENT_IMAGE"
 export PKR_VAR_nico_dhcp_server_image="$NICO_LOCAL_DHCP_SERVER_IMAGE"
 vm setup
+vm --state-dir .state image build -t library/ubuntu-26.04-amd64 \
+  library/roots/ubuntu-26.04-amd64
+vm --state-dir .state image build -t library/bmc library/bmc
 vm --state-dir .state image build -t library/ubuntu-26.04-arm64 \
   library/roots/ubuntu-26.04-arm64
 vm --state-dir .state image build -t library/dpu library/dpu
@@ -445,18 +449,24 @@ VM_BIN=vm ./examples/nico-local/verify-power-control.sh 1
 VM_BIN=vm ./examples/nico-local/verify-power-control.sh 1 dpu
 ```
 
-After changing only the Go Redfish overlay, rebuild `nico-local/bmc` and roll
-the six shared BMC consumers without replacing hosts or DPU-agent VMs:
+After changing the reusable BMC shim or service, rebuild `library/bmc` and
+`nico-local/bmc`, then roll the six BMC consumers without replacing hosts or
+DPU-agent VMs:
 
 ```sh
-VM_BIN=vm ./examples/nico-local/refresh-bmc-overlay.sh
+vm --state-dir .state image build -t library/bmc library/bmc
+vm --state-dir .state image build -t nico-local/bmc examples/nico-local/bmc
+VM_BIN=vm ./examples/nico-local/refresh-bmcs.sh
 ```
 
-The refresh helper reruns the idempotent power setup after recreating the BMC
-VMs. Each request is resolved against the BMC's current saved vsock CID and
-durable UUID binding, so no controller restart or startup-only name map is
-required. The launcher registers the exact repository-built executable and
-state directory with the persistent per-user `vm daemon`.
+The refresh helper preserves the saved host and DPU definitions, recreates
+only the six BMC VMs, and confirms that the persistent per-user `vm daemon`
+owns the power listener. It does not restart an already-ready daemon. Each
+request is resolved against the BMC's current saved vsock CID and durable UUID
+binding, so no controller restart or startup-only name map is required. The
+BMC stack entries also carry the deployment hardware profile and DPU count as
+guest environment, causing the config drive to run the deployment first-boot
+hook before `bmc-mock` is enabled.
 
 After changing the Go DPU hardware boundary or its service integration, update
 already-enrolled current-generation DPU VMs without replacing their disks or
@@ -490,8 +500,8 @@ NICo onboarding remains the real supported flow:
 2. Store the site BMC rotation credential and host/DPU UEFI credentials.
 3. Register one Expected Machine per host BMC, with its chassis serial and
    fallback DPU serial.
-4. Let BMC DHCP and Site Explorer create the host predictions. The Redfish
-   overlay supplies the host PXE MAC; the host's Go discovery command obtains
+4. Let BMC DHCP and Site Explorer create the host predictions. The generated
+   `bmc-mock` profile supplies the host PXE MAC; the host's Go discovery command obtains
    its NICo lease and promotes the prediction through Core.
 5. Recreate blank DPU targets and their disposable DPU BMCs once so AAVMF
    obtains the now-authorized admin lease and enters the PXE flow with a fresh
@@ -596,11 +606,12 @@ exports, and private dataplane links.
 ## Validate real Redfish power control
 
 NICo continues to address the ordinary HTTPS Redfish endpoint on each BMC VM.
-The overlay first asks `bmc-mock` to authenticate and validate the reset, then
-sends only the allowlisted action over vsock. `vm daemon` derives the paired
-target from the calling BMC VM's CID and durable `power_target` relationship;
-the guest never selects a target. A broker or lifecycle failure is returned to
-NICo as an error, and Redfish `PowerState` comes from actual VM state.
+The real `bmc-mock` authenticates and validates the reset, then invokes the
+library-owned virsh shim. The shim sends only the allowlisted action over
+vsock. `vm daemon` derives the paired target from the calling BMC VM's CID and
+durable `power_target` relationship; the guest never selects a target. A
+broker or lifecycle failure is returned to NICo as an error, and Redfish
+`PowerState` comes from actual VM state.
 
 The Admin UI can issue the operation from an explored endpoint's **Power
 Control** form. For a deterministic command-line proof, capture the host boot
