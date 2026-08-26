@@ -42,13 +42,17 @@ push: vm-binary launcher
 build-push: vm-binary launcher
     "{{ justfile_directory() }}/scripts/build.sh" build-push
 
-# Build and publish one reusable-library image for a CI matrix cell.
-library-build image: vm-binary launcher
-    "{{ justfile_directory() }}/scripts/build-library.sh" "{{ image }}"
+# Build, publish, or build and publish one reusable-library image.
+library-build image action="build-push": vm-binary launcher
+    "{{ justfile_directory() }}/scripts/build-library.sh" "{{ image }}" "{{ action }}"
 
 # Pull the L1 matrix from NVCR and run every selected test in each L1.
 run: vm-binary test-tools launcher
     "{{ justfile_directory() }}/scripts/run.sh"
+
+# List every nested-L1 integration test key.
+list-tests:
+    @bash -c '. "{{ justfile_directory() }}/scripts/lib.sh"; integration_test_definitions'
 
 # Validate shell syntax, stack files, and the launcher user without starting a VM.
 check: vm-binary test-tools launcher

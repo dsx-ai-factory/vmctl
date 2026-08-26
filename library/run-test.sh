@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+
+readonly LIBRARY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly REPOSITORY_DIR="$(cd -- "$LIBRARY_DIR/.." && pwd)"
+
+library_test_cases() {
+  local stack_file case_dir relative key
+  while IFS= read -r stack_file; do
+    case_dir=${stack_file%/vm.yaml}
+    relative=${case_dir#"$LIBRARY_DIR"/}
+    if [[ "$relative" == tests/* ]]; then
+      key=${relative#tests/}
+    else
+      key=${relative/\/tests\//\/}
+    fi
+    printf '%s\t%s\n' "$key" "$case_dir"
+  done < <(find "$LIBRARY_DIR" -type f -path '*/tests/*/vm.yaml' -print | sort)
+}
+
+list_tests() {
+  local key case_dir
+  while IFS=$'\t' read -r key case_dir; do
+    printf '%s\n' "$key"
+  done < <(library_test_cases) | LC_ALL=C sort
+}
+
+resolve_test() {
+  local requested=$1 key case_dir
+  while IFS=$'\t' read -r key case_dir; do
+    if [[ "$key" == "$requested" ]]; then
+      printf '%s\n' "$case_dir"
+      return 0
+    fi
+  done < <(library_test_cases)
+  printf 'Unknown library test: %s\n' "$requested" >&2
+  printf 'Available library tests:\n' >&2
+  while IFS= read -r key; do
+    printf '  %s\n' "$key" >&2
+  done < <(list_tests)
+  return 2
+}
+
+if [[ ${1:-} == --list ]]; then
+  [[ $# -eq 1 ]] || { printf 'Usage: %s --list\n' "$0" >&2; exit 2; }
+  list_tests
+  exit 0
+fi
+
+if [[ ${1:-} == --check ]]; then
+  [[ $# -eq 1 ]] || { printf 'Usage: %s --check\n' "$0" >&2; exit 2; }
+  check_vm_binary=${VM_LIBRARY_TEST_VM_BINARY:-$REPOSITORY_DIR/build/bin/vm}
+  case "$check_vm_binary" in
+    /*) ;;
+    *) check_vm_binary="$REPOSITORY_DIR/$check_vm_binary" ;;
+  esac
+  [[ -x "$check_vm_binary" ]] || { printf 'Repository-built vm is missing: %s\n' "$check_vm_binary" >&2; exit 1; }
+  install -d -m 0700 "$REPOSITORY_DIR/.state"
+  check_state=$(mktemp -d "$REPOSITORY_DIR/.state/.library-test-check.XXXXXX")
+  case "$check_state" in
+    "$REPOSITORY_DIR"/.state/.library-test-check.*) ;;
+    *) printf 'Refusing unsafe library test check path: %s\n' "$check_state" >&2; exit 1 ;;
+  esac
+  trap 'rm -rf -- "$check_state"' EXIT
+  export VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILibraryTestValidation000000000000000000 vm-managed'
+  declare -A seen_keys=()
+  while IFS=$'\t' read -r key case_dir; do
+    [[ "$key" =~ ^[a-z0-9][a-z0-9./-]*$ && "$key" != *..* ]] \
+      || { printf 'Invalid library test key: %s\n' "$key" >&2; exit 1; }
+    [[ -z ${seen_keys[$key]+present} ]] \
+      || { printf 'Duplicate library test key: %s\n' "$key" >&2; exit 1; }
+    seen_keys[$key]=1
+    [[ -f "$case_dir/test.sh" ]] \
+      || { printf 'Library test script is missing: %s/test.sh\n' "$case_dir" >&2; exit 1; }
+    [[ -f "$case_dir/images" ]] \
+      || { printf 'Library test image list is missing: %s/images\n' "$case_dir" >&2; exit 1; }
+    bash -n "$case_dir/test.sh"
+    image_count=0
+    while IFS= read -r image; do
+      [[ -n "$image" ]] || continue
+      [[ "$image" =~ ^library/[a-z0-9][a-z0-9./-]*$ && "$image" != *..* ]] \
+        || { printf 'Invalid image in %s/images: %s\n' "$case_dir" "$image" >&2; exit 1; }
+      image_count=$((image_count + 1))
+    done <"$case_dir/images"
+    [[ "$image_count" -gt 0 ]] \
+      || { printf 'Library test image list is empty: %s/images\n' "$case_dir" >&2; exit 1; }
+    "$check_vm_binary" --state-dir "$check_state" stack validate -f "$case_dir/vm.yaml"
+  done < <(library_test_cases)
+  printf 'Library test definitions are valid.\n'
+  exit 0
+fi
+
+if [[ ${1:-} == --all ]]; then
+  [[ $# -eq 1 ]] || { printf 'Usage: %s --all\n' "$0" >&2; exit 2; }
+  mapfile -t test_keys < <(list_tests)
+  for test_key in "${test_keys[@]}"; do
+    bash "$0" "$test_key"
+  done
+  exit 0
+fi
+
+if [[ $# -ne 1 ]]; then
+  printf 'Usage: %s <test-key>|--list|--check|--all\n' "$0" >&2
+  exit 2
+fi
+readonly TEST_KEY=$1
+readonly TEST_DIR="$(resolve_test "$TEST_KEY")"
+readonly STACK_FILE="$TEST_DIR/vm.yaml"
+readonly TEST_SCRIPT="$TEST_DIR/test.sh"
+readonly IMAGE_LIST="$TEST_DIR/images"
+
+[[ -f "$TEST_SCRIPT" ]] || { printf 'Library test script is missing: %s\n' "$TEST_SCRIPT" >&2; exit 1; }
+[[ -f "$IMAGE_LIST" ]] || { printf 'Library test image list is missing: %s\n' "$IMAGE_LIST" >&2; exit 1; }
+
+vm_binary=${VM_LIBRARY_TEST_VM_BINARY:-$REPOSITORY_DIR/build/bin/vm}
+case "$vm_binary" in
+  /*) ;;
+  *) vm_binary="$REPOSITORY_DIR/$vm_binary" ;;
+esac
+readonly VM_BINARY=$vm_binary
+[[ -x "$VM_BINARY" ]] || { printf 'Repository-built vm is missing: %s\n' "$VM_BINARY" >&2; exit 1; }
+
+state_dir=${VM_LIBRARY_TEST_STATE_DIR:-$REPOSITORY_DIR/.state}
+case "$state_dir" in
+  /*) ;;
+  *) state_dir="$REPOSITORY_DIR/$state_dir" ;;
+esac
+readonly STATE_DIR=$state_dir
+install -d -m 0700 "$STATE_DIR"
+
+identity_dir="$STATE_DIR/ssh"
+if [[ ! -f "$identity_dir/identity" || ! -f "$identity_dir/identity.pub" ]]; then
+  if [[ -e "$identity_dir/identity" || -e "$identity_dir/identity.pub" ]]; then
+    printf 'Managed SSH identity is incomplete: %s\n' "$identity_dir" >&2
+    exit 1
+  fi
+  command -v ssh-keygen >/dev/null || { printf 'ssh-keygen is required for library tests.\n' >&2; exit 1; }
+  install -d -m 0700 "$identity_dir"
+  ssh-keygen -q -t ed25519 -N '' -C vm-managed -f "$identity_dir/identity"
+  chmod 0600 "$identity_dir/identity"
+  chmod 0644 "$identity_dir/identity.pub"
+fi
+export VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
+VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY=$(tr -d '\n' <"$identity_dir/identity.pub")
+
+runtime_parent="$REPOSITORY_DIR/.state"
+install -d -m 0700 "$runtime_parent"
+runtime_dir=$(mktemp -d "$runtime_parent/.library-test-runtime.XXXXXX")
+case "$runtime_dir" in
+  "$runtime_parent"/.library-test-runtime.*) ;;
+  *) printf 'Refusing unsafe library test runtime path: %s\n' "$runtime_dir" >&2; exit 1 ;;
+esac
+readonly RUNTIME_DIR=$runtime_dir
+export XDG_RUNTIME_DIR="$RUNTIME_DIR"
+
+daemon_pid=
+stack_touched=0
+cleanup() {
+  local status=$? cleanup_status=0 wait_status=0
+  trap - EXIT INT TERM
+  if [[ "$stack_touched" == 1 ]]; then
+    if ! "$VM_BINARY" --state-dir "$STATE_DIR" stack down \
+        --force --remove-orphans -f "$STACK_FILE"; then
+      printf 'Library test stack cleanup failed: %s\n' "$TEST_KEY" >&2
+      cleanup_status=1
+    fi
+  fi
+  if [[ -n "$daemon_pid" ]] && kill -0 "$daemon_pid" 2>/dev/null; then
+    if kill "$daemon_pid" 2>/dev/null; then
+      wait "$daemon_pid" || wait_status=$?
+      case "$wait_status" in
+        0 | 143) ;;
+        *) printf 'Library test daemon exited with status %s during cleanup.\n' "$wait_status" >&2; cleanup_status=1 ;;
+      esac
+    else
+      printf 'Library test daemon could not be stopped.\n' >&2
+      cleanup_status=1
+    fi
+  fi
+  if ! rm -rf -- "$RUNTIME_DIR"; then
+    printf 'Library test runtime directory could not be removed: %s\n' "$RUNTIME_DIR" >&2
+    cleanup_status=1
+  fi
+  if [[ "$status" == 0 && "$cleanup_status" != 0 ]]; then
+    status=$cleanup_status
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+"$VM_BINARY" daemon --command-only >"$RUNTIME_DIR/vm-daemon.log" 2>&1 &
+daemon_pid=$!
+readonly daemon_pid
+socket_path="$RUNTIME_DIR/vm/daemon.sock"
+for _ in $(seq 1 100); do
+  if [[ -S "$socket_path" ]]; then
+    break
+  fi
+  if ! kill -0 "$daemon_pid" 2>/dev/null; then
+    printf 'Library test daemon exited before creating %s.\n' "$socket_path" >&2
+    sed -n '1,200p' "$RUNTIME_DIR/vm-daemon.log" >&2
+    exit 1
+  fi
+  sleep 0.1
+done
+[[ -S "$socket_path" ]] || { printf 'Library test daemon did not create %s.\n' "$socket_path" >&2; exit 1; }
+
+remote_reference() {
+  local image=$1
+  : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the registry repository when VM_LIBRARY_TEST_PULL=1}"
+  : "${VM_INTEGRATION_LIBRARY_TAG:?VM_INTEGRATION_LIBRARY_TAG must name the library image tag when VM_LIBRARY_TEST_PULL=1}"
+  [[ "$image" == library/* ]] || { printf 'Invalid library image tag: %s\n' "$image" >&2; return 1; }
+  printf '%s/library/%s:%s\n' \
+    "${NVCR_REPOSITORY%/}" "${image#library/}" "$VM_INTEGRATION_LIBRARY_TAG"
+}
+
+while IFS= read -r image; do
+  [[ -n "$image" ]] || continue
+  [[ "$image" == library/* ]] || { printf 'Invalid image in %s: %s\n' "$IMAGE_LIST" "$image" >&2; exit 1; }
+  if "$VM_BINARY" --state-dir "$STATE_DIR" image layers "$image" >/dev/null 2>&1; then
+    continue
+  fi
+  if [[ "${VM_LIBRARY_TEST_PULL:-}" != 1 ]]; then
+    printf 'Library test image is unavailable: %s\n' "$image" >&2
+    printf 'Build it in %s or set VM_LIBRARY_TEST_PULL=1 with registry configuration.\n' "$STATE_DIR" >&2
+    exit 1
+  fi
+  "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
+    --tag "$image" "$(remote_reference "$image")"
+done <"$IMAGE_LIST"
+
+"$VM_BINARY" --state-dir "$STATE_DIR" stack validate -f "$STACK_FILE"
+stack_touched=1
+"$VM_BINARY" --state-dir "$STATE_DIR" stack up -f "$STACK_FILE"
+
+export VM_LIBRARY_TEST_VM_BINARY="$VM_BINARY"
+export VM_LIBRARY_TEST_STATE_DIR="$STATE_DIR"
+export VM_LIBRARY_TEST_STACK="$STACK_FILE"
+bash "$TEST_SCRIPT"
+printf 'Library test %s passed.\n' "$TEST_KEY"

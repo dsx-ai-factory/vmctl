@@ -22,11 +22,11 @@ The cross-ISA live-acceptance slice is complete. `simple-pxe` consumes the
 shared DHCP, NAT, and PXE recipes; the primary `getting-started` walkthrough
 consumes the Ubuntu root plus the shared DHCP and NAT recipes. CI publishes the
 amd64 and arm64 roots in parallel, then builds the DHCP, DPU, NAT, and PXE
-children in a four-job matrix. The combined `library-images` L1 case waits for
-all six revision-tagged publications, pulls them from NVCR, boots both roots,
-verifies capability ancestry, and passes the DPU package, shim, and agent-unit
-contract plus live
-DHCP, NAT, PXE, DNS, and HTTP contracts. The arm64 builder and runtime use
+children in a four-job matrix. Each image owns a colocated stack test for its
+boot, ancestry, and functional contract. The separate `network-stack`
+composition case waits for its revision-tagged inputs, pulls them from NVCR,
+and passes the live DHCP, NAT, PXE, DNS, and HTTP contracts without making
+library validation part of core L1 acceptance. The arm64 builder and runtime use
 `cortex-a72` under QEMU 10 TCG because the synthetic `max` CPU can leave AAVMF
 spinning before disk boot. Ubuntu's runtime-generated `sshd-vsock.socket`
 provides management transport without a duplicate socat bridge.
@@ -114,11 +114,11 @@ truth for those lifecycle inputs.
   vet, build, and SPDX-header coverage.
 - `just check-l1` for launcher, shell, and checked-in stack validation without
   starting L1 guests.
-- `VM_INTEGRATION_BASES=ubuntu-26.04 VM_INTEGRATION_TESTS=library-images just
-  test-full` for root ISA, layer ancestry, boot, the packaged DPU contract, and
-  live DHCP/NAT/PXE/DNS/HTTP behavior.
-- A targeted `just test-full` selection for `simple-pxe` and every subsequently
-  migrated example.
+- `just test-library-all` for root ISA, layer ancestry, boot, the packaged DPU
+  contract, and live DHCP/NAT/PXE/DNS/HTTP behavior when every image exists in
+  the selected local catalog.
+- A targeted `just test-integration simple-pxe` run for `simple-pxe` and every
+  subsequently migrated example.
 - Exact missing-parent and missing-image tests proving no implicit build, pull,
   network, or machine mutation.
 - Before deleting an example-local recipe, compare its package, file, service,

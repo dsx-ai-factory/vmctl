@@ -22,9 +22,6 @@ NVIDIA nv-cpu-general Linux runner
     │   ├── VMs owned by tests/dynamic-network-attachments
     │   ├── live iproute2 exercised by tests/network-export
     │   └── two vm state directories owned by tests/network-pairing
-    ├── parallel reusable-library build jobs → revision-tagged NVCR images
-    ├── Ubuntu 26.04 L1 library suite
-    │   └── pulled amd64/arm64 roots plus DHCP, DPU, NAT, and PXE capability VMs
     ├── Ubuntu 24.04 MicroK8s L1
     │   └── systemd-free runtime pod → two QEMU guests and two Multus networks
     ├── tests/network-pairing-multihost L1 topology
@@ -49,8 +46,7 @@ evidence contract.
 
 ## Requirements
 
-- Linux amd64; reusable amd64 image-build jobs require KVM, while L1 acceptance
-  can fall back to QEMU TCG when KVM is unavailable
+- Linux amd64; L1 acceptance can fall back to QEMU TCG when KVM is unavailable
 - Docker
 - `sudo` for the workflow's repository-binary AppArmor authorization
 - at least 40 GiB of available memory and 100 GiB of thin-provisioned storage
@@ -58,12 +54,12 @@ evidence contract.
 
 ## GitHub workflow
 
-`.github/workflows/l1-acceptance.yml` is configured to publish the reusable
-library through a multi-job build pipeline, then run one default L1 job for
-each of the five supported OS bases plus one combined library job after every
-push to `main` and every day from the current `main` branch. At most three
-acceptance jobs run concurrently. The workflow also supports manual dispatch
-and does not run for pull requests or merge queue groups.
+`.github/workflows/l1-acceptance.yml` runs one default L1 job for each of the
+five supported OS bases after every push to `main` and every day from the
+current `main` branch. At most three L1 acceptance jobs run concurrently. The
+workflow also supports manual dispatch and does not run for pull requests or
+merge queue groups. Reusable images are owned by the separate
+`.github/workflows/library-acceptance.yml` workflow.
 The repository is enrolled in NVIDIA's `nv-cpu-general` runner group. The
 workflow selects this group and its 64 GiB amd64 runner label:
 
@@ -93,14 +89,6 @@ It then creates an isolated Docker configuration, logs in as the standard
 `$oauthtoken` NVCR username through standard input, never prints the credential,
 logs out even after failure, and removes its exact per-run state directory.
 Packer download and plugin caches are scoped to the ephemeral job workspace.
-
-The reusable-library pipeline builds the amd64 and arm64 roots in parallel. A
-four-cell matrix then builds DHCP, DPU, NAT, and PXE after pulling the required
-architecture-specific parent. Every remote reference uses `github.sha` as its
-immutable NVCR tag. All six L1 acceptance jobs depend on all six publications.
-The library test pulls those images in the launcher and streams their verified
-image chains into the nested test state, so registry credentials are never
-copied into the L1 guest.
 
 For pushes that change the L1 roots, bases, launcher, or build harness, the
 workflow first rebuilds all L1 base artifacts and replaces their shared
@@ -197,7 +185,6 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | Test | Live behavior established |
 | --- | --- |
 | `simple-pxe` | DHCP, PXE installation, nested guest boot, and vsock SSH |
-| `library-images` | Both revision-tagged Ubuntu 26.04 roots are pulled from NVCR and boot on their declared ISA, every pulled capability image retains its two-layer chain, and DHCP, NAT, PXE, DNS, and HTTP behavior work together. |
 | `k8s-vm-runtime` | MicroK8s inside one disposable Ubuntu L1 builds and deploys the Kubernetes runtime example, proves its container uses `vm-k8s-supervisor` without a systemd manager, verifies both guests across two Multus networks, replaces the pod, and verifies reconciliation. |
 | `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
 | `dynamic-network-attachments` | Live x86_64/Q35 managed-NIC attach, guest discovery by MAC, bidirectional Ethernet traffic, idempotent machine-scoped reconciliation, restart-based detach, TAP cleanup, and attach retry |
@@ -225,8 +212,7 @@ harness:
 
 ```sh
 VM_INTEGRATION_BASES=ubuntu-24.04 \
-VM_INTEGRATION_TESTS=k8s-vm-runtime \
-just test-full
+just test-integration k8s-vm-runtime
 ```
 
 The network-pairing-multihost case contains an `l1-topology` marker. It boots
@@ -286,56 +272,23 @@ case in each one, sequentially:
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
 VM_INTEGRATION_TAG=<immutable-tag> \
-just test-full
+just test-integration all
 ```
 
 CI selects one base per default job and runs up to three jobs at once. Tests
 within a selected OS remain sequential. This keeps the local command simple
 while avoiding repeated L1 setup for a per-test job matrix.
 
-The reusable image library has one combined acceptance case on Ubuntu 26.04,
-which supplies the supported aarch64 firmware and TCG tools:
-
-```sh
-NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
-VM_INTEGRATION_TAG=<immutable-tag> \
-VM_INTEGRATION_LIBRARY_TAG=<source-revision> \
-VM_INTEGRATION_BASES=ubuntu-26.04 \
-VM_INTEGRATION_TESTS=library-images \
-just test-full
-```
-
-The command pulls and boots `library/ubuntu-26.04-amd64`,
-`library/ubuntu-26.04-arm64`, `library/dhcp`, `library/dpu`, `library/nat`, and
-`library/pxe`. Override `VM_INTEGRATION_BASES` only when the selected L1 has
-equivalent ARM emulation and firmware support. The library case is
-intentionally absent from the default `test-full` selection, while ordinary
-cases may consume library images. `simple-pxe` does so to prove the shared
-DHCP, NAT, and PXE recipes in a complete installer flow.
-
-The library suite is accepted green on its Ubuntu 26.04 L1 runner. The arm64
-root and DPU capability boot under QEMU 10 TCG with the portable `cortex-a72`
-CPU. The amd64 root and capabilities use nested KVM when the L1 exposes it and
-fall back to TCG otherwise. The suite proves both roots' runtime-generated
-`sshd-vsock.socket`, all six pulled image identities, two-layer capability
-ancestry, the DPU package/shim/agent-unit boundary, and the live DHCP, NAT, PXE, DNS,
-and HTTP contracts.
-Remaining migration and publication work is tracked in the
-[reusable-library roadmap](../TODO/reusable-image-build-components.md).
-
 Select one or more space-separated bases or tests while diagnosing a failure:
 
 ```sh
 VM_INTEGRATION_BASES=ubuntu-24.04 \
-VM_INTEGRATION_TESTS=simple-pxe \
-just test-full
+just test-integration simple-pxe
 ```
 
 `VM_INTEGRATION_USE_LOCAL=1` skips the registry pull and uses L1 images already
-present in the isolated integration state. For the `library-images` selection,
-the six library tags must also exist in `.state/`; set
-`VM_INTEGRATION_LIBRARY_STATE_DIR` to select another local catalog. This mode
-is intended for the immediate build-then-test development loop.
+present in the isolated integration state. This mode is intended for the
+immediate build-then-test development loop.
 
 Set `VM_INTEGRATION_PACKER_LOG=1` to include nested Packer debug output while
 diagnosing an L2 image build failure.
@@ -356,11 +309,8 @@ directory sync, and atomic rename.
 
 The record's `acceleration` value describes the outer L1 execution mode:
 `nested-kvm` when the runner exposes KVM and `tcg` otherwise. It does not claim
-that every nested L2 guest uses the same accelerator. In the library suite,
-the aarch64 root always uses TCG; native amd64 L2 guests use KVM when the L1
-exposes it and fall back to TCG otherwise. The case validates each root's
-actual guest ISA from inside that guest. Per-L2 acceleration telemetry is not
-part of the accepted v1 evidence schema.
+that every nested L2 guest uses the same accelerator. Per-L2 acceleration
+telemetry is not part of the accepted v1 evidence schema.
 
 Scheduled GitHub runs supply the exact source revision and retain the result
 directory as a workflow artifact for 30 days, including after a failed matrix.

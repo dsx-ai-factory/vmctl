@@ -8,11 +8,12 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 . "$SCRIPT_DIR/lib.sh"
 
-if [[ $# -ne 1 ]]; then
-  printf 'Usage: %s <ubuntu-26.04-amd64|ubuntu-26.04-arm64|dhcp|dpu|nat|pxe>\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  printf 'Usage: %s <ubuntu-26.04-amd64|ubuntu-26.04-arm64|dhcp|dpu|nat|pxe> [build|push|build-push]\n' "$0" >&2
   exit 2
 fi
 readonly TARGET=$1
+readonly ACTION=${2:-build-push}
 
 case "$TARGET" in
   ubuntu-26.04-amd64 | ubuntu-26.04-arm64 | dhcp | dpu | nat | pxe) ;;
@@ -21,10 +22,17 @@ case "$TARGET" in
     exit 2
     ;;
 esac
+case "$ACTION" in
+  build | push | build-push) ;;
+  *)
+    printf 'Unsupported reusable-library action: %s\n' "$ACTION" >&2
+    exit 2
+    ;;
+esac
 
 if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
   require_command docker
-  run_in_launcher "$REPOSITORY_DIR/integration/scripts/build-library.sh" "$TARGET"
+  run_in_launcher "$REPOSITORY_DIR/integration/scripts/build-library.sh" "$TARGET" "$ACTION"
 fi
 
 require_file "$REPOSITORY_DIR/build/bin/vm"
@@ -38,24 +46,40 @@ install -d -m 0700 "$STATE_DIR"
 start_vm_daemon "$VM_BINARY" "$STATE_DIR/vm-daemon.log"
 trap stop_vm_daemon EXIT
 
-case "$TARGET" in
-  ubuntu-26.04-amd64 | ubuntu-26.04-arm64)
-    source_dir="$REPOSITORY_DIR/library/roots/$TARGET"
-    ;;
-  dpu)
-    source_dir="$REPOSITORY_DIR/library/$TARGET"
-    parent=library/ubuntu-26.04-arm64
-    "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
-      --tag "$parent" "$(remote_library_reference "$parent")"
-    ;;
-  dhcp | nat | pxe)
-    source_dir="$REPOSITORY_DIR/library/$TARGET"
-    parent=library/ubuntu-26.04-amd64
-    "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
-      --tag "$parent" "$(remote_library_reference "$parent")"
-    ;;
-esac
+if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
+  case "$TARGET" in
+    ubuntu-26.04-amd64 | ubuntu-26.04-arm64)
+      source_dir="$REPOSITORY_DIR/library/roots/$TARGET"
+      ;;
+    dpu)
+      source_dir="$REPOSITORY_DIR/library/$TARGET"
+      parent=library/ubuntu-26.04-arm64
+      "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
+        --tag "$parent" "$(remote_library_reference "$parent")"
+      ;;
+    dhcp | nat | pxe)
+      source_dir="$REPOSITORY_DIR/library/$TARGET"
+      parent=library/ubuntu-26.04-amd64
+      "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
+        --tag "$parent" "$(remote_library_reference "$parent")"
+      ;;
+  esac
+  "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$source_dir"
+fi
 
-"$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$source_dir"
-"$VM_BINARY" --state-dir "$STATE_DIR" image push \
-  "$LOCAL_TAG" "$(remote_library_reference "$LOCAL_TAG")"
+layer_output=$("$VM_BINARY" --state-dir "$STATE_DIR" image layers "$LOCAL_TAG")
+mapfile -t layers <<<"$layer_output"
+expected_layers=2
+if [[ "$TARGET" == ubuntu-26.04-amd64 || "$TARGET" == ubuntu-26.04-arm64 ]]; then
+  expected_layers=1
+fi
+if [[ ${#layers[@]} -ne $expected_layers ]]; then
+  printf 'Reusable-library image %s has %s layers; expected %s.\n' \
+    "$LOCAL_TAG" "${#layers[@]}" "$expected_layers" >&2
+  exit 1
+fi
+
+if [[ "$ACTION" == push || "$ACTION" == build-push ]]; then
+  "$VM_BINARY" --state-dir "$STATE_DIR" image push \
+    "$LOCAL_TAG" "$(remote_library_reference "$LOCAL_TAG")"
+fi

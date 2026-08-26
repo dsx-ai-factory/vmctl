@@ -1,0 +1,274 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Library acceptance
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "47 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: library-acceptance
+  cancel-in-progress: false
+
+jobs:
+  root-build:
+    name: Build and test library (${{ matrix.image }})
+    runs-on:
+      group: nv-cpu-general
+      labels: linux-amd64-cpu16
+    timeout-minutes: 720
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu-26.04-amd64
+            test: roots/ubuntu-26.04-amd64/boots
+          - image: ubuntu-26.04-arm64
+            test: roots/ubuntu-26.04-arm64/boots
+    env:
+      NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
+      NVCR_USERNAME: $oauthtoken
+      VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}
+      VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/integration-library-${{ matrix.image }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install just
+        env:
+          INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
+        run: ./install_just.sh
+
+      - name: Authorize repository binary
+        run: just setup-dev
+
+      - name: Prepare library test host
+        run: sudo build/bin/vm host setup --apply --skip-deps --user-id "$(id -u)"
+
+      - name: Isolate Docker credentials
+        run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Validate registry configuration
+        env:
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n "$NVCR_REPOSITORY" ]] || { printf 'Missing GitHub Actions variable NVCR_REPOSITORY.\n' >&2; exit 1; }
+          [[ -n "$NGC_CLI_API_KEY" ]] || { printf 'Missing GitHub Actions secret NGC_CLI_API_KEY.\n' >&2; exit 1; }
+
+      - name: Log in to NVCR
+        env:
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+        run: |
+          install -d -m 0700 "$DOCKER_CONFIG"
+          printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
+
+      - name: Build reusable root
+        run: just library-build "${{ matrix.image }}" build
+
+      - name: Test reusable root
+        run: just test-library "${{ matrix.test }}"
+
+      - name: Publish reusable root
+        run: just library-build "${{ matrix.image }}" push
+
+      - name: Log out of NVCR
+        if: always()
+        run: docker logout nvcr.io || true
+
+      - name: Remove state and credentials
+        if: always()
+        run: |
+          set -euo pipefail
+          case "$VM_LIBRARY_TEST_STATE_DIR" in
+            "$GITHUB_WORKSPACE"/.state/integration-library-*) rm -rf -- "$VM_LIBRARY_TEST_STATE_DIR" ;;
+            *) printf 'Refusing unsafe library-state cleanup: %s\n' "$VM_LIBRARY_TEST_STATE_DIR" >&2; exit 1 ;;
+          esac
+          case "${DOCKER_CONFIG:-}" in
+            "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;
+            "") ;;
+            *) printf 'Refusing unsafe Docker-config cleanup: %s\n' "$DOCKER_CONFIG" >&2; exit 1 ;;
+          esac
+
+  image-build:
+    name: Build and test library (${{ matrix.image }})
+    needs: root-build
+    runs-on:
+      group: nv-cpu-general
+      labels: linux-amd64-cpu16
+    timeout-minutes: 720
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: dhcp
+            test: dhcp/leases
+          - image: dpu
+            test: dpu/services
+          - image: nat
+            test: nat/gateway
+          - image: pxe
+            test: pxe/services
+    env:
+      NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
+      NVCR_USERNAME: $oauthtoken
+      VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}
+      VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/integration-library-${{ matrix.image }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install just
+        env:
+          INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
+        run: ./install_just.sh
+
+      - name: Authorize repository binary
+        run: just setup-dev
+
+      - name: Prepare library test host
+        run: sudo build/bin/vm host setup --apply --skip-deps --user-id "$(id -u)"
+
+      - name: Isolate Docker credentials
+        run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Validate registry configuration
+        env:
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n "$NVCR_REPOSITORY" ]] || { printf 'Missing GitHub Actions variable NVCR_REPOSITORY.\n' >&2; exit 1; }
+          [[ -n "$NGC_CLI_API_KEY" ]] || { printf 'Missing GitHub Actions secret NGC_CLI_API_KEY.\n' >&2; exit 1; }
+
+      - name: Log in to NVCR
+        env:
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+        run: |
+          install -d -m 0700 "$DOCKER_CONFIG"
+          printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
+
+      - name: Build reusable image
+        run: just library-build "${{ matrix.image }}" build
+
+      - name: Test reusable image
+        run: just test-library "${{ matrix.test }}"
+
+      - name: Publish reusable image
+        run: just library-build "${{ matrix.image }}" push
+
+      - name: Log out of NVCR
+        if: always()
+        run: docker logout nvcr.io || true
+
+      - name: Remove state and credentials
+        if: always()
+        run: |
+          set -euo pipefail
+          case "$VM_LIBRARY_TEST_STATE_DIR" in
+            "$GITHUB_WORKSPACE"/.state/integration-library-*) rm -rf -- "$VM_LIBRARY_TEST_STATE_DIR" ;;
+            *) printf 'Refusing unsafe library-state cleanup: %s\n' "$VM_LIBRARY_TEST_STATE_DIR" >&2; exit 1 ;;
+          esac
+          case "${DOCKER_CONFIG:-}" in
+            "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;
+            "") ;;
+            *) printf 'Refusing unsafe Docker-config cleanup: %s\n' "$DOCKER_CONFIG" >&2; exit 1 ;;
+          esac
+
+  composition:
+    name: Test library composition
+    needs: image-build
+    runs-on:
+      group: nv-cpu-general
+      labels: linux-amd64-cpu16
+    timeout-minutes: 720
+    env:
+      NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
+      NVCR_USERNAME: $oauthtoken
+      VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}
+      VM_LIBRARY_TEST_PULL: "1"
+      VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/library-test-network-stack
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install just
+        env:
+          INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
+        run: ./install_just.sh
+
+      - name: Authorize repository binary
+        run: just setup-dev
+
+      - name: Prepare library test host
+        run: sudo build/bin/vm host setup --apply --skip-deps --user-id "$(id -u)"
+
+      - name: Isolate Docker credentials
+        run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Validate registry configuration
+        env:
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n "$NVCR_REPOSITORY" ]] || { printf 'Missing GitHub Actions variable NVCR_REPOSITORY.\n' >&2; exit 1; }
+          [[ -n "$NGC_CLI_API_KEY" ]] || { printf 'Missing GitHub Actions secret NGC_CLI_API_KEY.\n' >&2; exit 1; }
+
+      - name: Log in to NVCR
+        env:
+          NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
+        run: |
+          install -d -m 0700 "$DOCKER_CONFIG"
+          printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
+
+      - name: Test reusable network stack
+        run: just test-library network-stack
+
+      - name: Log out of NVCR
+        if: always()
+        run: docker logout nvcr.io || true
+
+      - name: Remove state and credentials
+        if: always()
+        run: |
+          set -euo pipefail
+          case "$VM_LIBRARY_TEST_STATE_DIR" in
+            "$GITHUB_WORKSPACE"/.state/library-test-*) rm -rf -- "$VM_LIBRARY_TEST_STATE_DIR" ;;
+            *) printf 'Refusing unsafe library-test state cleanup: %s\n' "$VM_LIBRARY_TEST_STATE_DIR" >&2; exit 1 ;;
+          esac
+          case "${DOCKER_CONFIG:-}" in
+            "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;
+            "") ;;
+            *) printf 'Refusing unsafe Docker-config cleanup: %s\n' "$DOCKER_CONFIG" >&2; exit 1 ;;
+          esac

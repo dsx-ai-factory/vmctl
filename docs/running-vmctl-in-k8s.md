@@ -429,8 +429,7 @@ verification. Run that focused acceptance with:
 
 ```sh
 VM_INTEGRATION_BASES=ubuntu-24.04 \
-VM_INTEGRATION_TESTS=k8s-vm-runtime \
-just test-full
+just test-integration k8s-vm-runtime
 ```
 
 When finished with a manual walkthrough, remove the example namespace, its
