@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -15,11 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/name"
+	registryserver "github.com/google/go-containerregistry/pkg/registry"
+	registrytransport "github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/google/go-containerregistry/pkg/name"
-	registryserver "github.com/google/go-containerregistry/pkg/registry"
 )
 
 func TestTransferServicePushesAndPullsPublishedImage(t *testing.T) {
@@ -106,6 +109,113 @@ func TestTransferServiceClassifiesPushConflictAndCleansWorkspace(t *testing.T) {
 	const want = "image could not be pushed\n  remote reference: registry.example.com/team/worker:v1\n  existing manifest: sha256:existing\n  requested manifest: sha256:wanted\n  hint: retry with '--replace' to move the existing remote tag"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Push() error = %q, want %q", err, want)
+	}
+	assertEmptyTransferWorkspace(t, stateDir)
+}
+
+func TestTransferServiceRendersClassifiedRegistryPushFailures(t *testing.T) {
+	reference, err := ParseReference("registry.example.com/team/worker:v1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name  string
+		cause error
+		code  diagnostic.Code
+		want  string
+	}{
+		{
+			name: "permission denied",
+			cause: &registrytransport.Error{StatusCode: http.StatusForbidden, Errors: []registrytransport.Diagnostic{{
+				Code: registrytransport.DeniedErrorCode, Message: "server detail must not be rendered",
+			}}},
+			code: diagnostic.CodePermission,
+			want: "image could not be pushed\n" +
+				"  remote reference: registry.example.com/team/worker:v1\n" +
+				"  registry response: HTTP 403 Forbidden\n" +
+				"  registry error codes: DENIED\n" +
+				"  hint: run 'vm image login registry.example.com' with credentials authorized for this repository",
+		},
+		{
+			name: "rate limited",
+			cause: &registrytransport.Error{StatusCode: http.StatusTooManyRequests, Errors: []registrytransport.Diagnostic{{
+				Code: registrytransport.TooManyRequestsErrorCode,
+			}}},
+			code: diagnostic.CodeUnavailable,
+			want: "image could not be pushed\n" +
+				"  remote reference: registry.example.com/team/worker:v1\n" +
+				"  registry response: HTTP 429 Too Many Requests\n" +
+				"  registry error codes: TOOMANYREQUESTS\n" +
+				"  hint: wait for the registry rate limit to reset and retry",
+		},
+		{
+			name: "registry unavailable",
+			cause: &registrytransport.Error{StatusCode: http.StatusServiceUnavailable, Errors: []registrytransport.Diagnostic{{
+				Code: registrytransport.UnavailableErrorCode,
+			}}},
+			code: diagnostic.CodeUnavailable,
+			want: "image could not be pushed\n" +
+				"  remote reference: registry.example.com/team/worker:v1\n" +
+				"  registry response: HTTP 503 Service Unavailable\n" +
+				"  registry error codes: UNAVAILABLE\n" +
+				"  hint: retry after the registry service recovers",
+		},
+		{
+			name: "manifest rejected",
+			cause: &registrytransport.Error{StatusCode: http.StatusBadRequest, Errors: []registrytransport.Diagnostic{{
+				Code: registrytransport.ManifestInvalidErrorCode,
+			}}},
+			code: diagnostic.CodeCorrupt,
+			want: "image could not be pushed\n" +
+				"  remote reference: registry.example.com/team/worker:v1\n" +
+				"  registry response: HTTP 400 Bad Request\n" +
+				"  registry error codes: MANIFEST_INVALID\n" +
+				"  hint: rebuild the local image and verify the registry accepts OCI image manifests",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			service := NewTransferService(stateDir, &fakeImageTransfer{image: domain.Image{Tag: "base", Hash: "sha256:vm", Arch: "x86_64"}})
+			service.newTransport = func() (Transport, error) { return &fakeTransport{pushErr: test.cause}, nil }
+
+			_, pushErr := service.Push(t.Context(), PushRequest{Target: "base", Reference: reference})
+			if pushErr == nil || pushErr.Error() != test.want {
+				t.Fatalf("Push() error = %q, want %q", pushErr, test.want)
+			}
+			if !diagnostic.IsCode(pushErr, test.code) {
+				t.Fatalf("Push() error code = %v, want %s", pushErr, test.code)
+			}
+			if !errors.Is(pushErr, test.cause) {
+				t.Fatalf("Push() error does not preserve cause: %v", pushErr)
+			}
+			if strings.Contains(pushErr.Error(), "server detail") {
+				t.Fatalf("Push() error exposes unclassified registry response text: %v", pushErr)
+			}
+			assertEmptyTransferWorkspace(t, stateDir)
+		})
+	}
+}
+
+func TestTransferServiceRendersUnclassifiedRegistryPushCause(t *testing.T) {
+	reference, err := ParseReference("registry.example.com/team/worker:v1", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("write remote image: dial tcp: network is unreachable")
+	stateDir := t.TempDir()
+	service := NewTransferService(stateDir, &fakeImageTransfer{image: domain.Image{Tag: "base", Hash: "sha256:vm", Arch: "x86_64"}})
+	service.newTransport = func() (Transport, error) { return &fakeTransport{pushErr: cause}, nil }
+
+	_, pushErr := service.Push(t.Context(), PushRequest{Target: "base", Reference: reference})
+	want := "image could not be pushed\n" +
+		"  remote reference: registry.example.com/team/worker:v1\n" +
+		"  system error: write remote image: dial tcp: network is unreachable"
+	if pushErr == nil || pushErr.Error() != want {
+		t.Fatalf("Push() error = %q, want %q", pushErr, want)
+	}
+	if !errors.Is(pushErr, cause) {
+		t.Fatalf("Push() error does not preserve cause: %v", pushErr)
 	}
 	assertEmptyTransferWorkspace(t, stateDir)
 }

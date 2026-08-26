@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -20,24 +19,27 @@ import (
 	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/projectconfig"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
 type CLI struct {
-	Stdout          io.Writer
-	Stderr          io.Writer
-	stdout          *trackedWriter
-	stderr          *trackedWriter
-	command         string
-	arguments       []string
-	Stdin           io.Reader
-	BuildInfo       buildinfo.Info
-	RuntimeFactory  app.RuntimeFactory
-	application     app.Runtime
-	applicationDir  string
-	applicationOpen bool
+	Stdout                  io.Writer
+	Stderr                  io.Writer
+	stdout                  *trackedWriter
+	stderr                  *trackedWriter
+	command                 string
+	arguments               []string
+	Stdin                   io.Reader
+	BuildInfo               buildinfo.Info
+	RuntimeFactory          app.RuntimeFactory
+	application             app.Runtime
+	applicationDir          string
+	applicationOpen         bool
+	executionMode           executionMode
+	daemonDispatch          daemonDispatch
+	requestedStateDirectory string
+	stateDirectorySelected  func(string) error
 }
 
 func New(stdout, stderr io.Writer) *CLI {
@@ -64,6 +66,7 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	c.stderr.reset()
 	c.command = "vm"
 	c.arguments = append(c.arguments[:0], args...)
+	c.requestedStateDirectory = ""
 	ctx = context.WithValue(ctx, commandNameSinkKey{}, func(command string) { c.command = command })
 	defer func() {
 		if c.applicationOpen {
@@ -513,66 +516,19 @@ func ExitCode(ctx context.Context) int {
 // application runtime factory.
 func ExitCodeWithRuntimeFactory(ctx context.Context, factory app.RuntimeFactory) int {
 	arguments := os.Args[1:]
-	if shouldUseDaemon(arguments, os.Geteuid(), os.Getenv(vmd.ChildEnvironment)) {
-		stateDirectory, err := resolveDaemonStateDirectory(arguments)
-		if err != nil {
-			command := New(os.Stdout, os.Stderr)
-			return command.fail(err)
-		}
-		client := vmd.NewClient()
-		client.StateDirectory = stateDirectory
-		code, err := client.Execute(ctx, arguments, os.Stdin, os.Stdout, os.Stderr)
-		if err != nil {
-			command := New(os.Stdout, os.Stderr)
-			return command.fail(err)
-		}
-		return code
-	}
-	if factory == nil {
-		return New(os.Stdout, os.Stderr).Run(ctx, arguments)
-	}
-	return NewWithRuntimeFactory(os.Stdout, os.Stderr, factory).Run(ctx, arguments)
-}
-
-func resolveDaemonStateDirectory(arguments []string) (string, error) {
-	var directory string
-	for index := 0; index < len(arguments); index++ {
-		argument := arguments[index]
-		switch {
-		case argument == "--state-dir":
-			if index+1 >= len(arguments) || strings.TrimSpace(arguments[index+1]) == "" {
-				return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path after '--state-dir'"}}}
-			}
-			index++
-			directory = arguments[index]
-		case strings.HasPrefix(argument, "--state-dir="):
-			directory = strings.TrimPrefix(argument, "--state-dir=")
-			if strings.TrimSpace(directory) == "" {
-				return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is required", Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path after '--state-dir='"}}}
-			}
+	command := NewWithRuntimeFactory(os.Stdout, os.Stderr, factory)
+	switch {
+	case os.Geteuid() == 0:
+		command.executionMode = executionLocal
+	case os.Getenv(vmd.ChildEnvironment) == "1":
+		command.executionMode = executionDaemonWorker
+	default:
+		command.executionMode = executionClient
+		command.daemonDispatch = func(dispatchCtx context.Context, dispatchArguments []string, stateDirectory string) (int, error) {
+			client := vmd.NewClient()
+			client.StateDirectory = stateDirectory
+			return client.Execute(dispatchCtx, dispatchArguments, os.Stdin, os.Stdout, os.Stderr)
 		}
 	}
-	if directory == "" {
-		config, err := projectconfig.Discover("")
-		if err != nil {
-			return "", err
-		}
-		directory = config.StateDir
-	}
-	if directory == "" {
-		var err error
-		directory, err = state.DefaultDir()
-		if err != nil {
-			return "", err
-		}
-	}
-	absolute, err := filepath.Abs(directory)
-	if err != nil {
-		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state directory path is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: directory}}, Cause: err}
-	}
-	return filepath.Clean(absolute), nil
-}
-
-func shouldUseDaemon(arguments []string, effectiveUID int, childMarker string) bool {
-	return effectiveUID != 0 && childMarker != "1" && vmd.UsesDaemon(arguments)
+	return command.Run(ctx, arguments)
 }

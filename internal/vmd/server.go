@@ -484,9 +484,8 @@ func validateRequest(received request) error {
 	if received.Version != protocolVersion {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "vm daemon protocol version does not match", Hint: "restart vm-daemon.service so it uses the same vm executable"}
 	}
-	if !UsesDaemon(received.Arguments) {
-		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "command cannot be executed by vm daemon", Hint: "run administrative and diagnostic commands through the vm CLI"}
-	}
+	// The worker CLI authorizes the resolved urfave Action. This boundary only
+	// validates transport data that must be trusted before the worker starts.
 	if !filepath.IsAbs(received.Directory) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon working directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: received.Directory}, {Label: "expected", Value: "an absolute directory path"}}}
 	}
