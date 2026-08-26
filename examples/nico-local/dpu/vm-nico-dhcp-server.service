@@ -13,7 +13,7 @@ ExecStartPre=-/usr/bin/podman rm -f vm-nico-dhcp-server
 ExecStart=/usr/bin/podman run --name vm-nico-dhcp-server --network host --pull=always \
   --cap-add=NET_ADMIN --cap-add=NET_RAW --cap-add=NET_BIND_SERVICE \
   --env RUST_LOG \
-  --volume /var/lib/nico-hardware-shim/hbn/var/support:/var/support:z \
+  --volume /var/lib/hbn/var/support:/var/support:z \
   ${NICO_DHCP_SERVER_IMAGE} \
   --grpc-listen-addr=127.0.0.1:10079 \
   --metrics-listen-addr=127.0.0.1:10080

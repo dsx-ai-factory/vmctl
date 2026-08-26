@@ -39,6 +39,23 @@ registry_has_architecture() {
 }
 infra_source=$(CDPATH= cd -- "$1" && pwd)
 
+input_dir=${NICO_LOCAL_INPUT_DIR:-$STATE_DIR/nico-local-inputs}
+install -d -m 0700 "$input_dir"
+
+# The live site root is generated during NICo deployment. A source-tree
+# development CA can have the same subject with a different key, allowing
+# registration while breaking the agent's authenticated follow-up connection.
+# Bake the exact public trust anchor used by the running site.
+site_root="$input_dir/forge-root.pem"
+site_root_tmp=$(mktemp "$input_dir/.forge-root.XXXXXX")
+trap 'rm -f "$site_root_tmp"' EXIT HUP INT TERM
+"$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" -n cert-manager get secret site-root \
+  -o 'go-template={{index .data "tls.crt" | base64decode}}' >"$site_root_tmp"
+openssl x509 -in "$site_root_tmp" -checkend 0 -noout
+chmod 0600 "$site_root_tmp"
+mv -f "$site_root_tmp" "$site_root"
+trap - EXIT HUP INT TERM
+
 "$example_dir/build-arm64-nico.sh" "$infra_source"
 
 [ -f "$NICO_HARDWARE_SHIM_SOURCE/go.mod" ] || {
@@ -51,21 +68,18 @@ just --justfile "$NICO_HARDWARE_SHIM_SOURCE/Justfile" build-linux-arm64
 export PKR_VAR_nico_hardware_shim_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-hardware-shim"
 export PKR_VAR_nico_hardware_shim_service="$NICO_HARDWARE_SHIM_SOURCE/packaging/systemd/nico-hardware-shim.service"
 export PKR_VAR_nico_flint_binary="$NICO_HARDWARE_SHIM_SOURCE/build/linux-arm64/nico-flint"
-export PKR_VAR_nico_scout_binary="$infra_source/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
+export PKR_VAR_nico_forge_root_ca="$site_root"
 
-# These lab-integration adapters are intentionally not part of the HBN/flint
-# hardware-shim product. Require their owner to provide explicit build inputs
-# instead of silently reaching back into the slimmed product checkout.
-: "${PKR_VAR_nico_dpu_bootstrap_binary:?set PKR_VAR_nico_dpu_bootstrap_binary to the arm64 lab enrollment adapter}"
-: "${PKR_VAR_nico_dpu_bootstrap_service:?set PKR_VAR_nico_dpu_bootstrap_service to its systemd unit}"
+# These host and BMC lab-integration adapters are intentionally not part of the
+# HBN/flint hardware-shim product. Require their owner to provide explicit
+# build inputs instead of silently reaching into the slimmed product checkout.
 : "${PKR_VAR_nico_host_discovery_binary:?set PKR_VAR_nico_host_discovery_binary to the x86_64 host lifecycle adapter}"
 : "${PKR_VAR_nico_host_discovery_service:?set PKR_VAR_nico_host_discovery_service to its systemd unit}"
 : "${PKR_VAR_nico_redfish_overlay_binary:?set PKR_VAR_nico_redfish_overlay_binary to the x86_64 BMC power adapter}"
 : "${PKR_VAR_nico_redfish_overlay_service:?set PKR_VAR_nico_redfish_overlay_service to its systemd unit}"
 
-[ -x "$PKR_VAR_nico_scout_binary" ] || {
-  echo "real NICo Scout binary is missing: $PKR_VAR_nico_scout_binary" >&2
-  echo "build it with: $example_dir/build-arm64-nico.sh $infra_source" >&2
+[ -f "$PKR_VAR_nico_forge_root_ca" ] || {
+  echo "live NICo Forge root CA is missing: $PKR_VAR_nico_forge_root_ca" >&2
   exit 1
 }
 

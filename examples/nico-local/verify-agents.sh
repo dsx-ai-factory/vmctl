@@ -14,13 +14,16 @@ guest_status() {
   machine=$1
   "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sh -ec '
     test -f /run/nico-hardware-shim-ready
-    systemctl is-active --quiet nico-dpu-bootstrap.service
     systemctl is-active --quiet nico-hardware-shim.service
     systemctl is-active --quiet vm-nico-dhcp-server.service
     systemctl is-active --quiet vm-nico-dpu-agent.service
+    test ! -e /usr/local/bin/nico-dpu-bootstrap
+    test ! -e /usr/local/bin/forge-scout
+    ! systemctl cat nico-dpu-bootstrap.service >/dev/null 2>&1
+    ! systemctl cat vm-nico-scout.service >/dev/null 2>&1
     ip -4 -o address show dev admin0 | grep -F "inet 192.168.49." >/dev/null
     machine_id=$(sudo -n openssl x509 \
-      -in /var/lib/nico-hardware-shim/forge/machine_cert.pem \
+      -in /opt/forge/machine_cert.pem \
       -noout -ext subjectAltName |
       sed -n "s|.*URI:spiffe://[^/]*/[^/]*/machine/\([a-z0-9]*\).*|\1|p")
     test -n "$machine_id"

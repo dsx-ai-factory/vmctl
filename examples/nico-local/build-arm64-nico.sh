@@ -16,7 +16,7 @@ cargo_home=${CARGO_HOME:-$HOME/.cargo}
 release_dir=$target_dir/aarch64-unknown-linux-gnu/release
 
 complete=true
-for binary in forge-scout forge-dpu-agent forge-dhcp-server; do
+for binary in forge-dpu-agent forge-dhcp-server; do
   [ -x "$release_dir/$binary" ] || complete=false
 done
 [ "$complete" = false ] || exit 0
@@ -36,13 +36,12 @@ docker run --rm \
   --volume "$cargo_home:/cargo" \
   "$builder_image" \
   cargo build --locked --release --target=aarch64-unknown-linux-gnu \
-    --bin forge-scout --bin forge-dpu-agent --bin forge-dhcp-server
+    --bin forge-dpu-agent --bin forge-dhcp-server
 
 docker run --rm \
   --volume "$source_dir:/carbide" \
   --user "$(id -u):$(id -g)" \
   "$builder_image" \
   aarch64-linux-gnu-strip \
-    /carbide/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout \
     /carbide/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-dpu-agent \
     /carbide/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-dhcp-server
