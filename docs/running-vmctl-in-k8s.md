@@ -300,6 +300,12 @@ namespace, but format 0.3 does not require a helper to issue separate `ip` or
 `vm network link` commands. The single-container supervisor is simpler for the
 first implementation.
 
+The runtime container must not run or depend on a systemd manager.
+`vm-k8s-supervisor` is PID 1 and starts `vm daemon` directly; Kubernetes owns
+pod restart policy and the supervisor owns orderly guest shutdown. Host
+runtime supervision changes must preserve this container-specific process
+boundary rather than adding systemd to the runtime image.
+
 Run the full `vm daemon` when guest BMC power control is required. Its host
 AF_VSOCK listener uses port `4051`, which is shared across containers on the
 same kernel. The node must not also run another full daemon that owns that
@@ -415,9 +421,20 @@ microk8s kubectl rollout status deployment/vmctl -n vm-system --timeout=15m
 KUBE_SUDO=1 ./examples/k8s-vm-runtime/verify.sh
 ```
 
-The example-owned `run-in-vm.sh` performs this entire sequence on a disposable
-Ubuntu nested-virtualization VM. When finished, remove the example namespace,
-its PVC, and the two exact node bridges:
+The `k8s-vm-runtime` nested acceptance case performs this entire sequence on a
+disposable Ubuntu VM. It additionally proves that `vm-k8s-supervisor`, rather
+than systemd, is PID 1, checks that no systemd manager or manager socket exists
+inside the runtime container, replaces the pod, and repeats functional
+verification. Run that focused acceptance with:
+
+```sh
+VM_INTEGRATION_BASES=ubuntu-24.04 \
+VM_INTEGRATION_TESTS=k8s-vm-runtime \
+just test-full
+```
+
+When finished with a manual walkthrough, remove the example namespace, its
+PVC, and the two exact node bridges:
 
 ```sh
 KUBE_SUDO=1 ./examples/k8s-vm-runtime/down.sh

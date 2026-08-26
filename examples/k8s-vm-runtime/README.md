@@ -12,5 +12,5 @@ guest MAC addresses traverse each shared CNI port.
 
 Follow [Running `vm` in Kubernetes without host networking](../../docs/running-vmctl-in-k8s.md)
 for prerequisites, the production boundary, commands, verification, recovery,
-and teardown. `run-in-vm.sh` performs the same focused walkthrough on a
-disposable nested-virtualization Ubuntu VM.
+and teardown. The nested acceptance harness performs the focused walkthrough
+on a disposable Ubuntu VM with MicroK8s.
