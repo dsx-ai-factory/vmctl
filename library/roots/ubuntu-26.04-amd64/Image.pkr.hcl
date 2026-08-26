@@ -68,6 +68,11 @@ source "qemu" "ubuntu" {
 build {
   sources = ["source.qemu.ubuntu"]
 
+  provisioner "file" {
+    source      = "first-boot.sh"
+    destination = "/tmp/vm-library-first-boot"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "provision.sh"

@@ -8,6 +8,9 @@ readonly REPOSITORY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
 readonly RUNNER="$REPOSITORY_DIR/integration/scripts/run.sh"
 readonly LIBRARY="$REPOSITORY_DIR/integration/scripts/lib.sh"
+readonly LIBRARY_BUILD="$REPOSITORY_DIR/integration/scripts/build-library.sh"
+readonly LIBRARY_SETUP="$REPOSITORY_DIR/integration/tests/library-images/setup.sh"
+readonly JUSTFILE="$REPOSITORY_DIR/Justfile"
 readonly ROOTS_DIR="$REPOSITORY_DIR/integration/roots"
 readonly BASES_DIR="$REPOSITORY_DIR/integration/bases"
 
@@ -31,11 +34,24 @@ require_line '      group: nv-cpu-general'
 require_line '      labels: linux-amd64-cpu16'
 for capability in \
     'l1-image-build:' \
-    'needs: l1-image-build' \
+    'library-amd64-root-build:' \
+    'library-build:' \
+    'needs: library-amd64-root-build' \
+    'VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}' \
     'NVCR_USERNAME: $oauthtoken' \
     'NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}' \
     'VM_INTEGRATION_PUSH_REPLACE: "1"' \
     'just --justfile integration/Justfile build-push' \
+    'library-build ubuntu-26.04-amd64' \
+    'library-build "${{ matrix.image }}"' \
+    'image:' \
+    'ubuntu-26.04-arm64' \
+    'dhcp' \
+    'nat' \
+    'pxe' \
+    'suite: library' \
+    'command: test-library-full' \
+    'run_suffix: -library' \
     'if [[ -c /dev/kvm ]]' \
     VM_INTEGRATION_ACCELERATION \
     /dev/vhost-vsock \
@@ -44,6 +60,15 @@ for capability in \
     'df -PB1'; do
   require_text "$capability"
 done
+if ! grep -Fx -- 'test-library-full:' "$JUSTFILE" >/dev/null; then
+  printf 'L1 workflow command has no matching Just recipe: test-library-full\n' >&2
+  exit 1
+fi
+if ! grep -Fx -- 'readonly LIBRARY_INTEGRATION_TESTS="library-images"' \
+    "$LIBRARY" >/dev/null; then
+  printf 'L1 harness does not register the combined reusable-library case.\n' >&2
+  exit 1
+fi
 if grep -F -- 'vm-l1' "$WORKFLOW" >/dev/null; then
   printf 'L1 workflow still targets the retired vm-l1 runner label.\n' >&2
   exit 1
@@ -58,6 +83,43 @@ if ! grep -F -- '--env VM_INTEGRATION_ACCELERATION="${VM_INTEGRATION_ACCELERATIO
   printf 'L1 launcher does not forward VM_INTEGRATION_ACCELERATION.\n' >&2
   exit 1
 fi
+if ! grep -F -- '--env VM_INTEGRATION_LIBRARY_TAG="${VM_INTEGRATION_LIBRARY_TAG:-}"' "$LIBRARY" >/dev/null; then
+  printf 'L1 launcher does not forward VM_INTEGRATION_LIBRARY_TAG.\n' >&2
+  exit 1
+fi
+for expected in 'remote_library_reference "$image"' 'image pull' 'image export' 'image import'; do
+  if ! grep -F -- "$expected" "$RUNNER" >/dev/null; then
+    printf 'L1 harness is missing reusable-library preload behavior: %s\n' "$expected" >&2
+    exit 1
+  fi
+done
+for expected in 'image pull' 'image build' 'image push' 'remote_library_reference'; do
+  if ! grep -F -- "$expected" "$LIBRARY_BUILD" >/dev/null; then
+    printf 'Reusable-library build worker is missing required behavior: %s\n' "$expected" >&2
+    exit 1
+  fi
+done
+if grep -F -- 'image build' "$LIBRARY_SETUP" >/dev/null \
+    || grep -F -- 'stack up --build' "$LIBRARY_SETUP" >/dev/null; then
+  printf 'Reusable-library L1 setup still builds images instead of consuming NVCR publications.\n' >&2
+  exit 1
+fi
+for root in ubuntu-26.04-amd64 ubuntu-26.04-arm64; do
+  first_boot="$REPOSITORY_DIR/library/roots/$root/first-boot.sh"
+  template="$REPOSITORY_DIR/library/roots/$root/Image.pkr.hcl"
+  if ! grep -F -- 'VM_SSH_AUTHORIZED_KEY' "$first_boot" >/dev/null \
+      || ! grep -F -- 'source      = "first-boot.sh"' "$template" >/dev/null; then
+    printf 'Reusable-library root does not rotate the build identity after transfer: %s\n' "$root" >&2
+    exit 1
+  fi
+done
+for capability in dhcp nat pxe; do
+  if ! grep -F -- '/usr/local/libexec/vm-library-authorize-key' \
+      "$REPOSITORY_DIR/library/$capability/first-boot.sh" >/dev/null; then
+    printf 'Reusable-library capability does not rotate the build identity: %s\n' "$capability" >&2
+    exit 1
+  fi
+done
 
 for template in "$ROOTS_DIR"/*/Image.pkr.hcl "$BASES_DIR"/*/Image.pkr.hcl; do
   if grep -Eq '^[[:space:]]*accelerator[[:space:]]*=' "$template"; then

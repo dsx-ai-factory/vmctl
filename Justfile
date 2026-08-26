@@ -153,7 +153,7 @@ check-l1:
 test-full:
     just --justfile "{{ justfile_directory() }}/integration/Justfile" run
 
-# Run every reusable library image inside the Ubuntu 26.04 L1 host.
+# Pull and exercise every published reusable library image inside Ubuntu 26.04.
 test-library-full:
     VM_INTEGRATION_BASES="${VM_INTEGRATION_BASES:-ubuntu-26.04}" \
         VM_INTEGRATION_TESTS=library-images \

@@ -42,6 +42,10 @@ push: vm-binary launcher
 build-push: vm-binary launcher
     "{{ justfile_directory() }}/scripts/build.sh" build-push
 
+# Build and publish one reusable-library image for a CI matrix cell.
+library-build image: vm-binary launcher
+    "{{ justfile_directory() }}/scripts/build-library.sh" "{{ image }}"
+
 # Pull the L1 matrix from NVCR and run every selected test in each L1.
 run: vm-binary test-tools launcher
     "{{ justfile_directory() }}/scripts/run.sh"

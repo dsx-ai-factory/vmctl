@@ -87,4 +87,4 @@ vm shell dhcp -- ip -4 -o address show | grep -Fq '10.88.0.3/24'
 vm shell pxe -- ip -4 -o address show | grep -Fq '10.88.0.2/24'
 vm shell root-amd64 -- ping -c 3 10.88.0.1
 
-printf 'All five reusable library images built, booted, and passed their live contracts.\n'
+printf 'All five reusable library images pulled, booted, and passed their live contracts.\n'

@@ -27,7 +27,7 @@ policy, or ambient VM state.
 | Race and static | Concurrency diagnostics, gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and the two-host lab network boundary inside disposable L1 hosts | Dedicated amd64 worker using KVM when available and TCG otherwise, plus disposable L1/L2 machines | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
-| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/NAT/PXE image, including layer ancestry and live service behavior | Ubuntu 26.04 L1 with optional KVM and required aarch64 TCG | `just test-library-full` | Every `main` push, daily from `main`, and manual dispatch |
+| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/NAT/PXE image, including layer ancestry and live service behavior | Five NVCR-published image builds followed by one combined Ubuntu 26.04 L1 topology | `just test-library-full` | Parallel build pipeline plus L1 acceptance on every `main` push, daily from `main`, and manual dispatch |
 
 The three canonical suite entrypoints are:
 
@@ -49,11 +49,14 @@ Reusable images have the additional full-system entrypoint:
 just test-library-full
 ```
 
-It is separate because the ARM root is built and booted under TCG and makes
-the matrix materially slower. The suite defaults to the Ubuntu 26.04 L1 and
-tests both root images plus the DHCP, NAT, and PXE layers. The ordinary
-`simple-pxe` case also uses the shared capability images, so the default suite
-continues to cover their composition in a real PXE install.
+It is separate because the ARM root is built and booted under TCG and is
+materially slower than the amd64 images. CI publishes the amd64 root first,
+then builds the arm64 root and the DHCP, NAT, and PXE children in four parallel
+jobs. The combined `library-images` L1 case starts only after every publication
+succeeds, pulls the five revision-tagged images from NVCR, and exercises them
+together. The ordinary `simple-pxe` case also uses the shared capability
+recipes, so the default suite continues to cover their build composition in a
+real PXE install.
 
 The pull-request gate is equivalent to:
 
@@ -77,11 +80,13 @@ ruleset; a workflow file creates a check but cannot by itself prevent a merge.
 The scheduled L1 workflow is deliberately not a merge gate because it is slow,
 depends on a clean amd64 CI runner with enough memory and storage, and validates
 the integrated system rather than deterministic pull-request behavior. KVM
-improves its speed, while TCG remains an accepted execution mode. The same full
-default and library suites also run for every commit pushed to `main`. Changes
-to the L1 image definitions or build harness first rebuild and publish the
-rolling NVCR image set; both suites wait for that publication job. Other pushes,
-scheduled runs, and manual runs consume the currently configured image tag.
+improves its speed, while TCG remains an accepted execution mode. The full
+default and library acceptance jobs also run for every commit pushed to
+`main`, but only after the reusable-library build pipeline succeeds. Changes to
+the L1 image definitions or build harness first rebuild and publish the rolling
+NVCR L1 image set; both acceptance jobs wait for that publication job as well.
+Scheduled runs and manual runs consume the configured L1 tag while publishing
+library images under the exact source revision.
 
 ## Required layers
 
@@ -226,7 +231,10 @@ test tier. The maintained design and custom-case template are in
 [the mutation recovery TODO](../TODO/mutation-sdk-and-recovery-matrix.md).
 QEMU NIC hotplug is one such scripted-protocol case: `device_add` failure must
 be followed by `netdev_del`, and the same attachment must then succeed on a
-clean retry without retaining a partial backend.
+clean retry without retaining a partial backend. Machine-scoped reconciliation
+adds structured `query-pci` and QOM netdev observation, owned-TAP observation,
+boot-ID rechecks, netdev-only cleanup, and ambiguous-success recovery before
+the nested live case proves guest discovery and traffic.
 
 ### Process and kernel-bound tests
 

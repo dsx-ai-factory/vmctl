@@ -12,6 +12,9 @@ vms:
         path: ../../../library/nat
     env:
       NAT_CIDR: {value: 10.88.0.0/24}
+      VM_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         mac: "02:00:00:88:00:01"
@@ -24,6 +27,9 @@ vms:
         path: ../../../library/pxe
     env:
       PXE_CIDR: {value: 10.88.0.0/24}
+      VM_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         ip: 10.88.0.2/24
@@ -37,6 +43,9 @@ vms:
         path: ../../../library/dhcp
     env:
       DHCP_CIDR: {value: 10.88.0.0/24}
+      VM_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         ip: 10.88.0.3/24
@@ -45,6 +54,10 @@ vms:
     depends_on: [pxe]
   root-amd64:
     image: library/ubuntu-26.04-amd64
+    env:
+      VM_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         mac: "02:00:00:88:00:10"
@@ -54,6 +67,10 @@ vms:
     image: library/ubuntu-26.04-arm64
     arch: aarch64
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+    env:
+      VM_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         mac: "02:00:00:88:00:11"

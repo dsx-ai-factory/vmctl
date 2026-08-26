@@ -24,6 +24,10 @@ network:
 NETPLAN
 
 systemctl enable ssh
+install -d -m 0755 /usr/local/libexec
+install -m 0755 /tmp/vm-library-first-boot \
+  /usr/local/libexec/vm-library-authorize-key
+install -m 0755 /tmp/vm-library-first-boot /usr/local/libexec/vm-first-boot
 
 # Child builds and final VMs must see their own NoCloud instance identity.
 cloud-init clean --logs

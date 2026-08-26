@@ -6,6 +6,7 @@ set -eu
 
 trap 'printf "%s\n" "VM-GUEST-ENV/1 ERROR" >/dev/ttyS0' EXIT
 . /etc/vm/environment
+/usr/local/libexec/vm-library-authorize-key
 : "${PXE_CIDR:?PXE_CIDR is required}"
 
 interface=${PXE_INTERFACE:-$(ip -o link show | awk -F': ' '$2 != "lo" {sub(/@.*/, "", $2); print $2; exit}')}

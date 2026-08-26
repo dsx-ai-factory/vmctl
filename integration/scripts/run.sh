@@ -104,6 +104,57 @@ record_result() {
     --cleanup-result "$cleanup_result"
 }
 
+ensure_remote_test_identity() {
+  local outer_state=$1 remote_state=$2
+  "$VM_BINARY" --state-dir "$outer_state" shell l1 -- \
+    sh -ceu '
+      identity_dir=$1/ssh
+      if [ -f "$identity_dir/identity" ] && [ -f "$identity_dir/identity.pub" ]; then
+        exit 0
+      fi
+      if [ -e "$identity_dir/identity" ] || [ -e "$identity_dir/identity.pub" ]; then
+        printf "Managed SSH identity is incomplete in %s\n" "$identity_dir" >&2
+        exit 1
+      fi
+      install -d -m 0700 "$identity_dir"
+      ssh-keygen -q -t ed25519 -N "" -C vm-managed -f "$identity_dir/identity"
+      chmod 0600 "$identity_dir/identity"
+      chmod 0644 "$identity_dir/identity.pub"
+    ' -- "$remote_state"
+}
+
+prepare_library_images() {
+  local outer_state=$1 remote_state=$2 source_state=$outer_state image reference
+  ensure_remote_test_identity "$outer_state" "$remote_state" || return
+  PREPARED_TEST_SSH_KEY=$("$VM_BINARY" --state-dir "$outer_state" shell l1 -- \
+    cat "$remote_state/ssh/identity.pub") || return
+  PREPARED_TEST_SSH_KEY=${PREPARED_TEST_SSH_KEY//$'\n'/}
+  case "$PREPARED_TEST_SSH_KEY" in
+    ssh-ed25519\ *) ;;
+    *)
+      printf 'Nested reusable-library state did not produce an Ed25519 SSH public key.\n' >&2
+      return 1
+      ;;
+  esac
+
+  if [[ "${VM_INTEGRATION_USE_LOCAL:-}" == 1 ]]; then
+    source_state=${VM_INTEGRATION_LIBRARY_STATE_DIR:-$REPOSITORY_DIR/.state}
+  fi
+  for image in $LIBRARY_IMAGE_TAGS; do
+    if [[ "${VM_INTEGRATION_USE_LOCAL:-}" != 1 ]]; then
+      reference=$(remote_library_reference "$image") || return
+      printf 'Pulling reusable image %s\n' "$reference"
+      "$VM_BINARY" --state-dir "$source_state" image pull \
+        --tag "$image" "$reference" >&2 || return
+    fi
+    printf 'Importing reusable image %s into L1 test state\n' "$image"
+    "$VM_BINARY" --state-dir "$source_state" image export "$image" --output - \
+      | "$VM_BINARY" --state-dir "$outer_state" shell l1 -- \
+          /usr/local/bin/vm --state-dir "$remote_state" image import \
+            --tag "$image" --replace - >&2 || return
+  done
+}
+
 run_base() {
   local base=$1
   local base_root="$RUN_ROOT/$base"
@@ -242,12 +293,24 @@ run_base() {
     printf 'Running %s in %s\n' "$test" "$base"
     local test_status=0
     local failed_phase="" cleanup_result=passed result=passed
+    local test_ssh_authorized_key=$VM_INTEGRATION_SSH_AUTHORIZED_KEY
     local started_at
     started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    "$VM_BINARY" --state-dir "$state_dir" shell l1 -- \
-      env VM_INTEGRATION_STATE_DIR="$remote_state_dir" \
-      VM_INTEGRATION_PACKER_LOG="${VM_INTEGRATION_PACKER_LOG:-}" \
-      "$remote_test_dir/setup.sh" || { test_status=$?; failed_phase=setup; }
+    if [[ "$test" == library-images ]]; then
+      PREPARED_TEST_SSH_KEY=""
+      prepare_library_images "$state_dir" "$remote_state_dir" \
+        || { test_status=$?; failed_phase=setup; }
+      if [[ "$test_status" == 0 ]]; then
+        test_ssh_authorized_key=$PREPARED_TEST_SSH_KEY
+      fi
+    fi
+    if [[ "$test_status" == 0 ]]; then
+      "$VM_BINARY" --state-dir "$state_dir" shell l1 -- \
+        env VM_INTEGRATION_STATE_DIR="$remote_state_dir" \
+        VM_INTEGRATION_SSH_AUTHORIZED_KEY="$test_ssh_authorized_key" \
+        VM_INTEGRATION_PACKER_LOG="${VM_INTEGRATION_PACKER_LOG:-}" \
+        "$remote_test_dir/setup.sh" || { test_status=$?; failed_phase=setup; }
+    fi
     if [[ "$test_status" == 0 ]]; then
       "$VM_BINARY" --state-dir "$state_dir" shell l1 -- \
         env VM_INTEGRATION_STATE_DIR="$remote_state_dir" \

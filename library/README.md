@@ -74,6 +74,12 @@ boot and reapply them on later boots:
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
+Every library image also accepts optional `VM_SSH_AUTHORIZED_KEY` on first
+boot. When set to an Ed25519 public key, it atomically replaces the build-host
+key for the `vm` account. Registry consumers use this to manage a pulled image
+with their own state identity; the private key never enters the image or
+registry.
+
 DHCP and PXE use the first non-loopback NIC as their internal network. NAT
 identifies its uplink from the existing IPv4 default route, then uses another
 non-loopback NIC as its internal network. If no default route exists, NAT falls
@@ -111,16 +117,19 @@ and HTTP contracts:
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
 VM_INTEGRATION_TAG=<immutable-l1-tag> \
+VM_INTEGRATION_LIBRARY_TAG=<source-revision> \
 just test-library-full
 ```
 
-The suite uses the Ubuntu 26.04 L1 by default because it includes both nested
-KVM and the aarch64 TCG/firmware dependencies. `simple-pxe` in the ordinary
-`just test-full` matrix consumes the shared DHCP, NAT, and PXE recipes. The
-primary `getting-started` example consumes the Ubuntu root directly and the
-shared DHCP and NAT recipes.
-The suite is accepted green on that runner: both root architectures build and
-boot, every capability retains its two-layer ancestry, and all live service
-contracts pass. Follow the
+CI publishes the amd64 root first, then builds the arm64 root and all three
+capability images in parallel under an immutable source-revision tag. The L1
+suite starts only after all five publications succeed, pulls each image from
+NVCR, and exercises them together on an Ubuntu 26.04 host with nested KVM and
+the aarch64 TCG/firmware dependencies.
+`simple-pxe` in the ordinary `just test-full` matrix consumes the shared DHCP,
+NAT, and PXE recipes. The primary `getting-started` example consumes the Ubuntu
+root directly and the shared DHCP and NAT recipes. The build matrix and L1
+suite together prove both root architectures, every capability's two-layer
+ancestry, and all live service contracts. Follow the
 [reusable-library roadmap](../TODO/reusable-image-build-components.md) for the
 remaining example migrations and publication decisions.

@@ -6,6 +6,7 @@ set -eu
 
 trap 'printf "%s\n" "VM-GUEST-ENV/1 ERROR" >/dev/ttyS0' EXIT
 . /etc/vm/environment
+/usr/local/libexec/vm-library-authorize-key
 : "${NAT_CIDR:?NAT_CIDR is required}"
 
 uplink=${NAT_UPLINK_INTERFACE:-$(ip -4 route show default | awk '{print $5; exit}')}

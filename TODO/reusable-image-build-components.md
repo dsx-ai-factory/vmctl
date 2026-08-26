@@ -20,13 +20,15 @@ library are implemented. Their durable contracts live in
 
 The cross-ISA live-acceptance slice is complete. `simple-pxe` consumes the
 shared DHCP, NAT, and PXE recipes; the primary `getting-started` walkthrough
-consumes the Ubuntu root plus the shared DHCP and NAT recipes. The dedicated
-`library-images` suite builds and boots both roots, verifies capability
-ancestry, and passes its live DHCP, NAT, PXE, DNS, and HTTP contracts. The arm64
-builder and runtime use `cortex-a72` under QEMU 10 TCG because the synthetic
-`max` CPU can leave AAVMF spinning before disk boot. Ubuntu's runtime-generated
-`sshd-vsock.socket` provides management transport without a duplicate socat
-bridge.
+consumes the Ubuntu root plus the shared DHCP and NAT recipes. CI publishes the
+amd64 root first, then builds the arm64 root and the DHCP, NAT, and PXE children
+in a four-job matrix. The combined `library-images` L1 case waits for all five
+revision-tagged publications, pulls them from NVCR, boots both roots, verifies
+capability ancestry, and passes its live DHCP, NAT, PXE, DNS, and HTTP
+contracts. The arm64 builder and runtime use `cortex-a72` under QEMU 10 TCG
+because the synthetic `max` CPU can leave AAVMF spinning before disk boot.
+Ubuntu's runtime-generated `sshd-vsock.socket` provides management transport
+without a duplicate socat bridge.
 
 The remaining work is migration and publication policy. Other examples still
 contain candidate duplicate or derived recipes that must be compared by
