@@ -1,0 +1,188 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"context"
+	"path/filepath"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/projectconfig"
+	"github.com/nvidia-dev/vmctl/internal/state"
+	urfavecli "github.com/urfave/cli/v3"
+)
+
+type executionMode uint8
+
+const (
+	// executionLocal runs Actions in the current process for root and tests.
+	executionLocal executionMode = iota
+	// executionClient forwards daemon-owned Actions from the user-facing CLI.
+	executionClient
+	// executionDaemonWorker runs daemon-owned Actions in the daemon's child process.
+	executionDaemonWorker
+)
+
+type actionApplication uint8
+
+const (
+	noApplication actionApplication = iota
+	processApplication
+	stateApplication
+)
+
+type actionPolicy struct {
+	application       actionApplication
+	dispatch          bool
+	allowDaemonWorker bool
+}
+
+type daemonDispatch func(context.Context, []string, string) (int, error)
+
+func (c *CLI) localAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return c.ownedAction(actionPolicy{}, action)
+}
+
+func (c *CLI) localProcessAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return c.ownedAction(actionPolicy{application: processApplication}, action)
+}
+
+func (c *CLI) localStateAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return c.ownedAction(actionPolicy{application: stateApplication}, action)
+}
+
+func (c *CLI) workerLocalAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return c.ownedAction(actionPolicy{allowDaemonWorker: true}, action)
+}
+
+func (c *CLI) workerLocalProcessAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return c.ownedAction(actionPolicy{application: processApplication, allowDaemonWorker: true}, action)
+}
+
+func (c *CLI) passToDaemon(action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return c.ownedAction(actionPolicy{application: stateApplication, dispatch: true, allowDaemonWorker: true}, action)
+}
+
+func (c *CLI) ownedAction(policy actionPolicy, action urfavecli.ActionFunc) urfavecli.ActionFunc {
+	return func(ctx context.Context, command *urfavecli.Command) error {
+		recordCommandName(ctx, command)
+		if c.executionMode == executionDaemonWorker && !policy.allowDaemonWorker {
+			return &commandExit{code: 1, cause: &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "command cannot be executed by vm daemon",
+				Fields: []diagnostic.Field{{Label: "command", Value: command.FullName()}},
+				Hint:   "run administrative and diagnostic commands through the vm CLI",
+			}}
+		}
+		if policy.dispatch && c.executionMode == executionClient {
+			return c.dispatchAction(ctx)
+		}
+		if err := c.initializeActionApplication(ctx, policy.application); err != nil {
+			return &commandExit{code: 1, cause: err}
+		}
+		return action(ctx, command)
+	}
+}
+
+func (c *CLI) initializeActionApplication(ctx context.Context, application actionApplication) error {
+	switch application {
+	case noApplication:
+		return nil
+	case processApplication:
+		return c.initializeProcessApplication(ctx)
+	case stateApplication:
+		directory, err := c.selectedStateDirectory()
+		if err != nil {
+			return err
+		}
+		if c.stateDirectorySelected != nil {
+			if err := c.stateDirectorySelected(directory); err != nil {
+				return err
+			}
+		}
+		return c.initializeState(ctx, directory)
+	default:
+		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "command application policy is invalid"}
+	}
+}
+
+func (c *CLI) dispatchAction(ctx context.Context) error {
+	if c.daemonDispatch == nil {
+		return &commandExit{code: 1, cause: &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon dispatch is unavailable"}}
+	}
+	directory, err := c.selectedStateDirectory()
+	if err != nil {
+		return &commandExit{code: 1, cause: err}
+	}
+	code, err := c.daemonDispatch(ctx, c.arguments, directory)
+	if err != nil {
+		if code == 0 {
+			code = 1
+		}
+		return &commandExit{code: code, cause: err}
+	}
+	if code != 0 {
+		return &commandExit{code: code}
+	}
+	return nil
+}
+
+func (c *CLI) selectedStateDirectory() (string, error) {
+	directory := c.requestedStateDirectory
+	if directory == "" {
+		config, err := projectconfig.Discover("")
+		if err != nil {
+			return "", err
+		}
+		directory = config.StateDir
+	}
+	if directory == "" {
+		var err error
+		directory, err = state.DefaultDir()
+		if err != nil {
+			return "", err
+		}
+	}
+	absolute, err := filepath.Abs(directory)
+	if err != nil {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "state directory path is invalid",
+			Fields: []diagnostic.Field{{Label: "received path", Value: directory}}, Cause: err,
+		}
+	}
+	return filepath.Clean(absolute), nil
+}
+
+func (c *CLI) wrapCommandActions(command *urfavecli.Command, wrap func(urfavecli.ActionFunc) urfavecli.ActionFunc) *urfavecli.Command {
+	if command.Action != nil {
+		command.Action = wrap(command.Action)
+	}
+	for _, child := range command.Commands {
+		c.wrapCommandActions(child, wrap)
+	}
+	return command
+}
+
+func (c *CLI) localActions(command *urfavecli.Command) *urfavecli.Command {
+	return c.wrapCommandActions(command, c.localAction)
+}
+
+func (c *CLI) localProcessActions(command *urfavecli.Command) *urfavecli.Command {
+	return c.wrapCommandActions(command, c.localProcessAction)
+}
+
+func (c *CLI) localStateActions(command *urfavecli.Command) *urfavecli.Command {
+	return c.wrapCommandActions(command, c.localStateAction)
+}
+
+func (c *CLI) daemonActions(command *urfavecli.Command) *urfavecli.Command {
+	return c.wrapCommandActions(command, c.passToDaemon)
+}
+
+func (c *CLI) workerLocalActions(command *urfavecli.Command) *urfavecli.Command {
+	return c.wrapCommandActions(command, c.workerLocalAction)
+}
+
+func (c *CLI) workerLocalProcessActions(command *urfavecli.Command) *urfavecli.Command {
+	return c.wrapCommandActions(command, c.workerLocalProcessAction)
+}

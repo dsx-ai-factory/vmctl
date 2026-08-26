@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	urfavecli "github.com/urfave/cli/v3"
+)
+
+func TestStackReadOnlyActionsDoNotDispatchToDaemon(t *testing.T) {
+	stackFile := filepath.Join(t.TempDir(), "vm.yaml")
+	if err := os.WriteFile(stackFile, []byte("name: validation-only\nvms:\n  node: {image: demo/base}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, subcommand := range []string{"validate", "config"} {
+		t.Run(subcommand, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			command := New(&stdout, &stderr)
+			command.executionMode = executionClient
+			stateDirectory := filepath.Join(t.TempDir(), "state")
+			command.daemonDispatch = func(context.Context, []string, string) (int, error) {
+				t.Fatal("read-only stack action dispatched to daemon")
+				return 1, nil
+			}
+			code := command.Run(t.Context(), []string{"--state-dir", stateDirectory, "stack", subcommand, "-f", stackFile})
+			if code != 0 {
+				t.Fatalf("stack %s code = %d, stderr = %q", subcommand, code, stderr.String())
+			}
+			if _, err := os.Stat(stateDirectory); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("stack %s created local state: %v", subcommand, err)
+			}
+		})
+	}
+}
+
+func TestStackStatefulActionDispatchesOriginalInvocation(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	command := New(&stdout, &stderr)
+	command.executionMode = executionClient
+	stateDirectory := t.TempDir()
+	arguments := []string{"--state-dir", stateDirectory, "stack", "up", "--force", "-f", "missing.yaml"}
+	var receivedArguments []string
+	var receivedStateDirectory string
+	command.daemonDispatch = func(_ context.Context, dispatched []string, stateDir string) (int, error) {
+		receivedArguments = append([]string(nil), dispatched...)
+		receivedStateDirectory = stateDir
+		return 0, nil
+	}
+	if code := command.Run(t.Context(), arguments); code != 0 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	if !reflect.DeepEqual(receivedArguments, arguments) {
+		t.Fatalf("dispatched arguments = %q, want %q", receivedArguments, arguments)
+	}
+	wantStateDirectory, err := filepath.Abs(stateDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receivedStateDirectory != wantStateDirectory {
+		t.Fatalf("dispatched state directory = %q, want %q", receivedStateDirectory, wantStateDirectory)
+	}
+}
+
+func TestShellHelpDoesNotDispatchToDaemon(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	command := New(&stdout, &stderr)
+	command.executionMode = executionClient
+	command.daemonDispatch = func(context.Context, []string, string) (int, error) {
+		t.Fatal("shell help dispatched to daemon")
+		return 1, nil
+	}
+	if code := command.Run(t.Context(), []string{"shell", "--help"}); code != 0 {
+		t.Fatalf("shell help code = %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "vm shell") {
+		t.Fatalf("shell help output = %q", stdout.String())
+	}
+}
+
+func TestLocalActionRejectsDaemonWorker(t *testing.T) {
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	command.executionMode = executionDaemonWorker
+	executed := false
+	action := command.localAction(func(context.Context, *urfavecli.Command) error {
+		executed = true
+		return nil
+	})
+	err := action(t.Context(), &urfavecli.Command{Name: "doctor"})
+	if executed {
+		t.Fatal("local action executed in daemon worker")
+	}
+	var exit *commandExit
+	if !errors.As(err, &exit) || exit.code != 1 || exit.cause == nil || !strings.Contains(exit.cause.Error(), "command cannot be executed by vm daemon") {
+		t.Fatalf("local action error = %#v", err)
+	}
+}
+
+func TestDaemonWorkerExecutesDaemonActionWithoutRedispatch(t *testing.T) {
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	command.executionMode = executionDaemonWorker
+	command.daemonDispatch = func(context.Context, []string, string) (int, error) {
+		t.Fatal("daemon worker redispatched daemon-owned action")
+		return 1, nil
+	}
+	executed := false
+	action := command.ownedAction(actionPolicy{dispatch: true, allowDaemonWorker: true}, func(context.Context, *urfavecli.Command) error {
+		executed = true
+		return nil
+	})
+	if err := action(t.Context(), &urfavecli.Command{Name: "start"}); err != nil {
+		t.Fatal(err)
+	}
+	if !executed {
+		t.Fatal("daemon-owned action did not execute in worker")
+	}
+}
+
+func TestWorkerLocalActionAllowsDaemonHelper(t *testing.T) {
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	command.executionMode = executionDaemonWorker
+	executed := false
+	action := command.workerLocalAction(func(context.Context, *urfavecli.Command) error {
+		executed = true
+		return nil
+	})
+	if err := action(t.Context(), &urfavecli.Command{Name: "_tap-open"}); err != nil {
+		t.Fatal(err)
+	}
+	if !executed {
+		t.Fatal("daemon helper action did not execute in worker")
+	}
+}

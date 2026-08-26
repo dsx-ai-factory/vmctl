@@ -11,23 +11,11 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/projectconfig"
-	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/nvidia-dev/vmctl/internal/vmd"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
 func boolOption(name, usage string, aliases ...string) urfavecli.Flag {
 	return &urfavecli.BoolFlag{Name: name, Aliases: aliases, Usage: usage}
-}
-
-func completionUsesState(arguments []string) bool {
-	for _, argument := range arguments {
-		if argument == "__complete" {
-			return true
-		}
-	}
-	return false
 }
 
 func stringOption(name, value, usage string, aliases ...string) urfavecli.Flag {
@@ -175,35 +163,10 @@ func (c *CLI) harness() *urfavecli.Command {
 					Fields: []diagnostic.Field{{Label: "option", Value: "--state-dir"}, {Label: "expected", Value: "a non-empty path after '--state-dir='"}},
 				}}
 			}
-			if usesProcessApplication(c.arguments) {
-				if err := c.initializeProcessApplication(ctx); err != nil {
-					return ctx, &commandExit{code: 1, cause: err}
-				}
-				return ctx, nil
-			}
-			if !vmd.UsesDaemon(c.arguments) && !completionUsesState(c.arguments) {
-				return ctx, nil
-			}
-			if stateDir == "" {
-				config, err := projectconfig.Discover("")
-				if err != nil {
-					return ctx, &commandExit{code: 2, cause: err}
-				}
-				stateDir = config.StateDir
-			}
-			if stateDir == "" {
-				var err error
-				stateDir, err = state.DefaultDir()
-				if err != nil {
-					return ctx, &commandExit{code: 1, cause: err}
-				}
-			}
-			if err := c.initializeState(ctx, stateDir); err != nil {
-				return ctx, &commandExit{code: 1, cause: err}
-			}
+			c.requestedStateDirectory = stateDir
 			return ctx, nil
 		},
-		Action: func(_ context.Context, command *urfavecli.Command) error {
+		Action: c.localAction(func(_ context.Context, command *urfavecli.Command) error {
 			if command.Bool("version") {
 				if code := c.printVersion("text"); code != 0 {
 					return &commandExit{code: code}
@@ -222,34 +185,13 @@ func (c *CLI) harness() *urfavecli.Command {
 				Fields: []diagnostic.Field{{Label: "usage", Value: "vm [--state-dir <path>] <command> [options]"}},
 				Hint:   "run 'vm help' to see available commands",
 			}}
-		},
+		}),
 		OnUsageError: frameworkUsageError,
 		ExitErrHandler: func(context.Context, *urfavecli.Command, error) {
 			// CLI.Run renders commandExit exactly once after the harness returns.
 		},
 		Commands: c.rootCommands(),
 	}
-}
-
-func usesProcessApplication(arguments []string) bool {
-	for _, argument := range arguments {
-		if argument == "--help" || argument == "-h" || argument == "--version" {
-			return false
-		}
-	}
-	for index := 0; index < len(arguments); index++ {
-		argument := arguments[index]
-		switch {
-		case argument == "--state-dir":
-			index++
-		case strings.HasPrefix(argument, "--state-dir="):
-		case argument == "--version" || argument == "--help" || argument == "-h":
-		case strings.HasPrefix(argument, "-"):
-		default:
-			return argument == "host" || argument == "doctor" || argument == "setup" || argument == "daemon" || argument == "_vsock-connect"
-		}
-	}
-	return false
 }
 
 func commandExitCode(err error) int {

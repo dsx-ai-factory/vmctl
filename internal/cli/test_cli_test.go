@@ -124,6 +124,17 @@ func newTestCLI(stdout, stderr io.Writer) *testCLI {
 		DaemonSetup: vmd.NewSetupManager(toolsystemd.NewLive()), DaemonServer: vmd.NewServer(tracked.Stderr),
 		HostArchitecture: "amd64",
 	}
+	tracked.stateDirectorySelected = func(directory string) error {
+		if c.Store != nil && c.Store.Dir() == directory {
+			return nil
+		}
+		store, err := state.New(directory)
+		if err != nil {
+			return err
+		}
+		c.Store = store
+		return nil
+	}
 	c.Reconciler = runtimeReconcilerFunc(func(ctx context.Context) error {
 		var observers []vmreconcile.RuntimeObserver
 		if observer, ok := c.Backend.(vmreconcile.RuntimeObserver); ok {
@@ -137,17 +148,8 @@ func newTestCLI(stdout, stderr io.Writer) *testCLI {
 
 func (c *testCLI) Run(ctx context.Context, arguments []string) int {
 	c.CLI.RuntimeFactory = c.runtimeFactory()
-	if vmd.UsesDaemon(arguments) || completionUsesState(arguments) {
-		if c.Store != nil && !hasStateDirectoryArgument(arguments) {
-			arguments = append([]string{"--state-dir", c.Store.Dir()}, arguments...)
-		} else {
-			if stateDir, err := resolveDaemonStateDirectory(arguments); err == nil && (c.Store == nil || c.Store.Dir() != stateDir) {
-				store, storeErr := state.New(stateDir)
-				if storeErr == nil {
-					c.Store = store
-				}
-			}
-		}
+	if c.Store != nil && !hasStateDirectoryArgument(arguments) {
+		arguments = append([]string{"--state-dir", c.Store.Dir()}, arguments...)
 	}
 	return c.CLI.Run(ctx, arguments)
 }
