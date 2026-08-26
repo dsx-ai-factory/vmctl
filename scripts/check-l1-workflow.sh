@@ -13,7 +13,6 @@ readonly LIBRARY_SETUP="$REPOSITORY_DIR/integration/tests/library-images/setup.s
 readonly LIBRARY_VALIDATE="$REPOSITORY_DIR/integration/tests/library-images/validate.sh"
 readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/Image.pkr.hcl"
 readonly DPU_PROVISION="$REPOSITORY_DIR/library/dpu/provision.sh"
-readonly JUSTFILE="$REPOSITORY_DIR/Justfile"
 readonly ROOTS_DIR="$REPOSITORY_DIR/integration/roots"
 readonly BASES_DIR="$REPOSITORY_DIR/integration/bases"
 
@@ -69,9 +68,11 @@ for capability in \
     'base: ubuntu-24.04' \
     'base: ubuntu-26.04' \
     'base: rocky-10.2' \
-    'command: test-library-full' \
+    'tests: library-images' \
     'run_suffix: -library' \
     'VM_INTEGRATION_BASES: ${{ matrix.base }}' \
+    'VM_INTEGRATION_TESTS: ${{ matrix.tests }}' \
+    'run: just test-full' \
     'name: l1-results-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}' \
     'if [[ -c /dev/kvm ]]' \
     VM_INTEGRATION_ACCELERATION \
@@ -85,12 +86,16 @@ if [[ $(grep -Ec '^[[:space:]]+- job: default-' "$WORKFLOW") -ne 5 ]]; then
   printf 'L1 workflow must contain exactly five per-base default acceptance jobs.\n' >&2
   exit 1
 fi
-if [[ $(grep -Fc -- 'command: test-full' "$WORKFLOW") -ne 5 ]]; then
-  printf 'L1 workflow must run test-full exactly once for each default L1 base.\n' >&2
+if [[ $(grep -Fc -- 'tests: ""' "$WORKFLOW") -ne 5 ]]; then
+  printf 'L1 workflow must leave the test selector empty for each default L1 base.\n' >&2
   exit 1
 fi
-if ! grep -Fx -- 'test-library-full:' "$JUSTFILE" >/dev/null; then
-  printf 'L1 workflow command has no matching Just recipe: test-library-full\n' >&2
+if [[ $(grep -Fc -- 'run: just test-full' "$WORKFLOW") -ne 1 ]]; then
+  printf 'L1 workflow must use the canonical test-full recipe for acceptance.\n' >&2
+  exit 1
+fi
+if grep -F -- 'matrix.command' "$WORKFLOW" >/dev/null; then
+  printf 'L1 workflow must select acceptance cases through VM_INTEGRATION_TESTS.\n' >&2
   exit 1
 fi
 if ! grep -Fx -- 'readonly LIBRARY_INTEGRATION_TESTS="library-images"' \

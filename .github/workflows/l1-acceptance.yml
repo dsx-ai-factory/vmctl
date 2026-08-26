@@ -368,27 +368,27 @@ jobs:
         include:
           - job: default-debian-13
             base: debian-13
-            command: test-full
+            tests: ""
             run_suffix: -default-debian-13
           - job: default-ubuntu-22.04
             base: ubuntu-22.04
-            command: test-full
+            tests: ""
             run_suffix: -default-ubuntu-22.04
           - job: default-ubuntu-24.04
             base: ubuntu-24.04
-            command: test-full
+            tests: ""
             run_suffix: -default-ubuntu-24.04
           - job: default-ubuntu-26.04
             base: ubuntu-26.04
-            command: test-full
+            tests: ""
             run_suffix: -default-ubuntu-26.04
           - job: default-rocky-10.2
             base: rocky-10.2
-            command: test-full
+            tests: ""
             run_suffix: -default-rocky-10.2
           - job: library-ubuntu-26.04
             base: ubuntu-26.04
-            command: test-library-full
+            tests: library-images
             run_suffix: -library
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
@@ -396,6 +396,7 @@ jobs:
       VM_INTEGRATION_TAG: ${{ vars.VM_INTEGRATION_L1_TAG }}
       VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}
       VM_INTEGRATION_BASES: ${{ matrix.base }}
+      VM_INTEGRATION_TESTS: ${{ matrix.tests }}
       VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.run_suffix }}
       VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
     steps:
@@ -484,7 +485,7 @@ jobs:
 
       - name: Run nested L1 acceptance
         id: acceptance
-        run: just ${{ matrix.command }}
+        run: just test-full
 
       - name: Retain L1 result manifests
         if: always() && steps.acceptance.outcome != 'skipped'

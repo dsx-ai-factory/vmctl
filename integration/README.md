@@ -25,6 +25,8 @@ NVIDIA nv-cpu-general Linux runner
     ├── parallel reusable-library build jobs → revision-tagged NVCR images
     ├── Ubuntu 26.04 L1 library suite
     │   └── pulled amd64/arm64 roots plus DHCP, DPU, NAT, and PXE capability VMs
+    ├── Ubuntu 24.04 MicroK8s L1
+    │   └── systemd-free runtime pod → two QEMU guests and two Multus networks
     ├── tests/network-pairing-multihost L1 topology
     │   ├── site A → node A
     │   ├── site B → node B
@@ -196,6 +198,7 @@ the `setup.sh`, `validate.sh`, and `destroy.sh` lifecycle used by the harness.
 | --- | --- |
 | `simple-pxe` | DHCP, PXE installation, nested guest boot, and vsock SSH |
 | `library-images` | Both revision-tagged Ubuntu 26.04 roots are pulled from NVCR and boot on their declared ISA, every pulled capability image retains its two-layer chain, and DHCP, NAT, PXE, DNS, and HTTP behavior work together. |
+| `k8s-vm-runtime` | MicroK8s inside one disposable Ubuntu L1 builds and deploys the Kubernetes runtime example, proves its container uses `vm-k8s-supervisor` without a systemd manager, verifies both guests across two Multus networks, replaces the pod, and verifies reconciliation. |
 | `power-control` | Guest BMC requests over AF_VSOCK, durable `power_target` authorization, restart/off/on, and rejection of an unpaired guest |
 | `dynamic-network-attachments` | Live x86_64/Q35 managed-NIC attach, guest discovery by MAC, bidirectional Ethernet traffic, idempotent machine-scoped reconciliation, restart-based detach, TAP cleanup, and attach retry |
 | `network-export` | Real iproute2 veth publication, stable export identity, CLI propagation of a deliberate link-name collision, cleanup, and retry |
@@ -210,6 +213,21 @@ one disposable L1. The pair uses distinct UDP ports on the L1 underlay, while
 each managed network retains its own namespace and bridge. This exercises the
 same offer/accept/complete tokens and privileged kernel runtime as separate
 machines without requiring two L1 guests for every test cell.
+
+The `k8s-vm-runtime` case contains an `l1-topology` marker and runs only in its
+focused Ubuntu 24.04 selection because it requires nested KVM. The launcher
+boots a single L1, copies the current repository binary plus the example and
+library inputs, installs MicroK8s, and deploys the runtime pod.
+Acceptance—not the example—owns the assertion that no systemd manager or
+manager socket exists in that container. It then runs the example's functional
+verifier before and after pod replacement. Select it through the standard L1
+harness:
+
+```sh
+VM_INTEGRATION_BASES=ubuntu-24.04 \
+VM_INTEGRATION_TESTS=k8s-vm-runtime \
+just test-full
+```
 
 The network-pairing-multihost case contains an `l1-topology` marker. It boots
 three sibling L1 machines on one underlay, installs `vm` independently on each,
@@ -281,7 +299,9 @@ which supplies the supported aarch64 firmware and TCG tools:
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
 VM_INTEGRATION_TAG=<immutable-tag> \
 VM_INTEGRATION_LIBRARY_TAG=<source-revision> \
-just test-library-full
+VM_INTEGRATION_BASES=ubuntu-26.04 \
+VM_INTEGRATION_TESTS=library-images \
+just test-full
 ```
 
 The command pulls and boots `library/ubuntu-26.04-amd64`,
@@ -311,8 +331,8 @@ just test-full
 ```
 
 `VM_INTEGRATION_USE_LOCAL=1` skips the registry pull and uses L1 images already
-present in the isolated integration state. For `test-library-full`, the six
-library tags must also exist in `.state/`; set
+present in the isolated integration state. For the `library-images` selection,
+the six library tags must also exist in `.state/`; set
 `VM_INTEGRATION_LIBRARY_STATE_DIR` to select another local catalog. This mode
 is intended for the immediate build-then-test development loop.
 

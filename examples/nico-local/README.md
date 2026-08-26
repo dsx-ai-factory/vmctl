@@ -59,8 +59,8 @@ The simulated boundaries are below the production NICo services:
 - a DPU-image tmpfiles declaration supplies the real agent's writable
   `/var/lib/hbn` file layout;
 - QEMU SMBIOS supplies product identity and serials, while the image first boot
-  discovers each managed NIC from its stable PCI slot and reads the MAC from
-  the guest kernel;
+  discovers each managed NIC beneath its stable PCI slot, including the
+  intermediate virtio device, and reads the MAC from the guest kernel;
 - a small NoCloud environment carries only per-machine topology that cannot be
   inferred locally.
 
@@ -130,8 +130,8 @@ The real agent reaches NICo's TLS gRPC listener at
 `https://carbide-api.forge:1079`, whose `10.120.0.176` address is directly
 connected through `fabric0`. The DPU image supplies static lab-only
 `.forge` host aliases; in particular, `carbide-pxe.forge` resolves to the
-chart's PXE LoadBalancer address, `192.168.49.201`, which exposes HTTP onto the
-host-exported bridge. The Go shim
+local PXE address, `192.168.49.201`, which the PXE pod owns directly on the
+host-exported bridge while NICo is attached. The Go shim
 does not run a DNS server or manage routes.
 
 ## How the PXE trick works
@@ -144,28 +144,24 @@ chain:
    AAVMF falls through from the empty disk to its network boot device; QEMU's
    x86-only legacy `-boot once` device list is deliberately not used for ARM.
 2. `vm` separately builds the behavioral DPU qcow.
-3. `build-pxe-artifacts.sh` builds full arm64 `ipxe.efi` with the example-owned
-   HTTP handoff and NICo's existing `qcow-imager-aarch64` UKI profile, whose
-   installer is pinned to that qcow URL and SHA-256 digest.
+3. `build-pxe-artifacts.sh` builds NICo's existing `qcow-imager-aarch64` UKI
+   profile, whose installer is pinned to that qcow URL and SHA-256 digest.
 4. The artifact container publishes the UKI as both `qcow-imager.efi` and
    `scout.efi`, plus the example's small read-only Go TFTP server. For a blank
    target, the lab relay supplies the PXE pod's direct Multus address,
-   `192.168.49.231`, and `ipxe.efi` to AAVMF's legacy PXE client. The TFTP
-   sidecar transfers only the roughly 1.2 MiB arm64 iPXE handoff; embedded iPXE
-   then fetches the NICo-hosted `scout.efi` over HTTP through the chart's
-   `192.168.49.201` LoadBalancer.
-   The lab uses full iPXE rather than NICo's physical-hardware `snponly.efi` so
-   iPXE resets and drives QEMU's virtio NIC instead of inheriting AAVMF's SNP
-   state.
+   `192.168.49.231`, and `scout.efi` to AAVMF's legacy PXE client. The TFTP
+   sidecar transfers the UKI directly. This avoids carrying the firmware PXE
+   loader's EFI initrd registration through a second iPXE executable, which
+   systemd-stub rejects as already started.
    The UKI verifies the remote qcow as a stream and then
    uses HTTP byte ranges to convert it directly onto `/dev/vda`. The two-pass
    flow preserves the pinned digest without storing the 3 GiB qcow in the
    installer's RAM-backed root filesystem. The UKI explicitly includes
    Ubuntu's `qemu-block-extra` package, which provides the HTTP block driver.
    The example replaces the stock imager's all-Ethernet DHCP match with the
-   QEMU admin NIC's stable PCI path. This keeps `network-online.target` from
-   waiting on the deliberately unnumbered fabric and host-link interfaces.
-   An example-owned systemd unit starts the imager after
+   three fixed synthetic DPU admin MACs. This keeps `network-online.target`
+   from waiting on the deliberately unnumbered fabric and host-link
+   interfaces. The profile's `disk-imaging.service` starts the imager after
    `network-online.target`, sends progress and failures to the serial console,
    and reboots only after the write and partition-table verification succeed.
 5. The installer reboots. AAVMF now finds the flashed EFI disk before falling
@@ -181,16 +177,17 @@ their ordinary node disks and run the Go discovery boundary there.
 `attach-nico.sh` injects the artifacts into the existing `nico-pxe` deployment
 under `/forge-boot-artifacts/blobs/internal/aarch64`, attaches that pod to the
 isolated admin L2 at `192.168.49.231`, and serves TFTP directly from that
-address. The chart's existing `192.168.49.201` PXE LoadBalancer continues to
-serve HTTP. The script sets
-`CARBIDE_STATIC_PXE_URL=http://192.168.49.201:8080`, so NICo-generated iPXE
-scripts fetch `scout.efi` through that VIP. It also places these
+address. It also attaches `192.168.49.201/32` directly to that pod for HTTP and
+temporarily changes the chart's PXE services to `ClusterIP`; `detach-nico.sh`
+restores those services to `LoadBalancer`. The script sets
+`CARBIDE_STATIC_PXE_URL=http://192.168.49.201:8080`, so NICo-generated boot
+scripts fetch `scout.efi` through that direct address. It also places these
 top-level values into both site-config compatibility copies and restarts the
 NICo API:
 
 ```toml
 x86_pxe_boot_url_override = "http://192.168.49.201:8080/public/blobs/internal/x86_64/ipxe.efi"
-arm_pxe_boot_url_override = "http://192.168.49.201:8080/public/blobs/internal/aarch64/ipxe.efi"
+arm_pxe_boot_url_override = "http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi"
 initial_dpu_agent_upgrade_policy = "off"
 tpm_required = false
 ```
@@ -206,19 +203,17 @@ server-name option alongside `next-server`. NICo's blank-DPU reply includes a
 PXE discovery-control option that means local boot; when the relay supplies the
 otherwise-missing bootfile, it removes that PXE menu classification so AAVMF
 treats the reply as ordinary DHCP-with-bootfile instead of cancelling before
-TFTP. AAVMF receives `ipxe.efi` over TFTP and that
-example-owned handoff chains to
-`.201:8080/public/blobs/internal/aarch64/scout.efi` over HTTP. Disabling initial
-agent upgrade prevents NICo from
+TFTP. AAVMF receives `scout.efi` directly over TFTP. Disabling initial agent
+upgrade prevents NICo from
 replacing the deliberately pinned lab agent image.
 The qcow-imager waits for `network-online.target`; with the current generic
 UKI this takes about two minutes before the streamed verification begins.
 TFTP stays on the PXE pod's direct `.231` Multus address because the server
 correctly chooses a new UDP transfer ID for each file; exposing only UDP/69
-through a Kubernetes Service would not preserve that return path. A small
-ConfigMap-mounted `autoexec.ipxe` switches the boot to HTTP on the `.201` VIP;
-future artifact rebuilds embed the same handoff. Secure Boot is not enabled in
-this example. Install the native and cross-architecture QEMU dependencies
+through a Kubernetes Service would not preserve that return path.
+The same UKI remains available over HTTP on `.201` for HTTP-capable firmware.
+Secure Boot is not enabled in this example. Install the native and
+cross-architecture QEMU dependencies
 through `vm` before building:
 
 ```sh
@@ -231,7 +226,7 @@ The checked-in values match the local NICo deployment:
 
 | Plane | CIDR | NICo attachment |
 |---|---|---|
-| Admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, DHCP `192.168.49.200`, PXE HTTP VIP `192.168.49.201`, SSH-console VIP `192.168.49.202`, PXE TFTP/diagnostic address `192.168.49.231` |
+| Admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, DHCP `192.168.49.200`, PXE HTTP direct address `192.168.49.201`, SSH-console VIP `192.168.49.202`, PXE TFTP/diagnostic address `192.168.49.231` |
 | BMC underlay on `bmc-admin` | `192.168.50.0/24` | gateway/relay `192.168.50.1`, API `192.168.50.176`, DHCP return address `192.168.50.200`, BMC proxy `192.168.50.210` |
 | Host admin on `bmc-admin` | `192.168.49.0/24` | gateway/relay `192.168.49.1`, PXE `192.168.49.201`, and Core's return-path address `192.168.49.176` |
 | Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
@@ -282,8 +277,8 @@ start with blank disks, so NICo correctly leaves them in `dpunotready.init`
 and its ACK has no bootfile. For only the three declared DPU admin MACs, the
 relay fills a missing option 67 in both OFFER and ACK. An HTTP-capable firmware
 receives the direct `scout.efi` URL; AAVMF's legacy PXE client receives
-option 66 plus next-server `192.168.49.231` and `ipxe.efi`, which the Go TFTP
-sidecar serves directly before embedded iPXE switches to HTTP on `.201`. The
+option 66 plus next-server `192.168.49.231` and `scout.efi`, which the Go TFTP
+sidecar serves directly. The
 relay never replaces a bootfile supplied by NICo and removes PXE vendor options
 43/60 only for that injected legacy-AAVMF response. This one-time bridge gets the behavioral
 image onto disk so its real `dpu-agent` can satisfy the normal state machine
@@ -332,23 +327,23 @@ git clone https://github.com/NVIDIA-dev/devtech-dpu-shim.git ../nico-hardware-sh
 ```
 
 Set `NICO_HARDWARE_SHIM_SOURCE` to use another checkout. The NICo source tree
-is required for its iPXE, mkosi qcow-imager profile, `bmc-mock`, and agent
+is required for its mkosi qcow-imager profile, `bmc-mock`, and agent
 packaging files.
 If that checkout has unpopulated vendor submodules, the artifact builder uses
 a populated sibling `infra-controller` checkout, or the path named by
-`NICO_LOCAL_PXE_VENDOR_SOURCE`, for the iPXE and mkosi tool trees only.
+`NICO_LOCAL_PXE_VENDOR_SOURCE`, for the mkosi tool tree only.
 The qcow-imager is built in a short-lived privileged Docker container, matching
 NICo's own documented PXE build model; the container mounts only the two source
 trees read-only plus dedicated artifact/cache directories. Its prepared tool
 image is cached locally as `nico-local-pxe-builder:nico-local` after the first
 run.
 
-Host network export and bridge creation require `sudo`/`CAP_NET_ADMIN`. On this
-Ubuntu host, install the repository-built binary at the AppArmor-authorized
-path once if needed:
+Host network export and bridge creation require `sudo`/`CAP_NET_ADMIN`. On an
+Ubuntu host, install the dependencies and repository-built binary at the
+AppArmor-authorized path once if needed:
 
 ```sh
-just install-system
+just install-host
 ```
 
 ## Build, start, export, and attach
@@ -364,8 +359,8 @@ VM_BIN=vm \
   /home/awrenn/Projects/infra-controller-dante-lab
 ```
 
-The first run is intentionally substantial: it builds an Ubuntu DPU image,
-iPXE, a qcow-imager UKI, the Go hardware shim, and several containers. Finished
+The first run is intentionally substantial: it builds an Ubuntu DPU image, a
+qcow-imager UKI, the Go hardware shim, and several containers. Finished
 artifacts are reused where possible. Cross-build the two DPU container binaries
 from the same NICo checkout supplied to `run.sh`, using NICo's supported
 cross-build container:

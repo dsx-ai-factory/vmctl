@@ -27,7 +27,8 @@ policy, or ambient VM state.
 | Race and static | Concurrency diagnostics, gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | Full nested-L1 acceptance | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and the two-host lab network boundary inside disposable L1 hosts | Dedicated amd64 worker using KVM when available and TCG otherwise, plus disposable L1/L2 machines | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
-| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/DPU/NAT/PXE image, including layer ancestry and live service behavior | Six NVCR-published image builds followed by one combined Ubuntu 26.04 L1 topology | `just test-library-full` | Parallel build pipeline plus L1 acceptance on every `main` push, daily from `main`, and manual dispatch |
+| Focused Kubernetes L1 acceptance | MicroK8s, Multus, the systemd-free runtime container, guest boot, pod replacement, and runtime reconciliation inside one disposable Ubuntu L1 | Dedicated amd64 worker with nested KVM plus disposable L1/L2 machines | `VM_INTEGRATION_BASES=ubuntu-24.04 VM_INTEGRATION_TESTS=k8s-vm-runtime just test-full` | Manual before Kubernetes or runtime-supervision contract changes |
+| Reusable-library nested acceptance | Both Ubuntu 26.04 root architectures and every shared DHCP/DPU/NAT/PXE image, including layer ancestry and live service behavior | Six NVCR-published image builds followed by one combined Ubuntu 26.04 L1 topology | `VM_INTEGRATION_BASES=ubuntu-26.04 VM_INTEGRATION_TESTS=library-images just test-full` | Parallel build pipeline plus L1 acceptance on every `main` push, daily from `main`, and manual dispatch |
 
 The three canonical suite entrypoints are:
 
@@ -40,17 +41,18 @@ just test-full
 Each step increases scope. `test` exercises the normal production build,
 `test-integration` recompiles the host-safe suite with recovery instrumentation,
 and `test-full` exercises the real product through nested L1 and L2 machines.
-The compatibility aliases `test-unit`, `test-recovery`, and `test-l1` remain
-available but are not the documented interface.
 
-Reusable images have the additional full-system entrypoint:
+Reusable images have an additional full-system selection:
 
 ```sh
-just test-library-full
+VM_INTEGRATION_BASES=ubuntu-26.04 \
+VM_INTEGRATION_TESTS=library-images \
+just test-full
 ```
 
-It is separate because the ARM root and DPU child are built and booted under
-TCG and are materially slower than the amd64 images. CI builds both roots in
+The selection is separate from the default test list because the ARM root and
+DPU child are built and booted under TCG and are materially slower than the
+amd64 images. CI builds both roots in
 parallel, then builds the DHCP, DPU, NAT, and PXE children in four parallel
 jobs. The combined `library-images` L1 case starts only after every publication
 succeeds, pulls the six revision-tagged images from NVCR, and exercises them

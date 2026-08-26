@@ -125,7 +125,9 @@ contract, and exercise the live DHCP, NAT, PXE, DNS, and HTTP contracts:
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
 VM_INTEGRATION_TAG=<immutable-l1-tag> \
 VM_INTEGRATION_LIBRARY_TAG=<source-revision> \
-just test-library-full
+VM_INTEGRATION_BASES=ubuntu-26.04 \
+VM_INTEGRATION_TESTS=library-images \
+just test-full
 ```
 
 CI builds the amd64 and arm64 roots in parallel, then builds DHCP, DPU, NAT,

@@ -77,15 +77,9 @@ install-golang:
 test: _require-go
     go test ./...
 
-# Preserve the former granular name as a compatibility alias.
-test-unit: test
-
 # Run the host-safe integration suite with recovery instrumentation enabled.
 test-integration: _require-go
     go test -tags recoverytest ./...
-
-# Preserve the recovery-specific name as a compatibility alias.
-test-recovery: test-integration
 
 # Run the host-safe Go suite with the race detector.
 test-race: _require-go
@@ -153,15 +147,6 @@ check-l1:
 test-full:
     just --justfile "{{ justfile_directory() }}/integration/Justfile" run
 
-# Pull and exercise every published reusable library image inside Ubuntu 26.04.
-test-library-full:
-    VM_INTEGRATION_BASES="${VM_INTEGRATION_BASES:-ubuntu-26.04}" \
-        VM_INTEGRATION_TESTS=library-images \
-        just --justfile "{{ justfile_directory() }}/integration/Justfile" run
-
-# Preserve the topology-specific name as a compatibility alias.
-test-l1: test-full
-
 # Build deterministic Linux release archives from explicit source metadata.
 release-build version revision build_time source_date_epoch:
     VERSION="{{ version }}" REVISION="{{ revision }}" BUILD_TIME="{{ build_time }}" \
@@ -178,11 +163,6 @@ install-host: build
     sudo build/bin/vm host deps --install --build-tools
     sudo build/bin/vm host setup --apply --skip-deps --user-id "$(id -u)"
     @echo "Host installation complete. Run 'vm doctor' to verify device access."
-
-# Install QEMU, PXE ROMs, and host networking tools.
-install-runtime: _require-apt
-    sudo apt-get update
-    sudo apt-get install -y qemu-system-x86 qemu-utils ipxe-qemu iproute2 openssh-client sudo acl util-linux wireguard-tools apparmor
 
 # Build and install vm into Go's binary directory.
 install-tools: _require-go
@@ -251,86 +231,8 @@ setup-dev: build
         echo "AppArmor ABI 4.0 is unavailable; no development user namespace profile is required."
     fi
 
-# Install root-owned vm, its AppArmor userns policy, and device ACL policy.
-install-system: _require-go _require-apt build
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    sudo install -o root -g root -m 0755 build/bin/vm /usr/local/bin/vm
-
-    if [[ -r /etc/apparmor.d/abi/4.0 ]]; then
-        command -v apparmor_parser >/dev/null || { echo "apparmor_parser is required to install the AppArmor profile." >&2; exit 1; }
-        apparmor_parser -Q -K packaging/apparmor/usr.local.bin.vm
-        sudo install -o root -g root -m 0644 packaging/apparmor/usr.local.bin.vm /etc/apparmor.d/usr.local.bin.vm
-        sudo apparmor_parser -r /etc/apparmor.d/usr.local.bin.vm
-    else
-        restriction=0
-        restriction_path=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-        if [[ -e "$restriction_path" ]]; then
-            if [[ ! -r "$restriction_path" ]]; then
-                echo "AppArmor user namespace restriction could not be inspected" >&2
-                echo "  expected path: $restriction_path" >&2
-                echo "  reason: not readable" >&2
-                echo "  hint: inspect the path permissions, then retry host installation" >&2
-                exit 1
-            fi
-            if ! IFS= read -r restriction <"$restriction_path"; then
-                echo "AppArmor user namespace restriction could not be inspected" >&2
-                echo "  expected path: $restriction_path" >&2
-                echo "  reason: read failed" >&2
-                echo "  hint: inspect the host AppArmor configuration, then retry host installation" >&2
-                exit 1
-            fi
-        fi
-        if [[ "$restriction" == 1 ]]; then
-            echo "AppArmor user namespace policy is unavailable" >&2
-            echo "  expected path: /etc/apparmor.d/abi/4.0" >&2
-            echo "  user namespace restriction: enabled" >&2
-            echo "  hint: reinstall the apparmor package, then retry host installation" >&2
-            exit 1
-        elif [[ "$restriction" != 0 ]]; then
-            echo "AppArmor user namespace restriction is invalid" >&2
-            echo "  expected path: $restriction_path" >&2
-            echo "  expected value: 0 or 1" >&2
-            echo "  observed value: $restriction" >&2
-            echo "  hint: inspect the host AppArmor configuration, then retry host installation" >&2
-            exit 1
-        fi
-        if [[ -e /etc/apparmor.d/usr.local.bin.vm || -L /etc/apparmor.d/usr.local.bin.vm ]]; then
-            sudo rm -- /etc/apparmor.d/usr.local.bin.vm
-        fi
-        echo "AppArmor ABI 4.0 is unavailable; no user namespace profile is required."
-    fi
-
-    rule_file="$(mktemp)"
-    trap 'rm -f "$rule_file"' EXIT
-    sed "s/@VM_UID@/$(id -u)/g" packaging/udev/70-vm-uaccess.rules.in >"$rule_file"
-    sudo install -o root -g root -m 0644 "$rule_file" "/etc/udev/rules.d/70-vm-uaccess-$(id -u).rules"
-    sudo udevadm control --reload-rules
-    if command -v modprobe >/dev/null; then
-        sudo modprobe vhost_vsock
-    fi
-    for device in /dev/kvm /dev/vhost-vsock; do
-        if [[ -e "$device" ]]; then
-            device_path="$(udevadm info --query=path --name="$device" 2>/dev/null || true)"
-            if [[ -n "$device_path" && -e "/sys$device_path" ]]; then
-                sudo udevadm trigger --action=change --settle "/sys$device_path"
-            fi
-            sudo setfacl -m "u:$(id -u):rw" "$device"
-        fi
-    done
-
-# Install optional QEMU and UEFI firmware support for aarch64 images.
-install-aarch64: _require-apt
-    sudo apt-get update
-    sudo apt-get install -y qemu-system-arm qemu-efi-aarch64
-
 # Run the local unit and static checks without installing host packages.
 check: check-consistency test gosec vet staticcheck
-
-_require-apt:
-    @command -v apt-get >/dev/null || { echo "These recipes currently support Debian and Ubuntu hosts with apt-get." >&2; exit 1; }
-    @command -v sudo >/dev/null || { echo "sudo is required to install host packages." >&2; exit 1; }
 
 _require-go:
     @command -v go >/dev/null || { echo "Go {{ go_version }} or newer is required to build vm." >&2; exit 1; }

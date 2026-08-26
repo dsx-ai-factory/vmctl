@@ -110,8 +110,9 @@ truth for those lifecycle inputs.
   vet, build, and SPDX-header coverage.
 - `just check-l1` for launcher, shell, and checked-in stack validation without
   starting L1 guests.
-- `just test-library-full` for root ISA, layer ancestry, boot, the generic DPU
-  contract, and live DHCP/NAT/PXE/DNS/HTTP behavior.
+- `VM_INTEGRATION_BASES=ubuntu-26.04 VM_INTEGRATION_TESTS=library-images just
+  test-full` for root ISA, layer ancestry, boot, the generic DPU contract, and
+  live DHCP/NAT/PXE/DNS/HTTP behavior.
 - A targeted `just test-full` selection for `simple-pxe` and every subsequently
   migrated example.
 - Exact missing-parent and missing-image tests proving no implicit build, pull,
