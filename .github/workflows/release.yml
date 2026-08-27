@@ -63,6 +63,9 @@ jobs:
       - name: Run required core validation
         run: just check-ci
 
+      - name: Run race tests
+        run: just test-race
+
       - name: Build release archives
         run: |
           just release-build \

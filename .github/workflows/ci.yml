@@ -58,14 +58,11 @@ jobs:
           - name: Recovery tests
             command: go test -tags recoverytest ./...
             install_analysis_tools: false
-          - name: Race tests
-            command: go test -race ./...
-            install_analysis_tools: false
           - name: Static analysis
             command: just gosec && just vet && go vet -tags recoverytest ./... && just staticcheck
             install_analysis_tools: true
           - name: Repository checks
-            command: just check-license && ./scripts/check-library-workflow.sh && just check-library
+            command: just check-license && ./scripts/check-library-workflow.sh && ./scripts/check-race-workflow.sh && just check-library
             install_analysis_tools: false
     steps:
       - name: Check out source
