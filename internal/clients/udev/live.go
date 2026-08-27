@@ -48,3 +48,18 @@ func (c *Live) ReloadRules(ctx context.Context) error {
 	}
 	return nil
 }
+
+func (c *Live) Settle(ctx context.Context) error {
+	runner := c.runner
+	if runner == nil {
+		runner = liveRunner{}
+	}
+	err := runner.Run(ctx, subprocess.Spec{
+		Operation: "wait for udev events", Executable: "udevadm",
+		Arguments: []string{"settle", "--timeout=30"}, Stdout: c.stdout, Stderr: c.stderr,
+	})
+	if err != nil {
+		return &Error{Operation: OperationSettle, Cause: err}
+	}
+	return nil
+}

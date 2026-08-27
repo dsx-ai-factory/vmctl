@@ -17,6 +17,7 @@ var (
 	ErrFailure               = internalerrors.ErrFailure
 	ErrPermissionDenied      = internalerrors.ErrPermissionDenied
 	ErrOperationNotSupported = internalerrors.ErrOperationNotSupported
+	ErrVerificationFailed    = errors.New("ACL verification failed")
 	ErrInformational         = internalerrors.ErrInformational
 	ErrLocalResource         = internalerrors.ErrLocalResource
 	ErrRetry                 = internalerrors.ErrRetry

@@ -86,6 +86,7 @@ func sentinel(err error) error {
 		acl.ErrFailure,
 		acl.ErrPermissionDenied,
 		acl.ErrOperationNotSupported,
+		acl.ErrVerificationFailed,
 		acl.ErrInformational,
 		acl.ErrLocalResource,
 		acl.ErrRetry:

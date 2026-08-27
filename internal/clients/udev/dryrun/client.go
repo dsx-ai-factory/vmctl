@@ -29,6 +29,7 @@ type Fault struct {
 type Client struct {
 	mu      sync.Mutex
 	reloads int
+	settles int
 	actions []udev.Action
 	faults  []Fault
 }
@@ -37,6 +38,7 @@ var _ udev.Client = (*Client)(nil)
 
 func New() *Client             { return &Client{} }
 func (c *Client) Reloads() int { c.mu.Lock(); defer c.mu.Unlock(); return c.reloads }
+func (c *Client) Settles() int { c.mu.Lock(); defer c.mu.Unlock(); return c.settles }
 func (c *Client) Actions() []udev.Action {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -75,6 +77,25 @@ func (c *Client) ReloadRules(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+func (c *Client) Settle(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	occurrence := len(c.actions) + 1
+	c.actions = append(c.actions, udev.Action{Sequence: occurrence, Operation: udev.OperationSettle, At: time.Date(2000, 1, 1, 0, 0, occurrence, 0, time.UTC)})
+	fault := c.fault(occurrence)
+	if fault.found && fault.value.Point == BeforeEffect {
+		return fault.value.Err
+	}
+	c.settles++
+	if fault.found && fault.value.Point == AfterEffect {
+		return fault.value.Err
+	}
+	return nil
 }
 
 type selectedFault struct {

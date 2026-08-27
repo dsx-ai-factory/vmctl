@@ -17,9 +17,10 @@ import (
 )
 
 type recordingRunner struct {
-	spec subprocess.Spec
-	err  error
-	runs int
+	specs  []subprocess.Spec
+	output []byte
+	err    error
+	runs   int
 }
 
 type cancelingRunner struct {
@@ -32,19 +33,46 @@ func (r cancelingRunner) Run(context.Context, subprocess.Spec) error {
 	return r.err
 }
 
+func (r cancelingRunner) Output(context.Context, subprocess.Spec) ([]byte, error) {
+	return nil, r.err
+}
+
 func (r *recordingRunner) Run(_ context.Context, spec subprocess.Spec) error {
 	r.runs++
-	r.spec = spec
+	r.specs = append(r.specs, spec)
 	return r.err
 }
+func (r *recordingRunner) Output(_ context.Context, spec subprocess.Spec) ([]byte, error) {
+	r.runs++
+	r.specs = append(r.specs, spec)
+	return append([]byte(nil), r.output...), r.err
+}
 func TestLiveGrantsReadWrite(t *testing.T) {
-	runner := &recordingRunner{}
+	runner := &recordingRunner{output: []byte("user::rw-\nuser:1000:rw-\ngroup::rw-\nmask::rw-\nother::---\n")}
 	if err := (&Live{runner: runner}).GrantReadWrite(t.Context(), 1000, []string{"/dev/kvm", "/dev/vhost-vsock"}); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"-m", "u:1000:rw", "/dev/kvm", "/dev/vhost-vsock"}
-	if runner.spec.Executable != "setfacl" || !reflect.DeepEqual(runner.spec.Arguments, want) || !reflect.DeepEqual(runner.spec.Environment, []string{"LC_ALL=C"}) {
-		t.Fatalf("spec = %#v", runner.spec)
+	if len(runner.specs) != 3 || runner.specs[0].Executable != "setfacl" || !reflect.DeepEqual(runner.specs[0].Arguments, want) || !reflect.DeepEqual(runner.specs[0].Environment, []string{"LC_ALL=C"}) {
+		t.Fatalf("specs = %#v", runner.specs)
+	}
+	for i, path := range []string{"/dev/kvm", "/dev/vhost-vsock"} {
+		spec := runner.specs[i+1]
+		wantArguments := []string{"--absolute-names", "--numeric", "--omit-header", path}
+		if spec.Executable != "getfacl" || !reflect.DeepEqual(spec.Arguments, wantArguments) || !reflect.DeepEqual(spec.Environment, []string{"LC_ALL=C"}) {
+			t.Fatalf("verification spec = %#v", spec)
+		}
+	}
+}
+
+func TestLiveRejectsIneffectiveReadWriteGrant(t *testing.T) {
+	runner := &recordingRunner{output: []byte("user::rw-\nuser:1000:rw-\ngroup::rw-\nmask::r--\nother::---\n")}
+
+	err := (&Live{runner: runner}).GrantReadWrite(t.Context(), 1000, []string{"/dev/vhost-vsock"})
+
+	var typed *Error
+	if !errors.As(err, &typed) || typed.Operation != OperationVerifyReadWrite || !errors.Is(err, ErrVerificationFailed) || !strings.Contains(err.Error(), "does not grant effective read-write access") {
+		t.Fatalf("error = %v, typed = %#v", err, typed)
 	}
 }
 func TestLiveReturnsTypedError(t *testing.T) {

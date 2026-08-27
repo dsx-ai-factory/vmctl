@@ -628,6 +628,22 @@ func TestSetupDoesNotTreatDeviceInspectionFailureAsAbsence(t *testing.T) {
 	}
 }
 
+func TestSetupReportsUdevSettleFailure(t *testing.T) {
+	var stdout bytes.Buffer
+	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
+	cause := errors.New("udev queue remained busy")
+	tools.udev.AddFault(udevdry.Fault{Occurrence: 2, Err: cause})
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "udev device events did not settle\n" +
+		"  stage: wait for device rules\n" +
+		"  hint: inspect udev and retry host setup"
+	if !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want || len(tools.acl.Actions()) != 0 {
+		t.Fatalf("Setup() error = %q, want %q, ACL actions = %#v", err, want, tools.acl.Actions())
+	}
+}
+
 func TestDependenciesInstallUsesAptSemantics(t *testing.T) {
 	var stdout bytes.Buffer
 	manager, tools := testSetupManager(t, t.TempDir(), &stdout)
@@ -760,6 +776,13 @@ func TestProductionSetupInstallsCurrentBinaryAndAppliesPolicies(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	legacyRulePath := filepath.Join(root, "etc/udev/rules.d/70-vm-uaccess-1000.rules")
+	if err := os.MkdirAll(filepath.Dir(legacyRulePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyRulePath, []byte("obsolete rule"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var stdout bytes.Buffer
 	manager, tools := testSetupManager(t, root, &stdout)
 	if err := manager.Setup(t.Context(), SetupOptions{Apply: true, SkipDeps: true}); err != nil {
@@ -774,12 +797,18 @@ func TestProductionSetupInstallsCurrentBinaryAndAppliesPolicies(t *testing.T) {
 	if err != nil || !strings.Contains(string(profile), "abi <abi/4.0>,") || !strings.Contains(string(profile), "  userns,") || !strings.Contains(string(profile), `profile usr.local.bin.vm "/usr/local/bin/vm"`) {
 		t.Fatalf("AppArmor profile = %q, %v", profile, err)
 	}
-	rule, err := os.ReadFile(filepath.Join(root, "etc/udev/rules.d/70-vm-uaccess-1000.rules"))
-	if err != nil || strings.Contains(string(rule), "@VM_UID@") || !strings.Contains(string(rule), "u:1000:rw") {
+	rule, err := os.ReadFile(filepath.Join(root, "etc/udev/rules.d/99-vm-device-acl-1000.rules"))
+	if err != nil || strings.Contains(string(rule), "@VM_UID@") || strings.Contains(string(rule), `TAG+="uaccess"`) || !strings.Contains(string(rule), "u:1000:rw") {
 		t.Fatalf("udev rule = %q, %v", rule, err)
 	}
-	if !tools.apparmor.Loaded()[profilePath] || tools.udev.Reloads() != 1 || !tools.modules.Loaded()["vhost_vsock"] {
-		t.Fatalf("host effects = AppArmor %#v, udev %d, modules %#v", tools.apparmor.Loaded(), tools.udev.Reloads(), tools.modules.Loaded())
+	if _, err := os.Stat(legacyRulePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("obsolete udev rule still exists: %v", err)
+	}
+	udevActions := tools.udev.Actions()
+	if !tools.apparmor.Loaded()[profilePath] || tools.udev.Reloads() != 1 || tools.udev.Settles() != 1 ||
+		len(udevActions) != 2 || udevActions[0].Operation != "udev.reload-rules" || udevActions[1].Operation != "udev.settle" ||
+		!tools.modules.Loaded()["vhost_vsock"] {
+		t.Fatalf("host effects = AppArmor %#v, udev %#v, modules %#v", tools.apparmor.Loaded(), udevActions, tools.modules.Loaded())
 	}
 	grants := tools.acl.Grants()
 	if len(grants) != 1 || grants[0].UserID != 1000 || len(grants[0].Paths) != 2 {
@@ -810,8 +839,8 @@ func TestProductionSetupSkipsUnsupportedAppArmorPolicyAndRemovesStaleProfile(t *
 	if len(tools.apparmor.Actions()) != 0 {
 		t.Fatalf("AppArmor actions = %#v, want none", tools.apparmor.Actions())
 	}
-	if tools.udev.Reloads() != 1 || !tools.modules.Loaded()["vhost_vsock"] {
-		t.Fatalf("later host effects = udev reloads %d, modules %#v", tools.udev.Reloads(), tools.modules.Loaded())
+	if tools.udev.Reloads() != 1 || tools.udev.Settles() != 1 || !tools.modules.Loaded()["vhost_vsock"] {
+		t.Fatalf("later host effects = udev reloads %d, settles %d, modules %#v", tools.udev.Reloads(), tools.udev.Settles(), tools.modules.Loaded())
 	}
 	if !strings.Contains(stdout.String(), "AppArmor profile: not required (ABI 4.0 unavailable)") {
 		t.Fatalf("setup output = %q", stdout.String())
@@ -1371,6 +1400,32 @@ func TestSetupWarnsAndContinuesAfterInformationalACLFailure(t *testing.T) {
 		"  informational failure\n"
 	if err != nil || stderr.String() != wantWarning || !strings.Contains(stdout.String(), "Host setup complete") || len(tools.acl.Grants()) != 1 {
 		t.Fatalf("Setup() error = %v, stderr = %q, stdout = %q, grants = %#v", err, stderr.String(), stdout.String(), tools.acl.Grants())
+	}
+}
+
+func TestSetupRejectsIneffectiveDeviceACL(t *testing.T) {
+	root := t.TempDir()
+	device := filepath.Join(root, "dev/vhost-vsock")
+	if err := os.MkdirAll(filepath.Dir(device), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	manager, _ := testSetupManager(t, root, &stdout)
+	cause := errors.New("ACL mask does not allow writes")
+	clientErr := &toolacl.Error{Operation: toolacl.OperationVerifyReadWrite, Started: true, Sentinel: toolacl.ErrVerificationFailed, Cause: cause}
+	manager.ACL = aclClientFunc(func(context.Context, int, []string) error { return clientErr })
+
+	err := manager.Setup(t.Context(), SetupOptions{Apply: true, Development: true, SkipDeps: true})
+
+	want := "VM device access could not be verified\n" +
+		"  user ID: 1000\n" +
+		"  stage: verify device ACLs\n" +
+		"  hint: inspect udev device rules and ACL support before retrying"
+	if !errors.Is(err, toolacl.ErrVerificationFailed) || !errors.Is(err, cause) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) || err.Error() != want {
+		t.Fatalf("Setup() error = %q, want %q", err, want)
 	}
 }
 

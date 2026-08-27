@@ -12,11 +12,15 @@ import (
 
 type Client interface {
 	ReloadRules(context.Context) error
+	Settle(context.Context) error
 }
 
 type Operation string
 
-const OperationReloadRules Operation = "udev.reload-rules"
+const (
+	OperationReloadRules Operation = "udev.reload-rules"
+	OperationSettle      Operation = "udev.settle"
+)
 
 type Action struct {
 	Sequence  int

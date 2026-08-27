@@ -18,8 +18,8 @@ check_action_contract() {
     '--apply \'
     '--development \'
     '--user-id "$(id -u)"'
-    'device=/dev/vhost-vsock'
     'run: build/bin/vm doctor'
+    'if [[ -c /dev/kvm && (! -r /dev/kvm || ! -w /dev/kvm) ]]; then'
   )
 
   if [[ ! -f "$PREP_ACTION" ]]; then

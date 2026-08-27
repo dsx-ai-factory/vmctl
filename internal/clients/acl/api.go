@@ -17,7 +17,10 @@ type Client interface {
 
 type Operation string
 
-const OperationGrantReadWrite Operation = "acl.grant-read-write"
+const (
+	OperationGrantReadWrite  Operation = "acl.grant-read-write"
+	OperationVerifyReadWrite Operation = "acl.verify-read-write"
+)
 
 type Action struct {
 	Sequence  int
