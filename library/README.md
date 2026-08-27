@@ -26,6 +26,7 @@ vm --state-dir .state image build -t library/bmc ./library/bmc
 vm --state-dir .state image build -t library/dhcp ./library/dhcp
 vm --state-dir .state image build -t library/dpu ./library/dpu
 vm --state-dir .state image build -t library/nat ./library/nat
+vm --state-dir .state image build -t library/nico ./library/nico
 vm --state-dir .state image build -t library/pxe ./library/pxe
 ```
 
@@ -76,6 +77,7 @@ boot and reapply them on later boots:
 | `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
+| `library/nico` | None | Supplies a 150 GiB AMD64 NICo control-plane VM with first-boot MicroK8s, DNS, hostpath storage, Helm, the community addon repository, and Multus. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
 Every library image also accepts optional `VM_SSH_AUTHORIZED_KEY` on first
@@ -100,8 +102,32 @@ correspondingly slow. For performance, build and run arm64 roles on an arm64
 lab host and x86_64 roles on an amd64 lab host, then pair the managed networks
 that should remain one guest-visible L2. Catalogs remain host-local; use the
 documented image export/import or registry workflow when another host needs an
-image. The current BMC, DHCP, NAT, and PXE recipes select the amd64 root; the arm64
-root is the parent of `library/dpu`.
+image. The current BMC, DHCP, NAT, NICo, and PXE recipes select the amd64 root;
+the arm64 root is the parent of `library/dpu`.
+
+The `library/nico` artifact intentionally does not contain an initialized
+MicroK8s data directory or any NICo workload. Its final VM installs MicroK8s
+from the recipe's `1.32/stable` default channel on first boot, generates a
+unique cluster CA, administrator identity, and dqlite state, then enables the
+addons required by the NICo lab. This first boot requires egress and can take
+several minutes. Override the initial install channel with the non-secret
+`microk8s_channel` image build argument or `NICO_MICROK8S_CHANNEL` guest
+environment. An existing installation is never refreshed implicitly on a
+later boot.
+
+The image assigns 8 vCPUs, 16 GiB of memory, and a sparse 150 GiB disk to final
+VMs. It generates `/home/vm/.kube/config` with owner-only permissions and
+installs `kubectl` and `helm` entrypoints, allowing NICo deployment tooling to
+target the VM over SSH. Site credentials, registry trust, NICo images, and
+NICo resources remain deployment inputs and are never baked into the image.
+
+Run a standalone control-plane target with egress and wait for MicroK8s:
+
+```sh
+vm --state-dir .state run --name nico --allow-egress \
+  --wait-ready --ready-timeout 45m library/nico
+vm --state-dir .state shell nico -- kubectl get nodes
+```
 
 The DPU layer packages the NICo agent launcher units and the independent NVUE
 and flint behavioral boundaries under [`library/dpu/shims`](dpu/shims). The
@@ -156,6 +182,7 @@ List and run cases from the repository root:
 ```sh
 just test-library-list
 just test-library bmc/redfish-power
+just test-library nico/microk8s
 just test-library pxe/services
 just test-library roots/ubuntu-26.04-arm64/boots
 ```

@@ -58,6 +58,12 @@ trap - EXIT HUP INT TERM
 "$example_dir/build-arm64-nico.sh" "$infra_source"
 
 export PKR_VAR_nico_forge_root_ca="$site_root"
+export PKR_VAR_nico_scout_binary="$infra_source/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
+
+[ -x "$PKR_VAR_nico_scout_binary" ] || {
+  echo "required ARM64 NICo Scout binary is missing: $PKR_VAR_nico_scout_binary" >&2
+  exit 1
+}
 
 # The host lifecycle adapter remains outside the in-tree NVUE/flint shims.
 # Require its owner to provide explicit build inputs instead of silently

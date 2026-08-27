@@ -9,14 +9,14 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-  printf 'Usage: %s <ubuntu-26.04-amd64|ubuntu-26.04-arm64|bmc|dhcp|dpu|nat|pxe> [build|push|build-push]\n' "$0" >&2
+  printf 'Usage: %s <ubuntu-26.04-amd64|ubuntu-26.04-arm64|bmc|dhcp|dpu|nat|nico|pxe> [build|push|build-push]\n' "$0" >&2
   exit 2
 fi
 readonly TARGET=$1
 readonly ACTION=${2:-build-push}
 
 case "$TARGET" in
-  ubuntu-26.04-amd64 | ubuntu-26.04-arm64 | bmc | dhcp | dpu | nat | pxe) ;;
+  ubuntu-26.04-amd64 | ubuntu-26.04-arm64 | bmc | dhcp | dpu | nat | nico | pxe) ;;
   *)
     printf 'Unsupported reusable-library build target: %s\n' "$TARGET" >&2
     exit 2
@@ -57,7 +57,7 @@ if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
       "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
         --tag "$parent" "$(remote_library_reference "$parent")"
       ;;
-    bmc | dhcp | nat | pxe)
+    bmc | dhcp | nat | nico | pxe)
       source_dir="$REPOSITORY_DIR/library/$TARGET"
       parent=library/ubuntu-26.04-amd64
       "$VM_BINARY" --state-dir "$STATE_DIR" image pull \

@@ -60,7 +60,7 @@ current `main` branch. At most three L1 acceptance jobs run concurrently. The
 workflow also supports manual dispatch and does not run for pull requests or
 merge queue groups. Reusable images are owned by the separate
 `.github/workflows/library-acceptance.yml` workflow.
-That workflow builds BMC, DHCP, DPU, NAT, and PXE after their architecture
+That workflow builds BMC, DHCP, DPU, NAT, NICo, and PXE after their architecture
 roots. Its BMC-owned test pairs a derived BMC with a target VM and proves an
 authenticated Redfish `ForceRestart` through the packaged virsh-to-vmd shim;
 it is not part of the nested-L1 matrix described here.

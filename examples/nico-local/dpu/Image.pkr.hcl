@@ -30,6 +30,11 @@ variable "nico_forge_root_ca" {
   default = "../../../../infra-controller-dante-lab/dev/certs/forge_developer_local_only_root_cert_pem"
 }
 
+variable "nico_scout_binary" {
+  type    = string
+  default = "../../../../infra-controller-dante-lab/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
+}
+
 variable "nico_dpu_agent_image" {
   type    = string
   default = "10.0.2.2:5000/nico/forge-dpu-agent:nico-local"
@@ -328,7 +333,7 @@ build {
       version-check-secs = 600
       inventory-update-secs = 3600
       EOF
-          systemctl enable --now nico-hardware-shim.service vm-nico-dhcp-server.service vm-nico-dpu-agent.service
+          systemctl enable --now nico-hardware-shim.service vm-nico-dhcp-server.service vm-nico-dpu-scout.service vm-nico-dpu-agent.service
           ;;
         *)
           echo "unsupported DPU_CONTROL_MODE: $DPU_CONTROL_MODE" >&2
@@ -357,18 +362,42 @@ build {
     destination = "/tmp/forge_root.pem"
   }
 
+  provisioner "file" {
+    source      = var.nico_scout_binary
+    destination = "/tmp/forge-scout"
+  }
+
+  provisioner "file" {
+    source      = "run-scout.sh"
+    destination = "/tmp/run-nico-dpu-scout"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-dpu-scout.service"
+    destination = "/tmp/vm-nico-dpu-scout.service"
+  }
+
+  provisioner "file" {
+    source      = "vm-nico-dpu-agent-scout.conf"
+    destination = "/tmp/vm-nico-dpu-agent-scout.conf"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "echo 'network: {config: disabled}' | sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg >/dev/null",
       "sudo rm -f /etc/netplan/50-cloud-init.yaml",
       "sudo systemctl mask systemd-networkd-wait-online.service",
-      "sudo install -d -m 0755 /usr/local/libexec /etc/vm /opt/forge /data /var/lib/hbn",
+      "sudo install -d -m 0755 /usr/local/libexec /etc/vm /opt/forge /data /var/lib/hbn /etc/systemd/system/vm-nico-dpu-agent.service.d",
       "sudo install -m 0644 /tmp/nico-local-defaults /etc/vm/nico-local-defaults",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
       "sudo install -m 0644 /tmp/vm-machine-interface-id /usr/local/libexec/vm-machine-interface-id",
       "sudo install -m 0644 /tmp/forge_root.pem /opt/forge/forge_root.pem",
+      "sudo install -m 0755 /tmp/forge-scout /opt/forge/forge-scout",
+      "sudo install -m 0755 /tmp/run-nico-dpu-scout /usr/local/libexec/run-nico-dpu-scout",
+      "sudo install -m 0644 /tmp/vm-nico-dpu-scout.service /etc/systemd/system/vm-nico-dpu-scout.service",
+      "sudo install -m 0644 /tmp/vm-nico-dpu-agent-scout.conf /etc/systemd/system/vm-nico-dpu-agent.service.d/10-scout.conf",
       "sudo install -d -m 0700 /opt/forge",
       "sudo install -d -m 0700 /etc/nico-hardware-shim",
       "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=nico-hardware-shim -keyout /etc/nico-hardware-shim/tls.key -out /etc/nico-hardware-shim/tls.crt",

@@ -40,11 +40,13 @@ for number in "$@"; do
   }
   if ! "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sh -ec '
     test ! -e /usr/local/bin/nico-dpu-bootstrap
-    test ! -e /usr/local/bin/forge-scout
+    test -x /opt/forge/forge-scout
+    test -f /var/lib/vm-nico-scout/completed
     ! systemctl cat nico-dpu-bootstrap.service >/dev/null 2>&1
     ! systemctl cat vm-nico-scout.service >/dev/null 2>&1
+    systemctl cat vm-nico-dpu-scout.service >/dev/null
   '; then
-    echo "$machine uses the retired bootstrap/Scout enrollment image" >&2
+    echo "$machine does not use the current Scout-first enrollment image" >&2
     echo "recreate it before refreshing the current DPU hardware boundary" >&2
     exit 1
   fi
