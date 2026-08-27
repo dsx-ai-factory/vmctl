@@ -73,7 +73,7 @@ boot and reapply them on later boots:
 
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
-| `library/bmc` | None until configured by a derived deployment | Supplies the AMD64 `bmc-mock` service boundary and compiled virsh-to-vmd power shim. |
+| `library/bmc` | None until configured by a derived deployment | Supplies the AMD64 `bmc-mock` service boundary, pinned source/patch build recipe, and compiled virsh-to-vmd power shim. |
 | `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
@@ -143,14 +143,16 @@ per-machine topology, and service enablement belong to the derived deployment
 image or runtime configuration. The layer makes no readiness claim about
 physical BlueField firmware or acceleration.
 
-The BMC layer packages an inert `bmc-mock` service unit and the independent Go
-shim under [`library/bmc/shims`](bmc/shims). A derived deployment supplies the
-OCI image reference, hardware profile, machine role, instance index, topology,
-and decision to enable the service. The service bind-mounts the static shim
-into the real `bmc-mock` container as its `--virsh-path`. The shim calls vm's
-existing AF_VSOCK power protocol directly and supports the bounded virsh power
-surface only; boot override, virtual media, suspend, resume, and NMI are not
-part of this layer's contract.
+The BMC layer packages an inert `bmc-mock` service unit, the exact public
+`infra-controller` source pin and readable firmware-configuration patch under
+[`library/bmc/bmc-mock`](bmc/bmc-mock), and the independent Go shim under
+[`library/bmc/shims`](bmc/shims). A derived deployment supplies the OCI image
+reference, hardware profile, machine role, instance index, DPU firmware tuple,
+topology, and decision to enable the service. The service bind-mounts the
+static shim into the pinned `bmc-mock` container as its `--virsh-path`. The
+shim calls vm's existing AF_VSOCK power protocol directly and supports the
+bounded virsh power surface only; boot override, virtual media, suspend,
+resume, and NMI are not part of this layer's contract.
 
 On x86_64, the ARM recipe and `vm` runtime use `cortex-a72` as the default TCG
 CPU. QEMU 10's synthetic `max` CPU can leave AAVMF spinning before disk boot;
@@ -209,8 +211,9 @@ The root and capability build jobs run their colocated case independently.
 The BMC case derives a fixture image from `library/bmc`, preloads a local
 Redfish contract container, pairs it with an amd64 target, and verifies that an
 authenticated `ForceRestart` changes the target guest's boot ID through the
-production service runner and packaged virsh shim. Production `bmc-mock`
-remains deployment-supplied.
+production service runner and packaged virsh shim. The reusable layer owns the
+source pin and patch; the configured deployment still supplies the built OCI
+image reference.
 After all publications succeed, the separate `network-stack` composition case
 proves DHCP, NAT, PXE, DNS, and HTTP interoperability. These checks are library
 acceptance in `.github/workflows/library-acceptance.yml`, not core nested-L1

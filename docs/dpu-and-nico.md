@@ -19,13 +19,15 @@ this example's accepted boundary.
 
 ## Production components
 
-The lab runs NICo's real `bmc-mock`, ARM64 `forge-scout`, `forge-dpu-agent`,
-and `forge-dhcp-server` components. Its QEMU hosts currently use the narrower
-disk-based lifecycle adapter documented by the example rather than booting
-NICo's production host Scout artifact. NICo remains authoritative for
-discovery, machine identity, lifecycle, VPC allocation, and VNI selection. The
-example uses the public NICo APIs and does not patch infra-controller or write
-its database directly.
+The lab runs NVIDIA's public `bmc-mock`, ARM64 `forge-scout`,
+`forge-dpu-agent`, and `forge-dhcp-server` components. `bmc-mock` is built from
+one exact public `infra-controller` commit with a readable library-owned patch
+that makes its existing DPU firmware fields configurable. Its QEMU hosts
+currently use the narrower disk-based lifecycle adapter documented by the
+example rather than booting NICo's production host Scout artifact. NICo
+remains authoritative for discovery, machine identity, lifecycle, VPC
+allocation, and VNI selection. The example uses the public NICo APIs, does not
+patch the controller or agents, and does not write its database directly.
 
 The repository-built `vm daemon` owns local QEMU lifecycle. A BMC can request
 power only for its stack-declared `power_target`; the host derives that target
@@ -66,13 +68,16 @@ MicroK8s target for NICo deployment. Its cluster identity and administrator
 credentials are generated on first boot and no NICo workload, site secret, or
 registry credential is stored in the reusable artifact.
 
-The independent reusable `library/bmc` guest layer installs NICo's real
-`bmc-mock` service packaging and the image-only `vm-bmc-virsh` Go shim. The
-shim implements only `domstate`, `start`, `shutdown`, `destroy`, `reboot`, and
-`reset`, translating them to the existing host-vsock power protocol. It never
-sends a target identity: `vm daemon` derives the only authorized target from
-the caller's CID and `power_target` binding. Boot overrides, virtual media,
-suspend, resume, and NMI are rejected rather than simulated.
+The independent reusable `library/bmc` guest layer installs `bmc-mock` service
+packaging, owns its full upstream commit/archive pin and downstream firmware
+patch, and installs the image-only `vm-bmc-virsh` Go shim. The patch adds only
+four generated-machine firmware options and retains `bmc-mock`'s existing
+Redfish and libvirt implementation. The shim implements only `domstate`,
+`start`, `shutdown`, `destroy`, `reboot`, and `reset`, translating them to the
+existing host-vsock power protocol. It never sends a target identity. The
+`vm daemon` process derives the only authorized target from the caller's CID
+and `power_target` binding. Boot overrides, virtual media, suspend, resume, and
+NMI are rejected rather than simulated.
 
 ## Acceptance
 

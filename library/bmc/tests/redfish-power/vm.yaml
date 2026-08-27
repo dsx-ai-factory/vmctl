@@ -23,6 +23,10 @@ vms:
       BMC_MACHINE_ROLE: {value: host}
       BMC_INSTANCE_INDEX: {value: "1"}
       BMC_DPU_COUNT: {value: "0"}
+      BMC_DPU_BMC_FIRMWARE: {value: BF-test-bmc}
+      BMC_DPU_UEFI_FIRMWARE: {value: BF-test-uefi}
+      BMC_DPU_CEC_FIRMWARE: {value: BF-test-cec}
+      BMC_DPU_NIC_FIRMWARE: {value: BF-test-nic}
       VM_SSH_AUTHORIZED_KEY:
         valueFrom:
           env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY

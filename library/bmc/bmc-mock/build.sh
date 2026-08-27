@@ -1,0 +1,60 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -eu
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: $0 IMAGE_REFERENCE" >&2
+  exit 2
+fi
+
+image_reference=$1
+case "$image_reference" in
+  *[!A-Za-z0-9._:/@-]*|'')
+    echo "invalid bmc-mock image reference" >&2
+    exit 2
+    ;;
+esac
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+. "$script_dir/source.env"
+
+for command_name in curl sha256sum tar patch docker; do
+  command -v "$command_name" >/dev/null 2>&1 || {
+    echo "required command is unavailable: $command_name" >&2
+    exit 1
+  }
+done
+
+work_dir=$(mktemp -d /tmp/vm-bmc-mock-build.XXXXXX)
+[ -n "$work_dir" ] || {
+  echo "could not create bmc-mock build directory" >&2
+  exit 1
+}
+cleanup_dir=$work_dir
+trap 'rm -rf -- "$cleanup_dir"' EXIT HUP INT TERM
+
+archive=$work_dir/infra-controller.tar.gz
+curl --fail --location --silent --show-error \
+  "$BMC_MOCK_UPSTREAM_ARCHIVE_URL" \
+  --output "$archive"
+printf '%s  %s\n' "$BMC_MOCK_UPSTREAM_ARCHIVE_SHA256" "$archive" | \
+  sha256sum --check
+tar -xzf "$archive" -C "$work_dir"
+
+source_dir=$work_dir/infra-controller-$BMC_MOCK_UPSTREAM_COMMIT
+[ -f "$source_dir/crates/bmc-mock/Dockerfile" ] || {
+  echo "pinned archive is missing crates/bmc-mock/Dockerfile" >&2
+  exit 1
+}
+patch --batch --fuzz=0 --directory "$source_dir" -p1 \
+  <"$script_dir/configurable-dpu-firmware.patch"
+
+short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
+docker buildx build --platform linux/amd64 --push \
+  --build-arg "VERSION=vm-patched-$short_commit.$BMC_MOCK_DOWNSTREAM_REVISION" \
+  --build-arg "CI_COMMIT_SHORT_SHA=$short_commit" \
+  --file "$source_dir/crates/bmc-mock/Dockerfile" \
+  --tag "$image_reference" \
+  "$source_dir"

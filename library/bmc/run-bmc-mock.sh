@@ -10,6 +10,10 @@ set -eu
 : "${BMC_HARDWARE_PROFILE:?BMC_HARDWARE_PROFILE is required}"
 : "${BMC_MACHINE_ROLE:?BMC_MACHINE_ROLE is required}"
 : "${BMC_INSTANCE_INDEX:?BMC_INSTANCE_INDEX is required}"
+: "${BMC_DPU_BMC_FIRMWARE:?BMC_DPU_BMC_FIRMWARE is required}"
+: "${BMC_DPU_UEFI_FIRMWARE:?BMC_DPU_UEFI_FIRMWARE is required}"
+: "${BMC_DPU_CEC_FIRMWARE:?BMC_DPU_CEC_FIRMWARE is required}"
+: "${BMC_DPU_NIC_FIRMWARE:?BMC_DPU_NIC_FIRMWARE is required}"
 
 BMC_DPU_COUNT=${BMC_DPU_COUNT:-1}
 BMC_DPU_INDEX=${BMC_DPU_INDEX:-0}
@@ -20,6 +24,15 @@ case "$BMC_HARDWARE_PROFILE" in *[!A-Za-z0-9_-]*|'') echo "invalid BMC_HARDWARE_
 case "$BMC_MACHINE_ROLE" in host|dpu) ;; *) echo "invalid BMC_MACHINE_ROLE" >&2; exit 2 ;; esac
 for numeric in "$BMC_INSTANCE_INDEX" "$BMC_DPU_COUNT" "$BMC_DPU_INDEX" "$BMC_PORT"; do
   case "$numeric" in *[!0-9]*|'') echo "invalid numeric BMC configuration" >&2; exit 2 ;; esac
+done
+for firmware in \
+  "$BMC_DPU_BMC_FIRMWARE" \
+  "$BMC_DPU_UEFI_FIRMWARE" \
+  "$BMC_DPU_CEC_FIRMWARE" \
+  "$BMC_DPU_NIC_FIRMWARE"; do
+  case "$firmware" in
+    *[!A-Za-z0-9_./,:=@-]*|'') echo "invalid DPU firmware configuration" >&2; exit 2 ;;
+  esac
 done
 
 registry=${BMC_MOCK_IMAGE%%/*}
@@ -40,6 +53,10 @@ set -- \
   --hardware-profile "$BMC_HARDWARE_PROFILE" \
   --dpu-count "$BMC_DPU_COUNT" \
   --instance-index "$BMC_INSTANCE_INDEX" \
+  --dpu-bmc-firmware "$BMC_DPU_BMC_FIRMWARE" \
+  --dpu-uefi-firmware "$BMC_DPU_UEFI_FIRMWARE" \
+  --dpu-cec-firmware "$BMC_DPU_CEC_FIRMWARE" \
+  --dpu-nic-firmware "$BMC_DPU_NIC_FIRMWARE" \
   --libvirt-domain power-target \
   --libvirt-uri vm:///system \
   --virsh-path /usr/local/libexec/vm-bmc-virsh

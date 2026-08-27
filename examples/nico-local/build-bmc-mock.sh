@@ -4,24 +4,16 @@
 
 set -eu
 
-if [ "$#" -ne 1 ]; then
-  echo "usage: $0 /path/to/infra-controller" >&2
+if [ "$#" -ne 0 ]; then
+  echo "usage: $0" >&2
   exit 2
 fi
 
-source_dir=$(CDPATH= cd -- "$1" && pwd)
-dockerfile=$source_dir/crates/bmc-mock/Dockerfile
-[ -f "$dockerfile" ] || {
-  echo "infra-controller checkout is missing crates/bmc-mock/Dockerfile" >&2
-  exit 1
-}
-
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(CDPATH= cd -- "$script_dir/../.." && pwd)
+. "$repo_root/library/bmc/bmc-mock/source.env"
+short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
 registry=${NICO_LOCAL_REGISTRY:-localhost:5000/nico}
-tag=${NICO_LOCAL_BMC_TAG:-nico-local}
-docker buildx build --platform linux/amd64 --push \
-  --build-arg VERSION=nico-local \
-  --build-arg CI_COMMIT_SHORT_SHA=nico-local \
-  --file "$dockerfile" \
-  --tag "$registry/bmc-mock:$tag" \
-  "$source_dir"
+tag=${NICO_LOCAL_BMC_TAG:-nico-local-$short_commit-vm$BMC_MOCK_DOWNSTREAM_REVISION}
+"$repo_root/library/bmc/bmc-mock/build.sh" "$registry/bmc-mock:$tag"
 printf '%s\n' "$registry/bmc-mock:$tag"

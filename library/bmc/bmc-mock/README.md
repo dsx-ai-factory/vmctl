@@ -1,0 +1,48 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Pinned NICo `bmc-mock`
+
+NICo's Apache-2.0 `bmc-mock` lives in the public
+[`NVIDIA/infra-controller`](https://github.com/NVIDIA/infra-controller) workspace.
+This directory owns the exact source revision and the small downstream change
+used by the reusable BMC image:
+
+- [`source.env`](source.env) pins the full `infra-controller` commit SHA, its
+  immutable GitHub archive URL, the archive SHA-256 digest, and a downstream
+  revision used to invalidate patched image tags.
+- [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) is the
+  complete readable source change. It adds four generated-machine CLI options
+  and a regression test for the Redfish firmware inventory.
+- [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
+  applies the patch with fuzz disabled, and builds the OCI image from that
+  exact workspace.
+
+The pinned upstream source can be read directly at
+[`cefabca687c50384d52161eea744349b947fb7ba`](https://github.com/NVIDIA/infra-controller/tree/cefabca687c50384d52161eea744349b947fb7ba/crates/bmc-mock).
+The patch uses `DpuFirmwareVersions`, which already exists in upstream
+`bmc-mock`; it does not replace the simulator or alter its libvirt backend.
+
+The added options are:
+
+```text
+--dpu-bmc-firmware VERSION
+--dpu-uefi-firmware VERSION
+--dpu-cec-firmware VERSION
+--dpu-nic-firmware VERSION
+```
+
+To build and push an image, pass its complete reference:
+
+```sh
+./library/bmc/bmc-mock/build.sh \
+  localhost:5000/nico/bmc-mock:nico-local-cefabca687c5-vm1
+```
+
+Updating the pin requires an intentional change to the commit, URL, and digest
+in `source.env`, rebasing the patch onto that snapshot, and running the patched
+Rust regression tests. Changing the patch without changing the pin requires a
+downstream revision bump. An archive or source mismatch fails instead of
+silently building a different `bmc-mock`.
