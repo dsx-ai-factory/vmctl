@@ -41,7 +41,7 @@ source "qemu" "integration_host" {
   format               = "qcow2"
   use_backing_file     = true
   skip_compaction      = true
-  disk_size            = "100G"
+  disk_size            = "40G"
   output_directory     = "output/integration-host"
   vm_name              = "ubuntu-24.04.qcow2"
   memory               = 4096
@@ -104,8 +104,8 @@ build {
       "vm.disk_path"  = "output/integration-host/ubuntu-24.04.qcow2"
       "vm.format"     = "qcow2"
       "vm.arch"       = "x86_64"
-      "vm.cpus"       = "24"
-      "vm.memory_mib" = "32768"
+      "vm.cpus"       = "4"
+      "vm.memory_mib" = "8192"
       "vm.ssh_user"   = "vm"
       "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-integration-ready"], attempts = 100, interval = "3s", timeout = "3s" } })
     }

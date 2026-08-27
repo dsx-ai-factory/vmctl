@@ -12,18 +12,21 @@ default:
 vm-binary:
     just --justfile "{{ justfile_directory() }}/../Justfile" build
 
-# Compile test-only helpers copied into L1 topology hosts.
-test-tools:
-    CGO_ENABLED=0 go build \
-        -o "{{ justfile_directory() }}/../build/bin/vm-integration-registry" \
-        ./tests/registry-transfer/cmd/registry
+# Compile the result-manifest helper used by both acceptance suites.
+result-tool:
     CGO_ENABLED=0 go build \
         -o "{{ justfile_directory() }}/../build/bin/vm-integration-result" \
         ./cmd/result
+
+# Compile helpers used by direct-host functional acceptance.
+test-tools: result-tool
+    CGO_ENABLED=0 go build \
+        -o "{{ justfile_directory() }}/../build/bin/vm-integration-registry" \
+        ./tests/registry-transfer/cmd/registry
     "{{ justfile_directory() }}/../library/bmc/shims/build-amd64.sh" \
         "{{ justfile_directory() }}/../build/bin"
 
-# Build the non-root container that launches L1 VMs.
+# Build the non-root container that launches L1 compatibility VMs.
 launcher:
     docker build \
         --build-arg RUNNER_UID="$(id -u)" \
@@ -48,14 +51,22 @@ build-push: vm-binary launcher
 library-build image action="build-push": vm-binary launcher
     "{{ justfile_directory() }}/scripts/build-library.sh" "{{ image }}" "{{ action }}"
 
-# Pull the L1 matrix from NVCR and run every selected test in each L1.
-run: vm-binary test-tools launcher
-    "{{ justfile_directory() }}/scripts/run.sh"
+# Run every selected complex acceptance test directly on the L0 host.
+acceptance: vm-binary test-tools
+    "{{ justfile_directory() }}/scripts/run-l0-acceptance.sh"
 
-# List every nested-L1 integration test key.
+# Pull the L1 matrix and verify host setup, doctor, and daemon operation.
+compat: vm-binary result-tool launcher
+    "{{ justfile_directory() }}/scripts/run-l1-compat.sh"
+
+# List every direct-host functional acceptance test key.
 list-tests:
-    @bash -c '. "{{ justfile_directory() }}/scripts/lib.sh"; integration_test_definitions'
+    @bash -c '. "{{ justfile_directory() }}/scripts/lib.sh"; acceptance_test_definitions'
 
-# Validate shell syntax, stack files, and the launcher user without starting a VM.
+# List every L1 host compatibility base.
+list-bases:
+    @bash -c '. "{{ justfile_directory() }}/scripts/lib.sh"; integration_bases'
+
+# Validate both acceptance harnesses without starting a VM.
 check: vm-binary test-tools launcher
     "{{ justfile_directory() }}/scripts/check.sh"

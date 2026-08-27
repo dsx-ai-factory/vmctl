@@ -23,7 +23,7 @@ if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
 fi
 
 require_file "$REPOSITORY_DIR/build/bin/vm"
-validate_selection
+validate_base_selection
 
 readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
 readonly BUILD_ROOT="$INTEGRATION_DIR/.work/build"

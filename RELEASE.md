@@ -34,8 +34,11 @@ state.
   physical host or a VM that owns its kernel and systemd user manager and
   exposes the real AppArmor, KVM, vhost-vsock, namespace, and networking
   boundaries under test.
-  The checked-in `release-install` L1 case automates this flow; retain its result
-  manifest from the exact candidate revision.
+  The checked-in L1 compatibility matrix verifies ordinary source-revision
+  dependency setup, repeated `vm setup` and `vm doctor`, daemon activation, and
+  `vm network list`, but it does not replace this archive-installation and
+  lifecycle qualification. Retain both forms of evidence for the exact
+  candidate revision.
 - Confirm the worktree contains no uncommitted release changes.
 - Confirm the repository has immutable releases enabled and the security
   reporting route in `SECURITY.md` is available for the repository's current
@@ -88,5 +91,6 @@ gh attestation verify vm-1.0.0-linux-amd64.tar.gz -R nvidia-dev/vmctl
 - For a final release, confirm the tagged changelog entry carries the release
   date and a new `Unreleased` section is already open for subsequent
   development.
-- Retain the required workflow results and release attestation. Scheduled L1
-  manifests remain useful supplemental evidence, not a release requirement.
+- Retain the required workflow results and release attestation. Scheduled L0
+  functional and L1 compatibility manifests remain useful supplemental
+  evidence, not a release requirement.

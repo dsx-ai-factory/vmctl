@@ -115,8 +115,9 @@ to earlier machines remain visible if a later machine fails, and a repeated
 
 ## Live acceptance
 
-The maintained nested-L1 case `dynamic-network-attachments` uses the
-repository-built `vm` CLI to boot an x86_64/Q35 node and peer, attach the
+The maintained L0 case `dynamic-network-attachments` runs directly on a
+KVM-backed acceptance host. It uses the repository-built `vm` CLI to boot an
+x86_64/Q35 node and peer, attach the
 node's second NIC live, discover it in the guest by its requested MAC,
 configure addresses, and verify bidirectional Ethernet traffic. It reconciles
 the attached NIC twice, detaches it through the documented restart path,

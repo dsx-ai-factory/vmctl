@@ -79,10 +79,11 @@ boot-persistent services. User-manager teardown and host reboot stop active
 runtimes; daemon startup reconciles saved state without automatically restarting
 a VM.
 
-Nested L1 acceptance on the checked-in Ubuntu and Rocky images supplies useful
-example and integration evidence. A clean L1 VM can also qualify core host
-behavior when it satisfies the capability boundary above. Its example matrix
-still does not expand the core host support table or block a core release.
+L1 host compatibility on the checked-in Debian, Ubuntu, and Rocky images
+supplies clean setup, doctor, user-daemon, and read-only command evidence. A
+clean L1 VM can qualify core host behavior when it satisfies the capability
+boundary above. Complex functional acceptance runs separately on L0 hardware;
+neither matrix expands the core host support table or blocks a core release.
 
 ## Upgrade and rollback
 

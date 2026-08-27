@@ -157,7 +157,8 @@ The same scenario and oracle model should support several non-exclusive tiers:
 - stateful dry clients for the fast exhaustive matrix;
 - scripted live adapters for exact command and protocol construction;
 - host tests for safe local filesystem and subprocess behavior;
-- L1 acceptance for namespaces, AppArmor, QEMU, and other kernel effects; and
+- L0 functional acceptance for namespaces, AppArmor, QEMU, and other kernel
+  effects; and
 - hard process termination for crash windows that a returned Go error cannot
   represent.
 

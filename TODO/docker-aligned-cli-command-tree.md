@@ -222,7 +222,7 @@ closures. No new persistent data model is required.
   command.
 - Explicit repository workflows that reject obsolete invocations in scripts,
   documentation, and examples without making Go tests inspect those files.
-- Normal, recovery-tagged, race, vet, static-analysis, build, and nested-L1
+- Normal, recovery-tagged, race, vet, static-analysis, build, and L0 functional
   acceptance after the tree migration.
 
 ## Acceptance criteria

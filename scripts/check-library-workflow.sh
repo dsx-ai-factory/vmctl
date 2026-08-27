@@ -8,6 +8,7 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 readonly PREP_ACTION="$REPOSITORY_DIR/.github/actions/prep-environment/action.yml"
 readonly LIBRARY_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-acceptance.yml"
+readonly L0_WORKFLOW="$REPOSITORY_DIR/.github/workflows/functional-acceptance.yml"
 readonly L1_WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
 
 check_action_contract() {
@@ -109,18 +110,25 @@ check_job \
   l1-image-build \
   'run: just --justfile integration/Justfile build-push' \
   "if: steps.changes.outputs.rebuild == 'true'"
-check_job "$L1_WORKFLOW" l1-acceptance 'run: just test-integration all'
+check_job "$L0_WORKFLOW" l0-acceptance 'run: just test-acceptance'
+check_job "$L1_WORKFLOW" l1-compatibility 'run: just test-compat all'
 
-if rg -n 'install-host-dependencies' "$LIBRARY_WORKFLOW" "$L1_WORKFLOW"; then
+if rg -n 'install-host-dependencies' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
   printf 'VM acceptance workflow configures obsolete preparation behavior\n' >&2
   printf '  hint: use the shared preparation action without dependency-installation inputs\n' >&2
   exit 1
 fi
 
-if rg -n 'run: just setup-dev' "$LIBRARY_WORKFLOW" "$L1_WORKFLOW"; then
+if rg -n 'run: just setup-dev' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
   printf 'VM acceptance workflow bypasses shared environment preparation\n' >&2
   printf '  hint: replace direct setup-dev calls with ./.github/actions/prep-environment\n' >&2
   exit 1
 fi
 
-printf 'VM acceptance workflows prepare and verify host access through the shared action.\n'
+if rg -n 'tcg|test-integration' "$L0_WORKFLOW" "$L1_WORKFLOW"; then
+  printf 'VM acceptance workflows retain obsolete nested or TCG execution.\n' >&2
+  printf '  hint: keep complex acceptance on KVM-backed L0 hosts and L1 limited to compatibility\n' >&2
+  exit 1
+fi
+
+printf 'L0 functional and L1 compatibility workflows prepare and verify their host boundaries.\n'
