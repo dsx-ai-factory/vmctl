@@ -77,10 +77,16 @@ just check-ci
 ```
 
 That gate begins with the canonical Go formatting and Apache-2.0 header
-contracts, then runs the internal, recovery, race, vet, and build checks. The
-GitHub workflow keeps the build and unit tests in one required job, runs the
-formatting, recovery, race, static-analysis, and repository checks in parallel,
-and joins those parallel results into a second required job.
+contracts, then runs the internal, recovery, vet, and build checks. The GitHub
+workflow keeps the build and unit tests in one required job, runs the
+formatting, recovery, static-analysis, and repository checks in parallel, and
+joins those parallel results into a second required job.
+
+The race suite takes approximately eight minutes and is not a pull-request or
+merge-queue gate. The separate **Race tests** workflow runs `just test-race`
+after every push to `main` and supports manual dispatch. Tagged releases run
+the same recipe after the required core validation, so release candidates
+retain race-detector coverage.
 The gosec gate requires every inline suppression to name the suppressed rule
 and explain why the flagged operation is safe. The one-time installer writes
 the pinned gosec and Staticcheck binaries under the ignored `build/tools/`
@@ -361,6 +367,9 @@ cross-cutting or persisted-state change, run:
 ```sh
 just check-ci
 ```
+
+For concurrency-sensitive changes, also run `just test-race` before merge. The
+post-merge and release workflows run that suite independently of required CI.
 
 Also check changed text for trailing whitespace and stale local references.
 Use Git-based checks only when the current working context explicitly permits
