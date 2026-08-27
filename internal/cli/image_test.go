@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/state"
-	"github.com/google/go-containerregistry/pkg/registry"
 )
 
 type deadlineReadyWaiter struct {

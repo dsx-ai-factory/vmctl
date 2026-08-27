@@ -13,8 +13,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/nvidia-dev/vmctl/internal/action"
 )
 
 type Credential struct {

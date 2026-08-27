@@ -22,6 +22,7 @@ policy, or ambient VM state.
 
 | Level | Purpose | Real effects | Local command | Automation |
 | --- | --- | --- | --- | --- |
+| Formatting | Canonical `gofmt` output for every checked-in Go source file, including build-tagged files | Source files only when applying formatting; the check is read-only | `just fmt`, `just check-fmt` | Every pull request and `main` push |
 | Short | Package, state, service, CLI, adapter-construction, and simulated workflow behavior in the normal production build | Temporary per-test files, SQLite, local sockets, and controlled child helpers only | `just test-short` | Every pull request and `main` push |
 | Host-safe | The short suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as the short suite | `just test` | Every pull request and `main` push |
 | Race and static | Concurrency diagnostics, gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
@@ -54,7 +55,7 @@ just test-library network-stack
 
 Each root or capability image owns a stack and assertion script under its
 `tests/` directory. CI builds the roots in parallel, then builds BMC, DHCP,
-DPU, NAT, and PXE in five parallel jobs and runs each image's colocated
+DPU, NAT, NICo, and PXE in six parallel jobs and runs each image's colocated
 contract. The BMC case derives a fixture image, starts a paired target and BMC,
 and proves that authenticated Redfish `ForceRestart` reaches vmd through the
 packaged virsh shim and changes the target's boot ID.
@@ -75,18 +76,21 @@ just install-check-tools
 just check-ci
 ```
 
-That gate begins with `just check-license`'s Apache-2.0 header contract, then
-runs the internal, recovery, race, vet, and build checks. The GitHub workflow
-expands the same operations into separately named steps.
+That gate begins with the canonical Go formatting and Apache-2.0 header
+contracts, then runs the internal, recovery, race, vet, and build checks. The
+GitHub workflow keeps the build and unit tests in one required job, runs the
+formatting, recovery, race, static-analysis, and repository checks in parallel,
+and joins those parallel results into a second required job.
 The gosec gate requires every inline suppression to name the suppressed rule
 and explain why the flagged operation is safe. The one-time installer writes
 the pinned gosec and Staticcheck binaries under the ignored `build/tools/`
 directory; both required GitHub workflows install those versions before
 running the gate.
 
-The required GitHub status is **Build and unit tests** in the **Required CI**
-workflow. Repository administrators must add that status to the `main` branch
-ruleset; a workflow file creates a check but cannot by itself prevent a merge.
+The required GitHub statuses are **Build and unit tests** and **Host-safe and
+static checks** in the **Required CI** workflow. Repository administrators must
+add both statuses to the `main` branch ruleset; a workflow file creates checks
+but cannot by itself prevent a merge.
 The scheduled L1 workflow is deliberately not a merge gate because it is slow,
 depends on a clean amd64 CI runner with enough memory and storage, and validates
 the integrated system rather than deterministic pull-request behavior. KVM
