@@ -25,7 +25,9 @@ policy, or ambient VM state.
 | Formatting | Canonical `gofmt` output for every checked-in Go source file, including build-tagged files | Source files only when applying formatting; the check is read-only | `just fmt`, `just check-fmt` | Every pull request and `main` push |
 | Short | Package, state, service, CLI, adapter-construction, and simulated workflow behavior in the normal production build | Temporary per-test files, SQLite, local sockets, and controlled child helpers only | `just test-short` | Every pull request and `main` push |
 | Host-safe | The short suite plus fail-before, fail-after, cleanup recursion, and clean-retry convergence using the test-only action controller | Same host-safe boundary as the short suite | `just test` | Every pull request and `main` push |
-| Race and static | Concurrency diagnostics, gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just test-race`, `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
+| Race | Concurrency diagnostics across the host-safe Go packages | Host-safe race-detector output | `just test-race` | Every `main` push, manual dispatch, and tagged release |
+| Static | Gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
+| Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | Nested-L1 integration | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and multi-host lab boundaries inside disposable L1 hosts | Dedicated amd64 worker using KVM when available and TCG otherwise, plus disposable L1/L2 machines | `just test-integration <key>` | Every `main` push, daily from `main`, and manual dispatch |
 | Full aggregate | Every host-safe test followed by the configured nested-L1 matrix | Host-safe effects followed by the nested-L1 boundary above | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
@@ -63,6 +65,23 @@ After publication, the separate `network-stack` case pulls the revision-tagged
 amd64 root, DHCP, NAT, and PXE images and exercises them together. Library
 results do not belong to the core L1 acceptance matrix.
 
+Examples expose their own imported Just recipes and discover tests from
+`examples/*/tests/*/test.sh`:
+
+```sh
+just test-examples-list
+just check-examples
+just check-examples nico-local/scout-lifecycle
+just test-examples
+just test-examples nico-local/scout-lifecycle
+```
+
+The definition check validates either the complete catalog or one selected
+test without executing it. Required CI checks the complete catalog. The
+separate **Example tests** workflow executes all tests after every push to
+`main`; manual dispatch may select one test key. These example contracts are
+supplemental and do not become core release gates.
+
 After publication, the workflow creates one default L1 job for each of Debian
 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2. At most three of
 these five jobs run concurrently.
@@ -79,8 +98,9 @@ just check-ci
 That gate begins with the canonical Go formatting and Apache-2.0 header
 contracts, then runs the internal, recovery, vet, and build checks. The GitHub
 workflow keeps the build and unit tests in one required job, runs the
-formatting, recovery, static-analysis, and repository checks in parallel, and
-joins those parallel results into a second required job.
+formatting, recovery, static-analysis, and repository checks in parallel,
+validates example test definitions without executing them, and joins those
+parallel results into a second required job.
 
 The race suite takes approximately eight minutes and is not a pull-request or
 merge-queue gate. The separate **Race tests** workflow runs `just test-race`
