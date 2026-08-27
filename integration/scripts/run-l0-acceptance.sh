@@ -26,15 +26,20 @@ readonly RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 readonly HOST_REFERENCE="${RUNNER_OS:-linux}/${RUNNER_ARCH:-$(uname -m)}"
 readonly ACCELERATION="$(host_acceleration)"
 
-install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR" "$RUN_ROOT/runtime"
-export XDG_RUNTIME_DIR="$RUN_ROOT/runtime"
-"$VM_BINARY" version --format json >"$VM_VERSION_FILE"
+install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR"
+RUNTIME_ROOT="$(create_vm_runtime_directory)"
+readonly RUNTIME_ROOT
+export XDG_RUNTIME_DIR="$RUNTIME_ROOT"
 
 finalize_run() {
   local status=$?
   local result=passed
   trap - EXIT
   stop_vm_daemon
+  if ! remove_vm_runtime_directory "$RUNTIME_ROOT"; then
+    printf 'Failed to remove L0 VM runtime directory.\n' >&2
+    status=1
+  fi
   if [[ "$status" != 0 ]]; then
     result=failed
   fi
@@ -55,6 +60,8 @@ finalize_run() {
   exit "$status"
 }
 trap finalize_run EXIT
+
+"$VM_BINARY" version --format json >"$VM_VERSION_FILE"
 
 record_result() {
   local test=$1 started_at=$2 finished_at=$3 result=$4 failed_phase=$5 cleanup_result=$6
