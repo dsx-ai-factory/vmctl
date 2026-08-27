@@ -23,7 +23,7 @@ variable "vm_ssh_private_key_file" {
 
 source "qemu" "integration_root" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/jammy/release/ubuntu-22.04-server-cloudimg-amd64.img"
-  iso_checksum         = "sha256:ff271290a23279ce764561dbe2e9c3ec29da899535b571a987c37b47970c2ad9"
+  iso_checksum         = "file:https://cloud-images.ubuntu.com/releases/jammy/release/SHA256SUMS"
   disk_image           = true
   headless             = true
   format               = "qcow2"

@@ -31,8 +31,10 @@ jobs:
         include:
           - image: ubuntu-26.04-amd64
             test: roots/ubuntu-26.04-amd64/boots
+            publish_digest: true
           - image: ubuntu-26.04-arm64
             test: roots/ubuntu-26.04-arm64/boots
+            publish_digest: false
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
       NVCR_USERNAME: $oauthtoken
@@ -83,7 +85,18 @@ jobs:
         run: just test-library "${{ matrix.test }}"
 
       - name: Publish reusable root
+        env:
+          VM_INTEGRATION_LIBRARY_DIGEST_FILE: ${{ matrix.publish_digest && format('{0}/ubuntu-26.04-amd64.manifest-digest', runner.temp) || '' }}
         run: just library-build "${{ matrix.image }}" push
+
+      - name: Retain AMD64 root manifest digest
+        if: matrix.publish_digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: library-root-amd64-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ubuntu-26.04-amd64.manifest-digest
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Log out of NVCR
         if: always()
@@ -102,6 +115,39 @@ jobs:
             "") ;;
             *) printf 'Refusing unsafe Docker-config cleanup: %s\n' "$DOCKER_CONFIG" >&2; exit 1 ;;
           esac
+
+  root-digest:
+    name: Resolve published AMD64 root digest
+    needs: root-build
+    runs-on: ubuntu-latest
+    outputs:
+      manifest_digest: ${{ steps.read-digest.outputs.manifest_digest }}
+    steps:
+      - name: Download AMD64 root manifest digest
+        uses: actions/download-artifact@v7
+        with:
+          name: library-root-amd64-manifest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/library-root-digest
+
+      - name: Validate AMD64 root manifest digest
+        id: read-digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest_file="$RUNNER_TEMP/library-root-digest/ubuntu-26.04-amd64.manifest-digest"
+          [[ -f "$digest_file" ]] || { printf 'Published AMD64 root digest is missing: %s\n' "$digest_file" >&2; exit 1; }
+          digest=$(tr -d '\n' <"$digest_file")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { printf 'Published AMD64 root digest is invalid: %s\n' "$digest" >&2; exit 1; }
+          printf 'manifest_digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+  functional-acceptance:
+    name: L0 functional acceptance
+    needs: root-digest
+    uses: ./.github/workflows/functional-acceptance.yml
+    with:
+      source_revision: ${{ github.sha }}
+      library_manifest_digest: ${{ needs.root-digest.outputs.manifest_digest }}
+    secrets: inherit
 
   image-build:
     name: Build and test library (${{ matrix.image }})

@@ -10,6 +10,11 @@ Each directory in this tree is an ordinary Packer image recipe built through
 resolves that name only from the selected local image catalog. It never builds,
 pulls, or searches for a missing parent automatically.
 
+The Ubuntu root recipes follow the release image and its adjacent upstream
+`SHA256SUMS` manifest together. Published roots are consumed by OCI manifest
+digest; capability and L0 acceptance builds therefore receive a local parent
+URL and checksum calculated by `vm`, rather than following a registry tag.
+
 Build the Ubuntu root before its capability images:
 
 ```sh
@@ -218,8 +223,9 @@ After all publications succeed, the separate `network-stack` composition case
 proves DHCP, NAT, PXE, DNS, and HTTP interoperability. These checks are library
 acceptance in `.github/workflows/library-acceptance.yml`, not core L0
 functional acceptance. The primary `getting-started` example and the core
-`simple-pxe` case may consume the recipes, but their own acceptance remains
-independently owned.
+`simple-pxe` case may consume the recipes. After the AMD64 root is published,
+the library workflow records its OCI manifest digest and passes it to the
+separately owned L0 workflow; L0 never selects the root through a mutable tag.
 
 Follow the [reusable-library roadmap](../TODO/reusable-image-build-components.md)
 for the remaining example migrations and publication decisions.

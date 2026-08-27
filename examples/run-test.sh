@@ -6,6 +6,28 @@ set -euo pipefail
 
 readonly EXAMPLES_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
+validate_image_checksums() {
+  local template checksum_line checksum_count=0
+  while IFS= read -r template; do
+    while IFS= read -r checksum_line; do
+      checksum_count=$((checksum_count + 1))
+      if [[ "$checksum_line" == *'var.vm_parent_checksum'* \
+          || "$checksum_line" == *'"file:https://'* ]]; then
+        continue
+      fi
+      printf 'Example Packer image uses a fixed external checksum: %s\n' \
+        "$template" >&2
+      printf '  checksum declaration: %s\n' "$checksum_line" >&2
+      printf '  hint: use the source-local checksum manifest or vm_parent_checksum\n' >&2
+      return 1
+    done < <(grep -E '^[[:space:]]*iso_checksum[[:space:]]*=' "$template" || true)
+  done < <(find "$EXAMPLES_DIR" -type f -name 'Image.pkr.hcl' -print | LC_ALL=C sort)
+  if (( checksum_count == 0 )); then
+    printf 'Example Packer image checksum declarations are missing.\n' >&2
+    return 1
+  fi
+}
+
 example_test_cases() {
   local script case_dir relative key
   while IFS= read -r script; do
@@ -48,6 +70,7 @@ validate_catalog() {
     printf 'No example tests were found under %s.\n' "$EXAMPLES_DIR" >&2
     return 1
   fi
+  validate_image_checksums
 }
 
 resolve_test() {

@@ -30,6 +30,69 @@ while IFS= read -r script; do
   bash -n "$script"
 done < <(find "$INTEGRATION_DIR" -type f -name '*.sh' -print | sort)
 
+checksum_count=0
+while IFS= read -r template; do
+  while IFS= read -r checksum_line; do
+    checksum_count=$((checksum_count + 1))
+    if [[ "$checksum_line" == *'var.vm_parent_checksum'* \
+        || "$checksum_line" == *'"file:https://'* ]]; then
+      continue
+    fi
+    printf 'Integration Packer image uses a fixed external checksum: %s\n' \
+      "$template" >&2
+    printf '  checksum declaration: %s\n' "$checksum_line" >&2
+    printf '  hint: use the source-local checksum manifest or vm_parent_checksum\n' >&2
+    exit 1
+  done < <(grep -E '^[[:space:]]*iso_checksum[[:space:]]*=' "$template" || true)
+done < <(find "$INTEGRATION_DIR/roots" "$INTEGRATION_DIR/bases" \
+  "$INTEGRATION_DIR/tests" -type f -name 'Image.pkr.hcl' -print | sort)
+if (( checksum_count == 0 )); then
+  printf 'Integration Packer image checksum declarations are missing.\n' >&2
+  exit 1
+fi
+
+for template in \
+    "$INTEGRATION_DIR/tests/power-control/images/node/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/tests/dynamic-network-attachments/images/node/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/tests/network-pairing/images/node/Image.pkr.hcl"; do
+  for contract in \
+      'vm_from = "library/ubuntu-26.04-amd64"' \
+      'iso_url[[:space:]]*=[[:space:]]*var.vm_parent_url' \
+      'iso_checksum[[:space:]]*=[[:space:]]*var.vm_parent_checksum' \
+      'use_backing_file[[:space:]]*=[[:space:]]*true' \
+      'skip_compaction[[:space:]]*=[[:space:]]*true'; do
+    if grep -Eq "$contract" "$template"; then
+      continue
+    fi
+    printf 'L0 image does not derive from the reusable AMD64 root: %s\n' \
+      "$template" >&2
+    printf '  missing requirement: %s\n' "$contract" >&2
+    exit 1
+  done
+done
+
+for setup in simple-pxe power-control dynamic-network-attachments \
+    stack-network-link network-pairing; do
+  setup_script="$INTEGRATION_DIR/tests/$setup/setup.sh"
+  if grep -Fq 'pull_amd64_library_root' "$setup_script"; then
+    continue
+  fi
+  printf 'L0 setup does not pull the digest-pinned reusable AMD64 root: %s\n' \
+    "$setup_script" >&2
+  exit 1
+done
+
+for contract in \
+    'VM_INTEGRATION_LIBRARY_ROOT_DIGEST' \
+    'library/ubuntu-26.04-amd64@%s' \
+    'image pull'; do
+  if grep -Fq -- "$contract" "$INTEGRATION_DIR/scripts/lib.sh"; then
+    continue
+  fi
+  printf 'Reusable AMD64 root pull contract is missing: %s\n' "$contract" >&2
+  exit 1
+done
+
 retention_line=$(grep -nF 'Retaining failed %s topology in %s' \
   "$INTEGRATION_DIR/scripts/run-l0-acceptance.sh" | cut -d: -f1 || true)
 destroy_line=$(grep -nF '"$test_dir/destroy.sh"' \

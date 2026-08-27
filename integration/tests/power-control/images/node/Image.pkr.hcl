@@ -25,13 +25,23 @@ variable "bmc_virsh_binary" {
   type = string
 }
 
+locals {
+  vm_from = "library/ubuntu-26.04-amd64"
+}
+
+variable "vm_parent_url" { type = string }
+variable "vm_parent_checksum" { type = string }
+variable "vm_parent_virtual_size_bytes" { type = string }
+
 source "qemu" "node" {
-  iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
-  iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
   disk_image           = true
   headless             = true
   format               = "qcow2"
-  disk_size            = "4G"
+  use_backing_file     = true
+  skip_compaction      = true
+  disk_size            = "8G"
   output_directory     = "output/node"
   vm_name              = "node.qcow2"
   memory               = 1024

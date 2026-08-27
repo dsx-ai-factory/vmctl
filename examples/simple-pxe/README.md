@@ -42,6 +42,7 @@ processes remain unprivileged inside a per-user network namespace.
 vm --state-dir .state shell workload
 ```
 
-The Ubuntu checksums are pinned to the released artifacts visible on
-2026-08-13. If Canonical changes a release alias, the build intentionally fails
-checksum verification until the URL and checksum are reviewed together.
+Ubuntu cloud-image builds resolve the digest from Canonical's `SHA256SUMS`
+manifest beside the selected release image. The live-server ISO used as a PXE
+payload remains pinned to the reviewed release digest recorded in
+`SOURCES.md`.
