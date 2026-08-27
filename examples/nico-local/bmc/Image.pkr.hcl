@@ -27,7 +27,43 @@ variable "vm_ssh_private_key_file" {
 
 variable "nico_bmc_image" {
   type    = string
-  default = "10.0.2.2:5000/nico/bmc-mock:nico-local"
+  default = "10.0.2.2:5000/nico/bmc-mock:nico-local-cefabca687c5-vm1"
+}
+
+variable "nico_dpu_bmc_firmware" {
+  type    = string
+  default = "BF-25.10-20"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_./,:=@-]+$", var.nico_dpu_bmc_firmware))
+    error_message = "The nico_dpu_bmc_firmware value must be a non-empty firmware version without whitespace or shell metacharacters."
+  }
+}
+
+variable "nico_dpu_uefi_firmware" {
+  type    = string
+  default = "4.13.2-12-g943a91640d"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_./,:=@-]+$", var.nico_dpu_uefi_firmware))
+    error_message = "The nico_dpu_uefi_firmware value must be a non-empty firmware version without whitespace or shell metacharacters."
+  }
+}
+
+variable "nico_dpu_cec_firmware" {
+  type    = string
+  default = "00.02.0195.0000_n02"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_./,:=@-]+$", var.nico_dpu_cec_firmware))
+    error_message = "The nico_dpu_cec_firmware value must be a non-empty firmware version without whitespace or shell metacharacters."
+  }
+}
+
+variable "nico_dpu_nic_firmware" {
+  type    = string
+  default = "32.47.2682"
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_./,:=@-]+$", var.nico_dpu_nic_firmware))
+    error_message = "The nico_dpu_nic_firmware value must be a non-empty firmware version without whitespace or shell metacharacters."
+  }
 }
 
 variable "vm_parent_url" { type = string }
@@ -78,6 +114,10 @@ build {
       BMC_MOCK_IMAGE='${var.nico_bmc_image}'
       BMC_HARDWARE_PROFILE='hpe_proliant_dl380a_gen11'
       BMC_DPU_COUNT='1'
+      BMC_DPU_BMC_FIRMWARE='${var.nico_dpu_bmc_firmware}'
+      BMC_DPU_UEFI_FIRMWARE='${var.nico_dpu_uefi_firmware}'
+      BMC_DPU_CEC_FIRMWARE='${var.nico_dpu_cec_firmware}'
+      BMC_DPU_NIC_FIRMWARE='${var.nico_dpu_nic_firmware}'
     ENVIRONMENT
   }
   provisioner "file" {

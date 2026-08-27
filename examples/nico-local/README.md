@@ -31,10 +31,12 @@ tenant VLAN/VNI behavior.
 
 ## What really runs, and what is fake
 
-The BMC VMs run NICo's real `bmc-mock` Redfish simulator. The DPU VMs run the
-real ARM64 `forge-scout` binary plus `dpu-agent` and `forge-dhcp-server`
-containers built from the pinned NICo source. Hosts and BMCs remain native
-x86_64/KVM guests. Each DPU is an arm64
+The BMC VMs run NVIDIA's public `bmc-mock` Redfish simulator from the exact
+commit and readable downstream firmware patch owned under
+[`library/bmc/bmc-mock`](../../library/bmc/bmc-mock). The DPU VMs run the real
+ARM64 `forge-scout` binary plus `dpu-agent` and `forge-dhcp-server` containers
+built from the pinned NICo source. Hosts and BMCs remain native x86_64/KVM
+guests. Each DPU is an arm64
 guest under QEMU TCG, matching the architecture NICo expects from a real
 BlueField while keeping the lab usable on an x86_64 workstation.
 
@@ -62,11 +64,11 @@ The simulated boundaries are below the production NICo services:
   agent process enrolls and reconciles the DPU;
 - the official ARM64 `forge-scout` performs NICo's controller-selected DPU
   discovery action and reports `DiscoveryCompleted` before that agent starts;
-- the reusable [`library/bmc`](../../library/bmc) layer packages the real
-  `bmc-mock` service and a narrow Go virsh shim that calls the repository-built
-  `vm daemon` over host vsock; the daemon authenticates each BMC by its
-  kernel-reported CID and resolves the paired host or DPU from a durable
-  `power_target` binding;
+- the reusable [`library/bmc`](../../library/bmc) layer packages the `bmc-mock`
+  service, its exact public source pin and small firmware-configuration patch,
+  and a narrow Go virsh shim that calls the repository-built `vm daemon` over
+  host vsock; the daemon authenticates each BMC by its kernel-reported CID and
+  resolves the paired host or DPU from a durable `power_target` binding;
 - Open vSwitch stands in for HBN and an ASIC dataplane;
 - a DPU-image tmpfiles declaration supplies the real agent's writable
   `/var/lib/hbn` file layout;
@@ -103,10 +105,11 @@ uses the guest's real arm64 architecture plus its BlueField board name to
 classify it as a DPU. The manufacturer enables BlueField VPD collection through
 the small modeled `flint` resource. The product normalizes the board and
 chassis serials, and all three serial values derive the same stable DPU identity
-that NICo Site Explorer predicted from Redfish. This needs no NICo code patch,
-platform override, or discovery proxy. The real agent inventories the QEMU
-devices; the synthetic BF3 compatibility inventory remains an explicit
-agent-side input for firmware readiness after the behavioral DPU OS starts.
+that NICo Site Explorer predicted from Redfish. This needs no agent or
+controller patch, platform override, or discovery proxy. The real agent
+inventories the QEMU devices; the synthetic BF3 compatibility inventory
+remains an explicit agent-side input for firmware readiness after the
+behavioral DPU OS starts.
 
 The generated agent configuration sets HBN `skip-reload = true`: the real
 agent still emits the same NVUE requests but does not invoke BlueField
@@ -358,7 +361,8 @@ newer, Docker Buildx, a registry on host port 5000, MicroK8s, Multus, Go, Rust,
 `jq`, `just`, `make`, and roughly 20 GiB of available RAM. The two Go DPU shims
 are maintained in this repository under `library/dpu/shims`; no sibling shim
 checkout is required. The NICo source tree is still required for its mkosi
-qcow-imager profile, `bmc-mock`, and agent packaging files.
+qcow-imager profile and agent packaging files. `bmc-mock` is fetched from the
+separately pinned public commit and archive digest in `library/bmc/bmc-mock`.
 If that checkout has unpopulated vendor submodules, the artifact builder uses
 a populated sibling `infra-controller` checkout, or the path named by
 `NICO_LOCAL_PXE_VENDOR_SOURCE`, for the mkosi tool tree only.
@@ -406,7 +410,7 @@ cross-build container:
 The individual example commands are:
 
 ```sh
-./examples/nico-local/build-bmc-mock.sh /path/to/infra-controller
+./examples/nico-local/build-bmc-mock.sh
 ./examples/nico-local/build-arm64-nico.sh /path/to/infra-controller
 ./examples/nico-local/build-dpu-agent.sh /path/to/infra-controller
 ./examples/nico-local/build-dhcp-server.sh /path/to/infra-controller
@@ -422,10 +426,14 @@ openssl x509 -in .state/nico-local-inputs/forge-root.pem -checkend 0 -noout
 export PKR_VAR_nico_forge_root_ca=.state/nico-local-inputs/forge-root.pem
 export PKR_VAR_nico_scout_binary=/path/to/infra-controller/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout
 
-export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local
+export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local-cefabca687c5-vm1
 export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
 export NICO_LOCAL_DHCP_SERVER_IMAGE=10.0.2.2:5000/nico/forge-dhcp-server:nico-local
 export PKR_VAR_nico_bmc_image="$NICO_LOCAL_BMC_IMAGE"
+export PKR_VAR_nico_dpu_bmc_firmware=BF-25.10-20
+export PKR_VAR_nico_dpu_uefi_firmware=4.13.2-12-g943a91640d
+export PKR_VAR_nico_dpu_cec_firmware=00.02.0195.0000_n02
+export PKR_VAR_nico_dpu_nic_firmware=32.47.2682
 export PKR_VAR_nico_dpu_agent_image="$NICO_LOCAL_DPU_AGENT_IMAGE"
 export PKR_VAR_nico_dhcp_server_image="$NICO_LOCAL_DHCP_SERVER_IMAGE"
 vm setup
@@ -613,7 +621,7 @@ exports, and private dataplane links.
 ## Validate real Redfish power control
 
 NICo continues to address the ordinary HTTPS Redfish endpoint on each BMC VM.
-The real `bmc-mock` authenticates and validates the reset, then invokes the
+The pinned `bmc-mock` authenticates and validates the reset, then invokes the
 library-owned virsh shim. The shim sends only the allowlisted action over
 vsock. `vm daemon` derives the paired target from the calling BMC VM's CID and
 durable `power_target` relationship; the guest never selects a target. A

@@ -10,7 +10,9 @@ VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
-NICO_LOCAL_BMC_TAG=${NICO_LOCAL_BMC_TAG:-nico-local}
+. "$repo_root/library/bmc/bmc-mock/source.env"
+BMC_MOCK_SHORT_COMMIT=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
+NICO_LOCAL_BMC_TAG=${NICO_LOCAL_BMC_TAG:-nico-local-$BMC_MOCK_SHORT_COMMIT-vm$BMC_MOCK_DOWNSTREAM_REVISION}
 NICO_LOCAL_DPU_AGENT_TAG=${NICO_LOCAL_DPU_AGENT_TAG:-nico-local}
 NICO_LOCAL_DHCP_SERVER_TAG=${NICO_LOCAL_DHCP_SERVER_TAG:-nico-local}
 export NICO_LOCAL_BMC_TAG
@@ -78,7 +80,7 @@ export PKR_VAR_nico_scout_binary="$infra_source/target-arm64-local/aarch64-unkno
 if ! curl -fsS \
   -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
   "http://127.0.0.1:5000/v2/nico/bmc-mock/manifests/$NICO_LOCAL_BMC_TAG" >/dev/null 2>&1; then
-  "$example_dir/build-bmc-mock.sh" "$infra_source"
+  "$example_dir/build-bmc-mock.sh"
 fi
 
 if ! registry_has_architecture nico/forge-dhcp-server "$NICO_LOCAL_DHCP_SERVER_TAG" arm64; then

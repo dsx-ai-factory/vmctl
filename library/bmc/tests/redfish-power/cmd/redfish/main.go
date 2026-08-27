@@ -49,6 +49,10 @@ type config struct {
 	libvirtDomain   string
 	libvirtURI      string
 	virshPath       string
+	dpuBMCFirmware  string
+	dpuUEFIFirmware string
+	dpuCECFirmware  string
+	dpuNICFirmware  string
 }
 
 type redfishHandler struct {
@@ -121,6 +125,10 @@ func parseConfig(arguments []string) (config, error) {
 	flags.StringVar(&settings.libvirtDomain, "libvirt-domain", "", "power target")
 	flags.StringVar(&settings.libvirtURI, "libvirt-uri", "", "libvirt-compatible URI")
 	flags.StringVar(&settings.virshPath, "virsh-path", "", "virsh-compatible executable")
+	flags.StringVar(&settings.dpuBMCFirmware, "dpu-bmc-firmware", "", "DPU BMC firmware")
+	flags.StringVar(&settings.dpuUEFIFirmware, "dpu-uefi-firmware", "", "DPU UEFI firmware")
+	flags.StringVar(&settings.dpuCECFirmware, "dpu-cec-firmware", "", "DPU CEC firmware")
+	flags.StringVar(&settings.dpuNICFirmware, "dpu-nic-firmware", "", "DPU NIC firmware")
 	if err := flags.Parse(arguments); err != nil {
 		return config{}, fmt.Errorf("parse bmc-mock arguments: %w", err)
 	}
@@ -147,6 +155,9 @@ func parseConfig(arguments []string) (config, error) {
 	}
 	if settings.virshPath != "/usr/local/libexec/vm-bmc-virsh" {
 		return config{}, fmt.Errorf("invalid bmc-mock virsh path: %q", settings.virshPath)
+	}
+	if settings.dpuBMCFirmware == "" || settings.dpuUEFIFirmware == "" || settings.dpuCECFirmware == "" || settings.dpuNICFirmware == "" {
+		return config{}, errors.New("bmc-mock DPU firmware versions are required")
 	}
 	return settings, nil
 }

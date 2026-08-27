@@ -154,12 +154,19 @@ func TestParseBMCMockArguments(t *testing.T) {
 		"--libvirt-domain", "power-target",
 		"--libvirt-uri", "vm:///system",
 		"--virsh-path", "/usr/local/libexec/vm-bmc-virsh",
+		"--dpu-bmc-firmware", "BF-test-bmc",
+		"--dpu-uefi-firmware", "BF-test-uefi",
+		"--dpu-cec-firmware", "BF-test-cec",
+		"--dpu-nic-firmware", "BF-test-nic",
 	})
 	if err != nil {
 		t.Fatalf("parse config: %v", err)
 	}
 	if settings.port != 443 || settings.hardwareProfile != "generic_ami" || settings.instanceIndex != 1 {
 		t.Fatalf("config = %#v", settings)
+	}
+	if settings.dpuBMCFirmware != "BF-test-bmc" || settings.dpuNICFirmware != "BF-test-nic" {
+		t.Fatalf("firmware config = %#v", settings)
 	}
 }
 
@@ -174,6 +181,10 @@ func TestParseBMCMockArgumentsRejectsWrongBackend(t *testing.T) {
 		"--libvirt-domain", "power-target",
 		"--libvirt-uri", "vm:///system",
 		"--virsh-path", "/usr/local/libexec/vm-bmc-virsh",
+		"--dpu-bmc-firmware", "BF-test-bmc",
+		"--dpu-uefi-firmware", "BF-test-uefi",
+		"--dpu-cec-firmware", "BF-test-cec",
+		"--dpu-nic-firmware", "BF-test-nic",
 	})
 	if err == nil || !strings.Contains(err.Error(), "state backend") {
 		t.Fatalf("error = %v, want state backend rejection", err)

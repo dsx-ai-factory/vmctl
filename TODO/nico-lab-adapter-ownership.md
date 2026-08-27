@@ -51,8 +51,9 @@ release.
   the existing vm daemon guest protocol.
 - Reimplementing NICo discovery, Redfish, DPU enrollment, HBN, NVUE, Flint, or
   DHCP behavior.
-- Patching infra-controller, writing NICo databases directly, or inventing
-  managed-machine records outside public NICo APIs.
+- Patching NICo host-lifecycle or controller code, writing NICo databases
+  directly, or inventing managed-machine records outside public NICo APIs. The
+  separately owned pinned `bmc-mock` firmware patch does not expand this plan.
 - Hiding a prebuilt adapter binary in this repository.
 - Adding adapter paths or versions to the vm stack YAML schema.
 
