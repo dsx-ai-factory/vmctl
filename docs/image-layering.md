@@ -112,7 +112,7 @@ arguments have no durable request record. The resulting disk bytes always
 contribute to the immutable artifact digest.
 
 The checked-in [`library`](../library/README.md) demonstrates explicit root and
-capability build order with Ubuntu, BMC, DHCP, DPU, NAT, and PXE images. The
+capability build order with Ubuntu, BMC, DHCP, DPU, NAT, NICo, and PXE images. The
 amd64 BMC layer contains Podman, inert `bmc-mock` service packaging, and the
 virsh-to-vmd Go power shim. The arm64 DPU layer contains Podman, Open vSwitch,
 TLS tooling, TPM2 userspace libraries,

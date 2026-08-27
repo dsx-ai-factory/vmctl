@@ -19,8 +19,8 @@ this example's accepted boundary.
 
 ## Production components
 
-The lab runs NICo's real `bmc-mock`, `forge-dpu-agent`, and
-`forge-dhcp-server` components. Its QEMU hosts currently use the narrower
+The lab runs NICo's real `bmc-mock`, ARM64 `forge-scout`, `forge-dpu-agent`,
+and `forge-dhcp-server` components. Its QEMU hosts currently use the narrower
 disk-based lifecycle adapter documented by the example rather than booting
 NICo's production host Scout artifact. NICo remains authoritative for
 discovery, machine identity, lifecycle, VPC allocation, and VNI selection. The
@@ -54,6 +54,18 @@ the writable HBN layout. A deployment-derived child still owns its live site
 trust, OCI payload references, credentials, control-plane defaults, topology,
 and decision to enable those services.
 
+That child builds and installs the official ARM64 `forge-scout`, runs the
+controller-selected discovery action once after its network, hardware shim,
+and DHCP service are ready, and prevents `forge-dpu-agent` from starting until
+Scout succeeds. The agent init-container remains responsible for its hardware
+snapshot and bootstrap CA; it is not a substitute for Scout's
+`DiscoveryCompleted` transition.
+
+The independent reusable `library/nico` image supplies a single-node
+MicroK8s target for NICo deployment. Its cluster identity and administrator
+credentials are generated on first boot and no NICo workload, site secret, or
+registry credential is stored in the reusable artifact.
+
 The independent reusable `library/bmc` guest layer installs NICo's real
 `bmc-mock` service packaging and the image-only `vm-bmc-virsh` Go shim. The
 shim implements only `domstate`, `start`, `shutdown`, `destroy`, `reboot`, and
@@ -65,7 +77,8 @@ suspend, resume, and NMI are rejected rather than simulated.
 ## Acceptance
 
 The recorded checks prove that all twelve VMs and their network attachments
-exist, the real DPU agents enroll, authenticated Redfish restarts reach the
+exist, the real DPU Scouts complete discovery, the agents enroll,
+authenticated Redfish restarts reach the
 paired QEMU processes, and a two-host VPC permits hosts 1 and 2 while isolating
 host 3. Detailed build, provisioning, verification, and cleanup commands stay
 with the [example README](../examples/nico-local/README.md).
