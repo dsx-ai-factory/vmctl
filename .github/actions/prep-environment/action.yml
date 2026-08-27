@@ -19,26 +19,16 @@ runs:
           --development \
           --user-id "$(id -u)"
 
-    - name: Verify VM device access
+    - name: Verify complete VM host
+      shell: bash
+      run: build/bin/vm doctor
+
+    - name: Verify optional KVM access
       shell: bash
       run: |
         set -euo pipefail
-
-        device=/dev/vhost-vsock
-        if [[ ! -c "$device" ]]; then
-          echo "required VM device is unavailable: $device" >&2
-          exit 1
-        fi
-        if [[ ! -r "$device" || ! -w "$device" ]]; then
-          echo "current user cannot access required VM device: $device" >&2
-          exit 1
-        fi
 
         if [[ -c /dev/kvm && (! -r /dev/kvm || ! -w /dev/kvm) ]]; then
           echo "current user cannot access available VM device: /dev/kvm" >&2
           exit 1
         fi
-
-    - name: Verify complete VM host
-      shell: bash
-      run: build/bin/vm doctor

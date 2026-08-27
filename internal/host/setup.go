@@ -35,6 +35,8 @@ var BuildPackages = []string{"xorriso", "qemu-user-static", "gcc-aarch64-linux-g
 const (
 	appArmorABI4Path        = "/etc/apparmor.d/abi/4.0"
 	appArmorRestrictionPath = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+	deviceACLRulePathFormat = "/etc/udev/rules.d/99-vm-device-acl-%d.rules"
+	legacyACLRulePathFormat = "/etc/udev/rules.d/70-vm-uaccess-%d.rules"
 )
 
 type SetupOptions struct {
@@ -485,11 +487,16 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		}
 	}
 	rule := strings.ReplaceAll(udevRule, "@VM_UID@", strconv.Itoa(uid))
-	rulePath := fmt.Sprintf("/etc/udev/rules.d/70-vm-uaccess-%d.rules", uid)
+	rulePath := fmt.Sprintf(deviceACLRulePathFormat, uid)
 	if err := m.installFile(ctx, "install udev device ACL rule", rulePath, []byte(rule), 0o644); err != nil {
 		return hostPathError("device ACL rule could not be installed", rulePath, err)
 	}
-	if err := m.udev().ReloadRules(ctx); err != nil {
+	legacyRulePath := fmt.Sprintf(legacyACLRulePathFormat, uid)
+	if err := m.removeFile(ctx, "remove obsolete udev device ACL rule", legacyRulePath); err != nil {
+		return hostPathError("obsolete device ACL rule could not be removed", legacyRulePath, err)
+	}
+	udev := m.udev()
+	if err := udev.ReloadRules(ctx); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "udev rules could not be reloaded", Fields: []diagnostic.Field{{Label: "stage", Value: "reload device rules"}}, Hint: "inspect udev and retry", Cause: err}
 	}
 	modules := m.modules()
@@ -501,6 +508,9 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 		if err := modules.Load(ctx, "vhost_vsock"); err != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "required kernel module could not be loaded", Fields: []diagnostic.Field{{Label: "module", Value: "vhost_vsock"}}, Hint: "inspect kernel module availability and retry", Cause: err}
 		}
+	}
+	if err := udev.Settle(ctx); err != nil {
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "udev device events did not settle", Fields: []diagnostic.Field{{Label: "stage", Value: "wait for device rules"}}, Hint: "inspect udev and retry host setup", Cause: err}
 	}
 	var devices []string
 	for _, path := range []string{"/dev/kvm", "/dev/vhost-vsock"} {
@@ -519,19 +529,28 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 				summary := "VM device access could not be granted"
 				fields := []diagnostic.Field{{Label: "user ID", Value: strconv.Itoa(uid)}, {Label: "stage", Value: "apply device ACLs"}}
 				hint := "inspect device ownership and ACL support before retrying"
+				var aclErr *toolacl.Error
+				errors.As(err, &aclErr)
 				if errors.Is(err, toolacl.ErrRetry) {
-					var aclErr *toolacl.Error
-					if errors.As(err, &aclErr) && aclErr.Reason != "" {
+					if aclErr != nil && aclErr.Reason != "" {
 						fields = append(fields, diagnostic.Field{Label: "reason", Value: aclErr.Reason})
 					}
 				}
 				switch {
 				case diagnostic.IsPrimary(err, toolacl.ErrExecutableNotFound):
 					code = diagnostic.CodeUnavailable
-					hint = "install the acl package, which provides setfacl, and retry"
+					if aclErr != nil && aclErr.Operation == toolacl.OperationVerifyReadWrite {
+						hint = "install the acl package, which provides getfacl, and retry"
+					} else {
+						hint = "install the acl package, which provides setfacl, and retry"
+					}
 				case diagnostic.IsPrimary(err, toolacl.ErrInvalidInstallation):
 					code = diagnostic.CodeUnavailable
-					hint = "reinstall the acl package, which provides setfacl, and retry"
+					if aclErr != nil && aclErr.Operation == toolacl.OperationVerifyReadWrite {
+						hint = "reinstall the acl package, which provides getfacl, and retry"
+					} else {
+						hint = "reinstall the acl package, which provides setfacl, and retry"
+					}
 				case diagnostic.IsPrimary(err, toolacl.ErrContextCanceled):
 					code = diagnostic.CodeUnavailable
 					summary = "device ACL application was canceled before it started"
@@ -559,6 +578,11 @@ func (m *SetupManager) Setup(ctx context.Context, options SetupOptions) error {
 					code = diagnostic.CodeUnavailable
 					summary = "this host OS isn't supported"
 					hint = ""
+				case diagnostic.IsPrimary(err, toolacl.ErrVerificationFailed):
+					code = diagnostic.CodeUnavailable
+					summary = "VM device access could not be verified"
+					fields[1].Value = "verify device ACLs"
+					hint = "inspect udev device rules and ACL support before retrying"
 				case diagnostic.IsPrimary(err, toolacl.ErrLocalResource):
 					code = diagnostic.CodeUnavailable
 					summary = "a local host resource failed"
@@ -661,7 +685,7 @@ func (m *SetupManager) writeSetupPolicies(profilePath string, appArmorABI4Availa
 			return err
 		}
 	}
-	return m.write("Device rule: /etc/udev/rules.d/70-vm-uaccess-%d.rules\n", uid)
+	return m.write("Device rule: "+deviceACLRulePathFormat+"\n", uid)
 }
 
 func (m *SetupManager) warn(summary string, err error) {
@@ -906,6 +930,6 @@ profile %s "%s" flags=(unconfined) {
 }
 
 const udevRule = `# QEMU opens these devices after entering vm's one-ID user namespace.
-ACTION=="add|change", SUBSYSTEM=="misc", KERNEL=="kvm", TAG+="uaccess", RUN+="/usr/bin/setfacl -m u:@VM_UID@:rw $env{DEVNAME}"
-ACTION=="add|change", SUBSYSTEM=="misc", KERNEL=="vhost-vsock", TAG+="uaccess", RUN+="/usr/bin/setfacl -m u:@VM_UID@:rw $env{DEVNAME}"
+ACTION=="add|change", SUBSYSTEM=="misc", KERNEL=="kvm", RUN+="/usr/bin/setfacl -m u:@VM_UID@:rw $env{DEVNAME}"
+ACTION=="add|change", SUBSYSTEM=="misc", KERNEL=="vhost-vsock", RUN+="/usr/bin/setfacl -m u:@VM_UID@:rw $env{DEVNAME}"
 `
