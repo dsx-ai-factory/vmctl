@@ -25,7 +25,8 @@ check_action_contract() {
     '--skip-deps \'
     '--user-id "$(id -u)"'
     'run: build/bin/vm doctor'
-    'if [[ -c /dev/kvm && (! -r /dev/kvm || ! -w /dev/kvm) ]]; then'
+    'if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then'
+    'KVM is unavailable or inaccessible; VM workloads will use QEMU TCG.'
   )
 
   if [[ ! -f "$PREP_ACTION" ]]; then
@@ -197,6 +198,24 @@ if rg -n 'TCG is not accepted|requires read-write access to /dev/kvm|for device 
     "$L0_WORKFLOW"; then
   printf 'L0 workflow incorrectly requires KVM acceleration.\n' >&2
   printf '  hint: let vm use QEMU TCG when the L0 host has no usable KVM device\n' >&2
+  exit 1
+fi
+
+for contract in \
+    'for device in /dev/vhost-vsock /dev/net/tun; do' \
+    'L1 compatibility will use QEMU TCG.'; do
+  if grep -Fq -- "$contract" "$L1_WORKFLOW"; then
+    continue
+  fi
+  printf 'L1 workflow does not preserve its TCG fallback contract.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  printf '  hint: require the host devices used by compatibility without requiring KVM\n' >&2
+  exit 1
+done
+if rg -n -- 'Require KVM|requires (read-write access to )?/dev/kvm|for device in /dev/kvm|! -[crw] /dev/kvm' \
+    "$PREP_ACTION" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
+  printf 'VM acceptance CI incorrectly requires KVM acceleration.\n' >&2
+  printf '  hint: use KVM when it is usable and otherwise allow QEMU TCG\n' >&2
   exit 1
 fi
 

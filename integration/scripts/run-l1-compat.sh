@@ -34,6 +34,7 @@ readonly RESULTS_DIR="$RUN_ROOT/results"
 readonly VM_VERSION_FILE="$RUN_ROOT/vm-version.json"
 readonly SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-unknown}"
 readonly RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+readonly ACCELERATION="$(host_acceleration)"
 
 install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR"
 "$VM_BINARY" version --format json >"$VM_VERSION_FILE"
@@ -64,6 +65,8 @@ finalize_run() {
 }
 trap finalize_run EXIT
 
+printf 'L1 host acceleration: %s\n' "$ACCELERATION"
+
 record_result() {
   local base=$1 base_reference=$2 image_identity=$3 started_at=$4
   local finished_at=$5 result=$6 failed_phase=$7 cleanup_result=$8
@@ -77,7 +80,7 @@ record_result() {
     --image-identity "$image_identity" \
     --test host-compatibility \
     --topology l1-compatibility \
-    --acceleration kvm \
+    --acceleration "$ACCELERATION" \
     --started-at "$started_at" \
     --finished-at "$finished_at" \
     --result "$result" \

@@ -108,7 +108,9 @@ just --justfile integration/Justfile build
 
 All image builds and L1 lifecycle operations go through the repository-built
 `vm` CLI. The launcher container supplies a reproducible non-root tool
-environment; it does not change the suite boundary.
+environment; it does not change the suite boundary. KVM accelerates the L1
+guest when the host exposes a usable device; otherwise the same compatibility
+sequence runs with QEMU TCG.
 
 ## Focused cases outside the default suites
 
@@ -133,7 +135,7 @@ Per-run logs and result manifests are written under
 under `integration/.state/<run-id>/`. Each workflow uploads the corresponding
 `results/` directory before deleting its exact per-run work and state roots.
 
-L0 records use topology `l0-host` and report the detected `kvm` or `tcg`
-acceleration. L1 records use topology `l1-compatibility` and acceleration
-`kvm`. Manifests record the source revision and `vm version --format json`
-output used by the run.
+L0 records use topology `l0-host` and L1 records use topology
+`l1-compatibility`. Both report the detected `kvm` or `tcg` acceleration.
+Manifests record the source revision and `vm version --format json` output used
+by the run.
