@@ -6,8 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 # Release process
 
 Only the exact tagged revision is eligible for release. Core release gates are
-host-safe unit, recovery, race, gosec, vet, Staticcheck, and build checks. NICo
-and every other example are supplemental and cannot block the release.
+formatting, host-safe unit, recovery, race, gosec, vet, Staticcheck, and build
+checks. NICo and every other example are supplemental and cannot block the
+release.
 
 The release describes `vm` as local-first lab infrastructure. It must preserve
 the documented host-local ownership model and two-host network-pairing
