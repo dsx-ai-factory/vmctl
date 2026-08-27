@@ -81,9 +81,9 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
-      - name: Authorize repository binary
+      - name: Prepare VM environment
         if: steps.changes.outputs.rebuild == 'true'
-        run: just setup-dev
+        uses: ./.github/actions/prep-environment
 
       - name: Isolate Docker credentials
         if: steps.changes.outputs.rebuild == 'true'
@@ -225,8 +225,8 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
-      - name: Authorize repository binary
-        run: just setup-dev
+      - name: Prepare VM environment
+        uses: ./.github/actions/prep-environment
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
