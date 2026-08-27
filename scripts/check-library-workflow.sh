@@ -15,9 +15,13 @@ check_action_contract() {
   local expected
   local -a expectations=(
     'run: just build'
+    'sudo build/bin/vm host deps \'
+    '--install \'
+    '--build-tools'
     'sudo build/bin/vm host setup \'
     '--apply \'
     '--development \'
+    '--skip-deps \'
     '--user-id "$(id -u)"'
     'run: build/bin/vm doctor'
     'if [[ -c /dev/kvm && (! -r /dev/kvm || ! -w /dev/kvm) ]]; then'
@@ -42,10 +46,10 @@ check_action_contract() {
     return 1
   done
 
-  if rg -n -- 'install-host-dependencies|host deps --install|--skip-deps' "$PREP_ACTION"; then
+  if rg -n -- 'install-host-dependencies' "$PREP_ACTION"; then
     printf 'VM environment preparation permits incomplete host setup\n' >&2
     printf '  action: %s\n' "$PREP_ACTION" >&2
-    printf '  hint: let vm host setup install its required dependencies before configuring host access\n' >&2
+    printf '  hint: install runtime and image-build dependencies through vm host deps before configuring host access\n' >&2
     return 1
   fi
 }

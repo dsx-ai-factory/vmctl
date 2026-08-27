@@ -11,12 +11,20 @@ runs:
       shell: bash
       run: just build
 
-    - name: Install and configure VM host
+    - name: Install VM host dependencies
+      shell: bash
+      run: |
+        sudo build/bin/vm host deps \
+          --install \
+          --build-tools
+
+    - name: Configure VM host
       shell: bash
       run: |
         sudo build/bin/vm host setup \
           --apply \
           --development \
+          --skip-deps \
           --user-id "$(id -u)"
 
     - name: Verify complete VM host
