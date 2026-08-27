@@ -30,7 +30,7 @@ policy, or ambient VM state.
 | Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
 | L0 functional acceptance | Real QEMU, Packer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | After each AMD64 library-root publication, including `main`, daily, and manual library runs |
-| L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One KVM-backed L1 VM per supported or qualified OS; no L2 guest or image build | `just test-compat <base>` | Every `main` push, daily from `main`, and manual dispatch |
+| L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One L1 VM per supported or qualified OS, using KVM when available and TCG otherwise; no L2 guest or image build | `just test-compat <base>` | Every `main` push, daily from `main`, and manual dispatch |
 | Full aggregate | Every host-safe test followed by direct-host L0 functional acceptance | Host-safe effects followed by the L0 boundary above | `just test-full` | Manual on a prepared amd64 host |
 | Reusable-library acceptance | Per-image boot and functional contracts plus explicit multi-image composition | Direct VM stacks on a dedicated runner; native KVM when available and TCG fallback where supported | `just test-library <key>` | Each library build and publication workflow |
 
@@ -130,8 +130,9 @@ add both statuses to the `main` branch ruleset; a workflow file creates checks
 but cannot by itself prevent a merge.
 The scheduled L0 and L1 workflows are deliberately not merge gates because
 they require assigned hardware and validate integrated system boundaries rather
-than deterministic pull-request behavior. L1 requires KVM; L0 accepts either
-KVM or TCG. The five L1 OS jobs also run for every commit pushed to `main`;
+than deterministic pull-request behavior. Both L0 and L1 use KVM when it is
+available and fall back to TCG when it is not. The five L1 OS jobs also run for
+every commit pushed to `main`;
 changes to their minimal image definitions rebuild and publish the rolling NVCR
 image set before compatibility runs. Library build and acceptance jobs publish
 and test their exact source revision. The AMD64 root publication gates L0 so

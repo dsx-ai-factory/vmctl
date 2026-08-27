@@ -85,15 +85,6 @@ jobs:
         if: steps.changes.outputs.rebuild == 'true'
         uses: ./.github/actions/prep-environment
 
-      - name: Require KVM for compatibility image builds
-        if: steps.changes.outputs.rebuild == 'true'
-        run: |
-          set -euo pipefail
-          if [[ ! -c /dev/kvm || ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            printf 'L1 compatibility image builds require read-write access to /dev/kvm.\n' >&2
-            exit 1
-          fi
-
       - name: Isolate Docker credentials
         if: steps.changes.outputs.rebuild == 'true'
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -187,15 +178,16 @@ jobs:
             printf 'L1 compatibility requires x86_64; observed %s.\n' "$(uname -m)" >&2
             exit 1
           fi
-          for device in /dev/kvm /dev/vhost-vsock /dev/net/tun; do
+          for device in /dev/vhost-vsock /dev/net/tun; do
             if [[ ! -c "$device" ]]; then
               printf 'L1 compatibility requires character device %s.\n' "$device" >&2
               exit 1
             fi
           done
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            printf 'L1 compatibility requires read-write access to /dev/kvm.\n' >&2
-            exit 1
+          if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+            printf 'L1 compatibility will use KVM acceleration.\n'
+          else
+            printf 'L1 compatibility will use QEMU TCG.\n'
           fi
           memory_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
           if [[ ! "$memory_kib" =~ ^[0-9]+$ ]] || (( memory_kib < 12 * 1024 * 1024 )); then

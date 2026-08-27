@@ -31,12 +31,13 @@ runs:
       shell: bash
       run: build/bin/vm doctor
 
-    - name: Verify optional KVM access
+    - name: Report optional KVM access
       shell: bash
       run: |
         set -euo pipefail
 
-        if [[ -c /dev/kvm && (! -r /dev/kvm || ! -w /dev/kvm) ]]; then
-          echo "current user cannot access available VM device: /dev/kvm" >&2
-          exit 1
+        if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+          printf 'KVM is usable; VM workloads may use hardware acceleration.\n'
+        else
+          printf 'KVM is unavailable or inaccessible; VM workloads will use QEMU TCG.\n'
         fi
