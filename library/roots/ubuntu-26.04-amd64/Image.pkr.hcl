@@ -28,7 +28,7 @@ variable "ubuntu_image_url" {
 
 variable "ubuntu_image_checksum" {
   type    = string
-  default = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
+  default = "file:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS"
 }
 
 source "qemu" "ubuntu" {
