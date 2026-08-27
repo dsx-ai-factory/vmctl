@@ -114,18 +114,32 @@ test-short: _require-go
 test: test-short _require-go
     go test -tags recoverytest ./...
 
-# List the available nested-L1 integration test keys.
+# List the available direct-host functional acceptance test keys.
 [group("test")]
-test-integration-list:
+test-acceptance-list:
     @just --justfile "{{ justfile_directory() }}/integration/Justfile" list-tests
 
-# Run one nested-L1 test key, or all default keys, across the selected bases.
+# Run one complex acceptance test, or all default tests, directly on this host.
 [group("test")]
-test-integration key:
+test-acceptance key:
     @if [[ "{{ key }}" == all ]]; then \
-        just --justfile "{{ justfile_directory() }}/integration/Justfile" run; \
+        just --justfile "{{ justfile_directory() }}/integration/Justfile" acceptance; \
     else \
-        VM_INTEGRATION_TESTS="{{ key }}" just --justfile "{{ justfile_directory() }}/integration/Justfile" run; \
+        VM_INTEGRATION_TESTS="{{ key }}" just --justfile "{{ justfile_directory() }}/integration/Justfile" acceptance; \
+    fi
+
+# List the available L1 host compatibility operating-system bases.
+[group("test")]
+test-compat-list:
+    @just --justfile "{{ justfile_directory() }}/integration/Justfile" list-bases
+
+# Run host compatibility in one L1 base, or across the complete OS matrix.
+[group("test")]
+test-compat base:
+    @if [[ "{{ base }}" == all ]]; then \
+        just --justfile "{{ justfile_directory() }}/integration/Justfile" compat; \
+    else \
+        VM_INTEGRATION_BASES="{{ base }}" just --justfile "{{ justfile_directory() }}/integration/Justfile" compat; \
     fi
 
 # Run the host-safe Go suite with the race detector.
@@ -235,15 +249,15 @@ check-license:
 check-library: build
     bash "{{ justfile_directory() }}/library/run-test.sh" --check
 
-# Validate the nested-L1 harness without booting an L1 VM.
+# Validate the L0 acceptance and L1 compatibility harnesses without booting a VM.
 [group("check")]
-check-l1:
+check-acceptance:
     just --justfile "{{ justfile_directory() }}/integration/Justfile" check
 
-# Run every host-safe test, then the configured nested-L1 acceptance matrix.
+# Run every host-safe test, then direct-host functional acceptance.
 [group("test")]
 test-full: test
-    just test-integration all
+    just test-acceptance all
 
 # Build deterministic Linux release archives from explicit source metadata.
 [group("release")]

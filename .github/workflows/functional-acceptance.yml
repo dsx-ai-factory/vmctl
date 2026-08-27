@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: L0 functional acceptance
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    - cron: "37 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: l0-functional-acceptance
+  cancel-in-progress: false
+
+jobs:
+  l0-acceptance:
+    name: L0 acceptance (${{ matrix.test }})
+    runs-on:
+      group: nv-cpu-general
+      labels: linux-amd64-cpu16
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        test:
+          - simple-pxe
+          - power-control
+          - dynamic-network-attachments
+          - network-export
+          - stack-network-link
+          - network-pairing
+    env:
+      VM_INTEGRATION_TESTS: ${{ matrix.test }}
+      VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.test }}
+      VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
+    steps:
+      - name: Check out source revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install just
+        env:
+          INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
+        run: ./install_just.sh
+
+      - name: Prepare VM environment
+        uses: ./.github/actions/prep-environment
+
+      - name: Require KVM-backed host acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -m)" != x86_64 ]]; then
+            printf 'L0 acceptance requires x86_64; observed %s.\n' "$(uname -m)" >&2
+            exit 1
+          fi
+          for device in /dev/kvm /dev/vhost-vsock /dev/net/tun; do
+            if [[ ! -c "$device" ]]; then
+              printf 'L0 acceptance requires character device %s.\n' "$device" >&2
+              exit 1
+            fi
+          done
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            printf 'L0 acceptance requires read-write access to /dev/kvm; TCG is not accepted.\n' >&2
+            exit 1
+          fi
+
+      - name: Run direct-host functional acceptance
+        id: acceptance
+        run: just test-acceptance "${{ matrix.test }}"
+
+      - name: Retain L0 result manifests
+        if: always() && steps.acceptance.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: l0-results-${{ matrix.test }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: integration/.work/${{ env.VM_INTEGRATION_RUN_ID }}/results
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove per-run state
+        if: always()
+        run: |
+          run_root="$GITHUB_WORKSPACE/integration/.work/$VM_INTEGRATION_RUN_ID"
+          state_root="$GITHUB_WORKSPACE/integration/.state/$VM_INTEGRATION_RUN_ID"
+          case "$run_root" in
+            "$GITHUB_WORKSPACE"/integration/.work/github-*) sudo rm -rf -- "$run_root" ;;
+            *) printf 'Refusing unsafe run-root cleanup: %s\n' "$run_root" >&2; exit 1 ;;
+          esac
+          case "$state_root" in
+            "$GITHUB_WORKSPACE"/integration/.state/github-*) sudo rm -rf -- "$state_root" ;;
+            *) printf 'Refusing unsafe state-root cleanup: %s\n' "$state_root" >&2; exit 1 ;;
+          esac

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-name: L1 acceptance
+name: L1 host compatibility
 
 on:
   push:
@@ -15,12 +15,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: l1-acceptance
+  group: l1-host-compatibility
   cancel-in-progress: false
 
 jobs:
   l1-image-build:
-    name: Build and publish L1 images
+    name: Build and publish L1 compatibility images
     runs-on:
       group: nv-cpu-general
       labels: linux-amd64-cpu16
@@ -85,6 +85,15 @@ jobs:
         if: steps.changes.outputs.rebuild == 'true'
         uses: ./.github/actions/prep-environment
 
+      - name: Require KVM for compatibility image builds
+        if: steps.changes.outputs.rebuild == 'true'
+        run: |
+          set -euo pipefail
+          if [[ ! -c /dev/kvm || ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            printf 'L1 compatibility image builds require read-write access to /dev/kvm.\n' >&2
+            exit 1
+          fi
+
       - name: Isolate Docker credentials
         if: steps.changes.outputs.rebuild == 'true'
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -107,7 +116,7 @@ jobs:
           install -d -m 0700 "$DOCKER_CONFIG"
           printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
 
-      - name: Build and publish L1 images
+      - name: Build and publish L1 compatibility images
         if: steps.changes.outputs.rebuild == 'true'
         run: just --justfile integration/Justfile build-push
 
@@ -118,96 +127,38 @@ jobs:
       - name: Remove Docker credentials
         if: always() && steps.changes.outputs.rebuild == 'true'
         run: |
-          case "$DOCKER_CONFIG" in
+          case "${DOCKER_CONFIG:-}" in
             "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;
+            "") ;;
             *) printf 'Refusing unsafe Docker-config cleanup: %s\n' "$DOCKER_CONFIG" >&2; exit 1 ;;
           esac
 
-  l1-acceptance:
-    name: L1 acceptance (${{ matrix.job }})
+  l1-compatibility:
+    name: L1 compatibility (${{ matrix.base }})
     needs:
       - l1-image-build
     runs-on:
       group: nv-cpu-general
       labels: linux-amd64-cpu16
-    timeout-minutes: 720
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 3
       matrix:
-        include:
-          - job: default-debian-13
-            base: debian-13
-            tests: ""
-            run_suffix: -default-debian-13
-          - job: default-ubuntu-22.04
-            base: ubuntu-22.04
-            tests: ""
-            run_suffix: -default-ubuntu-22.04
-          - job: default-ubuntu-24.04
-            base: ubuntu-24.04
-            tests: ""
-            run_suffix: -default-ubuntu-24.04
-          - job: default-ubuntu-26.04
-            base: ubuntu-26.04
-            tests: ""
-            run_suffix: -default-ubuntu-26.04
-          - job: default-rocky-10.2
-            base: rocky-10.2
-            tests: ""
-            run_suffix: -default-rocky-10.2
+        base:
+          - debian-13
+          - ubuntu-22.04
+          - ubuntu-24.04
+          - ubuntu-26.04
+          - rocky-10.2
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
       NVCR_USERNAME: $oauthtoken
       VM_INTEGRATION_TAG: ${{ vars.VM_INTEGRATION_L1_TAG }}
       VM_INTEGRATION_BASES: ${{ matrix.base }}
-      VM_INTEGRATION_TESTS: ${{ matrix.tests }}
-      VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}${{ matrix.run_suffix }}
+      VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.base }}
       VM_INTEGRATION_SOURCE_REVISION: ${{ github.sha }}
     steps:
-      - name: Validate runner hardware
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$(uname -m)" != x86_64 ]]; then
-            printf 'L1 acceptance requires x86_64; observed %s.\n' "$(uname -m)" >&2
-            exit 1
-          fi
-          for device in /dev/vhost-vsock /dev/net/tun; do
-            if [[ ! -c "$device" ]]; then
-              printf 'L1 acceptance requires character device %s.\n' "$device" >&2
-              exit 1
-            fi
-          done
-          if [[ -c /dev/kvm ]]; then
-            acceleration=nested-kvm
-          else
-            acceleration=tcg
-            printf 'L1 acceptance runner has no KVM device; using QEMU software emulation.\n' >&2
-          fi
-          printf 'VM_INTEGRATION_ACCELERATION=%s\n' "$acceleration" >> "$GITHUB_ENV"
-          memory_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
-          if [[ ! "$memory_kib" =~ ^[0-9]+$ ]]; then
-            printf 'L1 acceptance could not determine available memory.\n' >&2
-            exit 1
-          fi
-          if (( memory_kib < 40 * 1024 * 1024 )); then
-            printf 'L1 acceptance requires 40 GiB available memory; observed %s KiB.\n' "$memory_kib" >&2
-            exit 1
-          fi
-          storage_bytes=$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4; exit }')
-          if [[ ! "$storage_bytes" =~ ^[0-9]+$ ]]; then
-            printf 'L1 acceptance could not determine available storage.\n' >&2
-            exit 1
-          fi
-          if (( storage_bytes < 100 * 1024 * 1024 * 1024 )); then
-            printf 'L1 acceptance requires 100 GiB available storage; observed %s bytes.\n' "$storage_bytes" >&2
-            exit 1
-          fi
-          command -v docker
-          command -v sudo
-          docker info
-
       - name: Check out source revision
         uses: actions/checkout@v7
         with:
@@ -227,6 +178,38 @@ jobs:
 
       - name: Prepare VM environment
         uses: ./.github/actions/prep-environment
+
+      - name: Validate runner hardware
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(uname -m)" != x86_64 ]]; then
+            printf 'L1 compatibility requires x86_64; observed %s.\n' "$(uname -m)" >&2
+            exit 1
+          fi
+          for device in /dev/kvm /dev/vhost-vsock /dev/net/tun; do
+            if [[ ! -c "$device" ]]; then
+              printf 'L1 compatibility requires character device %s.\n' "$device" >&2
+              exit 1
+            fi
+          done
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            printf 'L1 compatibility requires read-write access to /dev/kvm.\n' >&2
+            exit 1
+          fi
+          memory_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo)
+          if [[ ! "$memory_kib" =~ ^[0-9]+$ ]] || (( memory_kib < 12 * 1024 * 1024 )); then
+            printf 'L1 compatibility requires 12 GiB available memory; observed %s KiB.\n' "${memory_kib:-unknown}" >&2
+            exit 1
+          fi
+          storage_bytes=$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4; exit }')
+          if [[ ! "$storage_bytes" =~ ^[0-9]+$ ]] || (( storage_bytes < 40 * 1024 * 1024 * 1024 )); then
+            printf 'L1 compatibility requires 40 GiB available storage; observed %s bytes.\n' "${storage_bytes:-unknown}" >&2
+            exit 1
+          fi
+          command -v docker
+          command -v sudo
+          docker info
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -248,15 +231,15 @@ jobs:
           install -d -m 0700 "$DOCKER_CONFIG"
           printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
 
-      - name: Run nested L1 acceptance
-        id: acceptance
-        run: just test-integration all
+      - name: Run L1 host compatibility
+        id: compatibility
+        run: just test-compat all
 
-      - name: Retain L1 result manifests
-        if: always() && steps.acceptance.outcome != 'skipped'
+      - name: Retain L1 compatibility manifests
+        if: always() && steps.compatibility.outcome != 'skipped'
         uses: actions/upload-artifact@v7
         with:
-          name: l1-results-${{ matrix.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: l1-compatibility-${{ matrix.base }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: integration/.work/${{ env.VM_INTEGRATION_RUN_ID }}/results
           if-no-files-found: error
           retention-days: 30
@@ -269,11 +252,17 @@ jobs:
         if: always()
         run: |
           run_root="$GITHUB_WORKSPACE/integration/.work/$VM_INTEGRATION_RUN_ID"
+          state_root="$GITHUB_WORKSPACE/integration/.state/$VM_INTEGRATION_RUN_ID"
           case "$run_root" in
             "$GITHUB_WORKSPACE"/integration/.work/github-*) rm -rf -- "$run_root" ;;
             *) printf 'Refusing unsafe run-root cleanup: %s\n' "$run_root" >&2; exit 1 ;;
           esac
-          case "$DOCKER_CONFIG" in
+          case "$state_root" in
+            "$GITHUB_WORKSPACE"/integration/.state/github-*) rm -rf -- "$state_root" ;;
+            *) printf 'Refusing unsafe state-root cleanup: %s\n' "$state_root" >&2; exit 1 ;;
+          esac
+          case "${DOCKER_CONFIG:-}" in
             "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;
+            "") ;;
             *) printf 'Refusing unsafe Docker-config cleanup: %s\n' "$DOCKER_CONFIG" >&2; exit 1 ;;
           esac

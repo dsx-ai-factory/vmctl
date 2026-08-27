@@ -423,16 +423,12 @@ microk8s kubectl rollout status deployment/vmctl -n vm-system --timeout=15m
 KUBE_SUDO=1 ./examples/k8s-vm-runtime/verify.sh
 ```
 
-The `k8s-vm-runtime` nested acceptance case performs this entire sequence on a
-disposable Ubuntu VM. It additionally proves that `vm-k8s-supervisor`, rather
-than systemd, is PID 1, checks that no systemd manager or manager socket exists
-inside the runtime container, replaces the pod, and repeats functional
-verification. Run that focused acceptance with:
-
-```sh
-VM_INTEGRATION_BASES=ubuntu-24.04 \
-just test-integration k8s-vm-runtime
-```
+The checked-in `k8s-vm-runtime` focused definition performs this sequence on a
+disposable Ubuntu environment. It additionally proves that
+`vm-k8s-supervisor`, rather than systemd, is PID 1, checks that no systemd
+manager or manager socket exists inside the runtime container, replaces the
+pod, and repeats functional verification. It is not part of the default L0 or
+L1 matrices while direct-host MicroK8s ownership is being defined.
 
 When finished with a manual walkthrough, remove the example namespace, its
 PVC, and the two exact node bridges:

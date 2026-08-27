@@ -216,8 +216,8 @@ source pin and patch; the configured deployment still supplies the built OCI
 image reference.
 After all publications succeed, the separate `network-stack` composition case
 proves DHCP, NAT, PXE, DNS, and HTTP interoperability. These checks are library
-acceptance in `.github/workflows/library-acceptance.yml`, not core nested-L1
-`vm` acceptance. The primary `getting-started` example and the core
+acceptance in `.github/workflows/library-acceptance.yml`, not core L0
+functional acceptance. The primary `getting-started` example and the core
 `simple-pxe` case may consume the recipes, but their own acceptance remains
 independently owned.
 

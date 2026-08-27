@@ -8,7 +8,7 @@ readonly INTEGRATION_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
 readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
 readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
-readonly DEFAULT_INTEGRATION_TESTS="simple-pxe power-control dynamic-network-attachments network-export stack-network-link network-pairing network-pairing-multihost registry-transfer release-install"
+readonly DEFAULT_ACCEPTANCE_TESTS="simple-pxe power-control dynamic-network-attachments network-export stack-network-link network-pairing"
 
 integration_bases() {
   local -a bases
@@ -20,8 +20,17 @@ integration_bases() {
 integration_tests() {
   local -a tests
   read -r -a tests \
-    <<<"${VM_INTEGRATION_TESTS:-$DEFAULT_INTEGRATION_TESTS}"
+    <<<"${VM_INTEGRATION_TESTS:-$DEFAULT_ACCEPTANCE_TESTS}"
   printf '%s\n' "${tests[@]}"
+}
+
+acceptance_test_definitions() {
+  local definition
+  for definition in "$INTEGRATION_DIR"/tests/*; do
+    [[ -d "$definition" ]] || continue
+    [[ ! -f "$definition/l1-topology" ]] || continue
+    basename "$definition"
+  done | sort
 }
 
 integration_test_definitions() {
@@ -30,16 +39,6 @@ integration_test_definitions() {
     [[ -d "$definition" ]] || continue
     basename "$definition"
   done | sort
-}
-
-integration_test_selected() {
-  local selected
-  while IFS= read -r selected; do
-    if [[ "$selected" == "$1" ]]; then
-      return 0
-    fi
-  done < <(integration_tests)
-  return 1
 }
 
 validate_run_id() {
@@ -91,11 +90,10 @@ validate_test_definition() {
   require_file "$INTEGRATION_DIR/tests/$test/destroy.sh"
 }
 
-validate_selection() {
-  local base test
-  local -a bases tests
+validate_base_selection() {
+  local base
+  local -a bases
   mapfile -t bases < <(integration_bases)
-  mapfile -t tests < <(integration_tests)
   for base in "${bases[@]}"; do
     [[ "$base" =~ ^[a-z0-9][a-z0-9.-]*$ ]] || { printf 'Invalid integration base name: %s\n' "$base" >&2; return 1; }
     require_directory "$INTEGRATION_DIR/roots/$base"
@@ -104,8 +102,18 @@ validate_selection() {
     require_file "$INTEGRATION_DIR/bases/$base/Image.pkr.hcl"
     require_file "$INTEGRATION_DIR/bases/$base/vm.yaml"
   done
+}
+
+validate_acceptance_selection() {
+  local test
+  local -a tests
+  mapfile -t tests < <(integration_tests)
   for test in "${tests[@]}"; do
     validate_test_definition "$test"
+    if test_runs_in_launcher "$test"; then
+      printf 'Integration test is not a direct-host acceptance case: %s\n' "$test" >&2
+      return 1
+    fi
   done
 }
 
@@ -137,13 +145,11 @@ container_arguments() {
     --env VM_INTEGRATION_TAG="${VM_INTEGRATION_TAG:-}" \
     --env VM_INTEGRATION_LIBRARY_TAG="${VM_INTEGRATION_LIBRARY_TAG:-}" \
     --env VM_INTEGRATION_BASES="${VM_INTEGRATION_BASES:-}" \
-    --env VM_INTEGRATION_TESTS="${VM_INTEGRATION_TESTS:-}" \
     --env VM_INTEGRATION_USE_LOCAL="${VM_INTEGRATION_USE_LOCAL:-}" \
     --env VM_INTEGRATION_KEEP_FAILED="${VM_INTEGRATION_KEEP_FAILED:-}" \
     --env VM_INTEGRATION_PACKER_LOG="${VM_INTEGRATION_PACKER_LOG:-}" \
     --env VM_INTEGRATION_PUSH_REPLACE="${VM_INTEGRATION_PUSH_REPLACE:-}" \
     --env VM_INTEGRATION_RUN_ID="${VM_INTEGRATION_RUN_ID:-}" \
-    --env VM_INTEGRATION_ACCELERATION="${VM_INTEGRATION_ACCELERATION:-}" \
     --env VM_INTEGRATION_SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-${GITHUB_SHA:-unknown}}" \
     --volume "$REPOSITORY_DIR:$REPOSITORY_DIR" \
     --volume "$INTEGRATION_DIR/.work/cache/packer:/home/runner/.cache/packer" \

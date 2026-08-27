@@ -57,7 +57,7 @@ the contract has been publicly released. The current gaps are explicit:
 | BMC replay | Shared machine exclusion is accepted; versionless multi-effect requests have no crash-safe replay guarantee. | Keep durable BMC replay outside the current product contract unless a future production use case justifies reopening the design. |
 | Artifacts | Deterministic Linux amd64/arm64 archives include `vm`, `LICENSE`, and `README.md`; a verifier checks contents, modes, architecture, provenance, and `SHA256SUMS`; the tag workflow attests and publishes them. | Reproduce the candidate twice and verify its GitHub attestation after publication. |
 | Repository controls | Immutable releases are enabled. Required CI and release workflows are checked in, and `SECURITY.md` documents the reporting fallback for repository visibility without private vulnerability reporting. | Enforce the documented **Build and unit tests** and **Host-safe and static checks** statuses on `main` before publishing a release candidate. |
-| Qualification | Required host-safe CI runs formatting, unit, recovery, vet, and build gates before merge; the main-only race workflow and tag workflow retain race coverage after merge and on the exact release revision. The `release-install` L1 case automates clean archive installation, full Debian/Ubuntu dependency setup, daemon setup, image import, and lifecycle; scheduled L1 manifests are otherwise supplemental evidence. The workflow now targets the assigned NVIDIA `nv-cpu-general` capacity and accepts KVM or TCG execution. | Run the final prerelease installation/upgrade smoke matrix on `linux-amd64-cpu16` and retain the exact candidate manifest. |
+| Qualification | Required host-safe CI runs formatting, unit, recovery, vet, and build gates before merge; the main-only race workflow and tag workflow retain race coverage after merge and on the exact release revision. L0 functional acceptance runs complex cases directly on assigned KVM hosts. L1 compatibility boots each OS only long enough to install the candidate, run `vm setup` and `vm doctor` twice, verify its user daemon, and send `vm network list`; Debian/Ubuntu exercise automatic dependency installation while Rocky retains its documented manual dependency boundary. Neither suite accepts TCG as a CI fallback. | Run the final prerelease archive installation/upgrade smoke matrix on `linux-amd64-cpu16` and retain the exact candidate manifest; ordinary source-revision L0/L1 manifests remain supporting evidence. |
 | Examples | NICo and every checked-in example build on the tool. | Exclude example components, external repositories, and example acceptance from the core 1.0 support and release gate. |
 
 ## Proposed CLI and data model
@@ -86,10 +86,12 @@ No release metadata belongs in the mutable state database.
 6. Cut a prerelease and exercise installation, upgrade, and core workflows in
    a clean supported physical or virtual environment with faithful kernel,
    service-manager, security-policy, and device boundaries, while recording
-   backup and rollback limitations.
+   backup and rollback limitations. The ordinary L1 compatibility workflow
+   qualifies host preparation but does not replace archive installation and
+   upgrade qualification.
 7. Publish a final release only from the exact qualified revision with retained
-   unit, recovery, race, vet, build, checksum, and attestation evidence. L1
-   manifests remain supplemental example evidence.
+   unit, recovery, race, vet, build, checksum, and attestation evidence. L0
+   functional and L1 compatibility manifests remain supplemental evidence.
 
 ## Verification strategy
 

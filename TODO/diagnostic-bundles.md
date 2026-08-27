@@ -55,7 +55,7 @@ has a semantic type rather than exposing arbitrary host paths.
 3. Add QMP, runtime-log, namespace, bridge, pair, and probe collectors.
 4. Implement centralized redaction, canaries, truncation, and partial failure.
 5. Add a constrained trusted guest-diagnostics declaration.
-6. Exercise bounded bundle retention in selected nested-L1 failure cases.
+6. Exercise bounded bundle retention in selected L0 acceptance failure cases.
 
 ## Verification strategy
 

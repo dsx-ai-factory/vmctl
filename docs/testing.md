@@ -29,22 +29,26 @@ policy, or ambient VM state.
 | Static | Gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
 | Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
-| Nested-L1 integration | Real QEMU, Packer, namespaces, systemd, AppArmor, WireGuard/VXLAN, PXE, guest boot, registry transfer, and multi-host lab boundaries inside disposable L1 hosts | Dedicated amd64 worker using KVM when available and TCG otherwise, plus disposable L1/L2 machines | `just test-integration <key>` | Every `main` push, daily from `main`, and manual dispatch |
-| Full aggregate | Every host-safe test followed by the configured nested-L1 matrix | Host-safe effects followed by the nested-L1 boundary above | `just test-full` | Every `main` push, daily from `main`, and manual dispatch |
+| L0 functional acceptance | Real QEMU, Packer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required KVM, vhost-vsock, and TUN devices; no TCG fallback | `just test-acceptance <key>` | Every `main` push, daily from `main`, and manual dispatch |
+| L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One KVM-backed L1 VM per supported or qualified OS; no L2 guest or image build | `just test-compat <base>` | Every `main` push, daily from `main`, and manual dispatch |
+| Full aggregate | Every host-safe test followed by direct-host L0 functional acceptance | Host-safe effects followed by the L0 boundary above | `just test-full` | Manual on a prepared KVM host |
 | Reusable-library acceptance | Per-image boot and functional contracts plus explicit multi-image composition | Direct VM stacks on a dedicated runner; native KVM when available and TCG fallback where supported | `just test-library <key>` | Each library build and publication workflow |
 
-The three suite layers are:
+The host-safe and real-system suite entry points are:
 
 ```sh
 just test-short
 just test
-just test-integration <key>
+just test-acceptance <key>
+just test-compat <base>
 ```
 
 Each step increases scope. `test-short` exercises the normal production build,
-`test` adds the recovery-instrumented host-safe build, and `test-integration`
-dispatches one real product case through nested L1 and L2 machines. `test-full`
-runs the complete host-safe layer followed by the configured L1 matrix.
+`test` adds the recovery-instrumented host-safe build, `test-acceptance`
+dispatches one complex product case directly on a prepared host, and
+`test-compat` verifies clean-host preparation in one L1 operating system.
+`test-full` runs the complete host-safe layer followed by L0 acceptance; L1
+compatibility remains a separate OS matrix.
 
 Reusable images have a separate discoverable suite:
 
@@ -63,7 +67,7 @@ and proves that authenticated Redfish `ForceRestart` reaches vmd through the
 packaged virsh shim and changes the target's boot ID.
 After publication, the separate `network-stack` case pulls the revision-tagged
 amd64 root, DHCP, NAT, and PXE images and exercises them together. Library
-results do not belong to the core L1 acceptance matrix.
+results do not belong to the L0 functional or L1 compatibility matrix.
 
 Examples expose their own imported Just recipes and discover tests from
 `examples/*/tests/*/test.sh`:
@@ -82,11 +86,16 @@ separate **Example tests** workflow executes all tests after every push to
 `main`; manual dispatch may select one test key. These example contracts are
 supplemental and do not become core release gates.
 
-After publication, the workflow creates one default L1 job for each of Debian
-13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2. At most three of
-these five jobs run concurrently.
-Tests remain sequential inside each OS job so its L1 setup and image pull are
-shared without expanding the workflow into a per-test matrix.
+After publication, the compatibility workflow creates one L1 job for each of
+Debian 13, Ubuntu 22.04, Ubuntu 24.04, Ubuntu 26.04, and Rocky 10.2. At most
+three jobs run concurrently. Every cell installs the candidate, runs `vm setup`
+and `vm doctor` twice, verifies the user daemon, and sends `vm network list`.
+It does not execute functional tests or start an L2 guest.
+
+The separate L0 workflow creates one job per complex acceptance case. Those
+jobs run directly on assigned KVM hosts, so expensive behavior is not repeated
+across the operating-system matrix. Lack of KVM is a failed prerequisite, not
+an invitation to run the case under TCG.
 
 The pull-request gate is equivalent to:
 
@@ -117,15 +126,13 @@ The required GitHub statuses are **Build and unit tests** and **Host-safe and
 static checks** in the **Required CI** workflow. Repository administrators must
 add both statuses to the `main` branch ruleset; a workflow file creates checks
 but cannot by itself prevent a merge.
-The scheduled L1 workflow is deliberately not a merge gate because it is slow,
-depends on a clean amd64 CI runner with enough memory and storage, and validates
-the integrated system rather than deterministic pull-request behavior. KVM
-improves its speed, while TCG remains an accepted execution mode. The five
-default OS jobs also run for every commit pushed to `main`. Changes to the L1
-image definitions or build harness first rebuild and publish the rolling NVCR
-L1 image set; the five acceptance jobs wait for that publication job. Library
-build and acceptance jobs publish and test their exact source revision without
-blocking the core L1 matrix.
+The scheduled L0 and L1 workflows are deliberately not merge gates because
+they require assigned hardware and validate integrated system boundaries rather
+than deterministic pull-request behavior. Both require KVM. The five L1 OS
+jobs also run for every commit pushed to `main`; changes to their minimal image
+definitions rebuild and publish the rolling NVCR image set before compatibility
+runs. Library build and acceptance jobs publish and test their exact source
+revision without blocking either matrix.
 
 ## Required layers
 

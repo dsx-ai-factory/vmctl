@@ -7,12 +7,6 @@ set -eu
 . /etc/vm/environment
 : "${VM_INTEGRATION_SSH_AUTHORIZED_KEY:?VM_INTEGRATION_SSH_AUTHORIZED_KEY is required}"
 
-modprobe kvm
-if grep -q svm /proc/cpuinfo; then
-  modprobe kvm_amd
-else
-  modprobe kvm_intel
-fi
 modprobe vhost_vsock
 
 case "$VM_INTEGRATION_SSH_AUTHORIZED_KEY" in

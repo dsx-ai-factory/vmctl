@@ -28,7 +28,7 @@ pairs it with the amd64 root, and proves authenticated Redfish `ForceRestart`
 through the packaged virsh shim into vmd. The separate `network-stack`
 composition case waits for its revision-tagged inputs, pulls them from NVCR,
 and passes the live DHCP, NAT, PXE, DNS, and HTTP contracts without making
-library validation part of core L1 acceptance. The arm64 builder and runtime use
+library validation part of core L0 functional acceptance. The arm64 builder and runtime use
 `cortex-a72` under QEMU 10 TCG because the synthetic `max` CPU can leave AAVMF
 spinning before disk boot. Ubuntu's runtime-generated `sshd-vsock.socket`
 provides management transport without a duplicate socat bridge.
@@ -132,13 +132,13 @@ truth for those lifecycle inputs.
 - `just check-ci` for parser, Packer-client, stack, diagnostics, recovery, vet,
   build, and SPDX-header coverage, plus `just test-race` for race-detector
   coverage.
-- `just check-l1` for launcher, shell, and checked-in stack validation without
-  starting L1 guests.
+- `just check-acceptance` for L0/L1 harness, shell, and checked-in stack
+  validation without starting guests.
 - `just test-library-all` for root ISA, layer ancestry, boot, the packaged BMC
   and DPU contracts, the first-boot MicroK8s control plane, the paired Redfish
   power path, and live DHCP/NAT/PXE/DNS/HTTP behavior when every image exists
   in the selected local catalog.
-- A targeted `just test-integration simple-pxe` run for `simple-pxe` and every
+- A targeted `just test-acceptance simple-pxe` run for `simple-pxe` and every
   subsequently migrated example.
 - Exact missing-parent and missing-image tests proving no implicit build, pull,
   network, or machine mutation.

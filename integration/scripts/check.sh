@@ -14,7 +14,10 @@ if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
 fi
 
 require_file "$REPOSITORY_DIR/build/bin/vm"
-validate_selection
+require_file "$INTEGRATION_DIR/scripts/run-l0-acceptance.sh"
+require_file "$INTEGRATION_DIR/scripts/run-l1-compat.sh"
+validate_base_selection
+validate_acceptance_selection
 
 if [[ "$(id -u)" == 0 ]]; then
   printf 'Launcher process unexpectedly runs as root.\n' >&2
@@ -25,15 +28,45 @@ while IFS= read -r script; do
   bash -n "$script"
 done < <(find "$INTEGRATION_DIR" -type f -name '*.sh' -print | sort)
 
-retention_line=$(grep -nF 'Retaining failed %s topology and L1 %s' \
-  "$INTEGRATION_DIR/scripts/run.sh" | cut -d: -f1 || true)
-nested_destroy_line=$(grep -nF '"$remote_test_dir/destroy.sh"' \
-  "$INTEGRATION_DIR/scripts/run.sh" | head -n 1 | cut -d: -f1 || true)
-if [[ -z "$retention_line" || -z "$nested_destroy_line" \
-    || "$retention_line" -ge "$nested_destroy_line" ]]; then
-  printf 'Nested failure retention must precede destructive test cleanup.\n' >&2
+retention_line=$(grep -nF 'Retaining failed %s topology in %s' \
+  "$INTEGRATION_DIR/scripts/run-l0-acceptance.sh" | cut -d: -f1 || true)
+destroy_line=$(grep -nF '"$test_dir/destroy.sh"' \
+  "$INTEGRATION_DIR/scripts/run-l0-acceptance.sh" | head -n 1 | cut -d: -f1 || true)
+if [[ -z "$retention_line" || -z "$destroy_line" \
+    || "$retention_line" -ge "$destroy_line" ]]; then
+  printf 'L0 failure retention must precede destructive test cleanup.\n' >&2
   exit 1
 fi
+
+for contract in \
+    'host setup --apply --user-id 1000' \
+    'if [[ "$base" == rocky-* ]]' \
+    'for cycle in 1 2; do' \
+    '/usr/local/bin/vm setup' \
+    '/usr/local/bin/vm doctor' \
+    'systemctl --user is-active --quiet vm-daemon.service' \
+    'test -S "$socket_path"' \
+    '/usr/local/bin/vm network list'; do
+  if grep -Fq -- "$contract" "$INTEGRATION_DIR/scripts/run-l1-compat.sh"; then
+    continue
+  fi
+  printf 'L1 compatibility contract is missing: %s\n' "$contract" >&2
+  exit 1
+done
+if grep -Eq -- 'integration/tests|/usr/local/bin/vm image|stack up --build' \
+    "$INTEGRATION_DIR/scripts/run-l1-compat.sh"; then
+  printf 'L1 compatibility must not run functional acceptance or guest-image work.\n' >&2
+  exit 1
+fi
+
+for base in debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04; do
+  provision="$INTEGRATION_DIR/bases/$base/provision.sh"
+  if grep -Eqi -- 'packer|qemu|ipxe|wireguard|gcc-aarch64' "$provision"; then
+    printf 'Automatic-setup compatibility base preinstalls vm dependencies: %s\n' \
+      "$provision" >&2
+    exit 1
+  fi
+done
 
 validation_state="$INTEGRATION_DIR/.work/check/state"
 validation_root="$INTEGRATION_DIR/.work/check"
