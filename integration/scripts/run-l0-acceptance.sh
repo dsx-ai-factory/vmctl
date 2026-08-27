@@ -24,6 +24,7 @@ readonly VM_VERSION_FILE="$RUN_ROOT/vm-version.json"
 readonly SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-unknown}"
 readonly RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 readonly HOST_REFERENCE="${RUNNER_OS:-linux}/${RUNNER_ARCH:-$(uname -m)}"
+readonly ACCELERATION="$(host_acceleration)"
 
 install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR" "$RUN_ROOT/runtime"
 export XDG_RUNTIME_DIR="$RUN_ROOT/runtime"
@@ -67,7 +68,7 @@ record_result() {
     --image-identity not-applicable \
     --test "$test" \
     --topology l0-host \
-    --acceleration kvm \
+    --acceleration "$ACCELERATION" \
     --started-at "$started_at" \
     --finished-at "$finished_at" \
     --result "$result" \
@@ -117,6 +118,7 @@ run_test() {
   return "$test_status"
 }
 
+printf 'L0 host acceleration: %s\n' "$ACCELERATION"
 start_vm_daemon "$VM_BINARY" "$RUN_ROOT/vm-daemon.log"
 mapfile -t tests < <(integration_tests)
 for test in "${tests[@]}"; do

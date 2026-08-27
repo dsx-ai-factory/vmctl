@@ -61,7 +61,7 @@ jobs:
       - name: Prepare VM environment
         uses: ./.github/actions/prep-environment
 
-      - name: Require KVM-backed host acceptance
+      - name: Validate L0 host prerequisites
         shell: bash
         run: |
           set -euo pipefail
@@ -69,15 +69,16 @@ jobs:
             printf 'L0 acceptance requires x86_64; observed %s.\n' "$(uname -m)" >&2
             exit 1
           fi
-          for device in /dev/kvm /dev/vhost-vsock /dev/net/tun; do
+          for device in /dev/vhost-vsock /dev/net/tun; do
             if [[ ! -c "$device" ]]; then
               printf 'L0 acceptance requires character device %s.\n' "$device" >&2
               exit 1
             fi
           done
-          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            printf 'L0 acceptance requires read-write access to /dev/kvm; TCG is not accepted.\n' >&2
-            exit 1
+          if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+            printf 'L0 acceptance will use KVM acceleration.\n'
+          else
+            printf 'L0 acceptance will use QEMU TCG.\n'
           fi
 
       - name: Run direct-host functional acceptance

@@ -11,11 +11,11 @@ Priority: MEDIUM
 
 ## Motivation
 
-L0 functional acceptance now runs complex product behavior directly on KVM
-hosts, while L1 compatibility is intentionally limited to host setup, doctor,
-daemon activation, and one read-only command. Four older definitions still
-encode launcher-owned L1 topologies and must not silently restore L2 work to
-the compatibility matrix.
+L0 functional acceptance now runs complex product behavior directly on amd64
+hosts with KVM or TCG, while L1 compatibility is intentionally limited to host
+setup, doctor, daemon activation, and one read-only command. Four older
+definitions still encode launcher-owned L1 topologies and must not silently
+restore L2 work to the compatibility matrix.
 
 ## Scope
 
@@ -63,8 +63,9 @@ real runner capability that cannot be expressed by the two existing suites.
 ## Verification strategy
 
 - `just check-acceptance` continues to validate every retained definition.
-- Each migrated case passes directly on a KVM-enabled L0 host without Docker
-  launcher or L1 environment assumptions.
+- Each migrated case passes directly on an L0 host using either available KVM
+  acceleration or the product's TCG fallback, without Docker launcher or L1
+  environment assumptions.
 - Workflow checks reject functional payloads, image work, or test selection in
   the L1 compatibility harness.
 - Release qualification retains exact archive checksum, provenance,

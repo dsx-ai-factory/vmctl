@@ -125,9 +125,27 @@ if rg -n 'run: just setup-dev' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"
   exit 1
 fi
 
-if rg -n 'tcg|test-integration' "$L0_WORKFLOW" "$L1_WORKFLOW"; then
-  printf 'VM acceptance workflows retain obsolete nested or TCG execution.\n' >&2
-  printf '  hint: keep complex acceptance on KVM-backed L0 hosts and L1 limited to compatibility\n' >&2
+if rg -n 'test-integration' "$L0_WORKFLOW" "$L1_WORKFLOW"; then
+  printf 'VM acceptance workflows retain obsolete nested execution.\n' >&2
+  printf '  hint: keep complex acceptance directly on L0 hosts and L1 limited to compatibility\n' >&2
+  exit 1
+fi
+
+for contract in \
+    'for device in /dev/vhost-vsock /dev/net/tun; do' \
+    'L0 acceptance will use QEMU TCG.'; do
+  if grep -Fq -- "$contract" "$L0_WORKFLOW"; then
+    continue
+  fi
+  printf 'L0 workflow does not preserve its TCG fallback contract.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  printf '  hint: require the host devices used by acceptance without requiring KVM\n' >&2
+  exit 1
+done
+if rg -n 'TCG is not accepted|requires read-write access to /dev/kvm|for device in /dev/kvm' \
+    "$L0_WORKFLOW"; then
+  printf 'L0 workflow incorrectly requires KVM acceleration.\n' >&2
+  printf '  hint: let vm use QEMU TCG when the L0 host has no usable KVM device\n' >&2
   exit 1
 fi
 

@@ -39,6 +39,21 @@ if [[ -z "$retention_line" || -z "$destroy_line" \
 fi
 
 for contract in \
+    'readonly ACCELERATION="$(host_acceleration)"' \
+    '--acceleration "$ACCELERATION"'; do
+  if grep -Fq -- "$contract" "$INTEGRATION_DIR/scripts/run-l0-acceptance.sh"; then
+    continue
+  fi
+  printf 'L0 acceleration result contract is missing: %s\n' "$contract" >&2
+  exit 1
+done
+if grep -Fq -- '--acceleration kvm' \
+    "$INTEGRATION_DIR/scripts/run-l0-acceptance.sh"; then
+  printf 'L0 acceptance result metadata must not hard-code KVM.\n' >&2
+  exit 1
+fi
+
+for contract in \
     'host setup --apply --user-id 1000' \
     'if [[ "$base" == rocky-* ]]' \
     'for cycle in 1 2; do' \
