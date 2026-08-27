@@ -11,11 +11,17 @@ go_arch := "amd64"
 go_archive := "go" + go_version + "." + go_os + "-" + go_arch + ".tar.gz"
 
 import 'examples/.Just'
+import 'integration/.Just'
+import 'library/.Just'
 
 # List the available repository operations.
 [group("general")]
 default:
     @just --list
+
+# Prune unused image versions from example, integration, and library state.
+[group("cleanup")]
+prune-all: prune-examples prune-integration prune-library
 
 # Compile every Go package and write local executables to build/bin.
 [group("build")]
