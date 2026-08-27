@@ -15,11 +15,11 @@ host-lifecycle adapter whose binary and systemd unit are required by
 
 ## Motivation
 
-The NICo lab uses real `bmc-mock`, `forge-dpu-agent`, and `forge-dhcp-server`
-components. The reusable `library/bmc` image now owns the reproducible BMC
-boundary: its in-tree Go shim translates the small virsh power subset to vm's
-existing guest protocol. The reusable `library/dpu` image similarly owns the
-NVUE and flint hardware shims.
+The NICo lab uses real `bmc-mock`, `forge-scout`, `forge-dpu-agent`, and
+`forge-dhcp-server` components. The reusable `library/bmc` image now owns the
+reproducible BMC boundary: its in-tree Go shim translates the small virsh power
+subset to vm's existing guest protocol. The reusable `library/dpu` image
+similarly owns the NVUE and flint hardware shims.
 
 Only `nico-host-discovery` remains externally sourced. It reports QEMU host
 inventory and lifecycle through NICo's supported interfaces. Cached image

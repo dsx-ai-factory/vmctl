@@ -16,9 +16,11 @@ guest_status() {
     test -f /run/nico-hardware-shim-ready
     systemctl is-active --quiet nico-hardware-shim.service
     systemctl is-active --quiet vm-nico-dhcp-server.service
+    systemctl is-active --quiet vm-nico-dpu-scout.service
     systemctl is-active --quiet vm-nico-dpu-agent.service
     test ! -e /usr/local/bin/nico-dpu-bootstrap
-    test ! -e /usr/local/bin/forge-scout
+    test -x /opt/forge/forge-scout
+    test -f /var/lib/vm-nico-scout/completed
     ! systemctl cat nico-dpu-bootstrap.service >/dev/null 2>&1
     ! systemctl cat vm-nico-scout.service >/dev/null 2>&1
     ip -4 -o address show dev admin0 | grep -F "inet 192.168.49." >/dev/null
@@ -38,11 +40,11 @@ for number in 1 2 3; do
     status=$(guest_status "$machine" 2>/dev/null || true)
     machine_id=$(printf '%s\n' "$status" | tail -n 1)
     if [ -n "$machine_id" ]; then
-      echo "$machine: real dpu-agent active and enrolled as $machine_id"
+      echo "$machine: real Scout discovery completed and dpu-agent enrolled as $machine_id"
       break
     fi
     if [ "$(date +%s)" -ge "$deadline" ]; then
-      echo "$machine did not finish PXE installation and dpu-agent enrollment within ${WAIT_SECONDS}s" >&2
+      echo "$machine did not finish PXE installation, Scout discovery, and dpu-agent enrollment within ${WAIT_SECONDS}s" >&2
       [ -z "$status" ] || printf '%s\n' "$status" >&2
       exit 1
     fi
@@ -50,4 +52,4 @@ for number in 1 2 3; do
   done
 done
 
-echo "all three PXE-installed behavioral DPUs are running enrolled real dpu-agent containers"
+echo "all three PXE-installed behavioral DPUs completed real Scout discovery and run enrolled dpu-agent containers"

@@ -127,6 +127,8 @@ jobs:
             test: dpu/services
           - image: nat
             test: nat/gateway
+          - image: nico
+            test: nico/microk8s
           - image: pxe
             test: pxe/services
     env:

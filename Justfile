@@ -205,6 +205,7 @@ check-ci: _require-go _require-gosec _require-staticcheck
     just check-fmt
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
     go test ./...
     go test -tags recoverytest ./...
     go test -race ./...
@@ -226,6 +227,11 @@ check-license:
 [group("check")]
 check-library: build
     bash "{{ justfile_directory() }}/library/run-test.sh" --check
+
+# Validate the NICo-local DPU Scout lifecycle without starting a VM.
+[group("check")]
+check-nico-local:
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
 
 # Validate the nested-L1 harness without booting an L1 VM.
 [group("check")]
