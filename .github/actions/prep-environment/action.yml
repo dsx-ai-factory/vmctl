@@ -2,46 +2,21 @@
 # SPDX-License-Identifier: Apache-2.0
 
 name: Prepare VM environment
-description: Build the VM CLI and configure host access required by VM workflows.
-
-inputs:
-  install-host-dependencies:
-    description: Install and verify the complete host virtualization toolchain.
-    required: false
-    default: "false"
+description: Build the VM CLI, install host dependencies, and configure access required by VM workflows.
 
 runs:
   using: composite
   steps:
-    - name: Validate preparation inputs
-      shell: bash
-      env:
-        INSTALL_HOST_DEPENDENCIES: ${{ inputs.install-host-dependencies }}
-      run: |
-        case "$INSTALL_HOST_DEPENDENCIES" in
-          true | false) ;;
-          *)
-            echo "install-host-dependencies must be true or false" >&2
-            exit 1
-            ;;
-        esac
-
     - name: Build VM CLI
       shell: bash
       run: just build
 
-    - name: Install VM host dependencies
-      if: inputs.install-host-dependencies == 'true'
-      shell: bash
-      run: sudo build/bin/vm host deps --install
-
-    - name: Configure VM host access
+    - name: Install and configure VM host
       shell: bash
       run: |
         sudo build/bin/vm host setup \
           --apply \
           --development \
-          --skip-deps \
           --user-id "$(id -u)"
 
     - name: Verify VM device access
@@ -65,6 +40,5 @@ runs:
         fi
 
     - name: Verify complete VM host
-      if: inputs.install-host-dependencies == 'true'
       shell: bash
       run: build/bin/vm doctor
