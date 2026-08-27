@@ -24,7 +24,6 @@ variable "stratum_source" {
 
 locals {
   ubuntu_image_url      = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
-  ubuntu_image_sha256   = "9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
   stratum_repository    = "ssh://git@gitlab-master.nvidia.com:12051/dcgm/stratum/stratum.git"
   stratum_revision      = trimspace(file("${var.stratum_source}/.lab-source-revision"))
   cargo_lock_sha256     = sha256(file("${var.stratum_source}/Cargo.lock"))
@@ -34,7 +33,7 @@ locals {
 
 source "qemu" "stratumsim" {
   iso_url              = local.ubuntu_image_url
-  iso_checksum         = "sha256:${local.ubuntu_image_sha256}"
+  iso_checksum         = "file:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS"
   disk_image           = true
   accelerator          = "kvm"
   cpu_model            = "host"

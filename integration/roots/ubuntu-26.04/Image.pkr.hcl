@@ -23,7 +23,7 @@ variable "vm_ssh_private_key_file" {
 
 source "qemu" "integration_root" {
   iso_url              = "https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img"
-  iso_checksum         = "sha256:9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05"
+  iso_checksum         = "file:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS"
   disk_image           = true
   headless             = true
   format               = "qcow2"

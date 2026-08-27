@@ -9,6 +9,7 @@ readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
 readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
 readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
 readonly DEFAULT_ACCEPTANCE_TESTS="simple-pxe power-control dynamic-network-attachments network-export stack-network-link network-pairing"
+readonly LIBRARY_AMD64_ROOT_TAG="library/ubuntu-26.04-amd64"
 
 integration_bases() {
   local -a bases
@@ -152,6 +153,7 @@ container_arguments() {
     --env NVCR_REPOSITORY="${NVCR_REPOSITORY:-}" \
     --env VM_INTEGRATION_TAG="${VM_INTEGRATION_TAG:-}" \
     --env VM_INTEGRATION_LIBRARY_TAG="${VM_INTEGRATION_LIBRARY_TAG:-}" \
+    --env VM_INTEGRATION_LIBRARY_ROOT_DIGEST="${VM_INTEGRATION_LIBRARY_ROOT_DIGEST:-}" \
     --env VM_INTEGRATION_BASES="${VM_INTEGRATION_BASES:-}" \
     --env VM_INTEGRATION_USE_LOCAL="${VM_INTEGRATION_USE_LOCAL:-}" \
     --env VM_INTEGRATION_KEEP_FAILED="${VM_INTEGRATION_KEEP_FAILED:-}" \
@@ -287,4 +289,23 @@ remote_library_reference() {
   esac
   printf '%s/library/%s:%s\n' \
     "${NVCR_REPOSITORY%/}" "${image#library/}" "$VM_INTEGRATION_LIBRARY_TAG"
+}
+
+library_amd64_root_reference() {
+  local digest=${VM_INTEGRATION_LIBRARY_ROOT_DIGEST:-}
+  : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the NVCR repository}"
+  if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf 'Invalid reusable-library AMD64 root manifest digest: %s\n' "$digest" >&2
+    printf '  hint: use the digest emitted when the library root was published\n' >&2
+    return 1
+  fi
+  printf '%s/library/ubuntu-26.04-amd64@%s\n' \
+    "${NVCR_REPOSITORY%/}" "$digest"
+}
+
+pull_amd64_library_root() {
+  local vm_binary=$1 state_dir=$2 reference
+  reference=$(library_amd64_root_reference)
+  "$vm_binary" --state-dir "$state_dir" image pull \
+    --tag "$LIBRARY_AMD64_ROOT_TAG" "$reference"
 }

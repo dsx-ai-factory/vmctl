@@ -10,6 +10,7 @@ readonly PREP_ACTION="$REPOSITORY_DIR/.github/actions/prep-environment/action.ym
 readonly LIBRARY_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-acceptance.yml"
 readonly L0_WORKFLOW="$REPOSITORY_DIR/.github/workflows/functional-acceptance.yml"
 readonly L1_WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
+readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library.sh"
 
 check_action_contract() {
   local expected
@@ -117,6 +118,52 @@ check_job \
 check_job "$L0_WORKFLOW" l0-acceptance 'run: just test-acceptance'
 check_job "$L1_WORKFLOW" l1-compatibility 'run: just test-compat all'
 
+for contract in \
+    'workflow_call:' \
+    'library_manifest_digest:' \
+    'VM_INTEGRATION_LIBRARY_ROOT_DIGEST: ${{ inputs.library_manifest_digest }}' \
+    'ref: ${{ inputs.source_revision }}' \
+    'docker login nvcr.io'; do
+  if grep -Fq -- "$contract" "$L0_WORKFLOW"; then
+    continue
+  fi
+  printf 'L0 workflow does not consume a digest-pinned reusable root.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+if grep -Eq '^  (push|schedule):' "$L0_WORKFLOW"; then
+  printf 'L0 workflow can race reusable-root publication.\n' >&2
+  printf '  hint: invoke L0 after the library workflow publishes and records the root digest\n' >&2
+  exit 1
+fi
+
+for contract in \
+    'VM_INTEGRATION_LIBRARY_DIGEST_FILE:' \
+    'uses: actions/upload-artifact@v7' \
+    'root-digest:' \
+    'uses: actions/download-artifact@v7' \
+    'needs: root-digest' \
+    'uses: ./.github/workflows/functional-acceptance.yml' \
+    'library_manifest_digest: ${{ needs.root-digest.outputs.manifest_digest }}'; do
+  if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
+    continue
+  fi
+  printf 'Library workflow does not hand its published root digest to L0.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+for contract in \
+    'manifest_digest=$("$VM_BINARY"' \
+    'VM_INTEGRATION_LIBRARY_DIGEST_FILE' \
+    'printf '\''%s\n'\'' "$manifest_digest" >"$digest_file"'; do
+  if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
+    continue
+  fi
+  printf 'Library publisher does not retain its immutable manifest digest.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+
 if rg -n 'install-host-dependencies' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
   printf 'VM acceptance workflow configures obsolete preparation behavior\n' >&2
   printf '  hint: use the shared preparation action without dependency-installation inputs\n' >&2
@@ -153,4 +200,4 @@ if rg -n 'TCG is not accepted|requires read-write access to /dev/kvm|for device 
   exit 1
 fi
 
-printf 'L0 functional and L1 compatibility workflows prepare and verify their host boundaries.\n'
+printf 'Library publication, L0 functional, and L1 compatibility workflow contracts are valid.\n'

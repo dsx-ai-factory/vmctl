@@ -7,6 +7,31 @@ set -euo pipefail
 readonly LIBRARY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$LIBRARY_DIR/.." && pwd)"
 
+validate_image_checksums() {
+  local template checksum_line checksum_count=0
+  while IFS= read -r template; do
+    while IFS= read -r checksum_line; do
+      checksum_count=$((checksum_count + 1))
+      if [[ "$checksum_line" == *'var.vm_parent_checksum'* ]]; then
+        continue
+      fi
+      if [[ "$checksum_line" == *'var.ubuntu_image_checksum'* \
+          && $(grep -Ec 'default[[:space:]]*=[[:space:]]*"file:https://' "$template") -gt 0 ]]; then
+        continue
+      fi
+      printf 'Library Packer image has no source-local checksum contract: %s\n' \
+        "$template" >&2
+      printf '  checksum declaration: %s\n' "$checksum_line" >&2
+      printf '  hint: use the source-local checksum manifest or vm_parent_checksum\n' >&2
+      return 1
+    done < <(grep -E '^[[:space:]]*iso_checksum[[:space:]]*=' "$template" || true)
+  done < <(find "$LIBRARY_DIR" -type f -name 'Image.pkr.hcl' -print | sort)
+  if (( checksum_count == 0 )); then
+    printf 'Library Packer image checksum declarations are missing.\n' >&2
+    return 1
+  fi
+}
+
 validate_ssh_probe_timeouts() {
   local template line timeout_seconds ssh_probe_count=0
   while IFS= read -r -d '' template; do
@@ -108,6 +133,7 @@ if [[ ${1:-} == --check ]]; then
   [[ -x "$check_vm_binary" ]] || { printf 'Repository-built vm is missing: %s\n' "$check_vm_binary" >&2; exit 1; }
   check_runtime_parent=$(library_runtime_parent)
   validate_runtime_socket_length "$check_runtime_parent/vm-library-test.XXXXXX"
+  validate_image_checksums
   validate_ssh_probe_timeouts
   install -d -m 0700 "$REPOSITORY_DIR/.state"
   check_state=$(mktemp -d "$REPOSITORY_DIR/.state/.library-test-check.XXXXXX")

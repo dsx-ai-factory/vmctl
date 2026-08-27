@@ -80,6 +80,29 @@ if [[ ${#layers[@]} -ne $expected_layers ]]; then
 fi
 
 if [[ "$ACTION" == push || "$ACTION" == build-push ]]; then
-  "$VM_BINARY" --state-dir "$STATE_DIR" image push \
-    "$LOCAL_TAG" "$(remote_library_reference "$LOCAL_TAG")"
+  manifest_digest=$("$VM_BINARY" --state-dir "$STATE_DIR" image push \
+    "$LOCAL_TAG" "$(remote_library_reference "$LOCAL_TAG")")
+  if [[ ! "$manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf 'Reusable-library publication returned an invalid manifest digest: %s\n' \
+      "$manifest_digest" >&2
+    exit 1
+  fi
+  printf '%s\n' "$manifest_digest"
+  if [[ -n "${VM_INTEGRATION_LIBRARY_DIGEST_FILE:-}" ]]; then
+    digest_file=$VM_INTEGRATION_LIBRARY_DIGEST_FILE
+    case "$digest_file" in
+      /*) ;;
+      *)
+        printf 'Reusable-library digest output path must be absolute: %s\n' \
+          "$digest_file" >&2
+        exit 1
+        ;;
+    esac
+    if [[ ! -d "${digest_file%/*}" ]]; then
+      printf 'Reusable-library digest output directory is missing: %s\n' \
+        "${digest_file%/*}" >&2
+      exit 1
+    fi
+    (umask 077 && printf '%s\n' "$manifest_digest" >"$digest_file")
+  fi
 fi

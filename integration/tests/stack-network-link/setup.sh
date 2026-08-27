@@ -6,7 +6,8 @@ set -euo pipefail
 
 : "${VM_INTEGRATION_STATE_DIR:?VM_INTEGRATION_STATE_DIR is required}"
 readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly REPOSITORY_DIR="$(cd -- "$TEST_DIR/../../.." && pwd)"
+# shellcheck source=../../scripts/lib.sh
+. "$TEST_DIR/../../scripts/lib.sh"
 readonly VM_BINARY="${VM_INTEGRATION_VM_BINARY:-/usr/local/bin/vm}"
 
 vm() {
@@ -23,11 +24,10 @@ vm_net_admin() {
 }
 
 install -d -m 0700 "$VM_INTEGRATION_STATE_DIR"
+pull_amd64_library_root "$VM_BINARY" "$VM_INTEGRATION_STATE_DIR"
 vm stack validate -f "$TEST_DIR/provider.yaml"
 vm stack validate -f "$TEST_DIR/vm.yaml"
 
-vm image build -t library/ubuntu-26.04-amd64 \
-  "$REPOSITORY_DIR/library/roots/ubuntu-26.04-amd64"
 vm image build -t library/dhcp "$REPOSITORY_DIR/library/dhcp"
 
 for interface in admin-uplink fabric-uplink; do

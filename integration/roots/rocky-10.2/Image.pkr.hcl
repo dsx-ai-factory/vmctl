@@ -23,7 +23,7 @@ variable "vm_ssh_private_key_file" {
 
 source "qemu" "integration_root" {
   iso_url              = "https://download.rockylinux.org/pub/rocky/10.2/images/x86_64/Rocky-10-GenericCloud-Base-10.2-20260525.0.x86_64.qcow2"
-  iso_checksum         = "sha256:9fc9e9ff16888bb68ac39b0392e25c9c92684d50c85f1cce6ab549363bbc4b48"
+  iso_checksum         = "file:https://download.rockylinux.org/pub/rocky/10.2/images/x86_64/CHECKSUM"
   disk_image           = true
   headless             = true
   format               = "qcow2"

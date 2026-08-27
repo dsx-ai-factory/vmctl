@@ -17,9 +17,12 @@ Reviewed 2026-08-13:
 - [HashiCorp Packer manifest post-processor](https://developer.hashicorp.com/packer/docs/post-processors/manifest)
 - [QEMU network device documentation](https://www.qemu.org/docs/master/system/devices/net.html)
 
+Source-local checksum manifests:
+
+- `ubuntu-26.04-server-cloudimg-amd64.img` is verified against the adjacent
+  Canonical `SHA256SUMS` manifest.
+
 Pinned artifacts:
 
-- `ubuntu-26.04-server-cloudimg-amd64.img`:
-  `9dc7c5363c0146a08ba0c9aa834d82c2c6dfbb1c471ad9a2f0aba1189e21be05`
 - `ubuntu-26.04-live-server-amd64.iso`:
   `dec49008a71f6098d0bcfc822021f4d042d5f2db279e4d75bdd981304f1ca5d9`
