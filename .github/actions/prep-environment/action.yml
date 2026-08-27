@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Prepare VM environment
+description: Build the VM CLI and configure host access required by VM workflows.
+
+inputs:
+  install-host-dependencies:
+    description: Install and verify the complete host virtualization toolchain.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Validate preparation inputs
+      shell: bash
+      env:
+        INSTALL_HOST_DEPENDENCIES: ${{ inputs.install-host-dependencies }}
+      run: |
+        case "$INSTALL_HOST_DEPENDENCIES" in
+          true | false) ;;
+          *)
+            echo "install-host-dependencies must be true or false" >&2
+            exit 1
+            ;;
+        esac
+
+    - name: Build VM CLI
+      shell: bash
+      run: just build
+
+    - name: Install VM host dependencies
+      if: inputs.install-host-dependencies == 'true'
+      shell: bash
+      run: sudo build/bin/vm host deps --install
+
+    - name: Configure VM host access
+      shell: bash
+      run: |
+        sudo build/bin/vm host setup \
+          --apply \
+          --development \
+          --skip-deps \
+          --user-id "$(id -u)"
+
+    - name: Verify VM device access
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        device=/dev/vhost-vsock
+        if [[ ! -c "$device" ]]; then
+          echo "required VM device is unavailable: $device" >&2
+          exit 1
+        fi
+        if [[ ! -r "$device" || ! -w "$device" ]]; then
+          echo "current user cannot access required VM device: $device" >&2
+          exit 1
+        fi
+
+        if [[ -c /dev/kvm && (! -r /dev/kvm || ! -w /dev/kvm) ]]; then
+          echo "current user cannot access available VM device: /dev/kvm" >&2
+          exit 1
+        fi
+
+    - name: Verify complete VM host
+      if: inputs.install-host-dependencies == 'true'
+      shell: bash
+      run: build/bin/vm doctor

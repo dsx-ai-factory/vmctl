@@ -55,13 +55,10 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
-      - name: Install VM host dependencies
-        run: |
-          just build
-          sudo build/bin/vm host deps --install
-
-      - name: Authorize repository binary
-        run: just setup-dev
+      - name: Prepare VM environment
+        uses: ./.github/actions/prep-environment
+        with:
+          install-host-dependencies: "true"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -153,13 +150,10 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
-      - name: Install VM host dependencies
-        run: |
-          just build
-          sudo build/bin/vm host deps --install
-
-      - name: Authorize repository binary
-        run: just setup-dev
+      - name: Prepare VM environment
+        uses: ./.github/actions/prep-environment
+        with:
+          install-host-dependencies: "true"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -236,13 +230,10 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
-      - name: Install VM host dependencies
-        run: |
-          just build
-          sudo build/bin/vm host deps --install
-
-      - name: Authorize repository binary
-        run: just setup-dev
+      - name: Prepare VM environment
+        uses: ./.github/actions/prep-environment
+        with:
+          install-host-dependencies: "true"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
