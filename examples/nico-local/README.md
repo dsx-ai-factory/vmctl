@@ -32,8 +32,9 @@ tenant VLAN/VNI behavior.
 ## What really runs, and what is fake
 
 The BMC VMs run NICo's real `bmc-mock` Redfish simulator. The DPU VMs run the
-real `dpu-agent` and `forge-dhcp-server` containers built from the pinned NICo
-source. Hosts and BMCs remain native x86_64/KVM guests. Each DPU is an arm64
+real ARM64 `forge-scout` binary plus `dpu-agent` and `forge-dhcp-server`
+containers built from the pinned NICo source. Hosts and BMCs remain native
+x86_64/KVM guests. Each DPU is an arm64
 guest under QEMU TCG, matching the architecture NICo expects from a real
 BlueField while keeping the lab usable on an x86_64 workstation.
 
@@ -59,6 +60,8 @@ The simulated boundaries are below the production NICo services:
 - the real NICo `forge-dpu-agent` init-container inventories the arm64 guest
   and prepares the agent's persisted hardware snapshot before the ordinary
   agent process enrolls and reconciles the DPU;
+- the official ARM64 `forge-scout` performs NICo's controller-selected DPU
+  discovery action and reports `DiscoveryCompleted` before that agent starts;
 - the reusable [`library/bmc`](../../library/bmc) layer packages the real
   `bmc-mock` service and a narrow Go virsh shim that calls the repository-built
   `vm daemon` over host vsock; the daemon authenticates each BMC by its
@@ -81,11 +84,14 @@ image-only Go shim translates its bounded power commands to vm's existing
 guest protocol. A clean build therefore needs only the host adapter's binary
 and unit as explicit Packer inputs.
 
-The DPU uses NICo's production agent bootstrap instead of an example-owned
-enrollment binary. Before building the image, `run.sh` exports the public site
-root from the live `cert-manager/site-root` Secret. On first boot, systemd runs
-`forge-dpu-agent init-container --bootstrap-ca-source=mounted` with that trust
-anchor and the real guest hardware mounts. The init-container persists its
+The DPU uses NICo's production Scout and agent bootstrap instead of an
+example-owned enrollment binary. Before building the image, `run.sh` exports
+the public site root from the live `cert-manager/site-root` Secret and builds
+the official ARM64 Scout from the same pinned NICo source as the agent. On
+first boot, a one-shot service supplies Scout with that root and NICo's
+machine-interface ID, executes the controller-selected action, and must
+succeed before the agent unit can start. The agent init-container then runs
+with the same trust anchor and real guest hardware mounts, persists its
 hardware snapshot, and the ordinary unmodified agent registers the DPU and
 receives its Core-issued machine certificate. From that point, reconciliation
 crosses the real NICo API boundary; only NVUE, hardware, and dataplane effects
@@ -414,6 +420,7 @@ kubectl -n cert-manager get secret site-root \
   >.state/nico-local-inputs/forge-root.pem
 openssl x509 -in .state/nico-local-inputs/forge-root.pem -checkend 0 -noout
 export PKR_VAR_nico_forge_root_ca=.state/nico-local-inputs/forge-root.pem
+export PKR_VAR_nico_scout_binary=/path/to/infra-controller/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout
 
 export NICO_LOCAL_BMC_IMAGE=10.0.2.2:5000/nico/bmc-mock:nico-local
 export NICO_LOCAL_DPU_AGENT_IMAGE=10.0.2.2:5000/nico/forge-dpu-agent:nico-local
@@ -480,9 +487,9 @@ Pass DPU numbers to target a subset, for example
 `refresh-dpu-shim.sh 2 3`. The helper builds the separate in-tree NVUE and
 flint components, streams only those shims and the current agent/DHCP systemd
 units through `vm shell`, installs them atomically, and restarts the hardware
-shim and real DPU agent. Images containing the retired bootstrap or standalone
-Scout path must be recreated so the agent init-container can establish the
-current `/opt/forge` and `/data` contract. The VM must already have the
+shim and real DPU agent. Images missing the current one-shot ARM64 Scout path
+must be recreated so discovery completes before agent enrollment. The VM must
+already have the
 example's `Nvidia` manufacturer and `BlueField-3 DPU` product in SMBIOS;
 changing either immutable machine field also requires recreating the DPU VM.
 

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+
+readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
+readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
+
+fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
+case "$fixture" in
+  "${TMPDIR:-/tmp}"/vm-nico-scout-test.*) ;;
+  *) printf 'Refusing unsafe Scout fixture path: %s\n' "$fixture" >&2; exit 1 ;;
+esac
+trap 'rm -rf -- "$fixture"' EXIT
+
+mkdir -p "$fixture/bin" "$fixture/state"
+printf '%s\n' \
+  "NICO_CORE_API=https://nico.example.test:1079" \
+  "DPU_MACHINE_INTERFACE_ID=11111111-2222-3333-4444-555555555555" \
+  >"$fixture/environment"
+printf '%s\n' 'test root CA' >"$fixture/root.pem"
+
+cat >"$fixture/bin/curl" <<'SCRIPT'
+#!/bin/sh
+exit 0
+SCRIPT
+chmod 0755 "$fixture/bin/curl"
+
+cat >"$fixture/forge-scout" <<'SCRIPT'
+#!/bin/sh
+printf 'called\n' >>"$SCOUT_CALLS_FILE"
+printf '%s\n' "$@" >"$SCOUT_ARGS_FILE"
+exit "${SCOUT_EXIT_CODE:-0}"
+SCRIPT
+chmod 0755 "$fixture/forge-scout"
+
+export SCOUT_ARGS_FILE="$fixture/args"
+export SCOUT_CALLS_FILE="$fixture/calls"
+export VM_NICO_SCOUT_ENVIRONMENT_FILE="$fixture/environment"
+export VM_NICO_SCOUT_ROOT_CA="$fixture/root.pem"
+export VM_NICO_SCOUT_BINARY="$fixture/forge-scout"
+export VM_NICO_SCOUT_STATE_DIRECTORY="$fixture/state"
+
+PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null
+test -f "$fixture/state/completed"
+mapfile -t arguments <"$fixture/args"
+expected=(
+  "--api=https://nico.example.test:1079"
+  "--root-ca=$fixture/root.pem"
+  "--machine-interface-id=11111111-2222-3333-4444-555555555555"
+  "--mode=standalone"
+  "auto-detect"
+)
+[[ "${arguments[*]}" == "${expected[*]}" ]] || {
+  printf 'Scout arguments do not match the discovery contract.\n' >&2
+  printf 'received: %s\n' "${arguments[*]}" >&2
+  exit 1
+}
+
+PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null
+[[ $(wc -l <"$fixture/calls") -eq 1 ]] || {
+  printf 'completed Scout discovery was run more than once.\n' >&2
+  exit 1
+}
+
+rm -f "$fixture/state/completed"
+if SCOUT_EXIT_CODE=1 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null 2>&1; then
+  printf 'Scout launcher accepted a failed discovery command.\n' >&2
+  exit 1
+fi
+test ! -e "$fixture/state/completed"
+
+grep -Fqx 'Before=vm-nico-dpu-agent.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
+grep -Fqx 'Requires=vm-nico-dpu-scout.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-agent-scout.conf"
+grep -Fq -- '--bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
+  "$EXAMPLE_DIR/build-arm64-nico.sh"
+grep -Fq 'source      = var.nico_scout_binary' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
+  "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+
+printf 'NICo-local Scout lifecycle assets are valid.\n'
