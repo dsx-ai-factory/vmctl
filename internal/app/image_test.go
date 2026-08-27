@@ -9,10 +9,10 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
-	"github.com/google/go-containerregistry/pkg/name"
 )
 
 func TestImageBuildForwardsTypedIntent(t *testing.T) {

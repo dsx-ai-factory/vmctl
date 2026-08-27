@@ -21,6 +21,17 @@ build: _require-go
     mkdir -p build/bin
     go build -o build/bin/ ./...
 
+# Format every Go source file in the repository.
+[group("format")]
+fmt: _require-go
+    find "{{ justfile_directory() }}" \
+        \( -path "{{ justfile_directory() }}/.git" \
+            -o -path "{{ justfile_directory() }}/.state" \
+            -o -path "{{ justfile_directory() }}/build" \
+            -o -path "{{ justfile_directory() }}/integration/.work" \) -prune \
+        -o -type f -name '*.go' -print0 \
+        | xargs -0 gofmt -w
+
 # Build, publish, or build and publish one reusable-library image.
 [group("build")]
 library-build image action="build-push":
@@ -161,9 +172,37 @@ gosec: _require-go _require-gosec
 staticcheck: _require-go _require-staticcheck
     "{{ justfile_directory() }}/build/tools/staticcheck" ./...
 
+# Verify that every Go source file has canonical formatting.
+[group("check")]
+check-fmt: _require-go
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    unformatted="$(
+        find "{{ justfile_directory() }}" \
+            \( -path "{{ justfile_directory() }}/.git" \
+                -o -path "{{ justfile_directory() }}/.state" \
+                -o -path "{{ justfile_directory() }}/build" \
+                -o -path "{{ justfile_directory() }}/integration/.work" \) -prune \
+            -o -type f -name '*.go' -print0 \
+            | xargs -0 gofmt -l
+    )"
+    if [[ -z "$unformatted" ]]; then
+        echo "Go source formatting is complete."
+        exit 0
+    fi
+
+    echo "Go source formatting is incomplete" >&2
+    while IFS= read -r file; do
+        echo "  source file: ${file#"{{ justfile_directory() }}/"}" >&2
+    done <<<"$unformatted"
+    echo "  hint: run 'just fmt', then retry the check" >&2
+    exit 1
+
 # Run the pull-request gate locally.
 [group("check")]
 check-ci: _require-go _require-gosec _require-staticcheck
+    just check-fmt
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
     go test ./...
