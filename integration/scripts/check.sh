@@ -24,6 +24,8 @@ if [[ "$(id -u)" == 0 ]]; then
   exit 1
 fi
 
+"$INTEGRATION_DIR/scripts/check-runtime-directory.sh"
+
 while IFS= read -r script; do
   bash -n "$script"
 done < <(find "$INTEGRATION_DIR" -type f -name '*.sh' -print | sort)

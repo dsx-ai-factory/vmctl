@@ -202,6 +202,36 @@ start_vm_daemon() {
   return 1
 }
 
+create_vm_runtime_directory() {
+  local LC_ALL=C
+  local runtime_parent="${TMPDIR:-/tmp}"
+  local socket_suffix='/vm/daemon.sock'
+  local template
+  template="${runtime_parent%/}/vm-l0.XXXXXXXX"
+  if [[ "$runtime_parent" != /* || ! -d "$runtime_parent" \
+      || ! -w "$runtime_parent" ]] \
+      || ((${#template} + ${#socket_suffix} > 107)); then
+    runtime_parent=/tmp
+    template="$runtime_parent/vm-l0.XXXXXXXX"
+  fi
+  if [[ ! -d "$runtime_parent" || ! -w "$runtime_parent" ]]; then
+    printf 'VM runtime parent is unavailable: %s\n' "$runtime_parent" >&2
+    return 1
+  fi
+  mktemp -d "$template"
+}
+
+remove_vm_runtime_directory() {
+  local runtime_directory=$1
+  local directory_name=${runtime_directory##*/}
+  if [[ "$runtime_directory" != /* \
+      || ! "$directory_name" =~ ^vm-l0\.[A-Za-z0-9]{8}$ ]]; then
+    printf 'Refusing unsafe VM runtime cleanup: %s\n' "$runtime_directory" >&2
+    return 1
+  fi
+  rm -rf -- "$runtime_directory"
+}
+
 stop_vm_daemon() {
   if [[ -n "${VM_INTEGRATION_DAEMON_PID:-}" ]] \
       && kill -0 "$VM_INTEGRATION_DAEMON_PID" 2>/dev/null; then
