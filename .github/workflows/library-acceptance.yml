@@ -57,8 +57,6 @@ jobs:
 
       - name: Prepare VM environment
         uses: ./.github/actions/prep-environment
-        with:
-          install-host-dependencies: "true"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -152,8 +150,6 @@ jobs:
 
       - name: Prepare VM environment
         uses: ./.github/actions/prep-environment
-        with:
-          install-host-dependencies: "true"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -232,8 +228,6 @@ jobs:
 
       - name: Prepare VM environment
         uses: ./.github/actions/prep-environment
-        with:
-          install-host-dependencies: "true"
 
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
