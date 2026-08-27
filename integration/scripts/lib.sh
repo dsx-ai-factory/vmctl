@@ -24,6 +24,14 @@ integration_tests() {
   printf '%s\n' "${tests[@]}"
 }
 
+host_acceleration() {
+  if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
+    printf 'kvm\n'
+    return
+  fi
+  printf 'tcg\n'
+}
+
 acceptance_test_definitions() {
   local definition
   for definition in "$INTEGRATION_DIR"/tests/*; do

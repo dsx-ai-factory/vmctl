@@ -8,7 +8,7 @@ SPDX-License-Identifier: Apache-2.0
 The integration harness has two intentionally separate suites:
 
 - **L0 functional acceptance** runs complex VM, image, network, stack, and
-  power-control behavior directly on dedicated KVM-backed hosts.
+  power-control behavior directly on dedicated amd64 hosts.
 - **L1 host compatibility** boots one clean VM for each selected operating
   system and verifies that `vm` can prepare it, diagnose it, start its user
   daemon, and serve one read-only command.
@@ -31,7 +31,8 @@ The default cases are:
 
 Each case runs in its own CI job and uses
 `integration/.state/<run-id>/<test>/` for VM state. The suite requires
-read-write KVM access and does not fall back to QEMU TCG.
+vhost-vsock and TUN devices. It uses KVM when the host exposes a usable device
+and otherwise runs the same cases with QEMU TCG.
 
 Run one case or the complete default suite on a prepared host:
 
@@ -122,6 +123,7 @@ Per-run logs and result manifests are written under
 under `integration/.state/<run-id>/`. Each workflow uploads the corresponding
 `results/` directory before deleting its exact per-run work and state roots.
 
-L0 records use topology `l0-host` and acceleration `kvm`. L1 records use
-topology `l1-compatibility` and acceleration `kvm`. Manifests record the source
-revision and `vm version --format json` output used by the run.
+L0 records use topology `l0-host` and report the detected `kvm` or `tcg`
+acceleration. L1 records use topology `l1-compatibility` and acceleration
+`kvm`. Manifests record the source revision and `vm version --format json`
+output used by the run.
