@@ -106,8 +106,6 @@ spec:
               mountPath: /home/vm/examples/k8s-vm-runtime/vm.yaml
               subPath: vm.yaml
               readOnly: true
-            - name: kvm
-              mountPath: /dev/kvm
             - name: vhost-vsock
               mountPath: /dev/vhost-vsock
             - name: tun
@@ -121,10 +119,6 @@ spec:
         - name: stack
           configMap:
             name: vmctl-stack
-        - name: kvm
-          hostPath:
-            path: /dev/kvm
-            type: CharDevice
         - name: vhost-vsock
           hostPath:
             path: /dev/vhost-vsock

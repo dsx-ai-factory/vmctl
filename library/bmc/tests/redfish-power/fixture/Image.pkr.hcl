@@ -95,7 +95,7 @@ build {
       "vm.cpus"       = "1"
       "vm.memory_mib" = "1024"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet vm-bmc-mock.service; test \"$(curl --silent --show-error --insecure --output /dev/null --write-out '%%{http_code}' https://127.0.0.1/redfish/v1/Systems/1)\" = 401"], attempts = 60, interval = "2s", timeout = "3s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "systemctl is-active --quiet vm-bmc-mock.service; test \"$(curl --silent --show-error --insecure --output /dev/null --write-out '%%{http_code}' https://127.0.0.1/redfish/v1/Systems/1)\" = 401"], attempts = 60, interval = "2s", timeout = "30s" } })
     }
   }
 }

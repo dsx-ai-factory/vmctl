@@ -7,6 +7,30 @@ set -euo pipefail
 readonly LIBRARY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$LIBRARY_DIR/.." && pwd)"
 
+validate_ssh_probe_timeouts() {
+  local template line timeout_seconds ssh_probe_count=0
+  while IFS= read -r -d '' template; do
+    while IFS= read -r line; do
+      [[ "$line" == *'provider = "ssh"'* ]] || continue
+      ssh_probe_count=$((ssh_probe_count + 1))
+      if [[ ! "$line" =~ timeout[[:space:]]*=[[:space:]]*\"([0-9]+)s\" ]]; then
+        printf 'Library SSH readiness probe has no seconds-based timeout: %s\n' "$template" >&2
+        return 1
+      fi
+      timeout_seconds=${BASH_REMATCH[1]}
+      if (( timeout_seconds < 30 )); then
+        printf 'Library SSH readiness probe timeout is too short for software emulation: %s (%ss)\n' \
+          "$template" "$timeout_seconds" >&2
+        return 1
+      fi
+    done <"$template"
+  done < <(find "$LIBRARY_DIR" -type f -name '*.pkr.hcl' -print0 | sort -z)
+  if (( ssh_probe_count == 0 )); then
+    printf 'Library image templates declare no SSH readiness probes.\n' >&2
+    return 1
+  fi
+}
+
 library_test_cases() {
   local stack_file case_dir relative key
   while IFS= read -r stack_file; do
@@ -44,9 +68,9 @@ library_runtime_parent() {
 
 validate_runtime_socket_length() {
   local runtime_dir=$1
-  local qmp_path="$runtime_dir/vm/00000000-0000-0000-0000-000000000000/qmp.sock"
-  if (( ${#qmp_path} >= 108 )); then
-    printf 'Library test runtime path is too long for a QEMU Unix socket: %s\n' "$qmp_path" >&2
+  local socket_path="$runtime_dir/vm/00000000-0000-0000-0000-000000000000/guest-agent.sock"
+  if (( ${#socket_path} >= 108 )); then
+    printf 'Library test runtime path is too long for a QEMU UNIX socket: %s\n' "$socket_path" >&2
     printf 'Set VM_LIBRARY_TEST_RUNTIME_PARENT to a shorter owner-writable directory.\n' >&2
     return 1
   fi
@@ -84,6 +108,7 @@ if [[ ${1:-} == --check ]]; then
   [[ -x "$check_vm_binary" ]] || { printf 'Repository-built vm is missing: %s\n' "$check_vm_binary" >&2; exit 1; }
   check_runtime_parent=$(library_runtime_parent)
   validate_runtime_socket_length "$check_runtime_parent/vm-library-test.XXXXXX"
+  validate_ssh_probe_timeouts
   install -d -m 0700 "$REPOSITORY_DIR/.state"
   check_state=$(mktemp -d "$REPOSITORY_DIR/.state/.library-test-check.XXXXXX")
   case "$check_state" in
@@ -196,9 +221,23 @@ daemon_pid=
 power_daemon_pid=
 power_runtime_dir=
 stack_touched=0
+print_qemu_failure_logs() {
+  local log_path
+  for log_path in "$RUNTIME_DIR"/vm/*/qemu.log; do
+    [[ -f "$log_path" ]] || continue
+    printf 'Library test QEMU failure log (%s):\n' "$log_path" >&2
+    if ! sed -n '1,200p' "$log_path" >&2; then
+      printf 'Library test QEMU failure log could not be read: %s\n' "$log_path" >&2
+      return 1
+    fi
+  done
+}
 cleanup() {
   local status=$? cleanup_status=0 wait_status=0 keep_failed=0
   trap - EXIT INT TERM
+  if [[ "$status" != 0 ]]; then
+    print_qemu_failure_logs || cleanup_status=1
+  fi
   if [[ "$status" != 0 && "${VM_LIBRARY_TEST_KEEP_FAILED:-}" == 1 ]]; then
     keep_failed=1
     printf 'Retaining failed library test %s in %s; runtime logs remain in %s.\n' \

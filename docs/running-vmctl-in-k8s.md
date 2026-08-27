@@ -86,17 +86,23 @@ place to attach.
 
 ## Node and scheduling contract
 
-The selected node must provide KVM, TUN/TAP, vhost-vsock, Multus, and the bridge
-CNI plugin. `nico-vm-admin` and `nico-vm-fabric` are operator-owned,
-unnumbered node bridges. Create and bring them up before any example helper
-that validates their presence; neither bridge should own an IP address,
-default route, or NAT policy.
+The selected node must provide TUN/TAP, vhost-vsock, Multus, and the bridge CNI
+plugin. KVM is optional; without it, guests use QEMU software emulation and
+start substantially more slowly. `nico-vm-admin` and `nico-vm-fabric` are
+operator-owned, unnumbered node bridges. Create and bring them up before any
+example helper that validates their presence; neither bridge should own an IP
+address, default route, or NAT policy.
 
 Run `vm host setup --apply --skip-deps --user-id 1000` on the node before the
 runtime pod starts. That administrator-owned step authorizes rootless network
 namespace creation for the executable path embedded in the image and grants
 the dedicated VM owner access to the required character devices. Reapply host
 setup when the installed executable path changes.
+
+When `/dev/kvm` exists, mount it into the runtime container as an optional
+`hostPath` acceleration device. The reference `up.sh` helper applies
+`k8s/kvm-patch.yaml` only on such nodes; its base workload remains runnable
+with TCG when the device is absent.
 
 Host firewall policy must also permit IP frames that are being bridged rather
 than routed. Docker commonly changes the node's `FORWARD` policy to `drop`;
@@ -234,8 +240,6 @@ spec:
               mountPath: /var/lib/vm
             - name: runtime
               mountPath: /run/vm-runtime
-            - name: kvm
-              mountPath: /dev/kvm
             - name: vhost-vsock
               mountPath: /dev/vhost-vsock
             - name: tun
@@ -246,10 +250,6 @@ spec:
             claimName: vmctl-state
         - name: runtime
           emptyDir: {}
-        - name: kvm
-          hostPath:
-            path: /dev/kvm
-            type: CharDevice
         - name: vhost-vsock
           hostPath:
             path: /dev/vhost-vsock
@@ -272,7 +272,8 @@ include `vm`, its runtime dependencies and firmware, `iproute2`, and the small
 amount of tooling used by the supervisor.
 
 A privileged container is the practical first implementation because it needs
-KVM, TUN/TAP, vhost-vsock, nested network namespaces, and `CAP_NET_ADMIN`. This
+TUN/TAP, vhost-vsock, nested network namespaces, and `CAP_NET_ADMIN`, and can
+use KVM when the node exposes it. This
 does not make `hostNetwork` or `hostPID` necessary. It does make the pod a
 trusted, node-sensitive workload that should run in a dedicated namespace and
 on a dedicated lab node.
@@ -364,10 +365,11 @@ requiring NICo images or site configuration. The example is intentionally
 node-local and uses MicroK8s host-path storage; replace those development
 choices before deploying a production lab.
 
-Prerequisites are a single-node MicroK8s cluster with nested KVM available,
-Docker for building the runtime image, and the current `vm` executable in
-`PATH`. Enable the required add-ons, then create the two operator-owned node
-bridges:
+Prerequisites are a single-node MicroK8s cluster, Docker for building the
+runtime image, and the current `vm` executable in `PATH`. Nested KVM is
+optional; the example automatically patches `/dev/kvm` into the runtime pod
+when it exists and otherwise uses QEMU software emulation. Enable the required
+add-ons, then create the two operator-owned node bridges:
 
 ```sh
 sudo microk8s enable dns
