@@ -121,8 +121,9 @@ truth for those lifecycle inputs.
 
 ## Verification strategy
 
-- `just check-ci` for parser, Packer-client, stack, diagnostics, recovery, race,
-  vet, build, and SPDX-header coverage.
+- `just check-ci` for parser, Packer-client, stack, diagnostics, recovery, vet,
+  build, and SPDX-header coverage, plus `just test-race` for race-detector
+  coverage.
 - `just check-l1` for launcher, shell, and checked-in stack validation without
   starting L1 guests.
 - `just test-library-all` for root ISA, layer ancestry, boot, the packaged BMC
