@@ -18,13 +18,12 @@ URL and checksum calculated by `vm`, rather than following a registry tag.
 ## CI publication and retention
 
 The library acceptance workflow calculates a deterministic input fingerprint
-for both Ubuntu roots and the BMC, DHCP, DPU, NAT, NICo, and PXE capability
-images. An image fingerprint covers its recipe-owned build inputs, its parent
-fingerprint, the repository-built `vm` implementation, the launcher, shared
-build orchestration, environment preparation, and workflow behavior. Test
-directories are excluded from image fingerprints and instead feed a separate
-test fingerprint together with the shared library-test harness and every image
-the test consumes.
+for each reusable image. An image fingerprint covers its recipe-owned build
+inputs, its parent fingerprint, the repository-built `vm` implementation, the
+launcher, shared build orchestration, environment preparation, and workflow
+behavior. Test directories are excluded from image fingerprints and instead
+feed a separate test fingerprint together with the shared library-test harness
+and every image the test consumes.
 
 NVCR uses one flat repository per image beneath the configured organization or
 team. A normal run looks for the immutable `inputs-<fingerprint>` tag, builds
