@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/sparsefile"
 )
 
 // PublishImage copies a completed builder artifact into immutable state-owned
@@ -105,7 +106,11 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 		return domain.Image{}, fmt.Errorf("create immutable image artifact: %w", err)
 	}
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(destination, hasher), source)
+	sparseDestination := sparsefile.NewWriter(destination)
+	written, copyErr := io.Copy(io.MultiWriter(sparseDestination, hasher), source)
+	if copyErr == nil {
+		copyErr = sparseDestination.Finish()
+	}
 	if closeErr := source.Close(); copyErr == nil {
 		copyErr = closeErr
 	} else if closeErr != nil {
@@ -117,6 +122,8 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	}
 	if closeErr := destination.Close(); copyErr == nil {
 		copyErr = closeErr
+	} else if closeErr != nil {
+		copyErr = errors.Join(copyErr, closeErr)
 	}
 	if copyErr != nil {
 		return domain.Image{}, fmt.Errorf("publish immutable image artifact: %w", copyErr)

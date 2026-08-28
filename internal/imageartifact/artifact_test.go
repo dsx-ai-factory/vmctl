@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -84,6 +85,50 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	data, err := os.ReadFile(destination)
 	if err != nil || !bytes.Equal(data, payload) {
 		t.Fatalf("imported disk mismatch: %v", err)
+	}
+}
+
+func TestWriteReadRoundTripReconstructsSparseDisk(t *testing.T) {
+	const logicalSize = 8 << 20
+	payload := make([]byte, logicalSize)
+	copy(payload, []byte("begin"))
+	copy(payload[len(payload)-3:], []byte("end"))
+	sourcePath := filepath.Join(t.TempDir(), "sparse.qcow2")
+	if err := os.WriteFile(sourcePath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image := domain.Image{
+		Tag: "demo/sparse", Version: 1, DiskPath: sourcePath, Format: "qcow2",
+		Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload),
+		Managed: true, IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC(),
+	}
+	var err error
+	image.Hash, err = Hash(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if err := Write(&archive, image); err != nil {
+		t.Fatal(err)
+	}
+
+	destination := filepath.Join(t.TempDir(), "imported.qcow2")
+	got, _, err := Read(bytes.NewReader(archive.Bytes()), destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SizeBytes != logicalSize || got.ContentDigest != image.ContentDigest {
+		t.Fatalf("imported sparse image = %#v", got)
+	}
+	data, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, payload) {
+		t.Fatal("imported sparse disk differs from its logical byte stream")
+	}
+	if allocated := artifactAllocatedBytes(t, destination); allocated >= logicalSize/8 {
+		t.Fatalf("imported allocation = %d bytes for %d-byte zero-filled disk", allocated, logicalSize)
 	}
 }
 
@@ -158,6 +203,19 @@ func TestReadRejectsTruncatedArtifact(t *testing.T) {
 	if err == nil {
 		t.Fatal("truncated artifact succeeded")
 	}
+}
+
+func artifactAllocatedBytes(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("file information for %q does not include allocated blocks", path)
+	}
+	return stat.Blocks * 512
 }
 
 func TestReadRejectsTrailingData(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/sparsefile"
 )
 
 const (
@@ -682,7 +683,11 @@ func extractDisk(input io.Reader, diskPath string, disk Disk) error {
 		return fmt.Errorf("create imported image disk: %w", err)
 	}
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(destination, hasher), input)
+	sparseDestination := sparsefile.NewWriter(destination)
+	written, copyErr := io.Copy(io.MultiWriter(sparseDestination, hasher), input)
+	if copyErr == nil {
+		copyErr = sparseDestination.Finish()
+	}
 	if copyErr == nil {
 		copyErr = destination.Sync()
 	}
