@@ -4,6 +4,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 go_version := "1.26.7"
+actionlint_version := "v1.7.12"
 gosec_version := "v2.28.0"
 staticcheck_version := "v0.8.0-rc.1"
 go_os := "linux"
@@ -170,6 +171,7 @@ vet: _require-go
 # Install the pinned third-party static analysis tools under build/tools.
 [group("install")]
 install-check-tools: _require-go
+    just install-actionlint
     mkdir -p "{{ justfile_directory() }}/build/tools"
     GOBIN="{{ justfile_directory() }}/build/tools" GOTOOLCHAIN=go{{ go_version }} \
         go install github.com/securego/gosec/v2/cmd/gosec@{{ gosec_version }}
@@ -177,6 +179,19 @@ install-check-tools: _require-go
     GOBIN="{{ justfile_directory() }}/build/tools" GOTOOLCHAIN=go{{ go_version }} \
         go install honnef.co/go/tools/cmd/staticcheck@{{ staticcheck_version }}
     touch "{{ justfile_directory() }}/build/tools/.staticcheck-{{ staticcheck_version }}"
+
+# Install the pinned GitHub Actions workflow linter under build/tools.
+[group("install")]
+install-actionlint: _require-go
+    mkdir -p "{{ justfile_directory() }}/build/tools"
+    GOBIN="{{ justfile_directory() }}/build/tools" GOTOOLCHAIN=go{{ go_version }} \
+        go install github.com/rhysd/actionlint/cmd/actionlint@{{ actionlint_version }}
+    touch "{{ justfile_directory() }}/build/tools/.actionlint-{{ actionlint_version }}"
+
+# Validate every GitHub Actions workflow and expression context.
+[group("check")]
+actionlint: _require-actionlint
+    "{{ justfile_directory() }}/build/tools/actionlint"
 
 # Scan Go code for security problems. Suppressions must be narrow and justified.
 [group("check")]
@@ -218,7 +233,8 @@ check-fmt: _require-go
 
 # Run the pull-request gate locally.
 [group("check")]
-check-ci: _require-go _require-gosec _require-staticcheck check-examples
+check-ci: _require-go _require-actionlint _require-gosec _require-staticcheck check-examples
+    "{{ justfile_directory() }}/build/tools/actionlint"
     just check-fmt
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
     "{{ justfile_directory() }}/scripts/check-library-ci.sh"
@@ -343,6 +359,11 @@ setup-dev: build
 _require-go:
     @command -v go >/dev/null || { echo "Go {{ go_version }} or newer is required to build vm." >&2; exit 1; }
     @required="{{ go_version }}"; installed="$(go env GOVERSION | sed 's/^go//')"; test "$(printf '%s\n%s\n' "$required" "$installed" | sort -V | head -n1)" = "$required" || { echo "Go $required or newer is required; found $installed." >&2; exit 1; }
+
+# Verify that the pinned actionlint executable is installed.
+[group("internal")]
+_require-actionlint:
+    @test -x "{{ justfile_directory() }}/build/tools/actionlint" && test -f "{{ justfile_directory() }}/build/tools/.actionlint-{{ actionlint_version }}" || { echo "actionlint {{ actionlint_version }} is required; run 'just install-actionlint'." >&2; exit 1; }
 
 # Verify that the pinned gosec executable is installed.
 [group("internal")]
