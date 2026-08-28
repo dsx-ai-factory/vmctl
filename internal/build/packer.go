@@ -317,7 +317,7 @@ func manifestDiagnostic(err *toolpacker.ManifestError) error {
 func imageFromArtifact(artifact toolpacker.Artifact) (domain.Image, error) {
 	image := domain.Image{
 		DiskPath: artifact.DiskPath, Format: artifact.Format, Arch: artifact.Architecture,
-		CPUs: artifact.CPUs, MemoryMiB: artifact.MemoryMiB,
+		CPUModel: artifact.CPUModel, CPUs: artifact.CPUs, MemoryMiB: artifact.MemoryMiB,
 		BootOnceNetwork: artifact.BootOnceNetwork, SSHUser: artifact.SSHUser,
 	}
 	if !artifact.HasProbes {

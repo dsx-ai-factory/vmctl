@@ -125,6 +125,9 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 	if parent != nil && image.ParentHash != parent.Hash {
 		return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "image builder returned the wrong parent reference", Fields: []diagnostic.Field{{Label: "selected parent", Value: parent.Hash}, {Label: "built parent", Value: image.ParentHash}}}
 	}
+	if parent != nil && image.CPUModel == "" {
+		image.CPUModel = parent.CPUModel
+	}
 	image.ID, image.Tag, image.CreatedAt = id, request.Tag, createdAt
 	return s.Store.PublishImage(ctx, image)
 }

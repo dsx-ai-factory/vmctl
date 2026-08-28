@@ -127,7 +127,15 @@ All image builds and L1 lifecycle operations go through the repository-built
 `vm` CLI. The launcher container supplies a reproducible non-root tool
 environment; it does not change the suite boundary. KVM accelerates the L1
 guest when the host exposes a usable device; otherwise the same compatibility
-sequence runs with QEMU TCG.
+sequence runs with QEMU TCG. The Ubuntu 26.04 root image pins the portable
+`qemu64` model in image metadata, and its L1 child inherits that value.
+
+Before tearing down a failed L1 guest, the harness retains its machine
+inspection, serial console, host-network inventory, and a bounded best-effort
+guest report containing cloud-init, boot-journal, address, and route state.
+These files are stored beside the compatibility result manifests under
+`integration/.work/<run-id>/results/<base>--diagnostics/` and are included in
+the per-base CI artifact.
 
 ## Focused cases outside the default suites
 

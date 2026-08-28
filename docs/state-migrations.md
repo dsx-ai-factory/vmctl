@@ -130,3 +130,8 @@ Migration 21 adds managed network-link intent. Each row uniquely owns one
 managed network, external-interface name, and generated bridge name, with
 separate desired and applying/ready operation state for recovery. Existing
 networks and exports are unchanged and receive no implicit link.
+
+Migration 24 adds the effective CPU model to immutable image artifacts and
+expands accepted image identities through version 4. Existing artifacts receive
+an empty model and retain their version-1, version-2, or version-3 identity and
+hash; an empty model continues to select vm's acceleration-specific default.

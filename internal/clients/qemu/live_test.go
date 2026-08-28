@@ -167,7 +167,7 @@ func TestStartFallsBackToTCGWhenNativeKVMIsUnavailable(t *testing.T) {
 		t.Fatalf("fallback warning = %v, want KVM probe error", warning)
 	}
 	joined := strings.Join(runner.arguments, " ")
-	if !strings.Contains(joined, "accel=tcg") || !strings.Contains(joined, "-cpu max") {
+	if !strings.Contains(joined, "accel=tcg") || !strings.Contains(joined, "-cpu qemu64") {
 		t.Fatalf("fallback QEMU arguments = %q", joined)
 	}
 }

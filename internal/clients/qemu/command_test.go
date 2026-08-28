@@ -42,7 +42,7 @@ func TestCommandSelectsAccelerationForHostAndGuestArchitectures(t *testing.T) {
 	}{
 		{name: "host defaults to native amd64", hostArchitecture: "amd64", request: StartRequest{}, kvmAvailable: true, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=kvm", wantCPU: "host"},
 		{name: "host defaults to native arm64", hostArchitecture: "arm64", request: StartRequest{Architecture: "host"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=kvm", wantCPU: "host"},
-		{name: "native amd64 without KVM", hostArchitecture: "amd64", request: StartRequest{Architecture: "x86_64"}, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=tcg", wantCPU: "max"},
+		{name: "native amd64 without KVM uses portable CPU", hostArchitecture: "amd64", request: StartRequest{Architecture: "x86_64"}, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=tcg", wantCPU: "qemu64"},
 		{name: "emulated arm64", hostArchitecture: "amd64", request: StartRequest{Architecture: "aarch64"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=tcg", wantCPU: "cortex-a72"},
 		{name: "native arm64", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=kvm", wantCPU: "host"},
 		{name: "explicit acceleration", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64", MachineType: "virt,accel=tcg"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=tcg", wantCPU: "cortex-a72"},

@@ -89,4 +89,25 @@ if ! grep -Fxq -- '  "result": "failed",' "$manifest_path"; then
   exit 1
 fi
 
+readonly diagnostics_directory="$results_directory/ubuntu-26.04--diagnostics"
+for diagnostic in \
+    'machine.json:machine diagnostics' \
+    'serial-console.log:serial console diagnostics' \
+    'networks.txt:network diagnostics' \
+    'guest-boot.txt:guest boot diagnostics'; do
+  diagnostic_name=${diagnostic%%:*}
+  expected_content=${diagnostic#*:}
+  diagnostic_path="$diagnostics_directory/$diagnostic_name"
+  if [[ ! -f "$diagnostic_path" ]]; then
+    printf 'L1 stack-up failure did not retain diagnostic output.\n' >&2
+    printf '  expected path: %s\n' "$diagnostic_path" >&2
+    exit 1
+  fi
+  if [[ "$(<"$diagnostic_path")" != "$expected_content" ]]; then
+    printf 'L1 stack-up diagnostic has unexpected content.\n' >&2
+    printf '  diagnostic: %s\n' "$diagnostic_name" >&2
+    exit 1
+  fi
+done
+
 printf 'L1 failed-phase result-state check passed.\n'

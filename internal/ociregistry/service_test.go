@@ -142,7 +142,7 @@ func TestServicePublishesNeutralIndependentQcowLayers(t *testing.T) {
 	}
 	bundle, readErr := imageartifact.ReadBundle(file, t.TempDir())
 	closeErr := file.Close()
-	if readErr != nil || closeErr != nil || len(bundle.Layers) != 2 || bundle.Layers[0].Hash != root.Hash || bundle.Image.Hash != child.Hash {
+	if readErr != nil || closeErr != nil || len(bundle.Layers) != 2 || bundle.Layers[0].Hash != root.Hash || bundle.Layers[0].CPUModel != root.CPUModel || bundle.Image.Hash != child.Hash || bundle.Image.CPUModel != child.CPUModel {
 		t.Fatalf("pulled bundle = %#v, read=%v close=%v", bundle, readErr, closeErr)
 	}
 }
@@ -245,7 +245,7 @@ func writeLayeredTestVMI(t *testing.T) (string, domain.Image, domain.Image) {
 	}
 	rootDigest := sha256.Sum256(rootPayload)
 	root := domain.Image{
-		DiskPath: rootPath, Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 8 << 30,
+		DiskPath: rootPath, Format: "qcow2", Arch: "x86_64", CPUModel: "qemu64", VirtualSizeBytes: 8 << 30,
 		SizeBytes: int64(len(rootPayload)), ContentDigest: fmt.Sprintf("sha256:%x", rootDigest),
 		Managed: true, IdentityVersion: imageartifact.IdentityVersion,
 	}
@@ -257,7 +257,7 @@ func writeLayeredTestVMI(t *testing.T) (string, domain.Image, domain.Image) {
 	childDigest := sha256.Sum256(childPayload)
 	child := domain.Image{
 		Tag: "team/app", Version: 1, CreatedAt: time.Unix(1, 0).UTC(), ParentHash: root.Hash,
-		DiskPath: childPath, Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 12 << 30,
+		DiskPath: childPath, Format: "qcow2", Arch: "x86_64", CPUModel: "max", VirtualSizeBytes: 12 << 30,
 		SizeBytes: int64(len(childPayload)), ContentDigest: fmt.Sprintf("sha256:%x", childDigest),
 		Managed: true, IdentityVersion: imageartifact.IdentityVersion,
 	}

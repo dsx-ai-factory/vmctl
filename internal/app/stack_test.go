@@ -52,7 +52,7 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	}()
 	image := domain.Image{
 		ID: "image-id", Tag: "demo/base", Hash: "sha256:base", Current: true,
-		Arch: "amd64", CPUs: 2, MemoryMiB: 2048,
+		Arch: "amd64", CPUModel: "qemu64", CPUs: 2, MemoryMiB: 2048,
 	}
 	if err := store.AddImage(t.Context(), image); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	config := vmstack.Config{
 		Version: vmstack.FormatVersion, Name: "demo",
 		VMs: map[string]vmstack.VMConfig{"node": {
-			Image: "demo/base", CPUs: 4,
+			Image: "demo/base", CPUModel: "max", CPUs: 4,
 			Env: map[string]vmstack.EnvValue{"ROLE": {Value: &value}},
 		}},
 	}
@@ -73,7 +73,7 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	if !ok {
 		t.Fatalf("plan = %#v", plan)
 	}
-	if resolved.Image.ID != image.ID || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value {
+	if resolved.Image.ID != image.ID || resolved.Spec.CPUModel != "max" || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value {
 		t.Fatalf("resolved machine = %#v", resolved)
 	}
 	machines, err := store.List(t.Context())
