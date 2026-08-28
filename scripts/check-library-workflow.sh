@@ -8,8 +8,11 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 readonly PREP_ACTION="$REPOSITORY_DIR/.github/actions/prep-environment/action.yml"
 readonly LIBRARY_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-acceptance.yml"
+readonly LIBRARY_IMAGE_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-image.yml"
 readonly L0_WORKFLOW="$REPOSITORY_DIR/.github/workflows/functional-acceptance.yml"
 readonly L1_WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
+readonly LIBRARY_CI="$REPOSITORY_DIR/scripts/library-ci.sh"
+readonly LIBRARY_REFERENCE="$REPOSITORY_DIR/integration/scripts/library-reference.sh"
 readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library.sh"
 readonly L0_RUNNER="$REPOSITORY_DIR/integration/scripts/run-l0-acceptance.sh"
 readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/Image.pkr.hcl"
@@ -112,9 +115,12 @@ check_job() {
 
 check_action_contract
 
-for job in root-build image-build composition; do
-  check_job "$LIBRARY_WORKFLOW" "$job" 'run: just test-library'
-done
+check_job \
+  "$LIBRARY_IMAGE_WORKFLOW" \
+  image \
+  'run: just test-library' \
+  "if: steps.work.outputs.needed == 'true'"
+check_job "$LIBRARY_WORKFLOW" composition 'run: just test-library'
 
 check_job \
   "$L1_WORKFLOW" \
@@ -144,8 +150,8 @@ if grep -Eq '^  (push|schedule):' "$L0_WORKFLOW"; then
 fi
 
 for contract in \
-    'path: ${{ github.workspace }}/.state/integration-library-ubuntu-26.04-amd64/ubuntu-26.04-amd64.manifest-digest' \
-    'uses: actions/upload-artifact@v7' \
+    'uses: ./.github/workflows/library-image.yml' \
+    'name: library-manifest-ubuntu-26.04-amd64-${{ github.run_id }}-${{ github.run_attempt }}' \
     'root-digest:' \
     'uses: actions/download-artifact@v7' \
     'needs: root-digest' \
@@ -158,9 +164,106 @@ for contract in \
   printf '  missing requirement: %s\n' "$contract" >&2
   exit 1
 done
+
+for contract in \
+    'workflow_call:' \
+    'scripts/library-ci.sh image-fingerprint' \
+    'scripts/library-ci.sh test-fingerprint' \
+    'scripts/library-ci.sh registry-digest' \
+    'uses: actions/cache/restore@v4' \
+    'uses: actions/cache/save@v4' \
+    'VM_INTEGRATION_LIBRARY_DIGESTS_FILE:' \
+    'if: steps.artifact.outputs.build == '\''true'\''' \
+    'name: library-manifest-${{ inputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}'; do
+  if grep -Fq -- "$contract" "$LIBRARY_IMAGE_WORKFLOW"; then
+    continue
+  fi
+  printf 'Reusable library-image workflow is not dependency-aware.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+for contract in \
+    'force_full:' \
+    "github.event_name == 'schedule'" \
+    'pattern: library-manifest-*-${{ github.run_id }}-${{ github.run_attempt }}' \
+    'steps.test-cache.outputs.cache-hit' \
+    'if [[ "$built" == true ]]; then'; do
+  if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
+    continue
+  fi
+  printf 'Library workflow does not preserve selective and forced acceptance.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+if grep -Fq 'VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}' \
+    "$LIBRARY_WORKFLOW" "$LIBRARY_IMAGE_WORKFLOW"; then
+  printf 'Library workflow assumes every image has a source-revision tag.\n' >&2
+  printf '  hint: resolve fingerprint artifacts and consume their immutable digests\n' >&2
+  exit 1
+fi
+
+for contract in \
+    'remote_library_tag_reference()' \
+    'remote_library_digest_reference()' \
+    'VM_INTEGRATION_LIBRARY_DIGESTS_FILE' \
+    'match_count != 1'; do
+  if grep -Fq -- "$contract" "$LIBRARY_REFERENCE"; then
+    continue
+  fi
+  printf 'Reusable-library references do not enforce digest-pinned consumption.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+for contract in \
+    'vm-library-image-v1' \
+    'vm-library-test-v1' \
+    'parent:$parent:$parent_fingerprint' \
+    'docker buildx imagetools inspect'; do
+  if grep -Fq -- "$contract" "$LIBRARY_CI"; then
+    continue
+  fi
+  printf 'Reusable-library fingerprint calculation is incomplete.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+
+# shellcheck source=../integration/scripts/library-reference.sh
+. "$LIBRARY_REFERENCE"
+reference_mapping=$(mktemp)
+readonly reference_mapping
+cleanup_reference_mapping() {
+  rm -f -- "$reference_mapping"
+}
+trap cleanup_reference_mapping EXIT
+reference_digest="sha256:$(printf 'b%.0s' {1..64})"
+printf 'library/dhcp\t%s\n' "$reference_digest" >"$reference_mapping"
+reference=$(NVCR_REPOSITORY=nvcr.io/example-org/example-team \
+  VM_INTEGRATION_LIBRARY_DIGESTS_FILE="$reference_mapping" \
+  remote_library_reference library/dhcp)
+expected_reference="nvcr.io/example-org/example-team/library-dhcp@$reference_digest"
+if [[ "$reference" != "$expected_reference" ]]; then
+  printf 'Reusable-library digest mapping resolved the wrong reference.\n' >&2
+  printf '  expected reference: %s\n' "$expected_reference" >&2
+  printf '  actual reference: %s\n' "$reference" >&2
+  exit 1
+fi
+if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
+    VM_INTEGRATION_LIBRARY_DIGESTS_FILE="$reference_mapping" \
+    remote_library_reference library/nat >/dev/null 2>&1; then
+  printf 'Reusable-library digest mapping permits a mutable fallback.\n' >&2
+  exit 1
+fi
+printf 'library/dhcp\t%s\n' "$reference_digest" >>"$reference_mapping"
+if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
+    VM_INTEGRATION_LIBRARY_DIGESTS_FILE="$reference_mapping" \
+    remote_library_reference library/dhcp >/dev/null 2>&1; then
+  printf 'Reusable-library digest mapping permits duplicate image entries.\n' >&2
+  exit 1
+fi
 for contract in \
     'manifest_digest=$("$VM_BINARY"' \
     'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET.manifest-digest"' \
+    'remote_library_tag_reference "$LOCAL_TAG"' \
     'printf '\''%s\n'\'' "$manifest_digest" >"$MANIFEST_DIGEST_FILE"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue
