@@ -139,7 +139,7 @@ if grep -Eq '^  (push|schedule):' "$L0_WORKFLOW"; then
 fi
 
 for contract in \
-    'VM_INTEGRATION_LIBRARY_DIGEST_FILE:' \
+    'path: ${{ github.workspace }}/.state/integration-library-ubuntu-26.04-amd64/ubuntu-26.04-amd64.manifest-digest' \
     'uses: actions/upload-artifact@v7' \
     'root-digest:' \
     'uses: actions/download-artifact@v7' \
@@ -155,8 +155,8 @@ for contract in \
 done
 for contract in \
     'manifest_digest=$("$VM_BINARY"' \
-    'VM_INTEGRATION_LIBRARY_DIGEST_FILE' \
-    'printf '\''%s\n'\'' "$manifest_digest" >"$digest_file"'; do
+    'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET.manifest-digest"' \
+    'printf '\''%s\n'\'' "$manifest_digest" >"$MANIFEST_DIGEST_FILE"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue
   fi

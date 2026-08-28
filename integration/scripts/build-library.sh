@@ -42,6 +42,7 @@ require_file "$REPOSITORY_DIR/build/bin/vm"
 readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
 readonly STATE_DIR="$REPOSITORY_DIR/.state/integration-library-$TARGET"
 readonly LOCAL_TAG="library/$TARGET"
+readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET.manifest-digest"
 install -d -m 0700 "$STATE_DIR"
 start_vm_daemon "$VM_BINARY" "$STATE_DIR/vm-daemon.log"
 trap stop_vm_daemon EXIT
@@ -88,21 +89,5 @@ if [[ "$ACTION" == push || "$ACTION" == build-push ]]; then
     exit 1
   fi
   printf '%s\n' "$manifest_digest"
-  if [[ -n "${VM_INTEGRATION_LIBRARY_DIGEST_FILE:-}" ]]; then
-    digest_file=$VM_INTEGRATION_LIBRARY_DIGEST_FILE
-    case "$digest_file" in
-      /*) ;;
-      *)
-        printf 'Reusable-library digest output path must be absolute: %s\n' \
-          "$digest_file" >&2
-        exit 1
-        ;;
-    esac
-    if [[ ! -d "${digest_file%/*}" ]]; then
-      printf 'Reusable-library digest output directory is missing: %s\n' \
-        "${digest_file%/*}" >&2
-      exit 1
-    fi
-    (umask 077 && printf '%s\n' "$manifest_digest" >"$digest_file")
-  fi
+  (umask 077 && printf '%s\n' "$manifest_digest" >"$MANIFEST_DIGEST_FILE")
 fi

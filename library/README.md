@@ -22,8 +22,10 @@ DHCP, DPU, NAT, NICo, and PXE capability images after their colocated tests
 pass. NVCR uses one flat repository per image beneath the configured
 organization or team, and each publication receives the full source revision
 as its tag. Every push must return a valid OCI manifest digest. The AMD64 root
-is passed to the separately owned L0 workflow by that digest, so downstream
-acceptance never resolves it through a moving tag.
+publisher records that validated digest in its repository-local state directory.
+The workflow retains the receipt and passes its contents to the separately owned
+L0 workflow, so downstream acceptance never resolves the root through a moving
+tag.
 
 The repository does not publish mutable aliases and does not delete registry
 artifacts. Registry-side retention policy determines how long revision-tagged

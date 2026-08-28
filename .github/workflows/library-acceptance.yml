@@ -85,8 +85,6 @@ jobs:
         run: just test-library "${{ matrix.test }}"
 
       - name: Publish reusable root
-        env:
-          VM_INTEGRATION_LIBRARY_DIGEST_FILE: ${{ matrix.publish_digest && format('{0}/ubuntu-26.04-amd64.manifest-digest', runner.temp) || '' }}
         run: just library-build "${{ matrix.image }}" push
 
       - name: Retain AMD64 root manifest digest
@@ -94,7 +92,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: library-root-amd64-manifest-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ubuntu-26.04-amd64.manifest-digest
+          path: ${{ github.workspace }}/.state/integration-library-ubuntu-26.04-amd64/ubuntu-26.04-amd64.manifest-digest
           if-no-files-found: error
           retention-days: 1
 
