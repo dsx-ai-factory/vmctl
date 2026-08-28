@@ -29,9 +29,10 @@ small readable downstream patch in `library/bmc`.
 
 ## Dependencies and overlap
 
-- The reusable image library plan owns the broader BMC image publication and
-  NICo-local acceptance workflow. This plan owns the pinned `bmc-mock` source,
-  downstream firmware patch, and its configuration contract.
+- The durable reusable image library contract owns BMC image publication.
+  This plan owns the pinned `bmc-mock` source, downstream firmware patch, its
+  configuration contract, and the remaining clean NICo-local firmware
+  acceptance workflow.
 - The existing `vm-bmc-virsh` shim and vmd AF_VSOCK authorization remain the
   target power boundary and are unchanged by this work.
 - The NICo host lifecycle adapter plan is independent; it does not own Redfish
