@@ -110,27 +110,68 @@ the final repository component as its local name unless `--tag` is supplied;
 an existing local name similarly requires `--replace` before it advances to a
 different artifact.
 
-Each new remote object is a standard OCI image manifest and config with one
-`application/vnd.oci.image.layer.v1.tar+gzip` layer per immutable QCOW
-artifact, ordered from root to top. Each OCI layer is a deterministic archive
-of that artifact, so a registry can de-duplicate shared parents and transfer
-missing blobs independently. The OCI config's neutral `io.vm.*` labels identify
-the `vm.image/registry/v2` schema, top `vm` hash, and strict portable chain
-manifest; ordinary OCI fields carry Linux and guest architecture. Emitted
-metadata contains no author, host username, local path, Packer cache path, or
-checkout path. The registry manifest digest identifies the remote object; it
-is intentionally distinct from the top `vm` hash printed by pull and used by
-local machines.
+Every new push emits the `vm.image/registry/v3` envelope in a standard OCI
+image manifest and config. The strict chain manifest in the neutral `io.vm.*`
+config labels records logical VM layers separately from physical OCI blobs.
+OCI descriptors and config DiffIDs are flat arrays ordered first from VM root
+to top and then by zero-based part number. The registry manifest digest
+identifies that exact transport object; it is intentionally distinct from the
+top `vm` hash printed by pull and used by local machines.
 
-Push verifies the complete local chain before exporting, uploads blobs before
-the manifest, and prints the published OCI manifest digest. Push and pull allow
-four concurrent registry layer jobs. Pull bounds and checks the manifest,
-config, every layer size, compressed digest, uncompressed layer DiffID, chain
-manifest, disk digest, parent edge, functional metadata, QCOW backing
-resolution, and `vm` hash before publishing a local image version. Temporary
-files are owner-only beneath the selected state directory and are removed after
-success or failure. Legacy one-layer registry objects using the earlier config
-labels remain pull-compatible; new pushes never emit those labels.
+The writer's immutable payload threshold is 4 GiB (4,294,967,296 bytes). A
+logical disk at or below the threshold remains one deterministic whole-layer
+gzip/tar blob, byte-for-byte compatible with the registry-v2 payload encoding.
+A larger disk is represented by deterministic part archives containing
+contiguous ranges of at most 4 GiB under
+`layers/<hash>/parts/NNNNNN`. The raw payload threshold is not a compressed
+blob-size promise: gzip and tar overhead can make a full part slightly larger
+than 4 GiB. Decimal 4.1 GB is below 4 GiB and therefore remains whole; 4 GiB
+plus any byte splits. A conforming v3 reader accepts another writer's positive
+chunk size up to 4 GiB and uses the value recorded in that object rather than
+its own writer default.
+
+One registry object may contain at most 128 logical VM layers and 4,096
+physical blobs. Each reconstructed logical disk is bounded at 16 TiB; the OCI
+manifest and config are each bounded at 1 MiB, and a v3 compressed blob is
+bounded at 4 GiB plus 64 MiB of archive overhead. Pull validates all counts,
+sizes, media types, parent edges, and architecture before requesting a blob.
+It then verifies each compressed descriptor digest and uncompressed DiffID,
+the deterministic archive entry, reconstructed disk size and digest,
+functional metadata, QCOW backing resolution, and `vm` identity before
+publishing any local image.
+
+Push and pull use one transfer-wide limit of four physical blob jobs. Parts of
+one logical layer may occupy all four download slots. The first failure cancels
+queued siblings, closes active response bodies, removes incomplete files, and
+prevents local publication. Transfers do not retain partial progress between
+commands. Push verifies the complete local chain before preparing and
+uploading blobs; registries skip payloads already present by digest.
+
+Routine Go tests inject a smaller chunk policy and keep their fixtures below
+1 MiB. The `oci-registry` L0 case boots a VM running the pinned official
+Distribution server and exercises the legacy OCI-layer probe and a two-blob v3
+round trip with small fixtures. Production-boundary coverage belongs to the
+`registry-transfer` L0 case: it boots a registry VM, builds an
+incompressible raw layer of exactly 4 GiB + 1 byte through `vm image build`,
+asserts that the remote v3 object contains one logical layer and two physical
+blobs, then pulls it through the CLI and verifies the original image identity.
+
+Temporary files are owner-only beneath the selected state directory and are
+removed after success or failure. At peak, push or pull can retain the local
+`.vmi`, the uncompressed logical disks, and all compressed physical blobs at
+once. Reserve at least the sum of those three representations; for
+incompressible disks, three times the logical payload size plus filesystem and
+archive headroom is a practical conservative estimate. Sparse QCOW files can
+require additional space when a filesystem does not preserve holes in staged
+copies.
+
+New clients continue to pull legacy `vm.image/v1` registry objects and
+`vm.image/registry/v2` chain objects. Older clients cannot pull v3 objects. A
+v3 push to a tag currently selecting the same VM through v2 is still a
+different manifest and requires `--replace` once; unchanged whole-layer blobs
+are reused, and a retained v2 manifest digest remains pullable. Emitted
+metadata contains no author, host username, local path, Packer cache path, or
+checkout path.
 
 Registry credentials supplied to `vm image login` are stored outside SQLite in
 `${XDG_CONFIG_HOME:-$HOME/.config}/vm/registry-auth.json`, with owner-only file

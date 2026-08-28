@@ -33,5 +33,5 @@ func TestRemoteRegistryPull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("pulled manifest=%s vm=%s layer=%s size=%d", metadata.ManifestDigest, metadata.VMHash, metadata.LayerDigest, metadata.LayerSize)
+	t.Logf("pulled manifest=%s vm=%s blobs=%d", metadata.ManifestDigest, metadata.VMHash, len(metadata.Blobs))
 }

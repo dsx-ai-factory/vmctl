@@ -7,73 +7,56 @@ set -euo pipefail
 : "${VM_INTEGRATION_STATE_DIR:?VM_INTEGRATION_STATE_DIR is required}"
 : "${VM_INTEGRATION_VM_BINARY:?VM_INTEGRATION_VM_BINARY is required}"
 readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly REPOSITORY_DIR="$(cd -- "$TEST_DIR/../../.." && pwd)"
 readonly VM_BINARY="$VM_INTEGRATION_VM_BINARY"
-readonly REGISTRY_HOST="127.0.0.1:5000"
-readonly REGISTRY_REFERENCE="$REGISTRY_HOST/vm/integration-workload:acceptance"
-readonly BUILDER_STATE="/home/vm/integration/.state/registry-transfer-builder"
-readonly RUNNER_STATE="/home/vm/integration/.state/registry-transfer-runner"
-readonly IMAGE_TAG="integration/registry-transfer/workload"
+readonly REGISTRY_BINARY="$REPOSITORY_DIR/build/bin/vm-integration-registry"
+readonly REGISTRY_HOST="127.0.0.1:55092"
+readonly REGISTRY_REFERENCE="$REGISTRY_HOST/vm/integration-large:acceptance"
+readonly REGISTRY_USERNAME="vm-integration"
+readonly REGISTRY_PASSWORD="registry-test-password"
+readonly PULLED_TAG="integration/registry-transfer/pulled"
 
-outer_vm() {
+vm() {
   "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" "$@"
 }
 
 expected_hash=$(<"$VM_INTEGRATION_STATE_DIR/expected-image-hash")
 expected_manifest=$(<"$VM_INTEGRATION_STATE_DIR/expected-manifest-digest")
 
-anonymous_status=$(outer_vm shell runner -- curl -sS \
-  --output /dev/null --write-out '%{http_code}' \
+anonymous_status=$(curl -sS --output /dev/null --write-out '%{http_code}' \
   "http://$REGISTRY_HOST/v2/")
 if [[ "$anonymous_status" != 401 ]]; then
   printf 'anonymous registry request returned %s, expected 401\n' \
     "$anonymous_status" >&2
   exit 1
 fi
-outer_vm shell runner -- test ! -e /home/vm/.config/vm/registry-auth.json
 
-builder_key=$(outer_vm shell builder -- cat "$BUILDER_STATE/ssh/identity.pub")
-runner_key=$(outer_vm shell runner -- cat "$RUNNER_STATE/ssh/identity.pub")
-if [[ "$builder_key" == "$runner_key" ]]; then
-  printf 'builder and runner unexpectedly share a managed SSH identity\n' >&2
+inspection=$(printf '%s\n' "$REGISTRY_PASSWORD" \
+  | "$REGISTRY_BINARY" inspect \
+      --registry "http://$REGISTRY_HOST" \
+      --repository vm/integration-large \
+      --reference acceptance \
+      --username "$REGISTRY_USERNAME" \
+      --password-stdin)
+readonly EXPECTED_INSPECTION='{"schema":"vm.image/registry/v3","chunkSizeBytes":4294967296,"logicalLayerCount":1,"physicalBlobCount":2,"layers":[{"sizeBytes":4294967297,"blobCount":2}]}'
+if [[ "$inspection" != "$EXPECTED_INSPECTION" ]]; then
+  printf 'registry inspection was unexpected:\n  expected: %s\n  actual:   %s\n' \
+    "$EXPECTED_INSPECTION" "$inspection" >&2
   exit 1
 fi
 
-pulled_hash=$(outer_vm shell runner -- /usr/local/bin/vm \
-  --state-dir "$RUNNER_STATE" image pull \
-  --tag "$IMAGE_TAG" "$REGISTRY_REFERENCE")
+pulled_hash=$(vm image pull --tag "$PULLED_TAG" "$REGISTRY_REFERENCE")
 if [[ "$pulled_hash" != "$expected_hash" ]]; then
-  printf 'runner pulled %s, expected builder image %s\n' \
+  printf 'registry pull returned %s, expected %s\n' \
     "$pulled_hash" "$expected_hash" >&2
   exit 1
 fi
-
-outer_vm shell runner -- /usr/local/bin/vm \
-  --state-dir "$RUNNER_STATE" stack validate \
-  -f /home/vm/integration/tests/registry-transfer/runner.yaml
-outer_vm shell runner -- env VM_INTEGRATION_SSH_AUTHORIZED_KEY="$runner_key" \
-  /usr/local/bin/vm \
-  --state-dir "$RUNNER_STATE" stack up \
-  -f /home/vm/integration/tests/registry-transfer/runner.yaml
-sentinel=$(outer_vm shell runner -- /usr/local/bin/vm \
-  --state-dir "$RUNNER_STATE" shell workload -- \
-  cat /etc/vm-registry-transfer)
-if [[ "$sentinel" != built-on-registry-builder ]]; then
-  printf 'registry workload sentinel is invalid: %s\n' "$sentinel" >&2
+pulled_layer=$(vm image layers "$PULLED_TAG")
+if [[ "$pulled_layer" != "$expected_hash" ]]; then
+  printf 'pulled image layer is %s, expected %s\n' \
+    "$pulled_layer" "$expected_hash" >&2
   exit 1
 fi
 
-mapfile -t machine_ids < <(
-  for machine in registry builder runner; do
-    outer_vm shell "$machine" -- cat /etc/machine-id
-  done
-)
-if [[ "${#machine_ids[@]}" != 3 ]] \
-    || [[ "${machine_ids[0]}" == "${machine_ids[1]}" ]] \
-    || [[ "${machine_ids[0]}" == "${machine_ids[2]}" ]] \
-    || [[ "${machine_ids[1]}" == "${machine_ids[2]}" ]]; then
-  printf 'registry, builder, and runner are not three distinct L1 hosts\n' >&2
-  exit 1
-fi
-
-printf 'registry-transfer: runner pulled %s from %s and booted the builder sentinel.\n' \
+printf 'registry-transfer: pulled %s from %s after verifying one logical layer became two v3 blobs.\n' \
   "$expected_hash" "$expected_manifest"

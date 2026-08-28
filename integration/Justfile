@@ -20,6 +20,8 @@ result-tool:
 
 # Compile helpers used by direct-host functional acceptance.
 test-tools: result-tool
+    "{{ justfile_directory() }}/scripts/download-distribution-registry.sh" \
+        "{{ justfile_directory() }}/../build/bin/vm-integration-distribution-registry"
     CGO_ENABLED=0 go build \
         -o "{{ justfile_directory() }}/../build/bin/vm-integration-registry" \
         ./tests/registry-transfer/cmd/registry

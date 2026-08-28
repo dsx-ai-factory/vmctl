@@ -2,11 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 version: "0.1"
-name: integration-registry-transfer-runner
+name: integration-oci-registry
 
 vms:
-  workload:
-    image: integration/registry-transfer/workload
+  registry:
+    image: library/ubuntu-26.04-amd64
+    cpus: 2
+    memory_mib: 2048
+    allow_egress: true
+    publish:
+      - host_port: 55093
+        guest_port: 5000
+        protocol: tcp
     env:
       VM_INTEGRATION_SSH_AUTHORIZED_KEY:
         valueFrom:

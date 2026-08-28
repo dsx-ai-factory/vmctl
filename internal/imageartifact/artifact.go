@@ -353,6 +353,54 @@ func WriteLayer(output io.Writer, image domain.Image) (returnErr error) {
 	return nil
 }
 
+// WriteLayerPart writes one deterministic OCI-compatible gzip/tar layer for a
+// contiguous byte range of an image disk. Part archives are registry transport
+// objects only; the local image artifact continues to contain the complete
+// logical disk.
+func WriteLayerPart(output io.Writer, image domain.Image, part int, offset, size int64) (returnErr error) {
+	if part < 0 || part > 999999 || offset < 0 || size <= 0 || offset > image.SizeBytes || size > image.SizeBytes-offset {
+		return fmt.Errorf("image layer part range is invalid")
+	}
+	file, err := os.Open(image.DiskPath)
+	if err != nil {
+		return fmt.Errorf("open image layer %q: %w", image.Hash, err)
+	}
+	defer func() { returnErr = errors.Join(returnErr, file.Close()) }()
+	info, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("inspect image layer %q: %w", image.Hash, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != image.SizeBytes {
+		return fmt.Errorf("image layer %q does not match its recorded size", image.Hash)
+	}
+	gz := gzip.NewWriter(output)
+	gz.ModTime = time.Time{}
+	gz.OS = 255
+	tw := tar.NewWriter(gz)
+	twClosed, gzClosed := false, false
+	defer func() {
+		if !twClosed {
+			returnErr = errors.Join(returnErr, tw.Close())
+		}
+		if !gzClosed {
+			returnErr = errors.Join(returnErr, gz.Close())
+		}
+	}()
+	section := io.NewSectionReader(file, offset, size)
+	if err := writeEntry(tw, layerPartName(image.Hash, part), size, section); err != nil {
+		return err
+	}
+	if err := tw.Close(); err != nil {
+		return fmt.Errorf("finish image layer part archive: %w", err)
+	}
+	twClosed = true
+	if err := gz.Close(); err != nil {
+		return fmt.Errorf("finish compressed image layer part: %w", err)
+	}
+	gzClosed = true
+	return nil
+}
+
 // ReadLayer verifies one independently downloaded OCI layer and extracts it
 // into the same relative layout used by a complete image bundle.
 func ReadLayer(input io.Reader, layer Layer, root string) (_ domain.Image, returnErr error) {
@@ -403,6 +451,62 @@ func ReadLayer(input io.Reader, layer Layer, root string) (_ domain.Image, retur
 		return domain.Image{}, fmt.Errorf("image layer archive contains trailing data")
 	}
 	return imageFromLayer(layer, diskPath), nil
+}
+
+// ReadLayerPart verifies one independently downloaded part archive and appends
+// its payload to output. The caller owns ordered reconstruction and verifies
+// the complete logical disk size and content digest.
+func ReadLayerPart(input io.Reader, layer Layer, part int, size int64, output io.Writer) (_ int64, returnErr error) {
+	if part < 0 || part > 999999 || size <= 0 {
+		return 0, fmt.Errorf("image layer part description is invalid")
+	}
+	buffered := bufio.NewReader(input)
+	gz, err := gzip.NewReader(buffered)
+	if err != nil {
+		return 0, fmt.Errorf("open compressed image layer part: %w", err)
+	}
+	gz.Multistream(false)
+	closed := false
+	defer func() {
+		if !closed {
+			returnErr = errors.Join(returnErr, gz.Close())
+		}
+	}()
+	tw := tar.NewReader(gz)
+	header, err := tw.Next()
+	if err != nil {
+		return 0, fmt.Errorf("read image layer part header: %w", err)
+	}
+	if header.Name != layerPartName(layer.Hash, part) || !header.FileInfo().Mode().IsRegular() || header.Size != size {
+		return 0, fmt.Errorf("image layer part entry does not match its manifest")
+	}
+	written, err := io.CopyN(output, tw, size)
+	if err != nil {
+		return written, fmt.Errorf("read image layer part payload: %w", err)
+	}
+	if written != size {
+		return written, fmt.Errorf("image layer part payload is %d bytes; expected %d", written, size)
+	}
+	if extra, err := tw.Next(); err != io.EOF {
+		if err != nil {
+			return written, fmt.Errorf("finish image layer part archive: %w", err)
+		}
+		return written, fmt.Errorf("image layer part archive contains unexpected entry %q", extra.Name)
+	}
+	if err := drainCompressedTrailer(gz); err != nil {
+		return written, fmt.Errorf("finish compressed image layer part: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		return written, fmt.Errorf("close compressed image layer part: %w", err)
+	}
+	closed = true
+	if _, err := buffered.ReadByte(); err != io.EOF {
+		if err != nil {
+			return written, fmt.Errorf("inspect image layer part trailer: %w", err)
+		}
+		return written, fmt.Errorf("image layer part archive contains trailing data")
+	}
+	return written, nil
 }
 
 func Read(input io.Reader, diskPath string) (_ domain.Image, _ Source, returnErr error) {
@@ -670,6 +774,10 @@ func layerName(image domain.Image) string {
 
 func layerArchiveName(hash, format string) string {
 	return "layers/" + strings.TrimPrefix(hash, "sha256:") + "/disk." + safeFormat(format)
+}
+
+func layerPartName(hash string, part int) string {
+	return fmt.Sprintf("layers/%s/parts/%06d", strings.TrimPrefix(hash, "sha256:"), part)
 }
 
 func writeEntry(tw *tar.Writer, name string, size int64, input io.Reader) error {

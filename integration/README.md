@@ -23,6 +23,8 @@ The default cases are:
 | Key | Contract |
 | --- | --- |
 | `simple-pxe` | Build and provision a workload through the reusable PXE topology. |
+| `oci-registry` | Run scaled legacy-layer and split-v3 round trips against an official Distribution server in a registry VM. |
+| `registry-transfer` | Push and pull an incompressible 4 GiB + 1-byte image layer through a registry VM, verifying the v3 layer becomes two OCI blobs. |
 | `power-control` | Exercise authenticated BMC power state, restart, off, and on behavior. |
 | `dynamic-network-attachments` | Attach, reconcile, detach, and reattach live guest NICs. |
 | `network-export` | Export and recover a managed host-network link through real iproute2. |
@@ -32,10 +34,16 @@ The default cases are:
 Each case runs in its own CI job and uses
 `integration/.state/<run-id>/<test>/` for VM state. The suite requires
 vhost-vsock and TUN devices. It uses KVM when the host exposes a usable device
-and otherwise runs the same cases with QEMU TCG. Image-building cases pull the
-published `library/ubuntu-26.04-amd64` root by OCI manifest digest and build
-their test-owned QCOW layer from that local parent. They do not follow an NVCR
-tag or download the Ubuntu cloud image independently.
+and otherwise runs the same cases with QEMU TCG. Cases that build bootable
+images pull the published `library/ubuntu-26.04-amd64` root by OCI manifest
+digest and build their test-owned QCOW layer from that local parent. The
+registry-transfer case uses that root for its registry VM and builds a
+test-only, incompressible raw transfer layer of exactly 4 GiB + 1 byte through
+the repository-built CLI. It requires at least 24 GiB of free host storage.
+The separate oci-registry case runs the pinned official Distribution binary in
+its registry VM and uses small fixtures to verify server compatibility without
+starting a registry container on the L0 host.
+No case follows an NVCR tag or downloads the Ubuntu cloud image independently.
 
 Local library tags retain their `library/` namespace. NVCR repositories are
 flat beneath the configured organization or team, so publication maps those
@@ -120,12 +128,12 @@ sequence runs with QEMU TCG.
 
 ## Focused cases outside the default suites
 
-The `k8s-vm-runtime`, `network-pairing-multihost`, `registry-transfer`, and
-`release-install` definitions remain checked for syntax and stack validity but
-are not part of either default matrix. They depend on specialized topology or
-release-artifact orchestration that must be redesigned for direct hosts before
-becoming automated L0 acceptance. In particular, the single-host pairing case
-does not claim genuine multi-host qualification.
+The `k8s-vm-runtime`, `network-pairing-multihost`, and `release-install`
+definitions remain checked for syntax and stack validity but are not part of
+either default matrix. They depend on specialized topology or release-artifact
+orchestration that must be redesigned for direct hosts before becoming
+automated L0 acceptance. In particular, the single-host pairing case does not
+claim genuine multi-host qualification.
 
 ## Validation and results
 

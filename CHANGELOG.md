@@ -20,7 +20,9 @@ not part of the core compatibility promise.
 - Rootless flat L2 networks, explicit host exports, port publication, dynamic
   NIC attachment, and guest-transparent two-host WireGuard/VXLAN pairing for
   architecture-native lab placement.
-- Versioned `.vmi` image artifacts with OCI registry transfer.
+- Versioned `.vmi` image artifacts with four-way OCI registry transfer,
+  automatic 4-GiB payload chunking for large logical layers, and pull
+  compatibility for retained registry-v1 and registry-v2 objects.
 - Strict stack formats 0.1, 0.2, and 0.3, including VM-owned image builds,
   optional inferred tags, typed build arguments, explicit build-before-up
   behavior, and stack-owned links to existing Ethernet interfaces.

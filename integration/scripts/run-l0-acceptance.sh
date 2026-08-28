@@ -20,16 +20,18 @@ validate_run_id "$RUN_ID"
 readonly RUN_ROOT="$INTEGRATION_DIR/.work/$RUN_ID"
 readonly STATE_ROOT="$INTEGRATION_DIR/.state/$RUN_ID"
 readonly RESULTS_DIR="$RUN_ROOT/results"
+readonly CONFIG_ROOT="$RUN_ROOT/config"
 readonly VM_VERSION_FILE="$RUN_ROOT/vm-version.json"
 readonly SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-unknown}"
 readonly RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 readonly HOST_REFERENCE="${RUNNER_OS:-linux}/${RUNNER_ARCH:-$(uname -m)}"
 readonly ACCELERATION="$(host_acceleration)"
 
-install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR"
+install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR" "$CONFIG_ROOT"
 RUNTIME_ROOT="$(create_vm_runtime_directory)"
 readonly RUNTIME_ROOT
 export XDG_RUNTIME_DIR="$RUNTIME_ROOT"
+export XDG_CONFIG_HOME="$CONFIG_ROOT"
 
 finalize_run() {
   local status=$?

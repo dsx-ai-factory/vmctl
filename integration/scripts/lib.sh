@@ -8,7 +8,7 @@ readonly INTEGRATION_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 readonly REPOSITORY_DIR="$(cd -- "$INTEGRATION_DIR/.." && pwd)"
 readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launcher:dev}"
 readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
-readonly DEFAULT_ACCEPTANCE_TESTS="simple-pxe power-control dynamic-network-attachments network-export stack-network-link network-pairing"
+readonly DEFAULT_ACCEPTANCE_TESTS="simple-pxe oci-registry registry-transfer power-control dynamic-network-attachments network-export stack-network-link network-pairing"
 readonly LIBRARY_AMD64_ROOT_TAG="library/ubuntu-26.04-amd64"
 # shellcheck source=library-reference.sh
 . "$INTEGRATION_DIR/scripts/library-reference.sh"

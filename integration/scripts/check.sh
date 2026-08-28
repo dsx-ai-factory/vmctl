@@ -97,7 +97,7 @@ for template in \
   done
 done
 
-for setup in simple-pxe power-control dynamic-network-attachments \
+for setup in simple-pxe oci-registry registry-transfer power-control dynamic-network-attachments \
     stack-network-link network-pairing; do
   setup_script="$INTEGRATION_DIR/tests/$setup/setup.sh"
   if grep -Fq 'pull_amd64_library_root' "$setup_script"; then
