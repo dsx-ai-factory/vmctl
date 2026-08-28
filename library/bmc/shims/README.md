@@ -20,6 +20,11 @@ Build the image payload with:
 ./library/bmc/shims/build-amd64.sh
 ```
 
+The image-owned `library/bmc/build-inputs.sh` hook runs this cross-compilation
+on the host before shared orchestration starts the integration launcher.
+Packer consumes the resulting binary as an input and does not require a Go
+toolchain inside the launcher.
+
 The shim deliberately rejects libvirt inventory, boot-order, virtual-media,
 suspend, resume, and NMI commands. The current vm daemon guest protocol is a
 power-only boundary and the shim must not report success for effects it cannot

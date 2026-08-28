@@ -77,10 +77,6 @@ source "qemu" "dpu" {
 build {
   sources = ["source.qemu.dpu"]
 
-  provisioner "shell-local" {
-    inline = ["./shims/build-arm64.sh output/shims"]
-  }
-
   provisioner "file" {
     source      = "output/shims/nico-hardware-shim"
     destination = "/tmp/nico-hardware-shim"
