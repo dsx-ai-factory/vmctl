@@ -137,6 +137,9 @@ run_base() {
     local status=$?
     trap - RETURN
     local result=passed cleanup_status=0 record_status=0
+    if [[ -n "$failed_phase" && "$status" == 0 ]]; then
+      status=1
+    fi
     if [[ "$status" != 0 && "${VM_INTEGRATION_KEEP_FAILED:-}" == 1 ]]; then
       printf 'Retaining failed L1 compatibility host %s in %s\n' "$base" "$state_dir" >&2
       record_result "$base" "$base_reference" "$base_identity" "$started_at" \
