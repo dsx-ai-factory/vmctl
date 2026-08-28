@@ -47,6 +47,7 @@ if [[ "$(id -u)" == 0 ]]; then
 fi
 
 "$INTEGRATION_DIR/scripts/check-runtime-directory.sh"
+"$INTEGRATION_DIR/scripts/check-l1-result-state.sh"
 
 while IFS= read -r script; do
   bash -n "$script"
