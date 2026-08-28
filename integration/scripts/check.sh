@@ -30,6 +30,32 @@ while IFS= read -r script; do
   bash -n "$script"
 done < <(find "$INTEGRATION_DIR" -type f -name '*.sh' -print | sort)
 
+readonly REFERENCE_TEST_REPOSITORY=nvcr.io/example-org/example-team
+readonly REFERENCE_TEST_TAG=0123456789abcdef
+for image in ubuntu-26.04-amd64 ubuntu-26.04-arm64 bmc dhcp dpu nat nico pxe; do
+  reference=$(NVCR_REPOSITORY="$REFERENCE_TEST_REPOSITORY" \
+    VM_INTEGRATION_LIBRARY_TAG="$REFERENCE_TEST_TAG" \
+    remote_library_reference "library/$image")
+  expected_reference="$REFERENCE_TEST_REPOSITORY/library-$image:$REFERENCE_TEST_TAG"
+  if [[ "$reference" != "$expected_reference" ]]; then
+    printf 'Reusable-library tag reference is not a flat NVCR repository.\n' >&2
+    printf '  expected reference: %s\n' "$expected_reference" >&2
+    printf '  actual reference: %s\n' "$reference" >&2
+    exit 1
+  fi
+done
+readonly REFERENCE_TEST_DIGEST="sha256:$(printf 'a%.0s' {1..64})"
+reference=$(NVCR_REPOSITORY="$REFERENCE_TEST_REPOSITORY" \
+  VM_INTEGRATION_LIBRARY_ROOT_DIGEST="$REFERENCE_TEST_DIGEST" \
+  library_amd64_root_reference)
+expected_reference="$REFERENCE_TEST_REPOSITORY/library-ubuntu-26.04-amd64@$REFERENCE_TEST_DIGEST"
+if [[ "$reference" != "$expected_reference" ]]; then
+  printf 'Reusable-library digest reference is not a flat NVCR repository.\n' >&2
+  printf '  expected reference: %s\n' "$expected_reference" >&2
+  printf '  actual reference: %s\n' "$reference" >&2
+  exit 1
+fi
+
 checksum_count=0
 while IFS= read -r template; do
   while IFS= read -r checksum_line; do
@@ -84,7 +110,7 @@ done
 
 for contract in \
     'VM_INTEGRATION_LIBRARY_ROOT_DIGEST' \
-    'library/ubuntu-26.04-amd64@%s' \
+    'remote_library_repository "$LIBRARY_AMD64_ROOT_TAG"' \
     'image pull'; do
   if grep -Fq -- "$contract" "$INTEGRATION_DIR/scripts/lib.sh"; then
     continue
