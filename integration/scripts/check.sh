@@ -19,12 +19,35 @@ require_file "$INTEGRATION_DIR/scripts/run-l1-compat.sh"
 validate_base_selection
 validate_acceptance_selection
 
+defined_daemon_tests=$(acceptance_test_definitions)
+configured_daemon_tests=$(acceptance_daemon_mode_tests)
+if [[ "$configured_daemon_tests" != "$defined_daemon_tests" ]]; then
+  printf 'L0 acceptance daemon-mode map does not match direct-host test definitions.\n' >&2
+  printf '  configured tests:\n%s\n' "$configured_daemon_tests" >&2
+  printf '  defined tests:\n%s\n' "$defined_daemon_tests" >&2
+  exit 1
+fi
+for daemon_case in \
+    'power-control|full' \
+    'simple-pxe power-control|full' \
+    'simple-pxe registry-transfer|command-only'; do
+  selection=${daemon_case%%|*}
+  expected_mode=${daemon_case#*|}
+  actual_mode=$(VM_INTEGRATION_TESTS="$selection" acceptance_daemon_mode)
+  if [[ "$actual_mode" != "$expected_mode" ]]; then
+    printf 'L0 daemon mode for %q is %q; expected %q.\n' \
+      "$selection" "$actual_mode" "$expected_mode" >&2
+    exit 1
+  fi
+done
+
 if [[ "$(id -u)" == 0 ]]; then
   printf 'Launcher process unexpectedly runs as root.\n' >&2
   exit 1
 fi
 
 "$INTEGRATION_DIR/scripts/check-runtime-directory.sh"
+"$INTEGRATION_DIR/scripts/check-l1-result-state.sh"
 
 while IFS= read -r script; do
   bash -n "$script"

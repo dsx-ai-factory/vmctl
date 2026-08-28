@@ -10,6 +10,16 @@ readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launche
 readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
 readonly DEFAULT_ACCEPTANCE_TESTS="simple-pxe oci-registry registry-transfer power-control dynamic-network-attachments network-export stack-network-link network-pairing"
 readonly LIBRARY_AMD64_ROOT_TAG="library/ubuntu-26.04-amd64"
+declare -Ar ACCEPTANCE_DAEMON_MODES=(
+  [dynamic-network-attachments]=command-only
+  [network-export]=command-only
+  [network-pairing]=command-only
+  [oci-registry]=command-only
+  [power-control]=full
+  [registry-transfer]=command-only
+  [simple-pxe]=command-only
+  [stack-network-link]=command-only
+)
 # shellcheck source=library-reference.sh
 . "$INTEGRATION_DIR/scripts/library-reference.sh"
 
@@ -25,6 +35,35 @@ integration_tests() {
   read -r -a tests \
     <<<"${VM_INTEGRATION_TESTS:-$DEFAULT_ACCEPTANCE_TESTS}"
   printf '%s\n' "${tests[@]}"
+}
+
+acceptance_daemon_mode() {
+  local configured mode=command-only test
+  while IFS= read -r test; do
+    if [[ ! "$test" =~ ^[a-z0-9][a-z0-9.-]*$ ]]; then
+      printf 'Invalid integration test name: %s\n' "$test" >&2
+      return 1
+    fi
+    configured=${ACCEPTANCE_DAEMON_MODES[$test]-}
+    case "$configured" in
+      full) mode=full ;;
+      command-only) ;;
+      "")
+        printf 'L0 acceptance daemon mode is not configured: %s\n' "$test" >&2
+        return 1
+        ;;
+      *)
+        printf 'Invalid L0 acceptance daemon mode for %s: %s\n' \
+          "$test" "$configured" >&2
+        return 1
+        ;;
+    esac
+  done < <(integration_tests)
+  printf '%s\n' "$mode"
+}
+
+acceptance_daemon_mode_tests() {
+  printf '%s\n' "${!ACCEPTANCE_DAEMON_MODES[@]}" | sort
 }
 
 host_acceleration() {
@@ -185,9 +224,18 @@ run_in_launcher() {
 }
 
 start_vm_daemon() {
-  local vm_binary=$1 log_path=$2
+  local vm_binary=$1 log_path=$2 mode=${3:-command-only}
+  local -a arguments=(daemon)
+  case "$mode" in
+    full) ;;
+    command-only) arguments+=(--command-only) ;;
+    *)
+      printf 'Invalid VM daemon mode: %s\n' "$mode" >&2
+      return 1
+      ;;
+  esac
   install -d -m 0700 "$XDG_RUNTIME_DIR"
-  "$vm_binary" daemon --command-only >"$log_path" 2>&1 &
+  "$vm_binary" "${arguments[@]}" >"$log_path" 2>&1 &
   VM_INTEGRATION_DAEMON_PID=$!
   export VM_INTEGRATION_DAEMON_PID
   local socket_path="$XDG_RUNTIME_DIR/vm/daemon.sock"
