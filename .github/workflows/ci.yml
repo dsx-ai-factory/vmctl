@@ -54,15 +54,23 @@ jobs:
         include:
           - name: Formatting
             command: just check-fmt
+            install_actionlint: false
+            install_analysis_tools: false
+          - name: Workflow lint
+            command: just actionlint
+            install_actionlint: true
             install_analysis_tools: false
           - name: Recovery tests
             command: go test -tags recoverytest ./...
+            install_actionlint: false
             install_analysis_tools: false
           - name: Static analysis
             command: just gosec && just vet && go vet -tags recoverytest ./... && just staticcheck
+            install_actionlint: false
             install_analysis_tools: true
           - name: Repository checks
             command: just check-license && ./scripts/check-library-workflow.sh && ./scripts/check-race-workflow.sh && just check-library && just check-examples
+            install_actionlint: false
             install_analysis_tools: false
     steps:
       - name: Check out source
@@ -80,6 +88,10 @@ jobs:
         env:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
+
+      - name: Install actionlint
+        if: matrix.install_actionlint
+        run: just install-actionlint
 
       - name: Install static analysis tools
         if: matrix.install_analysis_tools
