@@ -131,6 +131,19 @@ for setup in simple-pxe oci-registry registry-transfer power-control dynamic-net
   exit 1
 done
 
+readonly REGISTRY_SSH_KEY_MAPPING=$'      VM_SSH_AUTHORIZED_KEY:\n        valueFrom:\n          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY'
+for test in oci-registry registry-transfer; do
+  stack_file="$INTEGRATION_DIR/tests/$test/vm.yaml"
+  if grep -Fq -- "$REGISTRY_SSH_KEY_MAPPING" "$stack_file"; then
+    continue
+  fi
+  printf 'Registry L0 stack does not map the host SSH key to the reusable-root guest contract: %s\n' \
+    "$stack_file" >&2
+  printf '  expected guest key: VM_SSH_AUTHORIZED_KEY\n' >&2
+  printf '  expected host key: VM_INTEGRATION_SSH_AUTHORIZED_KEY\n' >&2
+  exit 1
+done
+
 for contract in \
     'VM_INTEGRATION_LIBRARY_ROOT_DIGEST' \
     'remote_library_repository "$LIBRARY_AMD64_ROOT_TAG"' \
