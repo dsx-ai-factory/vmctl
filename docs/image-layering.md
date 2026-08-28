@@ -182,13 +182,24 @@ functional metadata, exact payload sizes, and content digests. Import verifies
 the entire envelope and each QCOW backing reference before it publishes any
 local name.
 
-An OCI push emits one standard gzip/tar OCI layer per QCOW artifact. Its
-portable chain manifest is stored in the OCI config under neutral `io.vm.*`
-labels. Push and pull use four concurrent registry jobs, so existing registry
-blobs are de-duplicated and missing layers can transfer in parallel. Pull
-validates descriptor digests, config DiffIDs, chain order, artifact identities,
-and disk content before local publication.
+An OCI push emits the registry-v3 envelope. A QCOW artifact at or below 4 GiB
+uses one standard deterministic gzip/tar OCI blob; a larger artifact uses
+ordered transport-only part blobs with at most 4 GiB of contiguous QCOW
+payload each. These blobs do not become local image layers: pull reconstructs
+one disk per logical record, so hashes, parent edges, runtime backing files,
+and `vm image layers` output retain the original root-to-top chain. For
+example, logical payloads `[base, 4 GiB + 1 byte, 4 GiB]` have physical blob
+counts `[1, 2, 1]` but still import as three VM layers.
+
+The portable chain manifest is stored in the OCI config under neutral
+`io.vm.*` labels. Push and pull use one four-job physical-blob pool, so parts
+of a single large layer transfer concurrently while existing blobs remain
+de-duplicated. Pull validates descriptor digests, config DiffIDs, part order,
+chain order, artifact identities, and reconstructed disk content before local
+publication.
 
 New metadata never includes an author field, host username, state path, Packer
-cache path, or build checkout path. Older single-layer `.vmi` and OCI objects
-remain pull-compatible; new exports and pushes use the version-2 chain format.
+cache path, or build checkout path. Older single-layer `.vmi` and registry
+objects, local `vm.image/v2` bundles, and registry-v2 chain objects remain
+pull-compatible. New local exports use `vm.image/v2`; every new registry push
+uses `vm.image/registry/v3`.

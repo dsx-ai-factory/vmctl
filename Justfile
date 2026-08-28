@@ -147,11 +147,6 @@ test-compat base:
 test-race: _require-go
     go test -race ./...
 
-# Prove that a real Docker registry accepts a .vmi artifact as a container layer.
-[group("test")]
-test-oci-registry: _require-go _require-docker
-    VM_OCI_REGISTRY_INTEGRATION=1 go test ./internal/imageartifact -run TestOCIRegistryAcceptsVMIAsContainerLayer -v
-
 # List the available reusable-library test keys.
 [group("test")]
 test-library-list:

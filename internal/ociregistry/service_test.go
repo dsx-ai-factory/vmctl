@@ -100,7 +100,7 @@ func TestServicePublishesNeutralIndependentQcowLayers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(metadata.LayerDigests) != 2 || metadata.VMHash != child.Hash {
+	if len(metadata.Blobs) != 2 || metadata.VMHash != child.Hash {
 		t.Fatalf("push metadata = %#v", metadata)
 	}
 	remoteImage, err := remote.Image(reference)
@@ -133,7 +133,7 @@ func TestServicePublishesNeutralIndependentQcowLayers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pulled.LayerDigests) != 2 {
+	if len(pulled.Blobs) != 2 {
 		t.Fatalf("pull metadata = %#v", pulled)
 	}
 	file, err := os.Open(pulledPath)
@@ -170,7 +170,7 @@ func TestServicePullsLegacySingleLayerObject(t *testing.T) {
 	}
 	config.OS, config.Architecture = "linux", "amd64"
 	config.Config.Labels = map[string]string{
-		legacyLabelArtifactHash: imageHash, legacyLabelArtifactSchema: legacyArtifactSchema,
+		legacyLabelArtifactHash: imageHash, legacyLabelArtifactSchema: LegacyRegistryArtifactSchema,
 	}
 	remoteImage, err = mutate.ConfigFile(remoteImage, config)
 	if err != nil {
@@ -185,7 +185,7 @@ func TestServicePullsLegacySingleLayerObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if metadata.VMHash != imageHash || len(metadata.LayerDigests) != 1 {
+	if metadata.VMHash != imageHash || len(metadata.Blobs) != 1 {
 		t.Fatalf("legacy metadata = %#v", metadata)
 	}
 	file, err := os.Open(destination)

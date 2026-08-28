@@ -13,13 +13,12 @@ Priority: MEDIUM
 
 L0 functional acceptance now runs complex product behavior directly on amd64
 hosts with KVM or TCG, while L1 compatibility is intentionally limited to host
-setup, doctor, daemon activation, and one read-only command. Four older
+setup, doctor, daemon activation, and one read-only command. Three older
 definitions still encode launcher-owned L1 topologies and must not silently
 restore L2 work to the compatibility matrix.
 
 ## Scope
 
-- Adapt `registry-transfer` to independent state directories on an L0 host.
 - Split the durable runtime/recovery assertions in `release-install` from exact
   release-archive qualification and place each in its owning workflow.
 - Decide whether `k8s-vm-runtime` may install MicroK8s on a dedicated disposable
@@ -52,13 +51,12 @@ real runner capability that cannot be expressed by the two existing suites.
 
 ## Implementation phases
 
-1. Adapt `registry-transfer` for direct L0 execution and independent state.
-2. Split `release-install` into L0 runtime/recovery assertions and explicit
+1. Split `release-install` into L0 runtime/recovery assertions and explicit
    release-candidate archive qualification.
-3. Decide and implement the disposable-host boundary for `k8s-vm-runtime`.
-4. Obtain real multi-host runner orchestration for
+2. Decide and implement the disposable-host boundary for `k8s-vm-runtime`.
+3. Obtain real multi-host runner orchestration for
    `network-pairing-multihost`, or remove the redundant definition.
-5. Remove the last legacy topology markers and update integration documentation.
+4. Remove the last legacy topology markers and update integration documentation.
 
 ## Verification strategy
 
@@ -82,8 +80,8 @@ real runner capability that cannot be expressed by the two existing suites.
 
 ## Risks
 
-- Registry and runtime-recovery cases may contend for ports or host-global
-  resources when moved to parallel L0 jobs.
+- Runtime-recovery cases may contend for ports or host-global resources when
+  moved to parallel L0 jobs.
 - Installing MicroK8s on a shared or persistent runner can damage unrelated
   workloads and host networking.
 - A same-host pairing approximation can overstate confidence in routing,

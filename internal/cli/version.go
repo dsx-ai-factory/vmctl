@@ -11,6 +11,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/buildinfo"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
 	"github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -20,6 +21,7 @@ type supportedFormats struct {
 	Stack            []string `json:"stack"`
 	StateSchema      int      `json:"stateSchema"`
 	ImageArtifact    []string `json:"imageArtifact"`
+	ImageRegistry    []string `json:"imageRegistry"`
 	ImageIdentity    []int    `json:"imageIdentity"`
 	NetworkPairToken []string `json:"networkPairToken"`
 }
@@ -34,6 +36,11 @@ func currentFormats() supportedFormats {
 		Stack:         []string{stack.FormatVersion, stack.FormatVersionV2, stack.FormatVersionV3},
 		StateSchema:   state.SchemaVersion(),
 		ImageArtifact: []string{imageartifact.LegacySchema, imageartifact.Schema},
+		ImageRegistry: []string{
+			ociregistry.LegacyRegistryArtifactSchema,
+			ociregistry.RegistryV2ArtifactSchema,
+			ociregistry.ArtifactSchema,
+		},
 		ImageIdentity: []int{imageartifact.LegacyIdentityVersion, imageartifact.IdentityVersion},
 		NetworkPairToken: []string{
 			strings.TrimSuffix(pairing.OfferPrefix, ":"),
@@ -58,6 +65,7 @@ func (c *CLI) printVersion(format string) int {
 		c.printStdoutf("stack formats: %s\n", strings.Join(formats.Stack, ", "))
 		c.printStdoutf("state schema: %d\n", formats.StateSchema)
 		c.printStdoutf("image artifacts: %s\n", strings.Join(formats.ImageArtifact, ", "))
+		c.printStdoutf("image registries: %s\n", strings.Join(formats.ImageRegistry, ", "))
 		identities := make([]string, len(formats.ImageIdentity))
 		for index, identity := range formats.ImageIdentity {
 			identities[index] = fmt.Sprintf("%d", identity)

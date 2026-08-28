@@ -15,6 +15,21 @@ The Ubuntu root recipes follow the release image and its adjacent upstream
 digest; capability and L0 acceptance builds therefore receive a local parent
 URL and checksum calculated by `vm`, rather than following a registry tag.
 
+## CI publication and retention
+
+The library acceptance workflow publishes both Ubuntu roots and the BMC,
+DHCP, DPU, NAT, NICo, and PXE capability images after their colocated tests
+pass. NVCR uses one flat repository per image beneath the configured
+organization or team, and each publication receives the full source revision
+as its tag. Every push must return a valid OCI manifest digest. The AMD64 root
+is passed to the separately owned L0 workflow by that digest, so downstream
+acceptance never resolves it through a moving tag.
+
+The repository does not publish mutable aliases and does not delete registry
+artifacts. Registry-side retention policy determines how long revision-tagged
+images and their manifests remain available; consumers that require a
+particular retained artifact should record and use its manifest digest.
+
 Build the Ubuntu root before its capability images:
 
 ```sh
@@ -226,6 +241,3 @@ functional acceptance. The primary `getting-started` example and the core
 `simple-pxe` case may consume the recipes. After the AMD64 root is published,
 the library workflow records its OCI manifest digest and passes it to the
 separately owned L0 workflow; L0 never selects the root through a mutable tag.
-
-Follow the [reusable-library roadmap](../TODO/reusable-image-build-components.md)
-for the remaining example migrations and publication decisions.

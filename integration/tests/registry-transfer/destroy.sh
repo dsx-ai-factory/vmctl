@@ -8,17 +8,22 @@ set -euo pipefail
 : "${VM_INTEGRATION_VM_BINARY:?VM_INTEGRATION_VM_BINARY is required}"
 readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly VM_BINARY="$VM_INTEGRATION_VM_BINARY"
-readonly RUNNER_STATE="/home/vm/integration/.state/registry-transfer-runner"
+readonly REGISTRY_HOST="127.0.0.1:55092"
+readonly IMAGE_BUILD_DIR="$TEST_DIR/images/large"
 
-outer_vm() {
+vm() {
   "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" "$@"
 }
 
 status=0
-outer_vm shell runner -- /usr/local/bin/vm \
-  --state-dir "$RUNNER_STATE" stack down --force --remove-orphans \
-  -f /home/vm/integration/tests/registry-transfer/runner.yaml \
-  || status=$?
-outer_vm stack down --force --remove-orphans -f "$TEST_DIR/vm.yaml" \
-  || status=$?
+if [[ -f "${XDG_CONFIG_HOME:?XDG_CONFIG_HOME is required}/vm/registry-auth.json" ]]; then
+  vm image logout "$REGISTRY_HOST" >/dev/null || status=$?
+fi
+vm stack down --force --remove-orphans -f "$TEST_DIR/vm.yaml" || status=$?
+if ! rm -rf -- "$IMAGE_BUILD_DIR/output"; then
+  status=1
+fi
+if ! rm -f -- "$IMAGE_BUILD_DIR/packer-manifest.json"; then
+  status=1
+fi
 exit "$status"

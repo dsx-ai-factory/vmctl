@@ -48,6 +48,8 @@ jobs:
       matrix:
         test:
           - simple-pxe
+          - oci-registry
+          - registry-transfer
           - power-control
           - dynamic-network-attachments
           - network-export

@@ -44,10 +44,11 @@ func closeTestResource(t *testing.T, resource interface{ Close() error }) {
 // TestOCIRegistryAcceptsVMIAsContainerLayer is an opt-in compatibility probe,
 // not the final registry client contract. It deliberately labels the exact
 // .vmi gzip-tar stream as an ordinary OCI filesystem layer and proves that a
-// registry:2 server and Docker can store and pull it without transformation.
+// Distribution server and Docker can store and pull it without transformation.
 func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
-	if os.Getenv("VM_OCI_REGISTRY_INTEGRATION") != "1" {
-		t.Skip("set VM_OCI_REGISTRY_INTEGRATION=1 or run 'just test-oci-registry'")
+	registryAddress := strings.TrimSpace(os.Getenv("VM_OCI_REGISTRY_ADDRESS"))
+	if registryAddress == "" {
+		t.Skip("set VM_OCI_REGISTRY_ADDRESS through the oci-registry L0 acceptance test")
 	}
 	docker, err := exec.LookPath("docker")
 	if err != nil {
@@ -62,21 +63,6 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
-	containerID := dockerOutput(t, ctx, docker, "start test registry",
-		"run", "--detach", "--rm", "--publish", "127.0.0.1::5000", "registry:2")
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
-		defer cleanupCancel()
-		if err := subprocess.Run(cleanupCtx, subprocess.Spec{
-			Operation: "remove test registry", Executable: docker,
-			Arguments: []string{"rm", "--force", containerID},
-		}); err != nil {
-			t.Errorf("remove test registry: %v", err)
-		}
-	})
-
-	portOutput := dockerOutput(t, ctx, docker, "inspect test registry port", "port", containerID, "5000/tcp")
-	registryAddress := strings.TrimSpace(strings.Split(portOutput, "\n")[0])
 	if !strings.HasPrefix(registryAddress, "127.0.0.1:") {
 		t.Fatalf("registry address = %q, want a loopback address", registryAddress)
 	}
@@ -135,7 +121,7 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 
 	reference := registryAddress + "/" + repository + ":fixture"
 	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(t.Context()), 15*time.Second)
 		defer cleanupCancel()
 		if err := subprocess.Run(cleanupCtx, subprocess.Spec{
 			Operation: "remove pulled test image", Executable: docker,
@@ -169,7 +155,7 @@ func TestOCIRegistryAcceptsVMIAsContainerLayer(t *testing.T) {
 		}
 		dockerOutput(t, ctx, docker, "tag external test image", "image", "tag", reference, pushReference)
 		t.Cleanup(func() {
-			cleanupCtx, cleanupCancel := context.WithTimeout(t.Context(), 15*time.Second)
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(t.Context()), 15*time.Second)
 			defer cleanupCancel()
 			if err := subprocess.Run(cleanupCtx, subprocess.Spec{
 				Operation: "remove external test image tag", Executable: docker,
@@ -334,14 +320,13 @@ func uploadBlobFile(t *testing.T, ctx context.Context, client *http.Client, regi
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeTestResource(t, file)
 	info, err := file.Stat()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, file.Close()))
 	}
 	request, err = http.NewRequestWithContext(ctx, http.MethodPut, location.String(), file)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, file.Close()))
 	}
 	request.ContentLength = info.Size()
 	request.Header.Set("Content-Type", "application/octet-stream")
