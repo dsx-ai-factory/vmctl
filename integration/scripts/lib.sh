@@ -10,6 +10,8 @@ readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launche
 readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
 readonly DEFAULT_ACCEPTANCE_TESTS="simple-pxe power-control dynamic-network-attachments network-export stack-network-link network-pairing"
 readonly LIBRARY_AMD64_ROOT_TAG="library/ubuntu-26.04-amd64"
+# shellcheck source=library-reference.sh
+. "$INTEGRATION_DIR/scripts/library-reference.sh"
 
 integration_bases() {
   local -a bases
@@ -276,36 +278,20 @@ remote_l1_reference() {
   printf '%s/%s:%s\n' "${NVCR_REPOSITORY%/}" "$base" "$VM_INTEGRATION_TAG"
 }
 
-remote_library_reference() {
-  local image=$1
-  : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the NVCR repository}"
-  : "${VM_INTEGRATION_LIBRARY_TAG:?VM_INTEGRATION_LIBRARY_TAG must name an immutable library image tag}"
-  case "$image" in
-    library/*) ;;
-    *)
-      printf 'Invalid reusable-library image tag: %s\n' "$image" >&2
-      return 1
-      ;;
-  esac
-  printf '%s/library/%s:%s\n' \
-    "${NVCR_REPOSITORY%/}" "${image#library/}" "$VM_INTEGRATION_LIBRARY_TAG"
-}
-
 library_amd64_root_reference() {
-  local digest=${VM_INTEGRATION_LIBRARY_ROOT_DIGEST:-}
-  : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the NVCR repository}"
+  local digest=${VM_INTEGRATION_LIBRARY_ROOT_DIGEST:-} repository
   if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     printf 'Invalid reusable-library AMD64 root manifest digest: %s\n' "$digest" >&2
     printf '  hint: use the digest emitted when the library root was published\n' >&2
     return 1
   fi
-  printf '%s/library/ubuntu-26.04-amd64@%s\n' \
-    "${NVCR_REPOSITORY%/}" "$digest"
+  repository=$(remote_library_repository "$LIBRARY_AMD64_ROOT_TAG") || return
+  printf '%s@%s\n' "$repository" "$digest"
 }
 
 pull_amd64_library_root() {
   local vm_binary=$1 state_dir=$2 reference
-  reference=$(library_amd64_root_reference)
+  reference=$(library_amd64_root_reference) || return
   "$vm_binary" --state-dir "$state_dir" image pull \
     --tag "$LIBRARY_AMD64_ROOT_TAG" "$reference"
 }

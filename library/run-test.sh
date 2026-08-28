@@ -6,6 +6,8 @@ set -euo pipefail
 
 readonly LIBRARY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$LIBRARY_DIR/.." && pwd)"
+# shellcheck source=../integration/scripts/library-reference.sh
+. "$REPOSITORY_DIR/integration/scripts/library-reference.sh"
 
 validate_image_checksums() {
   local template checksum_line checksum_count=0
@@ -359,15 +361,6 @@ wait_for_daemon_socket \
   "$daemon_pid" "$socket_path" \
   'Library test daemon' "$RUNTIME_DIR/vm-daemon.log"
 
-remote_reference() {
-  local image=$1
-  : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the registry repository when VM_LIBRARY_TEST_PULL=1}"
-  : "${VM_INTEGRATION_LIBRARY_TAG:?VM_INTEGRATION_LIBRARY_TAG must name the library image tag when VM_LIBRARY_TEST_PULL=1}"
-  [[ "$image" == library/* ]] || { printf 'Invalid library image tag: %s\n' "$image" >&2; return 1; }
-  printf '%s/library/%s:%s\n' \
-    "${NVCR_REPOSITORY%/}" "${image#library/}" "$VM_INTEGRATION_LIBRARY_TAG"
-}
-
 while IFS= read -r image; do
   [[ -n "$image" ]] || continue
   [[ "$image" == library/* ]] || { printf 'Invalid image in %s: %s\n' "$IMAGE_LIST" "$image" >&2; exit 1; }
@@ -380,7 +373,7 @@ while IFS= read -r image; do
     exit 1
   fi
   "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
-    --tag "$image" "$(remote_reference "$image")"
+    --tag "$image" "$(remote_library_reference "$image")"
 done <"$IMAGE_LIST"
 
 if [[ -f "$TEST_DIR/prepare.sh" ]]; then

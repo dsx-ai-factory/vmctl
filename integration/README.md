@@ -37,6 +37,12 @@ published `library/ubuntu-26.04-amd64` root by OCI manifest digest and build
 their test-owned QCOW layer from that local parent. They do not follow an NVCR
 tag or download the Ubuntu cloud image independently.
 
+Local library tags retain their `library/` namespace. NVCR repositories are
+flat beneath the configured organization or team, so publication maps those
+tags to names such as
+`${NVCR_REPOSITORY}/library-ubuntu-26.04-amd64:${VM_INTEGRATION_LIBRARY_TAG}`
+and `${NVCR_REPOSITORY}/library-dhcp:${VM_INTEGRATION_LIBRARY_TAG}`.
+
 Run one case or the complete default suite on a prepared host after configuring
 NVCR credentials, the repository, and the published root digest:
 
