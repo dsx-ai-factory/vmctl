@@ -57,10 +57,12 @@ jobs:
           image_fingerprint=$(scripts/library-ci.sh image-fingerprint "${{ inputs.image }}")
           test_fingerprint=$(scripts/library-ci.sh test-fingerprint "${{ inputs.test }}")
           test_receipt=$(tr '/.' '--' <<<"${{ inputs.test }}")
-          printf 'image=%s\n' "$image_fingerprint" >> "$GITHUB_OUTPUT"
-          printf 'test=%s\n' "$test_fingerprint" >> "$GITHUB_OUTPUT"
-          printf 'test_receipt=%s/.state/library-test-receipts/%s\n' \
-            "$GITHUB_WORKSPACE" "$test_receipt" >> "$GITHUB_OUTPUT"
+          {
+            printf 'image=%s\n' "$image_fingerprint"
+            printf 'test=%s\n' "$test_fingerprint"
+            printf 'test_receipt=%s/.state/library-test-receipts/%s\n' \
+              "$GITHUB_WORKSPACE" "$test_receipt"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Restore successful test receipt
         id: test-cache
@@ -112,9 +114,11 @@ jobs:
             build=true
             publish_tag="full-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${IMAGE_FINGERPRINT}"
           fi
-          printf 'build=%s\n' "$build" >> "$GITHUB_OUTPUT"
-          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-          printf 'publish_tag=%s\n' "$publish_tag" >> "$GITHUB_OUTPUT"
+          {
+            printf 'build=%s\n' "$build"
+            printf 'digest=%s\n' "$digest"
+            printf 'publish_tag=%s\n' "$publish_tag"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Select required work
         id: work
@@ -175,6 +179,7 @@ jobs:
             IFS=$'\t' read -r parent_image parent_digest parent_built < "$parent_receipt"
             [[ "$parent_image" == "library/${{ inputs.parent_image }}" ]] || { printf 'Parent manifest receipt names the wrong image: %s\n' "$parent_image" >&2; exit 1; }
             [[ "$parent_digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { printf 'Parent manifest receipt has an invalid digest: %s\n' "$parent_digest" >&2; exit 1; }
+            [[ "$parent_built" == true || "$parent_built" == false ]] || { printf 'Parent manifest receipt has an invalid build status: %s\n' "$parent_built" >&2; exit 1; }
             printf '%s\t%s\n' "$parent_image" "$parent_digest" >> "$VM_INTEGRATION_LIBRARY_DIGESTS_FILE"
           fi
           if [[ -n "$EXISTING_DIGEST" ]]; then

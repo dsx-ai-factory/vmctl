@@ -65,6 +65,7 @@ jobs:
           IFS=$'\t' read -r image digest built < "$digest_file"
           [[ "$image" == library/ubuntu-26.04-amd64 ]] || { printf 'Published AMD64 root receipt names the wrong image: %s\n' "$image" >&2; exit 1; }
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { printf 'Published AMD64 root digest is invalid: %s\n' "$digest" >&2; exit 1; }
+          [[ "$built" == true || "$built" == false ]] || { printf 'Published AMD64 root receipt has an invalid build status: %s\n' "$built" >&2; exit 1; }
           printf 'manifest_digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
   functional-acceptance:
