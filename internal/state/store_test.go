@@ -429,7 +429,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		CreatedAt: now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, NamespaceProcessStartTime: 456, NamespaceHostBootID: "host-boot", CreatedAt: now, Stack: "demo"}
-	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
+	wantImage := domain.Image{ID: "image-id", Tag: "demo/base", DiskPath: "/base", Format: "qcow2", Arch: "x86_64", CPUModel: "max", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "vm", Probes: registration, CreatedAt: now}
 	store := MustNew(dir)
 	if err := store.AddNetwork(t.Context(), wantNetwork); err != nil {
 		t.Fatal(err)
@@ -493,8 +493,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 24\n" +
-		"  supported version: 23\n" +
+		"  database version: 25\n" +
+		"  supported version: 24\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)

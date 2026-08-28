@@ -66,7 +66,10 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			// synthetic max CPU. Cortex-A72 is the portable ARM virt baseline.
 			cpuModel = "cortex-a72"
 		default:
-			cpuModel = "max"
+			// Keep x86 TCG aligned with QEMU's portable default. The synthetic
+			// max CPU can leave newer Linux kernels stalled while bringing up
+			// secondary CPUs on older supported QEMU releases.
+			cpuModel = "qemu64"
 		}
 	}
 	args := []string{

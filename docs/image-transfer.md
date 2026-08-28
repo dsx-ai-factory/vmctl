@@ -25,11 +25,11 @@ overwrite an existing destination.
 
 ## Identity and versions
 
-New artifacts use identity version 3. Their SHA-256 identity covers the disk
+New artifacts use identity version 4. Their SHA-256 identity covers the disk
 content digest, parent hash, QCOW virtual size, disk format, architecture, CPU
-and memory defaults, network-boot behavior, SSH user, probe registration, and
-the identity version. It excludes image names, local version counters,
-timestamps, paths, and internal database IDs.
+model, CPU and memory defaults, network-boot behavior, SSH user, probe
+registration, and the identity version. It excludes image names, local version
+counters, timestamps, paths, and internal database IDs.
 
 Every successful build still creates the next local version for its name. Two
 versions with identical disk bytes and functional metadata share one hash and
@@ -38,7 +38,7 @@ resolved when they are created.
 
 Existing identity-version-1 hashes remain local migration records. Existing
 identity-version-2 artifacts retain their hashes and are transferable roots.
-Version-3 artifacts may be roots or QCOW children. See
+Version-3 and version-4 artifacts may be roots or QCOW children. See
 [image-layering.md](image-layering.md) for the build and retention contract.
 
 ## Artifact envelope

@@ -85,7 +85,53 @@ record_result() {
     --finished-at "$finished_at" \
     --result "$result" \
     --failed-phase "$failed_phase" \
-    --cleanup-result "$cleanup_result"
+      --cleanup-result "$cleanup_result"
+}
+
+capture_l1_diagnostic() {
+  local label=$1 output_path=$2
+  shift 2
+  local status
+  if "$@" >"$output_path" 2>&1; then
+    return
+  else
+    status=$?
+  fi
+  printf 'warning: L1 %s diagnostics failed with status %d; continuing cleanup\n' \
+    "$label" "$status" >&2
+}
+
+capture_l1_diagnostics() {
+  local base=$1 state_dir=$2
+  local diagnostics_dir="$RESULTS_DIR/${base}--diagnostics"
+  if ! install -d -m 0700 "$diagnostics_dir"; then
+    return 1
+  fi
+  capture_l1_diagnostic machine "$diagnostics_dir/machine.json" \
+    "$VM_BINARY" --state-dir "$state_dir" inspect l1
+  capture_l1_diagnostic console "$diagnostics_dir/serial-console.log" \
+    "$VM_BINARY" --state-dir "$state_dir" logs l1
+  capture_l1_diagnostic network "$diagnostics_dir/networks.txt" \
+    "$VM_BINARY" --state-dir "$state_dir" network list
+  capture_l1_diagnostic guest "$diagnostics_dir/guest-boot.txt" \
+    timeout 30s "$VM_BINARY" --state-dir "$state_dir" shell l1 -- sh -cu '
+      sudo cloud-init status --long
+      cloud_status=$?
+      sudo journalctl --no-pager -b \
+        -u cloud-init-local.service \
+        -u cloud-init-network.service \
+        -u cloud-config.service \
+        -u cloud-final.service
+      journal_status=$?
+      ip -brief address
+      address_status=$?
+      ip route
+      route_status=$?
+      test "$cloud_status" -eq 0 \
+        && test "$journal_status" -eq 0 \
+        && test "$address_status" -eq 0 \
+        && test "$route_status" -eq 0
+    '
 }
 
 run_base() {
@@ -145,6 +191,16 @@ run_base() {
       record_result "$base" "$base_reference" "$base_identity" "$started_at" \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" failed "$failed_phase" retained
       return "$status"
+    fi
+    if [[ "$status" != 0 ]]; then
+      local diagnostic_status
+      if capture_l1_diagnostics "$base" "$state_dir"; then
+        :
+      else
+        diagnostic_status=$?
+        printf 'warning: L1 diagnostics could not be retained for %s (status %d); continuing cleanup\n' \
+          "$base" "$diagnostic_status" >&2
+      fi
     fi
     "$VM_BINARY" --state-dir "$state_dir" stack down \
       --force --remove-orphans -f "$stack_file" || cleanup_status=$?

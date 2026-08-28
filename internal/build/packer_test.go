@@ -120,7 +120,7 @@ func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
 	directory := buildDirectory(t)
 	artifact := toolpacker.Artifact{
 		Source: "/build/packer-manifest.json", DiskPath: "/output/disk.qcow2",
-		Format: "qcow2", Architecture: "aarch64", CPUs: 4, MemoryMiB: 4096,
+		Format: "qcow2", Architecture: "aarch64", CPUModel: "max", CPUs: 4, MemoryMiB: 4096,
 		BootOnceNetwork: true, SSHUser: "ubuntu",
 	}
 	client := packerdry.New(artifact)
@@ -131,7 +131,7 @@ func TestPackerBuildMapsArtifactAndSemanticRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if image.DiskPath != artifact.DiskPath || image.Arch != artifact.Architecture || image.CPUs != 4 || image.MemoryMiB != 4096 || !image.BootOnceNetwork || image.SSHUser != "ubuntu" {
+	if image.DiskPath != artifact.DiskPath || image.Arch != artifact.Architecture || image.CPUModel != "max" || image.CPUs != 4 || image.MemoryMiB != 4096 || !image.BootOnceNetwork || image.SSHUser != "ubuntu" {
 		t.Fatalf("image = %#v", image)
 	}
 	absDirectory, err := filepath.Abs(directory)

@@ -19,6 +19,18 @@ case "${1:-} ${2:-}" in
     printf 'stack startup timed out\n' >&2
     exit 19
     ;;
+  'inspect l1')
+    printf 'machine diagnostics\n'
+    ;;
+  'logs l1')
+    printf 'serial console diagnostics\n'
+    ;;
+  'network list')
+    printf 'network diagnostics\n'
+    ;;
+  'shell l1')
+    printf 'guest boot diagnostics\n'
+    ;;
   'stack down')
     ;;
   *)

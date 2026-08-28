@@ -22,14 +22,14 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 		ID: "machine-id", Name: "node", Stack: "demo", Source: SourceStack, VsockCID: 42,
 		Image: &domain.Image{
 			ID: "image-id", Tag: "demo/base", Hash: "sha256:image", Arch: "x86_64",
-			CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "image-user",
+			CPUModel: "qemu64", CPUs: 2, MemoryMiB: 1024, BootOnceNetwork: true, SSHUser: "image-user",
 			Probes: &domain.ProbeRegistration{Version: 1, Readiness: imageReady},
 		},
 		ImageSource:  SourceStack,
 		NICs:         []domain.MachineNIC{{NetworkID: "network-id", NetworkName: "service", MAC: "02:00:00:00:00:01"}},
 		Publications: []domain.PortPublication{{ListenAddress: "127.0.0.1", HostPort: 8080, GuestPort: 80, Protocol: "tcp"}},
 		Overrides: Overrides{
-			Arch: "x86_64", SMBIOSManufacturer: "Nvidia", SMBIOSProduct: "BlueField-3 DPU", SMBIOSSerial: "MT020000010003", NICModel: "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom", Firmware: "/usr/share/OVMF/OVMF.fd", CPUs: 8, MemoryMiB: 4096, AllowEgress: true, Source: SourceStack,
+			Arch: "x86_64", CPUModel: "max", SMBIOSManufacturer: "Nvidia", SMBIOSProduct: "BlueField-3 DPU", SMBIOSSerial: "MT020000010003", NICModel: "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom", Firmware: "/usr/share/OVMF/OVMF.fd", CPUs: 8, MemoryMiB: 4096, AllowEgress: true, Source: SourceStack,
 			Environment:   map[string]string{"SHARED": "stack-secret", "TOKEN": "guest-secret"},
 			ProbeOverride: &domain.ProbeOverride{Version: 1, Readiness: overrideReady},
 		},
@@ -42,7 +42,7 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 		t.Fatalf("image identity = %#v", resolved.Image)
 	}
 	if resolved.Arch != "x86_64" || resolved.CPUs != 8 || resolved.MemoryMiB != 4096 ||
-		resolved.MachineType != "" || resolved.CPUModel != "" || resolved.SMBIOSManufacturer != "Nvidia" || resolved.SMBIOSProduct != "BlueField-3 DPU" || resolved.SMBIOSSerial != "MT020000010003" || resolved.NICModel != "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom" || resolved.Firmware != "/usr/share/OVMF/OVMF.fd" {
+		resolved.MachineType != "" || resolved.CPUModel != "max" || resolved.SMBIOSManufacturer != "Nvidia" || resolved.SMBIOSProduct != "BlueField-3 DPU" || resolved.SMBIOSSerial != "MT020000010003" || resolved.NICModel != "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom" || resolved.Firmware != "/usr/share/OVMF/OVMF.fd" {
 		t.Fatalf("hardware = %#v", resolved)
 	}
 	if !resolved.AllowEgress || !resolved.BootOnceNetwork || resolved.SSHUser != "image-user" || resolved.VsockCID != 42 {
@@ -57,7 +57,7 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 	wantSources := map[Field]Source{
 		FieldImage: SourceStack, FieldArch: SourceStack,
 		FieldSMBIOSManufacturer: SourceStack, FieldSMBIOSProduct: SourceStack, FieldSMBIOSSerial: SourceStack, FieldNICModel: SourceStack, FieldFirmware: SourceStack,
-		FieldCPUs: SourceStack, FieldMemory: SourceStack, FieldMachineType: SourcePlatform,
+		FieldCPUs: SourceStack, FieldMemory: SourceStack, FieldMachineType: SourcePlatform, FieldCPUModel: SourceStack,
 		FieldAllowEgress: SourceStack, FieldProbes: SourceStack,
 	}
 	for field, want := range wantSources {
@@ -77,13 +77,13 @@ func TestResolveAppliesImageAndExplicitPrecedence(t *testing.T) {
 func TestResolveRetainsImageResources(t *testing.T) {
 	resolved, err := Resolve(Input{
 		ID: "machine-id", Name: "node", Source: SourceCommand,
-		Image: &domain.Image{ID: "image-id", Tag: "base", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024},
+		Image: &domain.Image{ID: "image-id", Tag: "base", Arch: "x86_64", CPUModel: "qemu64", CPUs: 2, MemoryMiB: 1024},
 		NICs:  []domain.MachineNIC{{NetworkName: "default"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved.CPUs != 2 || resolved.MemoryMiB != 1024 || resolved.MaxNICSlots != domain.DefaultMaxNICSlots || resolved.Provenance.Fields[FieldCPUs] != SourceImage || resolved.Provenance.Fields[FieldMemory] != SourceImage {
+	if resolved.CPUModel != "qemu64" || resolved.CPUs != 2 || resolved.MemoryMiB != 1024 || resolved.MaxNICSlots != domain.DefaultMaxNICSlots || resolved.Provenance.Fields[FieldCPUModel] != SourceImage || resolved.Provenance.Fields[FieldCPUs] != SourceImage || resolved.Provenance.Fields[FieldMemory] != SourceImage {
 		t.Fatalf("resolved resources/sources = %d/%d %#v", resolved.CPUs, resolved.MemoryMiB, resolved.Provenance.Fields)
 	}
 	if resolved.NICs[0].AttachmentID != "default" || resolved.NICs[0].Slot != 0 {
