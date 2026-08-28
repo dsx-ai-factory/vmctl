@@ -14,6 +14,8 @@ readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library
 readonly L0_RUNNER="$REPOSITORY_DIR/integration/scripts/run-l0-acceptance.sh"
 readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/Image.pkr.hcl"
 readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/Image.pkr.hcl"
+readonly BMC_BUILD_INPUTS="$REPOSITORY_DIR/library/bmc/build-inputs.sh"
+readonly DPU_BUILD_INPUTS="$REPOSITORY_DIR/library/dpu/build-inputs.sh"
 
 check_action_contract() {
   local expected
@@ -169,15 +171,11 @@ for contract in \
 done
 
 for contract in \
-    '"$REPOSITORY_DIR/library/bmc/shims/build-amd64.sh"' \
-    '"$REPOSITORY_DIR/library/bmc/output/shims"' \
-    '"$REPOSITORY_DIR/library/dpu/shims/build-arm64.sh"' \
-    '"$REPOSITORY_DIR/library/dpu/output/shims"' \
+    'readonly SOURCE_DIR="$(library_source_directory)"' \
     'prepare_host_build_inputs' \
     'if [[ "$ACTION" != build && "$ACTION" != build-push ]]; then' \
-    'require_file "$source_dir/output/shims/vm-bmc-virsh"' \
-    'require_file "$source_dir/output/shims/nico-hardware-shim"' \
-    'require_file "$source_dir/output/shims/nico-flint"'; do
+    'build_inputs_script="$SOURCE_DIR/build-inputs.sh"' \
+    '"$build_inputs_script"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue
   fi
@@ -185,6 +183,26 @@ for contract in \
   printf '  missing requirement: %s\n' "$contract" >&2
   printf '  hint: cross-compile BMC and DPU shims before entering the launcher\n' >&2
   exit 1
+done
+if rg -n 'shims/build-(amd64|arm64)|output/shims|vm-bmc-virsh|nico-hardware-shim|nico-flint' \
+    "$LIBRARY_BUILD_SCRIPT"; then
+  printf 'Shared library orchestration owns image-specific build behavior.\n' >&2
+  printf '  hint: keep compiled-input commands and validation in each image directory\n' >&2
+  exit 1
+fi
+for specification in \
+    "$BMC_BUILD_INPUTS|shims/build-amd64.sh|vm-bmc-virsh" \
+    "$DPU_BUILD_INPUTS|shims/build-arm64.sh|nico-hardware-shim|nico-flint"; do
+  IFS='|' read -r script build_command first_output second_output <<<"$specification"
+  for contract in "$build_command" "$first_output" ${second_output:+"$second_output"}; do
+    if grep -Fq -- "$contract" "$script"; then
+      continue
+    fi
+    printf 'Library image does not own its compiled build inputs.\n' >&2
+    printf '  image script: %s\n' "$script" >&2
+    printf '  missing requirement: %s\n' "$contract" >&2
+    exit 1
+  done
 done
 if rg -n 'provisioner "shell-local"' "$BMC_TEMPLATE" "$DPU_TEMPLATE"; then
   printf 'Library image templates compile guest inputs inside the launcher.\n' >&2

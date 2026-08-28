@@ -30,23 +30,28 @@ case "$ACTION" in
     ;;
 esac
 
+library_source_directory() {
+  case "$TARGET" in
+    ubuntu-26.04-amd64 | ubuntu-26.04-arm64)
+      printf '%s/library/roots/%s\n' "$REPOSITORY_DIR" "$TARGET"
+      ;;
+    *)
+      printf '%s/library/%s\n' "$REPOSITORY_DIR" "$TARGET"
+      ;;
+  esac
+}
+
+readonly SOURCE_DIR="$(library_source_directory)"
+
 prepare_host_build_inputs() {
+  local build_inputs_script="$SOURCE_DIR/build-inputs.sh"
   if [[ "$ACTION" != build && "$ACTION" != build-push ]]; then
     return
   fi
-
-  case "$TARGET" in
-    bmc)
-      require_command go
-      "$REPOSITORY_DIR/library/bmc/shims/build-amd64.sh" \
-        "$REPOSITORY_DIR/library/bmc/output/shims"
-      ;;
-    dpu)
-      require_command go
-      "$REPOSITORY_DIR/library/dpu/shims/build-arm64.sh" \
-        "$REPOSITORY_DIR/library/dpu/output/shims"
-      ;;
-  esac
+  if [[ ! -f "$build_inputs_script" ]]; then
+    return
+  fi
+  "$build_inputs_script"
 }
 
 if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
@@ -69,32 +74,19 @@ trap stop_vm_daemon EXIT
 
 if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
   case "$TARGET" in
-    ubuntu-26.04-amd64 | ubuntu-26.04-arm64)
-      source_dir="$REPOSITORY_DIR/library/roots/$TARGET"
-      ;;
+    ubuntu-26.04-amd64 | ubuntu-26.04-arm64) ;;
     dpu)
-      source_dir="$REPOSITORY_DIR/library/$TARGET"
       parent=library/ubuntu-26.04-arm64
       "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
         --tag "$parent" "$(remote_library_reference "$parent")"
       ;;
     bmc | dhcp | nat | nico | pxe)
-      source_dir="$REPOSITORY_DIR/library/$TARGET"
       parent=library/ubuntu-26.04-amd64
       "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
         --tag "$parent" "$(remote_library_reference "$parent")"
       ;;
   esac
-  case "$TARGET" in
-    bmc)
-      require_file "$source_dir/output/shims/vm-bmc-virsh"
-      ;;
-    dpu)
-      require_file "$source_dir/output/shims/nico-hardware-shim"
-      require_file "$source_dir/output/shims/nico-flint"
-      ;;
-  esac
-  "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$source_dir"
+  "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$SOURCE_DIR"
 fi
 
 layer_output=$("$VM_BINARY" --state-dir "$STATE_DIR" image layers "$LOCAL_TAG")
