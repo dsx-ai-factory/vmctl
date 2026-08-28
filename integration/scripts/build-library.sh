@@ -103,7 +103,7 @@ fi
 
 if [[ "$ACTION" == push || "$ACTION" == build-push ]]; then
   manifest_digest=$("$VM_BINARY" --state-dir "$STATE_DIR" image push \
-    "$LOCAL_TAG" "$(remote_library_reference "$LOCAL_TAG")")
+    "$LOCAL_TAG" "$(remote_library_tag_reference "$LOCAL_TAG")")
   if [[ ! "$manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     printf 'Reusable-library publication returned an invalid manifest digest: %s\n' \
       "$manifest_digest" >&2

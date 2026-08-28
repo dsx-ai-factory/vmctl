@@ -221,6 +221,7 @@ check-fmt: _require-go
 check-ci: _require-go _require-gosec _require-staticcheck check-examples
     just check-fmt
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
+    "{{ justfile_directory() }}/scripts/check-library-ci.sh"
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
     go test ./...

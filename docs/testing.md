@@ -60,14 +60,16 @@ just test-library network-stack
 ```
 
 Each root or capability image owns a stack and assertion script under its
-`tests/` directory. CI builds the roots in parallel, then builds BMC, DHCP,
-DPU, NAT, NICo, and PXE in six parallel jobs and runs each image's colocated
-contract. The BMC case derives a fixture image, starts a paired target and BMC,
-and proves that authenticated Redfish `ForceRestart` reaches vmd through the
-packaged virsh shim and changes the target's boot ID.
-After publication, the separate `network-stack` case pulls the revision-tagged
-amd64 root, DHCP, NAT, and PXE images and exercises them together. Library
-results do not belong to the L0 functional or L1 compatibility matrix.
+`tests/` directory. CI resolves the roots in parallel, then resolves BMC, DHCP,
+DPU, NAT, NICo, and PXE in six parallel jobs. A job rebuilds only when its
+dependency-closure fingerprint has no immutable registry artifact, and reruns
+its colocated contract only when the image or test/harness fingerprint changed.
+The BMC case derives a fixture image, starts a paired target and BMC, and proves
+that authenticated Redfish `ForceRestart` reaches vmd through the packaged
+virsh shim and changes the target's boot ID. The separate `network-stack` case
+pulls the run's digest-pinned amd64 root, DHCP, NAT, and PXE images and exercises
+them together when any input changed. Library results do not belong to the L0
+functional or L1 compatibility matrix.
 
 Examples expose their own imported Just recipes and discover tests from
 `examples/*/tests/*/test.sh`:
