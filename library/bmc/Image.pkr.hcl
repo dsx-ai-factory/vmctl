@@ -67,10 +67,6 @@ source "qemu" "bmc" {
 build {
   sources = ["source.qemu.bmc"]
 
-  provisioner "shell-local" {
-    inline = ["./shims/build-amd64.sh output/shims"]
-  }
-
   provisioner "file" {
     source      = "output/shims/vm-bmc-virsh"
     destination = "/tmp/vm-bmc-virsh"

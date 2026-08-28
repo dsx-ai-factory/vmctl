@@ -90,18 +90,22 @@ run_test() {
   local test_dir="$INTEGRATION_DIR/tests/$test"
   local state_dir="$STATE_ROOT/$test"
   local test_status=0 failed_phase="" cleanup_result=passed result=passed
-  local started_at
+  local started_at ssh_authorized_key
   started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   install -d -m 0700 "$state_dir"
+  ensure_vm_identity "$state_dir"
+  ssh_authorized_key=$(tr -d '\n' <"$state_dir/ssh/identity.pub")
 
   printf 'Running %s directly on the L0 host\n' "$test"
   env VM_INTEGRATION_STATE_DIR="$state_dir" \
     VM_INTEGRATION_VM_BINARY="$VM_BINARY" \
     VM_INTEGRATION_PACKER_LOG="${VM_INTEGRATION_PACKER_LOG:-}" \
+    VM_INTEGRATION_SSH_AUTHORIZED_KEY="$ssh_authorized_key" \
     "$test_dir/setup.sh" || { test_status=$?; failed_phase=setup; }
   if [[ "$test_status" == 0 ]]; then
     env VM_INTEGRATION_STATE_DIR="$state_dir" \
       VM_INTEGRATION_VM_BINARY="$VM_BINARY" \
+      VM_INTEGRATION_SSH_AUTHORIZED_KEY="$ssh_authorized_key" \
       "$test_dir/validate.sh" || { test_status=$?; failed_phase=validate; }
   fi
   if [[ "$test_status" != 0 && "${VM_INTEGRATION_KEEP_FAILED:-}" == 1 ]]; then
@@ -112,6 +116,7 @@ run_test() {
   fi
   env VM_INTEGRATION_STATE_DIR="$state_dir" \
     VM_INTEGRATION_VM_BINARY="$VM_BINARY" \
+    VM_INTEGRATION_SSH_AUTHORIZED_KEY="$ssh_authorized_key" \
     "$test_dir/destroy.sh" || {
       cleanup_result=failed
       if [[ "$test_status" == 0 ]]; then

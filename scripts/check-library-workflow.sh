@@ -11,6 +11,9 @@ readonly LIBRARY_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-acceptance.
 readonly L0_WORKFLOW="$REPOSITORY_DIR/.github/workflows/functional-acceptance.yml"
 readonly L1_WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
 readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library.sh"
+readonly L0_RUNNER="$REPOSITORY_DIR/integration/scripts/run-l0-acceptance.sh"
+readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/Image.pkr.hcl"
+readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/Image.pkr.hcl"
 
 check_action_contract() {
   local expected
@@ -164,6 +167,50 @@ for contract in \
   printf '  missing requirement: %s\n' "$contract" >&2
   exit 1
 done
+
+for contract in \
+    '"$REPOSITORY_DIR/library/bmc/shims/build-amd64.sh"' \
+    '"$REPOSITORY_DIR/library/bmc/output/shims"' \
+    '"$REPOSITORY_DIR/library/dpu/shims/build-arm64.sh"' \
+    '"$REPOSITORY_DIR/library/dpu/output/shims"' \
+    'prepare_host_build_inputs' \
+    'if [[ "$ACTION" != build && "$ACTION" != build-push ]]; then' \
+    'require_file "$source_dir/output/shims/vm-bmc-virsh"' \
+    'require_file "$source_dir/output/shims/nico-hardware-shim"' \
+    'require_file "$source_dir/output/shims/nico-flint"'; do
+  if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
+    continue
+  fi
+  printf 'Library build does not prepare its compiled guest inputs on the host.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  printf '  hint: cross-compile BMC and DPU shims before entering the launcher\n' >&2
+  exit 1
+done
+if rg -n 'provisioner "shell-local"' "$BMC_TEMPLATE" "$DPU_TEMPLATE"; then
+  printf 'Library image templates compile guest inputs inside the launcher.\n' >&2
+  printf '  hint: consume the host-built shim binaries as file inputs\n' >&2
+  exit 1
+fi
+
+for contract in \
+    'ensure_vm_identity "$state_dir"' \
+    'ssh_authorized_key=$(tr -d '\''\n'\'' <"$state_dir/ssh/identity.pub")'; do
+  if grep -Fq -- "$contract" "$L0_RUNNER"; then
+    continue
+  fi
+  printf 'L0 acceptance does not prepare a managed SSH identity.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+key_handoff_count=$(grep -Fc \
+  'VM_INTEGRATION_SSH_AUTHORIZED_KEY="$ssh_authorized_key"' "$L0_RUNNER" || true)
+if [[ "$key_handoff_count" != 3 ]]; then
+  printf 'L0 acceptance does not supply its SSH key to every test phase.\n' >&2
+  printf '  expected handoffs: 3\n' >&2
+  printf '  actual handoffs: %s\n' "$key_handoff_count" >&2
+  printf '  hint: pass the managed public key to setup, validation, and destruction\n' >&2
+  exit 1
+fi
 
 if rg -n 'install-host-dependencies' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
   printf 'VM acceptance workflow configures obsolete preparation behavior\n' >&2

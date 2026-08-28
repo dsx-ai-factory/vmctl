@@ -30,8 +30,28 @@ case "$ACTION" in
     ;;
 esac
 
+prepare_host_build_inputs() {
+  if [[ "$ACTION" != build && "$ACTION" != build-push ]]; then
+    return
+  fi
+
+  case "$TARGET" in
+    bmc)
+      require_command go
+      "$REPOSITORY_DIR/library/bmc/shims/build-amd64.sh" \
+        "$REPOSITORY_DIR/library/bmc/output/shims"
+      ;;
+    dpu)
+      require_command go
+      "$REPOSITORY_DIR/library/dpu/shims/build-arm64.sh" \
+        "$REPOSITORY_DIR/library/dpu/output/shims"
+      ;;
+  esac
+}
+
 if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
   require_command docker
+  prepare_host_build_inputs
   run_in_launcher "$REPOSITORY_DIR/integration/scripts/build-library.sh" "$TARGET" "$ACTION"
 fi
 
@@ -63,6 +83,15 @@ if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
       parent=library/ubuntu-26.04-amd64
       "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
         --tag "$parent" "$(remote_library_reference "$parent")"
+      ;;
+  esac
+  case "$TARGET" in
+    bmc)
+      require_file "$source_dir/output/shims/vm-bmc-virsh"
+      ;;
+    dpu)
+      require_file "$source_dir/output/shims/nico-hardware-shim"
+      require_file "$source_dir/output/shims/nico-flint"
       ;;
   esac
   "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$source_dir"

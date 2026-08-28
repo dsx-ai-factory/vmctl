@@ -32,8 +32,10 @@ Build both commands for the behavioral ARM64 DPU with:
 
 The outputs are `build/linux-arm64/nico-hardware-shim` and
 `build/linux-arm64/nico-flint`. The library image's own build writes equivalent
-temporary outputs under `library/dpu/output/shims` and installs the second as
-`/usr/local/bin/flint`, matching the production enumerator's command name.
+temporary outputs under `library/dpu/output/shims` before it starts the
+integration launcher. Packer consumes those host-built inputs without a Go
+toolchain in the launcher and installs the second as `/usr/local/bin/flint`,
+matching the production enumerator's command name.
 
 ## NVUE component
 
