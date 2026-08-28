@@ -40,6 +40,8 @@ not part of the core compatibility promise.
 - Crash-recoverable QEMU launch preparation that durably records pending
   runtime ownership before process creation and prunes incomplete launches
   after an interrupted worker.
+- Layer-inherited image CPU-model defaults from Packer `vm.cpu_model` metadata,
+  with `vms.<name>.cpu_model` as the final stack override.
 
 ### Upgrade and compatibility
 
@@ -49,6 +51,15 @@ not part of the core compatibility promise.
 - Later 1.x state upgrades are forward-only and create a verified owner-only
   SQLite rollback point before migration. Whole-state-directory recovery
   remains operator managed.
+
+### Fixed
+
+- x86_64 guests running under QEMU TCG default to its portable `qemu64` CPU
+  model instead of the synthetic `max` model, while images and stacks can opt
+  into `max` or another required CPU expression. The Ubuntu 26.04 integration
+  image pins `qemu64` for boot readiness.
+- Failed L1 compatibility runs retain bounded machine, console, cloud-init,
+  and network diagnostics before teardown.
 
 ### Deprecated
 

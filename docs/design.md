@@ -212,8 +212,10 @@ SPDX-License-Identifier: Apache-2.0
 - Versioned readiness and health defaults are carried atomically in the
   `vm.probes` custom-data value. Missing metadata does not imply SSH support.
 - Build templates emit `packer-manifest.json`. `vm.disk_path` identifies the disk;
-  `vm.format`, `vm.arch`, `vm.cpus`, `vm.memory_mib`, and `vm.boot_once` carry
-  optional runtime defaults. A manifest without `vm.disk_path` is rejected.
+  `vm.format`, `vm.arch`, `vm.cpu_model`, `vm.cpus`, `vm.memory_mib`, and
+  `vm.boot_once` carry optional runtime defaults. A child layer inherits its
+  parent's CPU model when `vm.cpu_model` is absent. A manifest without
+  `vm.disk_path` is rejected.
 - Running an image creates a writable qcow2 overlay; the pinned version
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.

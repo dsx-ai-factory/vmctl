@@ -88,6 +88,7 @@ vms:
   node:
     image: demo/node
     arch: arm64
+    cpu_model: max
     max_nic_slots: 12
     nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom
     smbios:
@@ -119,6 +120,9 @@ vms:
 	}
 	if got, want := config.VMs["node"].Arch, "aarch64"; got != want {
 		t.Fatalf("architecture = %q, want %q", got, want)
+	}
+	if got, want := config.VMs["node"].CPUModel, "max"; got != want {
+		t.Fatalf("CPU model = %q, want %q", got, want)
 	}
 	if got, want := config.VMs["node"].NICModel, "virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom"; got != want {
 		t.Fatalf("NIC model = %q, want %q", got, want)
@@ -165,6 +169,9 @@ vms:
 	}
 	if !strings.Contains(string(normalized), "arch: aarch64") {
 		t.Fatalf("normalized config did not emit architecture:\n%s", normalized)
+	}
+	if !strings.Contains(string(normalized), "cpu_model: max") {
+		t.Fatalf("normalized config did not emit CPU model:\n%s", normalized)
 	}
 	if !strings.Contains(string(normalized), "nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/efi-virtio.rom") {
 		t.Fatalf("normalized config did not emit NIC model:\n%s", normalized)
@@ -431,6 +438,7 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 		"duration":          "vms:\n  node: {image: x, wait_ready: true, ready_timeout: soon}\n",
 		"architecture":      "vms:\n  node: {image: x, arch: mips}\n",
 		"architecture type": "vms:\n  node: {image: x, arch: 64}\n",
+		"CPU model type":    "vms:\n  node: {image: x, cpu_model: 64}\n",
 		"unknown SMBIOS":    "vms:\n  node: {image: x, smbios: {vendor: Nvidia}}\n",
 		"SMBIOS value type": "vms:\n  node: {image: x, smbios: {manufacturer: 42}}\n",
 		"cycle":             "vms:\n  one: {image: x, depends_on: [two]}\n  two: {image: x, depends_on: [one]}\n",

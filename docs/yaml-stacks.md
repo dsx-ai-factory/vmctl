@@ -44,9 +44,9 @@ peers.
 In formats 0.2 and 0.3, each VM names an existing image tag or owns an inline
 image build. An inline build requires a path containing `Image.pkr.hcl`; its optional
 tag defaults to `<stack-name>/<VM-key>`. A VM may also set `arch`, `smbios`,
-`nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`, `nics`,
-`allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`, `depends_on`,
-and `power_target`.
+`cpu_model`, `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`,
+`nics`, `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`,
+`depends_on`, and `power_target`.
 `vm stack build` explicitly builds each unique inline image. Plain `stack up`
 does not invoke Packer; it reports every missing image without creating stack
 resources. `stack up --build` explicitly builds inline images first. Format

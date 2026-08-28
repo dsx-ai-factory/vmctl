@@ -81,6 +81,7 @@ type VMConfig struct {
 	imageObject  bool                    `yaml:"-"`
 	imageTagSet  bool                    `yaml:"-"`
 	Arch         string                  `yaml:"arch,omitempty"`
+	CPUModel     string                  `yaml:"cpu_model,omitempty"`
 	SMBIOS       *SMBIOSConfig           `yaml:"smbios,omitempty"`
 	NICModel     string                  `yaml:"nic_model,omitempty"`
 	Firmware     string                  `yaml:"firmware,omitempty"`
@@ -558,7 +559,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name": true, "tag": true, "path": true,
 		"build": true, "image": true, "network": true, "interface": true,
-		"ip": true, "mac": true, "arch": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
+		"ip": true, "mac": true, "arch": true, "cpu_model": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {

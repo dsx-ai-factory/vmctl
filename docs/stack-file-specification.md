@@ -231,6 +231,7 @@ Each `vms` key is the stack-local VM name.
 | --- | --- | --- | --- | --- |
 | `image` | string or 0.2/0.3 build mapping | yes | none | Existing image catalog tag, or inline image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
+| `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path | no | runtime platform default | QEMU firmware file. |
@@ -249,7 +250,9 @@ Each `vms` key is the stack-local VM name.
 
 `arch` accepts `host`, `x86_64`, and `aarch64`. The aliases `x86`, `amd64`,
 `aarch`, and `arm64` normalize to their canonical values. Relative `firmware`
-paths become absolute during normalization.
+paths become absolute during normalization. `cpu_model` is passed to QEMU as
+one `-cpu` expression and has higher precedence than both the inherited image
+default and vm's platform default.
 
 CPU and memory values cannot be negative. Their effective values after image
 defaults and stack overrides must be positive. Effective machine properties

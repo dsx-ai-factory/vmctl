@@ -389,7 +389,7 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 	}
 	return domain.Image{
 		Hash: layer.Hash, ParentHash: layer.ParentHash, DiskPath: diskPath,
-		Format: layer.Disk.Format, Arch: layer.Hardware.Arch,
+		Format: layer.Disk.Format, Arch: layer.Hardware.Arch, CPUModel: layer.Hardware.CPUModel,
 		CPUs: layer.Hardware.CPUs, MemoryMiB: layer.Hardware.MemoryMiB,
 		BootOnceNetwork: layer.Hardware.BootOnceNetwork, SSHUser: layer.SSHUser,
 		Probes: layer.Probes, SizeBytes: layer.Disk.SizeBytes,

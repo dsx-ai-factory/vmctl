@@ -42,6 +42,7 @@ type Artifact struct {
 	DiskPath          string
 	Format            string
 	Architecture      string
+	CPUModel          string
 	CPUs              int
 	MemoryMiB         int
 	BootOnceNetwork   bool

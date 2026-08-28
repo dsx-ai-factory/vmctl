@@ -84,6 +84,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 		for _, field := range []Field{FieldCPUs, FieldMemory, FieldBootOnceNetwork, FieldSSHUser, FieldProbes} {
 			resolved.Provenance.Fields[field] = SourceImage
 		}
+		if image.CPUModel != "" {
+			resolved.CPUModel = image.CPUModel
+			resolved.Provenance.Fields[FieldCPUModel] = SourceImage
+		}
 		resolved.Provenance.Fields[FieldImage] = imageSource
 	}
 	if input.Overrides.Arch != "" {
@@ -109,6 +113,10 @@ func Resolve(input Input) (ResolvedMachineSpec, error) {
 	if input.Overrides.Firmware != "" {
 		resolved.Firmware = input.Overrides.Firmware
 		resolved.Provenance.Fields[FieldFirmware] = overrideSource
+	}
+	if input.Overrides.CPUModel != "" {
+		resolved.CPUModel = input.Overrides.CPUModel
+		resolved.Provenance.Fields[FieldCPUModel] = overrideSource
 	}
 	if input.Overrides.SMBIOSManufacturer != "" {
 		if strings.ContainsAny(input.Overrides.SMBIOSManufacturer, ",\r\n") {
