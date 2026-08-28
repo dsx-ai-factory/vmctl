@@ -26,6 +26,7 @@ readonly SOURCE_REVISION="${VM_INTEGRATION_SOURCE_REVISION:-unknown}"
 readonly RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 readonly HOST_REFERENCE="${RUNNER_OS:-linux}/${RUNNER_ARCH:-$(uname -m)}"
 readonly ACCELERATION="$(host_acceleration)"
+readonly DAEMON_MODE="$(acceptance_daemon_mode)"
 
 install -d -m 0700 "$RUN_ROOT" "$STATE_ROOT" "$RESULTS_DIR" "$CONFIG_ROOT"
 RUNTIME_ROOT="$(create_vm_runtime_directory)"
@@ -133,7 +134,7 @@ run_test() {
 }
 
 printf 'L0 host acceleration: %s\n' "$ACCELERATION"
-start_vm_daemon "$VM_BINARY" "$RUN_ROOT/vm-daemon.log"
+start_vm_daemon "$VM_BINARY" "$RUN_ROOT/vm-daemon.log" "$DAEMON_MODE"
 mapfile -t tests < <(integration_tests)
 for test in "${tests[@]}"; do
   run_test "$test"
