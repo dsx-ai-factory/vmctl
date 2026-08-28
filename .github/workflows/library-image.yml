@@ -37,7 +37,6 @@ jobs:
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
       NVCR_USERNAME: $oauthtoken
-      DOCKER_CONFIG: ${{ runner.temp }}/vm-docker
       VM_LIBRARY_TEST_PULL: "1"
       VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/integration-library-${{ inputs.image }}
       VM_INTEGRATION_LIBRARY_DIGESTS_FILE: ${{ github.workspace }}/.state/library-digests-${{ inputs.image }}.tsv
@@ -46,6 +45,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Isolate Docker credentials
+        run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Calculate dependency fingerprints
         id: fingerprints
