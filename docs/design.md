@@ -175,8 +175,11 @@ SPDX-License-Identifier: Apache-2.0
   Packer variables rather than shell fragments. See
   [image-layering.md](image-layering.md).
 - Every successful build is copied into a new owner-only directory beneath the
-  selected state directory before its name is advanced. Publication records a
-  strong content digest, byte size, version identity hash, version counter, and
+  selected state directory before its name is advanced. On supporting
+  filesystems, publication preserves zero-filled ranges as sparse holes while
+  the recorded byte size and content digest continue to cover the complete
+  logical byte stream.
+  Publication also records the version identity hash, version counter, and
   timestamp. Published artifact paths are never reused or modified in place.
 - New image hashes cover disk content, parent identity, QCOW virtual size, and
   functional boot/runtime metadata but exclude the name, local version,

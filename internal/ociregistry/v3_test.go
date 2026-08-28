@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -99,6 +100,67 @@ func TestServiceV3RoundTripsMixedThreeLayerChain(t *testing.T) {
 		if bundle.Layers[index].Hash != source[index].Hash || bundle.Layers[index].ParentHash != source[index].ParentHash {
 			t.Fatalf("logical layer %d = %#v, want %#v", index, bundle.Layers[index], source[index])
 		}
+	}
+}
+
+func TestReconstructLogicalLayerPreservesSparseAllocation(t *testing.T) {
+	const (
+		chunkSize   = int64(1 << 20)
+		logicalSize = 3 * chunkSize
+	)
+	payload := make([]byte, logicalSize)
+	copy(payload, []byte("begin"))
+	copy(payload[len(payload)-3:], []byte("end"))
+	diskPath := filepath.Join(t.TempDir(), "source.qcow2")
+	if err := os.WriteFile(diskPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(payload)
+	image := domain.Image{
+		DiskPath: diskPath, Format: "qcow2", Arch: "x86_64",
+		SizeBytes: logicalSize, VirtualSizeBytes: 8 << 30,
+		ContentDigest: fmt.Sprintf("sha256:%x", digest), Managed: true,
+		IdentityVersion: imageartifact.IdentityVersion,
+	}
+	var err error
+	image.Hash, err = imageartifact.Hash(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layers, err := imageartifact.DescribeLayers([]domain.Image{image})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	archives := make([]string, 3)
+	blobs := make([]physicalBlob, 3)
+	for part := range 3 {
+		archives[part] = filepath.Join(t.TempDir(), fmt.Sprintf("part-%d.tar.gz", part))
+		file, err := os.OpenFile(archives[part], os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeErr := imageartifact.WriteLayerPart(file, image, part, int64(part)*chunkSize, chunkSize)
+		writeErr = errors.Join(writeErr, file.Close())
+		if writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		blobs[part] = physicalBlob{logicalLayer: 0, part: part, payloadSize: chunkSize}
+	}
+
+	reconstructed, err := reconstructLogicalLayer(t.Context(), layers[0], chunkSize, blobs, archives, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(reconstructed.DiskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, payload) {
+		t.Fatal("reconstructed OCI layer differs from its logical byte stream")
+	}
+	if allocated := registryAllocatedBytes(t, reconstructed.DiskPath); allocated >= logicalSize/4 {
+		t.Fatalf("reconstructed allocation = %d bytes for %d-byte zero-filled layer", allocated, logicalSize)
 	}
 }
 
@@ -280,6 +342,19 @@ func writePayloadVMI(t *testing.T, payload []byte) (string, domain.Image) {
 	path := filepath.Join(t.TempDir(), "image.vmi")
 	writeTestBundle(t, path, image, []domain.Image{image})
 	return path, image
+}
+
+func registryAllocatedBytes(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("file information for %q does not include allocated blocks", path)
+	}
+	return stat.Blocks * 512
 }
 
 func writeMixedVMI(t *testing.T, sizes []int64) (string, []domain.Image) {
