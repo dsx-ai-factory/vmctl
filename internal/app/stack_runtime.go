@@ -53,6 +53,8 @@ type stackRuntime struct {
 	pendingStarts map[string]context.CancelFunc
 }
 
+const stackMachineStartTimeout = machineRunTimeout
+
 func NewStackRuntime(config StackRuntimeConfig) vmstack.Runtime {
 	return &stackRuntime{config: config, pendingStarts: make(map[string]context.CancelFunc)}
 }
@@ -179,7 +181,7 @@ func (r *stackRuntime) StartMachine(ctx context.Context, target string, waitForC
 		return domain.Machine{}, unavailableMachineOperation("start stack machine")
 	}
 	opCtx, cancel := context.WithCancel(ctx)
-	timer := time.AfterFunc(15*time.Second, cancel)
+	timer := time.AfterFunc(stackMachineStartTimeout, cancel)
 	running, err := r.config.StartMachine(opCtx, target, backend.StartOptions{WaitForCloudInit: waitForCloudInit})
 	timer.Stop()
 	if err != nil {
