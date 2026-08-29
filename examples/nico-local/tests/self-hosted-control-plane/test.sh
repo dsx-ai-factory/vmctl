@@ -41,6 +41,13 @@ for script in \
   bash -n "$example_dir/$script"
 done
 
+for script in run.sh build-pxe-artifacts.sh; do
+  [[ -x "$example_dir/$script" ]] || {
+    printf 'NICo-local entrypoint is not executable: %s\n' "$example_dir/$script" >&2
+    exit 1
+  }
+done
+
 grep -Fq 'image: nico-local/control-plane' "$example_dir/control-plane.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
