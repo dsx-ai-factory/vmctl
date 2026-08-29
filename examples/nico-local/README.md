@@ -438,11 +438,11 @@ export PKR_VAR_nico_dpu_agent_image="$NICO_LOCAL_DPU_AGENT_IMAGE"
 export PKR_VAR_nico_dhcp_server_image="$NICO_LOCAL_DHCP_SERVER_IMAGE"
 vm setup
 vm --state-dir .state image build -t library/ubuntu-26.04-amd64 \
-  library/roots/ubuntu-26.04-amd64
-vm --state-dir .state image build -t library/bmc library/bmc
+  library/roots/ubuntu-26.04-amd64/build
+vm --state-dir .state image build -t library/bmc library/bmc/build
 vm --state-dir .state image build -t library/ubuntu-26.04-arm64 \
-  library/roots/ubuntu-26.04-arm64
-vm --state-dir .state image build -t library/dpu library/dpu
+  library/roots/ubuntu-26.04-arm64/build
+vm --state-dir .state image build -t library/dpu library/dpu/build
 vm --state-dir .state image build -t nico-local/dpu-os \
   examples/nico-local/dpu
 vm --state-dir .state stack build -f examples/nico-local/vm.yaml

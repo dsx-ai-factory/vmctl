@@ -21,7 +21,7 @@ vms:
     image:
       tag: library/ubuntu-26.04-amd64
       build:
-        path: ../../library/roots/ubuntu-26.04-amd64
+        path: ../../library/roots/ubuntu-26.04-amd64/build
     cpus: 1
     memory_mib: 1024
     nics:
@@ -38,7 +38,7 @@ vms:
     image:
       tag: library/ubuntu-26.04-amd64
       build:
-        path: ../../library/roots/ubuntu-26.04-amd64
+        path: ../../library/roots/ubuntu-26.04-amd64/build
     cpus: 1
     memory_mib: 1024
     nics:
