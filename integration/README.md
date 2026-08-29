@@ -161,6 +161,19 @@ Per-run logs and result manifests are written under
 under `integration/.state/<run-id>/`. Each workflow uploads the corresponding
 `results/` directory before deleting its exact per-run work and state roots.
 
+To hard-reset a local integration environment, including retained stacks and
+machines, image catalogs, network runtime, cached build state, downloaded
+builder caches, builder output directories, manifests, logs, and results, run:
+
+```sh
+just clean-integration
+```
+
+This cleanup is intentionally destructive. Do not run it concurrently with an
+integration build or acceptance run. If managed runtime cleanup fails, the
+command preserves the integration work and state directories so the failed
+operation can be inspected and retried.
+
 L0 records use topology `l0-host` and L1 records use topology
 `l1-compatibility`. Both report the detected `kvm` or `tcg` acceleration.
 Manifests record the source revision and `vm version --format json` output used
