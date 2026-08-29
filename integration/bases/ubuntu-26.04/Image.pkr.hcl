@@ -93,7 +93,7 @@ build {
       "vm.cpus"       = "4"
       "vm.memory_mib" = "8192"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-integration-ready"], attempts = 100, interval = "3s", timeout = "3s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["test", "-f", "/run/vm-integration-ready"], attempts = 100, interval = "3s", timeout = "15s" } })
     }
   }
 }
