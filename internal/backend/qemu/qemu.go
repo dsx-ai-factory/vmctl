@@ -383,6 +383,28 @@ func (b *Backend) RuntimeIdentity(ctx context.Context, machine domain.Machine) (
 	return identity, observed.Alive, nil
 }
 
+func (b *Backend) RuntimeLaunchPresent(ctx context.Context, machine domain.Machine) (bool, error) {
+	target, err := runtimeTarget(machine)
+	if err != nil {
+		return false, err
+	}
+	observer, ok := b.tool().(toolqemu.LaunchObserver)
+	if !ok {
+		return false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine runtime launch cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+		}
+	}
+	observed, err := observer.ObserveLaunch(ctx, target)
+	if err != nil {
+		return false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine runtime launch cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
+		}
+	}
+	return observed.Present, nil
+}
+
 func processIdentityDiagnostic(machine domain.Machine, cause error) error {
 	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
 	if machine.Runtime != nil {
