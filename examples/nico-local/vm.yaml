@@ -5,8 +5,6 @@ version: "0.1"
 name: nico-local
 
 images:
-  nico-local/node:
-    build: node
   nico-local/bmc:
     build: bmc
   nico-local/dpu-target:
@@ -26,7 +24,7 @@ networks:
 
 vms:
   nico-local-host-1:
-    image: nico-local/node
+    image: library/ubuntu-26.04-amd64
     smbios:
       manufacturer: NICo Local
       product: Tenant Host
@@ -104,7 +102,7 @@ vms:
         value: "1"
 
   nico-local-host-2:
-    image: nico-local/node
+    image: library/ubuntu-26.04-amd64
     smbios:
       manufacturer: NICo Local
       product: Tenant Host
@@ -182,7 +180,7 @@ vms:
         value: "1"
 
   nico-local-host-3:
-    image: nico-local/node
+    image: library/ubuntu-26.04-amd64
     smbios:
       manufacturer: NICo Local
       product: Tenant Host

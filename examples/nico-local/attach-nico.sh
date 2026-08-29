@@ -7,7 +7,7 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
-PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-127.0.0.1:5000/nico/nico-local-pxe-artifacts:nico-local}
+PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nico-local-pxe-artifacts:nico-local}
 X86_PXE_BOOT_URL=${NICO_LOCAL_X86_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/x86_64/ipxe.efi}
 ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi}
 STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.201:8080}
@@ -33,11 +33,11 @@ kube get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1 || {
   exit 1
 }
 ip link show nico-vm-admin >/dev/null 2>&1 || {
-  echo "host bridge nico-vm-admin is missing; run ./export-networks.sh first" >&2
+  echo "control-plane bridge nico-vm-admin is missing; inspect the image first-boot service" >&2
   exit 1
 }
 ip link show nico-vm-fabric >/dev/null 2>&1 || {
-  echo "host bridge nico-vm-fabric is missing; run ./export-networks.sh first" >&2
+  echo "control-plane bridge nico-vm-fabric is missing; inspect the image first-boot service" >&2
   exit 1
 }
 site_config=$(kube get configmap nico-api-site-config-files -n nico-system \

@@ -22,6 +22,8 @@ vm shell nico -- sh -ceu '
   snap list microk8s >/dev/null
   /snap/bin/microk8s status --wait-ready >/dev/null
   test -f /run/vm-nico-microk8s-ready
+  test -x /usr/local/libexec/vm-nico-prepare-certificate-refresh
+  test -x /usr/local/libexec/vm-nico-refresh-certificates
   test "$(stat -c %U:%G /home/vm/.kube/config)" = vm:vm
   test "$(stat -c %a /home/vm/.kube/config)" = 600
   id -nG vm | tr " " "\n" | grep -Fx microk8s >/dev/null

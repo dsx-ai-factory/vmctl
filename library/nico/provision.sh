@@ -15,6 +15,10 @@ install -m 0644 /tmp/nico-microk8s-defaults /etc/vm/nico-microk8s-defaults
 install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot
 install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
 install -m 0755 /tmp/helm /usr/local/bin/helm
+install -m 0755 /tmp/vm-nico-prepare-certificate-refresh \
+  /usr/local/libexec/vm-nico-prepare-certificate-refresh
+install -m 0755 /tmp/vm-nico-refresh-certificates \
+  /usr/local/libexec/vm-nico-refresh-certificates
 
 cat >/etc/modules-load.d/nico-microk8s.conf <<'MODULES'
 br_netfilter
