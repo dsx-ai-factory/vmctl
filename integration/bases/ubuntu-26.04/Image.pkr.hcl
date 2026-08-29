@@ -76,22 +76,8 @@ build {
     destination = "/tmp/vm-integration-first-boot"
   }
 
-  provisioner "file" {
-    destination = "/tmp/vm-vsock-ssh.service"
-    content     = <<-UNIT
-      [Unit]
-      Description=Bridge VM vsock to local SSH
-      After=ssh.service
-      Requires=ssh.service
-
-      [Service]
-      ExecStart=/usr/bin/socat VSOCK-LISTEN:22,reuseaddr,fork TCP4:127.0.0.1:22
-      Restart=always
-
-      [Install]
-      WantedBy=multi-user.target
-    UNIT
-  }
+  # systemd-ssh-generator supplies Ubuntu 26.04's native AF_VSOCK port 22
+  # listener. A second socat listener would contend with that socket.
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
