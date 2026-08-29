@@ -240,6 +240,7 @@ check-ci: _require-go _require-actionlint _require-gosec _require-staticcheck ch
     "{{ justfile_directory() }}/scripts/check-library-ci.sh"
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
+    bash "{{ justfile_directory() }}/scripts/check-clean-integration.sh"
     go test ./...
     go test -tags recoverytest ./...
     "{{ justfile_directory() }}/build/tools/gosec" \
@@ -263,8 +264,13 @@ check-library: build
 
 # Validate the L0 acceptance and L1 compatibility harnesses without booting a VM.
 [group("check")]
-check-acceptance:
+check-acceptance: check-clean-integration
     just --justfile "{{ justfile_directory() }}/integration/Justfile" check
+
+# Verify destructive integration cleanup against an isolated fixture.
+[group("check")]
+check-clean-integration:
+    bash "{{ justfile_directory() }}/scripts/check-clean-integration.sh"
 
 # Run every host-safe test, then direct-host functional acceptance.
 [group("test")]
