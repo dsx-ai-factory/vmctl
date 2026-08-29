@@ -6,10 +6,7 @@ name: integration-simple-pxe
 
 vms:
   nat-gateway:
-    image:
-      tag: library/nat
-      build:
-        path: ../../../library/nat
+    image: library/nat
     env:
       NAT_CIDR: {value: 10.77.0.0/24}
     nics:
@@ -18,10 +15,7 @@ vms:
     allow_egress: true
     wait_ready: true
   pxe-server:
-    image:
-      tag: library/pxe
-      build:
-        path: ../../../library/pxe
+    image: library/pxe
     env:
       PXE_CIDR: {value: 10.77.0.0/24}
     nics:
@@ -31,10 +25,7 @@ vms:
     wait_ready: true
     depends_on: [nat-gateway]
   dhcp-server:
-    image:
-      tag: library/dhcp
-      build:
-        path: ../../../library/dhcp
+    image: library/dhcp
     env:
       DHCP_CIDR: {value: 10.77.0.0/24}
     nics:

@@ -55,13 +55,13 @@ Reusable images have a separate discoverable suite:
 ```sh
 just test-library-list
 just test-library bmc/redfish-power
-just test-library pxe/services
+just test-library network/pxe/services
 just test-library network-stack
 ```
 
-Each root or capability image owns a stack and assertion script under its
-`tests/` directory. CI resolves the roots in parallel, then resolves BMC, DHCP,
-DPU, NAT, NICo, and PXE in six parallel jobs. A job rebuilds only when its
+The reusable-library catalog maps each root or capability image to a stack and
+assertion script. CI resolves roots in parallel, then derives every child job
+from the validated catalog. A job rebuilds only when its
 dependency-closure fingerprint has no immutable registry artifact, and reruns
 its colocated contract only when the image or test/harness fingerprint changed.
 The BMC case derives a fixture image, starts a paired target and BMC, and proves

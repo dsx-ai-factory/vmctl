@@ -30,8 +30,8 @@ guest-visible network across two hosts.
 Checkout builds identify the CLI as `1.0.0-dev`; no supported public release
 has been cut yet. Release builds replace that marker with the exact tag version.
 The core compatibility policy, reproducible release archives, and provenance
-workflow are now defined; final qualification remains tracked in the
-[release roadmap](TODO/release-and-compatibility.md).
+workflow are now defined; final qualification remains tracked in project
+issues.
 
 The project is licensed under the [Apache License 2.0](LICENSE). First-party
 source and documentation carry SPDX identifiers, enforced by
@@ -61,14 +61,14 @@ vm stack validate -f examples/simple-pxe/vm.yaml
 
 Start with [`GETTING_STARTED.md`](GETTING_STARTED.md) for the runnable CLI
 journey. [`docs/README.md`](docs/README.md) indexes the durable product,
-operations, testing, and acceptance contracts. Work that is agreed but not yet
-accepted is indexed separately in [`TODO/README.md`](TODO/README.md).
+operations, testing, and acceptance contracts. Active planning is tracked in
+project issues.
 
-Reusable image recipes live in [`library/`](library). Build them explicitly
-with `vm image build`; child recipes declare their direct catalog parent and
-never trigger an implicit build or pull. See the
-[image-layering contract](docs/image-layering.md) for build arguments and
-parent resolution.
+Reusable images and source-level components live in [`library/`](library).
+Build catalog entries explicitly with `just library-local-build`; parent
+images never build or pull implicitly. See the [reusable-library
+contract](docs/reusable-library.md) and [image-layering
+contract](docs/image-layering.md).
 
 ## Examples
 

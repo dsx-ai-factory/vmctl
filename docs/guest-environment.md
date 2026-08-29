@@ -58,9 +58,9 @@ The hook should validate application-specific values, render complete
 configuration files deterministically, and fail nonzero on invalid input. An
 image that registers a cloud-init readiness probe may print its configured
 success or failure marker from the hook so dependent stack machines do not
-start before configuration succeeds. The
-[reusable DHCP image](../library/dhcp/Image.pkr.hcl) is the
-reference implementation.
+start before configuration succeeds. The [reusable network
+images](reusable-library.md#network-images) provide reference implementations
+and a shared dispatcher.
 
 Environment names match `[A-Za-z_][A-Za-z0-9_]*`. Literal `value` fields and
 `valueFrom.env` names must be strings; booleans and numbers are rejected rather

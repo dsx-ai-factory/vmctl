@@ -10,12 +10,25 @@ on:
         description: Reusable-library image name without the library/ prefix.
         required: true
         type: string
+      image_slug:
+        description: Filesystem-safe encoded reusable-library image name.
+        required: true
+        type: string
       test:
         description: Colocated reusable-library test key.
         required: true
         type: string
+      test_slug:
+        description: Filesystem-safe encoded reusable-library test key.
+        required: true
+        type: string
       parent_image:
         description: Parent image name without the library/ prefix, when one exists.
+        required: false
+        default: ""
+        type: string
+      parent_image_slug:
+        description: Filesystem-safe encoded parent image name, when one exists.
         required: false
         default: ""
         type: string
@@ -38,8 +51,8 @@ jobs:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
       NVCR_USERNAME: $oauthtoken
       VM_LIBRARY_TEST_PULL: "1"
-      VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/integration-library-${{ inputs.image }}
-      VM_INTEGRATION_LIBRARY_DIGESTS_FILE: ${{ github.workspace }}/.state/library-digests-${{ inputs.image }}.tsv
+      VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/integration-library-${{ inputs.image_slug }}
+      VM_INTEGRATION_LIBRARY_DIGESTS_FILE: ${{ github.workspace }}/.state/library-digests-${{ inputs.image_slug }}.tsv
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -49,6 +62,19 @@ jobs:
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/builder/go.sum
+
+      - name: Build library catalog tool
+        run: |
+          mkdir -p build/bin
+          go build -o build/bin/vm-library ./cmd/vm-library
+
       - name: Calculate dependency fingerprints
         id: fingerprints
         shell: bash
@@ -56,12 +82,11 @@ jobs:
           set -euo pipefail
           image_fingerprint=$(scripts/library-ci.sh image-fingerprint "${{ inputs.image }}")
           test_fingerprint=$(scripts/library-ci.sh test-fingerprint "${{ inputs.test }}")
-          test_receipt=$(tr '/.' '--' <<<"${{ inputs.test }}")
           {
             printf 'image=%s\n' "$image_fingerprint"
             printf 'test=%s\n' "$test_fingerprint"
             printf 'test_receipt=%s/.state/library-test-receipts/%s\n' \
-              "$GITHUB_WORKSPACE" "$test_receipt"
+              "$GITHUB_WORKSPACE" "${{ inputs.test_slug }}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore successful test receipt
@@ -95,10 +120,10 @@ jobs:
           IMAGE_FINGERPRINT: ${{ steps.fingerprints.outputs.image }}
         run: |
           set -euo pipefail
-          status=0
+          artifact_result=0
           digest=$(scripts/library-ci.sh registry-digest \
-            "${{ inputs.image }}" "$IMAGE_FINGERPRINT") || status=$?
-          case "$status" in
+            "${{ inputs.image }}" "$IMAGE_FINGERPRINT") || artifact_result=$?
+          case "$artifact_result" in
             0)
               build=false
               publish_tag=$(scripts/library-ci.sh artifact-tag "$IMAGE_FINGERPRINT")
@@ -108,7 +133,7 @@ jobs:
               digest=
               publish_tag=$(scripts/library-ci.sh artifact-tag "$IMAGE_FINGERPRINT")
               ;;
-            *) exit "$status" ;;
+            *) exit "$artifact_result" ;;
           esac
           if [[ "$FORCE_FULL" == true && -n "$digest" ]]; then
             build=true
@@ -140,13 +165,6 @@ jobs:
           printf 'needed=%s\n' "$needed" >> "$GITHUB_OUTPUT"
           printf 'test=%s\n' "$test_image" >> "$GITHUB_OUTPUT"
 
-      - name: Install Go
-        if: steps.work.outputs.needed == 'true'
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-
       - name: Install just
         if: steps.work.outputs.needed == 'true'
         env:
@@ -161,7 +179,7 @@ jobs:
         if: inputs.parent_image != '' && steps.work.outputs.needed == 'true'
         uses: actions/download-artifact@v7
         with:
-          name: library-manifest-${{ inputs.parent_image }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: library-manifest-${{ inputs.parent_image_slug }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ github.workspace }}/.state/library-parent-receipt
 
       - name: Prepare immutable image references
@@ -174,7 +192,7 @@ jobs:
           install -d -m 0700 "$(dirname -- "$VM_INTEGRATION_LIBRARY_DIGESTS_FILE")"
           : > "$VM_INTEGRATION_LIBRARY_DIGESTS_FILE"
           if [[ -n "${{ inputs.parent_image }}" ]]; then
-            parent_receipt="$GITHUB_WORKSPACE/.state/library-parent-receipt/${{ inputs.parent_image }}.manifest-digest"
+            parent_receipt="$GITHUB_WORKSPACE/.state/library-parent-receipt/${{ inputs.parent_image_slug }}.manifest-digest"
             [[ -f "$parent_receipt" ]] || { printf 'Parent manifest receipt is missing: %s\n' "$parent_receipt" >&2; exit 1; }
             IFS=$'\t' read -r parent_image parent_digest parent_built < "$parent_receipt"
             [[ "$parent_image" == "library/${{ inputs.parent_image }}" ]] || { printf 'Parent manifest receipt names the wrong image: %s\n' "$parent_image" >&2; exit 1; }
@@ -226,7 +244,7 @@ jobs:
           EXISTING_DIGEST: ${{ steps.artifact.outputs.digest }}
         run: |
           set -euo pipefail
-          source_digest="$GITHUB_WORKSPACE/.state/integration-library-${{ inputs.image }}/${{ inputs.image }}.manifest-digest"
+          source_digest="$GITHUB_WORKSPACE/.state/integration-library-${{ inputs.image_slug }}/${{ inputs.image_slug }}.manifest-digest"
           if [[ "${{ steps.artifact.outputs.build }}" == true ]]; then
             [[ -f "$source_digest" ]] || { printf 'Published manifest receipt is missing: %s\n' "$source_digest" >&2; exit 1; }
             digest=$(tr -d '\n' < "$source_digest")
@@ -238,13 +256,13 @@ jobs:
           install -d -m 0700 "$receipt_directory"
           printf 'library/%s\t%s\t%s\n' \
             "${{ inputs.image }}" "$digest" "${{ steps.artifact.outputs.build }}" \
-            > "$receipt_directory/${{ inputs.image }}.manifest-digest"
+            > "$receipt_directory/${{ inputs.image_slug }}.manifest-digest"
 
       - name: Retain manifest receipt
         uses: actions/upload-artifact@v7
         with:
-          name: library-manifest-${{ inputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ github.workspace }}/.state/library-manifest-receipts/${{ inputs.image }}.manifest-digest
+          name: library-manifest-${{ inputs.image_slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/.state/library-manifest-receipts/${{ inputs.image_slug }}.manifest-digest
           if-no-files-found: error
           retention-days: 1
 

@@ -37,22 +37,63 @@ for relative in \
     install_just.sh \
     go.mod \
     go.sum \
+    tools/builder/go.mod \
+    tools/builder/go.sum \
+    tools/builder/main.go \
+    tools/builder/plan.go \
+    tools/builder/plan_test.go \
     library/.Just \
     library/process-cleanup.sh \
     library/run-test.sh \
-    library/roots/ubuntu-26.04-amd64/Image.pkr.hcl \
-    library/roots/ubuntu-26.04-arm64/Image.pkr.hcl \
-    library/dhcp/Image.pkr.hcl \
-    library/dpu/Image.pkr.hcl \
-    library/dhcp/tests/leases/vm.yaml \
-    library/dhcp/tests/leases/test.sh \
+    library/runtime/first-boot.sh \
+    library/runtime/install-component.sh \
+    library/runtime/vm-guest-environment.service \
+    library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl \
+    library/roots/ubuntu-26.04-arm64/build/Image.pkr.hcl \
+    library/network/dhcp/install.sh \
+    library/network/dhcp/first-boot.sh \
+    library/network/dhcp/build/Image.pkr.hcl \
+    library/dpu/build/Image.pkr.hcl \
+    library/network/dhcp/tests/leases/vm.yaml \
+    library/network/dhcp/tests/leases/test.sh \
     library/dpu/tests/services/vm.yaml \
     library/dpu/tests/services/test.sh \
+    library/roots/ubuntu-26.04-amd64/tests/boots/vm.yaml \
+    library/roots/ubuntu-26.04-amd64/tests/boots/test.sh \
+    library/roots/ubuntu-26.04-arm64/tests/boots/vm.yaml \
+    library/roots/ubuntu-26.04-arm64/tests/boots/test.sh \
     docs/unrelated.md; do
   write_fixture_file "$relative"
 done
-write_fixture_file library/dhcp/tests/leases/images library/dhcp
-write_fixture_file library/dpu/tests/services/images library/dpu
+write_fixture_file library/catalog.yaml 'version: "0.2"
+images:
+  ubuntu-26.04-amd64:
+    source: roots/ubuntu-26.04-amd64/build
+    test: roots/ubuntu-26.04-amd64/boots
+  ubuntu-26.04-arm64:
+    source: roots/ubuntu-26.04-arm64/build
+    test: roots/ubuntu-26.04-arm64/boots
+  dhcp:
+    source: network/dhcp/build
+    parent: ubuntu-26.04-amd64
+    test: network/dhcp/leases
+  dpu:
+    source: dpu/build
+    parent: ubuntu-26.04-arm64
+    test: dpu/services
+tests:
+  roots/ubuntu-26.04-amd64/boots:
+    source: roots/ubuntu-26.04-amd64/tests/boots
+    images: [ubuntu-26.04-amd64]
+  roots/ubuntu-26.04-arm64/boots:
+    source: roots/ubuntu-26.04-arm64/tests/boots
+    images: [ubuntu-26.04-arm64]
+  network/dhcp/leases:
+    source: network/dhcp/tests/leases
+    images: [ubuntu-26.04-amd64, dhcp]
+  dpu/services:
+    source: dpu/tests/services
+    images: [dpu]'
 install -d -m 0755 "$fixture/scripts" "$fixture/integration/scripts"
 cp "$REPOSITORY_DIR/scripts/library-ci.sh" "$fixture/scripts/library-ci.sh"
 cp "$REPOSITORY_DIR/integration/scripts/library-reference.sh" \
@@ -60,24 +101,25 @@ cp "$REPOSITORY_DIR/integration/scripts/library-reference.sh" \
 
 fingerprint() {
   VM_LIBRARY_CI_REPOSITORY_DIR="$fixture" \
+    VM_LIBRARY_CATALOG_TOOL="$REPOSITORY_DIR/build/bin/vm-library" \
     "$REPOSITORY_DIR/scripts/library-ci.sh" "$@"
 }
 
 amd64_root_before=$(fingerprint image-fingerprint ubuntu-26.04-amd64)
 dhcp_before=$(fingerprint image-fingerprint dhcp)
 dpu_before=$(fingerprint image-fingerprint dpu)
-dhcp_test_before=$(fingerprint test-fingerprint dhcp/leases)
+dhcp_test_before=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before=$(fingerprint test-fingerprint dpu/services)
 
 printf 'changed documentation\n' >> "$fixture/docs/unrelated.md"
 [[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before" ]] \
   || fail 'an unrelated documentation change altered an image fingerprint'
-[[ "$(fingerprint test-fingerprint dhcp/leases)" == "$dhcp_test_before" ]] \
+[[ "$(fingerprint test-fingerprint network/dhcp/leases)" == "$dhcp_test_before" ]] \
   || fail 'an unrelated documentation change altered a test fingerprint'
 
-printf 'changed test\n' >> "$fixture/library/dhcp/tests/leases/test.sh"
+printf 'changed test\n' >> "$fixture/library/network/dhcp/tests/leases/test.sh"
 dhcp_after_test=$(fingerprint image-fingerprint dhcp)
-dhcp_test_after=$(fingerprint test-fingerprint dhcp/leases)
+dhcp_test_after=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_after=$(fingerprint test-fingerprint dpu/services)
 [[ "$dhcp_after_test" == "$dhcp_before" ]] \
   || fail 'a test-only change altered its image fingerprint'
@@ -89,7 +131,7 @@ dpu_test_after=$(fingerprint test-fingerprint dpu/services)
 root_before_child=$(fingerprint image-fingerprint ubuntu-26.04-amd64)
 dhcp_before_child=$(fingerprint image-fingerprint dhcp)
 dpu_before_child=$(fingerprint image-fingerprint dpu)
-printf 'changed child\n' >> "$fixture/library/dhcp/Image.pkr.hcl"
+printf 'changed child\n' >> "$fixture/library/network/dhcp/install.sh"
 [[ "$(fingerprint image-fingerprint ubuntu-26.04-amd64)" == "$root_before_child" ]] \
   || fail 'a child-image change altered its parent fingerprint'
 [[ "$(fingerprint image-fingerprint dhcp)" != "$dhcp_before_child" ]] \
@@ -98,7 +140,7 @@ printf 'changed child\n' >> "$fixture/library/dhcp/Image.pkr.hcl"
   || fail 'a child-image change altered an unrelated image fingerprint'
 
 dhcp_before_root=$(fingerprint image-fingerprint dhcp)
-printf 'changed root\n' >> "$fixture/library/roots/ubuntu-26.04-amd64/Image.pkr.hcl"
+printf 'changed root\n' >> "$fixture/library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl"
 amd64_root_after=$(fingerprint image-fingerprint ubuntu-26.04-amd64)
 dhcp_after_root=$(fingerprint image-fingerprint dhcp)
 dpu_after_root=$(fingerprint image-fingerprint dpu)
@@ -111,28 +153,28 @@ dpu_after_root=$(fingerprint image-fingerprint dpu)
 
 dhcp_before_harness=$(fingerprint image-fingerprint dhcp)
 dpu_before_harness=$(fingerprint image-fingerprint dpu)
-dhcp_test_before_harness=$(fingerprint test-fingerprint dhcp/leases)
+dhcp_test_before_harness=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before_harness=$(fingerprint test-fingerprint dpu/services)
 printf 'changed harness\n' >> "$fixture/library/run-test.sh"
 [[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before_harness" ]] \
   || fail 'a shared test-harness change altered an image fingerprint'
 [[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_harness" ]] \
   || fail 'a shared test-harness change altered an unrelated image fingerprint'
-[[ "$(fingerprint test-fingerprint dhcp/leases)" != "$dhcp_test_before_harness" ]] \
+[[ "$(fingerprint test-fingerprint network/dhcp/leases)" != "$dhcp_test_before_harness" ]] \
   || fail 'a shared test-harness change did not alter an affected test fingerprint'
 [[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before_harness" ]] \
   || fail 'a shared test-harness change did not alter every test fingerprint'
 
 dhcp_before_cleanup=$(fingerprint image-fingerprint dhcp)
 dpu_before_cleanup=$(fingerprint image-fingerprint dpu)
-dhcp_test_before_cleanup=$(fingerprint test-fingerprint dhcp/leases)
+dhcp_test_before_cleanup=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before_cleanup=$(fingerprint test-fingerprint dpu/services)
 printf 'changed process cleanup\n' >> "$fixture/library/process-cleanup.sh"
 [[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before_cleanup" ]] \
   || fail 'a process-cleanup change altered an image fingerprint'
 [[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_cleanup" ]] \
   || fail 'a process-cleanup change altered an unrelated image fingerprint'
-[[ "$(fingerprint test-fingerprint dhcp/leases)" != "$dhcp_test_before_cleanup" ]] \
+[[ "$(fingerprint test-fingerprint network/dhcp/leases)" != "$dhcp_test_before_cleanup" ]] \
   || fail 'a process-cleanup change did not alter an affected test fingerprint'
 [[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before_cleanup" ]] \
   || fail 'a process-cleanup change did not alter every test fingerprint'
@@ -154,19 +196,19 @@ registry_digest=$(PATH="$fixture/fake-bin:$PATH" \
   fingerprint registry-digest dhcp "$registry_fingerprint")
 [[ "$registry_digest" == "sha256:$(printf '0%.0s' {1..64})" ]] \
   || fail 'registry inspection did not return the immutable manifest digest'
-status=0
+registry_result=0
 PATH="$fixture/fake-bin:$PATH" \
   FAKE_DOCKER_MODE=missing \
   NVCR_REPOSITORY=nvcr.io/example-org/example-team \
-  fingerprint registry-digest dhcp "$registry_fingerprint" || status=$?
-[[ "$status" == 3 ]] \
+  fingerprint registry-digest dhcp "$registry_fingerprint" || registry_result=$?
+[[ "$registry_result" == 3 ]] \
   || fail 'a missing immutable artifact was not classified as rebuildable'
-status=0
+registry_result=0
 PATH="$fixture/fake-bin:$PATH" \
   FAKE_DOCKER_MODE=failed \
   NVCR_REPOSITORY=nvcr.io/example-org/example-team \
-  fingerprint registry-digest dhcp "$registry_fingerprint" >/dev/null 2>&1 || status=$?
-[[ "$status" == 17 ]] \
+  fingerprint registry-digest dhcp "$registry_fingerprint" >/dev/null 2>&1 || registry_result=$?
+[[ "$registry_result" == 17 ]] \
   || fail 'a registry failure was incorrectly classified as a missing artifact'
 
 printf 'Reusable-library fingerprints and registry resolution preserve selective dependency closure.\n'

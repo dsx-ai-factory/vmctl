@@ -29,6 +29,7 @@ prune-all: prune-examples prune-integration prune-library
 build: _require-go
     mkdir -p build/bin
     go build -o build/bin/ ./...
+    go -C tools/builder build -o ../../build/bin/library-builder .
 
 # Format every Go source file in the repository.
 [group("format")]
@@ -45,6 +46,20 @@ fmt: _require-go
 [group("build")]
 library-build image action="build-push":
     just --justfile "{{ justfile_directory() }}/integration/Justfile" library-build "{{ image }}" "{{ action }}"
+
+# List reusable-library images from the validated build graph.
+[group("build")]
+library-list: build
+    @"{{ justfile_directory() }}/build/bin/library-builder" \
+        --library-dir "{{ justfile_directory() }}/library" names
+
+# Build one catalog image into the repository-local image state.
+[group("build")]
+library-local-build image: build
+    bash "{{ justfile_directory() }}/scripts/build-local-library.sh" \
+        "{{ justfile_directory() }}/build/bin/vm" \
+        "{{ justfile_directory() }}/.state" \
+        "{{ image }}"
 
 # Install vm into Go's binary directory for development.
 [group("install")]
@@ -109,6 +124,7 @@ install-golang:
 [group("test")]
 test-short: _require-go
     go test ./...
+    go -C tools/builder test ./...
 
 # Run every host-safe Go test, including the recovery-instrumented build.
 [group("test")]
@@ -167,6 +183,7 @@ test-library-all: build
 [group("check")]
 vet: _require-go
     go vet ./...
+    go -C tools/builder vet ./...
 
 # Install the pinned third-party static analysis tools under build/tools.
 [group("install")]
@@ -198,11 +215,14 @@ actionlint: _require-actionlint
 gosec: _require-go _require-gosec
     "{{ justfile_directory() }}/build/tools/gosec" \
         -quiet -nosec-require-rules -nosec-require-justification ./...
+    cd tools/builder && "{{ justfile_directory() }}/build/tools/gosec" \
+        -quiet -nosec-require-rules -nosec-require-justification ./...
 
 # Run the full configured Staticcheck suite.
 [group("check")]
 staticcheck: _require-go _require-staticcheck
     "{{ justfile_directory() }}/build/tools/staticcheck" ./...
+    cd tools/builder && "{{ justfile_directory() }}/build/tools/staticcheck" ./...
 
 # Verify that every Go source file has canonical formatting.
 [group("check")]
@@ -238,18 +258,25 @@ check-ci: _require-go _require-actionlint _require-gosec _require-staticcheck ch
     just check-fmt
     "{{ justfile_directory() }}/scripts/check-license-headers.sh"
     "{{ justfile_directory() }}/scripts/check-library-ci.sh"
+    bash "{{ justfile_directory() }}/scripts/check-library-plan.sh"
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
     bash "{{ justfile_directory() }}/scripts/check-clean-integration.sh"
     go test ./...
+    go -C tools/builder test ./...
     go test -tags recoverytest ./...
     "{{ justfile_directory() }}/build/tools/gosec" \
         -quiet -nosec-require-rules -nosec-require-justification ./...
+    cd tools/builder && "{{ justfile_directory() }}/build/tools/gosec" \
+        -quiet -nosec-require-rules -nosec-require-justification ./...
     go vet ./...
+    go -C tools/builder vet ./...
     go vet -tags recoverytest ./...
     "{{ justfile_directory() }}/build/tools/staticcheck" ./...
+    cd tools/builder && "{{ justfile_directory() }}/build/tools/staticcheck" ./...
     mkdir -p build/bin
     go build -o build/bin/ ./...
+    go -C tools/builder build -o ../../build/bin/library-builder .
     "{{ justfile_directory() }}/scripts/check-library-process-cleanup.sh"
     bash "{{ justfile_directory() }}/library/run-test.sh" --check
 
