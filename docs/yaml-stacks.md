@@ -281,4 +281,4 @@ networks, guests, explicit environment values, and optional `power_target`
 bindings. Guest environment values are plaintext rather than protected secrets.
 Changed immutable machine definitions require an explicit stack teardown and
 recreation. Persistent storage and source-spanned diagnostic work remain
-separately scoped in the [roadmap](../TODO/README.md).
+separately scoped in project issues.

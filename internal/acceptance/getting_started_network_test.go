@@ -11,7 +11,6 @@ import (
 )
 
 func TestReusableLibraryStackConfiguration(t *testing.T) {
-	root := filepath.Join("..", "..")
 	stackPath := filepath.Join("testdata", "reusable-library", "stack.yaml")
 	config, err := vmstack.Load(stackPath)
 	if err != nil {
@@ -22,16 +21,8 @@ func TestReusableLibraryStackConfiguration(t *testing.T) {
 	}
 	for name, tag := range map[string]string{"nat": "library/nat", "dhcp": "library/dhcp"} {
 		machine := config.VMs[name]
-		if machine.Image != tag || machine.ImageBuild == nil {
-			t.Fatalf("%s image = %#v, want build for %s", name, machine, tag)
-		}
-		wantPath := filepath.Join(root, "library", name)
-		wantPath, err = filepath.Abs(wantPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if machine.ImageBuild.Path != wantPath {
-			t.Fatalf("%s build path = %q, want %q", name, machine.ImageBuild.Path, wantPath)
+		if machine.Image != tag || machine.ImageBuild != nil {
+			t.Fatalf("%s image = %#v, want prebuilt %s", name, machine, tag)
 		}
 	}
 	ubuntu := config.VMs["ubuntu"]

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 remote_library_repository() {
-  local image=$1 repository_name
+  local image=$1 logical_name repository_name
   : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the NVCR repository}"
   case "$image" in
     library/*) ;;
@@ -13,9 +13,15 @@ remote_library_repository() {
       ;;
   esac
   # The local slash is a catalog namespace. NVCR repositories must remain a
-  # single path component beneath the configured organization or team.
-  repository_name=${image#library/}
-  repository_name=${repository_name//\//-}
+  # single path component beneath the configured organization or team. A
+  # doubled hyphen is an unambiguous encoded slash because catalog segments
+  # permit only single punctuation separators.
+  logical_name=${image#library/}
+  if [[ ! "$logical_name" =~ ^[a-z0-9]+([.-][a-z0-9]+)*(/[a-z0-9]+([.-][a-z0-9]+)*)*$ ]]; then
+    printf 'Invalid reusable-library image tag: %s\n' "$image" >&2
+    return 1
+  fi
+  repository_name=${logical_name//\//--}
   printf '%s/library-%s\n' "${NVCR_REPOSITORY%/}" "$repository_name"
 }
 

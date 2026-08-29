@@ -6,10 +6,16 @@ set -euo pipefail
 
 readonly LIBRARY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$LIBRARY_DIR/.." && pwd)"
+readonly CATALOG_TOOL="${VM_LIBRARY_CATALOG_TOOL:-$REPOSITORY_DIR/build/bin/vm-library}"
 # shellcheck source=../integration/scripts/library-reference.sh
 . "$REPOSITORY_DIR/integration/scripts/library-reference.sh"
 # shellcheck source=process-cleanup.sh
 . "$LIBRARY_DIR/process-cleanup.sh"
+[[ -x "$CATALOG_TOOL" ]] || {
+  printf 'Repository-built library catalog tool is missing: %s\n' "$CATALOG_TOOL" >&2
+  printf '  hint: run just build before listing or running library tests\n' >&2
+  exit 1
+}
 
 validate_image_checksums() {
   local template checksum_line checksum_count=0
@@ -61,17 +67,14 @@ validate_ssh_probe_timeouts() {
 }
 
 library_test_cases() {
-  local stack_file case_dir relative key
-  while IFS= read -r stack_file; do
-    case_dir=${stack_file%/vm.yaml}
-    relative=${case_dir#"$LIBRARY_DIR"/}
-    if [[ "$relative" == tests/* ]]; then
-      key=${relative#tests/}
-    else
-      key=${relative/\/tests\//\/}
-    fi
+  local key case_dir keys
+  keys=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" tests) || return
+  while IFS= read -r key; do
+    [[ -n "$key" ]] || continue
+    case_dir=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
+      test "$key" source) || return
     printf '%s\t%s\n' "$key" "$case_dir"
-  done < <(find "$LIBRARY_DIR" -type f -path '*/tests/*/vm.yaml' -print | sort)
+  done <<<"$keys"
 }
 
 list_tests() {
@@ -135,6 +138,7 @@ if [[ ${1:-} == --check ]]; then
     *) check_vm_binary="$REPOSITORY_DIR/$check_vm_binary" ;;
   esac
   [[ -x "$check_vm_binary" ]] || { printf 'Repository-built vm is missing: %s\n' "$check_vm_binary" >&2; exit 1; }
+  "$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" validate >/dev/null
   check_runtime_parent=$(library_runtime_parent)
   validate_runtime_socket_length "$check_runtime_parent/vm-library-test.XXXXXX"
   validate_image_checksums
@@ -156,19 +160,19 @@ if [[ ${1:-} == --check ]]; then
     seen_keys[$key]=1
     [[ -f "$case_dir/test.sh" ]] \
       || { printf 'Library test script is missing: %s/test.sh\n' "$case_dir" >&2; exit 1; }
-    [[ -f "$case_dir/images" ]] \
-      || { printf 'Library test image list is missing: %s/images\n' "$case_dir" >&2; exit 1; }
     bash -n "$case_dir/test.sh"
     if [[ -f "$case_dir/prepare.sh" ]]; then
       bash -n "$case_dir/prepare.sh"
     fi
     image_count=0
+    case_images=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
+      test "$key" images)
     while IFS= read -r image; do
       [[ -n "$image" ]] || continue
       [[ "$image" =~ ^library/[a-z0-9][a-z0-9./-]*$ && "$image" != *..* ]] \
         || { printf 'Invalid image in %s/images: %s\n' "$case_dir" "$image" >&2; exit 1; }
       image_count=$((image_count + 1))
-    done <"$case_dir/images"
+    done <<<"$case_images"
     [[ "$image_count" -gt 0 ]] \
       || { printf 'Library test image list is empty: %s/images\n' "$case_dir" >&2; exit 1; }
     "$check_vm_binary" --state-dir "$check_state" stack validate -f "$case_dir/vm.yaml"
@@ -194,10 +198,8 @@ readonly TEST_KEY=$1
 readonly TEST_DIR="$(resolve_test "$TEST_KEY")"
 readonly STACK_FILE="$TEST_DIR/vm.yaml"
 readonly TEST_SCRIPT="$TEST_DIR/test.sh"
-readonly IMAGE_LIST="$TEST_DIR/images"
 
 [[ -f "$TEST_SCRIPT" ]] || { printf 'Library test script is missing: %s\n' "$TEST_SCRIPT" >&2; exit 1; }
-[[ -f "$IMAGE_LIST" ]] || { printf 'Library test image list is missing: %s\n' "$IMAGE_LIST" >&2; exit 1; }
 
 vm_binary=${VM_LIBRARY_TEST_VM_BINARY:-$REPOSITORY_DIR/build/bin/vm}
 case "$vm_binary" in
@@ -346,9 +348,11 @@ wait_for_daemon_socket \
   "$daemon_pid" "$socket_path" \
   'Library test daemon' "$RUNTIME_DIR/vm-daemon.log"
 
+test_images=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
+  test "$TEST_KEY" images)
 while IFS= read -r image; do
   [[ -n "$image" ]] || continue
-  [[ "$image" == library/* ]] || { printf 'Invalid image in %s: %s\n' "$IMAGE_LIST" "$image" >&2; exit 1; }
+  [[ "$image" == library/* ]] || { printf 'Invalid image for library test %s: %s\n' "$TEST_KEY" "$image" >&2; exit 1; }
   if "$VM_BINARY" --state-dir "$STATE_DIR" image layers "$image" >/dev/null 2>&1; then
     continue
   fi
@@ -359,7 +363,7 @@ while IFS= read -r image; do
   fi
   "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
     --tag "$image" "$(remote_library_reference "$image")"
-done <"$IMAGE_LIST"
+done <<<"$test_images"
 
 if [[ -f "$TEST_DIR/prepare.sh" ]]; then
   # Preparation may export Packer variables consumed by a case-owned image.

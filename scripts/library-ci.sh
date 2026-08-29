@@ -7,6 +7,7 @@ set -euo pipefail
 readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="${VM_LIBRARY_CI_REPOSITORY_DIR:-$(cd -- "$SCRIPT_DIR/.." && pwd)}"
 readonly LIBRARY_DIR="$REPOSITORY_DIR/library"
+readonly CATALOG_TOOL="${VM_LIBRARY_CATALOG_TOOL:-$REPOSITORY_DIR/build/bin/vm-library}"
 # shellcheck source=../integration/scripts/library-reference.sh
 . "$REPOSITORY_DIR/integration/scripts/library-reference.sh"
 
@@ -18,13 +19,12 @@ usage() {
 }
 
 validate_image() {
-  case "$1" in
-    ubuntu-26.04-amd64 | ubuntu-26.04-arm64 | bmc | dhcp | dpu | nat | nico | pxe) ;;
-    *)
-      printf 'Unsupported reusable-library image: %s\n' "$1" >&2
-      return 2
-      ;;
-  esac
+  [[ -x "$CATALOG_TOOL" ]] || {
+    printf 'Reusable-library catalog tool is missing: %s\n' "$CATALOG_TOOL" >&2
+    printf '  hint: run just build before calculating library fingerprints\n' >&2
+    return 1
+  }
+  "$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$1" tag >/dev/null
 }
 
 validate_fingerprint() {
@@ -38,24 +38,13 @@ validate_fingerprint() {
 image_source_directory() {
   local image=$1
   validate_image "$image" || return
-  case "$image" in
-    ubuntu-26.04-amd64 | ubuntu-26.04-arm64)
-      printf '%s/roots/%s\n' "$LIBRARY_DIR" "$image"
-      ;;
-    *)
-      printf '%s/%s\n' "$LIBRARY_DIR" "$image"
-      ;;
-  esac
+  "$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$image" source
 }
 
 image_parent() {
   local image=$1
   validate_image "$image" || return
-  case "$image" in
-    ubuntu-26.04-amd64 | ubuntu-26.04-arm64) ;;
-    dpu) printf 'ubuntu-26.04-arm64\n' ;;
-    bmc | dhcp | nat | nico | pxe) printf 'ubuntu-26.04-amd64\n' ;;
-  esac
+  "$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$image" parent
 }
 
 append_tree_files() {
@@ -119,10 +108,13 @@ append_shared_image_files() {
       Justfile \
       install_just.sh \
       go.mod \
-      go.sum; do
+      go.sum \
+      tools/builder/go.mod \
+      tools/builder/go.sum; do
     append_required_file "$destination_name" "$REPOSITORY_DIR/$relative" || return
   done
   append_tree_files "$destination_name" "$REPOSITORY_DIR/packaging"
+  append_tree_files "$destination_name" "$REPOSITORY_DIR/tools/builder"
   append_production_go_files "$destination_name"
 }
 
@@ -160,12 +152,20 @@ hash_files_and_values() {
 }
 
 image_fingerprint() {
-  local image=$1 source_directory parent parent_fingerprint
+  local image=$1 source_directory parent parent_fingerprint value
   local -a files=() values=()
   validate_image "$image" || return
   source_directory=$(image_source_directory "$image") || return
-  append_image_tree_files files "$source_directory"
+  if [[ -n "$source_directory" ]]; then
+    append_image_tree_files files "$(dirname -- "$source_directory")"
+    case "$source_directory" in
+      "$LIBRARY_DIR"/network/*/build) append_tree_files files "$LIBRARY_DIR/runtime" ;;
+    esac
+  fi
   append_shared_image_files files || return
+  while IFS= read -r value; do
+    [[ -n "$value" ]] && values+=("$value")
+  done < <("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$image" fingerprint-values)
   parent=$(image_parent "$image") || return
   if [[ -n "$parent" ]]; then
     parent_fingerprint=$(image_fingerprint "$parent") || return
@@ -175,26 +175,11 @@ image_fingerprint() {
 }
 
 test_directory() {
-  local requested=$1 stack_file case_directory relative key
-  while IFS= read -r stack_file; do
-    case_directory=${stack_file%/vm.yaml}
-    relative=${case_directory#"$LIBRARY_DIR"/}
-    if [[ "$relative" == tests/* ]]; then
-      key=${relative#tests/}
-    else
-      key=${relative/\/tests\//\/}
-    fi
-    if [[ "$key" == "$requested" ]]; then
-      printf '%s\n' "$case_directory"
-      return
-    fi
-  done < <(find "$LIBRARY_DIR" -type f -path '*/tests/*/vm.yaml' -print | LC_ALL=C sort)
-  printf 'Unknown reusable-library test: %s\n' "$requested" >&2
-  return 2
+  "$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" test "$1" source
 }
 
 test_fingerprint() {
-  local test=$1 directory image target fingerprint
+  local test=$1 directory image target fingerprint definition test_images
   local -a files=() values=()
   directory=$(test_directory "$test") || return
   append_tree_files files "$directory"
@@ -209,6 +194,11 @@ test_fingerprint() {
       "$REPOSITORY_DIR/.github/workflows/library-image.yml"; do
     append_required_file files "$file" || return
   done
+  definition=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
+    test "$test" fingerprint-value) || return
+  values+=("$definition")
+  test_images=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
+    test "$test" images) || return
   while IFS= read -r image; do
     [[ -n "$image" ]] || continue
     case "$image" in
@@ -220,7 +210,7 @@ test_fingerprint() {
     esac
     fingerprint=$(image_fingerprint "$target") || return
     values+=("image:$image:$fingerprint")
-  done <"$directory/images"
+  done <<<"$test_images"
   hash_files_and_values "vm-library-test-v1:$test" files values
 }
 

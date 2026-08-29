@@ -15,8 +15,8 @@ readonly LIBRARY_CI="$REPOSITORY_DIR/scripts/library-ci.sh"
 readonly LIBRARY_REFERENCE="$REPOSITORY_DIR/integration/scripts/library-reference.sh"
 readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library.sh"
 readonly L0_RUNNER="$REPOSITORY_DIR/integration/scripts/run-l0-acceptance.sh"
-readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/Image.pkr.hcl"
-readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/Image.pkr.hcl"
+readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/build/Image.pkr.hcl"
+readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/build/Image.pkr.hcl"
 readonly BMC_BUILD_INPUTS="$REPOSITORY_DIR/library/bmc/build-inputs.sh"
 readonly DPU_BUILD_INPUTS="$REPOSITORY_DIR/library/dpu/build-inputs.sh"
 
@@ -174,11 +174,29 @@ for contract in \
     'uses: actions/cache/save@v4' \
     'VM_INTEGRATION_LIBRARY_DIGESTS_FILE:' \
     'if: steps.artifact.outputs.build == '\''true'\''' \
-    'name: library-manifest-${{ inputs.image }}-${{ github.run_id }}-${{ github.run_attempt }}'; do
+    'name: library-manifest-${{ inputs.image_slug }}-${{ github.run_id }}-${{ github.run_attempt }}'; do
   if grep -Fq -- "$contract" "$LIBRARY_IMAGE_WORKFLOW"; then
     continue
   fi
   printf 'Reusable library-image workflow is not dependency-aware.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+for contract in \
+    'catalog:' \
+    'go -C tools/builder build -o ../../build/bin/library-builder .' \
+    'build/bin/library-builder --library-dir library --max-layer 6 plan' \
+    'for layer in {0..6}; do' \
+    'layer_6: ${{ steps.plan.outputs.layer_6 }}' \
+    'build/bin/vm-library validate' \
+    'build/bin/vm-library matrix roots' \
+    'build/bin/vm-library matrix children' \
+    'matrix: ${{ fromJSON(needs.catalog.outputs.roots) }}' \
+    'matrix: ${{ fromJSON(needs.catalog.outputs.children) }}'; do
+  if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
+    continue
+  fi
+  printf 'Library workflow does not consume its validated catalog plan.\n' >&2
   printf '  missing requirement: %s\n' "$contract" >&2
   exit 1
 done
@@ -247,6 +265,14 @@ if [[ "$reference" != "$expected_reference" ]]; then
   printf '  actual reference: %s\n' "$reference" >&2
   exit 1
 fi
+nested_reference=$(NVCR_REPOSITORY=nvcr.io/example-org/example-team \
+  VM_INTEGRATION_LIBRARY_TAG=immutable \
+  remote_library_tag_reference library/network/dhcp)
+if [[ "$nested_reference" != "nvcr.io/example-org/example-team/library-network--dhcp:immutable" ]]; then
+  printf 'Nested reusable-library registry encoding is ambiguous.\n' >&2
+  printf '  actual reference: %s\n' "$nested_reference" >&2
+  exit 1
+fi
 if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
     VM_INTEGRATION_LIBRARY_DIGESTS_FILE="$reference_mapping" \
     remote_library_reference library/nat >/dev/null 2>&1; then
@@ -262,7 +288,7 @@ if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
 fi
 for contract in \
     'manifest_digest=$("$VM_BINARY"' \
-    'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET.manifest-digest"' \
+    'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"' \
     'remote_library_tag_reference "$LOCAL_TAG"' \
     'printf '\''%s\n'\'' "$manifest_digest" >"$MANIFEST_DIGEST_FILE"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
@@ -274,10 +300,10 @@ for contract in \
 done
 
 for contract in \
-    'readonly SOURCE_DIR="$(library_source_directory)"' \
+    'readonly SOURCE_DIR="$("$CATALOG_TOOL"' \
     'prepare_host_build_inputs' \
     'if [[ "$ACTION" != build && "$ACTION" != build-push ]]; then' \
-    'build_inputs_script="$SOURCE_DIR/build-inputs.sh"' \
+    'build_inputs_script="$(dirname -- "$SOURCE_DIR")/build-inputs.sh"' \
     '"$build_inputs_script"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue

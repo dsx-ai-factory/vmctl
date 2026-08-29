@@ -25,20 +25,69 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  catalog:
+    name: Plan reusable library
+    runs-on: ubuntu-latest
+    outputs:
+      roots: ${{ steps.plan.outputs.roots }}
+      children: ${{ steps.plan.outputs.children }}
+      layer_0: ${{ steps.plan.outputs.layer_0 }}
+      layer_1: ${{ steps.plan.outputs.layer_1 }}
+      layer_2: ${{ steps.plan.outputs.layer_2 }}
+      layer_3: ${{ steps.plan.outputs.layer_3 }}
+      layer_4: ${{ steps.plan.outputs.layer_4 }}
+      layer_5: ${{ steps.plan.outputs.layer_5 }}
+      layer_6: ${{ steps.plan.outputs.layer_6 }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/builder/go.sum
+
+      - name: Build library planning tools
+        run: |
+          mkdir -p build/bin
+          go build -o build/bin/vm-library ./cmd/vm-library
+          go -C tools/builder build -o ../../build/bin/library-builder .
+
+      - name: Validate and plan library
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          build/bin/library-builder --library-dir library --max-layer 6 plan \
+            > build/library-plan.json
+          build/bin/vm-library validate
+          bash scripts/check-library-plan.sh
+          {
+            printf 'roots=%s\n' "$(build/bin/vm-library matrix roots)"
+            printf 'children=%s\n' "$(build/bin/vm-library matrix children)"
+            for layer in {0..6}; do
+              printf 'layer_%s=%s\n' "$layer" \
+                "$(build/bin/library-builder --library-dir library --max-layer 6 matrix "$layer")"
+            done
+          } >> "$GITHUB_OUTPUT"
+
   root-build:
     name: Library root (${{ matrix.image }})
+    needs: catalog
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - image: ubuntu-26.04-amd64
-            test: roots/ubuntu-26.04-amd64/boots
-          - image: ubuntu-26.04-arm64
-            test: roots/ubuntu-26.04-arm64/boots
+      matrix: ${{ fromJSON(needs.catalog.outputs.roots) }}
     uses: ./.github/workflows/library-image.yml
     with:
       image: ${{ matrix.image }}
+      image_slug: ${{ matrix.slug }}
       test: ${{ matrix.test }}
+      test_slug: ${{ matrix.test_slug }}
       force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
     secrets: inherit
 
@@ -79,34 +128,18 @@ jobs:
 
   image-build:
     name: Library image (${{ matrix.image }})
-    needs: root-build
+    needs: [catalog, root-build]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - image: bmc
-            test: bmc/redfish-power
-            parent_image: ubuntu-26.04-amd64
-          - image: dhcp
-            test: dhcp/leases
-            parent_image: ubuntu-26.04-amd64
-          - image: dpu
-            test: dpu/services
-            parent_image: ubuntu-26.04-arm64
-          - image: nat
-            test: nat/gateway
-            parent_image: ubuntu-26.04-amd64
-          - image: nico
-            test: nico/microk8s
-            parent_image: ubuntu-26.04-amd64
-          - image: pxe
-            test: pxe/services
-            parent_image: ubuntu-26.04-amd64
+      matrix: ${{ fromJSON(needs.catalog.outputs.children) }}
     uses: ./.github/workflows/library-image.yml
     with:
       image: ${{ matrix.image }}
+      image_slug: ${{ matrix.slug }}
       test: ${{ matrix.test }}
+      test_slug: ${{ matrix.test_slug }}
       parent_image: ${{ matrix.parent_image }}
+      parent_image_slug: ${{ matrix.parent_slug }}
       force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
     secrets: inherit
 
@@ -132,6 +165,19 @@ jobs:
       - name: Isolate Docker credentials
         run: printf 'DOCKER_CONFIG=%s/vm-docker\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+      - name: Install Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/builder/go.sum
+
+      - name: Build library catalog tool
+        run: |
+          mkdir -p build/bin
+          go build -o build/bin/vm-library ./cmd/vm-library
+
       - name: Download library manifest receipts
         uses: actions/download-artifact@v7
         with:
@@ -144,14 +190,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          fingerprint=$(scripts/library-ci.sh test-fingerprint network-stack)
-          printf 'value=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
+          tests_output=$(build/bin/vm-library after-all-tests)
+          tests=()
+          while IFS= read -r test_name; do
+            [[ -n "$test_name" ]] && tests+=("$test_name")
+          done <<< "$tests_output"
+          [[ ${#tests[@]} -eq 1 ]] || { printf 'Expected one after-all library test; found %s.\n' "${#tests[@]}" >&2; exit 1; }
+          test=${tests[0]}
+          test_slug=$(build/bin/vm-library test "$test" slug)
+          fingerprint=$(scripts/library-ci.sh test-fingerprint "$test")
+          {
+            printf 'test=%s\n' "$test"
+            printf 'test_slug=%s\n' "$test_slug"
+            printf 'value=%s\n' "$fingerprint"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Restore successful composition receipt
         id: test-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ github.workspace }}/.state/library-test-receipts/network-stack
+          path: ${{ github.workspace }}/.state/library-test-receipts/${{ steps.fingerprint.outputs.test_slug }}
           key: library-test-v1-${{ steps.fingerprint.outputs.value }}
 
       - name: Prepare immutable image references
@@ -163,21 +221,14 @@ jobs:
         run: |
           set -euo pipefail
           receipt_directory="$GITHUB_WORKSPACE/.state/library-manifest-receipts"
-          expected=(
-            ubuntu-26.04-amd64
-            ubuntu-26.04-arm64
-            bmc
-            dhcp
-            dpu
-            nat
-            nico
-            pxe
-          )
           install -d -m 0700 "$(dirname -- "$VM_INTEGRATION_LIBRARY_DIGESTS_FILE")"
           : > "$VM_INTEGRATION_LIBRARY_DIGESTS_FILE"
           rebuilt=false
-          for image in "${expected[@]}"; do
-            receipt="$receipt_directory/$image.manifest-digest"
+          images=$(build/bin/vm-library images)
+          while IFS= read -r image; do
+            [[ -n "$image" ]] || continue
+            slug=$(build/bin/vm-library image "$image" slug)
+            receipt="$receipt_directory/$slug.manifest-digest"
             [[ -f "$receipt" ]] || { printf 'Library manifest receipt is missing: %s\n' "$receipt" >&2; exit 1; }
             IFS=$'\t' read -r receipt_image digest built < "$receipt"
             [[ "$receipt_image" == "library/$image" ]] || { printf 'Library manifest receipt names the wrong image: %s\n' "$receipt_image" >&2; exit 1; }
@@ -187,19 +238,12 @@ jobs:
             if [[ "$built" == true ]]; then
               rebuilt=true
             fi
-          done
+          done <<< "$images"
           run_test=false
           if [[ "$FORCE_FULL" == true || "$CACHE_HIT" != true || "$rebuilt" == true ]]; then
             run_test=true
           fi
           printf 'run_test=%s\n' "$run_test" >> "$GITHUB_OUTPUT"
-
-      - name: Install Go
-        if: steps.references.outputs.run_test == 'true'
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
 
       - name: Install just
         if: steps.references.outputs.run_test == 'true'
@@ -231,12 +275,12 @@ jobs:
       - name: Test reusable network stack
         id: test
         if: steps.references.outputs.run_test == 'true'
-        run: just test-library network-stack
+        run: just test-library "${{ steps.fingerprint.outputs.test }}"
 
       - name: Record successful composition
         if: steps.references.outputs.run_test == 'true'
         run: |
-          receipt="$GITHUB_WORKSPACE/.state/library-test-receipts/network-stack"
+          receipt="$GITHUB_WORKSPACE/.state/library-test-receipts/${{ steps.fingerprint.outputs.test_slug }}"
           install -d -m 0700 "$(dirname -- "$receipt")"
           printf '%s\n' "${{ steps.fingerprint.outputs.value }}" > "$receipt"
 
@@ -244,7 +288,7 @@ jobs:
         if: steps.references.outputs.run_test == 'true' && steps.test-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ github.workspace }}/.state/library-test-receipts/network-stack
+          path: ${{ github.workspace }}/.state/library-test-receipts/${{ steps.fingerprint.outputs.test_slug }}
           key: library-test-v1-${{ steps.fingerprint.outputs.value }}
 
       - name: Log out of NVCR

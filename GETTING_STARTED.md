@@ -91,10 +91,7 @@ networks:
 
 vms:
   nat:
-    image:
-      tag: library/nat
-      build:
-        path: ../../library/nat
+    image: library/nat
     env:
       NAT_CIDR: {value: 10.78.0.0/24}
     nics:
@@ -106,10 +103,7 @@ vms:
     ready_timeout: 10m
 
   dhcp:
-    image:
-      tag: library/dhcp
-      build:
-        path: ../../library/dhcp
+    image: library/dhcp
     env:
       DHCP_CIDR: {value: 10.78.0.0/24}
     nics:
@@ -139,13 +133,11 @@ vms:
 ```
 
 This format-0.2 stack consumes three reusable images from [`library/`](library).
-The NAT and DHCP entries contain explicit build requests whose paths are
-relative to `stack.yaml`; the Ubuntu VM consumes the already-built root image
-directly. `allow_egress` gives only the NAT VM a second, host-provided egress
-NIC. Runtime `env` values configure the reusable service images for this lab's
-CIDR without baking that topology into their artifacts. `depends_on` starts
-the NAT VM, then DHCP, then Ubuntu, and the client's readiness command confirms
-that DHCP assigned an address on the lab subnet.
+`allow_egress` gives only the NAT VM a second, host-provided egress NIC.
+Runtime `env` values configure the reusable service images for this lab's CIDR
+without baking that topology into their artifacts. `depends_on` starts the NAT
+VM, then DHCP, then Ubuntu, and the client's readiness command confirms that
+DHCP assigned an address on the lab subnet.
 
 Validate the file without creating anything:
 
@@ -159,15 +151,15 @@ To see normalized defaults, run:
 vm stack config -f examples/getting-started/stack.yaml
 ```
 
-## 3. Build the library root and start the stack
+## 3. Build the library images and start the stack
 
-The DHCP and NAT recipes are child layers of the reusable Ubuntu root. Build
-that root explicitly first:
+The DHCP and NAT catalog images are component-assembled child layers of the
+reusable Ubuntu root. Build them explicitly in parent-first order:
 
 ```sh
-vm image build \
-  -t library/ubuntu-26.04-amd64 \
-  library/roots/ubuntu-26.04-amd64
+just library-local-build ubuntu-26.04-amd64
+just library-local-build nat
+just library-local-build dhcp
 ```
 
 Recipes declare their parent, but `vm` never recursively builds or pulls a
@@ -178,19 +170,16 @@ single-layer identity with:
 vm image layers library/ubuntu-26.04-amd64
 ```
 
-Now authorize the build requests in the stack and bring up the lab:
+Now bring up the lab:
 
 ```sh
-vm stack up --build -f examples/getting-started/stack.yaml
+vm stack up -f examples/getting-started/stack.yaml
 ```
 
-On the first run, the root downloads the pinned Ubuntu cloud image, and
-`stack up --build` builds the DHCP and NAT child layers before creating the
-network and VMs. It can take several minutes. Once those images exist, plain
-`vm stack up -f examples/getting-started/stack.yaml` reuses the catalog images
-and existing machines. Repeating `--build` deliberately creates fresh image
-versions for every checked-in build request. Plain `vm stack up` never builds
-a missing format-0.2 image.
+On the first run, the root build downloads the pinned Ubuntu cloud image, and
+the two component builds create one child layer apiece. It can take several
+minutes. `vm stack up` then reuses those catalog images and never builds a
+missing format-0.2 image implicitly.
 
 Inspect the result:
 

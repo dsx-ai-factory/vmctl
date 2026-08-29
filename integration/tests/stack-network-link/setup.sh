@@ -28,7 +28,8 @@ pull_amd64_library_root "$VM_BINARY" "$VM_INTEGRATION_STATE_DIR"
 vm stack validate -f "$TEST_DIR/provider.yaml"
 vm stack validate -f "$TEST_DIR/vm.yaml"
 
-vm image build -t library/dhcp "$REPOSITORY_DIR/library/dhcp"
+"$REPOSITORY_DIR/scripts/build-local-library.sh" \
+  "$VM_BINARY" "$VM_INTEGRATION_STATE_DIR" dhcp
 
 for interface in admin-uplink fabric-uplink; do
   sudo -n ip link delete "$interface" >/dev/null 2>&1 || true

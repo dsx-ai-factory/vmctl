@@ -5,10 +5,14 @@ SPDX-License-Identifier: Apache-2.0
 
 # Reusable lab image library
 
-Each directory in this tree is an ordinary Packer image recipe built through
-`vm image build`. Recipes declare their direct parent in `Image.pkr.hcl`; `vm`
-resolves that name only from the selected local image catalog. It never builds,
-pulls, or searches for a missing parent automatically.
+Every publishable image owns a literal `build/` directory containing one
+`Image.pkr.hcl`. The recipe declares its full logical name in `local.vm_name`
+and its optional single parent in `local.vm_from`. The standalone builder under
+`tools/builder/` discovers those directories, validates the resulting parent
+graph, and assigns CI layers 0 through 6. [`catalog.yaml`](catalog.yaml) retains
+acceptance-test ownership and current workflow metadata; it does not define
+image composition. The [durable library build contract](../docs/reusable-library.md)
+defines discovery, dependency depth, names, and publication.
 
 The Ubuntu root recipes follow the release image and its adjacent upstream
 `SHA256SUMS` manifest together. Published roots are consumed by OCI manifest
@@ -18,16 +22,18 @@ URL and checksum calculated by `vm`, rather than following a registry tag.
 ## CI publication and retention
 
 The library acceptance workflow calculates a deterministic input fingerprint
-for each reusable image. An image fingerprint covers its recipe-owned build
-inputs, its parent fingerprint, the repository-built `vm` implementation, the
-launcher, shared build orchestration, environment preparation, and workflow
-behavior. Test directories are excluded from image fingerprints and instead
-feed a separate test fingerprint together with the shared library-test harness
-and every image the test consumes.
+for each reusable image. An image fingerprint covers its checked-in build
+context and image-owned inputs, catalog acceptance metadata, parent fingerprint, the
+repository-built `vm` implementation, shared build and runtime orchestration,
+environment preparation, and workflow behavior. Test directories are excluded
+from image fingerprints and instead feed a separate test fingerprint together
+with the shared library-test harness and every image the test consumes.
 
 NVCR uses one flat repository per image beneath the configured organization or
-team. A normal run looks for the immutable `inputs-<fingerprint>` tag, builds
-and publishes only when that exact artifact is absent, and records the returned
+team. Nested logical names replace `/` with `--` in that repository segment;
+flat names retain their existing spelling. A normal run looks for the immutable
+`inputs-<fingerprint>` tag, builds and publishes only when that exact artifact
+is absent, and records the returned
 OCI manifest digest. Successful test fingerprints are retained independently,
 so a test-only change reruns the affected test against digest-pinned images
 without rebuilding them. Parent fingerprints are part of child fingerprints,
@@ -45,66 +51,35 @@ artifacts. Registry-side retention policy determines how long fingerprint- and
 run-tagged images and their manifests remain available; consumers that require
 a particular retained artifact should record and use its manifest digest.
 
-Build the Ubuntu root before its capability images:
+Build catalog images explicitly in parent-first order:
 
 ```sh
-vm --state-dir .state image build \
-  -t library/ubuntu-26.04-amd64 \
-  ./library/roots/ubuntu-26.04-amd64
-
-# Optional ARM root for ARM-specific capability images.
-vm --state-dir .state image build \
-  -t library/ubuntu-26.04-arm64 \
-  ./library/roots/ubuntu-26.04-arm64
-
-vm --state-dir .state image build -t library/bmc ./library/bmc
-vm --state-dir .state image build -t library/dhcp ./library/dhcp
-vm --state-dir .state image build -t library/dpu ./library/dpu
-vm --state-dir .state image build -t library/nat ./library/nat
-vm --state-dir .state image build -t library/nico ./library/nico
-vm --state-dir .state image build -t library/pxe ./library/pxe
+just library-list
+just library-local-build ubuntu-26.04-amd64
+just library-local-build dhcp
+just library-local-build nat
+just library-local-build pxe
 ```
 
-Stack format 0.2 can own the capability builds while keeping the parent step
-explicit:
+The local helper uses `.state/` and the repository-built `vm` binary. It never
+recursively builds or pulls a missing parent. Every image runs its checked-in
+recipe, and `vm` resolves the recipe's `local.vm_from` from local image state.
+
+Stacks consume the resulting library tags without attaching repository paths:
 
 ```yaml
 version: "0.2"
 name: lab
 vms:
   gateway:
-    image:
-      tag: library/nat
-      build:
-        path: ./library/nat
+    image: library/nat
     env:
       NAT_CIDR: {value: 10.77.0.0/24}
     allow_egress: true
 ```
 
-Run `vm stack up --build` to request that build and deploy it. Omitting `tag`
-would infer `lab/gateway`; use an explicit shared tag such as `library/nat`
-when multiple stacks should publish the same recipe name. Plain `vm stack up`
-never invokes Packer in format 0.2.
-
-`vm build` remains a compatible spelling of `vm image build`. A recipe without
-`local.vm_from` may receive a parent through `--from`; do not supply `--from`
-when the recipe already declares its parent.
-
-Build arguments map directly to Packer variables and are repeatable. For
-example, a reviewed mirror can replace the PXE installer source:
-
-```sh
-vm --state-dir .state image build -t library/pxe \
-  --arg 'ubuntu_iso_url=https://mirror.example/ubuntu-26.04-live-server-amd64.iso' \
-  --arg 'ubuntu_iso_checksum=sha256:REVIEWED_DIGEST' \
-  ./library/pxe
-```
-
-Use `--arg` only for non-confidential artifact inputs: command-line arguments
-may be retained by the invoking shell. Runtime topology remains outside the
-artifact. The capability images consume these VM environment values on first
-boot and reapply them on later boots:
+Runtime topology remains outside the artifact. The capability images consume
+these VM environment values on first boot and reapply them on later boots:
 
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
@@ -126,19 +101,18 @@ identifies its uplink from the existing IPv4 default route, then uses another
 non-loopback NIC as its internal network. If no default route exists, NAT falls
 back to the first NIC as internal and the second as uplink. Set
 `NAT_INTERNAL_INTERFACE` and `NAT_UPLINK_INTERFACE` to override that detection.
-Derived recipes may replace these defaults while retaining the package and
-service layer. Each configurable network capability installs a small oneshot
-unit after its initial configuration. On later boots that unit reapplies the
-runtime environment, restores interface addresses and routes, restarts the
-relevant services, and emits a fresh readiness marker.
+Each configurable network image installs one shared oneshot dispatcher. On
+later boots it reapplies the runtime environment, restores interface addresses
+and routes, restarts the relevant service, and emits one fresh readiness
+marker.
 
 The ARM root can use QEMU TCG on an x86_64 host for portable development and is
 correspondingly slow. For performance, build and run arm64 roles on an arm64
 lab host and x86_64 roles on an amd64 lab host, then pair the managed networks
 that should remain one guest-visible L2. Catalogs remain host-local; use the
 documented image export/import or registry workflow when another host needs an
-image. The current BMC, DHCP, NAT, NICo, and PXE recipes select the amd64 root;
-the arm64 root is the parent of `library/dpu`.
+image. The current BMC, DHCP, NAT, NICo, and PXE images select the amd64
+root; the arm64 root is the parent of `library/dpu`.
 
 The `library/nico` artifact intentionally does not contain an initialized
 MicroK8s data directory or any NICo workload. Its final VM installs MicroK8s
@@ -199,17 +173,16 @@ second socat bridge for guest management.
 
 ## Image tests
 
-Library tests belong to the image that owns their contract. Each case contains
-an ordinary `vm.yaml`, an `images` list, and an assertion-focused `test.sh`.
-The shared runner validates and starts the stack, runs the assertions, and
+Library tests belong to the image that owns their contract. The catalog maps
+each case to its ordinary `vm.yaml`, assertion-focused `test.sh`, and image
+dependencies. The shared runner validates and starts the stack, runs assertions, and
 always tears the stack down. A case may also provide `prepare.sh` to build a
 test-owned fixture and export its Packer input before stack validation and
 startup. A `requires-power-daemon` marker asks the runner to provide the
 host-wide BMC power listener when the ambient daemon does not already own it:
 
 ```text
-library/pxe/tests/services/
-├── images
+library/network/pxe/tests/services/
 ├── vm.yaml
 └── test.sh
 ```
@@ -220,7 +193,7 @@ List and run cases from the repository root:
 just test-library-list
 just test-library bmc/redfish-power
 just test-library nico/microk8s
-just test-library pxe/services
+just test-library network/pxe/services
 just test-library roots/ubuntu-26.04-arm64/boots
 ```
 
@@ -242,7 +215,7 @@ VM_LIBRARY_TEST_STATE_DIR=.state/library-test-network-stack \
 just test-library network-stack
 ```
 
-The root and capability build jobs run their colocated case independently.
+The root and capability build jobs run their catalog-owned case independently.
 The BMC case derives a fixture image from `library/bmc`, preloads a local
 Redfish contract container, pairs it with an amd64 target, and verifies that an
 authenticated `ForceRestart` changes the target guest's boot ID through the
@@ -250,7 +223,8 @@ production service runner and packaged virsh shim. The reusable layer owns the
 source pin and patch; the configured deployment still supplies the built OCI
 image reference.
 After all publications succeed, the separate `network-stack` composition case
-proves DHCP, NAT, PXE, DNS, and HTTP interoperability. These checks are library
+proves DHCP, NAT, PXE, DNS, and HTTP
+interoperability across standalone images. These checks are library
 acceptance in `.github/workflows/library-acceptance.yml`, not core L0
 functional acceptance. The primary `getting-started` example and the core
 `simple-pxe` case may consume the recipes. After the AMD64 root is published,
