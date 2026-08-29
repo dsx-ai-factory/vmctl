@@ -21,6 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/probe"
+	"github.com/nvidia-dev/vmctl/internal/sparsefile"
 )
 
 const Entrypoint = toolpacker.Entrypoint
@@ -187,13 +188,20 @@ func copyFile(sourcePath, destinationPath string) (returnErr error) {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(destination, source); err != nil {
-		return errors.Join(err, destination.Close())
+	sparseDestination := sparsefile.NewWriter(destination)
+	_, copyErr := io.Copy(sparseDestination, source)
+	if copyErr == nil {
+		copyErr = sparseDestination.Finish()
 	}
-	if err := destination.Sync(); err != nil {
-		return errors.Join(err, destination.Close())
+	if copyErr == nil {
+		copyErr = destination.Sync()
 	}
-	return destination.Close()
+	if closeErr := destination.Close(); copyErr == nil {
+		copyErr = closeErr
+	} else if closeErr != nil {
+		copyErr = errors.Join(copyErr, closeErr)
+	}
+	return copyErr
 }
 
 func fileDigest(path string) (_ string, returnErr error) {
