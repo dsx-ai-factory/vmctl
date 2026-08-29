@@ -156,6 +156,16 @@ func (c *Client) ObserveProcess(ctx context.Context, target qemu.Target) (qemu.P
 	}, nil
 }
 
+func (c *Client) ObserveLaunch(ctx context.Context, target qemu.Target) (qemu.LaunchObservation, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return qemu.LaunchObservation{}, err
+	}
+	machine, ok := c.machines[target.ID]
+	return qemu.LaunchObservation{Present: ok && machine.State != qemu.RuntimeStopped}, nil
+}
+
 func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Runtime, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

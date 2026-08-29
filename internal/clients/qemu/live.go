@@ -544,6 +544,11 @@ func (c *Live) ObserveProcess(_ context.Context, target Target) (ProcessObservat
 	return ProcessObservation{Alive: alive, PID: identity.PID, StartTime: identity.StartTime, HostBootID: identity.HostBootID}, nil
 }
 
+func (c *Live) ObserveLaunch(ctx context.Context, target Target) (LaunchObservation, error) {
+	present, err := FindLaunchProcess(ctx, target)
+	return LaunchObservation{Present: present}, err
+}
+
 func (c *Live) validateSavedProcessIdentity(runtime Runtime) error {
 	if c.InspectProcess == nil || runtime.PID < 1 || runtime.ProcessStartTime == 0 || runtime.HostBootID == "" {
 		return nil

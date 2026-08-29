@@ -16,9 +16,11 @@ import (
 type recordingNetwork struct{ released []domain.NetworkAttachment }
 
 type identityObserver struct {
-	identity domain.ProcessIdentity
-	alive    bool
-	err      error
+	identity      domain.ProcessIdentity
+	alive         bool
+	err           error
+	launchPresent bool
+	launchErr     error
 }
 
 func (o identityObserver) Alive(context.Context, domain.Machine) (bool, error) {
@@ -27,6 +29,10 @@ func (o identityObserver) Alive(context.Context, domain.Machine) (bool, error) {
 
 func (o identityObserver) RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error) {
 	return o.identity, o.alive, o.err
+}
+
+func (o identityObserver) RuntimeLaunchPresent(context.Context, domain.Machine) (bool, error) {
+	return o.launchPresent, o.launchErr
 }
 
 func (n *recordingNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
@@ -147,5 +153,51 @@ func TestReconcileReportsUnavailablePendingRuntimeCleaner(t *testing.T) {
 	current, resolveErr := store.Resolve(t.Context(), machine.ID)
 	if resolveErr != nil || current.State != domain.MachineStopped || current.Runtime == nil || current.Runtime.PID != identity.PID {
 		t.Fatalf("pending machine after unavailable cleanup = %#v, %v", current, resolveErr)
+	}
+}
+
+func TestReconcilePreservesUnresolvedPendingRuntimeWhileLaunchIsPresent(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "machine", Name: "node", State: domain.MachineStopped,
+		Runtime: &domain.Runtime{PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	network := &recordingNetwork{}
+	if err := New(store, network, identityObserver{launchPresent: true}).Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.State != domain.MachineStopped || current.Runtime == nil || len(network.released) != 0 {
+		t.Fatalf("unresolved pending machine/network = %#v/%#v, want retained runtime and networking", current, network.released)
+	}
+}
+
+func TestReconcilePreservesUnresolvedPendingRuntimeAfterLaunchInspectionFailure(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "machine", Name: "node", State: domain.MachineStopped,
+		Runtime: &domain.Runtime{PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock"},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("process inventory unavailable")
+	network := &recordingNetwork{}
+	err := New(store, network, identityObserver{launchErr: cause}).Reconcile(t.Context())
+	want := "pending machine runtime launch could not be inspected during reconciliation\n" +
+		"  machine: node\n" +
+		"  system error: process inventory unavailable"
+	if err == nil || err.Error() != want || !errors.Is(err, cause) {
+		t.Fatalf("Reconcile() error = %q, want %q", err, want)
+	}
+	current, resolveErr := store.Resolve(t.Context(), machine.ID)
+	if resolveErr != nil || current.Runtime == nil || len(network.released) != 0 {
+		t.Fatalf("unresolved pending machine/network after inspection failure = %#v/%#v, %v", current, network.released, resolveErr)
 	}
 }

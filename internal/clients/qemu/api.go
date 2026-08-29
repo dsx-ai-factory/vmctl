@@ -54,11 +54,21 @@ type ProcessObserver interface {
 	ObserveProcess(context.Context, Target) (ProcessObservation, error)
 }
 
+// LaunchObserver reports whether an unresolved runtime locator still belongs
+// to a QEMU launcher or daemon, even before its PID file is published.
+type LaunchObserver interface {
+	ObserveLaunch(context.Context, Target) (LaunchObservation, error)
+}
+
 type ProcessObservation struct {
 	Alive      bool
 	PID        int
 	StartTime  uint64
 	HostBootID string
+}
+
+type LaunchObservation struct {
+	Present bool
 }
 
 // NICObserver reports whether a VM-owned PCI frontend exists and, when it
