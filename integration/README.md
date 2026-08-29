@@ -128,7 +128,8 @@ All image builds and L1 lifecycle operations go through the repository-built
 environment; it does not change the suite boundary. KVM accelerates the L1
 guest when the host exposes a usable device; otherwise the same compatibility
 sequence runs with QEMU TCG. The Ubuntu 26.04 root image pins the portable
-`qemu64` model in image metadata, and its L1 child inherits that value.
+`qemu64` model in image metadata. Rocky 10.2 pins `max` to provide its required
+x86-64-v3 feature baseline. Each L1 child inherits its root CPU model.
 
 Before tearing down a failed L1 guest, the harness retains its machine
 inspection, serial console, host-network inventory, and a bounded best-effort

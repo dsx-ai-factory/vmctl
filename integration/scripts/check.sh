@@ -227,6 +227,23 @@ for base in debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04; do
   fi
 done
 
+readonly ROCKY_ROOT_TEMPLATE="$INTEGRATION_DIR/roots/rocky-10.2/Image.pkr.hcl"
+readonly ROCKY_CHILD_TEMPLATE="$INTEGRATION_DIR/bases/rocky-10.2/Image.pkr.hcl"
+for template in "$ROCKY_ROOT_TEMPLATE" "$ROCKY_CHILD_TEMPLATE"; do
+  if grep -Eq '^[[:space:]]*cpu_model[[:space:]]*=[[:space:]]*"max"' "$template"; then
+    continue
+  fi
+  printf 'Rocky 10.2 Packer template does not use its required CPU model: %s\n' \
+    "$template" >&2
+  exit 1
+done
+if ! grep -Eq '^[[:space:]]*"vm\.cpu_model"[[:space:]]*=[[:space:]]*"max"' \
+    "$ROCKY_ROOT_TEMPLATE"; then
+  printf 'Rocky 10.2 root image does not publish its required CPU model: %s\n' \
+    "$ROCKY_ROOT_TEMPLATE" >&2
+  exit 1
+fi
+
 validation_state="$INTEGRATION_DIR/.work/check/state"
 validation_root="$INTEGRATION_DIR/.work/check"
 install -d -m 0700 "$validation_root" "$validation_state"
