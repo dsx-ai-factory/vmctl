@@ -11,6 +11,7 @@ STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 KUBECTL_BIN=${KUBECTL_BIN:-$example_dir/guest-kubectl.sh}
 KUBECONFIG=${KUBECONFIG:-/dev/null}
 machine=nico-local-nico
+keycloak_hostname=keycloak.nico-rest
 
 keycloak_ip=$(
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" get service keycloak \
@@ -28,7 +29,8 @@ response=$(
     --request POST \
     --header 'Content-Type: application/x-www-form-urlencoded' \
     --data 'grant_type=client_credentials&client_id=ncx-service&client_secret=nico-local-secret' \
-    "http://$keycloak_ip:8082/realms/nico/protocol/openid-connect/token"
+    --resolve "$keycloak_hostname:8082:$keycloak_ip" \
+    "http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token"
 )
 printf '%s' "$response" |
   "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- jq -er '.access_token'

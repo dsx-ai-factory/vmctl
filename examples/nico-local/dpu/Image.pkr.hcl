@@ -268,7 +268,7 @@ build {
             DPU_MACHINE_INTERFACE_ID=$(
               curl --fail --silent --show-error \
                 --retry 12 --retry-all-errors --retry-delay 2 --connect-timeout 5 \
-                "$${NICO_PXE_URL%/}/api/v0/cloud-init/user-data" |
+                "$${NICO_PXE_URL%/}/api/v0/cloud-init/dpu/user-data" |
                 nico_machine_interface_id_from_user_data
             ) || {
               echo "DPU machine interface ID could not be resolved from NICo" >&2

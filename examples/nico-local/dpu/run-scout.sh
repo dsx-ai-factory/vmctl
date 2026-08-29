@@ -13,6 +13,8 @@ root_ca=${VM_NICO_SCOUT_ROOT_CA:-/opt/forge/forge_root.pem}
 
 : "${NICO_CORE_API:?NICO_CORE_API is required}"
 : "${DPU_MACHINE_INTERFACE_ID:?DPU_MACHINE_INTERFACE_ID is required}"
+: "${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required}"
+export DPU_FACTORY_MAC
 
 completion_marker=$state_directory/completed
 if [ -f "$completion_marker" ]; then

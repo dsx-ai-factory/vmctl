@@ -21,31 +21,31 @@ The host supplies the repository-built `vm` CLI and its ordinary hypervisor
 dependencies. It does not supply a NICo checkout, Helm, kubectl, Docker,
 MicroK8s, a container registry, or prebuilt NICo payloads.
 
-The expensive work belongs to the reusable NICo library chain:
+The expensive work belongs to the grouped NICo library chain under
+`library/nico/`:
 
-1. `library/nico-deps` installs and initializes MicroK8s, its embedded registry,
+1. `deps/` builds `library/nico-deps` and installs and initializes MicroK8s, its embedded registry,
    and the guest-local build and deployment tooling.
-2. `library/nico-images` clones the configured NICo revision inside its build
+2. `images/` builds `library/nico-images` and clones the configured NICo revision inside its build
    VM.
 3. That library layer builds the AMD64 Core and REST images, the ARM64 `forge-scout`,
-   `forge-dpu-agent`, and `forge-dhcp-server` payloads, and the pinned public
-   `bmc-mock` image. All images are pushed to the MicroK8s registry stored in
-   the image.
-4. `library/nico` deploys those retained images at build time with one Vault
+   `forge-dpu-agent`, and `forge-dhcp-server` payloads. The upstream payloads
+   are pushed to the MicroK8s registry stored in the image.
+4. `control-plane/` builds `library/nico` and deploys those retained images at build time with one Vault
    instance and one PostgreSQL instance.
-5. The example control-plane child adds only the PXE and lab fixtures needed to
-   turn the later behavioral DPU disk into its boot artifact. It does not clone,
-   build, or deploy NICo.
+5. `lab/` builds `library/nico-lab`. This is the first layer containing local
+   behavioral payloads: the patched `bmc-mock` image, the exported DPU disk
+   containing the QEMU hardware boundaries, and the PXE artifact container.
+   It does not clone, build, or deploy upstream NICo.
 
-After the DPU image is built, the host exports it through `vm image export` and
-streams the verified `.vmi` envelope into the running control-plane VM. The VM
-uses its retained NICo tooling, Docker daemon, and registry to build the
-qcow-imager UKI and artifact container. No source or container build is
-performed on the host.
+The host transports the DPU image between image builds only through
+`vm image export` and the child-image build input. All mkosi, Docker, package,
+source, and container work runs inside the control-plane image build. The
+running lab never builds its PXE payload on demand.
 
 ## Runtime portability
 
-During construction the final library and example layers record certificate
+During construction the final library layers record certificate
 fingerprints and transient build addresses. On the first runtime boot it
 uses the example's cloud-init environment to create its final internal bridges,
 refreshes the staged MicroK8s certificates once, and verifies that neither
@@ -104,7 +104,9 @@ network export is required.
 | Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
 | Private host links | `10.123.0.0/24` | one isolated network per DPU/host pair |
 
-The DPU image pulls from `192.168.49.250:32000`. NICo PXE serves the
+The DPU image pulls from `192.168.49.250:32000`. BMCs use the relay's
+`192.168.50.1:32000` TCP endpoint, which forwards to that same image-owned
+registry without routing the two lab subnets on the host. NICo PXE serves the
 behavioral disk chain and ARM64 qcow-imager from direct Multus addresses.
 
 ## Run the acceptance test
@@ -125,8 +127,9 @@ VM_BIN=vm ./examples/nico-local/test.sh
 KVM is optional. The runtime uses it when available and falls back to QEMU
 software emulation when it is not. ARM64 DPUs use TCG on an x86_64 host in
 either case. The first run is intentionally substantial because it builds the
-Ubuntu roots, reusable NICo/BMC/DPU layers, deployed control plane, behavioral
-DPU image, and PXE artifact.
+Ubuntu roots, reusable NICo/BMC/DPU layers, a bootstrap control plane, the
+behavioral DPU image, and then the final control-plane image with its PXE
+artifact already installed.
 
 The acceptance path verifies:
 

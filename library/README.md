@@ -64,6 +64,7 @@ just library-list
 just library-local-build ubuntu-26.04-amd64
 just library-local-build dhcp
 just library-local-build nat
+just library-local-build nico-lab
 just library-local-build pxe
 ```
 
@@ -94,8 +95,9 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
 | `library/nico-deps` | None; build-stage image | Installs and initializes MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
-| `library/nico-images` | None; build-stage image | Clones NICo, builds the Core, REST, Scout, DPU, DHCP, BMC, DNS, and Keycloak payloads, and retains them in the embedded registry. |
+| `library/nico-images` | None; build-stage image | Clones NICo, builds the upstream Core, REST, Scout, DPU, DHCP, DNS, and Keycloak payloads, and retains them in the embedded registry. |
 | `library/nico` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploys the complete single-node NICo stack from `library/nico-images`; `NICO_NETWORK_MTU` optionally overrides the default MTU of 1500. |
+| `library/nico-lab` | Same as `library/nico` | Adds the behavioral DPU disk, patched BMC mock, PXE payload, and NICo-local integration on top of the clean control plane. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
 Every library image also accepts optional `VM_SSH_AUTHORIZED_KEY` on first
@@ -122,17 +124,21 @@ documented image export/import or registry workflow when another host needs an
 image. The current BMC, DHCP, NAT, NICo, and PXE images select the amd64
 root; the arm64 root is the parent of `library/dpu`.
 
-The NICo control plane is deliberately assembled as three sparse image layers.
-`library/nico-deps` initializes MicroK8s and the build toolchain.
+The NICo recipes are grouped under `library/nico/` and deliberately assembled
+as four sparse image layers. `deps/` produces `library/nico-deps` and
+initializes MicroK8s and the build toolchain.
 Its `microk8s_channel` image-build variable selects the versioned MicroK8s
 channel; this is intentionally not a runtime cloud-init setting because the
 snap and cluster are created in that layer.
-`library/nico-images` performs the expensive source clone and image builds once,
+`images/` produces `library/nico-images`, performs the expensive upstream source clone and image builds once,
 stores every required payload in the embedded registry, and retains the ARM64
-Scout binary and exact source revision. `library/nico` applies the single-node
+Scout binary and exact source revision. `control-plane/` produces
+`library/nico` and applies the single-node
 prerequisite configuration and deploys the complete stack during image
-construction. Examples consume that final deployed image; they do not clone
-NICo or build its containers.
+construction. These first three layers contain no behavioral DPU or patched
+BMC payload. `lab/` produces `library/nico-lab` and adds those local artifacts,
+including the PXE-served DPU disk. Examples consume the lab image; they do not
+clone NICo or build its upstream containers.
 
 The final image assigns 8 vCPUs, 16 GiB of memory, and a sparse 220 GiB disk.
 On first runtime boot it reads the admin and fabric MACs, admin address, and

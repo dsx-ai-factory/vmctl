@@ -25,6 +25,10 @@ vm shell dpu -- sh -ceu '
   command -v openssl
   command -v nico-hardware-shim
   command -v flint
+  test -e /dev/mst/mt41692_pciconf0
+  DPU_FACTORY_MAC=02:00:00:01:00:02 \
+    flint -d /dev/mst/mt41692_pciconf0 q full | \
+    grep -F "Description: BlueField-3 DPU" >/dev/null
   systemctl cat nico-hardware-shim.service >/dev/null
   systemctl cat vm-nico-dpu-agent.service >/dev/null
   systemctl cat vm-nico-dhcp-server.service >/dev/null

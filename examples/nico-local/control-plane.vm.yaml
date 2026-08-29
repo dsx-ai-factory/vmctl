@@ -4,10 +4,6 @@
 version: "0.1"
 name: nico-local
 
-images:
-  nico-local/control-plane:
-    build: control-plane
-
 networks:
   bmc-admin:
     mtu: 1500
@@ -16,7 +12,7 @@ networks:
 
 vms:
   nico-local-nico:
-    image: nico-local/control-plane
+    image: library/nico-lab
     nics:
       - network: bmc-admin
         mac: "02:00:00:00:00:01"

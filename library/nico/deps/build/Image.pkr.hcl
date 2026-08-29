@@ -12,6 +12,7 @@ packer {
 }
 
 locals {
+  vm_name = "library/nico-deps"
   vm_from = "library/ubuntu-26.04-amd64"
 }
 
@@ -83,33 +84,33 @@ build {
   }
 
   provisioner "file" {
-    source      = "first-boot.sh"
+    source      = "../first-boot.sh"
     destination = "/tmp/vm-first-boot"
   }
 
   provisioner "file" {
-    source      = "kubectl.sh"
+    source      = "../kubectl.sh"
     destination = "/tmp/kubectl"
   }
 
   provisioner "file" {
-    source      = "helm.sh"
+    source      = "../helm.sh"
     destination = "/tmp/helm"
   }
 
   provisioner "file" {
-    source      = "enable-addons.sh"
+    source      = "../enable-addons.sh"
     destination = "/tmp/vm-nico-enable-addons"
   }
 
   provisioner "file" {
-    source      = "wait-registry.sh"
+    source      = "../wait-registry.sh"
     destination = "/tmp/vm-nico-wait-registry"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "provision.sh"
+    script          = "../provision.sh"
   }
 
   post-processor "manifest" {

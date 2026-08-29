@@ -7,10 +7,11 @@ set -euo pipefail
 kubectl=/snap/microk8s/current/kubectl
 kubeconfig=/var/snap/microk8s/current/credentials/client.config
 assets=/usr/share/nico-local
+keycloak_hostname=keycloak.nico-rest
 
 KUBECTL_BIN=$kubectl \
 KUBECONFIG=$kubeconfig \
-PXE_ARTIFACT_IMAGE=localhost:32000/nico/nico-local-pxe-artifacts:nico-local \
+PXE_ARTIFACT_IMAGE=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts \
   "$assets/attach-nico.sh"
 
 KUBECTL_BIN=$kubectl \
@@ -40,7 +41,8 @@ token=$(
     --request POST \
     --header 'Content-Type: application/x-www-form-urlencoded' \
     --data 'grant_type=client_credentials&client_id=ncx-service&client_secret=nico-local-secret' \
-    "http://$keycloak_ip:8082/realms/nico/protocol/openid-connect/token" |
+    --resolve "$keycloak_hostname:8082:$keycloak_ip" \
+    "http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token" |
     jq -er '.access_token'
 )
 [[ -n "$token" ]] || {

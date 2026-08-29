@@ -27,9 +27,9 @@ images:
     parent: ubuntu-26.04-amd64
     test: network/nat/gateway
   nico:
-    source: nico/build
+    source: nico/control-plane/build
     parent: ubuntu-26.04-amd64
-    test: nico/microk8s
+    test: nico/control-plane/microk8s
   pxe:
     source: network/pxe/build
     parent: ubuntu-26.04-amd64
@@ -53,8 +53,8 @@ tests:
   network/nat/gateway:
     source: network/nat/tests/gateway
     images: [nat]
-  nico/microk8s:
-    source: nico/tests/microk8s
+  nico/control-plane/microk8s:
+    source: nico/control-plane/tests/microk8s
     images: [nico]
   network/pxe/services:
     source: network/pxe/tests/services

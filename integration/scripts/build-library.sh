@@ -79,9 +79,9 @@ if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
   fi
   if [[ "$TARGET" == nico ]]; then
     "$VM_BINARY" --state-dir "$STATE_DIR" image build \
-      -t library/nico-deps "$REPOSITORY_DIR/library/nico-deps"
+      -t library/nico-deps "$REPOSITORY_DIR/library/nico/deps/build"
     "$VM_BINARY" --state-dir "$STATE_DIR" image build \
-      -t library/nico-images "$REPOSITORY_DIR/library/nico-images"
+      -t library/nico-images "$REPOSITORY_DIR/library/nico/images/build"
   fi
   "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$SOURCE_DIR"
 fi

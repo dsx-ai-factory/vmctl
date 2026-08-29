@@ -8,9 +8,10 @@ test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 vm_binary=${VM_BIN:-$repo_root/build/bin/vm}
-deps_dir=$repo_root/library/nico-deps
-images_dir=$repo_root/library/nico-images
-nico_dir=$repo_root/library/nico
+deps_dir=$repo_root/library/nico/deps
+images_dir=$repo_root/library/nico/images
+nico_dir=$repo_root/library/nico/control-plane
+lab_dir=$repo_root/library/nico/lab
 
 [[ -x "$vm_binary" ]] || {
   printf 'repository-built vm is missing: %s\n' "$vm_binary" >&2
@@ -20,24 +21,28 @@ nico_dir=$repo_root/library/nico
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
   -f "$example_dir/control-plane.vm.yaml" >/dev/null
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
+  -f "$example_dir/nico-bootstrap.vm.yaml" >/dev/null
+"$vm_binary" --state-dir "$repo_root/.state" stack validate \
   -f "$example_dir/vm.yaml" >/dev/null
 
 for script in \
   guest-kubectl.sh \
   run.sh \
   test.sh \
-  attach-nico.sh \
-  seed-credentials.sh \
   get-token.sh \
-  provision.sh \
   verify.sh \
   verify-agents.sh \
   verify-power-control.sh \
   verify-control-plane-restart.sh \
   down.sh \
-  control-plane/provision.sh \
-  control-plane/build-pxe-artifacts.sh \
-  control-plane/provision-lab.sh \
+  "$lab_dir/attach-nico.sh" \
+  "$lab_dir/detach-nico.sh" \
+  "$lab_dir/seed-credentials.sh" \
+  "$lab_dir/configure-example.sh" \
+  "$lab_dir/provision.sh" \
+  "$lab_dir/build-pxe-artifacts.sh" \
+  "$lab_dir/provision-lab.sh" \
+  "$lab_dir/finalize.sh" \
   "$deps_dir/enable-addons.sh" \
   "$deps_dir/first-boot.sh" \
   "$deps_dir/provision.sh" \
@@ -58,7 +63,7 @@ for script in \
   esac
 done
 
-for script in run.sh build-pxe-artifacts.sh; do
+for script in run.sh; do
   [[ -x "$example_dir/$script" ]] || {
     printf 'NICo-local entrypoint is not executable: %s\n' "$example_dir/$script" >&2
     exit 1
@@ -69,7 +74,7 @@ done
 grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' "$deps_dir/Image.pkr.hcl"
 grep -Fq 'vm_from = "library/nico-deps"' "$images_dir/Image.pkr.hcl"
 grep -Fq 'vm_from = "library/nico-images"' "$nico_dir/Image.pkr.hcl"
-grep -Fq 'vm_from = "library/nico"' "$example_dir/control-plane/Image.pkr.hcl"
+grep -Fq 'vm_from = "library/nico"' "$lab_dir/Image.pkr.hcl"
 
 grep -Fq 'snap install microk8s' "$deps_dir/first-boot.sh"
 grep -Fq 'dns hostpath-storage helm3 community multus registry' \
@@ -89,7 +94,11 @@ grep -Fq 'make -C "$source_dir/rest-api" docker-build' "$images_dir/provision.sh
 grep -Fq 'REST_IMAGES="$image"' "$images_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-build-arm64 "$source_dir"' \
   "$images_dir/provision.sh"
-grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$images_dir/provision.sh"
+if rg -n 'nico-bmc-mock|configurable-dpu-firmware|nico-flint|nico-hardware-shim|nico-local-pxe' \
+    "$deps_dir" "$images_dir" "$nico_dir"; then
+  printf 'NICo dependency, image, and control-plane layers contain lab-only code\n' >&2
+  exit 1
+fi
 grep -Fq 'docker pull --platform linux/amd64 quay.io/keycloak/keycloak:24.0' \
   "$images_dir/provision.sh"
 grep -Fq '/usr/share/nico/forge-scout' "$images_dir/provision.sh"
@@ -115,21 +124,48 @@ if rg -n 'git clone|images-core|REST_IMAGES=|docker buildx build' \
   exit 1
 fi
 
-# The example child may install lab fixtures, but cannot own NICo source,
-# product-image builds, or stack deployment.
+# The fourth library layer owns all behavioral lab fixtures, but cannot own
+# the upstream NICo source build or control-plane deployment.
 grep -Fq 'test -s /usr/share/nico/forge-scout' \
-  "$example_dir/control-plane/provision.sh"
+  "$lab_dir/provision.sh"
 grep -Fq 'cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe' \
-  "$example_dir/control-plane/provision.sh"
-grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
-  "$example_dir/control-plane/provision.sh"
-if rg -n 'git clone|images-core|REST_IMAGES=|helm-prereqs/setup.sh|build-arm64-nico|bmc-mock/build.sh' \
-    "$example_dir/control-plane"; then
-  printf 'NICo-local control-plane child must not build or deploy NICo\n' >&2
+  "$lab_dir/provision.sh"
+grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
+grep -Fq 'qemu-user-binfmt' "$lab_dir/provision.sh"
+grep -Fq '/proc/sys/fs/binfmt_misc/qemu-aarch64' \
+  "$lab_dir/provision.sh"
+grep -Fq 'ARM64 binfmt support is unavailable in the control-plane VM' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-ubuntu:26.04}' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:nico-local}' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local}' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}' \
+  "$lab_dir/attach-nico.sh"
+if grep -Fq 'builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-localhost:32000/nico/nvmetal-carbide' \
+    "$lab_dir/build-pxe-artifacts.sh"; then
+  printf 'NICo-local PXE tooling must not pull NICo Core as its builder image\n' >&2
+  exit 1
+fi
+if rg -n 'git clone|images-core|REST_IMAGES=|helm-prereqs/setup.sh|build-arm64-nico' \
+    "$lab_dir"; then
+  printf 'library/nico/lab must not build or deploy upstream NICo\n' >&2
   exit 1
 fi
 grep -Fq 'NICO_CONFIGURE_RUNTIME=false' \
-  "$example_dir/control-plane/Image.pkr.hcl"
+  "$lab_dir/Image.pkr.hcl"
+grep -Fq 'source      = var.nico_dpu_image' \
+  "$lab_dir/Image.pkr.hcl"
+grep -Fq '/usr/local/libexec/nico-local-build-pxe-artifacts \' \
+  "$lab_dir/finalize.sh"
+grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
+  "$lab_dir/finalize.sh"
+grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
+  "$lab_dir/finalize.sh"
 
 for assignment in \
   'NICO_ADMIN_MAC:' \
@@ -146,38 +182,84 @@ grep -Fq ': "${NICO_ADMIN_ADDRESS:?NICO_ADMIN_ADDRESS is required}"' \
   "$nico_dir/configure-runtime.sh"
 grep -Fq 'mtu=${NICO_NETWORK_MTU:-1500}' "$nico_dir/configure-runtime.sh"
 
-for layer in nico-deps nico-images nico; do
-  grep -Fq 'disk_discard         = "unmap"' "$repo_root/library/$layer/Image.pkr.hcl"
-  grep -Fq 'disk_detect_zeroes   = "unmap"' "$repo_root/library/$layer/Image.pkr.hcl"
-  grep -Fq 'cpu_model            = "max"' "$repo_root/library/$layer/Image.pkr.hcl"
+for layer_dir in "$deps_dir" "$images_dir" "$nico_dir" "$lab_dir"; do
+  grep -Fq 'disk_discard         = "unmap"' "$layer_dir/Image.pkr.hcl"
+  grep -Fq 'disk_detect_zeroes   = "unmap"' "$layer_dir/Image.pkr.hcl"
+  grep -Fq 'cpu_model            = "max"' "$layer_dir/Image.pkr.hcl"
 done
 
-grep -Fq 'image: nico-local/control-plane' "$example_dir/control-plane.vm.yaml"
+grep -Fq 'image: library/nico-lab' "$example_dir/control-plane.vm.yaml"
+grep -Fq 'image: library/nico' "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
 grep -Fq 'expected 13' "$example_dir/verify.sh"
-grep -Fq '10.120.0.176/24' "$example_dir/attach-nico.sh"
+grep -Fq '.network.name == $network and .network.namespace_pid > 0' \
+  "$example_dir/verify.sh"
+grep -Fq '10.120.0.176/24' "$lab_dir/attach-nico.sh"
+grep -Fq -- '--field-selector=status.phase=Failed' \
+  "$lab_dir/attach-nico.sh"
 grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/run.sh"
 grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/run.sh"
 grep -Fq 'library/nico-deps' "$example_dir/run.sh"
 grep -Fq 'library/nico-images' "$example_dir/run.sh"
 grep -Fq 'library/nico' "$example_dir/run.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/run.sh"
+grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" list -q' "$example_dir/run.sh"
+grep -Fq 'vm daemon did not become ready after setup' "$example_dir/run.sh"
 grep -Fq '"$repo_root/library/bmc/build-inputs.sh"' "$example_dir/run.sh"
 grep -Fq '"$repo_root/library/dpu/build-inputs.sh"' "$example_dir/run.sh"
+grep -Fq 'mktemp -d "$input_dir/.dpu-image.XXXXXX"' "$example_dir/run.sh"
+grep -Fq 'nico-local/dpu-os --output "$dpu_export"' "$example_dir/run.sh"
+grep -Fq 'PKR_VAR_nico_dpu_image=$dpu_export \' "$example_dir/run.sh"
+grep -Fq 'library/nico-lab "$repo_root/library/nico/lab"' \
+  "$example_dir/run.sh"
+if grep -Fq 'nico-local-build-pxe-artifacts -' "$example_dir/run.sh"; then
+  printf 'NICo-local must bake PXE artifacts into the control-plane image\n' >&2
+  exit 1
+fi
 
-grep -Fq '192.168.49.250:32000/nico/bmc-mock:nico-local' \
+grep -Fq '192.168.50.1:32000/nico/bmc-mock:nico-local' \
   "$example_dir/bmc/Image.pkr.hcl"
 grep -Fq '192.168.49.250:32000/nico/forge-dpu-agent:nico-local' \
   "$example_dir/dpu/Image.pkr.hcl"
+grep -Fq '/api/v0/cloud-init/dpu/user-data' \
+  "$example_dir/dpu/Image.pkr.hcl"
+grep -Fq 'f /dev/mst/mt41692_pciconf0 0600 root root -' \
+  "$repo_root/library/dpu/vm-nico-agent-filesystem.conf"
 grep -Fq 'sudo /snap/bin/microk8s kubectl' "$example_dir/guest-kubectl.sh"
-grep -Fq 'sudo /usr/local/libexec/nico-local-build-pxe-artifacts -' \
-  "$example_dir/build-pxe-artifacts.sh"
-grep -Fq 'docker buildx build --platform linux/amd64 --push' \
-  "$example_dir/control-plane/build-pxe-artifacts.sh"
+grep -Fq '/usr/local/libexec/nico-local-oci-append \' \
+  "$lab_dir/build-pxe-artifacts.sh"
+if grep -Fq 'docker buildx build --platform linux/amd64 --push' \
+    "$lab_dir/build-pxe-artifacts.sh"; then
+  printf 'NICo-local PXE artifacts must reuse registry layers without pulling NICo Core\n' >&2
+  exit 1
+fi
+if rg -n 'nico-local-pxe-Dockerfile|boot-artifacts/Dockerfile' \
+    "$lab_dir/Image.pkr.hcl" "$lab_dir/provision.sh"; then
+  printf 'NICo-local lab image still references the retired PXE Dockerfile\n' >&2
+  exit 1
+fi
+grep -Fq 'if output=\$("\$cli" "\$@" 2>&1); then' \
+  "$lab_dir/seed-credentials.sh"
+grep -Fq 'REGISTRY_LISTEN = ("192.168.50.1", 32000)' \
+  "$lab_dir/k8s/dhcp-relay.yaml"
+grep -Fq 'REGISTRY_UPSTREAM = ("192.168.49.250", 32000)' \
+  "$lab_dir/k8s/dhcp-relay.yaml"
+grep -Fq 'add: [NET_BIND_SERVICE, NET_RAW]' \
+  "$lab_dir/k8s/dhcp-relay.yaml"
 grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
 grep -Fq '/usr/share/nico-local/detach-nico.sh' "$example_dir/down.sh"
+grep -Fq '"mountPath":"/forge-boot-artifacts","$patch":"delete"' \
+  "$lab_dir/detach-nico.sh"
+grep -Fq 'control-plane.vm.yaml' "$example_dir/down.sh"
+grep -Fq 'nico-bootstrap.vm.yaml' "$example_dir/down.sh"
 grep -Fq 'shell "$machine" -- \' "$example_dir/get-token.sh"
+for script in "$lab_dir/provision-lab.sh" "$example_dir/get-token.sh"; do
+  grep -Fq -- '--resolve "$keycloak_hostname:8082:$keycloak_ip"' \
+    "$script"
+  grep -Fq 'http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token' \
+    "$script"
+done
 
 if grep -Eq '(^|[[:space:]])helm([[:space:]]|$)|/snap/microk8s/current/kubectl' \
     "$example_dir/run.sh"; then
@@ -194,6 +276,7 @@ if grep -Fq 'docker ' "$example_dir/run.sh"; then
 fi
 
 grep -Fq 'vm-nico-refresh-certificates' "$nico_dir/first-boot.sh"
+grep -Fq 'systemctl_command" restart \' "$nico_dir/first-boot.sh"
 grep -Fq 'install -d -m 0755 /var/lib/vm' \
   "$nico_dir/prepare-certificate-refresh.sh"
 grep -Fq 'vm-nico-vault-unseal.service' \
@@ -201,6 +284,16 @@ grep -Fq 'vm-nico-vault-unseal.service' \
 
 values_test_dir=$(mktemp -d)
 trap 'rm -rf -- "$values_test_dir"' EXIT
+printf '%s\n' enabled >"$values_test_dir/qemu-aarch64"
+if NICO_LOCAL_QEMU_AARCH64_BINFMT="$values_test_dir/qemu-aarch64" \
+  bash "$lab_dir/build-pxe-artifacts.sh" \
+    "$values_test_dir/missing.vmi" 2>"$values_test_dir/pxe-usage"; then
+  printf 'PXE builder accepted a missing DPU image input\n' >&2
+  exit 1
+fi
+grep -Fq 'usage: nico-local-build-pxe-artifacts {-|DPU_IMAGE.vmi}' \
+  "$values_test_dir/pxe-usage"
+
 cat >"$values_test_dir/microk8s" <<'SCRIPT'
 #!/bin/sh
 set -eu

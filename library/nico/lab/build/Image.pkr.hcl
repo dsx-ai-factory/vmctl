@@ -12,8 +12,8 @@ packer {
 }
 
 locals {
-  vm_name = "library/nico"
-  vm_from = "library/nico-images"
+  vm_name = "library/nico-lab"
+  vm_from = "library/nico"
 }
 
 variable "vm_ssh_authorized_key" {
@@ -30,7 +30,11 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
-source "qemu" "nico" {
+variable "nico_dpu_image" {
+  type = string
+}
+
+source "qemu" "nico_lab" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
@@ -41,9 +45,9 @@ source "qemu" "nico" {
   disk_discard         = "unmap"
   disk_detect_zeroes   = "unmap"
   disk_size            = "220G"
-  output_directory     = "output/nico"
-  vm_name              = "nico.qcow2"
-  memory               = 24576
+  output_directory     = "output/nico-lab"
+  vm_name              = "nico-lab.qcow2"
+  memory               = 16384
   cpus                 = 8
   cpu_model            = "max"
   ssh_username         = "vm"
@@ -52,7 +56,7 @@ source "qemu" "nico" {
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
-    "meta-data" = "instance-id: vm-library-nico\nlocal-hostname: nico-control-plane\n"
+    "meta-data" = "instance-id: vm-library-nico-lab-build\nlocal-hostname: nico-control-plane\n"
     "user-data" = <<-CLOUD
       #cloud-config
       users:
@@ -62,6 +66,12 @@ source "qemu" "nico" {
           sudo: ALL=(ALL) NOPASSWD:ALL
           ssh_authorized_keys:
             - ${var.vm_ssh_authorized_key}
+      write_files:
+        - path: /etc/vm/environment
+          owner: root:root
+          permissions: '0600'
+          content: |
+            NICO_CONFIGURE_RUNTIME=false
       disable_root: true
       ssh_pwauth: false
     CLOUD
@@ -69,67 +79,107 @@ source "qemu" "nico" {
 }
 
 build {
-  sources = ["source.qemu.nico"]
+  sources = ["source.qemu.nico_lab"]
 
   provisioner "file" {
-    source      = "first-boot.sh"
-    destination = "/tmp/vm-nico-first-boot"
+    source      = var.nico_dpu_image
+    destination = "/tmp/nico-local-dpu-image.vmi"
   }
 
   provisioner "file" {
-    source      = "configure-runtime.sh"
-    destination = "/tmp/vm-nico-configure-runtime"
+    source      = "../build-pxe-artifacts.sh"
+    destination = "/tmp/nico-local-build-pxe-artifacts"
   }
 
   provisioner "file" {
-    source      = "prepare-certificate-refresh.sh"
-    destination = "/tmp/vm-nico-prepare-certificate-refresh"
+    source      = "../boot-artifacts/dhcp.network"
+    destination = "/tmp/nico-local-pxe-dhcp.network"
   }
 
   provisioner "file" {
-    source      = "refresh-certificates.sh"
-    destination = "/tmp/vm-nico-refresh-certificates"
+    source      = "../boot-artifacts/disk-imaging.sh"
+    destination = "/tmp/nico-local-pxe-disk-imaging"
   }
 
   provisioner "file" {
-    source      = "unseal-vault.sh"
-    destination = "/tmp/vm-nico-unseal-vault"
+    source      = "../cmd/nico-local-tftpd/main.go"
+    destination = "/tmp/nico-local-tftpd.go"
   }
 
   provisioner "file" {
-    source      = "vault-unseal.service"
-    destination = "/tmp/vm-nico-vault-unseal.service"
+    source      = "../cmd/nico-local-oci-append/main.go"
+    destination = "/tmp/nico-local-oci-append.go"
   }
 
   provisioner "file" {
-    source      = "metallb-config.yaml"
-    destination = "/tmp/nico-metallb-config"
+    source      = "../attach-nico.sh"
+    destination = "/tmp/nico-local-attach"
   }
 
   provisioner "file" {
-    source      = "prepare-core-values.py"
-    destination = "/tmp/nico-prepare-core-values"
+    source      = "../detach-nico.sh"
+    destination = "/tmp/nico-local-detach"
   }
 
   provisioner "file" {
-    source      = "prepare-prereqs-values.py"
-    destination = "/tmp/nico-prepare-prereqs-values"
+    source      = "../seed-credentials.sh"
+    destination = "/tmp/nico-local-seed-credentials"
   }
 
   provisioner "file" {
-    source      = "prepare-keycloak.py"
-    destination = "/tmp/nico-prepare-keycloak"
+    source      = "../configure-example.sh"
+    destination = "/tmp/nico-local-provision"
+  }
+
+  provisioner "file" {
+    source      = "../provision-lab.sh"
+    destination = "/tmp/nico-local-provision-lab"
+  }
+
+  provisioner "file" {
+    source      = "../k8s/networks.yaml"
+    destination = "/tmp/nico-local-networks.yaml"
+  }
+
+  provisioner "file" {
+    source      = "../k8s/dhcp-relay.yaml"
+    destination = "/tmp/nico-local-dhcp-relay.yaml"
+  }
+
+  provisioner "file" {
+    source      = "../k8s/pxe-patch.json"
+    destination = "/tmp/nico-local-pxe-patch.json"
+  }
+
+  provisioner "file" {
+    source      = "../../../bmc/bmc-mock/build.sh"
+    destination = "/tmp/nico-bmc-mock-build"
+  }
+
+  provisioner "file" {
+    source      = "../../../bmc/bmc-mock/source.env"
+    destination = "/tmp/nico-bmc-mock-source.env"
+  }
+
+  provisioner "file" {
+    source      = "../../../bmc/bmc-mock/configurable-dpu-firmware.patch"
+    destination = "/tmp/nico-bmc-mock-configurable-dpu-firmware.patch"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "provision.sh"
+    script          = "../provision.sh"
+  }
+
+  provisioner "shell" {
+    execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
+    script          = "../finalize.sh"
   }
 
   post-processor "manifest" {
     output = "packer-manifest.json"
     custom_data = {
-      "vm.disk_path"  = "output/nico/nico.qcow2"
+      "vm.disk_path"  = "output/nico-lab/nico-lab.qcow2"
       "vm.format"     = "qcow2"
       "vm.arch"       = "x86_64"
       "vm.cpus"       = "8"
