@@ -12,8 +12,9 @@ packer {
 }
 
 locals {
-  vm_name = "library/dhcp"
-  vm_from = "library/ubuntu-26.04-amd64"
+  vm_name        = "library/dhcp"
+  vm_from        = "library/ubuntu-26.04-amd64"
+  vm_input_paths = ["runtime"]
 }
 
 variable "vm_ssh_authorized_key" {

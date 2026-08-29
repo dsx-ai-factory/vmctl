@@ -24,11 +24,21 @@ const recipeName = "Image.pkr.hcl"
 var libraryImageName = regexp.MustCompile(`^library/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)*$`)
 
 type Node struct {
-	Name           string `json:"name"`
-	BuildDirectory string `json:"build_directory"`
-	Recipe         string `json:"recipe"`
-	Parent         string `json:"parent,omitempty"`
-	Layer          int    `json:"layer"`
+	Name           string   `json:"name"`
+	BuildDirectory string   `json:"build_directory"`
+	Recipe         string   `json:"recipe"`
+	Parent         string   `json:"parent,omitempty"`
+	Layer          int      `json:"layer"`
+	InputPaths     []string `json:"input_paths,omitempty"`
+	Inputs         []Input  `json:"inputs"`
+	InputHash      string   `json:"input_hash"`
+}
+
+type Input struct {
+	Kind string `json:"kind"`
+	Path string `json:"path"`
+	Mode string `json:"mode,omitempty"`
+	Hash string `json:"hash"`
 }
 
 type Layer struct {
@@ -119,7 +129,11 @@ func BuildPlan(libraryDirectory string, maximumLayer int) (Plan, error) {
 		}
 		byName[metadata.Name] = len(nodes)
 		bySlug[encoded] = metadata.Name
-		nodes = append(nodes, Node{Name: metadata.Name, BuildDirectory: filepath.ToSlash(relativeBuild), Recipe: filepath.ToSlash(relativeRecipe), Parent: metadata.Parent})
+		nodes = append(nodes, Node{
+			Name: metadata.Name, BuildDirectory: filepath.ToSlash(relativeBuild),
+			Recipe: filepath.ToSlash(relativeRecipe), Parent: metadata.Parent,
+			InputPaths: metadata.InputPaths, Inputs: []Input{},
+		})
 	}
 	for _, node := range nodes {
 		if node.Parent == "" {
@@ -177,6 +191,9 @@ func BuildPlan(libraryDirectory string, maximumLayer int) (Plan, error) {
 			return Plan{}, err
 		}
 		nodes[index].Layer = layer
+	}
+	if err := calculateInputHashes(absolute, nodes, byName); err != nil {
+		return Plan{}, err
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 	grouped := make([]Layer, maximumLayer+1)
@@ -254,8 +271,9 @@ func findRecipe(buildDirectory string) (string, error) {
 }
 
 type recipeMetadata struct {
-	Name   string
-	Parent string
+	Name       string
+	Parent     string
+	InputPaths []string
 }
 
 func inspectRecipe(path string) (recipeMetadata, error) {
@@ -269,6 +287,8 @@ func inspectRecipe(path string) (recipeMetadata, error) {
 		return recipeMetadata{}, recipeProblem("library image recipe locals cannot be inspected", path, contentDiagnostics)
 	}
 	values := map[string]string{}
+	var inputPaths []string
+	inputPathsFound := false
 	for _, block := range content.Blocks {
 		attributes, attributesDiagnostics := block.Body.JustAttributes()
 		if attributesDiagnostics.HasErrors() {
@@ -288,6 +308,36 @@ func inspectRecipe(path string) (recipeMetadata, error) {
 			}
 			values[name] = value.AsString()
 		}
+		attribute, exists := attributes["vm_input_paths"]
+		if !exists {
+			continue
+		}
+		if inputPathsFound {
+			return recipeMetadata{}, recipeFieldProblem("library image recipe metadata is repeated", path, "local.vm_input_paths", "declare the metadata field exactly once")
+		}
+		inputPathsFound = true
+		value, valueDiagnostics := attribute.Expr.Value(nil)
+		if valueDiagnostics.HasErrors() || !value.IsKnown() || value.IsNull() || !value.CanIterateElements() {
+			return recipeMetadata{}, recipeFieldProblem("library image recipe input paths must be a literal sequence", path, "local.vm_input_paths", "assign a list of normalized library-relative paths")
+		}
+		seen := map[string]struct{}{}
+		iterator := value.ElementIterator()
+		for iterator.Next() {
+			_, element := iterator.Element()
+			if !element.IsKnown() || element.IsNull() || element.Type() != cty.String {
+				return recipeMetadata{}, recipeFieldProblem("library image recipe input paths must contain literal strings", path, "local.vm_input_paths", "assign a list of normalized library-relative paths")
+			}
+			raw := element.AsString()
+			normalized := filepath.ToSlash(filepath.Clean(filepath.FromSlash(raw)))
+			if raw == "" || filepath.IsAbs(raw) || normalized == "." || normalized == ".." || strings.HasPrefix(normalized, "../") || raw != normalized {
+				return recipeMetadata{}, recipeFieldProblem("library image recipe declares an invalid input path", path, "local.vm_input_paths", "use normalized paths beneath the library directory")
+			}
+			if _, duplicate := seen[normalized]; duplicate {
+				return recipeMetadata{}, recipeFieldProblem("library image recipe input path is repeated", path, "local.vm_input_paths", "list each library-relative input path once")
+			}
+			seen[normalized] = struct{}{}
+			inputPaths = append(inputPaths, normalized)
+		}
 	}
 	name := values["vm_name"]
 	if name == "" {
@@ -300,7 +350,8 @@ func inspectRecipe(path string) (recipeMetadata, error) {
 	if parent != "" && !libraryImageName.MatchString(parent) {
 		return recipeMetadata{}, recipeFieldProblem("library image recipe declares an invalid parent name", path, "local.vm_from", "use a slash-separated library/<name> tag with lowercase path segments")
 	}
-	return recipeMetadata{Name: name, Parent: parent}, nil
+	sort.Strings(inputPaths)
+	return recipeMetadata{Name: name, Parent: parent, InputPaths: inputPaths}, nil
 }
 
 func recipeProblem(summary, path string, diagnostics hcl.Diagnostics) error {
