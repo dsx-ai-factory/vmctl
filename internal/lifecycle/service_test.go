@@ -174,8 +174,15 @@ func TestStopFinalizesStateWithFreshContextAfterDeadline(t *testing.T) {
 	stopCtx, cancelStop := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	stopped, err := service.Stop(stopCtx, machine.ID)
 	cancelStop()
+	want := "machine stopped after the operation timed out\n" +
+		"  machine: node\n" +
+		"  saved state: stopped\n" +
+		"  hint: run 'vm start node' if the machine should be running"
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Stop() error = %v, want context deadline exceeded", err)
+	}
+	if err.Error() != want {
+		t.Fatalf("Stop() error = %q, want %q", err, want)
 	}
 	if stopped.State != domain.MachineStopped || stopped.Runtime != nil {
 		t.Fatalf("Stop() machine = %#v, want stopped without runtime", stopped)

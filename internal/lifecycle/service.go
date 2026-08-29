@@ -298,12 +298,46 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 	if err != nil {
 		observed, observeErr := s.Store.Resolve(finalizeCtx, machine.ID)
 		if observeErr == nil && transitionStateApplied(observed, change) {
-			return observed, ctx.Err()
+			return observed, completedTransitionContextError(ctx, change, machine)
 		}
 		finalizeErr := &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: diagnostic.WithRelated(err, observeErr)}
 		return domain.Machine{}, withContextError(finalizeErr, ctx)
 	}
-	return updated, ctx.Err()
+	return updated, completedTransitionContextError(ctx, change, machine)
+}
+
+func completedTransitionContextError(ctx context.Context, change transitionChange, machine domain.Machine) error {
+	ctxErr := ctx.Err()
+	if ctxErr == nil {
+		return nil
+	}
+
+	code := diagnostic.CodeUnavailable
+	timing := "was canceled"
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		code = diagnostic.CodeTimeout
+		timing = "timed out"
+	}
+
+	summary := "machine transition completed after the operation " + timing
+	hint := "inspect the machine before issuing another lifecycle operation"
+	switch change.operation {
+	case operationStop, operationKill:
+		summary = "machine stopped after the operation " + timing
+		hint = fmt.Sprintf("run 'vm start %s' if the machine should be running", machine.Name)
+	case operationFreeze:
+		summary = "machine froze after the operation " + timing
+		hint = fmt.Sprintf("run 'vm unfreeze %s' if the machine should be running", machine.Name)
+	case operationUnfreeze:
+		summary = "machine resumed after the operation " + timing
+		hint = fmt.Sprintf("run 'vm freeze %s' if the machine should remain frozen", machine.Name)
+	}
+
+	return &diagnostic.Error{
+		Code: code, Summary: summary,
+		Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(change.target.ResultState)}},
+		Hint:   hint, Cause: ctxErr,
+	}
 }
 
 func withContextError(err error, ctx context.Context) error {
@@ -339,12 +373,12 @@ func (s transitionService) executeKill(ctx context.Context, change transitionCha
 	if err != nil {
 		observed, observeErr := s.Store.Resolve(finalizeCtx, machine.ID)
 		if observeErr == nil && transitionStateApplied(observed, change) {
-			return observed, ctx.Err()
+			return observed, completedTransitionContextError(ctx, change, machine)
 		}
 		finalizeErr := &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: diagnostic.WithRelated(err, observeErr)}
 		return domain.Machine{}, withContextError(finalizeErr, ctx)
 	}
-	return updated, ctx.Err()
+	return updated, completedTransitionContextError(ctx, change, machine)
 }
 
 func runtimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {
@@ -371,12 +405,12 @@ func (s transitionService) executeFreeze(ctx context.Context, change transitionC
 	if err != nil {
 		observed, observeErr := s.Store.Resolve(finalizeCtx, machine.ID)
 		if observeErr == nil && transitionStateApplied(observed, change) {
-			return observed, ctx.Err()
+			return observed, completedTransitionContextError(ctx, change, machine)
 		}
 		finalizeErr := runtimeDisagreement(machine.Name, "freeze", "running", "frozen", diagnostic.WithRelated(err, observeErr))
 		return domain.Machine{}, withContextError(finalizeErr, ctx)
 	}
-	return updated, ctx.Err()
+	return updated, completedTransitionContextError(ctx, change, machine)
 }
 
 func (s transitionService) executeUnfreeze(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
@@ -395,12 +429,12 @@ func (s transitionService) executeUnfreeze(ctx context.Context, change transitio
 	if err != nil {
 		observed, observeErr := s.Store.Resolve(finalizeCtx, machine.ID)
 		if observeErr == nil && transitionStateApplied(observed, change) {
-			return observed, ctx.Err()
+			return observed, completedTransitionContextError(ctx, change, machine)
 		}
 		finalizeErr := runtimeDisagreement(machine.Name, "resume", "frozen", "running", diagnostic.WithRelated(err, observeErr))
 		return domain.Machine{}, withContextError(finalizeErr, ctx)
 	}
-	return updated, ctx.Err()
+	return updated, completedTransitionContextError(ctx, change, machine)
 }
 
 func transitionStateApplied(machine domain.Machine, change transitionChange) bool {

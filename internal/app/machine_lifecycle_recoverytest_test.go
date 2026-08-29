@@ -107,8 +107,15 @@ func TestMachineStartRecoversRestartWhoseShutdownCompletesAtDeadline(t *testing.
 	restartCtx, cancelRestart := context.WithTimeout(t.Context(), recoverymatrix.DefaultAttemptTimeout)
 	_, restartErr := fixture.service.Restart(restartCtx, RestartMachineRequest{Target: restartRecoveryMachineID})
 	cancelRestart()
+	want := "machine stopped after the operation timed out\n" +
+		"  machine: node\n" +
+		"  saved state: stopped\n" +
+		"  hint: run 'vm start node' if the machine should be running"
 	if !errors.Is(restartErr, context.DeadlineExceeded) {
 		t.Fatalf("Restart() error = %v, want context deadline exceeded", restartErr)
+	}
+	if restartErr.Error() != want {
+		t.Fatalf("Restart() error = %q, want %q", restartErr, want)
 	}
 	if err := fixture.scripted.VerifyResponsesConsumed(); err != nil {
 		t.Fatal(err)
