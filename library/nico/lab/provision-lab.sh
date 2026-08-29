@@ -49,6 +49,17 @@ token=$(
   echo "Keycloak returned an empty NICo REST token" >&2
   exit 1
 }
+
+# The REST API initializes its accepted JWT issuers from Keycloak's JWKS. On a
+# portable VM boot, its pods can become ready before Keycloak is listening and
+# permanently skip that issuer. A successfully minted token is our Keycloak
+# readiness boundary; replace the REST pods after it so they initialize with
+# the live issuer before the token is used.
+"$kubectl" --kubeconfig "$kubeconfig" rollout restart \
+  deployment/nico-rest-api -n nico-rest >/dev/null
+"$kubectl" --kubeconfig "$kubeconfig" rollout status \
+  deployment/nico-rest-api -n nico-rest --timeout=15m
+
 printf '%s' "$token" |
   NICO_REST_TOKEN_FILE=- \
   NICO_REST_URL="http://$rest_ip:8388/v2/org/ncx/nico" \

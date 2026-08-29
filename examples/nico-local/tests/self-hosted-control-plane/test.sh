@@ -166,6 +166,11 @@ grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
   "$lab_dir/finalize.sh"
 grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
   "$lab_dir/finalize.sh"
+grep -Fq 'rollout restart \' "$lab_dir/provision-lab.sh"
+grep -Fq 'deployment/nico-rest-api -n nico-rest >/dev/null' \
+  "$lab_dir/provision-lab.sh"
+grep -Fq 'deployment/nico-rest-api -n nico-rest --timeout=15m' \
+  "$lab_dir/provision-lab.sh"
 
 for assignment in \
   'NICO_ADMIN_MAC:' \
@@ -181,6 +186,20 @@ grep -Fq ': "${NICO_FABRIC_MAC:?NICO_FABRIC_MAC is required}"' \
 grep -Fq ': "${NICO_ADMIN_ADDRESS:?NICO_ADMIN_ADDRESS is required}"' \
   "$nico_dir/configure-runtime.sh"
 grep -Fq 'mtu=${NICO_NETWORK_MTU:-1500}' "$nico_dir/configure-runtime.sh"
+grep -Fq 'After=cloud-init-network.service' \
+  "$nico_dir/configure-runtime.service"
+grep -Fq 'Before=snap.microk8s.daemon-kubelite.service' \
+  "$nico_dir/configure-runtime.service"
+grep -Fq 'ExecStart=/usr/local/libexec/vm-nico-configure-runtime' \
+  "$nico_dir/configure-runtime.service"
+grep -Fq 'systemctl enable vm-nico-configure-runtime.service' \
+  "$nico_dir/provision.sh"
+for image_file in "$nico_dir/Image.pkr.hcl" "$lab_dir/Image.pkr.hcl"; do
+  grep -Fq "ip -d link show dev nico-vm-admin | grep -q ' bridge '" \
+    "$image_file"
+  grep -Fq "ip -d link show dev nico-vm-fabric | grep -q ' bridge '" \
+    "$image_file"
+done
 
 for layer_dir in "$deps_dir" "$images_dir" "$nico_dir" "$lab_dir"; do
   grep -Fq 'disk_discard         = "unmap"' "$layer_dir/Image.pkr.hcl"
@@ -229,6 +248,20 @@ grep -Fq 'f /dev/mst/mt41692_pciconf0 0600 root root -' \
 grep -Fq 'sudo /snap/bin/microk8s kubectl' "$example_dir/guest-kubectl.sh"
 grep -Fq '/usr/local/libexec/nico-local-oci-append \' \
   "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$context_dir/usr/local/bin"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$context_dir/usr/local/bin/nico-local-tftpd"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+if grep -Fq '"$context_dir/nico-local-tftpd"' \
+    "$lab_dir/build-pxe-artifacts.sh"; then
+  printf 'NICo-local TFTP binary is not installed at its pod command path\n' >&2
+  exit 1
+fi
+grep -Fq 'convert_attempts=3' "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'for attempt in $(seq 1 "$convert_attempts")' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'Image conversion failed after $convert_attempts attempts' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
 if grep -Fq 'docker buildx build --platform linux/amd64 --push' \
     "$lab_dir/build-pxe-artifacts.sh"; then
   printf 'NICo-local PXE artifacts must reuse registry layers without pulling NICo Core\n' >&2

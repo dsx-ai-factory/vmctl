@@ -39,6 +39,16 @@ item when the workaround is no longer required.
   remained alive as PIDs 2779059 and 2779084 even though their records were no
   longer visible to `vm network list`; forgotten-runtime recovery must clean
   the associated owned network processes as well.
+- A clean NICo-local acceptance run reproduced the same ownership gap through
+  normal guest BMC control, without interrupting stack creation. Three DPUs
+  completed PXE imaging and the power broker launched their installed disks,
+  but each machine record retained its pre-PXE process identity. Reconciliation
+  then rejected the first stale DPU record and blocked every CLI operation in
+  the state directory, including `vm shell` for unrelated healthy machines and
+  the example's normal cleanup. Track the core fix in vmctl issue 55. BMC power
+  operations must durably publish their replacement runtime identity before
+  reporting success, and one ambiguous machine must not prevent inspecting or
+  recovering unrelated machines.
 
 ## NICo image compatibility rewrites
 
@@ -108,13 +118,15 @@ item when the workaround is no longer required.
   pull the retained mock image without enabling privileged pod forwarding.
   Give the lab topology a supported routing or registry-endpoint contract so
   this proxy can be removed.
-- One of three simultaneous ARM64 PXE installs lost its remote qcow stream
-  after writing only part of the target disk. The imager exited back to its
-  live environment and required a new VM start to retry the network boot;
-  there is no bounded whole-install retry or explicit terminal marker for the
-  surrounding acceptance test. Make qcow installation retry safely from a
-  clean target and expose success or failure through a machine-readable PXE
-  status boundary.
+- Simultaneous ARM64 PXE installs can lose their remote qcow range streams
+  after writing only part of the target disk. The resulting disk may be
+  recognizable enough for firmware to boot but fail its root-filesystem check
+  in the initramfs, preventing another network-boot attempt. The lab imager now
+  retries the complete non-sparse conversion up to three times before touching
+  the partition table, so each attempt overwrites the entire target. NICo's
+  imager should own this recovery and expose success or terminal failure
+  through a machine-readable PXE status boundary rather than leaving the
+  surrounding acceptance test to infer progress from SSH.
 - `NICO_LOCAL_REUSE_IMAGES` is currently all-or-nothing. After an interrupted
   run it can skip missing downstream BMC/DPU images, while disabling it repeats
   the complete Ubuntu and NICo library chain. Add an image-aware resume mode
@@ -147,3 +159,26 @@ item when the workaround is no longer required.
   process-boundary failures from the retained `qemu-repro-main` worktree. Limit
   these walkers to the current Go module or skip any nested directory that owns
   a `.git` file or directory.
+- The NICo control-plane runtime bridges were originally created only by the
+  cloud-init per-instance hook. A stop/start of the same VM correctly skipped
+  that hook, so MicroK8s recovered without `nico-vm-admin` or `nico-vm-fabric`
+  and the readiness probe returned a false positive. The reusable NICo layer
+  now installs a boot-time networking service and requires both bridges in its
+  readiness probe. Keep future runtime-only host state out of per-instance
+  initialization, and add an explicit second-boot check when introducing it.
+- The fourth-layer PXE artifact composer originally added the local TFTP
+  executable at the container image root even though the patched NICo pod runs
+  `/usr/local/bin/nico-local-tftpd`. Image construction succeeded because it
+  validated only the EFI and DPU payloads; the end-to-end pod then failed with
+  `RunContainerError`. The lab now writes the binary at its runtime command
+  path and checks that composition contract statically. Prefer a NICo-owned PXE
+  artifact image whose build includes a runnable-container smoke test before
+  the control-plane image is captured.
+- After a portable control-plane boot, all three `nico-rest-api` pods became
+  ready before Keycloak accepted connections. Their one-time JWKS fetch failed,
+  they permanently skipped the Keycloak JWT issuer, and subsequently rejected
+  a valid client-credentials token with HTTP 401 and `No processor found for
+  token issuer`. The fourth-layer lab preparation now treats successfully
+  minting a token as the Keycloak readiness boundary, then restarts and waits
+  for the REST API before using that token. NICo REST should retry the JWKS
+  fetch or keep the pod unready until every configured issuer is usable.

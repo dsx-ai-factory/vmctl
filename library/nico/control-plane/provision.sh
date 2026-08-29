@@ -47,6 +47,8 @@ python3 /tmp/nico-prepare-core-values \
 
 install -m 0755 /tmp/vm-nico-configure-runtime \
   /usr/local/libexec/vm-nico-configure-runtime
+install -m 0644 /tmp/vm-nico-configure-runtime.service \
+  /etc/systemd/system/vm-nico-configure-runtime.service
 install -m 0755 /tmp/vm-nico-prepare-certificate-refresh \
   /usr/local/libexec/vm-nico-prepare-certificate-refresh
 install -m 0755 /tmp/vm-nico-refresh-certificates \
@@ -56,6 +58,7 @@ install -m 0755 /tmp/vm-nico-unseal-vault \
 install -m 0644 /tmp/vm-nico-vault-unseal.service \
   /etc/systemd/system/vm-nico-vault-unseal.service
 systemctl enable vm-nico-vault-unseal.service
+systemctl enable vm-nico-configure-runtime.service
 
 mv /usr/local/libexec/vm-first-boot \
   /usr/local/libexec/vm-nico-deps-first-boot
