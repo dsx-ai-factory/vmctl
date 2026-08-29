@@ -26,23 +26,21 @@ variable "vm_ssh_private_key_file" {
 }
 
 variable "nico_forge_root_ca" {
-  type    = string
-  default = "../../../../infra-controller-dante-lab/dev/certs/forge_developer_local_only_root_cert_pem"
+  type = string
 }
 
 variable "nico_scout_binary" {
-  type    = string
-  default = "../../../../infra-controller-dante-lab/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
+  type = string
 }
 
 variable "nico_dpu_agent_image" {
   type    = string
-  default = "10.0.2.2:5000/nico/forge-dpu-agent:nico-local"
+  default = "192.168.49.250:32000/nico/forge-dpu-agent:nico-local"
 }
 
 variable "nico_dhcp_server_image" {
   type    = string
-  default = "10.0.2.2:5000/nico/forge-dhcp-server:nico-local"
+  default = "192.168.49.250:32000/nico/forge-dhcp-server:nico-local"
 }
 
 variable "vm_parent_url" { type = string }

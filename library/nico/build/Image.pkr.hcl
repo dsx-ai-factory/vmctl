@@ -95,6 +95,16 @@ build {
     destination = "/tmp/helm"
   }
 
+  provisioner "file" {
+    source      = "prepare-certificate-refresh.sh"
+    destination = "/tmp/vm-nico-prepare-certificate-refresh"
+  }
+
+  provisioner "file" {
+    source      = "refresh-certificates.sh"
+    destination = "/tmp/vm-nico-refresh-certificates"
+  }
+
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../provision.sh"

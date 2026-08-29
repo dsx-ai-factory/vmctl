@@ -40,6 +40,12 @@ timeout --foreground 900 "$microk8s" kubectl wait \
 "$microk8s" kubectl rollout status deployment/coredns \
   -n kube-system --timeout=900s
 
+# Derived images can stage the build-time certificate fingerprints before
+# publication. On their first runtime boot, rotate only those staged
+# certificates after the final network identity exists. This is a no-op for
+# the reusable parent and on every ordinary restart.
+/usr/local/libexec/vm-nico-refresh-certificates
+
 usermod -a -G microk8s vm
 install -d -o vm -g vm -m 0700 /home/vm/.kube
 kubeconfig=$(mktemp /home/vm/.kube/.config.XXXXXX)

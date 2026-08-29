@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.1"
+name: nico-local
+
+images:
+  nico-local/control-plane:
+    build: control-plane
+
+networks:
+  bmc-admin:
+    mtu: 1500
+  fabric:
+    mtu: 1500
+
+vms:
+  nico-local-nico:
+    image: nico-local/control-plane
+    nics:
+      - network: bmc-admin
+        mac: "02:00:00:00:00:01"
+      - network: fabric
+        mac: "02:00:00:00:00:02"
+    allow_egress: true
+    env:
+      NICO_MICROK8S_CHANNEL:
+        value: 1.32/stable
+    wait_ready: true
+    ready_timeout: 45m

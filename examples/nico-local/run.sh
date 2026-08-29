@@ -1,117 +1,102 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-set -eu
+set -euo pipefail
 
-example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
-VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
-KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
-KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
-. "$repo_root/library/bmc/bmc-mock/source.env"
-BMC_MOCK_SHORT_COMMIT=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
-NICO_LOCAL_BMC_TAG=${NICO_LOCAL_BMC_TAG:-nico-local-$BMC_MOCK_SHORT_COMMIT-vm$BMC_MOCK_DOWNSTREAM_REVISION}
-NICO_LOCAL_DPU_AGENT_TAG=${NICO_LOCAL_DPU_AGENT_TAG:-nico-local}
-NICO_LOCAL_DHCP_SERVER_TAG=${NICO_LOCAL_DHCP_SERVER_TAG:-nico-local}
-export NICO_LOCAL_BMC_TAG
-export NICO_LOCAL_BMC_IMAGE=${NICO_LOCAL_BMC_IMAGE:-10.0.2.2:5000/nico/bmc-mock:$NICO_LOCAL_BMC_TAG}
-export NICO_LOCAL_DPU_AGENT_IMAGE=${NICO_LOCAL_DPU_AGENT_IMAGE:-10.0.2.2:5000/nico/forge-dpu-agent:$NICO_LOCAL_DPU_AGENT_TAG}
-export NICO_LOCAL_DHCP_SERVER_IMAGE=${NICO_LOCAL_DHCP_SERVER_IMAGE:-10.0.2.2:5000/nico/forge-dhcp-server:$NICO_LOCAL_DHCP_SERVER_TAG}
-export PKR_VAR_nico_bmc_image="$NICO_LOCAL_BMC_IMAGE"
-export PKR_VAR_nico_dpu_agent_image="$NICO_LOCAL_DPU_AGENT_IMAGE"
-export PKR_VAR_nico_dhcp_server_image="$NICO_LOCAL_DHCP_SERVER_IMAGE"
-
-registry_has_architecture() {
-  repository=$1
-  tag=$2
-  architecture=$3
-  curl -fsS \
-    -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
-    "http://127.0.0.1:5000/v2/$repository/manifests/$tag" 2>/dev/null |
-    jq -e --arg architecture "$architecture" \
-      'any(.manifests[]?; .platform.architecture == $architecture)' >/dev/null
-}
-
-[ "$#" -eq 1 ] || {
-  echo "usage: $0 /path/to/infra-controller" >&2
+[[ "$#" -eq 0 ]] || {
+  echo "usage: $0" >&2
   exit 2
 }
-infra_source=$(CDPATH= cd -- "$1" && pwd)
+
+example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+repo_root=$(cd -- "$example_dir/../.." && pwd)
+VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
+STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
+reuse_images=${NICO_LOCAL_REUSE_IMAGES:-false}
+control_plane=nico-local-nico
+registry=192.168.49.250:32000/nico
+
+[[ -x "$VM_BIN" ]] || {
+  echo "repository-built vm is missing: $VM_BIN" >&2
+  exit 1
+}
+case "$reuse_images" in
+  true|false) ;;
+  *) echo "NICO_LOCAL_REUSE_IMAGES must be true or false" >&2; exit 2 ;;
+esac
+
+"$VM_BIN" setup
+
+if [[ "$reuse_images" == false ]]; then
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t library/ubuntu-26.04-amd64 "$repo_root/library/roots/ubuntu-26.04-amd64"
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t library/nico "$repo_root/library/nico"
+  "$VM_BIN" --state-dir "$STATE_DIR" stack build \
+    -f "$example_dir/control-plane.vm.yaml"
+fi
+"$VM_BIN" --state-dir "$STATE_DIR" stack up \
+  -f "$example_dir/control-plane.vm.yaml"
 
 input_dir=${NICO_LOCAL_INPUT_DIR:-$STATE_DIR/nico-local-inputs}
 install -d -m 0700 "$input_dir"
-
-# The live site root is generated during NICo deployment. A source-tree
-# development CA can have the same subject with a different key, allowing
-# registration while breaking the agent's authenticated follow-up connection.
-# Bake the exact public trust anchor used by the running site.
-site_root="$input_dir/forge-root.pem"
-site_root_tmp=$(mktemp "$input_dir/.forge-root.XXXXXX")
-trap 'rm -f "$site_root_tmp"' EXIT HUP INT TERM
-"$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" -n cert-manager get secret site-root \
-  -o 'go-template={{index .data "tls.crt" | base64decode}}' >"$site_root_tmp"
-openssl x509 -in "$site_root_tmp" -checkend 0 -noout
-chmod 0600 "$site_root_tmp"
-mv -f "$site_root_tmp" "$site_root"
-trap - EXIT HUP INT TERM
-
-"$example_dir/build-arm64-nico.sh" "$infra_source"
-
-export PKR_VAR_nico_forge_root_ca="$site_root"
-export PKR_VAR_nico_scout_binary="$infra_source/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout"
-
-[ -x "$PKR_VAR_nico_scout_binary" ] || {
-  echo "required ARM64 NICo Scout binary is missing: $PKR_VAR_nico_scout_binary" >&2
-  exit 1
+site_root=$(mktemp "$input_dir/.forge-root.XXXXXX.pem")
+scout_binary=$(mktemp "$input_dir/.forge-scout.XXXXXX")
+cleanup_inputs() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  for path in "$site_root" "$scout_binary"; do
+    case "$path" in
+      "$input_dir"/.forge-root.*.pem|"$input_dir"/.forge-scout.*) rm -f -- "$path" ;;
+      *) echo "refusing unsafe NICo input cleanup: $path" >&2 ;;
+    esac
+  done
+  exit "$status"
 }
+trap cleanup_inputs EXIT HUP INT TERM
 
-# The host lifecycle adapter remains outside the in-tree NVUE/flint shims.
-# Require its owner to provide explicit build inputs instead of silently
-# reaching into the slimmed product checkout.
-: "${PKR_VAR_nico_host_discovery_binary:?set PKR_VAR_nico_host_discovery_binary to the x86_64 host lifecycle adapter}"
-: "${PKR_VAR_nico_host_discovery_service:?set PKR_VAR_nico_host_discovery_service to its systemd unit}"
-[ -f "$PKR_VAR_nico_forge_root_ca" ] || {
-  echo "live NICo Forge root CA is missing: $PKR_VAR_nico_forge_root_ca" >&2
-  exit 1
-}
+"$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+  sudo /snap/bin/microk8s kubectl -n cert-manager get secret site-root \
+    -o 'go-template={{index .data "tls.crt" | base64decode}}' >"$site_root"
+"$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+  sudo cat /usr/share/nico-local/forge-scout >"$scout_binary"
+[[ -s "$site_root" ]] || { echo "NICo site root exported empty" >&2; exit 1; }
+[[ -s "$scout_binary" ]] || { echo "NICo Scout export is empty" >&2; exit 1; }
+chmod 0600 "$site_root"
+chmod 0700 "$scout_binary"
 
-if ! curl -fsS \
-  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
-  "http://127.0.0.1:5000/v2/nico/bmc-mock/manifests/$NICO_LOCAL_BMC_TAG" >/dev/null 2>&1; then
-  "$example_dir/build-bmc-mock.sh"
-fi
+export PKR_VAR_nico_forge_root_ca=$site_root
+export PKR_VAR_nico_scout_binary=$scout_binary
+export PKR_VAR_nico_bmc_image="$registry/bmc-mock:nico-local"
+export PKR_VAR_nico_dpu_agent_image="$registry/forge-dpu-agent:nico-local"
+export PKR_VAR_nico_dhcp_server_image="$registry/forge-dhcp-server:nico-local"
 
-if ! registry_has_architecture nico/forge-dhcp-server "$NICO_LOCAL_DHCP_SERVER_TAG" arm64; then
-  NICO_LOCAL_DHCP_SERVER_BUILD_IMAGE="localhost:5000/nico/forge-dhcp-server:$NICO_LOCAL_DHCP_SERVER_TAG" \
-    "$example_dir/build-dhcp-server.sh" "$infra_source"
-fi
-
-if ! registry_has_architecture nico/forge-dpu-agent "$NICO_LOCAL_DPU_AGENT_TAG" arm64; then
-  NICO_LOCAL_DPU_AGENT_BUILD_IMAGE="localhost:5000/nico/forge-dpu-agent:$NICO_LOCAL_DPU_AGENT_TAG" \
-    "$example_dir/build-dpu-agent.sh" "$infra_source"
+if [[ "$reuse_images" == false ]]; then
+  "$repo_root/library/bmc/build-inputs.sh"
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t library/bmc "$repo_root/library/bmc"
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t library/ubuntu-26.04-arm64 "$repo_root/library/roots/ubuntu-26.04-arm64"
+  "$repo_root/library/dpu/build-inputs.sh"
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t library/dpu "$repo_root/library/dpu"
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t nico-local/dpu-os "$example_dir/dpu"
+  "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
 fi
 
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" \
-  "$example_dir/start-power-controller.sh"
-"$VM_BIN" --state-dir "$STATE_DIR" image build -t library/ubuntu-26.04-amd64 \
-  "$repo_root/library/roots/ubuntu-26.04-amd64"
-"$VM_BIN" --state-dir "$STATE_DIR" image build -t library/bmc \
-  "$repo_root/library/bmc"
-"$VM_BIN" --state-dir "$STATE_DIR" image build -t library/ubuntu-26.04-arm64 \
-  "$repo_root/library/roots/ubuntu-26.04-arm64"
-"$VM_BIN" --state-dir "$STATE_DIR" image build -t library/dpu \
-  "$repo_root/library/dpu"
-"$VM_BIN" --state-dir "$STATE_DIR" image build -t nico-local/dpu-os \
-  "$example_dir/dpu"
-"$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
-"$example_dir/build-pxe-artifacts.sh" "$infra_source"
-"$VM_BIN" --state-dir "$STATE_DIR" stack up -f "$example_dir/vm.yaml"
-VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/export-networks.sh"
+  "$example_dir/build-pxe-artifacts.sh"
+"$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+  sudo /usr/share/nico-local/provision-lab.sh
 
-if ! "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" get crd network-attachment-definitions.k8s.cni.cncf.io >/dev/null 2>&1; then
-  sudo microk8s enable multus
-fi
-KUBECTL_BIN="$KUBECTL_BIN" KUBECONFIG="$KUBECONFIG" "$example_dir/attach-nico.sh"
-VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" KUBECTL_BIN="$KUBECTL_BIN" KUBECONFIG="$KUBECONFIG" "$example_dir/verify.sh"
+VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" \
+  "$example_dir/start-power-controller.sh"
+"$VM_BIN" --state-dir "$STATE_DIR" stack up -f "$example_dir/vm.yaml"
+VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" \
+KUBECTL_BIN="$example_dir/guest-kubectl.sh" KUBECONFIG=/dev/null \
+  "$example_dir/verify.sh"
+
+trap - EXIT HUP INT TERM
+cleanup_inputs
