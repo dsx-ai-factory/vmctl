@@ -4,8 +4,8 @@
 
 set -eu
 
-example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-dhcp_image=${NICO_LOCAL_DHCP_SERVER_BUILD_IMAGE:-localhost:5000/nico/forge-dhcp-server:nico-local}
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+dhcp_image=${NICO_DHCP_SERVER_BUILD_IMAGE:?NICO_DHCP_SERVER_BUILD_IMAGE is required}
 
 [ "$#" -eq 1 ] || {
   echo "usage: $0 /path/to/infra-controller" >&2
@@ -19,7 +19,7 @@ binary=$infra_source/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-
 }
 
 docker buildx build --platform linux/arm64 --target dhcp-server --push \
-  --file "$example_dir/arm64-services.Dockerfile" \
+  --file "$script_dir/arm64-services.Dockerfile" \
   --tag "$dhcp_image" "$infra_source"
 
 printf '%s\n' "$dhcp_image"

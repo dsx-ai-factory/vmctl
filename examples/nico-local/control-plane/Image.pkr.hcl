@@ -25,21 +25,6 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
-variable "nico_repository" {
-  type    = string
-  default = "https://github.com/NVIDIA/infra-controller.git"
-}
-
-variable "nico_branch" {
-  type    = string
-  default = "main"
-}
-
-variable "nico_image_tag" {
-  type    = string
-  default = "nico-local"
-}
-
 variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
@@ -57,12 +42,12 @@ source "qemu" "control_plane" {
   disk_size            = "220G"
   output_directory     = "output/control-plane"
   vm_name              = "control-plane.qcow2"
-  memory               = 24576
-  cpus                 = 8
+  memory               = 8192
+  cpus                 = 4
   cpu_model            = "max"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
-  ssh_timeout          = "45m"
+  ssh_timeout          = "30m"
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
@@ -76,6 +61,12 @@ source "qemu" "control_plane" {
           sudo: ALL=(ALL) NOPASSWD:ALL
           ssh_authorized_keys:
             - ${var.vm_ssh_authorized_key}
+      write_files:
+        - path: /etc/vm/environment
+          owner: root:root
+          permissions: '0600'
+          content: |
+            NICO_CONFIGURE_RUNTIME=false
       disable_root: true
       ssh_pwauth: false
     CLOUD
@@ -84,60 +75,6 @@ source "qemu" "control_plane" {
 
 build {
   sources = ["source.qemu.control_plane"]
-
-  provisioner "file" {
-    destination = "/tmp/nico-local-build-defaults"
-    content     = <<-ENVIRONMENT
-      NICO_REPOSITORY='${var.nico_repository}'
-      NICO_BRANCH='${var.nico_branch}'
-      NICO_IMAGE_TAG='${var.nico_image_tag}'
-    ENVIRONMENT
-  }
-
-  provisioner "file" {
-    source      = "first-boot.sh"
-    destination = "/tmp/nico-local-first-boot"
-  }
-
-  provisioner "file" {
-    source      = "prepare-runtime.sh"
-    destination = "/tmp/nico-local-prepare-runtime"
-  }
-
-  provisioner "file" {
-    source      = "unseal-vault.sh"
-    destination = "/tmp/nico-local-unseal-vault"
-  }
-
-  provisioner "file" {
-    source      = "vault-unseal.service"
-    destination = "/tmp/nico-local-vault-unseal.service"
-  }
-
-  provisioner "file" {
-    source      = "metallb-config.yaml"
-    destination = "/tmp/nico-local-metallb-config"
-  }
-
-  provisioner "file" {
-    source      = "prepare-core-values.py"
-    destination = "/tmp/nico-local-prepare-core-values"
-  }
-
-  provisioner "file" {
-    source      = "prepare-prereqs-values.py"
-    destination = "/tmp/nico-local-prepare-prereqs-values"
-  }
-
-  provisioner "file" {
-    source      = "prepare-keycloak.py"
-    destination = "/tmp/nico-local-prepare-keycloak"
-  }
-
-  provisioner "file" {
-    source      = "unbound.Dockerfile"
-    destination = "/tmp/nico-local-unbound-Dockerfile"
-  }
 
   provisioner "file" {
     source      = "build-pxe-artifacts.sh"
@@ -202,41 +139,6 @@ build {
   provisioner "file" {
     source      = "../k8s/pxe-patch.json"
     destination = "/tmp/nico-local-pxe-patch.json"
-  }
-
-  provisioner "file" {
-    source      = "../build-arm64-nico.sh"
-    destination = "/tmp/nico-local-build-arm64"
-  }
-
-  provisioner "file" {
-    source      = "../../../library/bmc/bmc-mock/build.sh"
-    destination = "/tmp/nico-local-bmc-mock-build"
-  }
-
-  provisioner "file" {
-    source      = "../../../library/bmc/bmc-mock/source.env"
-    destination = "/tmp/nico-local-bmc-mock-source.env"
-  }
-
-  provisioner "file" {
-    source      = "../../../library/bmc/bmc-mock/configurable-dpu-firmware.patch"
-    destination = "/tmp/nico-local-bmc-mock-configurable-dpu-firmware.patch"
-  }
-
-  provisioner "file" {
-    source      = "../build-dhcp-server.sh"
-    destination = "/tmp/nico-local-build-dhcp-server"
-  }
-
-  provisioner "file" {
-    source      = "../build-dpu-agent.sh"
-    destination = "/tmp/nico-local-build-dpu-agent"
-  }
-
-  provisioner "file" {
-    source      = "../arm64-services.Dockerfile"
-    destination = "/tmp/arm64-services.Dockerfile"
   }
 
   provisioner "shell" {

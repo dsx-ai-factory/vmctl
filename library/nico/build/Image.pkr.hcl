@@ -12,8 +12,8 @@ packer {
 }
 
 locals {
-	vm_name = "library/nico"
-  vm_from = "library/ubuntu-26.04-amd64"
+  vm_name = "library/nico"
+  vm_from = "library/nico-images"
 }
 
 variable "vm_ssh_authorized_key" {
@@ -26,35 +26,33 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
-variable "microk8s_channel" {
-  type    = string
-  default = "1.32/stable"
-}
-
 variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
 source "qemu" "nico" {
-  iso_url      = var.vm_parent_url
-  iso_checksum = var.vm_parent_checksum
-  disk_image   = true
-  headless     = true
-  format       = "qcow2"
-  use_backing_file = true
-  skip_compaction  = true
-  disk_size        = "150G"
-  output_directory = "output/nico"
-  vm_name           = "nico.qcow2"
-  memory            = 4096
-  cpus              = 2
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
+  disk_image           = true
+  headless             = true
+  format               = "qcow2"
+  use_backing_file     = true
+  skip_compaction      = true
+  disk_discard         = "unmap"
+  disk_detect_zeroes   = "unmap"
+  disk_size            = "220G"
+  output_directory     = "output/nico"
+  vm_name              = "nico.qcow2"
+  memory               = 24576
+  cpus                 = 8
+  cpu_model            = "max"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
-  ssh_timeout          = "20m"
+  ssh_timeout          = "45m"
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
-    "meta-data" = "instance-id: vm-library-nico\nlocal-hostname: nico\n"
+    "meta-data" = "instance-id: vm-library-nico\nlocal-hostname: nico-control-plane\n"
     "user-data" = <<-CLOUD
       #cloud-config
       users:
@@ -74,35 +72,53 @@ build {
   sources = ["source.qemu.nico"]
 
   provisioner "file" {
-    destination = "/tmp/nico-microk8s-defaults"
-    content     = <<-ENVIRONMENT
-      NICO_MICROK8S_CHANNEL='${var.microk8s_channel}'
-    ENVIRONMENT
-  }
-
-  provisioner "file" {
     source      = "../first-boot.sh"
-    destination = "/tmp/vm-first-boot"
+    destination = "/tmp/vm-nico-first-boot"
   }
 
   provisioner "file" {
-    source      = "../kubectl.sh"
-    destination = "/tmp/kubectl"
+    source      = "../configure-runtime.sh"
+    destination = "/tmp/vm-nico-configure-runtime"
   }
 
   provisioner "file" {
-    source      = "../helm.sh"
-    destination = "/tmp/helm"
-  }
-
-  provisioner "file" {
-    source      = "prepare-certificate-refresh.sh"
+    source      = "../prepare-certificate-refresh.sh"
     destination = "/tmp/vm-nico-prepare-certificate-refresh"
   }
 
   provisioner "file" {
-    source      = "refresh-certificates.sh"
+    source      = "../refresh-certificates.sh"
     destination = "/tmp/vm-nico-refresh-certificates"
+  }
+
+  provisioner "file" {
+    source      = "../unseal-vault.sh"
+    destination = "/tmp/vm-nico-unseal-vault"
+  }
+
+  provisioner "file" {
+    source      = "../vault-unseal.service"
+    destination = "/tmp/vm-nico-vault-unseal.service"
+  }
+
+  provisioner "file" {
+    source      = "../metallb-config.yaml"
+    destination = "/tmp/nico-metallb-config"
+  }
+
+  provisioner "file" {
+    source      = "../prepare-core-values.py"
+    destination = "/tmp/nico-prepare-core-values"
+  }
+
+  provisioner "file" {
+    source      = "../prepare-prereqs-values.py"
+    destination = "/tmp/nico-prepare-prereqs-values"
+  }
+
+  provisioner "file" {
+    source      = "../prepare-keycloak.py"
+    destination = "/tmp/nico-prepare-keycloak"
   }
 
   provisioner "shell" {
@@ -119,7 +135,7 @@ build {
       "vm.cpus"       = "8"
       "vm.memory_mib" = "16384"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -f /run/vm-nico-microk8s-ready; /snap/bin/microk8s status --wait-ready >/dev/null"], attempts = 100, interval = "20s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null"], attempts = 100, interval = "20s" } })
     }
   }
 }

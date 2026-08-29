@@ -1,0 +1,154 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+packer {
+  required_version = ">= 1.14.0"
+  required_plugins {
+    qemu = {
+      version = "= 1.1.5"
+      source  = "github.com/hashicorp/qemu"
+    }
+  }
+}
+
+locals {
+  vm_from = "library/nico-deps"
+}
+
+variable "vm_ssh_authorized_key" {
+  type      = string
+  sensitive = true
+}
+
+variable "vm_ssh_private_key_file" {
+  type      = string
+  sensitive = true
+}
+
+variable "nico_repository" {
+  type    = string
+  default = "https://github.com/NVIDIA/infra-controller.git"
+}
+
+variable "nico_branch" {
+  type    = string
+  default = "main"
+}
+
+variable "nico_image_tag" {
+  type    = string
+  default = "nico-local"
+}
+
+variable "vm_parent_url" { type = string }
+variable "vm_parent_checksum" { type = string }
+variable "vm_parent_virtual_size_bytes" { type = string }
+
+source "qemu" "nico_images" {
+  iso_url              = var.vm_parent_url
+  iso_checksum         = var.vm_parent_checksum
+  disk_image           = true
+  headless             = true
+  format               = "qcow2"
+  use_backing_file     = true
+  skip_compaction      = true
+  disk_discard         = "unmap"
+  disk_detect_zeroes   = "unmap"
+  disk_size            = "220G"
+  output_directory     = "output/nico-images"
+  vm_name              = "nico-images.qcow2"
+  memory               = 24576
+  cpus                 = 8
+  cpu_model            = "max"
+  ssh_username         = "vm"
+  ssh_private_key_file = var.vm_ssh_private_key_file
+  ssh_timeout          = "45m"
+  shutdown_command     = "sudo shutdown -P now"
+  cd_label             = "cidata"
+  cd_content = {
+    "meta-data" = "instance-id: vm-library-nico-images\nlocal-hostname: nico-control-plane\n"
+    "user-data" = <<-CLOUD
+      #cloud-config
+      users:
+        - name: vm
+          groups: [adm, sudo]
+          shell: /bin/bash
+          sudo: ALL=(ALL) NOPASSWD:ALL
+          ssh_authorized_keys:
+            - ${var.vm_ssh_authorized_key}
+      disable_root: true
+      ssh_pwauth: false
+    CLOUD
+  }
+}
+
+build {
+  sources = ["source.qemu.nico_images"]
+
+  provisioner "file" {
+    destination = "/tmp/nico-build-defaults"
+    content     = <<-ENVIRONMENT
+      NICO_REPOSITORY='${var.nico_repository}'
+      NICO_BRANCH='${var.nico_branch}'
+      NICO_IMAGE_TAG='${var.nico_image_tag}'
+    ENVIRONMENT
+  }
+
+  provisioner "file" {
+    source      = "build-arm64-nico.sh"
+    destination = "/tmp/nico-build-arm64"
+  }
+
+  provisioner "file" {
+    source      = "build-dhcp-server.sh"
+    destination = "/tmp/nico-build-dhcp-server"
+  }
+
+  provisioner "file" {
+    source      = "build-dpu-agent.sh"
+    destination = "/tmp/nico-build-dpu-agent"
+  }
+
+  provisioner "file" {
+    source      = "arm64-services.Dockerfile"
+    destination = "/tmp/arm64-services.Dockerfile"
+  }
+
+  provisioner "file" {
+    source      = "unbound.Dockerfile"
+    destination = "/tmp/nico-unbound.Dockerfile"
+  }
+
+  provisioner "file" {
+    source      = "../bmc/bmc-mock/build.sh"
+    destination = "/tmp/nico-bmc-mock-build"
+  }
+
+  provisioner "file" {
+    source      = "../bmc/bmc-mock/source.env"
+    destination = "/tmp/nico-bmc-mock-source.env"
+  }
+
+  provisioner "file" {
+    source      = "../bmc/bmc-mock/configurable-dpu-firmware.patch"
+    destination = "/tmp/nico-bmc-mock-configurable-dpu-firmware.patch"
+  }
+
+  provisioner "shell" {
+    execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
+    script          = "provision.sh"
+  }
+
+  post-processor "manifest" {
+    output = "packer-manifest.json"
+    custom_data = {
+      "vm.disk_path"  = "output/nico-images/nico-images.qcow2"
+      "vm.format"     = "qcow2"
+      "vm.arch"       = "x86_64"
+      "vm.cpus"       = "8"
+      "vm.memory_mib" = "16384"
+      "vm.ssh_user"   = "vm"
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -s /usr/share/nico/forge-scout; test -s /usr/share/nico/source-revision; curl --fail --silent http://localhost:32000/v2/ >/dev/null"] } })
+    }
+  }
+}

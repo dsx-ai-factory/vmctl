@@ -14,12 +14,12 @@ builder_image=${NICO_ARM64_BUILDER_IMAGE:-build-artifacts-container-cross-aarch6
 target_dir=$source_dir/target-arm64-local
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 release_dir=$target_dir/aarch64-unknown-linux-gnu/release
-build_version=${NICO_LOCAL_BUILD_VERSION:-v0.0.0-vm}
+build_version=${NICO_BUILD_VERSION:-v0.0.0-vm}
 
 case "$build_version" in
   v*) ;;
   *)
-    echo "NICO_LOCAL_BUILD_VERSION must begin with v: $build_version" >&2
+    echo "NICO_BUILD_VERSION must begin with v: $build_version" >&2
     exit 2
     ;;
 esac
