@@ -38,6 +38,7 @@ for relative in \
     go.mod \
     go.sum \
     library/.Just \
+    library/process-cleanup.sh \
     library/run-test.sh \
     library/roots/ubuntu-26.04-amd64/Image.pkr.hcl \
     library/roots/ubuntu-26.04-arm64/Image.pkr.hcl \
@@ -121,6 +122,20 @@ printf 'changed harness\n' >> "$fixture/library/run-test.sh"
   || fail 'a shared test-harness change did not alter an affected test fingerprint'
 [[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before_harness" ]] \
   || fail 'a shared test-harness change did not alter every test fingerprint'
+
+dhcp_before_cleanup=$(fingerprint image-fingerprint dhcp)
+dpu_before_cleanup=$(fingerprint image-fingerprint dpu)
+dhcp_test_before_cleanup=$(fingerprint test-fingerprint dhcp/leases)
+dpu_test_before_cleanup=$(fingerprint test-fingerprint dpu/services)
+printf 'changed process cleanup\n' >> "$fixture/library/process-cleanup.sh"
+[[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before_cleanup" ]] \
+  || fail 'a process-cleanup change altered an image fingerprint'
+[[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_cleanup" ]] \
+  || fail 'a process-cleanup change altered an unrelated image fingerprint'
+[[ "$(fingerprint test-fingerprint dhcp/leases)" != "$dhcp_test_before_cleanup" ]] \
+  || fail 'a process-cleanup change did not alter an affected test fingerprint'
+[[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before_cleanup" ]] \
+  || fail 'a process-cleanup change did not alter every test fingerprint'
 
 dhcp_before_builder=$(fingerprint image-fingerprint dhcp)
 dpu_before_builder=$(fingerprint image-fingerprint dpu)

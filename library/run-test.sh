@@ -8,6 +8,8 @@ readonly LIBRARY_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$LIBRARY_DIR/.." && pwd)"
 # shellcheck source=../integration/scripts/library-reference.sh
 . "$REPOSITORY_DIR/integration/scripts/library-reference.sh"
+# shellcheck source=process-cleanup.sh
+. "$LIBRARY_DIR/process-cleanup.sh"
 
 validate_image_checksums() {
   local template checksum_line checksum_count=0
@@ -261,7 +263,7 @@ print_qemu_failure_logs() {
   done
 }
 cleanup() {
-  local status=$? cleanup_status=0 wait_status=0 keep_failed=0
+  local status=$? cleanup_status=0 keep_failed=0
   trap - EXIT INT TERM
   if [[ "$status" != 0 ]]; then
     print_qemu_failure_logs || cleanup_status=1
@@ -278,30 +280,13 @@ cleanup() {
       cleanup_status=1
     fi
   fi
-  if [[ -n "$daemon_pid" ]] && kill -0 "$daemon_pid" 2>/dev/null; then
-    if kill "$daemon_pid" 2>/dev/null; then
-      wait "$daemon_pid" || wait_status=$?
-      case "$wait_status" in
-        0 | 143) ;;
-        *) printf 'Library test daemon exited with status %s during cleanup.\n' "$wait_status" >&2; cleanup_status=1 ;;
-      esac
-    else
-      printf 'Library test daemon could not be stopped.\n' >&2
-      cleanup_status=1
-    fi
+  if [[ -n "$daemon_pid" ]] \
+      && ! stop_library_test_process "$daemon_pid" 'Library test daemon'; then
+    cleanup_status=1
   fi
-  if [[ -n "$power_daemon_pid" ]] && kill -0 "$power_daemon_pid" 2>/dev/null; then
-    wait_status=0
-    if kill "$power_daemon_pid" 2>/dev/null; then
-      wait "$power_daemon_pid" || wait_status=$?
-      case "$wait_status" in
-        0 | 143) ;;
-        *) printf 'Library test power daemon exited with status %s during cleanup.\n' "$wait_status" >&2; cleanup_status=1 ;;
-      esac
-    else
-      printf 'Library test power daemon could not be stopped.\n' >&2
-      cleanup_status=1
-    fi
+  if [[ -n "$power_daemon_pid" ]] \
+      && ! stop_library_test_process "$power_daemon_pid" 'Library test power daemon'; then
+    cleanup_status=1
   fi
   if [[ "$keep_failed" == 0 ]] && ! rm -rf -- "$RUNTIME_DIR"; then
     printf 'Library test runtime directory could not be removed: %s\n' "$RUNTIME_DIR" >&2

@@ -200,6 +200,7 @@ test_fingerprint() {
   append_tree_files files "$directory"
   for file in \
       "$REPOSITORY_DIR/library/run-test.sh" \
+      "$REPOSITORY_DIR/library/process-cleanup.sh" \
       "$REPOSITORY_DIR/library/.Just" \
       "$REPOSITORY_DIR/Justfile" \
       "$REPOSITORY_DIR/scripts/library-ci.sh" \
