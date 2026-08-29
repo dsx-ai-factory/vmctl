@@ -11,20 +11,25 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 )
 
-// Scenario describes one retryable service operation over a fresh fixture.
-// Run must perform the same user operation on both the first attempt and the
-// clean retry. Verify compares the fixture's canonical state with the intended
-// converged outcome.
+const DefaultAttemptTimeout = time.Second
+
+// Scenario describes one recoverable service operation over a fresh fixture.
+// Run performs the operation under test. Recover performs the clean recovery
+// operation and defaults to Run. Verify compares the fixture's canonical state
+// with the intended converged outcome.
 type Scenario[Fixture any] struct {
-	New              func(*testing.T) Fixture
-	Run              func(context.Context, Fixture) error
-	Verify           func(*testing.T, Fixture)
-	AcceptRetryError func(error) bool
-	WantPlan         []string
+	New                 func(*testing.T) Fixture
+	Run                 func(context.Context, Fixture) error
+	Recover             func(context.Context, Fixture) error
+	Verify              func(*testing.T, Fixture)
+	AcceptRecoveryError func(error) bool
+	AttemptTimeout      time.Duration
+	WantPlan            []string
 }
 
 type scenarioCase struct {
@@ -34,17 +39,30 @@ type scenarioCase struct {
 }
 
 // Exercise discovers a successful action plan, injects before and after every
-// action, retries the identical operation, and verifies convergence. Actions
-// reached only by a failing path are recursively explored to depth three.
+// action, runs the configured recovery operation, and verifies convergence.
+// Actions reached only by a failing path are recursively explored to depth
+// three.
 func Exercise[Fixture any](t *testing.T, scenario Scenario[Fixture]) {
 	t.Helper()
 	if scenario.New == nil || scenario.Run == nil || scenario.Verify == nil {
 		t.Fatal("recovery scenario requires New, Run, and Verify")
 	}
 
+	recover := scenario.Recover
+	if recover == nil {
+		recover = scenario.Run
+	}
+	timeout := scenario.AttemptTimeout
+	if timeout == 0 {
+		timeout = DefaultAttemptTimeout
+	}
+	if timeout < 0 {
+		t.Fatal("recovery scenario attempt timeout must not be negative")
+	}
+
 	baseline := scenario.New(t)
 	discovery := NewRecorder()
-	if err := scenario.Run(action.WithController(t.Context(), discovery), baseline); err != nil {
+	if err := runAttempt(t.Context(), timeout, discovery, baseline, scenario.Run); err != nil {
 		t.Fatalf("discover successful action plan: %v; trace = %#v", err, discovery.Events())
 	}
 	scenario.Verify(t, baseline)
@@ -66,7 +84,7 @@ func Exercise[Fixture any](t *testing.T, scenario Scenario[Fixture]) {
 		t.Run(name, func(t *testing.T) {
 			fixture := scenario.New(t)
 			controller := NewPathInjector(current.path)
-			firstErr := scenario.Run(action.WithController(t.Context(), controller), fixture)
+			firstErr := runAttempt(t.Context(), timeout, controller, fixture, scenario.Run)
 			if firstErr != nil && !errors.Is(firstErr, ErrInjected) {
 				t.Fatalf("first attempt error = %v, want injected failure; trace = %#v", firstErr, controller.Events())
 			}
@@ -80,14 +98,20 @@ func Exercise[Fixture any](t *testing.T, scenario Scenario[Fixture]) {
 				t.Fatalf("recovery discovery exceeded maximum depth %d at actions %#v", MaximumDiscoveryDepth, gaps)
 			}
 
-			retry := NewRecorder()
-			if err := scenario.Run(action.WithController(t.Context(), retry), fixture); err != nil &&
-				(scenario.AcceptRetryError == nil || !scenario.AcceptRetryError(err)) {
-				t.Fatalf("retry operation: %v; first trace = %#v; retry trace = %#v", err, controller.Events(), retry.Events())
+			recovery := NewRecorder()
+			if err := runAttempt(t.Context(), timeout, recovery, fixture, recover); err != nil &&
+				(scenario.AcceptRecoveryError == nil || !scenario.AcceptRecoveryError(err)) {
+				t.Fatalf("recovery operation: %v; first trace = %#v; recovery trace = %#v", err, controller.Events(), recovery.Events())
 			}
 			scenario.Verify(t, fixture)
 		})
 	}
+}
+
+func runAttempt[Fixture any](parent context.Context, timeout time.Duration, controller action.Controller, fixture Fixture, run func(context.Context, Fixture) error) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	return run(action.WithController(ctx, controller), fixture)
 }
 
 func initialCases(plan []string) []scenarioCase {

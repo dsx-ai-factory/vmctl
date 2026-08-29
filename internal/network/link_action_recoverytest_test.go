@@ -116,7 +116,7 @@ func TestNetworkLinkRemoveRecoversAfterEveryDiscoveredAction(t *testing.T) {
 				t.Fatalf("external interface after removal = %#v", target)
 			}
 		},
-		AcceptRetryError: func(err error) bool { return errors.Is(err, identifier.ErrNotFound) },
+		AcceptRecoveryError: func(err error) bool { return errors.Is(err, identifier.ErrNotFound) },
 		WantPlan: []string{
 			"update network link state", toolip.DescribeOperation(toolip.OperationRemoveHostNetworkLink),
 			"update network export state", toolip.DescribeOperation(toolip.OperationHideExport),

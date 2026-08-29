@@ -4,7 +4,9 @@
 package dryrun
 
 import (
+	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/clients/qemu"
@@ -50,6 +52,91 @@ func TestClientMaintainsRuntimeAndPortState(t *testing.T) {
 		if actions[index].Sequence != index+1 || actions[index].Operation != want[index] {
 			t.Fatalf("action %d = %#v, want %s", index, actions[index], want[index])
 		}
+	}
+}
+
+func TestScriptedClientConsumesResponsesInMethodOrder(t *testing.T) {
+	base := New(t.TempDir())
+	runtime, err := base.Start(t.Context(), qemu.StartRequest{ID: "machine", Name: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := qemu.Target{ID: "machine", Name: "node", Runtime: runtime}
+	firstStop := errors.New("first canned stop response")
+	var responses []string
+	client := NewScripted(base, ResponseScript{
+		Stop: []StopResponse{
+			func(context.Context, qemu.Target, func(context.Context, qemu.Target) error) error {
+				responses = append(responses, "first stop")
+				return firstStop
+			},
+			func(ctx context.Context, target qemu.Target, next func(context.Context, qemu.Target) error) error {
+				responses = append(responses, "second stop")
+				return next(ctx, target)
+			},
+		},
+		RuntimeState: []RuntimeStateResponse{
+			func(context.Context, qemu.Target, func(context.Context, qemu.Target) (qemu.RuntimeState, error)) (qemu.RuntimeState, error) {
+				responses = append(responses, "canned runtime state")
+				return qemu.RuntimePaused, nil
+			},
+		},
+	})
+
+	if err := client.Stop(t.Context(), target); !errors.Is(err, firstStop) {
+		t.Fatalf("first Stop() error = %v, want canned response", err)
+	}
+	if state := base.Machines()[target.ID].State; state != qemu.RuntimeRunning {
+		t.Fatalf("runtime state after non-delegating response = %s, want running", state)
+	}
+	if err := client.Stop(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	state, err := client.RuntimeState(t.Context(), target)
+	if err != nil || state != qemu.RuntimePaused {
+		t.Fatalf("RuntimeState() = %s, %v, want canned paused response", state, err)
+	}
+	state, err = client.RuntimeState(t.Context(), target)
+	if err != nil || state != qemu.RuntimeStopped {
+		t.Fatalf("delegated RuntimeState() = %s, %v, want stopped", state, err)
+	}
+	if err := client.VerifyResponsesConsumed(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"first stop", "second stop", "canned runtime state"}; !reflect.DeepEqual(responses, want) {
+		t.Fatalf("responses = %#v, want %#v", responses, want)
+	}
+}
+
+func TestScriptedClientReportsUnconsumedResponses(t *testing.T) {
+	client := NewScripted(New(t.TempDir()), ResponseScript{
+		Stop: []StopResponse{func(context.Context, qemu.Target, func(context.Context, qemu.Target) error) error {
+			return nil
+		}},
+	})
+	want := "scripted QEMU responses remain: Stop=1 RuntimeState=0"
+	if err := client.VerifyResponsesConsumed(); err == nil || err.Error() != want {
+		t.Fatalf("VerifyResponsesConsumed() error = %q, want %q", err, want)
+	}
+}
+
+func TestScriptedClientReturnsCannedResults(t *testing.T) {
+	stopErr := errors.New("canned stop failure")
+	stateErr := errors.New("canned observation warning")
+	client := NewScripted(New(t.TempDir()), ResponseScript{
+		Stop:         []StopResponse{StopReturns(stopErr)},
+		RuntimeState: []RuntimeStateResponse{RuntimeStateReturns(qemu.RuntimePaused, stateErr)},
+	})
+	target := qemu.Target{ID: "machine", Name: "node"}
+	if err := client.Stop(t.Context(), target); !errors.Is(err, stopErr) {
+		t.Fatalf("Stop() error = %v, want canned failure", err)
+	}
+	state, err := client.RuntimeState(t.Context(), target)
+	if state != qemu.RuntimePaused || !errors.Is(err, stateErr) {
+		t.Fatalf("RuntimeState() = %s, %v, want canned paused result and warning", state, err)
+	}
+	if err := client.VerifyResponsesConsumed(); err != nil {
+		t.Fatal(err)
 	}
 }
 

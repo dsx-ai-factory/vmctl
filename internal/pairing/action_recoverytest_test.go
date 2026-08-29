@@ -156,7 +156,7 @@ func TestPairRemoveRecoversAfterEveryDiscoveredAction(t *testing.T) {
 		Run: func(ctx context.Context, fixture pairRecoveryFixture) error {
 			return fixture.service.Remove(ctx, fixture.pair)
 		},
-		AcceptRetryError: func(err error) bool { return errors.Is(err, identifier.ErrNotFound) },
+		AcceptRecoveryError: func(err error) bool { return errors.Is(err, identifier.ErrNotFound) },
 		Verify: func(t *testing.T, fixture pairRecoveryFixture) {
 			t.Helper()
 			if _, err := fixture.store.NetworkPair(t.Context(), recoveryPairID); !errors.Is(err, identifier.ErrNotFound) {

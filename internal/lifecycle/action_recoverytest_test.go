@@ -74,7 +74,7 @@ func TestMachineCreateRecoversAfterEveryDiscoveredAction(t *testing.T) {
 			_, err := fixture.service.Create(ctx, fixture.request)
 			return err
 		},
-		AcceptRetryError: func(err error) bool { return errors.Is(err, state.ErrNameExists) },
+		AcceptRecoveryError: func(err error) bool { return errors.Is(err, state.ErrNameExists) },
 		Verify: func(t *testing.T, fixture createRecoveryFixture) {
 			t.Helper()
 			machine, err := fixture.store.Resolve(t.Context(), recoveryMachineID)
@@ -121,7 +121,7 @@ func TestMachineStartRecoversAfterEveryDiscoveredAction(t *testing.T) {
 			_, err := fixture.service.Start(ctx, recoveryMachineID)
 			return err
 		},
-		AcceptRetryError: func(err error) bool { return errors.Is(err, ErrInvalidState) },
+		AcceptRecoveryError: func(err error) bool { return errors.Is(err, ErrInvalidState) },
 		Verify: func(t *testing.T, fixture startRecoveryFixture) {
 			t.Helper()
 			machine, err := fixture.store.Resolve(t.Context(), recoveryMachineID)
@@ -265,7 +265,7 @@ func TestMachineTransitionsRecoverAfterEveryDiscoveredAction(t *testing.T) {
 				Run: func(ctx context.Context, fixture startRecoveryFixture) error {
 					return test.run(ctx, fixture.service)
 				},
-				AcceptRetryError: func(err error) bool { return errors.Is(err, ErrInvalidState) },
+				AcceptRecoveryError: func(err error) bool { return errors.Is(err, ErrInvalidState) },
 				Verify: func(t *testing.T, fixture startRecoveryFixture) {
 					t.Helper()
 					machine, err := fixture.store.Resolve(t.Context(), recoveryMachineID)
@@ -326,7 +326,7 @@ func TestMachinePublishRecoversAfterEveryDiscoveredAction(t *testing.T) {
 			_, err := fixture.service.Publish(ctx, recoveryMachineID, fixture.publication)
 			return err
 		},
-		AcceptRetryError: func(err error) bool { return errors.Is(err, ErrPublicationExists) },
+		AcceptRecoveryError: func(err error) bool { return errors.Is(err, ErrPublicationExists) },
 		Verify: func(t *testing.T, fixture publicationRecoveryFixture) {
 			t.Helper()
 			verifyPublicationRecovery(t, fixture, true)
@@ -348,7 +348,7 @@ func TestMachineUnpublishRecoversAfterEveryDiscoveredAction(t *testing.T) {
 			_, err := fixture.service.Unpublish(ctx, fixture.publication.HostPort)
 			return err
 		},
-		AcceptRetryError: func(err error) bool { return errors.Is(err, ErrPublicationNotFound) },
+		AcceptRecoveryError: func(err error) bool { return errors.Is(err, ErrPublicationNotFound) },
 		Verify: func(t *testing.T, fixture publicationRecoveryFixture) {
 			t.Helper()
 			verifyPublicationRecovery(t, fixture, false)
