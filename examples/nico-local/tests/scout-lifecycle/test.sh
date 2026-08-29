@@ -6,6 +6,7 @@ set -euo pipefail
 
 readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
+readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
 readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
@@ -75,7 +76,7 @@ test ! -e "$fixture/state/completed"
 grep -Fqx 'Before=vm-nico-dpu-agent.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
 grep -Fqx 'Requires=vm-nico-dpu-scout.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-agent-scout.conf"
 grep -Fq -- '--bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
-  "$EXAMPLE_DIR/build-arm64-nico.sh"
+  "$REPO_ROOT/library/nico-images/build-arm64-nico.sh"
 grep -Fq 'source      = var.nico_scout_binary' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
   "$EXAMPLE_DIR/dpu/Image.pkr.hcl"

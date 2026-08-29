@@ -21,20 +21,21 @@ The host supplies the repository-built `vm` CLI and its ordinary hypervisor
 dependencies. It does not supply a NICo checkout, Helm, kubectl, Docker,
 MicroK8s, a container registry, or prebuilt NICo payloads.
 
-The expensive work happens while the control-plane image is built:
+The expensive work belongs to the reusable NICo library chain:
 
-1. The reusable NICo parent installs MicroK8s and guest-local Helm and kubectl
-   tooling.
-2. The control-plane child clones the configured NICo revision inside the
-   build VM.
-3. That VM builds the AMD64 Core and REST images, the ARM64 `forge-scout`,
+1. `library/nico-deps` installs and initializes MicroK8s, its embedded registry,
+   and the guest-local build and deployment tooling.
+2. `library/nico-images` clones the configured NICo revision inside its build
+   VM.
+3. That library layer builds the AMD64 Core and REST images, the ARM64 `forge-scout`,
    `forge-dpu-agent`, and `forge-dhcp-server` payloads, and the pinned public
    `bmc-mock` image. All images are pushed to the MicroK8s registry stored in
    the image.
-4. NICo is deployed at build time with one Vault instance and one PostgreSQL
-   instance. Build caches are reclaimed between large image builds.
-5. The image retains only the NICo PXE source subset needed to turn the later
-   behavioral DPU disk into its boot artifact.
+4. `library/nico` deploys those retained images at build time with one Vault
+   instance and one PostgreSQL instance.
+5. The example control-plane child adds only the PXE and lab fixtures needed to
+   turn the later behavioral DPU disk into its boot artifact. It does not clone,
+   build, or deploy NICo.
 
 After the DPU image is built, the host exports it through `vm image export` and
 streams the verified `.vmi` envelope into the running control-plane VM. The VM
@@ -44,11 +45,12 @@ performed on the host.
 
 ## Runtime portability
 
-During image construction the control plane records its certificate
+During construction the final library and example layers record certificate
 fingerprints and transient build addresses. On the first runtime boot it
-creates its final internal bridges, refreshes the staged MicroK8s certificates
-once, and verifies that neither build-time nor runtime IP addresses leaked into
-the serving certificate. Ordinary restarts reuse that refreshed identity.
+uses the example's cloud-init environment to create its final internal bridges,
+refreshes the staged MicroK8s certificates once, and verifies that neither
+build-time nor runtime IP addresses leaked into the serving certificate.
+Ordinary restarts reuse that refreshed identity.
 
 MicroK8s restarts the deployed pods after a VM start. The image-owned Vault is
 unsealed after MicroK8s recovers; NICo and the DPU agents must then recover

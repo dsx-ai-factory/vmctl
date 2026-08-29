@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pathlib
+import re
 import sys
 
 
@@ -21,11 +22,19 @@ def replace_line(
 
 
 def main() -> None:
-    if len(sys.argv) != 3:
-        raise ValueError("usage: prepare-core-values.py INPUT OUTPUT")
+    if len(sys.argv) != 5:
+        raise ValueError(
+            "usage: prepare-core-values.py INPUT OUTPUT IMAGE_REGISTRY IMAGE_TAG"
+        )
 
     source = pathlib.Path(sys.argv[1])
     destination = pathlib.Path(sys.argv[2])
+    image_registry = sys.argv[3].rstrip("/")
+    image_tag = sys.argv[4]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", image_registry):
+        raise ValueError(f"invalid NICo image registry: {image_registry}")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", image_tag):
+        raise ValueError(f"invalid NICo image tag: {image_tag}")
     contents = source.read_text(encoding="utf-8")
 
     contents = replace_once(
@@ -231,8 +240,8 @@ def main() -> None:
         '    tag: ""           # REQUIRED: unbound image tag\n'
         '  exporterImage:',
         '  image:\n'
-        '    repository: "localhost:32000/nico/nico-local-unbound"\n'
-        '    tag: "nico-local"\n'
+        f'    repository: "{image_registry}/nico-unbound"\n'
+        f'    tag: "{image_tag}"\n'
         '  exporter:\n'
         '    enabled: false\n'
         '  command: ["/bin/sh", "-c"]\n'

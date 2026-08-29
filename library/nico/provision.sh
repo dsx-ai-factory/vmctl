@@ -4,36 +4,70 @@
 
 set -euo pipefail
 
-export DEBIAN_FRONTEND=noninteractive
+export KUBECONFIG=/home/vm/.kube/config
+source_dir=/opt/nico
+registry=$(cat /usr/share/nico/image-registry)
+image_tag=$(cat /usr/share/nico/image-tag)
 
 cloud-init status --wait
-apt-get update
-apt-get install -y --no-install-recommends conntrack iptables snapd
+/snap/bin/microk8s status --wait-ready
+test -d "$source_dir"
+/usr/local/libexec/vm-nico-wait-registry
 
-install -d -m 0755 /etc/modules-load.d /etc/sysctl.d /etc/vm /usr/local/bin /usr/local/libexec
-install -m 0644 /tmp/nico-microk8s-defaults /etc/vm/nico-microk8s-defaults
-install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot
-install -m 0755 /tmp/kubectl /usr/local/bin/kubectl
-install -m 0755 /tmp/helm /usr/local/bin/helm
+# NICo's prerequisite defaults are production-sized and HA. This reusable
+# single-node control plane uses one Vault/Raft member and the upstream
+# PostgreSQL chart's documented single-instance mode.
+python3 /tmp/nico-prepare-prereqs-values \
+  "$source_dir/helm-prereqs/operators/values/vault.yaml" \
+  "$source_dir/helm-prereqs/values.yaml" \
+  "$source_dir/helm-prereqs/unseal_vault.sh" \
+  "$source_dir/helm-prereqs/preflight.sh"
+python3 /tmp/nico-prepare-keycloak \
+  "$source_dir/helm-prereqs/keycloak/deployment.yaml" \
+  "$source_dir/helm-prereqs/keycloak/setup.sh"
+
+export NICO_CORE_IMAGE_TAG="$image_tag"
+export NICO_REST_IMAGE_TAG="$image_tag"
+export NICO_IMAGE_REGISTRY="$registry"
+export NICO_SKIP_DPF=true
+export NICO_DPF_BMC_ROOT_PASSWORD=nico-local-rotated
+python3 /tmp/nico-prepare-core-values \
+  "$source_dir/helm-prereqs/values/nico-core.yaml" \
+  /tmp/nico-core-values.yaml \
+  "$registry" \
+  "$image_tag"
+"$source_dir/helm-prereqs/setup.sh" -y --skip-dpf \
+  --core-values /tmp/nico-core-values.yaml \
+  --metallb-config /tmp/nico-metallb-config </dev/null
+
+/snap/bin/microk8s kubectl rollout status \
+  deployment/nico-api -n nico-system --timeout=15m
+/snap/bin/microk8s kubectl rollout status \
+  deployment/nico-rest-api -n nico-rest --timeout=15m
+
+install -m 0755 /tmp/vm-nico-configure-runtime \
+  /usr/local/libexec/vm-nico-configure-runtime
 install -m 0755 /tmp/vm-nico-prepare-certificate-refresh \
   /usr/local/libexec/vm-nico-prepare-certificate-refresh
 install -m 0755 /tmp/vm-nico-refresh-certificates \
   /usr/local/libexec/vm-nico-refresh-certificates
+install -m 0755 /tmp/vm-nico-unseal-vault \
+  /usr/local/libexec/vm-nico-unseal-vault
+install -m 0644 /tmp/vm-nico-vault-unseal.service \
+  /etc/systemd/system/vm-nico-vault-unseal.service
+systemctl enable vm-nico-vault-unseal.service
 
-cat >/etc/modules-load.d/nico-microk8s.conf <<'MODULES'
-br_netfilter
-overlay
-MODULES
+mv /usr/local/libexec/vm-first-boot \
+  /usr/local/libexec/vm-nico-deps-first-boot
+install -m 0755 /tmp/vm-nico-first-boot /usr/local/libexec/vm-first-boot
+/usr/local/libexec/vm-nico-prepare-certificate-refresh
 
-cat >/etc/sysctl.d/99-nico-microk8s.conf <<'SYSCTL'
-net.bridge.bridge-nf-call-iptables = 1
-net.bridge.bridge-nf-call-ip6tables = 1
-net.ipv4.ip_forward = 1
-SYSCTL
+docker system prune --all --force --volumes
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+sync
+fstrim --all --verbose
 
-# MicroK8s is intentionally installed by the final VM's first-boot hook. An
-# installation during image construction would publish one shared cluster CA,
-# administrator key, and dqlite identity in every clone of this artifact.
 cloud-init clean --logs
 rm -f /var/lib/dbus/machine-id
 truncate -s 0 /etc/machine-id

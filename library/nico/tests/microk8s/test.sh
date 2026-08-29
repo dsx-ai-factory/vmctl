@@ -13,7 +13,7 @@ vm() {
 
 layer_output=$(vm image layers library/nico)
 mapfile -t layers <<<"$layer_output"
-[[ ${#layers[@]} -eq 2 ]] || { printf 'NICo image has %s layers; expected 2.\n' "${#layers[@]}" >&2; exit 1; }
+[[ ${#layers[@]} -eq 4 ]] || { printf 'NICo image has %s layers; expected 4.\n' "${#layers[@]}" >&2; exit 1; }
 
 vm shell nico -- sh -ceu '
   . /etc/os-release
@@ -22,6 +22,11 @@ vm shell nico -- sh -ceu '
   snap list microk8s >/dev/null
   /snap/bin/microk8s status --wait-ready >/dev/null
   test -f /run/vm-nico-microk8s-ready
+  test -f /run/vm-nico-control-plane-ready
+  test -s /usr/share/nico/source-revision
+  test -s /usr/share/nico/image-tag
+  test -s /usr/share/nico/forge-scout
+  test -x /usr/local/libexec/vm-nico-configure-runtime
   test -x /usr/local/libexec/vm-nico-prepare-certificate-refresh
   test -x /usr/local/libexec/vm-nico-refresh-certificates
   test "$(stat -c %U:%G /home/vm/.kube/config)" = vm:vm
@@ -35,8 +40,9 @@ vm shell nico -- sh -ceu '
   kubectl get storageclass microk8s-hostpath >/dev/null
   kubectl get customresourcedefinition network-attachment-definitions.k8s.cni.cncf.io >/dev/null
   helm version --short >/dev/null
-  if kubectl get namespace nico-system >/dev/null 2>&1; then
-    echo "reusable NICo image must not contain a deployed NICo control plane" >&2
-    exit 1
-  fi
+  kubectl get namespace nico-system >/dev/null
+  kubectl rollout status deployment/nico-api -n nico-system --timeout=30s >/dev/null
+  kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=30s >/dev/null
+  systemctl is-active --quiet vm-nico-vault-unseal.service
+  ip -4 address show dev nico-vm-admin | grep -Fq "192.168.49.250/24"
 '

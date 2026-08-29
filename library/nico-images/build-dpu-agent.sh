@@ -4,8 +4,8 @@
 
 set -eu
 
-example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-agent_image=${NICO_LOCAL_DPU_AGENT_BUILD_IMAGE:-localhost:5000/nico/forge-dpu-agent:nico-local}
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+agent_image=${NICO_DPU_AGENT_BUILD_IMAGE:?NICO_DPU_AGENT_BUILD_IMAGE is required}
 
 [ "$#" -eq 1 ] || {
   echo "usage: $0 /path/to/infra-controller" >&2
@@ -19,7 +19,7 @@ binary=$infra_source/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-
 }
 
 docker buildx build --platform linux/arm64 --target dpu-agent --push \
-  --file "$example_dir/arm64-services.Dockerfile" \
+  --file "$script_dir/arm64-services.Dockerfile" \
   --tag "$agent_image" "$infra_source"
 
 printf '%s\n' "$agent_image"

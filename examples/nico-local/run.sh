@@ -32,6 +32,10 @@ if [[ "$reuse_images" == false ]]; then
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
     -t library/ubuntu-26.04-amd64 "$repo_root/library/roots/ubuntu-26.04-amd64"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t library/nico-deps "$repo_root/library/nico-deps"
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t library/nico-images "$repo_root/library/nico-images"
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
     -t library/nico "$repo_root/library/nico"
   "$VM_BIN" --state-dir "$STATE_DIR" stack build \
     -f "$example_dir/control-plane.vm.yaml"
@@ -60,7 +64,7 @@ trap cleanup_inputs EXIT HUP INT TERM
   sudo /snap/bin/microk8s kubectl -n cert-manager get secret site-root \
     -o 'go-template={{index .data "tls.crt" | base64decode}}' >"$site_root"
 "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
-  sudo cat /usr/share/nico-local/forge-scout >"$scout_binary"
+  sudo cat /usr/share/nico/forge-scout >"$scout_binary"
 [[ -s "$site_root" ]] || { echo "NICo site root exported empty" >&2; exit 1; }
 [[ -s "$scout_binary" ]] || { echo "NICo Scout export is empty" >&2; exit 1; }
 chmod 0600 "$site_root"

@@ -78,14 +78,24 @@ if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
     "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
       --tag "$parent_tag" "$(remote_library_reference "$parent_tag")"
   fi
+  if [[ "$TARGET" == nico ]]; then
+    "$VM_BINARY" --state-dir "$STATE_DIR" image build \
+      -t library/nico-deps "$REPOSITORY_DIR/library/nico-deps"
+    "$VM_BINARY" --state-dir "$STATE_DIR" image build \
+      -t library/nico-images "$REPOSITORY_DIR/library/nico-images"
+  fi
   "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$SOURCE_DIR"
 fi
 
 layer_output=$("$VM_BINARY" --state-dir "$STATE_DIR" image layers "$LOCAL_TAG")
 mapfile -t layers <<<"$layer_output"
-if [[ ${#layers[@]} -ne $EXPECTED_LAYERS ]]; then
+expected_layers=$EXPECTED_LAYERS
+if [[ "$TARGET" == nico ]]; then
+  expected_layers=4
+fi
+if [[ ${#layers[@]} -ne $expected_layers ]]; then
   printf 'Reusable-library image %s has %s layers; expected %s.\n' \
-    "$LOCAL_TAG" "${#layers[@]}" "$EXPECTED_LAYERS" >&2
+    "$LOCAL_TAG" "${#layers[@]}" "$expected_layers" >&2
   exit 1
 fi
 

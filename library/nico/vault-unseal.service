@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [Unit]
-Description=Unseal the NICo-local Vault after MicroK8s starts
+Description=Unseal the NICo Vault after MicroK8s starts
 After=network-online.target snap.microk8s.daemon-kubelite.service
 Wants=network-online.target snap.microk8s.daemon-kubelite.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/libexec/vm-nico-local-unseal-vault
+ExecStart=/usr/local/libexec/vm-nico-unseal-vault
 TimeoutStartSec=16min
 RemainAfterExit=yes
 

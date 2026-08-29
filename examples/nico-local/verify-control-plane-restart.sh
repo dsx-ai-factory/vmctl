@@ -25,7 +25,7 @@ for attempt in $(seq 1 180); do
       test -d /var/lib/vm/nico-last-cert-refresh
       test ! -d /var/lib/vm/nico-cert-refresh
       /snap/bin/microk8s status --wait-ready >/dev/null
-      systemctl is-active --quiet vm-nico-local-vault-unseal.service
+      systemctl is-active --quiet vm-nico-vault-unseal.service
       test "$(/snap/bin/microk8s kubectl get nodes -o name)" = node/nico-control-plane
       /snap/bin/microk8s kubectl rollout status \
         deployment/nico-api -n nico-system --timeout=10s >/dev/null

@@ -87,7 +87,9 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
-| `library/nico` | None | Supplies a 150 GiB AMD64 NICo control-plane VM with first-boot MicroK8s, DNS, hostpath storage, Helm, the community addon repository, and Multus. |
+| `library/nico-deps` | None; build-stage image | Installs and initializes MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
+| `library/nico-images` | None; build-stage image | Clones NICo, builds the Core, REST, Scout, DPU, DHCP, BMC, DNS, and Keycloak payloads, and retains them in the embedded registry. |
+| `library/nico` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploys the complete single-node NICo stack from `library/nico-images`; `NICO_NETWORK_MTU` optionally overrides the default MTU of 1500. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
 Every library image also accepts optional `VM_SSH_AUTHORIZED_KEY` on first
@@ -114,29 +116,26 @@ documented image export/import or registry workflow when another host needs an
 image. The current BMC, DHCP, NAT, NICo, and PXE images select the amd64
 root; the arm64 root is the parent of `library/dpu`.
 
-The `library/nico` artifact intentionally does not contain an initialized
-MicroK8s data directory or any NICo workload. Its final VM installs MicroK8s
-from the recipe's `1.32/stable` default channel on first boot, generates a
-unique cluster CA, administrator identity, and dqlite state, then enables the
-addons required by the NICo lab. This first boot requires egress and can take
-several minutes. Override the initial install channel with the non-secret
-`microk8s_channel` image build argument or `NICO_MICROK8S_CHANNEL` guest
-environment. An existing installation is never refreshed implicitly on a
-later boot.
+The NICo control plane is deliberately assembled as three sparse image layers.
+`library/nico-deps` initializes MicroK8s and the build toolchain.
+Its `microk8s_channel` image-build variable selects the versioned MicroK8s
+channel; this is intentionally not a runtime cloud-init setting because the
+snap and cluster are created in that layer.
+`library/nico-images` performs the expensive source clone and image builds once,
+stores every required payload in the embedded registry, and retains the ARM64
+Scout binary and exact source revision. `library/nico` applies the single-node
+prerequisite configuration and deploys the complete stack during image
+construction. Examples consume that final deployed image; they do not clone
+NICo or build its containers.
 
-The image assigns 8 vCPUs, 16 GiB of memory, and a sparse 150 GiB disk to final
-VMs. It generates `/home/vm/.kube/config` with owner-only permissions and
-installs `kubectl` and `helm` entrypoints, allowing NICo deployment tooling to
-target the VM over SSH. Site credentials, registry trust, NICo images, and
-NICo resources remain deployment inputs and are never baked into the image.
-
-Run a standalone control-plane target with egress and wait for MicroK8s:
-
-```sh
-vm --state-dir .state run --name nico --allow-egress \
-  --wait-ready --ready-timeout 45m library/nico
-vm --state-dir .state shell nico -- kubectl get nodes
-```
+The final image assigns 8 vCPUs, 16 GiB of memory, and a sparse 220 GiB disk.
+On first runtime boot it reads the admin and fabric MACs, admin address, and
+optional MTU from `/etc/vm/environment`, creates the two NICo-facing bridges,
+refreshes staged MicroK8s certificates once against the final guest identity,
+and waits for the deployed API workloads. Ordinary restarts reuse that
+identity and MicroK8s restarts the retained workloads. A derived image may set
+`NICO_CONFIGURE_RUNTIME=false` only during its own construction, then restage
+the certificate refresh before publication.
 
 The DPU layer packages the NICo agent launcher units and the independent NVUE
 and flint behavioral boundaries under [`library/dpu/shims`](dpu/shims). The
