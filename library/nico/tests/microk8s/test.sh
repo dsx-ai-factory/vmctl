@@ -11,9 +11,91 @@ set -euo pipefail
 # shellcheck source=/dev/null
 . "$VM_LIBRARY_TEST_HELPERS"
 
+test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+nico_dir=$(cd -- "$test_dir/../.." && pwd)
+
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
+
+startup_test_dir=$(mktemp -d)
+trap 'rm -rf -- "$startup_test_dir"' EXIT
+
+cat >"$startup_test_dir/startup-step" <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf '%s' "$(basename "$0")" >>"$VM_NICO_STARTUP_TEST_LOG"
+test "$#" -eq 0 || printf ' %s' "$*" >>"$VM_NICO_STARTUP_TEST_LOG"
+printf '\n' >>"$VM_NICO_STARTUP_TEST_LOG"
+SCRIPT
+chmod +x "$startup_test_dir/startup-step"
+for command in configure-runtime deps-first-boot refresh-certificates; do
+  cp "$startup_test_dir/startup-step" "$startup_test_dir/$command"
+done
+cat >"$startup_test_dir/systemctl" <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf 'systemctl %s\n' "$*" >>"$VM_NICO_STARTUP_TEST_LOG"
+test "$*" = 'restart vm-nico-vault-unseal.service'
+test "${VM_NICO_STARTUP_TEST_UNSEAL_FAIL:-false}" = false
+SCRIPT
+cat >"$startup_test_dir/microk8s-startup" <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf 'microk8s %s\n' "$*" >>"$VM_NICO_STARTUP_TEST_LOG"
+case "$*" in
+  'kubectl rollout status deployment/nico-api -n nico-system --timeout=900s'|\
+  'kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=900s') ;;
+  *) exit 1 ;;
+esac
+SCRIPT
+chmod +x "$startup_test_dir/systemctl" "$startup_test_dir/microk8s-startup"
+
+startup_log=$startup_test_dir/startup.log
+startup_ready=$startup_test_dir/startup.ready
+startup_serial=$startup_test_dir/startup.serial
+VM_NICO_CONFIGURE_RUNTIME_COMMAND="$startup_test_dir/configure-runtime" \
+VM_NICO_DEPS_FIRST_BOOT_COMMAND="$startup_test_dir/deps-first-boot" \
+VM_NICO_REFRESH_CERTIFICATES_COMMAND="$startup_test_dir/refresh-certificates" \
+VM_NICO_MICROK8S_COMMAND="$startup_test_dir/microk8s-startup" \
+VM_NICO_SYSTEMCTL_COMMAND="$startup_test_dir/systemctl" \
+VM_NICO_READY_FILE="$startup_ready" \
+VM_NICO_SERIAL_DEVICE="$startup_serial" \
+VM_NICO_STARTUP_TEST_LOG="$startup_log" \
+  sh "$nico_dir/first-boot.sh"
+cat >"$startup_test_dir/startup.expected" <<'EOF'
+configure-runtime
+deps-first-boot
+refresh-certificates
+systemctl restart vm-nico-vault-unseal.service
+microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=900s
+microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=900s
+EOF
+cmp "$startup_test_dir/startup.expected" "$startup_log"
+test -f "$startup_ready"
+grep -Fxq 'VM-NICO-CONTROL-PLANE/1 READY' "$startup_serial"
+
+: >"$startup_log"
+rm -f -- "$startup_ready" "$startup_serial"
+if VM_NICO_CONFIGURE_RUNTIME_COMMAND="$startup_test_dir/configure-runtime" \
+    VM_NICO_DEPS_FIRST_BOOT_COMMAND="$startup_test_dir/deps-first-boot" \
+    VM_NICO_REFRESH_CERTIFICATES_COMMAND="$startup_test_dir/refresh-certificates" \
+    VM_NICO_MICROK8S_COMMAND="$startup_test_dir/microk8s-startup" \
+    VM_NICO_SYSTEMCTL_COMMAND="$startup_test_dir/systemctl" \
+    VM_NICO_READY_FILE="$startup_ready" \
+    VM_NICO_SERIAL_DEVICE="$startup_serial" \
+    VM_NICO_STARTUP_TEST_LOG="$startup_log" \
+    VM_NICO_STARTUP_TEST_UNSEAL_FAIL=true \
+      sh "$nico_dir/first-boot.sh"; then
+  printf 'NICo first boot unexpectedly ignored Vault unseal failure\n' >&2
+  exit 1
+fi
+test ! -e "$startup_ready"
+grep -Fxq 'VM-NICO-CONTROL-PLANE/1 ERROR' "$startup_serial"
+if grep -Fq 'microk8s ' "$startup_log"; then
+  printf 'NICo first boot checked deployments after Vault unseal failure\n' >&2
+  exit 1
+fi
 
 library_test_task 'validate NICo image layers' \
   validate_library_image_layers library/nico 4 'NICo image'

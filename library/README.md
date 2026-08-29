@@ -32,6 +32,10 @@ Changing one image therefore invalidates that image and its descendants, not
 unrelated images. DHCP, NAT, and PXE declare `library/runtime` because they
 install that shared runtime payload.
 
+The NICo graph publishes `library/nico-deps`, `library/nico-images`, and
+`library/nico` as separate fingerprinted artifacts, so consumers may select a
+build-stage or fully deployed layer without rebuilding it.
+
 Planner, workflow, acceptance catalog, and general `vm` source changes are not
 image inputs by themselves. When shared builder semantics materially change
 the produced image, the planner's input-hash domain must be bumped so every

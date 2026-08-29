@@ -449,11 +449,11 @@ if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
   printf 'Reusable-library digest mapping permits duplicate image entries.\n' >&2
   exit 1
 fi
-for contract in \
-    'manifest_digest=$("$VM_BINARY"' \
-    'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"' \
-    'remote_library_tag_reference "$LOCAL_TAG"' \
-    'printf '\''%s\n'\'' "$manifest_digest" >"$MANIFEST_DIGEST_FILE"'; do
+  for contract in \
+      'manifest_digest=$("$VM_BINARY"' \
+      'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"' \
+      'remote_library_tag_reference "$LOCAL_TAG"' \
+      'printf '\''%s\n'\'' "$manifest_digest" >"$MANIFEST_DIGEST_FILE"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue
   fi
