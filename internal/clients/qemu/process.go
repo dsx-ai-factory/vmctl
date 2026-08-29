@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,6 +39,10 @@ func findLaunchProcess(ctx context.Context, procRoot string, uid int, target Tar
 	if target.Runtime.PIDFile == "" || target.Runtime.QMPPath == "" {
 		return false, errors.New("QEMU launch locator is incomplete")
 	}
+	if uid < 0 || uint64(uid) > math.MaxUint32 {
+		return false, fmt.Errorf("inspect process inventory: effective user ID %d is outside the supported range", uid)
+	}
+	expectedUID := uint32(uid)
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return false, fmt.Errorf("read process inventory: %w", err)
@@ -61,7 +66,7 @@ func findLaunchProcess(ctx context.Context, procRoot string, uid int, target Tar
 		if !ok {
 			return false, fmt.Errorf("inspect process %d owner: filesystem identity is unavailable", pid)
 		}
-		if stat.Uid != uint32(uid) {
+		if stat.Uid != expectedUID {
 			continue
 		}
 		commandLine, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline")) // #nosec G304 -- procRoot is fixed to procfs outside package-local tests
