@@ -13,6 +13,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	builderclient "github.com/nvidia-dev/vmctl/internal/clients/librarybuilder"
 )
 
 func TestBuildPlanAssignsSingleParentLayers(t *testing.T) {
@@ -36,6 +38,88 @@ func TestBuildPlanAssignsSingleParentLayers(t *testing.T) {
 	}
 	if len(plan.Layers) != 7 || !reflect.DeepEqual(plan.Layers[1].Nodes, []string{"library/dhcp", "library/nat"}) {
 		t.Fatalf("plan layers = %#v", plan.Layers)
+	}
+}
+
+func TestBuildPlanHashesOnlyEachImageDependencyClosure(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "roots/base/build", "library/base", "")
+	writeRecipeWithInputs(t, library, "network/dhcp/build", "library/dhcp", "library/base", []string{"runtime"})
+	writeRecipeWithInputs(t, library, "network/nat/build", "library/nat", "library/base", []string{"runtime"})
+	writeRecipe(t, library, "products/deep/build", "library/deep", "library/dhcp")
+	writeInput(t, library, "roots/base/provision.sh", "base")
+	writeInput(t, library, "network/dhcp/install.sh", "dhcp")
+	writeInput(t, library, "network/nat/install.sh", "nat")
+	writeInput(t, library, "products/deep/install.sh", "deep")
+	writeInput(t, library, "runtime/install-component.sh", "runtime")
+	writeInput(t, library, "network/dhcp/tests/leases/test.sh", "test")
+	writeInput(t, library, "network/dhcp/build/output/disk.qcow2", "generated")
+
+	before := plannedInputHashes(t, library)
+	writeInput(t, library, "network/dhcp/install.sh", "changed dhcp")
+	afterDHCP := plannedInputHashes(t, library)
+	assertHashChanges(t, before, afterDHCP, []string{"library/dhcp", "library/deep"})
+
+	writeInput(t, library, "network/dhcp/tests/leases/test.sh", "changed test")
+	writeInput(t, library, "network/dhcp/build/output/disk.qcow2", "changed generated output")
+	afterExcluded := plannedInputHashes(t, library)
+	assertHashChanges(t, afterDHCP, afterExcluded, nil)
+
+	writeInput(t, library, "runtime/install-component.sh", "changed runtime")
+	afterRuntime := plannedInputHashes(t, library)
+	assertHashChanges(t, afterExcluded, afterRuntime, []string{"library/dhcp", "library/deep", "library/nat"})
+
+	writeInput(t, library, "roots/base/provision.sh", "changed base")
+	afterBase := plannedInputHashes(t, library)
+	assertHashChanges(t, afterRuntime, afterBase, []string{"library/base", "library/deep", "library/dhcp", "library/nat"})
+
+	writeInput(t, library, "notes.txt", "unrelated")
+	afterUnrelated := plannedInputHashes(t, library)
+	assertHashChanges(t, afterBase, afterUnrelated, nil)
+}
+
+func TestBuildPlanReportsFileAndParentInputHashes(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "roots/base/build", "library/base", "")
+	writeRecipe(t, library, "child/build", "library/child", "library/base")
+	input := writeInput(t, library, "child/install.sh", "install")
+	if err := os.Chmod(input, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := BuildPlan(library, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _ := plan.Node("library/base")
+	child, _ := plan.Node("library/child")
+	if len(child.InputHash) != 64 || len(base.InputHash) != 64 {
+		t.Fatalf("input hashes = %q/%q", base.InputHash, child.InputHash)
+	}
+	wantParent := Input{Kind: "parent", Path: "library/base", Hash: base.InputHash}
+	foundFile, foundParent := false, false
+	for _, input := range child.Inputs {
+		if input.Kind == "file" && input.Path == "child/install.sh" && input.Mode == "0755" && strings.HasPrefix(input.Hash, "sha256:") {
+			foundFile = true
+		}
+		if reflect.DeepEqual(input, wantParent) {
+			foundParent = true
+		}
+	}
+	if !foundFile || !foundParent {
+		t.Fatalf("child inputs = %#v", child.Inputs)
+	}
+}
+
+func TestBuildPlanRejectsUnsafeDeclaredInputPath(t *testing.T) {
+	library := t.TempDir()
+	recipe := writeRecipeWithInputs(t, library, "base/build", "library/base", "", []string{"../outside"})
+	_, err := BuildPlan(library, 6)
+	want := "library image recipe declares an invalid input path\n" +
+		"  recipe: " + recipe + "\n" +
+		"  field: local.vm_input_paths\n" +
+		"  hint: use normalized paths beneath the library directory"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
 	}
 }
 
@@ -155,6 +239,96 @@ func TestRunBuildInvokesRepositoryVMForExactNode(t *testing.T) {
 	}
 }
 
+func TestRunPrintsImageInputsAndCompositeHash(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "roots/base/build", "library/base", "")
+	writeInput(t, library, "roots/base/provision.sh", "base")
+	var output bytes.Buffer
+	if err := run(t.Context(), []string{"--library-dir", library, "inputs", "base"}, &output, rejectingRunner{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"file\tsha256:", "\troots/base/provision.sh\n", "image\t", "\t\tlibrary/base\n"} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("inputs missing %q:\n%s", want, output.String())
+		}
+	}
+}
+
+func TestRunResolveOwnsRemoteBuildDecision(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "network/dhcp/build", "library/network/dhcp", "")
+	resolver := &planningRunner{artifact: builderclient.Artifact{Found: true, Digest: "sha256:" + strings.Repeat("a", 64)}}
+	var output bytes.Buffer
+	err := run(t.Context(), []string{
+		"--library-dir", library, "resolve", "--repository", "nvcr.io/example/team", "network/dhcp",
+	}, &output, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodePlan, err := BuildPlan(library, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, _ := nodePlan.Node("library/network/dhcp")
+	wants := []string{
+		"image=library/network/dhcp\n",
+		"input_hash=" + node.InputHash + "\n",
+		"remote_reference=nvcr.io/example/team/library-network--dhcp:inputs-" + node.InputHash + "\n",
+		"digest=" + resolver.artifact.Digest + "\n",
+		"build=false\n",
+		"publish_tag=inputs-" + node.InputHash + "\n",
+		"reason=remote artifact matches the image input hash\n",
+	}
+	for _, want := range wants {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("resolution missing %q:\n%s", want, output.String())
+		}
+	}
+	if !reflect.DeepEqual(resolver.references, []string{"nvcr.io/example/team/library-network--dhcp:inputs-" + node.InputHash}) {
+		t.Fatalf("references = %#v", resolver.references)
+	}
+}
+
+func TestRunResolveBuildsMissingAndForcedArtifacts(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "base/build", "library/base", "")
+	plan, err := BuildPlan(library, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, _ := plan.Node("base")
+	for _, test := range []struct {
+		name     string
+		artifact builderclient.Artifact
+		args     []string
+		wants    []string
+	}{
+		{
+			name: "missing", args: []string{"--repository", "nvcr.io/example/team", "base"},
+			wants: []string{"build=true\n", "digest=\n", "publish_tag=inputs-" + node.InputHash + "\n", "reason=no remote artifact matches the image input hash\n"},
+		},
+		{
+			name: "forced", artifact: builderclient.Artifact{Found: true, Digest: "sha256:" + strings.Repeat("b", 64)},
+			args:  []string{"--repository", "nvcr.io/example/team", "--force=true", "--run-id", "42", "--run-attempt", "3", "base"},
+			wants: []string{"build=true\n", "publish_tag=full-42-3-" + node.InputHash + "\n", "reason=a matching remote artifact exists, but a rebuild was forced\n"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			resolver := &planningRunner{artifact: test.artifact}
+			arguments := append([]string{"--library-dir", library, "resolve"}, test.args...)
+			if err := run(t.Context(), arguments, &output, resolver); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range test.wants {
+				if !strings.Contains(output.String(), want) {
+					t.Fatalf("resolution missing %q:\n%s", want, output.String())
+				}
+			}
+		})
+	}
+}
+
 type rejectingRunner struct{}
 
 func (rejectingRunner) Run(context.Context, string, string, ...string) error {
@@ -165,12 +339,32 @@ type recordingRunner struct {
 	commands [][]string
 }
 
+type planningRunner struct {
+	artifact   builderclient.Artifact
+	err        error
+	references []string
+}
+
+func (r *planningRunner) Run(context.Context, string, string, ...string) error {
+	return errors.New("unexpected command")
+}
+
+func (r *planningRunner) ResolveArtifact(_ context.Context, reference string) (builderclient.Artifact, error) {
+	r.references = append(r.references, reference)
+	return r.artifact, r.err
+}
+
 func (r *recordingRunner) Run(_ context.Context, _ string, executable string, arguments ...string) error {
 	r.commands = append(r.commands, append([]string{executable}, arguments...))
 	return nil
 }
 
 func writeRecipe(t *testing.T, library, relative, name, parent string) string {
+	t.Helper()
+	return writeRecipeWithInputs(t, library, relative, name, parent, nil)
+}
+
+func writeRecipeWithInputs(t *testing.T, library, relative, name, parent string, inputs []string) string {
 	t.Helper()
 	directory := filepath.Join(library, filepath.FromSlash(relative))
 	if err := os.MkdirAll(directory, 0o755); err != nil {
@@ -180,10 +374,55 @@ func writeRecipe(t *testing.T, library, relative, name, parent string) string {
 	if parent != "" {
 		lines = append(lines, `  vm_from = "`+parent+`"`)
 	}
+	if len(inputs) != 0 {
+		quoted := make([]string, 0, len(inputs))
+		for _, input := range inputs {
+			quoted = append(quoted, `"`+input+`"`)
+		}
+		lines = append(lines, "  vm_input_paths = ["+strings.Join(quoted, ", ")+"]")
+	}
 	lines = append(lines, "}", "")
 	path := filepath.Join(directory, recipeName)
 	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func writeInput(t *testing.T, library, relative, content string) string {
+	t.Helper()
+	path := filepath.Join(library, filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func plannedInputHashes(t *testing.T, library string) map[string]string {
+	t.Helper()
+	plan, err := BuildPlan(library, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(map[string]string, len(plan.Nodes))
+	for _, node := range plan.Nodes {
+		result[node.Name] = node.InputHash
+	}
+	return result
+}
+
+func assertHashChanges(t *testing.T, before, after map[string]string, changed []string) {
+	t.Helper()
+	want := make(map[string]bool, len(changed))
+	for _, name := range changed {
+		want[name] = true
+	}
+	for name, previous := range before {
+		if got := after[name]; (got != previous) != want[name] {
+			t.Errorf("hash change for %s = %t, want %t (%s -> %s)", name, got != previous, want[name], previous, got)
+		}
+	}
 }

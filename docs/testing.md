@@ -61,8 +61,8 @@ just test-library network-stack
 
 The reusable-library catalog maps each root or capability image to a stack and
 assertion script. CI resolves roots in parallel, then derives every child job
-from the validated catalog. A job rebuilds only when its
-dependency-closure fingerprint has no immutable registry artifact, and reruns
+from the validated catalog. A job rebuilds only when its planner-owned
+dependency-closure input hash has no immutable registry artifact, and reruns
 its colocated contract only when the image or test/harness fingerprint changed.
 The BMC case derives a fixture image, starts a paired target and BMC, and proves
 that authenticated Redfish `ForceRestart` reaches vmd through the packaged

@@ -7,9 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 
 Every publishable image owns a literal `build/` directory containing one
 `Image.pkr.hcl`. The recipe declares its full logical name in `local.vm_name`
-and its optional single parent in `local.vm_from`. The standalone builder under
-`tools/builder/` discovers those directories, validates the resulting parent
-graph, and assigns CI layers 0 through 6. [`catalog.yaml`](catalog.yaml) retains
+and its optional single parent in `local.vm_from`. An image that consumes files
+outside its owning directory declares those library-relative paths in
+`local.vm_input_paths`. The standalone builder under `tools/builder/` discovers
+those directories, validates the resulting parent graph, calculates image
+input hashes, and assigns CI layers 0 through 6. [`catalog.yaml`](catalog.yaml) retains
 acceptance-test ownership and current workflow metadata; it does not define
 image composition. The [durable library build contract](../docs/reusable-library.md)
 defines discovery, dependency depth, names, and publication.
@@ -21,18 +23,34 @@ URL and checksum calculated by `vm`, rather than following a registry tag.
 
 ## CI publication and retention
 
-The library acceptance workflow calculates a deterministic input fingerprint
-for each reusable image. An image fingerprint covers its checked-in build
-context and image-owned inputs, catalog acceptance metadata, parent fingerprint, the
-repository-built `vm` implementation, shared build and runtime orchestration,
-environment preparation, and workflow behavior. Test directories are excluded
-from image fingerprints and instead feed a separate test fingerprint together
-with the shared library-test harness and every image the test consumes.
+The library build planner calculates a deterministic input hash for each
+reusable image. It hashes the content, repository-relative path, and executable
+mode of regular files in the image's owning directory, excluding `tests/` and
+generated `output/` trees. It also hashes each explicitly declared
+`local.vm_input_paths` tree and the calculated hash of the image's parent.
+Changing one image therefore invalidates that image and its descendants, not
+unrelated images. DHCP, NAT, and PXE declare `library/runtime` because they
+install that shared runtime payload.
+
+Planner, workflow, acceptance catalog, and general `vm` source changes are not
+image inputs by themselves. When shared builder semantics materially change
+the produced image, the planner's input-hash domain must be bumped so every
+artifact is intentionally invalidated. Test directories instead feed a
+separate test fingerprint together with the shared library-test harness and
+every image the test consumes.
+
+The planner prints the complete per-image input set and composite hash for CI
+logs and local diagnosis:
+
+```sh
+build/bin/library-builder --library-dir library inputs library/dhcp
+build/bin/library-builder --library-dir library node library/dhcp input-hash
+```
 
 NVCR uses one flat repository per image beneath the configured organization or
 team. Nested logical names replace `/` with `--` in that repository segment;
 flat names retain their existing spelling. A normal run looks for the immutable
-`inputs-<fingerprint>` tag, builds and publishes only when that exact artifact
+`inputs-<input-hash>` tag, builds and publishes only when that exact artifact
 is absent, and records the returned
 OCI manifest digest. Successful test fingerprints are retained independently,
 so a test-only change reruns the affected test against digest-pinned images

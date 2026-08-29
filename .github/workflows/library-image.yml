@@ -70,10 +70,11 @@ jobs:
             go.sum
             tools/builder/go.sum
 
-      - name: Build library catalog tool
+      - name: Build library planning tools
         run: |
           mkdir -p build/bin
           go build -o build/bin/vm-library ./cmd/vm-library
+          go -C tools/builder build -o ../../build/bin/library-builder .
 
       - name: Calculate dependency fingerprints
         id: fingerprints
@@ -82,6 +83,8 @@ jobs:
           set -euo pipefail
           image_fingerprint=$(scripts/library-ci.sh image-fingerprint "${{ inputs.image }}")
           test_fingerprint=$(scripts/library-ci.sh test-fingerprint "${{ inputs.test }}")
+          build/bin/library-builder --library-dir library inputs "library/${{ inputs.image }}"
+          printf 'test\t%s\t\t%s\n' "$test_fingerprint" "${{ inputs.test }}"
           {
             printf 'image=%s\n' "$image_fingerprint"
             printf 'test=%s\n' "$test_fingerprint"
@@ -117,33 +120,15 @@ jobs:
         shell: bash
         env:
           FORCE_FULL: ${{ inputs.force_full }}
-          IMAGE_FINGERPRINT: ${{ steps.fingerprints.outputs.image }}
         run: |
           set -euo pipefail
-          artifact_result=0
-          digest=$(scripts/library-ci.sh registry-digest \
-            "${{ inputs.image }}" "$IMAGE_FINGERPRINT") || artifact_result=$?
-          case "$artifact_result" in
-            0)
-              build=false
-              publish_tag=$(scripts/library-ci.sh artifact-tag "$IMAGE_FINGERPRINT")
-              ;;
-            3)
-              build=true
-              digest=
-              publish_tag=$(scripts/library-ci.sh artifact-tag "$IMAGE_FINGERPRINT")
-              ;;
-            *) exit "$artifact_result" ;;
-          esac
-          if [[ "$FORCE_FULL" == true && -n "$digest" ]]; then
-            build=true
-            publish_tag="full-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${IMAGE_FINGERPRINT}"
-          fi
-          {
-            printf 'build=%s\n' "$build"
-            printf 'digest=%s\n' "$digest"
-            printf 'publish_tag=%s\n' "$publish_tag"
-          } >> "$GITHUB_OUTPUT"
+          build/bin/library-builder --library-dir library resolve \
+            --repository "$NVCR_REPOSITORY" \
+            --force="$FORCE_FULL" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            "library/${{ inputs.image }}" \
+            | tee -a "$GITHUB_OUTPUT"
 
       - name: Select required work
         id: work

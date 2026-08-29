@@ -14,6 +14,10 @@ readonly L1_WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
 readonly LIBRARY_CI="$REPOSITORY_DIR/scripts/library-ci.sh"
 readonly LIBRARY_REFERENCE="$REPOSITORY_DIR/integration/scripts/library-reference.sh"
 readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library.sh"
+readonly LIBRARY_BUILDER_MAIN="$REPOSITORY_DIR/tools/builder/main.go"
+readonly LIBRARY_BUILDER_HASH="$REPOSITORY_DIR/tools/builder/hash.go"
+readonly LIBRARY_BUILDER_PLAN="$REPOSITORY_DIR/tools/builder/plan.go"
+readonly LIBRARY_BUILDER_CLIENT="$REPOSITORY_DIR/internal/clients/librarybuilder/live.go"
 readonly L0_RUNNER="$REPOSITORY_DIR/integration/scripts/run-l0-acceptance.sh"
 readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/build/Image.pkr.hcl"
 readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/build/Image.pkr.hcl"
@@ -169,7 +173,9 @@ for contract in \
     'workflow_call:' \
     'scripts/library-ci.sh image-fingerprint' \
     'scripts/library-ci.sh test-fingerprint' \
-    'scripts/library-ci.sh registry-digest' \
+    'build/bin/library-builder --library-dir library inputs' \
+    'build/bin/library-builder --library-dir library resolve' \
+    '| tee -a "$GITHUB_OUTPUT"' \
     'uses: actions/cache/restore@v4' \
     'uses: actions/cache/save@v4' \
     'VM_INTEGRATION_LIBRARY_DIGESTS_FILE:' \
@@ -233,10 +239,8 @@ for contract in \
   exit 1
 done
 for contract in \
-    'vm-library-image-v1' \
     'vm-library-test-v1' \
-    'parent:$parent:$parent_fingerprint' \
-    'docker buildx imagetools inspect'; do
+    '"$BUILDER_TOOL" --library-dir "$LIBRARY_DIR" node "$1" input-hash'; do
   if grep -Fq -- "$contract" "$LIBRARY_CI"; then
     continue
   fi
@@ -244,6 +248,27 @@ for contract in \
   printf '  missing requirement: %s\n' "$contract" >&2
   exit 1
 done
+for specification in \
+    "$LIBRARY_BUILDER_HASH|vm-library-image-v2|Kind: \"parent\"|InputHash" \
+    "$LIBRARY_BUILDER_PLAN|vm_input_paths" \
+    "$LIBRARY_BUILDER_MAIN|case \"inputs\"|case \"resolve\"|input_hash|remote_reference" \
+    "$LIBRARY_BUILDER_CLIENT|docker|buildx|imagetools|inspect|ResolveArtifact"; do
+  IFS='|' read -r source first second third fourth fifth <<<"$specification"
+  for contract in "$first" ${second:+"$second"} ${third:+"$third"} ${fourth:+"$fourth"} ${fifth:+"$fifth"}; do
+    if grep -Fq -- "$contract" "$source"; then
+      continue
+    fi
+    printf 'Reusable-library planner does not own input hashing and remote resolution.\n' >&2
+    printf '  source: %s\n' "$source" >&2
+    printf '  missing requirement: %s\n' "$contract" >&2
+    exit 1
+  done
+done
+if rg -n 'registry-digest|vm-library-image-v1|append_production_go_files|parent_fingerprint' "$LIBRARY_CI"; then
+  printf 'Reusable-library shell orchestration retains obsolete image hashing or registry resolution.\n' >&2
+  printf '  hint: keep image input hashes and remote build decisions in the Go planner\n' >&2
+  exit 1
+fi
 
 # shellcheck source=../integration/scripts/library-reference.sh
 . "$LIBRARY_REFERENCE"

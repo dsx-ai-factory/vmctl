@@ -40,6 +40,7 @@ for relative in \
     tools/builder/go.mod \
     tools/builder/go.sum \
     tools/builder/main.go \
+    tools/builder/hash.go \
     tools/builder/plan.go \
     tools/builder/plan_test.go \
     library/.Just \
@@ -94,6 +95,10 @@ tests:
   dpu/services:
     source: dpu/tests/services
     images: [dpu]'
+write_fixture_file library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl $'locals {\n  vm_name = "library/ubuntu-26.04-amd64"\n}'
+write_fixture_file library/roots/ubuntu-26.04-arm64/build/Image.pkr.hcl $'locals {\n  vm_name = "library/ubuntu-26.04-arm64"\n}'
+write_fixture_file library/network/dhcp/build/Image.pkr.hcl $'locals {\n  vm_name        = "library/dhcp"\n  vm_from        = "library/ubuntu-26.04-amd64"\n  vm_input_paths = ["runtime"]\n}'
+write_fixture_file library/dpu/build/Image.pkr.hcl $'locals {\n  vm_name = "library/dpu"\n  vm_from = "library/ubuntu-26.04-arm64"\n}'
 install -d -m 0755 "$fixture/scripts" "$fixture/integration/scripts"
 cp "$REPOSITORY_DIR/scripts/library-ci.sh" "$fixture/scripts/library-ci.sh"
 cp "$REPOSITORY_DIR/integration/scripts/library-reference.sh" \
@@ -102,6 +107,7 @@ cp "$REPOSITORY_DIR/integration/scripts/library-reference.sh" \
 fingerprint() {
   VM_LIBRARY_CI_REPOSITORY_DIR="$fixture" \
     VM_LIBRARY_CATALOG_TOOL="$REPOSITORY_DIR/build/bin/vm-library" \
+    VM_LIBRARY_BUILDER_TOOL="$REPOSITORY_DIR/build/bin/library-builder" \
     "$REPOSITORY_DIR/scripts/library-ci.sh" "$@"
 }
 
@@ -140,7 +146,7 @@ printf 'changed child\n' >> "$fixture/library/network/dhcp/install.sh"
   || fail 'a child-image change altered an unrelated image fingerprint'
 
 dhcp_before_root=$(fingerprint image-fingerprint dhcp)
-printf 'changed root\n' >> "$fixture/library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl"
+printf '# changed root\n' >> "$fixture/library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl"
 amd64_root_after=$(fingerprint image-fingerprint ubuntu-26.04-amd64)
 dhcp_after_root=$(fingerprint image-fingerprint dhcp)
 dpu_after_root=$(fingerprint image-fingerprint dpu)
@@ -182,33 +188,17 @@ printf 'changed process cleanup\n' >> "$fixture/library/process-cleanup.sh"
 dhcp_before_builder=$(fingerprint image-fingerprint dhcp)
 dpu_before_builder=$(fingerprint image-fingerprint dpu)
 printf 'changed builder\n' >> "$fixture/integration/scripts/build-library.sh"
-[[ "$(fingerprint image-fingerprint dhcp)" != "$dhcp_before_builder" ]] \
-  || fail 'a shared-builder change did not alter an AMD64 image fingerprint'
-[[ "$(fingerprint image-fingerprint dpu)" != "$dpu_before_builder" ]] \
-  || fail 'a shared-builder change did not alter an ARM image fingerprint'
+[[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before_builder" ]] \
+  || fail 'an orchestration-only builder change altered an AMD64 image fingerprint'
+[[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_builder" ]] \
+  || fail 'an orchestration-only builder change altered an ARM image fingerprint'
 
-write_fixture_file fake-bin/docker $'#!/usr/bin/env bash\ncase "${FAKE_DOCKER_MODE:?}" in\n  found) printf "Name: fixture\\nDigest: sha256:%064d\\n" 0 ;;\n  missing) printf "manifest unknown: not found\\n" >&2; exit 1 ;;\n  failed) printf "registry authorization failed\\n" >&2; exit 17 ;;\nesac'
-chmod +x "$fixture/fake-bin/docker"
-registry_fingerprint=$(fingerprint image-fingerprint dhcp)
-registry_digest=$(PATH="$fixture/fake-bin:$PATH" \
-  FAKE_DOCKER_MODE=found \
-  NVCR_REPOSITORY=nvcr.io/example-org/example-team \
-  fingerprint registry-digest dhcp "$registry_fingerprint")
-[[ "$registry_digest" == "sha256:$(printf '0%.0s' {1..64})" ]] \
-  || fail 'registry inspection did not return the immutable manifest digest'
-registry_result=0
-PATH="$fixture/fake-bin:$PATH" \
-  FAKE_DOCKER_MODE=missing \
-  NVCR_REPOSITORY=nvcr.io/example-org/example-team \
-  fingerprint registry-digest dhcp "$registry_fingerprint" || registry_result=$?
-[[ "$registry_result" == 3 ]] \
-  || fail 'a missing immutable artifact was not classified as rebuildable'
-registry_result=0
-PATH="$fixture/fake-bin:$PATH" \
-  FAKE_DOCKER_MODE=failed \
-  NVCR_REPOSITORY=nvcr.io/example-org/example-team \
-  fingerprint registry-digest dhcp "$registry_fingerprint" >/dev/null 2>&1 || registry_result=$?
-[[ "$registry_result" == 17 ]] \
-  || fail 'a registry failure was incorrectly classified as a missing artifact'
+dhcp_before_runtime=$(fingerprint image-fingerprint dhcp)
+dpu_before_runtime=$(fingerprint image-fingerprint dpu)
+printf 'changed runtime\n' >> "$fixture/library/runtime/first-boot.sh"
+[[ "$(fingerprint image-fingerprint dhcp)" != "$dhcp_before_runtime" ]] \
+  || fail 'a declared shared input change did not alter its image fingerprint'
+[[ "$(fingerprint image-fingerprint dpu)" == "$dpu_before_runtime" ]] \
+  || fail 'a declared shared input change altered an unrelated image fingerprint'
 
-printf 'Reusable-library fingerprints and registry resolution preserve selective dependency closure.\n'
+printf 'Planner-owned reusable-library fingerprints preserve selective dependency closure.\n'

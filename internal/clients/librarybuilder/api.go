@@ -9,4 +9,10 @@ import "context"
 
 type Client interface {
 	Run(context.Context, string, string, ...string) error
+	ResolveArtifact(context.Context, string) (Artifact, error)
+}
+
+type Artifact struct {
+	Digest string
+	Found  bool
 }
