@@ -15,6 +15,27 @@ cloud-init status --wait
 test -d "$source_dir/pxe"
 test -s /usr/share/nico/forge-scout
 
+install -d -m 0755 /usr/local/libexec/nico-bmc-mock
+install -m 0755 /tmp/nico-bmc-mock-build \
+  /usr/local/libexec/nico-bmc-mock/build.sh
+install -m 0644 /tmp/nico-bmc-mock-source.env \
+  /usr/local/libexec/nico-bmc-mock/source.env
+install -m 0644 /tmp/nico-bmc-mock-configurable-dpu-firmware.patch \
+  /usr/local/libexec/nico-bmc-mock/configurable-dpu-firmware.patch
+/usr/local/libexec/nico-bmc-mock/build.sh \
+  localhost:32000/nico/bmc-mock:nico-local
+docker system prune --all --force --volumes
+sync
+fstrim --all --verbose
+
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  qemu-user-binfmt
+systemctl restart systemd-binfmt.service
+test -r /proc/sys/fs/binfmt_misc/qemu-aarch64
+grep -Fqx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64
+rm -rf /var/lib/apt/lists/*
+
 install -d -m 0755 \
   /usr/share/nico-local/boot-artifacts \
   /usr/share/nico-local/k8s \
@@ -22,14 +43,14 @@ install -d -m 0755 \
   /usr/local/libexec
 install -m 0755 /tmp/nico-local-build-pxe-artifacts \
   /usr/local/libexec/nico-local-build-pxe-artifacts
-install -m 0644 /tmp/nico-local-pxe-Dockerfile \
-  /usr/share/nico-local/boot-artifacts/Dockerfile
 install -m 0644 /tmp/nico-local-pxe-dhcp.network \
   /usr/share/nico-local/boot-artifacts/dhcp.network
 install -m 0755 /tmp/nico-local-pxe-disk-imaging \
   /usr/share/nico-local/boot-artifacts/disk-imaging.sh
 go build -trimpath -o /usr/share/nico-local/boot-artifacts/nico-local-tftpd \
   /tmp/nico-local-tftpd.go
+go build -trimpath -o /usr/local/libexec/nico-local-oci-append \
+  /tmp/nico-local-oci-append.go
 cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe
 install -m 0755 /tmp/nico-local-attach \
   /usr/share/nico-local/attach-nico.sh
@@ -47,12 +68,3 @@ install -m 0644 /tmp/nico-local-dhcp-relay.yaml \
   /usr/share/nico-local/k8s/dhcp-relay.yaml
 install -m 0644 /tmp/nico-local-pxe-patch.json \
   /usr/share/nico-local/k8s/pxe-patch.json
-
-# Booting this child during construction consumes the parent image's staged
-# certificate refresh. Restage it so the first real lab boot refreshes against
-# the cloud-init-configured admin and fabric topology.
-/usr/local/libexec/vm-nico-prepare-certificate-refresh
-
-cloud-init clean --logs
-rm -f /var/lib/dbus/machine-id
-truncate -s 0 /etc/machine-id

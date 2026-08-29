@@ -30,7 +30,7 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
-source "qemu" "nico" {
+source "qemu" "nico_control_plane" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
@@ -69,7 +69,7 @@ source "qemu" "nico" {
 }
 
 build {
-  sources = ["source.qemu.nico"]
+  sources = ["source.qemu.nico_control_plane"]
 
   provisioner "file" {
     source      = "../first-boot.sh"

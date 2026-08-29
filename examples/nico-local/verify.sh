@@ -17,7 +17,8 @@ kube() {
 
 for network in bmc-admin fabric host-link-1 host-link-2 host-link-3; do
   "$VM_BIN" --state-dir "$STATE_DIR" network inspect --format json "$network" |
-    jq -e '.runtime == "present"' >/dev/null
+    jq -e --arg network "$network" \
+      '.network.name == $network and .network.namespace_pid > 0' >/dev/null
 done
 
 stack_ps=$("$VM_BIN" --state-dir "$STATE_DIR" stack -f "$example_dir/vm.yaml" ps)

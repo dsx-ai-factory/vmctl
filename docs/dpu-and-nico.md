@@ -67,12 +67,13 @@ Scout succeeds. The agent init-container remains responsible for its hardware
 snapshot and bootstrap CA; it is not a substitute for Scout's
 `DiscoveryCompleted` transition.
 
-The reusable NICo control plane is a three-layer chain. `library/nico-deps`
-initializes MicroK8s and the build/runtime toolchain. `library/nico-images`
-clones NICo, builds the complete OCI and ARM64 Scout payload, and retains it in
-the embedded registry. `library/nico` deploys that retained payload into
-MicroK8s during image construction. The example child adds only PXE and lab
-fixtures; it neither clones NICo nor builds or deploys the stack. Cloud-init
+The NICo images are grouped under `library/nico/`. The first three recipes are
+`deps/`, `images/`, and `control-plane/`, producing `library/nico-deps`,
+`library/nico-images`, and `library/nico`. They initialize MicroK8s, clone and
+build upstream NICo, and deploy the retained payload into MicroK8s during image
+construction. The fourth `lab/` recipe produces `library/nico-lab`; it is the
+only NICo control-plane layer that contains the behavioral DPU image, patched
+BMC mock, PXE payload, and lab integration. Cloud-init
 environment values select the final admin and fabric interfaces, admin address,
 and MTU. Before publication, each derivation stages certificate fingerprints
 and build addresses; the first runtime boot refreshes those certificates once
@@ -101,8 +102,8 @@ cleanup commands stay with the
 [example README](../examples/nico-local/README.md).
 
 That behavioral result and the BMC power boundary are reproducible from a
-clean checkout. NICo source is cloned only while building
-`library/nico-images`; the host and the example supply no NICo checkout, Helm,
+clean checkout. NICo source is cloned only while building the `images/` recipe
+as `library/nico-images`; the host and the example supply no NICo checkout, Helm,
 kubectl, Docker daemon, MicroK8s cluster, registry, or product-image build.
 The NICo lab remains vm library/example work; none of its external components
 or acceptance results are part of the core vm 1.0 support or release gate.

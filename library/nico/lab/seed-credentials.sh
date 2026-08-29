@@ -105,7 +105,9 @@ spec:
             - |
               cli=/opt/carbide/nico-admin-cli
               add_once() {
-                output=$("\$cli" "\$@" 2>&1) && return 0
+                if output=\$("\$cli" "\$@" 2>&1); then
+                  return 0
+                fi
                 case "\$output" in
                   *"already exists"*) return 0 ;;
                   *) printf '%s\n' "\$output" >&2; return 1 ;;

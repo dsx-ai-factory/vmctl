@@ -29,7 +29,11 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
-source "qemu" "control_plane" {
+variable "nico_dpu_image" {
+  type = string
+}
+
+source "qemu" "nico_lab" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
@@ -40,18 +44,18 @@ source "qemu" "control_plane" {
   disk_discard         = "unmap"
   disk_detect_zeroes   = "unmap"
   disk_size            = "220G"
-  output_directory     = "output/control-plane"
-  vm_name              = "control-plane.qcow2"
-  memory               = 8192
-  cpus                 = 4
+  output_directory     = "output/nico-lab"
+  vm_name              = "nico-lab.qcow2"
+  memory               = 16384
+  cpus                 = 8
   cpu_model            = "max"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
-  ssh_timeout          = "30m"
+  ssh_timeout          = "45m"
   shutdown_command     = "sudo shutdown -P now"
   cd_label             = "cidata"
   cd_content = {
-    "meta-data" = "instance-id: vm-nico-local-control-plane-build\nlocal-hostname: nico-control-plane\n"
+    "meta-data" = "instance-id: vm-library-nico-lab-build\nlocal-hostname: nico-control-plane\n"
     "user-data" = <<-CLOUD
       #cloud-config
       users:
@@ -74,7 +78,12 @@ source "qemu" "control_plane" {
 }
 
 build {
-  sources = ["source.qemu.control_plane"]
+  sources = ["source.qemu.nico_lab"]
+
+  provisioner "file" {
+    source      = var.nico_dpu_image
+    destination = "/tmp/nico-local-dpu-image.vmi"
+  }
 
   provisioner "file" {
     source      = "build-pxe-artifacts.sh"
@@ -82,42 +91,42 @@ build {
   }
 
   provisioner "file" {
-    source      = "../boot-artifacts/Dockerfile"
-    destination = "/tmp/nico-local-pxe-Dockerfile"
-  }
-
-  provisioner "file" {
-    source      = "../boot-artifacts/dhcp.network"
+    source      = "boot-artifacts/dhcp.network"
     destination = "/tmp/nico-local-pxe-dhcp.network"
   }
 
   provisioner "file" {
-    source      = "../boot-artifacts/disk-imaging.sh"
+    source      = "boot-artifacts/disk-imaging.sh"
     destination = "/tmp/nico-local-pxe-disk-imaging"
   }
 
   provisioner "file" {
-    source      = "../cmd/nico-local-tftpd/main.go"
+    source      = "cmd/nico-local-tftpd/main.go"
     destination = "/tmp/nico-local-tftpd.go"
   }
 
   provisioner "file" {
-    source      = "../attach-nico.sh"
+    source      = "cmd/nico-local-oci-append/main.go"
+    destination = "/tmp/nico-local-oci-append.go"
+  }
+
+  provisioner "file" {
+    source      = "attach-nico.sh"
     destination = "/tmp/nico-local-attach"
   }
 
   provisioner "file" {
-    source      = "../detach-nico.sh"
+    source      = "detach-nico.sh"
     destination = "/tmp/nico-local-detach"
   }
 
   provisioner "file" {
-    source      = "../seed-credentials.sh"
+    source      = "seed-credentials.sh"
     destination = "/tmp/nico-local-seed-credentials"
   }
 
   provisioner "file" {
-    source      = "../provision.sh"
+    source      = "configure-example.sh"
     destination = "/tmp/nico-local-provision"
   }
 
@@ -127,18 +136,33 @@ build {
   }
 
   provisioner "file" {
-    source      = "../k8s/networks.yaml"
+    source      = "k8s/networks.yaml"
     destination = "/tmp/nico-local-networks.yaml"
   }
 
   provisioner "file" {
-    source      = "../k8s/dhcp-relay.yaml"
+    source      = "k8s/dhcp-relay.yaml"
     destination = "/tmp/nico-local-dhcp-relay.yaml"
   }
 
   provisioner "file" {
-    source      = "../k8s/pxe-patch.json"
+    source      = "k8s/pxe-patch.json"
     destination = "/tmp/nico-local-pxe-patch.json"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/build.sh"
+    destination = "/tmp/nico-bmc-mock-build"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/source.env"
+    destination = "/tmp/nico-bmc-mock-source.env"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/configurable-dpu-firmware.patch"
+    destination = "/tmp/nico-bmc-mock-configurable-dpu-firmware.patch"
   }
 
   provisioner "shell" {
@@ -146,10 +170,15 @@ build {
     script          = "provision.sh"
   }
 
+  provisioner "shell" {
+    execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
+    script          = "finalize.sh"
+  }
+
   post-processor "manifest" {
     output = "packer-manifest.json"
     custom_data = {
-      "vm.disk_path"  = "output/control-plane/control-plane.qcow2"
+      "vm.disk_path"  = "output/nico-lab/nico-lab.qcow2"
       "vm.format"     = "qcow2"
       "vm.arch"       = "x86_64"
       "vm.cpus"       = "8"

@@ -13,6 +13,7 @@ data:
     import select
     import socket
     import struct
+    import threading
 
 
     INTERFACE = "bmcadmin"
@@ -36,6 +37,8 @@ data:
     # answer when cluster DNS is temporarily unavailable.
     SERVER = (socket.gethostbyname("nico-dhcp.nico-system.svc.cluster.local."), 67)
     CLIENT_BROADCAST = ("255.255.255.255", 68)
+    REGISTRY_LISTEN = ("192.168.50.1", 32000)
+    REGISTRY_UPSTREAM = ("192.168.49.250", 32000)
     PXE_SERVER = ipaddress.IPv4Address("192.168.49.231").packed
     PXE_TFTP_SERVER_NAME = b"192.168.49.231"
     PXE_HTTP_BOOT_URL = b"http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi"
@@ -113,6 +116,26 @@ data:
         return None
       return message[:end] + bytes((code, len(value))) + value + message[end:]
 
+    def proxy_registry(client, client_address):
+      try:
+        with client:
+          with socket.create_connection(REGISTRY_UPSTREAM, timeout=10) as registry:
+            peers = {client: registry, registry: client}
+            while True:
+              readable, _, _ = select.select(tuple(peers), (), (), 60)
+              if not readable:
+                continue
+              for source in readable:
+                data = source.recv(65536)
+                if not data:
+                  return
+                peers[source].sendall(data)
+      except OSError as error:
+        print(
+          f"warning: registry proxy connection from {client_address} failed: {error}",
+          flush=True,
+        )
+
     server_id_by_link = {}
     metadata_by_client = {}
     upstream = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -125,10 +148,22 @@ data:
     clients.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     clients.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, INTERFACE.encode())
     clients.bind(("0.0.0.0", 67))
+    registry_listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    registry_listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    registry_listener.bind(REGISTRY_LISTEN)
+    registry_listener.listen()
 
     while True:
-      readable, _, _ = select.select((upstream, clients), (), ())
+      readable, _, _ = select.select((upstream, clients, registry_listener), (), ())
       source = readable[0]
+      if source is registry_listener:
+        client, client_address = registry_listener.accept()
+        threading.Thread(
+          target=proxy_registry,
+          args=(client, client_address),
+          daemon=True,
+        ).start()
+        continue
       packet, _ = source.recvfrom(65535)
       if len(packet) < 240:
         continue
@@ -240,7 +275,7 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
-              add: [NET_RAW]
+              add: [NET_BIND_SERVICE, NET_RAW]
               drop: [ALL]
           volumeMounts:
             - name: script

@@ -12,6 +12,7 @@ packer {
 }
 
 locals {
+  vm_name = "library/nico-images"
   vm_from = "library/nico-deps"
 }
 
@@ -95,48 +96,33 @@ build {
   }
 
   provisioner "file" {
-    source      = "build-arm64-nico.sh"
+    source      = "../build-arm64-nico.sh"
     destination = "/tmp/nico-build-arm64"
   }
 
   provisioner "file" {
-    source      = "build-dhcp-server.sh"
+    source      = "../build-dhcp-server.sh"
     destination = "/tmp/nico-build-dhcp-server"
   }
 
   provisioner "file" {
-    source      = "build-dpu-agent.sh"
+    source      = "../build-dpu-agent.sh"
     destination = "/tmp/nico-build-dpu-agent"
   }
 
   provisioner "file" {
-    source      = "arm64-services.Dockerfile"
+    source      = "../arm64-services.Dockerfile"
     destination = "/tmp/arm64-services.Dockerfile"
   }
 
   provisioner "file" {
-    source      = "unbound.Dockerfile"
+    source      = "../unbound.Dockerfile"
     destination = "/tmp/nico-unbound.Dockerfile"
-  }
-
-  provisioner "file" {
-    source      = "../bmc/bmc-mock/build.sh"
-    destination = "/tmp/nico-bmc-mock-build"
-  }
-
-  provisioner "file" {
-    source      = "../bmc/bmc-mock/source.env"
-    destination = "/tmp/nico-bmc-mock-source.env"
-  }
-
-  provisioner "file" {
-    source      = "../bmc/bmc-mock/configurable-dpu-firmware.patch"
-    destination = "/tmp/nico-bmc-mock-configurable-dpu-firmware.patch"
   }
 
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
-    script          = "provision.sh"
+    script          = "../provision.sh"
   }
 
   post-processor "manifest" {

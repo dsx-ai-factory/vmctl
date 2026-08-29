@@ -7,7 +7,7 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
-PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nico-local-pxe-artifacts:nico-local}
+PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}
 X86_PXE_BOOT_URL=${NICO_LOCAL_X86_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/x86_64/ipxe.efi}
 ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi}
 STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.201:8080}
@@ -145,6 +145,13 @@ update_attachment nico-dhcp "$admin_dhcp"
 update_attachment nico-bmc-proxy "$admin_proxy"
 update_attachment nico-pxe "$admin_pxe"
 update_attachment nico-api "$api_networks"
+# A VM image build necessarily stops MicroK8s and can leave the pod that was
+# running at capture time recorded as Failed. Remove that inert residue before
+# the Recreate rollout so its resource reservation cannot block the new API pod.
+kube delete pod -n nico-system \
+  -l app.kubernetes.io/name=nico-api \
+  --field-selector=status.phase=Failed \
+  --ignore-not-found --wait=true >/dev/null
 kube rollout restart deployment/nico-pxe -n nico-system >/dev/null
 kube rollout restart deployment/nico-api -n nico-system >/dev/null
 

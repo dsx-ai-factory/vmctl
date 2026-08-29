@@ -70,18 +70,9 @@ done
 install -m 0755 /tmp/nico-build-arm64 \
   /tmp/nico-build-dhcp-server /tmp/nico-build-dpu-agent /usr/local/libexec/
 install -m 0644 /tmp/arm64-services.Dockerfile /usr/local/libexec/arm64-services.Dockerfile
-install -d -m 0755 /usr/local/libexec/nico-bmc-mock
-install -m 0755 /tmp/nico-bmc-mock-build \
-  /usr/local/libexec/nico-bmc-mock/build.sh
-install -m 0644 /tmp/nico-bmc-mock-source.env \
-  /usr/local/libexec/nico-bmc-mock/source.env
-install -m 0644 /tmp/nico-bmc-mock-configurable-dpu-firmware.patch \
-  /usr/local/libexec/nico-bmc-mock/configurable-dpu-firmware.patch
 
 NICO_BUILD_VERSION=v0.0.0-vm \
   /usr/local/libexec/nico-build-arm64 "$source_dir"
-/usr/local/libexec/nico-bmc-mock/build.sh \
-  "$registry/bmc-mock:$NICO_IMAGE_TAG"
 NICO_DHCP_SERVER_BUILD_IMAGE="$registry/forge-dhcp-server:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dhcp-server "$source_dir"
 NICO_DPU_AGENT_BUILD_IMAGE="$registry/forge-dpu-agent:$NICO_IMAGE_TAG" \

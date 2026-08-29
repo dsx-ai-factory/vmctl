@@ -4,8 +4,8 @@
 
 set -euo pipefail
 
-[[ "$#" -eq 1 && "$1" == - ]] || {
-  echo "usage: nico-local-build-pxe-artifacts -" >&2
+[[ "$#" -eq 1 && ( "$1" == - || -f "$1" ) ]] || {
+  echo "usage: nico-local-build-pxe-artifacts {-|DPU_IMAGE.vmi}" >&2
   exit 2
 }
 
@@ -13,23 +13,30 @@ source_root=/usr/share/nico-local/source
 asset_root=/usr/share/nico-local/boot-artifacts
 source_dir=$source_root
 vendor_source=$source_root
-artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:32000/nico/nico-local-pxe-artifacts:nico-local}
-builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local}
-builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-localhost:32000/nico/nico-local-pxe-builder:nico-local}
-artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-$builder_base_image}
+artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}
+builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-ubuntu:26.04}
+builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:nico-local}
+artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local}
 mkosi_cache=/var/cache/nico-local-mkosi
+qemu_aarch64_binfmt=${NICO_LOCAL_QEMU_AARCH64_BINFMT:-/proc/sys/fs/binfmt_misc/qemu-aarch64}
 
 for required in \
   "$asset_root/dhcp.network" \
   "$vendor_source/pxe/mkosi/bin/mkosi" \
   "$asset_root/disk-imaging.sh" \
-  "$asset_root/Dockerfile" \
-  "$asset_root/nico-local-tftpd"; do
+  "$asset_root/nico-local-tftpd" \
+  /usr/local/libexec/nico-local-oci-append; do
   [[ -f "$required" ]] || {
     echo "required guest PXE input is missing: $required" >&2
     exit 1
   }
 done
+if [[ ! -r "$qemu_aarch64_binfmt" ]] ||
+   ! grep -Fqx enabled "$qemu_aarch64_binfmt"; then
+  echo "ARM64 binfmt support is unavailable in the control-plane VM" >&2
+  echo "  expected registration: $qemu_aarch64_binfmt" >&2
+  exit 1
+fi
 
 work_dir=$(mktemp -d /var/tmp/nico-local-pxe.XXXXXX)
 prep_container=
@@ -40,15 +47,21 @@ cleanup() {
     docker rm --force "$prep_container" >/dev/null 2>&1 ||
       echo "warning: failed to remove PXE builder container $prep_container" >&2
   fi
-  case "$work_dir" in
-    /var/tmp/nico-local-pxe.*) rm -rf -- "$work_dir" ;;
-    *) echo "refusing unsafe PXE workspace cleanup: $work_dir" >&2 ;;
-  esac
+  if [[ -n "$work_dir" ]]; then
+    case "$work_dir" in
+      /var/tmp/nico-local-pxe.*) rm -rf -- "$work_dir" ;;
+      *) echo "refusing unsafe PXE workspace cleanup: $work_dir" >&2 ;;
+    esac
+  fi
   exit "$status"
 }
 trap cleanup EXIT HUP INT TERM
 
-cat >"$work_dir/dpu-image.vmi"
+if [[ "$1" == - ]]; then
+  cat >"$work_dir/dpu-image.vmi"
+else
+  install -m 0600 -- "$1" "$work_dir/dpu-image.vmi"
+fi
 install -d -m 0755 \
   "$work_dir/dpu-image" \
   "$work_dir/qcow-extra/opt/forge" \
@@ -82,24 +95,27 @@ chmod 0755 "$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
 install -m 0644 "$asset_root/dhcp.network" \
   "$work_dir/qcow-extra/etc/systemd/network/dhcp.network"
 
-if ! docker image inspect "$builder_image" >/dev/null 2>&1 &&
-   ! docker pull "$builder_image" >/dev/null 2>&1; then
-  docker pull "$builder_base_image"
-  prep_container="nico-local-pxe-builder-$$"
-  docker create --name "$prep_container" --entrypoint sh "$builder_base_image" -ec '
-    apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      bubblewrap btrfs-progs cpio debian-archive-keyring debootstrap \
-      dosfstools e2fsprogs erofs-utils fakeroot file mtools python3-pefile \
-      qemu-utils squashfs-tools systemd-boot systemd-boot-efi \
-      uidmap util-linux xfsprogs xz-utils zstd
-    rm -rf /var/lib/apt/lists/*
-  ' >/dev/null
-  docker start --attach "$prep_container"
-  docker commit "$prep_container" "$builder_image" >/dev/null
-  docker push "$builder_image"
-  docker rm "$prep_container" >/dev/null
-  prep_container=
+if ! docker image inspect "$builder_image" >/dev/null 2>&1; then
+  if [[ -n ${NICO_LOCAL_PXE_BUILDER_IMAGE:-} ]] &&
+     docker pull "$builder_image" >/dev/null 2>&1; then
+    :
+  else
+    docker pull "$builder_base_image"
+    prep_container="nico-local-pxe-builder-$$"
+    docker create --name "$prep_container" --entrypoint sh "$builder_base_image" -ec '
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        bubblewrap btrfs-progs cpio debian-archive-keyring debootstrap \
+        dosfstools e2fsprogs erofs-utils fakeroot file mtools python3-pefile \
+        qemu-utils squashfs-tools systemd-boot systemd-boot-efi \
+        uidmap util-linux xfsprogs xz-utils zstd
+      rm -rf /var/lib/apt/lists/*
+    ' >/dev/null
+    docker start --attach "$prep_container"
+    docker commit "$prep_container" "$builder_image" >/dev/null
+    docker rm "$prep_container" >/dev/null
+    prep_container=
+  fi
 fi
 
 docker run --rm --privileged \
@@ -131,11 +147,22 @@ install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
   "$context_dir/aarch64/scout.efi"
 mv "$work_dir/dpu-image" "$context_dir/dpu-image"
 
-docker buildx build --platform linux/amd64 --push \
-  --build-arg "ARTIFACT_BASE_IMAGE=$artifact_base_image" \
-  --build-arg "DPU_IMAGE_SHA256=$dpu_sha" \
-  --build-arg "DPU_IMAGE_HASH=$dpu_hash" \
-  --file "$asset_root/Dockerfile" \
-  --tag "$artifact_image" "$context_dir"
+docker system prune --all --force --volumes
+rm -rf "$mkosi_cache"
+sync
+fstrim --all --verbose
 
+/usr/local/libexec/nico-local-oci-append \
+  --base-image "$artifact_base_image" \
+  --target-image "$artifact_image" \
+  --layer-dir "$context_dir" \
+  --label "org.opencontainers.image.title=NICo local fake-DPU PXE artifacts" \
+  --label "org.opencontainers.image.description=An ARM lab qcow imager and the behavioral DPU OS" \
+  --label "io.vm.nico-local.dpu-image-sha256=$dpu_sha" \
+  --label "io.vm.nico-local.dpu-image-hash=$dpu_hash"
+
+rm -rf "$work_dir"
+work_dir=
+sync
+fstrim --all --verbose
 printf '%s\n' "$artifact_image"
