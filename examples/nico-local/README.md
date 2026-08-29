@@ -36,12 +36,14 @@ The expensive work belongs to the grouped NICo library chain under
 5. `lab/` builds `library/nico-lab`. This is the first layer containing local
    behavioral payloads: the patched `bmc-mock` image, the exported DPU disk
    containing the QEMU hardware boundaries, and the PXE artifact container.
-   It does not clone, build, or deploy upstream NICo.
+   Its `dpu-input/` recipe is a generated build input rather than another
+   publishable image. It does not clone, build, or deploy upstream NICo.
 
-The host transports the DPU image between image builds only through
-`vm image export` and the child-image build input. All mkosi, Docker, package,
-source, and container work runs inside the control-plane image build. The
-running lab never builds its PXE payload on demand.
+The library build-input hook pulls or selects `library/dpu`, builds the
+site-specific child through `vm image build`, and transports it into the final
+image only through `vm image export`. All mkosi, Docker, package, source, and
+container work runs inside VM image builds. The running lab never builds its
+PXE payload on demand.
 
 ## Runtime portability
 

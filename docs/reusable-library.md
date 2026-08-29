@@ -74,11 +74,10 @@ CI registry workflow.
 ## CI layering and registry handoff
 
 The Library acceptance planning job builds and runs `library-builder` with the
-layer-6 limit. The current image set occupies layers 0 and 1; the plan format
-also supports the deeper single-parent NICo builds without changing its
-schema. Fixed CI jobs can consume `matrix <layer>` in order, running every node
-within one layer in parallel and waiting for the entire prior layer before
-starting.
+layer-6 limit. The current publishable image set occupies layers 0 through 4,
+including the four single-parent NICo stages. CI consumes `matrix <layer>` in
+order, running every node within one layer in parallel and waiting for the
+entire prior layer before starting.
 
 Each completed job publishes its image to NVCR and records the returned OCI
 manifest digest. A child job pulls its immediate parent using that digest, not

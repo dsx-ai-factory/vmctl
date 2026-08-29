@@ -52,6 +52,15 @@ item when the workaround is no longer required.
 
 ## NICo image compatibility rewrites
 
+- The clean NICo chain is a normal single-parent library graph, but the fourth
+  `library/nico-lab` layer also embeds an exported `library/dpu` artifact. The
+  recursive library planner currently models only a qcow parent. The temporary
+  build-input hook resolves the DPU fingerprint tag, pulls that image, builds
+  the behavioral child, and exports its VMI without exposing the dependency to
+  scheduling, fingerprints, or forced-run manifest receipts. Add the generic
+  non-parent artifact contract tracked by vmctl issue 61, then remove this
+  NICo-specific handoff.
+
 - `library/nico/control-plane/prepare-prereqs-values.py` rewrites NICo's production
   prerequisite inputs for a single-node lab, including Vault/PostgreSQL
   replica and quorum settings plus their preflight/unseal scripts. NICo should

@@ -7,7 +7,8 @@ set -euo pipefail
 readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
 readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
-readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
+readonly DPU_INPUT_DIR="$REPO_ROOT/library/nico/lab/dpu-input"
+readonly LAUNCHER="$DPU_INPUT_DIR/run-scout.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
 case "$fixture" in
@@ -77,12 +78,12 @@ if SCOUT_EXIT_CODE=1 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null 2>&1; t
 fi
 test ! -e "$fixture/state/completed"
 
-grep -Fqx 'Before=vm-nico-dpu-agent.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
-grep -Fqx 'Requires=vm-nico-dpu-scout.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-agent-scout.conf"
+grep -Fqx 'Before=vm-nico-dpu-agent.service' "$DPU_INPUT_DIR/vm-nico-dpu-scout.service"
+grep -Fqx 'Requires=vm-nico-dpu-scout.service' "$DPU_INPUT_DIR/vm-nico-dpu-agent-scout.conf"
 grep -Fq -- '--bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
   "$REPO_ROOT/library/nico/images/build-arm64-nico.sh"
-grep -Fq 'source      = var.nico_scout_binary' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq 'source      = var.nico_scout_binary' "$DPU_INPUT_DIR/Image.pkr.hcl"
 grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
-  "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+  "$DPU_INPUT_DIR/Image.pkr.hcl"
 
 printf 'NICo-local Scout lifecycle assets are valid.\n'

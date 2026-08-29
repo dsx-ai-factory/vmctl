@@ -21,7 +21,7 @@ lab_dir=$repo_root/library/nico/lab
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
   -f "$example_dir/control-plane.vm.yaml" >/dev/null
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
-  -f "$example_dir/nico-bootstrap.vm.yaml" >/dev/null
+  -f "$lab_dir/bootstrap.vm.yaml" >/dev/null
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
   -f "$example_dir/vm.yaml" >/dev/null
 
@@ -40,6 +40,8 @@ for script in \
   "$lab_dir/seed-credentials.sh" \
   "$lab_dir/configure-example.sh" \
   "$lab_dir/provision.sh" \
+  "$lab_dir/build-inputs.sh" \
+  "$lab_dir/cleanup-build-inputs.sh" \
   "$lab_dir/build-pxe-artifacts.sh" \
   "$lab_dir/provision-lab.sh" \
   "$lab_dir/finalize.sh" \
@@ -160,6 +162,8 @@ grep -Fq 'NICO_CONFIGURE_RUNTIME=false' \
   "$lab_dir/build/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_dpu_image' \
   "$lab_dir/build/Image.pkr.hcl"
+grep -Fq 'default = "../output/dpu-image.vmi"' \
+  "$lab_dir/build/Image.pkr.hcl"
 grep -Fq '/usr/local/libexec/nico-local-build-pxe-artifacts \' \
   "$lab_dir/finalize.sh"
 grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
@@ -201,14 +205,18 @@ for image_file in "$nico_dir/build/Image.pkr.hcl" "$lab_dir/build/Image.pkr.hcl"
     "$image_file"
 done
 
-for layer_dir in "$deps_dir" "$images_dir" "$nico_dir" "$lab_dir"; do
-  grep -Fq 'disk_discard         = "unmap"' "$layer_dir/build/Image.pkr.hcl"
-  grep -Fq 'disk_detect_zeroes   = "unmap"' "$layer_dir/build/Image.pkr.hcl"
-  grep -Fq 'cpu_model            = "max"' "$layer_dir/build/Image.pkr.hcl"
+for image_file in \
+    "$deps_dir/build/Image.pkr.hcl" \
+    "$images_dir/build/Image.pkr.hcl" \
+    "$nico_dir/build/Image.pkr.hcl" \
+    "$lab_dir/build/Image.pkr.hcl"; do
+  grep -Fq 'disk_discard         = "unmap"' "$image_file"
+  grep -Fq 'disk_detect_zeroes   = "unmap"' "$image_file"
+  grep -Fq 'cpu_model            = "max"' "$image_file"
 done
 
 grep -Fq 'image: library/nico-lab' "$example_dir/control-plane.vm.yaml"
-grep -Fq 'image: library/nico' "$example_dir/nico-bootstrap.vm.yaml"
+grep -Fq 'image: library/nico' "$lab_dir/bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
 grep -Fq 'expected 13' "$example_dir/verify.sh"
@@ -217,21 +225,22 @@ grep -Fq '.network.name == $network and .network.namespace_pid > 0' \
 grep -Fq '10.120.0.176/24' "$lab_dir/attach-nico.sh"
 grep -Fq -- '--field-selector=status.phase=Failed' \
   "$lab_dir/attach-nico.sh"
-grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/run.sh"
+grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$lab_dir/build-inputs.sh"
 grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/run.sh"
-grep -Fq 'library/nico-deps' "$example_dir/run.sh"
-grep -Fq 'library/nico-images' "$example_dir/run.sh"
-grep -Fq 'library/nico' "$example_dir/run.sh"
+grep -Fq 'nico-deps \' "$example_dir/run.sh"
+grep -Fq 'nico-images \' "$example_dir/run.sh"
+grep -Fq 'nico-lab;' "$example_dir/run.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/run.sh"
 grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" list -q' "$example_dir/run.sh"
 grep -Fq 'vm daemon did not become ready after setup' "$example_dir/run.sh"
-grep -Fq '"$repo_root/library/bmc/build-inputs.sh"' "$example_dir/run.sh"
-grep -Fq '"$repo_root/library/dpu/build-inputs.sh"' "$example_dir/run.sh"
-grep -Fq 'mktemp -d "$input_dir/.dpu-image.XXXXXX"' "$example_dir/run.sh"
-grep -Fq 'nico-local/dpu-os --output "$dpu_export"' "$example_dir/run.sh"
-grep -Fq 'PKR_VAR_nico_dpu_image=$dpu_export \' "$example_dir/run.sh"
-grep -Fq 'library/nico-lab "$repo_root/library/nico/lab/build"' \
-  "$example_dir/run.sh"
+grep -Fq 'bash "$repo_root/scripts/build-local-library.sh"' "$example_dir/run.sh"
+grep -Fq 'VM_LIBRARY_BUILD_DPU_REFERENCE' "$lab_dir/build-inputs.sh"
+grep -Fq 'vm image pull --tag library/dpu "$DPU_REFERENCE"' \
+  "$lab_dir/build-inputs.sh"
+grep -Fq 'vm image build -t nico-lab/dpu-input "$DPU_INPUT_DIR"' \
+  "$lab_dir/build-inputs.sh"
+grep -Fq 'vm image export nico-lab/dpu-input --output "$DPU_VMI"' \
+  "$lab_dir/build-inputs.sh"
 if grep -Fq 'nico-local-build-pxe-artifacts -' "$example_dir/run.sh"; then
   printf 'NICo-local must bake PXE artifacts into the control-plane image\n' >&2
   exit 1
@@ -240,9 +249,9 @@ fi
 grep -Fq '192.168.50.1:32000/nico/bmc-mock:nico-local' \
   "$example_dir/bmc/Image.pkr.hcl"
 grep -Fq '192.168.49.250:32000/nico/forge-dpu-agent:nico-local' \
-  "$example_dir/dpu/Image.pkr.hcl"
+  "$lab_dir/dpu-input/Image.pkr.hcl"
 grep -Fq '/api/v0/cloud-init/dpu/user-data' \
-  "$example_dir/dpu/Image.pkr.hcl"
+  "$lab_dir/dpu-input/Image.pkr.hcl"
 grep -Fq 'f /dev/mst/mt41692_pciconf0 0600 root root -' \
   "$repo_root/library/dpu/vm-nico-agent-filesystem.conf"
 grep -Fq 'sudo /snap/bin/microk8s kubectl' "$example_dir/guest-kubectl.sh"
@@ -285,7 +294,6 @@ grep -Fq '/usr/share/nico-local/detach-nico.sh' "$example_dir/down.sh"
 grep -Fq '"mountPath":"/forge-boot-artifacts","$patch":"delete"' \
   "$lab_dir/detach-nico.sh"
 grep -Fq 'control-plane.vm.yaml' "$example_dir/down.sh"
-grep -Fq 'nico-bootstrap.vm.yaml' "$example_dir/down.sh"
 grep -Fq 'shell "$machine" -- \' "$example_dir/get-token.sh"
 for script in "$lab_dir/provision-lab.sh" "$example_dir/get-token.sh"; do
   grep -Fq -- '--resolve "$keycloak_hostname:8082:$keycloak_ip"' \

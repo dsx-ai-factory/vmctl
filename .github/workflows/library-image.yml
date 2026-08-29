@@ -14,14 +14,6 @@ on:
         description: Filesystem-safe encoded reusable-library image name.
         required: true
         type: string
-      test:
-        description: Colocated reusable-library test key.
-        required: true
-        type: string
-      test_slug:
-        description: Filesystem-safe encoded reusable-library test key.
-        required: true
-        type: string
       parent_image:
         description: Parent image name without the library/ prefix, when one exists.
         required: false
@@ -75,18 +67,30 @@ jobs:
           mkdir -p build/bin
           go build -o build/bin/vm-library ./cmd/vm-library
 
+      - name: Resolve owned acceptance test
+        id: metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_name=$(build/bin/vm-library image "${{ inputs.image }}" test)
+          test_slug=$(build/bin/vm-library test "$test_name" slug)
+          {
+            printf 'test=%s\n' "$test_name"
+            printf 'test_slug=%s\n' "$test_slug"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Calculate dependency fingerprints
         id: fingerprints
         shell: bash
         run: |
           set -euo pipefail
           image_fingerprint=$(scripts/library-ci.sh image-fingerprint "${{ inputs.image }}")
-          test_fingerprint=$(scripts/library-ci.sh test-fingerprint "${{ inputs.test }}")
+          test_fingerprint=$(scripts/library-ci.sh test-fingerprint "${{ steps.metadata.outputs.test }}")
           {
             printf 'image=%s\n' "$image_fingerprint"
             printf 'test=%s\n' "$test_fingerprint"
             printf 'test_receipt=%s/.state/library-test-receipts/%s\n' \
-              "$GITHUB_WORKSPACE" "${{ inputs.test_slug }}"
+              "$GITHUB_WORKSPACE" "${{ steps.metadata.outputs.test_slug }}"
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore successful test receipt
@@ -213,7 +217,7 @@ jobs:
       - name: Test reusable image
         id: test
         if: steps.work.outputs.test == 'true'
-        run: just test-library "${{ inputs.test }}"
+        run: just test-library "${{ steps.metadata.outputs.test }}"
 
       - name: Record successful test
         if: steps.work.outputs.test == 'true'

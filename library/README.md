@@ -46,9 +46,10 @@ run-specific immutable tag rather than replacing the canonical fingerprint
 tag. Downstream image builds, composition tests, and L0 acceptance consume the
 manifest receipts from that run, never a moving or assumed commit tag.
 
-The NICo job publishes `library/nico-deps`, `library/nico-images`, and
-`library/nico` as separate fingerprinted artifacts so consumers may select a
-build-stage or fully deployed layer without rebuilding it. Their shared
+The NICo job publishes `library/nico-deps`, `library/nico-images`,
+`library/nico`, and `library/nico-lab` as separate fingerprinted artifacts so
+consumers may select a build stage, clean control plane, or behavioral lab
+without rebuilding it. Their shared
 ancestry is content-addressed, so the registry can reuse already uploaded
 layer blobs.
 
@@ -64,7 +65,6 @@ just library-list
 just library-local-build ubuntu-26.04-amd64
 just library-local-build dhcp
 just library-local-build nat
-just library-local-build nico-lab
 just library-local-build pxe
 ```
 
@@ -139,6 +139,12 @@ construction. These first three layers contain no behavioral DPU or patched
 BMC payload. `lab/` produces `library/nico-lab` and adds those local artifacts,
 including the PXE-served DPU disk. Examples consume the lab image; they do not
 clone NICo or build its upstream containers.
+
+All four NICo stages are ordinary catalog-published images. Until the build
+graph can express non-parent artifacts, the lab build-input hook resolves the
+current immutable `library/dpu` artifact, builds the site-specific behavioral
+child beside the official recipe, and exports that child as the generated VMI
+consumed by `library/nico-lab`.
 
 The final image assigns 8 vCPUs, 16 GiB of memory, and a sparse 220 GiB disk.
 On first runtime boot it reads the admin and fabric MACs, admin address, and

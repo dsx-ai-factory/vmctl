@@ -31,7 +31,8 @@ variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
 variable "nico_dpu_image" {
-  type = string
+  type    = string
+  default = "../output/dpu-image.vmi"
 }
 
 source "qemu" "nico_lab" {

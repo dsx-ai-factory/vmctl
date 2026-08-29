@@ -172,6 +172,8 @@ for contract in \
     'scripts/library-ci.sh registry-digest' \
     'uses: actions/cache/restore@v4' \
     'uses: actions/cache/save@v4' \
+    'id: metadata' \
+    'build/bin/vm-library image "${{ inputs.image }}" test' \
     'VM_INTEGRATION_LIBRARY_DIGESTS_FILE:' \
     'if: steps.artifact.outputs.build == '\''true'\''' \
     'name: library-manifest-${{ inputs.image_slug }}-${{ github.run_id }}-${{ github.run_attempt }}'; do
@@ -189,10 +191,10 @@ for contract in \
     'for layer in {0..6}; do' \
     'layer_6: ${{ steps.plan.outputs.layer_6 }}' \
     'build/bin/vm-library validate' \
-    'build/bin/vm-library matrix roots' \
-    'build/bin/vm-library matrix children' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.roots) }}' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.children) }}'; do
+    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_0) }}' \
+    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_3) }}' \
+    'needs: [catalog, layer_2]' \
+    'needs: layer_6'; do
   if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
     continue
   fi
@@ -288,12 +290,9 @@ if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
 fi
 for contract in \
     'manifest_digest=$("$VM_BINARY"' \
-    'local_tags=(library/nico-deps library/nico-images library/nico)' \
-    'for local_tag in "${local_tags[@]}"; do' \
-    'remote_library_tag_reference "$local_tag"' \
-    'digest_slug=${digest_slug//\//--}' \
-    'digest_file="$STATE_DIR/$digest_slug.manifest-digest"' \
-    'printf '\''%s\n'\'' "$manifest_digest" >"$digest_file"'; do
+    'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"' \
+    'remote_library_tag_reference "$LOCAL_TAG"' \
+    'printf '\''%s\n'\'' "$manifest_digest" >"$MANIFEST_DIGEST_FILE"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue
   fi
@@ -304,16 +303,18 @@ done
 
 for contract in \
     'readonly SOURCE_DIR="$("$CATALOG_TOOL"' \
-    'prepare_host_build_inputs' \
-    'if [[ "$ACTION" != build && "$ACTION" != build-push ]]; then' \
-    'build_inputs_script="$(dirname -- "$SOURCE_DIR")/build-inputs.sh"' \
-    '"$build_inputs_script"'; do
+    'readonly BUILD_INPUTS_SCRIPT="$(dirname -- "$SOURCE_DIR")/build-inputs.sh"' \
+    'prepare_build_inputs' \
+    'VM_LIBRARY_BUILD_VM_BINARY="$VM_BINARY"' \
+    'VM_LIBRARY_BUILD_STATE_DIR="$STATE_DIR"' \
+    'VM_LIBRARY_BUILD_DPU_REFERENCE="$dpu_reference"' \
+    'cleanup_build_inputs'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue
   fi
-  printf 'Library build does not prepare its compiled guest inputs on the host.\n' >&2
+  printf 'Library build does not prepare its image-owned guest inputs.\n' >&2
   printf '  missing requirement: %s\n' "$contract" >&2
-  printf '  hint: cross-compile BMC and DPU shims before entering the launcher\n' >&2
+  printf '  hint: run the image-owned hook after its declared parent is available\n' >&2
   exit 1
 done
 if rg -n 'shims/build-(amd64|arm64)|output/shims|vm-bmc-virsh|nico-hardware-shim|nico-flint' \

@@ -30,22 +30,11 @@ readonly SOURCE_DIR="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image 
 readonly TARGET_SLUG="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$TARGET" slug)"
 readonly PARENT="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$TARGET" parent)"
 readonly EXPECTED_LAYERS="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$TARGET" layers)"
-
-prepare_host_build_inputs() {
-  local build_inputs_script
-  build_inputs_script="$(dirname -- "$SOURCE_DIR")/build-inputs.sh"
-  if [[ "$ACTION" != build && "$ACTION" != build-push ]]; then
-    return
-  fi
-  if [[ ! -f "$build_inputs_script" ]]; then
-    return
-  fi
-  "$build_inputs_script"
-}
+readonly BUILD_INPUTS_SCRIPT="$(dirname -- "$SOURCE_DIR")/build-inputs.sh"
+readonly CLEANUP_BUILD_INPUTS_SCRIPT="$(dirname -- "$SOURCE_DIR")/cleanup-build-inputs.sh"
 
 if [[ "${VM_INTEGRATION_CONTAINER:-}" != 1 ]]; then
   require_command docker
-  prepare_host_build_inputs
   run_in_launcher "$REPOSITORY_DIR/integration/scripts/build-library.sh" "$TARGET" "$ACTION"
 fi
 
@@ -56,11 +45,45 @@ require_file "$REPOSITORY_DIR/build/bin/vm"
 readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
 readonly STATE_DIR="$REPOSITORY_DIR/.state/integration-library-$TARGET_SLUG"
 readonly LOCAL_TAG="library/$TARGET"
+readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"
 install -d -m 0700 "$STATE_DIR"
 start_vm_daemon "$VM_BINARY" "$STATE_DIR/vm-daemon.log"
+build_inputs_prepared=false
+
+cleanup_build_inputs() {
+  if [[ "$build_inputs_prepared" != true ]]; then
+    return
+  fi
+  if [[ -f "$CLEANUP_BUILD_INPUTS_SCRIPT" ]]; then
+    bash "$CLEANUP_BUILD_INPUTS_SCRIPT"
+  fi
+  build_inputs_prepared=false
+}
+
+prepare_build_inputs() {
+  local dpu_fingerprint= dpu_reference= dpu_tag=
+  if [[ ! -f "$BUILD_INPUTS_SCRIPT" ]]; then
+    return
+  fi
+  if [[ "$TARGET" == nico-lab ]]; then
+    dpu_fingerprint=$("$REPOSITORY_DIR/scripts/library-ci.sh" image-fingerprint dpu)
+    dpu_tag=$("$REPOSITORY_DIR/scripts/library-ci.sh" artifact-tag "$dpu_fingerprint")
+    dpu_reference=$(VM_INTEGRATION_LIBRARY_TAG="$dpu_tag" \
+      remote_library_tag_reference library/dpu)
+  fi
+  build_inputs_prepared=true
+  VM_LIBRARY_BUILD_VM_BINARY="$VM_BINARY" \
+  VM_LIBRARY_BUILD_STATE_DIR="$STATE_DIR" \
+  VM_LIBRARY_BUILD_DPU_REFERENCE="$dpu_reference" \
+    bash "$BUILD_INPUTS_SCRIPT"
+}
+
 cleanup_library_build() {
   local command_result=$? cleanup_result=0
   trap - EXIT
+  if ! cleanup_build_inputs; then
+    cleanup_result=1
+  fi
   if ! stop_vm_daemon; then
     cleanup_result=1
   fi
@@ -77,58 +100,27 @@ if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
     "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
       --tag "$parent_tag" "$(remote_library_reference "$parent_tag")"
   fi
-  if [[ "$TARGET" == nico ]]; then
-    "$VM_BINARY" --state-dir "$STATE_DIR" image build \
-      -t library/nico-deps "$REPOSITORY_DIR/library/nico/deps/build"
-    "$VM_BINARY" --state-dir "$STATE_DIR" image build \
-      -t library/nico-images "$REPOSITORY_DIR/library/nico/images/build"
-  fi
+  prepare_build_inputs
   "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$SOURCE_DIR"
+  cleanup_build_inputs
 fi
 
-local_tags=("$LOCAL_TAG")
-if [[ "$TARGET" == nico ]]; then
-  local_tags=(library/nico-deps library/nico-images library/nico)
+layer_output=$("$VM_BINARY" --state-dir "$STATE_DIR" image layers "$LOCAL_TAG")
+mapfile -t layers <<<"$layer_output"
+if [[ ${#layers[@]} -ne $EXPECTED_LAYERS ]]; then
+  printf 'Reusable-library image %s has %s layers; expected %s.\n' \
+    "$LOCAL_TAG" "${#layers[@]}" "$EXPECTED_LAYERS" >&2
+  exit 1
 fi
-
-expected_layer_count() {
-  case "$1" in
-    library/ubuntu-26.04-amd64 | library/ubuntu-26.04-arm64) printf '1\n' ;;
-    library/nico-deps) printf '2\n' ;;
-    library/nico-images) printf '3\n' ;;
-    library/nico) printf '4\n' ;;
-    *) printf '2\n' ;;
-  esac
-}
-
-for local_tag in "${local_tags[@]}"; do
-  layer_output=$("$VM_BINARY" --state-dir "$STATE_DIR" image layers "$local_tag")
-  mapfile -t layers <<<"$layer_output"
-  expected_layers=$(expected_layer_count "$local_tag")
-  if [[ ${#layers[@]} -ne $expected_layers ]]; then
-    printf 'Reusable-library image %s has %s layers; expected %s.\n' \
-      "$local_tag" "${#layers[@]}" "$expected_layers" >&2
-    exit 1
-  fi
-done
 
 if [[ "$ACTION" == push || "$ACTION" == build-push ]]; then
-  for local_tag in "${local_tags[@]}"; do
-    manifest_digest=$("$VM_BINARY" --state-dir "$STATE_DIR" image push \
-      "$local_tag" "$(remote_library_tag_reference "$local_tag")")
-    if [[ ! "$manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-      printf 'Reusable-library publication for %s returned an invalid manifest digest: %s\n' \
-        "$local_tag" "$manifest_digest" >&2
-      exit 1
-    fi
-    if [[ ${#local_tags[@]} -eq 1 ]]; then
-      printf '%s\n' "$manifest_digest"
-    else
-      printf '%s %s\n' "$local_tag" "$manifest_digest"
-    fi
-    digest_slug=${local_tag#library/}
-    digest_slug=${digest_slug//\//--}
-    digest_file="$STATE_DIR/$digest_slug.manifest-digest"
-    (umask 077 && printf '%s\n' "$manifest_digest" >"$digest_file")
-  done
+  manifest_digest=$("$VM_BINARY" --state-dir "$STATE_DIR" image push \
+    "$LOCAL_TAG" "$(remote_library_tag_reference "$LOCAL_TAG")")
+  if [[ ! "$manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    printf 'Reusable-library publication returned an invalid manifest digest: %s\n' \
+      "$manifest_digest" >&2
+    exit 1
+  fi
+  printf '%s\n' "$manifest_digest"
+  (umask 077 && printf '%s\n' "$manifest_digest" >"$MANIFEST_DIGEST_FILE")
 fi

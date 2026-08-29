@@ -52,9 +52,9 @@ tags to names such as
 and `${NVCR_REPOSITORY}/library-dhcp:${VM_INTEGRATION_LIBRARY_TAG}`. Library CI
 uses deterministic input-fingerprint tags to locate artifacts, then hands
 manifest-digest references to parent builds, image tests, composition tests,
-and L0 acceptance. The NICo publication job emits three independently
-addressable artifacts:
-`library-nico-deps`, `library-nico-images`, and `library-nico`. Their shared
+and L0 acceptance. The NICo publication job emits four independently
+addressable artifacts: `library-nico-deps`, `library-nico-images`,
+`library-nico`, and `library-nico-lab`. Their shared
 ancestry is content-addressed, so the registry can reuse already uploaded
 layer blobs.
 
