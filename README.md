@@ -65,8 +65,8 @@ operations, testing, and acceptance contracts. Active planning is tracked in
 project issues.
 
 Reusable images and source-level components live in [`library/`](library).
-Build catalog entries explicitly with `just library-local-build`; parent
-images never build or pull implicitly. See the [reusable-library
+Examples reference their checked-in recipes by path; parent images never build
+or pull implicitly. See the [reusable-library
 contract](docs/reusable-library.md) and [image-layering
 contract](docs/image-layering.md).
 
