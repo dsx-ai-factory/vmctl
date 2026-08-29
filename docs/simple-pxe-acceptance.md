@@ -11,11 +11,14 @@ declarative stack can build and start four detached VMs on the implicit
 
 ```sh
 vm stack validate -f examples/simple-pxe/vm.yaml
-vm image build -t library/ubuntu-26.04-amd64 library/roots/ubuntu-26.04-amd64
+just library-local-build ubuntu-26.04-amd64
+just library-local-build nat
+just library-local-build pxe
+just library-local-build dhcp
 vm stack up --build -f examples/simple-pxe/vm.yaml
 ```
 
-The stack reuses the NAT, PXE, and DHCP image recipes under `library/`. Their
+The stack reuses the NAT, PXE, and DHCP catalog images under `library/`. Their
 shared Ubuntu parent remains an explicit prerequisite because image layers do
 not recursively build or pull parents. The stack supplies `10.77.0.0/24` to
 each service at first boot; DHCP serves `.10` through `.253`. The

@@ -9,19 +9,13 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib.sh"
 
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-  printf 'Usage: %s <ubuntu-26.04-amd64|ubuntu-26.04-arm64|bmc|dhcp|dpu|nat|nico|pxe> [build|push|build-push]\n' "$0" >&2
+  printf 'Usage: %s <catalog-image> [build|push|build-push]\n' "$0" >&2
   exit 2
 fi
 readonly TARGET=$1
 readonly ACTION=${2:-build-push}
+readonly CATALOG_TOOL="$REPOSITORY_DIR/build/bin/vm-library"
 
-case "$TARGET" in
-  ubuntu-26.04-amd64 | ubuntu-26.04-arm64 | bmc | dhcp | dpu | nat | nico | pxe) ;;
-  *)
-    printf 'Unsupported reusable-library build target: %s\n' "$TARGET" >&2
-    exit 2
-    ;;
-esac
 case "$ACTION" in
   build | push | build-push) ;;
   *)
@@ -30,21 +24,16 @@ case "$ACTION" in
     ;;
 esac
 
-library_source_directory() {
-  case "$TARGET" in
-    ubuntu-26.04-amd64 | ubuntu-26.04-arm64)
-      printf '%s/library/roots/%s\n' "$REPOSITORY_DIR" "$TARGET"
-      ;;
-    *)
-      printf '%s/library/%s\n' "$REPOSITORY_DIR" "$TARGET"
-      ;;
-  esac
-}
-
-readonly SOURCE_DIR="$(library_source_directory)"
+require_file "$CATALOG_TOOL"
+"$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" validate >/dev/null
+readonly SOURCE_DIR="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$TARGET" source)"
+readonly TARGET_SLUG="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$TARGET" slug)"
+readonly PARENT="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$TARGET" parent)"
+readonly EXPECTED_LAYERS="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$TARGET" layers)"
 
 prepare_host_build_inputs() {
-  local build_inputs_script="$SOURCE_DIR/build-inputs.sh"
+  local build_inputs_script
+  build_inputs_script="$(dirname -- "$SOURCE_DIR")/build-inputs.sh"
   if [[ "$ACTION" != build && "$ACTION" != build-push ]]; then
     return
   fi
@@ -65,39 +54,38 @@ require_file "$REPOSITORY_DIR/build/bin/vm"
 : "${VM_INTEGRATION_LIBRARY_TAG:?VM_INTEGRATION_LIBRARY_TAG must name an immutable library image tag}"
 
 readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
-readonly STATE_DIR="$REPOSITORY_DIR/.state/integration-library-$TARGET"
+readonly STATE_DIR="$REPOSITORY_DIR/.state/integration-library-$TARGET_SLUG"
 readonly LOCAL_TAG="library/$TARGET"
-readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET.manifest-digest"
+readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"
 install -d -m 0700 "$STATE_DIR"
 start_vm_daemon "$VM_BINARY" "$STATE_DIR/vm-daemon.log"
-trap stop_vm_daemon EXIT
+cleanup_library_build() {
+  local command_result=$? cleanup_result=0
+  trap - EXIT
+  if ! stop_vm_daemon; then
+    cleanup_result=1
+  fi
+  if [[ "$command_result" == 0 && "$cleanup_result" != 0 ]]; then
+    command_result=$cleanup_result
+  fi
+  exit "$command_result"
+}
+trap cleanup_library_build EXIT
 
 if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
-  case "$TARGET" in
-    ubuntu-26.04-amd64 | ubuntu-26.04-arm64) ;;
-    dpu)
-      parent=library/ubuntu-26.04-arm64
-      "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
-        --tag "$parent" "$(remote_library_reference "$parent")"
-      ;;
-    bmc | dhcp | nat | nico | pxe)
-      parent=library/ubuntu-26.04-amd64
-      "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
-        --tag "$parent" "$(remote_library_reference "$parent")"
-      ;;
-  esac
+  if [[ -n "$PARENT" ]]; then
+    parent_tag="library/$PARENT"
+    "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
+      --tag "$parent_tag" "$(remote_library_reference "$parent_tag")"
+  fi
   "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$SOURCE_DIR"
 fi
 
 layer_output=$("$VM_BINARY" --state-dir "$STATE_DIR" image layers "$LOCAL_TAG")
 mapfile -t layers <<<"$layer_output"
-expected_layers=2
-if [[ "$TARGET" == ubuntu-26.04-amd64 || "$TARGET" == ubuntu-26.04-arm64 ]]; then
-  expected_layers=1
-fi
-if [[ ${#layers[@]} -ne $expected_layers ]]; then
+if [[ ${#layers[@]} -ne $EXPECTED_LAYERS ]]; then
   printf 'Reusable-library image %s has %s layers; expected %s.\n' \
-    "$LOCAL_TAG" "${#layers[@]}" "$expected_layers" >&2
+    "$LOCAL_TAG" "${#layers[@]}" "$EXPECTED_LAYERS" >&2
   exit 1
 fi
 

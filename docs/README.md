@@ -6,15 +6,14 @@ SPDX-License-Identifier: Apache-2.0
 # Documentation
 
 This directory contains accepted product and engineering contracts. Runnable
-example-specific instructions stay beside their examples, and work not yet
-implemented and accepted belongs in the [roadmap](../TODO/README.md).
+example-specific instructions stay beside their examples; active planning is
+tracked in project issues.
 
 Checkout builds print version `1.0.0-dev`, are Apache-2.0 licensed, and have
 defined compatibility, artifact, and provenance contracts. Release builds
 replace that marker with the exact tag version. One prerelease revision must
-still complete clean-host qualification before publication; the remaining gates
-are explicit in the
-[release and compatibility plan](../TODO/release-and-compatibility.md).
+still complete clean-host qualification before publication; the remaining
+gates are tracked in project issues.
 
 ## Lab and resource model
 
@@ -53,6 +52,8 @@ are explicit in the
   registries.
 - [QCOW image layers](image-layering.md) covers parent-aware Packer builds,
   virtual sizing, reference retention, and parallel registry layers.
+- [Reusable library builds](reusable-library.md) defines build-directory
+  discovery, single-parent graph layers, publication, and acceptance metadata.
 
 ## Reliability and development
 

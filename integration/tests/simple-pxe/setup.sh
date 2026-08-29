@@ -16,6 +16,10 @@ fi
 
 install -d -m 0700 "$VM_INTEGRATION_STATE_DIR"
 pull_amd64_library_root "$VM_BINARY" "$VM_INTEGRATION_STATE_DIR"
+for image in nat pxe dhcp; do
+  "$REPOSITORY_DIR/scripts/build-local-library.sh" \
+    "$VM_BINARY" "$VM_INTEGRATION_STATE_DIR" "$image"
+done
 "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" \
   stack validate -f "$TEST_DIR/vm.yaml"
 "$VM_BINARY" --state-dir "$VM_INTEGRATION_STATE_DIR" \

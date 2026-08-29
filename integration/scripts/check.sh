@@ -68,6 +68,16 @@ for image in ubuntu-26.04-amd64 ubuntu-26.04-arm64 bmc dhcp dpu nat nico pxe; do
     exit 1
   fi
 done
+nested_reference=$(NVCR_REPOSITORY="$REFERENCE_TEST_REPOSITORY" \
+  VM_INTEGRATION_LIBRARY_TAG="$REFERENCE_TEST_TAG" \
+  remote_library_reference library/network/dhcp)
+nested_expected_reference="$REFERENCE_TEST_REPOSITORY/library-network--dhcp:$REFERENCE_TEST_TAG"
+if [[ "$nested_reference" != "$nested_expected_reference" ]]; then
+  printf 'Nested reusable-library tag reference is ambiguous.\n' >&2
+  printf '  expected reference: %s\n' "$nested_expected_reference" >&2
+  printf '  actual reference: %s\n' "$nested_reference" >&2
+  exit 1
+fi
 readonly REFERENCE_TEST_DIGEST="sha256:$(printf 'a%.0s' {1..64})"
 reference=$(NVCR_REPOSITORY="$REFERENCE_TEST_REPOSITORY" \
   VM_INTEGRATION_LIBRARY_ROOT_DIGEST="$REFERENCE_TEST_DIGEST" \
