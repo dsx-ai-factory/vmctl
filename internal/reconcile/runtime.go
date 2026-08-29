@@ -23,6 +23,10 @@ type RuntimeIdentityObserver interface {
 	RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
 }
 
+type RuntimeLaunchObserver interface {
+	RuntimeLaunchPresent(context.Context, domain.Machine) (bool, error)
+}
+
 type RuntimeCleaner interface {
 	Kill(context.Context, domain.Machine) error
 }
@@ -33,6 +37,7 @@ type Reconciler struct {
 	Alive    RuntimeAlive
 	Observer RuntimeObserver
 	Identity RuntimeIdentityObserver
+	Launch   RuntimeLaunchObserver
 	Cleaner  RuntimeCleaner
 }
 
@@ -42,6 +47,9 @@ func New(store *state.Store, manager network.Manager, observers ...RuntimeObserv
 		reconciler.Observer = observers[0]
 		if identity, ok := observers[0].(RuntimeIdentityObserver); ok {
 			reconciler.Identity = identity
+		}
+		if launch, ok := observers[0].(RuntimeLaunchObserver); ok {
+			reconciler.Launch = launch
 		}
 		if cleaner, ok := observers[0].(RuntimeCleaner); ok {
 			reconciler.Cleaner = cleaner
@@ -168,9 +176,10 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 		return nil
 	}
 
-	identity := domain.ProcessIdentity{
+	savedIdentity := domain.ProcessIdentity{
 		PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 	}
+	identity := savedIdentity
 	alive := false
 	if r.Identity != nil {
 		identity, alive, err = r.Identity.RuntimeIdentity(ctx, machine)
@@ -185,6 +194,18 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
 		}
 	}
+	if !alive && !savedIdentity.Complete() && r.Launch != nil {
+		present, launchErr := r.Launch.RuntimeLaunchPresent(ctx, machine)
+		if launchErr != nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime launch could not be inspected during reconciliation",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: launchErr,
+			}
+		}
+		if present {
+			return nil
+		}
+	}
 	if alive {
 		if !identity.Complete() {
 			return &diagnostic.Error{
@@ -193,10 +214,7 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 				Hint:   "inspect the pending QEMU runtime before retrying",
 			}
 		}
-		saved := domain.ProcessIdentity{
-			PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
-		}
-		if !saved.Complete() {
+		if !savedIdentity.Complete() {
 			swapped, updateErr := r.Store.CompareAndSwapMachineRuntimeIdentity(ctx, machine.ID, machine.Runtime.PIDFile, identity)
 			if updateErr != nil {
 				return &diagnostic.Error{

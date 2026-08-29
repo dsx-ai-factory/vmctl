@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,6 +25,94 @@ func WaitForExit(ctx context.Context, pidFile string) error {
 }
 
 func ProcessAlive(pidFile string) (bool, error) { return osProcess{}.Alive(pidFile) }
+
+// FindLaunchProcess reports whether an owner-matching QEMU process still
+// names every saved runtime locator. It is an ambiguity fence for the window
+// before QEMU publishes its final PID file; callers must not adopt or signal a
+// PID found through this scan.
+func FindLaunchProcess(ctx context.Context, target Target) (bool, error) {
+	return findLaunchProcess(ctx, "/proc", os.Geteuid(), target)
+}
+
+func findLaunchProcess(ctx context.Context, procRoot string, uid int, target Target) (bool, error) {
+	if target.Runtime.PIDFile == "" || target.Runtime.QMPPath == "" {
+		return false, errors.New("QEMU launch locator is incomplete")
+	}
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return false, fmt.Errorf("read process inventory: %w", err)
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid < 1 || !entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return false, fmt.Errorf("inspect process %d owner: %w", pid, err)
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return false, fmt.Errorf("inspect process %d owner: filesystem identity is unavailable", pid)
+		}
+		if stat.Uid != uint32(uid) {
+			continue
+		}
+		commandLine, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline")) // #nosec G304 -- procRoot is fixed to procfs outside package-local tests
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return false, fmt.Errorf("inspect process %d command line: %w", pid, err)
+		}
+		arguments := bytes.Split(bytes.TrimSuffix(commandLine, []byte{0}), []byte{0})
+		if launchArgumentsMatch(arguments, target) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func launchArgumentsMatch(arguments [][]byte, target Target) bool {
+	if len(arguments) == 0 || !strings.HasPrefix(filepath.Base(string(arguments[0])), "qemu-system-") {
+		return false
+	}
+	if !hasExactArgument(arguments, "-pidfile", target.Runtime.PIDFile) ||
+		!hasQMPArgument(arguments, target.Runtime.QMPPath) {
+		return false
+	}
+	if target.Runtime.LogPath != "" && !hasExactArgument(arguments, "-D", target.Runtime.LogPath) {
+		return false
+	}
+	return target.Name == "" || hasExactArgument(arguments, "-name", target.Name)
+}
+
+func hasExactArgument(arguments [][]byte, option, expected string) bool {
+	for index := 0; index+1 < len(arguments); index++ {
+		if string(arguments[index]) == option && string(arguments[index+1]) == expected {
+			return true
+		}
+	}
+	return false
+}
+
+func hasQMPArgument(arguments [][]byte, expectedPath string) bool {
+	prefix := "unix:" + expectedPath
+	for index := 0; index+1 < len(arguments); index++ {
+		if string(arguments[index]) != "-qmp" {
+			continue
+		}
+		value := string(arguments[index+1])
+		return value == prefix || strings.HasPrefix(value, prefix+",")
+	}
+	return false
+}
 
 // InspectProcess returns the identity of the exact QEMU process named by an
 // owner-controlled PID file. A PID occupied by another command is not alive
