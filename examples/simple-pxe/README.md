@@ -6,11 +6,12 @@ SPDX-License-Identifier: Apache-2.0
 # Four-VM PXE lab
 
 This single-host lab models its gateway, DHCP, PXE, and workload roles as
-ordinary VMs on a flat L2 network. `vm.yaml` consumes the catalog-built NAT,
-PXE, and DHCP images; the workload keeps its example-specific blank-disk
-recipe. The
+ordinary VMs on a flat L2 network. `vm.yaml` uses stack format 0.2 to attach
+each build to the VM image that consumes it. The NAT, PXE, and DHCP VMs build
+the shared recipes under `library/network/`; the workload keeps its
+example-specific blank-disk recipe. The
 omitted workload tag normalizes to `simple-pxe/workload`. `run.sh` builds the
-required Ubuntu root and network component images, then applies
+required Ubuntu root layer, explicitly builds the stack images, then applies
 the four detached VM runs. The
 implicit `default` network is a pure L2 bridge. The gateway is its only member
 with host-provided egress; DHCP, DNS forwarding, TFTP, HTTP, and autoinstall are
@@ -23,9 +24,9 @@ runtime NoCloud seed writes `/etc/vm/environment`, and the image's
 configuration before readiness succeeds.
 
 The reusable infrastructure layers are based on the official Ubuntu 26.04
-Resolute amd64 cloud image. The library catalog declares that parent, and
-builds do not recursively build or pull it, which is why `run.sh` builds it
-first. The PXE server
+Resolute amd64 cloud image. Their Packer recipes declare
+`local.vm_from = "library/ubuntu-26.04-amd64"`; stack builds do not recursively
+build or pull that parent, which is why `run.sh` builds it first. The PXE server
 verifies and stores the official Ubuntu 26.04
 live-server ISO, then serves its kernel, initrd, ISO, and NoCloud autoinstall
 data. The workload image is only a blank 12 GiB qcow2 and requests network boot
