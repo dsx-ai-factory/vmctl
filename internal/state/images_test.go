@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -152,6 +153,40 @@ func TestPublishedImageVersionsAreImmutableAndMachinesStayPinned(t *testing.T) {
 	}
 	if _, err := store.RemoveImage(t.Context(), "demo/base"); !errors.Is(err, ErrImageInUse) {
 		t.Fatalf("remove referenced name error = %v, want ErrImageInUse", err)
+	}
+}
+
+func TestPublishedImagePreservesSparseAllocation(t *testing.T) {
+	const logicalSize = int64(16 << 20)
+	source := filepath.Join(t.TempDir(), "sparse.qcow2")
+	writeSparseImageFixture(t, source, logicalSize)
+	sourceAllocated := allocatedFileBytes(t, source)
+
+	store := MustNew(t.TempDir())
+	image, err := store.PublishImage(t.Context(), domain.Image{
+		ID: "sparse-image", Tag: "demo/sparse", DiskPath: source,
+		Format: "qcow2", Arch: "x86_64", CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.SizeBytes != logicalSize {
+		t.Fatalf("published SizeBytes = %d, want %d", image.SizeBytes, logicalSize)
+	}
+	info, err := os.Stat(image.DiskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != logicalSize {
+		t.Fatalf("published logical size = %d, want %d", info.Size(), logicalSize)
+	}
+	if err := store.VerifyImage(image); err != nil {
+		t.Fatalf("VerifyImage() error = %v", err)
+	}
+
+	publishedAllocated := allocatedFileBytes(t, image.DiskPath)
+	if sourceAllocated < logicalSize/8 && publishedAllocated >= logicalSize/8 {
+		t.Fatalf("published allocation = %d bytes for %d-byte sparse source", publishedAllocated, logicalSize)
 	}
 }
 
@@ -359,4 +394,39 @@ func TestConcurrentMachineRegistrationAndImageDeletionPreserveReferences(t *test
 			}
 		}
 	}
+}
+
+func writeSparseImageFixture(t *testing.T, path string, logicalSize int64) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := file.Truncate(logicalSize); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt([]byte("begin"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt([]byte("end"), logicalSize-3); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func allocatedFileBytes(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("file information for %q does not include allocated blocks", path)
+	}
+	return stat.Blocks * 512
 }

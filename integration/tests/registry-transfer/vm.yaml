@@ -15,7 +15,7 @@ vms:
         guest_port: 5000
         protocol: tcp
     env:
-      VM_INTEGRATION_SSH_AUTHORIZED_KEY:
+      VM_SSH_AUTHORIZED_KEY:
         valueFrom:
           env: VM_INTEGRATION_SSH_AUTHORIZED_KEY
     wait_ready: true

@@ -49,7 +49,10 @@ Local library tags retain their `library/` namespace. NVCR repositories are
 flat beneath the configured organization or team, so publication maps those
 tags to names such as
 `${NVCR_REPOSITORY}/library-ubuntu-26.04-amd64:${VM_INTEGRATION_LIBRARY_TAG}`
-and `${NVCR_REPOSITORY}/library-dhcp:${VM_INTEGRATION_LIBRARY_TAG}`.
+and `${NVCR_REPOSITORY}/library-dhcp:${VM_INTEGRATION_LIBRARY_TAG}`. Library CI
+uses deterministic input-fingerprint tags to locate artifacts, then hands
+manifest-digest references to parent builds, image tests, composition tests,
+and L0 acceptance.
 
 Run one case or the complete default suite on a prepared host after configuring
 NVCR credentials, the repository, and the published root digest:
@@ -124,7 +127,16 @@ All image builds and L1 lifecycle operations go through the repository-built
 `vm` CLI. The launcher container supplies a reproducible non-root tool
 environment; it does not change the suite boundary. KVM accelerates the L1
 guest when the host exposes a usable device; otherwise the same compatibility
-sequence runs with QEMU TCG.
+sequence runs with QEMU TCG. The Ubuntu 26.04 root image pins the portable
+`qemu64` model in image metadata. Rocky 10.2 pins `max` to provide its required
+x86-64-v3 feature baseline. Each L1 child inherits its root CPU model.
+
+Before tearing down a failed L1 guest, the harness retains its machine
+inspection, serial console, host-network inventory, and a bounded best-effort
+guest report containing cloud-init, boot-journal, address, and route state.
+These files are stored beside the compatibility result manifests under
+`integration/.work/<run-id>/results/<base>--diagnostics/` and are included in
+the per-base CI artifact.
 
 ## Focused cases outside the default suites
 

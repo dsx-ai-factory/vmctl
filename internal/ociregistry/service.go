@@ -28,6 +28,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/sparsefile"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -351,6 +352,7 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 		return domain.Image{}, fmt.Errorf("create reconstructed image layer: %w", err)
 	}
 	hasher := sha256.New()
+	sparseOutput := sparsefile.NewWriter(output)
 	written := int64(0)
 	for index, blob := range blobs {
 		if err := ctx.Err(); err != nil {
@@ -363,14 +365,17 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 		if err != nil {
 			return domain.Image{}, errors.Join(fmt.Errorf("open downloaded vm image part: %w", err), output.Close())
 		}
-		partWritten, readErr := imageartifact.ReadLayerPart(file, layer, index, blob.payloadSize, io.MultiWriter(output, hasher))
+		partWritten, readErr := imageartifact.ReadLayerPart(file, layer, index, blob.payloadSize, io.MultiWriter(sparseOutput, hasher))
 		readErr = errors.Join(readErr, file.Close())
 		if readErr != nil {
 			return domain.Image{}, errors.Join(readErr, output.Close())
 		}
 		written += partWritten
 	}
-	writeErr := output.Sync()
+	writeErr := sparseOutput.Finish()
+	if writeErr == nil {
+		writeErr = output.Sync()
+	}
 	writeErr = errors.Join(writeErr, output.Close())
 	if writeErr != nil {
 		return domain.Image{}, fmt.Errorf("write reconstructed image layer: %w", writeErr)
@@ -384,7 +389,7 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 	}
 	return domain.Image{
 		Hash: layer.Hash, ParentHash: layer.ParentHash, DiskPath: diskPath,
-		Format: layer.Disk.Format, Arch: layer.Hardware.Arch,
+		Format: layer.Disk.Format, Arch: layer.Hardware.Arch, CPUModel: layer.Hardware.CPUModel,
 		CPUs: layer.Hardware.CPUs, MemoryMiB: layer.Hardware.MemoryMiB,
 		BootOnceNetwork: layer.Hardware.BootOnceNetwork, SSHUser: layer.SSHUser,
 		Probes: layer.Probes, SizeBytes: layer.Disk.SizeBytes,

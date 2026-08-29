@@ -19,18 +19,20 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/sparsefile"
 )
 
 const (
-	LegacySchema          = "vm.image/v1"
-	Schema                = "vm.image/v2"
-	LegacyIdentityVersion = 2
-	IdentityVersion       = 3
-	manifestName          = "manifest.json"
-	maxManifestSize       = 1 << 20
-	maxArchiveTrailerSize = 1 << 20
-	maxDiskSize           = int64(16 << 40) // 16 TiB
-	maxLayerCount         = 128
+	LegacySchema           = "vm.image/v1"
+	Schema                 = "vm.image/v2"
+	LegacyIdentityVersion  = 2
+	LayeredIdentityVersion = 3
+	IdentityVersion        = 4
+	manifestName           = "manifest.json"
+	maxManifestSize        = 1 << 20
+	maxArchiveTrailerSize  = 1 << 20
+	maxDiskSize            = int64(16 << 40) // 16 TiB
+	maxLayerCount          = 128
 )
 
 type Source struct {
@@ -48,6 +50,7 @@ type Disk struct {
 
 type Hardware struct {
 	Arch            string `json:"arch"`
+	CPUModel        string `json:"cpuModel,omitempty"`
 	CPUs            int    `json:"cpus"`
 	MemoryMiB       int    `json:"memoryMiB"`
 	BootOnceNetwork bool   `json:"bootOnceNetwork"`
@@ -105,7 +108,7 @@ type identity struct {
 	Probes          *domain.ProbeRegistration `json:"probes,omitempty"`
 }
 
-type layeredIdentity struct {
+type layeredIdentityV3 struct {
 	Version          int                       `json:"version"`
 	ContentDigest    string                    `json:"contentDigest"`
 	ParentHash       string                    `json:"parentHash,omitempty"`
@@ -119,12 +122,38 @@ type layeredIdentity struct {
 	Probes           *domain.ProbeRegistration `json:"probes,omitempty"`
 }
 
+type layeredIdentity struct {
+	Version          int                       `json:"version"`
+	ContentDigest    string                    `json:"contentDigest"`
+	ParentHash       string                    `json:"parentHash,omitempty"`
+	VirtualSizeBytes int64                     `json:"virtualSizeBytes"`
+	Format           string                    `json:"format"`
+	Arch             string                    `json:"arch"`
+	CPUModel         string                    `json:"cpuModel,omitempty"`
+	CPUs             int                       `json:"cpus"`
+	MemoryMiB        int                       `json:"memoryMiB"`
+	BootOnceNetwork  bool                      `json:"bootOnceNetwork"`
+	SSHUser          string                    `json:"sshUser,omitempty"`
+	Probes           *domain.ProbeRegistration `json:"probes,omitempty"`
+}
+
 func Hash(image domain.Image) (string, error) {
+	if image.IdentityVersion != 0 && image.IdentityVersion != IdentityVersion && image.CPUModel != "" {
+		return "", fmt.Errorf("image identity version %d does not support a CPU model", image.IdentityVersion)
+	}
 	var value any
 	switch image.IdentityVersion {
 	case 0, IdentityVersion:
 		value = layeredIdentity{
 			Version: IdentityVersion, ContentDigest: image.ContentDigest,
+			ParentHash: image.ParentHash, VirtualSizeBytes: image.VirtualSizeBytes,
+			Format: image.Format, Arch: image.Arch, CPUModel: image.CPUModel, CPUs: image.CPUs,
+			MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork,
+			SSHUser: image.SSHUser, Probes: image.Probes,
+		}
+	case LayeredIdentityVersion:
+		value = layeredIdentityV3{
+			Version: LayeredIdentityVersion, ContentDigest: image.ContentDigest,
 			ParentHash: image.ParentHash, VirtualSizeBytes: image.VirtualSizeBytes,
 			Format: image.Format, Arch: image.Arch, CPUs: image.CPUs,
 			MemoryMiB: image.MemoryMiB, BootOnceNetwork: image.BootOnceNetwork,
@@ -162,7 +191,7 @@ func DescribeLayers(chain []domain.Image) ([]Layer, error) {
 				SizeBytes: image.SizeBytes, ContentDigest: image.ContentDigest,
 			},
 			Hardware: Hardware{
-				Arch: image.Arch, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
+				Arch: image.Arch, CPUModel: image.CPUModel, CPUs: image.CPUs, MemoryMiB: image.MemoryMiB,
 				BootOnceNetwork: image.BootOnceNetwork,
 			},
 			SSHUser: image.SSHUser, Probes: image.Probes,
@@ -188,8 +217,11 @@ func ValidateLayers(layers []Layer, topHash string) error {
 		if valid, err := validDigest(layer.Disk.ContentDigest); err != nil || !valid {
 			return fmt.Errorf("image layer contains an invalid SHA-256 disk digest")
 		}
-		if layer.IdentityVersion != LegacyIdentityVersion && layer.IdentityVersion != IdentityVersion {
+		if layer.IdentityVersion != LegacyIdentityVersion && layer.IdentityVersion != LayeredIdentityVersion && layer.IdentityVersion != IdentityVersion {
 			return fmt.Errorf("unsupported image identity version %d", layer.IdentityVersion)
+		}
+		if layer.IdentityVersion != IdentityVersion && layer.Hardware.CPUModel != "" {
+			return fmt.Errorf("image identity version %d does not support a CPU model", layer.IdentityVersion)
 		}
 		if layer.Disk.Name != layerArchiveName(layer.Hash, layer.Disk.Format) || layer.Disk.SizeBytes < 0 || layer.Disk.SizeBytes > maxDiskSize {
 			return fmt.Errorf("image layer contains an invalid disk description")
@@ -208,6 +240,9 @@ func ValidateLayers(layers []Layer, topHash string) error {
 			parent := layers[index-1]
 			if layer.ParentHash != parent.Hash {
 				return fmt.Errorf("image layer parent does not match the preceding layer")
+			}
+			if layer.Hardware.CPUModel == "" && parent.Hardware.CPUModel != "" {
+				return fmt.Errorf("child image layer does not inherit its parent CPU model")
 			}
 			if layer.Disk.Format != "qcow2" || parent.Disk.Format != "qcow2" {
 				return fmt.Errorf("dependent image layers must use qcow2")
@@ -661,7 +696,7 @@ func readLegacyBundle(tw *tar.Reader, data []byte, root string) (Bundle, error) 
 	}
 	image := domain.Image{
 		Hash: manifest.Hash, DiskPath: diskPath, Format: manifest.Disk.Format,
-		Arch: manifest.Hardware.Arch, CPUs: manifest.Hardware.CPUs,
+		Arch: manifest.Hardware.Arch, CPUModel: manifest.Hardware.CPUModel, CPUs: manifest.Hardware.CPUs,
 		MemoryMiB: manifest.Hardware.MemoryMiB, BootOnceNetwork: manifest.Hardware.BootOnceNetwork,
 		SSHUser: manifest.SSHUser, Probes: manifest.Probes, SizeBytes: manifest.Disk.SizeBytes,
 		ContentDigest: manifest.Disk.ContentDigest, Managed: true, IdentityVersion: manifest.IdentityVersion,
@@ -682,7 +717,11 @@ func extractDisk(input io.Reader, diskPath string, disk Disk) error {
 		return fmt.Errorf("create imported image disk: %w", err)
 	}
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(destination, hasher), input)
+	sparseDestination := sparsefile.NewWriter(destination)
+	written, copyErr := io.Copy(io.MultiWriter(sparseDestination, hasher), input)
+	if copyErr == nil {
+		copyErr = sparseDestination.Finish()
+	}
 	if copyErr == nil {
 		copyErr = destination.Sync()
 	}
@@ -720,6 +759,9 @@ func validateLegacyManifest(manifest Manifest) error {
 	}
 	if manifest.IdentityVersion != LegacyIdentityVersion {
 		return fmt.Errorf("unsupported image identity version %d", manifest.IdentityVersion)
+	}
+	if manifest.Hardware.CPUModel != "" {
+		return fmt.Errorf("image identity version %d does not support a CPU model", manifest.IdentityVersion)
 	}
 	hashValid, hashErr := validDigest(manifest.Hash)
 	if hashErr != nil {
@@ -759,7 +801,7 @@ func strictJSON(data []byte, target any) error {
 func imageFromLayer(layer Layer, diskPath string) domain.Image {
 	return domain.Image{
 		Hash: layer.Hash, ParentHash: layer.ParentHash, DiskPath: diskPath,
-		Format: layer.Disk.Format, Arch: layer.Hardware.Arch,
+		Format: layer.Disk.Format, Arch: layer.Hardware.Arch, CPUModel: layer.Hardware.CPUModel,
 		CPUs: layer.Hardware.CPUs, MemoryMiB: layer.Hardware.MemoryMiB,
 		BootOnceNetwork: layer.Hardware.BootOnceNetwork, SSHUser: layer.SSHUser,
 		Probes: layer.Probes, SizeBytes: layer.Disk.SizeBytes,

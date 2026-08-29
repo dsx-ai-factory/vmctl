@@ -17,20 +17,33 @@ URL and checksum calculated by `vm`, rather than following a registry tag.
 
 ## CI publication and retention
 
-The library acceptance workflow publishes both Ubuntu roots and the BMC,
-DHCP, DPU, NAT, NICo, and PXE capability images after their colocated tests
-pass. NVCR uses one flat repository per image beneath the configured
-organization or team, and each publication receives the full source revision
-as its tag. Every push must return a valid OCI manifest digest. The AMD64 root
-publisher records that validated digest in its repository-local state directory.
-The workflow retains the receipt and passes its contents to the separately owned
-L0 workflow, so downstream acceptance never resolves the root through a moving
-tag.
+The library acceptance workflow calculates a deterministic input fingerprint
+for each reusable image. An image fingerprint covers its recipe-owned build
+inputs, its parent fingerprint, the repository-built `vm` implementation, the
+launcher, shared build orchestration, environment preparation, and workflow
+behavior. Test directories are excluded from image fingerprints and instead
+feed a separate test fingerprint together with the shared library-test harness
+and every image the test consumes.
+
+NVCR uses one flat repository per image beneath the configured organization or
+team. A normal run looks for the immutable `inputs-<fingerprint>` tag, builds
+and publishes only when that exact artifact is absent, and records the returned
+OCI manifest digest. Successful test fingerprints are retained independently,
+so a test-only change reruns the affected test against digest-pinned images
+without rebuilding them. Parent fingerprints are part of child fingerprints,
+which makes a changed root rebuild every affected descendant.
+
+Scheduled runs rebuild and retest the complete matrix. Manually dispatched runs
+default to the same full validation and can disable it for selective
+troubleshooting. A forced rebuild of an existing fingerprint publishes under a
+run-specific immutable tag rather than replacing the canonical fingerprint
+tag. Downstream image builds, composition tests, and L0 acceptance consume the
+manifest receipts from that run, never a moving or assumed commit tag.
 
 The repository does not publish mutable aliases and does not delete registry
-artifacts. Registry-side retention policy determines how long revision-tagged
-images and their manifests remain available; consumers that require a
-particular retained artifact should record and use its manifest digest.
+artifacts. Registry-side retention policy determines how long fingerprint- and
+run-tagged images and their manifests remain available; consumers that require
+a particular retained artifact should record and use its manifest digest.
 
 Build the Ubuntu root before its capability images:
 
@@ -218,12 +231,12 @@ for diagnosis; clean up that exact stack through `vm stack down` afterward.
 Ephemeral sockets default to a short owner-only directory under `/tmp`; set
 `VM_LIBRARY_TEST_RUNTIME_PARENT` to another short, absolute, owner-writable
 directory when `/tmp` is unsuitable.
-To pull a missing revision-tagged image explicitly from the CI registry,
+To pull a missing image under an immutable tag explicitly from the CI registry,
 supply the registry inputs and opt in:
 
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
-VM_INTEGRATION_LIBRARY_TAG=<source-revision> \
+VM_INTEGRATION_LIBRARY_TAG=<immutable-tag> \
 VM_LIBRARY_TEST_PULL=1 \
 VM_LIBRARY_TEST_STATE_DIR=.state/library-test-network-stack \
 just test-library network-stack

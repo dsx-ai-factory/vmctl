@@ -86,6 +86,11 @@ The reserved local must be one non-empty literal string. A root recipe omits
 it. `vm` uses `packer inspect -machine-readable` through its typed Packer
 client, so `vm` does not parse or partially implement HCL itself.
 
+A manifest post-processor may set `custom_data["vm.cpu_model"]` to the QEMU
+CPU expression required when running the image. A child that omits this value
+inherits the parent's effective CPU model; a child that sets it replaces the
+parent value. The resulting effective value is part of image identity.
+
 ## Build arguments
 
 Both image-build spellings accept repeatable non-secret Packer variables:
@@ -149,11 +154,14 @@ new capacity unallocated intentionally.
 
 ## Identity, storage, and retention
 
-Identity version 3 covers the layer content digest, parent hash, virtual size,
-format, architecture, runtime defaults, SSH user, and probe registration. It
-continues to exclude local names, version counters, timestamps, paths, and
-database IDs. Existing identity-version-2 artifacts are valid roots and retain
-their existing hashes. Migrated identity-version-1 records remain locally
+Identity version 4 adds the effective CPU model to the layer content digest,
+parent hash, virtual size, format, architecture, other runtime defaults, SSH
+user, and probe registration covered by identity version 3. A child build that
+omits `vm.cpu_model` inherits its parent's value before its identity is
+calculated; an explicit value replaces it. Image identity continues to exclude
+local names, version counters, timestamps, paths, and database IDs. Existing
+identity-version-2 and identity-version-3 artifacts retain their hashes and
+remain valid parents. Migrated identity-version-1 records remain locally
 readable but must be rebuilt before they can be selected as a layered parent.
 
 Each immutable artifact row records at most one parent hash. The restrictive

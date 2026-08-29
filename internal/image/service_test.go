@@ -76,7 +76,7 @@ func TestImageServiceUsesRecipeDeclaredParent(t *testing.T) {
 	if err := os.WriteFile(childPath, []byte("child"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	parent, err := store.PublishImage(t.Context(), domain.Image{ID: "parent-version", Tag: "library/base", DiskPath: parentPath, Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC()})
+	parent, err := store.PublishImage(t.Context(), domain.Image{ID: "parent-version", Tag: "library/base", DiskPath: parentPath, Format: "qcow2", Arch: "x86_64", CPUModel: "qemu64", VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestImageServiceUsesRecipeDeclaredParent(t *testing.T) {
 		imageBuilderFunc: func(_ context.Context, _ string, _ map[string]string, selected *domain.Image) (domain.Image, error) {
 			copy := *selected
 			received = &copy
-			return domain.Image{DiskPath: childPath, Format: "qcow2", Arch: "x86_64", ParentHash: selected.Hash, VirtualSizeBytes: 12 << 30}, nil
+			return domain.Image{DiskPath: childPath, Format: "qcow2", Arch: "x86_64", CPUModel: "max", ParentHash: selected.Hash, VirtualSizeBytes: 12 << 30}, nil
 		},
 	}
 	service := NewImageService(store, nil, builder)
@@ -97,7 +97,7 @@ func TestImageServiceUsesRecipeDeclaredParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if builder.inspected != "/build/context" || received == nil || received.Hash != parent.Hash || child.ParentHash != parent.Hash {
+	if builder.inspected != "/build/context" || received == nil || received.Hash != parent.Hash || received.CPUModel != "qemu64" || child.ParentHash != parent.Hash || child.CPUModel != "max" {
 		t.Fatalf("inspection / parent / child = %q / %#v / %#v", builder.inspected, received, child)
 	}
 }
@@ -158,7 +158,7 @@ func TestImageServiceResolvesAndPassesManagedParent(t *testing.T) {
 	}
 	parent, err := store.PublishImage(t.Context(), domain.Image{
 		ID: "parent-version", Tag: "base", DiskPath: parentPath, Format: "qcow2",
-		Arch: "x86_64", VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC(),
+		Arch: "x86_64", CPUModel: "max", VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestImageServiceResolvesAndPassesManagedParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if received == nil || received.Hash != parent.Hash || child.ParentHash != parent.Hash {
+	if received == nil || received.Hash != parent.Hash || child.ParentHash != parent.Hash || child.CPUModel != parent.CPUModel {
 		t.Fatalf("received parent / child = %#v / %#v", received, child)
 	}
 	chain, err := store.ResolveImageChain(t.Context(), child)

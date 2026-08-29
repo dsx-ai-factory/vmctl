@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -47,6 +48,52 @@ func TestHashExcludesLocalVersionIdentity(t *testing.T) {
 	if changedHash == firstHash {
 		t.Fatal("functional metadata did not change hash")
 	}
+	other = base
+	other.CPUModel = "max"
+	changedHash, err = Hash(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changedHash == firstHash {
+		t.Fatal("CPU model did not change hash")
+	}
+}
+
+func TestHashRetainsVersionThreeCompatibility(t *testing.T) {
+	image := domain.Image{
+		Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 2048,
+		ContentDigest: "sha256:" + strings.Repeat("a", 64), IdentityVersion: LayeredIdentityVersion,
+	}
+	if _, err := Hash(image); err != nil {
+		t.Fatal(err)
+	}
+	image.CPUModel = "max"
+	if _, err := Hash(image); err == nil || !strings.Contains(err.Error(), "does not support a CPU model") {
+		t.Fatalf("Hash error = %v", err)
+	}
+}
+
+func TestDescribeLayersRejectsMissingInheritedCPUModel(t *testing.T) {
+	root := domain.Image{
+		Format: "qcow2", Arch: "x86_64", CPUModel: "max", VirtualSizeBytes: 1 << 30,
+		ContentDigest: "sha256:" + strings.Repeat("a", 64), IdentityVersion: IdentityVersion,
+	}
+	var err error
+	root.Hash, err = Hash(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := domain.Image{
+		ParentHash: root.Hash, Format: "qcow2", Arch: "x86_64", VirtualSizeBytes: 1 << 30,
+		ContentDigest: "sha256:" + strings.Repeat("b", 64), IdentityVersion: IdentityVersion,
+	}
+	child.Hash, err = Hash(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DescribeLayers([]domain.Image{root, child}); err == nil || !strings.Contains(err.Error(), "does not inherit its parent CPU model") {
+		t.Fatalf("DescribeLayers error = %v", err)
+	}
 }
 
 func TestWriteReadRoundTrip(t *testing.T) {
@@ -57,7 +104,7 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	}
 	image := domain.Image{
 		Tag: "demo/base", Version: 3, DiskPath: sourcePath, Format: "qcow2",
-		Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, SSHUser: "ubuntu",
+		Arch: "x86_64", CPUModel: "max", CPUs: 4, MemoryMiB: 4096, SSHUser: "ubuntu",
 		SizeBytes: int64(len(payload)), ContentDigest: digest(payload), Managed: true,
 		IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC().Truncate(time.Second),
 	}
@@ -75,7 +122,7 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Hash != image.Hash || got.ContentDigest != image.ContentDigest || got.Format != image.Format {
+	if got.Hash != image.Hash || got.ContentDigest != image.ContentDigest || got.Format != image.Format || got.CPUModel != image.CPUModel {
 		t.Fatalf("imported image = %#v", got)
 	}
 	if source.Name != image.Tag || source.Version != image.Version || !source.CreatedAt.Equal(image.CreatedAt) {
@@ -84,6 +131,80 @@ func TestWriteReadRoundTrip(t *testing.T) {
 	data, err := os.ReadFile(destination)
 	if err != nil || !bytes.Equal(data, payload) {
 		t.Fatalf("imported disk mismatch: %v", err)
+	}
+}
+
+func TestWriteReadRoundTripReconstructsSparseDisk(t *testing.T) {
+	const logicalSize = 8 << 20
+	payload := make([]byte, logicalSize)
+	copy(payload, []byte("begin"))
+	copy(payload[len(payload)-3:], []byte("end"))
+	sourcePath := filepath.Join(t.TempDir(), "sparse.qcow2")
+	if err := os.WriteFile(sourcePath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image := domain.Image{
+		Tag: "demo/sparse", Version: 1, DiskPath: sourcePath, Format: "qcow2",
+		Arch: "x86_64", SizeBytes: int64(len(payload)), ContentDigest: digest(payload),
+		Managed: true, IdentityVersion: IdentityVersion, CreatedAt: time.Now().UTC(),
+	}
+	var err error
+	image.Hash, err = Hash(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if err := Write(&archive, image); err != nil {
+		t.Fatal(err)
+	}
+
+	destination := filepath.Join(t.TempDir(), "imported.qcow2")
+	got, _, err := Read(bytes.NewReader(archive.Bytes()), destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SizeBytes != logicalSize || got.ContentDigest != image.ContentDigest {
+		t.Fatalf("imported sparse image = %#v", got)
+	}
+	data, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, payload) {
+		t.Fatal("imported sparse disk differs from its logical byte stream")
+	}
+	if allocated := artifactAllocatedBytes(t, destination); allocated >= logicalSize/8 {
+		t.Fatalf("imported allocation = %d bytes for %d-byte zero-filled disk", allocated, logicalSize)
+	}
+}
+
+func TestWriteReadRetainsVersionThreeArtifactCompatibility(t *testing.T) {
+	payload := []byte("version three disk")
+	path := filepath.Join(t.TempDir(), "disk.qcow2")
+	if err := os.WriteFile(path, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	image := domain.Image{
+		Tag: "demo/legacy-layer", Version: 1, DiskPath: path, Format: "qcow2",
+		Arch: "x86_64", CPUs: 2, MemoryMiB: 2048, SizeBytes: int64(len(payload)),
+		ContentDigest: digest(payload), IdentityVersion: LayeredIdentityVersion,
+		CreatedAt: time.Unix(1, 0).UTC(),
+	}
+	var err error
+	image.Hash, err = Hash(image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	if err := Write(&archive, image); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := Read(bytes.NewReader(archive.Bytes()), filepath.Join(t.TempDir(), "imported.qcow2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IdentityVersion != LayeredIdentityVersion || got.Hash != image.Hash || got.CPUModel != "" {
+		t.Fatalf("version-three image = %#v", got)
 	}
 }
 
@@ -99,7 +220,7 @@ func TestWriteReadLayeredBundleRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := domain.Image{
-		DiskPath: rootPath, Format: "qcow2", Arch: "x86_64",
+		DiskPath: rootPath, Format: "qcow2", Arch: "x86_64", CPUModel: "qemu64",
 		SizeBytes: int64(len(rootPayload)), VirtualSizeBytes: 8 << 30,
 		ContentDigest: digest(rootPayload), IdentityVersion: IdentityVersion,
 	}
@@ -110,7 +231,7 @@ func TestWriteReadLayeredBundleRoundTrip(t *testing.T) {
 	}
 	child := domain.Image{
 		Tag: "demo/app", Version: 2, CreatedAt: time.Unix(10, 0).UTC(),
-		ParentHash: root.Hash, DiskPath: childPath, Format: "qcow2", Arch: "x86_64",
+		ParentHash: root.Hash, DiskPath: childPath, Format: "qcow2", Arch: "x86_64", CPUModel: "max",
 		SizeBytes: int64(len(childPayload)), VirtualSizeBytes: 12 << 30,
 		ContentDigest: digest(childPayload), IdentityVersion: IdentityVersion,
 	}
@@ -126,7 +247,7 @@ func TestWriteReadLayeredBundleRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bundle.Image.Hash != child.Hash || len(bundle.Layers) != 2 || bundle.Layers[1].ParentHash != root.Hash {
+	if bundle.Image.Hash != child.Hash || len(bundle.Layers) != 2 || bundle.Layers[0].CPUModel != "qemu64" || bundle.Layers[1].CPUModel != "max" || bundle.Layers[1].ParentHash != root.Hash {
 		t.Fatalf("bundle = %#v", bundle)
 	}
 	for index, payload := range [][]byte{rootPayload, childPayload} {
@@ -158,6 +279,19 @@ func TestReadRejectsTruncatedArtifact(t *testing.T) {
 	if err == nil {
 		t.Fatal("truncated artifact succeeded")
 	}
+}
+
+func artifactAllocatedBytes(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("file information for %q does not include allocated blocks", path)
+	}
+	return stat.Blocks * 512
 }
 
 func TestReadRejectsTrailingData(t *testing.T) {

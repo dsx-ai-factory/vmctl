@@ -19,6 +19,7 @@ type Image struct {
 	DiskPath         string             `json:"disk_path"`
 	Format           string             `json:"format"`
 	Arch             string             `json:"arch"`
+	CPUModel         string             `json:"cpu_model,omitempty"`
 	CPUs             int                `json:"cpus"`
 	MemoryMiB        int                `json:"memory_mib"`
 	BootOnceNetwork  bool               `json:"boot_once_network,omitempty"`

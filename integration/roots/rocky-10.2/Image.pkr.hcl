@@ -68,6 +68,7 @@ build {
       "vm.disk_path"  = "output/integration-root/rocky-10.2-root.qcow2"
       "vm.format"     = "qcow2"
       "vm.arch"       = "x86_64"
+      "vm.cpu_model"  = "max"
       "vm.cpus"       = "2"
       "vm.memory_mib" = "2048"
       "vm.ssh_user"   = "vm"

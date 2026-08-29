@@ -595,7 +595,7 @@ operation_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 
 func listImages(ctx context.Context, r sqlRunner) ([]domain.Image, error) {
 	rows, err := r.QueryContext(ctx, `SELECT v.id, v.name, v.version, a.hash,
-a.disk_path, a.format, a.arch, a.cpus, a.memory_mib, a.boot_once_network, a.ssh_user,
+a.disk_path, a.format, a.arch, a.cpu_model, a.cpus, a.memory_mib, a.boot_once_network, a.ssh_user,
 	a.probes_json, a.size_bytes, a.content_digest, a.parent_hash, a.virtual_size_bytes,
 	a.managed, a.identity_version, v.created_at,
 CASE WHEN t.version_id = v.id THEN 1 ELSE 0 END
@@ -612,7 +612,7 @@ ORDER BY v.name, v.version`)
 		var probes, parentHash sql.NullString
 		var createdAt string
 		if err := rows.Scan(&image.ID, &image.Tag, &image.Version, &image.Hash, &image.DiskPath,
-			&image.Format, &image.Arch, &image.CPUs, &image.MemoryMiB, &bootOnce,
+			&image.Format, &image.Arch, &image.CPUModel, &image.CPUs, &image.MemoryMiB, &bootOnce,
 			&image.SSHUser, &probes, &image.SizeBytes, &image.ContentDigest, &parentHash,
 			&image.VirtualSizeBytes, &managed,
 			&image.IdentityVersion, &createdAt, &current); err != nil {
@@ -665,11 +665,11 @@ func insertImageArtifact(ctx context.Context, r sqlRunner, image domain.Image) e
 		return err
 	}
 	if _, err = r.ExecContext(ctx, `INSERT INTO image_artifacts (
-hash, disk_path, format, arch, cpus, memory_mib, boot_once_network, ssh_user,
+hash, disk_path, format, arch, cpu_model, cpus, memory_mib, boot_once_network, ssh_user,
 	probes_json, size_bytes, content_digest, parent_hash, virtual_size_bytes,
 	managed, identity_version
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING`,
-		image.Hash, image.DiskPath, image.Format, image.Arch, image.CPUs, image.MemoryMiB,
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING`,
+		image.Hash, image.DiskPath, image.Format, image.Arch, image.CPUModel, image.CPUs, image.MemoryMiB,
 		boolInt(image.BootOnceNetwork), image.SSHUser, probes, image.SizeBytes,
 		image.ContentDigest, nullString(image.ParentHash), image.VirtualSizeBytes,
 		boolInt(image.Managed), image.IdentityVersion); err != nil {

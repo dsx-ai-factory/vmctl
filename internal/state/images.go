@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
+	"github.com/nvidia-dev/vmctl/internal/sparsefile"
 )
 
 // PublishImage copies a completed builder artifact into immutable state-owned
@@ -105,7 +106,11 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 		return domain.Image{}, fmt.Errorf("create immutable image artifact: %w", err)
 	}
 	hasher := sha256.New()
-	written, copyErr := io.Copy(io.MultiWriter(destination, hasher), source)
+	sparseDestination := sparsefile.NewWriter(destination)
+	written, copyErr := io.Copy(io.MultiWriter(sparseDestination, hasher), source)
+	if copyErr == nil {
+		copyErr = sparseDestination.Finish()
+	}
 	if closeErr := source.Close(); copyErr == nil {
 		copyErr = closeErr
 	} else if closeErr != nil {
@@ -117,6 +122,8 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	}
 	if closeErr := destination.Close(); copyErr == nil {
 		copyErr = closeErr
+	} else if closeErr != nil {
+		copyErr = errors.Join(copyErr, closeErr)
 	}
 	if copyErr != nil {
 		return domain.Image{}, fmt.Errorf("publish immutable image artifact: %w", copyErr)
@@ -126,7 +133,7 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	if image.IdentityVersion == 0 {
 		image.IdentityVersion = imageartifact.IdentityVersion
 	}
-	if image.IdentityVersion == imageartifact.IdentityVersion || image.IdentityVersion == imageartifact.LegacyIdentityVersion {
+	if image.IdentityVersion == imageartifact.IdentityVersion || image.IdentityVersion == imageartifact.LayeredIdentityVersion || image.IdentityVersion == imageartifact.LegacyIdentityVersion {
 		calculated, hashErr := imageartifact.Hash(image)
 		if hashErr != nil {
 			return domain.Image{}, hashErr
@@ -454,7 +461,7 @@ func (s *Store) ListImageArtifacts(ctx context.Context) ([]domain.Image, error) 
 }
 
 func listImageArtifacts(ctx context.Context, r sqlRunner) ([]domain.Image, error) {
-	rows, err := r.QueryContext(ctx, `SELECT hash, disk_path, format, arch, cpus,
+	rows, err := r.QueryContext(ctx, `SELECT hash, disk_path, format, arch, cpu_model, cpus,
 memory_mib, boot_once_network, ssh_user, probes_json, size_bytes, content_digest,
 parent_hash, virtual_size_bytes, managed, identity_version
 FROM image_artifacts ORDER BY hash`)
@@ -467,7 +474,7 @@ FROM image_artifacts ORDER BY hash`)
 		var bootOnce, managed int
 		var probes, parentHash sql.NullString
 		if err := rows.Scan(&artifact.Hash, &artifact.DiskPath, &artifact.Format, &artifact.Arch,
-			&artifact.CPUs, &artifact.MemoryMiB, &bootOnce, &artifact.SSHUser, &probes,
+			&artifact.CPUModel, &artifact.CPUs, &artifact.MemoryMiB, &bootOnce, &artifact.SSHUser, &probes,
 			&artifact.SizeBytes, &artifact.ContentDigest, &parentHash, &artifact.VirtualSizeBytes,
 			&managed, &artifact.IdentityVersion); err != nil {
 			return nil, closeRows(stateDecodeError(fmt.Errorf("decode image artifact row: %w", err)), rows)
@@ -813,11 +820,11 @@ func validateImageArtifactCollision(ctx context.Context, conn *sql.Conn, image d
 	var existing domain.Image
 	var bootOnce, managed int
 	var probes, parentHash sql.NullString
-	err := conn.QueryRowContext(ctx, `SELECT disk_path, format, arch, cpus,
+	err := conn.QueryRowContext(ctx, `SELECT disk_path, format, arch, cpu_model, cpus,
 	memory_mib, boot_once_network, ssh_user, probes_json, size_bytes, content_digest,
 	parent_hash, virtual_size_bytes, managed, identity_version
 	FROM image_artifacts WHERE hash = ?`, image.Hash).Scan(
-		&existing.DiskPath, &existing.Format, &existing.Arch, &existing.CPUs,
+		&existing.DiskPath, &existing.Format, &existing.Arch, &existing.CPUModel, &existing.CPUs,
 		&existing.MemoryMiB, &bootOnce, &existing.SSHUser, &probes, &existing.SizeBytes,
 		&existing.ContentDigest, &parentHash, &existing.VirtualSizeBytes, &managed,
 		&existing.IdentityVersion)
@@ -835,6 +842,7 @@ func validateImageArtifactCollision(ctx context.Context, conn *sql.Conn, image d
 	left, err := json.Marshal(struct {
 		Format           string
 		Arch             string
+		CPUModel         string
 		CPUs             int
 		MemoryMiB        int
 		BootOnceNetwork  bool
@@ -846,7 +854,7 @@ func validateImageArtifactCollision(ctx context.Context, conn *sql.Conn, image d
 		VirtualSizeBytes int64
 		Managed          bool
 		IdentityVersion  int
-	}{image.Format, image.Arch, image.CPUs, image.MemoryMiB, image.BootOnceNetwork,
+	}{image.Format, image.Arch, image.CPUModel, image.CPUs, image.MemoryMiB, image.BootOnceNetwork,
 		image.SSHUser, image.Probes, image.SizeBytes, image.ContentDigest, image.ParentHash,
 		image.VirtualSizeBytes, image.Managed, image.IdentityVersion})
 	if err != nil {
@@ -855,6 +863,7 @@ func validateImageArtifactCollision(ctx context.Context, conn *sql.Conn, image d
 	right, err := json.Marshal(struct {
 		Format           string
 		Arch             string
+		CPUModel         string
 		CPUs             int
 		MemoryMiB        int
 		BootOnceNetwork  bool
@@ -866,7 +875,7 @@ func validateImageArtifactCollision(ctx context.Context, conn *sql.Conn, image d
 		VirtualSizeBytes int64
 		Managed          bool
 		IdentityVersion  int
-	}{existing.Format, existing.Arch, existing.CPUs, existing.MemoryMiB, existing.BootOnceNetwork,
+	}{existing.Format, existing.Arch, existing.CPUModel, existing.CPUs, existing.MemoryMiB, existing.BootOnceNetwork,
 		existing.SSHUser, existing.Probes, existing.SizeBytes, existing.ContentDigest,
 		existing.ParentHash, existing.VirtualSizeBytes, existing.Managed, existing.IdentityVersion})
 	if err != nil {

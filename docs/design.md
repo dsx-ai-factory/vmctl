@@ -175,8 +175,11 @@ SPDX-License-Identifier: Apache-2.0
   Packer variables rather than shell fragments. See
   [image-layering.md](image-layering.md).
 - Every successful build is copied into a new owner-only directory beneath the
-  selected state directory before its name is advanced. Publication records a
-  strong content digest, byte size, version identity hash, version counter, and
+  selected state directory before its name is advanced. On supporting
+  filesystems, publication preserves zero-filled ranges as sparse holes while
+  the recorded byte size and content digest continue to cover the complete
+  logical byte stream.
+  Publication also records the version identity hash, version counter, and
   timestamp. Published artifact paths are never reused or modified in place.
 - New image hashes cover disk content, parent identity, QCOW virtual size, and
   functional boot/runtime metadata but exclude the name, local version,
@@ -209,8 +212,10 @@ SPDX-License-Identifier: Apache-2.0
 - Versioned readiness and health defaults are carried atomically in the
   `vm.probes` custom-data value. Missing metadata does not imply SSH support.
 - Build templates emit `packer-manifest.json`. `vm.disk_path` identifies the disk;
-  `vm.format`, `vm.arch`, `vm.cpus`, `vm.memory_mib`, and `vm.boot_once` carry
-  optional runtime defaults. A manifest without `vm.disk_path` is rejected.
+  `vm.format`, `vm.arch`, `vm.cpu_model`, `vm.cpus`, `vm.memory_mib`, and
+  `vm.boot_once` carry optional runtime defaults. A child layer inherits its
+  parent's CPU model when `vm.cpu_model` is absent. A manifest without
+  `vm.disk_path` is rejected.
 - Running an image creates a writable qcow2 overlay; the pinned version
   artifact remains immutable. Cloning a stopped VM uses `qemu-img convert` to
   make an independent disk rather than sharing the source's writable storage.

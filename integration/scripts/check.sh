@@ -131,6 +131,29 @@ for setup in simple-pxe oci-registry registry-transfer power-control dynamic-net
   exit 1
 done
 
+readonly REGISTRY_SSH_KEY_MAPPING=$'      VM_SSH_AUTHORIZED_KEY:\n        valueFrom:\n          env: VM_INTEGRATION_SSH_AUTHORIZED_KEY'
+for test in oci-registry registry-transfer; do
+  stack_file="$INTEGRATION_DIR/tests/$test/vm.yaml"
+  if grep -Fq -- "$REGISTRY_SSH_KEY_MAPPING" "$stack_file"; then
+    continue
+  fi
+  printf 'Registry L0 stack does not map the host SSH key to the reusable-root guest contract: %s\n' \
+    "$stack_file" >&2
+  printf '  expected guest key: VM_SSH_AUTHORIZED_KEY\n' >&2
+  printf '  expected host key: VM_INTEGRATION_SSH_AUTHORIZED_KEY\n' >&2
+  exit 1
+done
+
+for file in \
+    "$INTEGRATION_DIR/bases/ubuntu-26.04/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/bases/ubuntu-26.04/provision.sh"; do
+  if grep -Eq 'vm-vsock-ssh|VSOCK-LISTEN:22' "$file"; then
+    printf 'Ubuntu 26.04 configures a second AF_VSOCK SSH listener: %s\n' \
+      "$file" >&2
+    exit 1
+  fi
+done
+
 for contract in \
     'VM_INTEGRATION_LIBRARY_ROOT_DIGEST' \
     'remote_library_repository "$LIBRARY_AMD64_ROOT_TAG"' \
@@ -203,6 +226,23 @@ for base in debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04; do
     exit 1
   fi
 done
+
+readonly ROCKY_ROOT_TEMPLATE="$INTEGRATION_DIR/roots/rocky-10.2/Image.pkr.hcl"
+readonly ROCKY_CHILD_TEMPLATE="$INTEGRATION_DIR/bases/rocky-10.2/Image.pkr.hcl"
+for template in "$ROCKY_ROOT_TEMPLATE" "$ROCKY_CHILD_TEMPLATE"; do
+  if grep -Eq '^[[:space:]]*cpu_model[[:space:]]*=[[:space:]]*"max"' "$template"; then
+    continue
+  fi
+  printf 'Rocky 10.2 Packer template does not use its required CPU model: %s\n' \
+    "$template" >&2
+  exit 1
+done
+if ! grep -Eq '^[[:space:]]*"vm\.cpu_model"[[:space:]]*=[[:space:]]*"max"' \
+    "$ROCKY_ROOT_TEMPLATE"; then
+  printf 'Rocky 10.2 root image does not publish its required CPU model: %s\n' \
+    "$ROCKY_ROOT_TEMPLATE" >&2
+  exit 1
+fi
 
 validation_state="$INTEGRATION_DIR/.work/check/state"
 validation_root="$INTEGRATION_DIR/.work/check"
