@@ -288,9 +288,12 @@ if NVCR_REPOSITORY=nvcr.io/example-org/example-team \
 fi
 for contract in \
     'manifest_digest=$("$VM_BINARY"' \
-    'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"' \
-    'remote_library_tag_reference "$LOCAL_TAG"' \
-    'printf '\''%s\n'\'' "$manifest_digest" >"$MANIFEST_DIGEST_FILE"'; do
+    'local_tags=(library/nico-deps library/nico-images library/nico)' \
+    'for local_tag in "${local_tags[@]}"; do' \
+    'remote_library_tag_reference "$local_tag"' \
+    'digest_slug=${digest_slug//\//--}' \
+    'digest_file="$STATE_DIR/$digest_slug.manifest-digest"' \
+    'printf '\''%s\n'\'' "$manifest_digest" >"$digest_file"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue
   fi

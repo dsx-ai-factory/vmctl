@@ -46,6 +46,12 @@ run-specific immutable tag rather than replacing the canonical fingerprint
 tag. Downstream image builds, composition tests, and L0 acceptance consume the
 manifest receipts from that run, never a moving or assumed commit tag.
 
+The NICo job publishes `library/nico-deps`, `library/nico-images`, and
+`library/nico` as separate fingerprinted artifacts so consumers may select a
+build-stage or fully deployed layer without rebuilding it. Their shared
+ancestry is content-addressed, so the registry can reuse already uploaded
+layer blobs.
+
 The repository does not publish mutable aliases and does not delete registry
 artifacts. Registry-side retention policy determines how long fingerprint- and
 run-tagged images and their manifests remain available; consumers that require

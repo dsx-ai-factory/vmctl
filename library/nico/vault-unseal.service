@@ -11,6 +11,8 @@ Type=oneshot
 ExecStart=/usr/local/libexec/vm-nico-unseal-vault
 TimeoutStartSec=16min
 RemainAfterExit=yes
+StandardOutput=journal+console
+StandardError=journal+console
 
 [Install]
 WantedBy=multi-user.target
