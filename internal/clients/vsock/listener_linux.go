@@ -8,8 +8,10 @@ package vsock
 import (
 	"errors"
 	"io"
+	"os"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -17,13 +19,14 @@ import (
 )
 
 type Listener struct {
-	mu sync.Mutex
-	fd int
+	mu   sync.Mutex
+	file *os.File
+	raw  syscall.RawConn
 }
 
 type Connection struct {
 	mu      sync.Mutex
-	fd      int
+	file    *os.File
 	peerCID uint32
 }
 
@@ -34,135 +37,192 @@ type Conn interface {
 }
 
 func Listen(port uint32) (*Listener, error) {
-	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
 	if err != nil {
 		return nil, listenerError("BMC power listener socket cannot be opened", port, err)
 	}
-	listener := &Listener{fd: fd}
 	if err := unix.Bind(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_ANY, Port: port}); err != nil {
-		return nil, errors.Join(listenerError("BMC power listener port cannot be bound", port, err), listener.Close())
+		return nil, errors.Join(listenerError("BMC power listener port cannot be bound", port, err), closeDescriptor(fd))
 	}
 	if err := unix.Listen(fd, 128); err != nil {
-		return nil, errors.Join(listenerError("BMC power listener cannot accept connections", port, err), listener.Close())
+		return nil, errors.Join(listenerError("BMC power listener cannot accept connections", port, err), closeDescriptor(fd))
+	}
+	listener, err := newListener(fd)
+	if err != nil {
+		return nil, listenerError("BMC power listener cannot use asynchronous I/O", port, err)
 	}
 	return listener, nil
 }
 
+func newListener(fd int) (*Listener, error) {
+	if err := unix.SetNonblock(fd, true); err != nil {
+		return nil, errors.Join(err, closeDescriptor(fd))
+	}
+	file := os.NewFile(uintptr(fd), "bmc-power-vsock-listener")
+	if file == nil {
+		return nil, errors.Join(errors.New("wrap BMC power listener file descriptor"), closeDescriptor(fd))
+	}
+	raw, err := file.SyscallConn()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return &Listener{file: file, raw: raw}, nil
+}
+
 func (l *Listener) Accept() (Conn, error) {
 	l.mu.Lock()
-	fd := l.fd
+	raw := l.raw
 	l.mu.Unlock()
-	if fd < 0 {
+	if raw == nil {
 		return nil, io.ErrClosedPipe
 	}
-	accepted, address, err := unix.Accept4(fd, unix.SOCK_CLOEXEC)
-	if err != nil {
-		if errors.Is(err, unix.EBADF) || errors.Is(err, unix.EINVAL) {
+	accepted := -1
+	var address unix.Sockaddr
+	var acceptErr error
+	if err := raw.Read(func(fd uintptr) bool {
+		for {
+			accepted, address, acceptErr = unix.Accept4(int(fd), unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK)
+			if errors.Is(acceptErr, unix.EINTR) {
+				continue
+			}
+			return !errors.Is(acceptErr, unix.EAGAIN) && !errors.Is(acceptErr, unix.EWOULDBLOCK)
+		}
+	}); err != nil {
+		if l.closed() {
 			return nil, io.ErrClosedPipe
 		}
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power listener cannot accept a guest connection", Cause: err}
 	}
+	if acceptErr != nil {
+		if l.closed() || errors.Is(acceptErr, unix.EBADF) || errors.Is(acceptErr, unix.EINVAL) {
+			return nil, io.ErrClosedPipe
+		}
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power listener cannot accept a guest connection", Cause: acceptErr}
+	}
 	peer, ok := address.(*unix.SockaddrVM)
 	if !ok {
-		closeErr := unix.Close(accepted)
+		closeErr := closeDescriptor(accepted)
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power peer identity violated the transport contract", Cause: errors.Join(errors.New("accepted address was not AF_VSOCK"), closeErr)}
 	}
-	return &Connection{fd: accepted, peerCID: peer.CID}, nil
+	connection, err := newConnection(accepted, peer.CID)
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power connection cannot use asynchronous I/O", Cause: err}
+	}
+	return connection, nil
 }
 
 func (l *Listener) Close() error {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.fd < 0 {
+	file := l.file
+	l.file = nil
+	l.raw = nil
+	l.mu.Unlock()
+	if file == nil {
 		return nil
 	}
-	fd := l.fd
-	l.fd = -1
-	if err := unix.Close(fd); err != nil && !errors.Is(err, unix.EBADF) {
+	if err := file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power listener cannot be closed", Cause: err}
 	}
 	return nil
 }
 
+func (l *Listener) closed() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.file == nil
+}
+
+func newConnection(fd int, peerCID uint32) (*Connection, error) {
+	if err := unix.SetNonblock(fd, true); err != nil {
+		return nil, errors.Join(err, closeDescriptor(fd))
+	}
+	file := os.NewFile(uintptr(fd), "bmc-power-vsock-connection")
+	if file == nil {
+		return nil, errors.Join(errors.New("wrap BMC power connection file descriptor"), closeDescriptor(fd))
+	}
+	return &Connection{file: file, peerCID: peerCID}, nil
+}
+
 func (c *Connection) PeerCID() uint32 { return c.peerCID }
 
 func (c *Connection) Read(payload []byte) (int, error) {
-	fd, err := c.descriptor()
+	file, err := c.openFile()
 	if err != nil {
 		return 0, err
 	}
-	for {
-		count, readErr := unix.Read(fd, payload)
-		if errors.Is(readErr, unix.EINTR) {
-			continue
-		}
-		if count == 0 && readErr == nil {
-			return 0, io.EOF
-		}
-		if readErr != nil {
-			return count, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power request cannot be read", Cause: readErr}
-		}
-		return count, nil
+	count, readErr := file.Read(payload)
+	if readErr == nil || errors.Is(readErr, io.EOF) {
+		return count, readErr
 	}
+	if errors.Is(readErr, os.ErrClosed) || c.closed() {
+		return count, io.ErrClosedPipe
+	}
+	return count, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power request cannot be read", Cause: readErr}
 }
 
 func (c *Connection) Write(payload []byte) (int, error) {
-	fd, err := c.descriptor()
+	file, err := c.openFile()
 	if err != nil {
 		return 0, err
 	}
-	for {
-		count, writeErr := unix.Write(fd, payload)
-		if errors.Is(writeErr, unix.EINTR) {
-			continue
-		}
-		if writeErr != nil {
-			return count, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power response cannot be written", Cause: writeErr}
-		}
+	count, writeErr := file.Write(payload)
+	if writeErr == nil {
 		return count, nil
 	}
+	if errors.Is(writeErr, os.ErrClosed) || c.closed() {
+		return count, io.ErrClosedPipe
+	}
+	return count, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power response cannot be written", Cause: writeErr}
 }
 
 func (c *Connection) SetDeadline(deadline time.Time) error {
-	fd, err := c.descriptor()
+	file, err := c.openFile()
 	if err != nil {
 		return err
 	}
-	duration := time.Until(deadline)
-	if duration < 0 {
-		duration = 0
-	}
-	timeval := unix.NsecToTimeval(duration.Nanoseconds())
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &timeval); err != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power connection receive deadline cannot be set", Cause: err}
-	}
-	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_SNDTIMEO, &timeval); err != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power connection send deadline cannot be set", Cause: err}
+	if err := file.SetDeadline(deadline); err != nil {
+		if errors.Is(err, os.ErrClosed) || c.closed() {
+			return io.ErrClosedPipe
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power connection deadline cannot be set", Cause: err}
 	}
 	return nil
 }
 
 func (c *Connection) Close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.fd < 0 {
+	file := c.file
+	c.file = nil
+	c.mu.Unlock()
+	if file == nil {
 		return nil
 	}
-	fd := c.fd
-	c.fd = -1
-	if err := unix.Close(fd); err != nil && !errors.Is(err, unix.EBADF) {
+	if err := file.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power connection cannot be closed", Cause: err}
 	}
 	return nil
 }
 
-func (c *Connection) descriptor() (int, error) {
+func (c *Connection) openFile() (*os.File, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.fd < 0 {
-		return -1, io.ErrClosedPipe
+	if c.file == nil {
+		return nil, io.ErrClosedPipe
 	}
-	return c.fd, nil
+	return c.file, nil
+}
+
+func (c *Connection) closed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.file == nil
+}
+
+func closeDescriptor(fd int) error {
+	if err := unix.Close(fd); err != nil && !errors.Is(err, unix.EBADF) {
+		return err
+	}
+	return nil
 }
 
 func listenerError(summary string, port uint32, cause error) error {

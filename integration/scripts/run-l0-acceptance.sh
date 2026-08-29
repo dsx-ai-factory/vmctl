@@ -38,7 +38,10 @@ finalize_run() {
   local status=$?
   local result=passed
   trap - EXIT
-  stop_vm_daemon
+  if ! stop_vm_daemon; then
+    printf 'Failed to stop the L0 VM daemon.\n' >&2
+    status=1
+  fi
   if ! remove_vm_runtime_directory "$RUNTIME_ROOT"; then
     printf 'Failed to remove L0 VM runtime directory.\n' >&2
     status=1
