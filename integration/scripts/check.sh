@@ -48,6 +48,7 @@ fi
 
 "$INTEGRATION_DIR/scripts/check-runtime-directory.sh"
 "$INTEGRATION_DIR/scripts/check-l1-result-state.sh"
+"$INTEGRATION_DIR/scripts/check-daemon-process-cleanup.sh"
 
 while IFS= read -r script; do
   bash -n "$script"

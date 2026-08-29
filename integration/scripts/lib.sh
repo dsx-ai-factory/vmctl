@@ -22,6 +22,8 @@ declare -Ar ACCEPTANCE_DAEMON_MODES=(
 )
 # shellcheck source=library-reference.sh
 . "$INTEGRATION_DIR/scripts/library-reference.sh"
+# shellcheck source=../../library/process-cleanup.sh
+. "$REPOSITORY_DIR/library/process-cleanup.sh"
 
 integration_bases() {
   local -a bases
@@ -286,11 +288,14 @@ remove_vm_runtime_directory() {
 }
 
 stop_vm_daemon() {
-  if [[ -n "${VM_INTEGRATION_DAEMON_PID:-}" ]] \
-      && kill -0 "$VM_INTEGRATION_DAEMON_PID" 2>/dev/null; then
-    kill "$VM_INTEGRATION_DAEMON_PID" 2>/dev/null || true
-    wait "$VM_INTEGRATION_DAEMON_PID" 2>/dev/null || true
+  local timeout_seconds=${1:-10}
+  local pid=${VM_INTEGRATION_DAEMON_PID:-}
+  [[ -n "$pid" ]] || return 0
+  if ! stop_library_test_process "$pid" 'VM integration daemon' "$timeout_seconds"; then
+    return 1
   fi
+  VM_INTEGRATION_DAEMON_PID=
+  export VM_INTEGRATION_DAEMON_PID
 }
 
 ensure_vm_identity() {
