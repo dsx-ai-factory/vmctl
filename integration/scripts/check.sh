@@ -144,6 +144,16 @@ for test in oci-registry registry-transfer; do
   exit 1
 done
 
+for file in \
+    "$INTEGRATION_DIR/bases/ubuntu-26.04/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/bases/ubuntu-26.04/provision.sh"; do
+  if grep -Eq 'vm-vsock-ssh|VSOCK-LISTEN:22' "$file"; then
+    printf 'Ubuntu 26.04 configures a second AF_VSOCK SSH listener: %s\n' \
+      "$file" >&2
+    exit 1
+  fi
+done
+
 for contract in \
     'VM_INTEGRATION_LIBRARY_ROOT_DIGEST' \
     'remote_library_repository "$LIBRARY_AMD64_ROOT_TAG"' \
