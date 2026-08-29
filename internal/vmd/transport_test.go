@@ -6,6 +6,7 @@ package vmd
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -322,6 +323,77 @@ func TestDaemonInterruptsShellProcessGroup(t *testing.T) {
 		t.Fatal("vm shell request hung after interruption")
 	}
 	waitForProcessExit(t, proxyPID)
+}
+
+func TestDaemonShutdownInterruptsPostTimeoutLifecycleWorker(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	workerPIDPath := filepath.Join(root, "lifecycle-worker.pid")
+	worker := filepath.Join(root, "vm-worker")
+	workerScript := "#!/bin/sh\n" +
+		"test \"$1\" = restart || exit 9\n" +
+		"sleep 0.02\n" +
+		"printf '%s\\n' \"$$\" > \"$VM_DAEMON_LIFECYCLE_PID\"\n" +
+		"trap '' HUP INT TERM\n" +
+		"while :; do sleep 60; done\n"
+	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	serverContext, cancelServer := context.WithCancel(t.Context())
+	server := &Server{SocketPath: socketPath, Executable: func() (string, error) { return worker, nil }, EffectiveUID: os.Geteuid, Stderr: io.Discard}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.ServeCommands(serverContext) }()
+	waitForSocket(t, socketPath)
+
+	input := openTestStream(t, filepath.Join(root, "input"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	output := openTestStream(t, filepath.Join(root, "output"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	errorOutput := openTestStream(t, filepath.Join(root, "error"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	client := &Client{
+		SocketPath: socketPath, StateDirectory: filepath.Join(root, "state"),
+		Getwd: func() (string, error) { return root, nil },
+		Environ: func() []string {
+			return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_LIFECYCLE_PID=" + workerPIDPath}
+		},
+	}
+	type lifecycleResult struct {
+		code int
+		err  error
+	}
+	clientDone := make(chan lifecycleResult, 1)
+	go func() {
+		code, err := client.Execute(t.Context(), []string{"restart", "node"}, input, output, errorOutput)
+		clientDone <- lifecycleResult{code: code, err: err}
+	}()
+	workerPID := waitForPIDFile(t, workerPIDPath)
+	if !processRunning(workerPID) {
+		t.Fatalf("lifecycle worker %d exited before daemon shutdown", workerPID)
+	}
+
+	cancelServer()
+	select {
+	case err := <-serverDone:
+		if err != nil {
+			t.Fatalf("server shutdown: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("daemon did not stop promptly with a post-timeout lifecycle worker in flight")
+	}
+	select {
+	case result := <-clientDone:
+		if result.err != nil {
+			t.Logf("lifecycle client ended with daemon-shutdown transport error: %v", result.err)
+		} else if result.code == 0 {
+			t.Fatal("lifecycle client reported success after its worker was interrupted")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("lifecycle client did not return after daemon shutdown")
+	}
+	waitForProcessExit(t, workerPID)
 }
 
 func TestClientReportsMissingDaemonWithSetupHint(t *testing.T) {

@@ -150,6 +150,45 @@ func TestMachineRestartUsesGracefulOrForcedShutdownPolicy(t *testing.T) {
 	}
 }
 
+type deadlineStopBackend struct{ *fakeBackend }
+
+func (b deadlineStopBackend) Stop(ctx context.Context, _ domain.Machine) error {
+	b.commands = append(b.commands, "stop")
+	<-ctx.Done()
+	return nil
+}
+
+func TestStopFinalizesStateWithFreshContextAfterDeadline(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{QMPPath: "/qmp", NICs: []domain.RuntimeNIC{{Tap: "vmttest"}}},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := deadlineStopBackend{fakeBackend: &fakeBackend{}}
+	service := MachineService{transitions: transitionService{
+		Store: store, Backend: runtime, Network: catalogNetwork{store: store},
+	}}
+	stopCtx, cancelStop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	stopped, err := service.Stop(stopCtx, machine.ID)
+	cancelStop()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Stop() error = %v, want context deadline exceeded", err)
+	}
+	if stopped.State != domain.MachineStopped || stopped.Runtime != nil {
+		t.Fatalf("Stop() machine = %#v, want stopped without runtime", stopped)
+	}
+	saved, resolveErr := store.Resolve(t.Context(), machine.ID)
+	if resolveErr != nil {
+		t.Fatal(resolveErr)
+	}
+	if saved.State != domain.MachineStopped || saved.Runtime != nil {
+		t.Fatalf("saved machine = %#v, want stopped without runtime", saved)
+	}
+}
+
 func TestStopFrozenResumesBeforePowerdown(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	if err := store.Add(t.Context(), domain.Machine{ID: "id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {

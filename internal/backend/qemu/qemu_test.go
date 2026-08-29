@@ -34,6 +34,45 @@ func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {
 	}
 }
 
+func TestTransitionReobservesWithFreshContextAfterDeadline(t *testing.T) {
+	base := qemudry.New(t.TempDir())
+	scripted := qemudry.NewScripted(base, qemudry.ResponseScript{})
+	backend := NewWithClient(scripted)
+	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512}
+	runtime, err := backend.Start(t.Context(), machine, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine.State = domain.MachineRunning
+	machine.Runtime = runtime
+	scripted.AddResponses(qemudry.ResponseScript{
+		Stop: []qemudry.StopResponse{
+			func(ctx context.Context, target toolqemu.Target, next func(context.Context, toolqemu.Target) error) error {
+				<-ctx.Done()
+				return errors.Join(ctx.Err(), next(context.WithoutCancel(ctx), target))
+			},
+		},
+		RuntimeState: []qemudry.RuntimeStateResponse{
+			func(ctx context.Context, _ toolqemu.Target, _ func(context.Context, toolqemu.Target) (toolqemu.RuntimeState, error)) (toolqemu.RuntimeState, error) {
+				if err := ctx.Err(); err != nil {
+					return "", err
+				}
+				return toolqemu.RuntimeStopped, nil
+			},
+		},
+	})
+
+	stopCtx, cancelStop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	err = backend.Stop(stopCtx, machine)
+	cancelStop()
+	if err != nil {
+		t.Fatalf("Stop() after confirmed deadline-boundary exit = %v, want applied transition", err)
+	}
+	if err := scripted.VerifyResponsesConsumed(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *testing.T) {
 	client := qemudry.New(t.TempDir())
 	backend := NewWithClient(client)

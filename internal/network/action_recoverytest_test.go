@@ -60,7 +60,7 @@ func TestNetworkCreateRecoversAfterEveryDiscoveredAction(t *testing.T) {
 			_, err := fixture.service.Create(ctx, fixture.request)
 			return err
 		},
-		AcceptRetryError: func(err error) bool { return errors.Is(err, state.ErrNetworkExists) },
+		AcceptRecoveryError: func(err error) bool { return errors.Is(err, state.ErrNetworkExists) },
 		Verify: func(t *testing.T, fixture networkRecoveryFixture) {
 			t.Helper()
 			network, err := fixture.store.ResolveNetwork(t.Context(), recoveryNetworkID)

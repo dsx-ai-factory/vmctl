@@ -12,12 +12,15 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
+
+const transitionObservationTimeout = 5 * time.Second
 
 type Backend struct {
 	Client toolqemu.Client
@@ -303,10 +306,17 @@ func (b *Backend) transition(ctx context.Context, machine domain.Machine, desire
 	if mutationErr == nil {
 		return nil
 	}
-	if observed, observeErr := observedRuntimeState(ctx, client, target); observeErr == nil && observed == desired {
+	observeCtx, cancelObserve := context.WithTimeout(context.WithoutCancel(ctx), transitionObservationTimeout)
+	defer cancelObserve()
+	observed, observeErr := observedRuntimeState(observeCtx, client, target)
+	if observeErr == nil && observed == desired {
 		return nil
 	}
-	return controlDiagnostic(machine, mutationErr, ctx)
+	primary := controlDiagnostic(machine, mutationErr, ctx)
+	if observeErr != nil {
+		return diagnostic.WithRelated(primary, observeErr)
+	}
+	return primary
 }
 
 func observedRuntimeState(ctx context.Context, client toolqemu.Client, target toolqemu.Target) (toolqemu.RuntimeState, error) {
