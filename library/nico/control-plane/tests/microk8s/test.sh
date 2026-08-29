@@ -109,6 +109,8 @@ vm shell nico -- sh -ceu '
   test -s /usr/share/nico/image-tag
   test -s /usr/share/nico/forge-scout
   test -x /usr/local/libexec/vm-nico-configure-runtime
+  systemctl is-enabled --quiet vm-nico-configure-runtime.service
+  systemctl is-active --quiet vm-nico-configure-runtime.service
   test -x /usr/local/libexec/vm-nico-prepare-certificate-refresh
   test -x /usr/local/libexec/vm-nico-refresh-certificates
   test "$(stat -c %U:%G /home/vm/.kube/config)" = vm:vm
@@ -126,5 +128,16 @@ vm shell nico -- sh -ceu '
   kubectl rollout status deployment/nico-api -n nico-system --timeout=30s >/dev/null
   kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=30s >/dev/null
   systemctl is-active --quiet vm-nico-vault-unseal.service
+  ip -4 address show dev nico-vm-admin | grep -Fq "192.168.49.250/24"
+'
+
+# Runtime networking is boot-scoped state. Prove that the image recreates both
+# bridges when the same cloud-init instance starts again.
+vm stop nico >/dev/null
+vm start nico >/dev/null
+vm shell nico -- sh -ceu '
+  systemctl is-active --quiet vm-nico-configure-runtime.service
+  ip -d link show dev nico-vm-admin | grep -q " bridge "
+  ip -d link show dev nico-vm-fabric | grep -q " bridge "
   ip -4 address show dev nico-vm-admin | grep -Fq "192.168.49.250/24"
 '

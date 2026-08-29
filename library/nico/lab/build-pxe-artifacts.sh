@@ -139,8 +139,11 @@ docker run --rm --privileged \
   '
 
 context_dir="$work_dir/context"
-install -d -m 0755 "$context_dir/aarch64"
-install -m 0755 "$asset_root/nico-local-tftpd" "$context_dir/nico-local-tftpd"
+install -d -m 0755 \
+  "$context_dir/aarch64" \
+  "$context_dir/usr/local/bin"
+install -m 0755 "$asset_root/nico-local-tftpd" \
+  "$context_dir/usr/local/bin/nico-local-tftpd"
 install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
   "$context_dir/aarch64/qcow-imager.efi"
 install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \

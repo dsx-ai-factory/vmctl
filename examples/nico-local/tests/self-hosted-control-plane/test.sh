@@ -71,10 +71,10 @@ for script in run.sh; do
 done
 
 # The reusable library owns the complete build and deployment pipeline.
-grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' "$deps_dir/Image.pkr.hcl"
-grep -Fq 'vm_from = "library/nico-deps"' "$images_dir/Image.pkr.hcl"
-grep -Fq 'vm_from = "library/nico-images"' "$nico_dir/Image.pkr.hcl"
-grep -Fq 'vm_from = "library/nico"' "$lab_dir/Image.pkr.hcl"
+grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' "$deps_dir/build/Image.pkr.hcl"
+grep -Fq 'vm_from = "library/nico-deps"' "$images_dir/build/Image.pkr.hcl"
+grep -Fq 'vm_from = "library/nico-images"' "$nico_dir/build/Image.pkr.hcl"
+grep -Fq 'vm_from = "library/nico"' "$lab_dir/build/Image.pkr.hcl"
 
 grep -Fq 'snap install microk8s' "$deps_dir/first-boot.sh"
 grep -Fq 'dns hostpath-storage helm3 community multus registry' \
@@ -157,15 +157,20 @@ if rg -n 'git clone|images-core|REST_IMAGES=|helm-prereqs/setup.sh|build-arm64-n
   exit 1
 fi
 grep -Fq 'NICO_CONFIGURE_RUNTIME=false' \
-  "$lab_dir/Image.pkr.hcl"
+  "$lab_dir/build/Image.pkr.hcl"
 grep -Fq 'source      = var.nico_dpu_image' \
-  "$lab_dir/Image.pkr.hcl"
+  "$lab_dir/build/Image.pkr.hcl"
 grep -Fq '/usr/local/libexec/nico-local-build-pxe-artifacts \' \
   "$lab_dir/finalize.sh"
 grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
   "$lab_dir/finalize.sh"
 grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
   "$lab_dir/finalize.sh"
+grep -Fq 'rollout restart \' "$lab_dir/provision-lab.sh"
+grep -Fq 'deployment/nico-rest-api -n nico-rest >/dev/null' \
+  "$lab_dir/provision-lab.sh"
+grep -Fq 'deployment/nico-rest-api -n nico-rest --timeout=15m' \
+  "$lab_dir/provision-lab.sh"
 
 for assignment in \
   'NICO_ADMIN_MAC:' \
@@ -181,11 +186,25 @@ grep -Fq ': "${NICO_FABRIC_MAC:?NICO_FABRIC_MAC is required}"' \
 grep -Fq ': "${NICO_ADMIN_ADDRESS:?NICO_ADMIN_ADDRESS is required}"' \
   "$nico_dir/configure-runtime.sh"
 grep -Fq 'mtu=${NICO_NETWORK_MTU:-1500}' "$nico_dir/configure-runtime.sh"
+grep -Fq 'After=cloud-init-network.service' \
+  "$nico_dir/configure-runtime.service"
+grep -Fq 'Before=snap.microk8s.daemon-kubelite.service' \
+  "$nico_dir/configure-runtime.service"
+grep -Fq 'ExecStart=/usr/local/libexec/vm-nico-configure-runtime' \
+  "$nico_dir/configure-runtime.service"
+grep -Fq 'systemctl enable vm-nico-configure-runtime.service' \
+  "$nico_dir/provision.sh"
+for image_file in "$nico_dir/build/Image.pkr.hcl" "$lab_dir/build/Image.pkr.hcl"; do
+  grep -Fq "ip -d link show dev nico-vm-admin | grep -q ' bridge '" \
+    "$image_file"
+  grep -Fq "ip -d link show dev nico-vm-fabric | grep -q ' bridge '" \
+    "$image_file"
+done
 
 for layer_dir in "$deps_dir" "$images_dir" "$nico_dir" "$lab_dir"; do
-  grep -Fq 'disk_discard         = "unmap"' "$layer_dir/Image.pkr.hcl"
-  grep -Fq 'disk_detect_zeroes   = "unmap"' "$layer_dir/Image.pkr.hcl"
-  grep -Fq 'cpu_model            = "max"' "$layer_dir/Image.pkr.hcl"
+  grep -Fq 'disk_discard         = "unmap"' "$layer_dir/build/Image.pkr.hcl"
+  grep -Fq 'disk_detect_zeroes   = "unmap"' "$layer_dir/build/Image.pkr.hcl"
+  grep -Fq 'cpu_model            = "max"' "$layer_dir/build/Image.pkr.hcl"
 done
 
 grep -Fq 'image: library/nico-lab' "$example_dir/control-plane.vm.yaml"
@@ -211,7 +230,7 @@ grep -Fq '"$repo_root/library/dpu/build-inputs.sh"' "$example_dir/run.sh"
 grep -Fq 'mktemp -d "$input_dir/.dpu-image.XXXXXX"' "$example_dir/run.sh"
 grep -Fq 'nico-local/dpu-os --output "$dpu_export"' "$example_dir/run.sh"
 grep -Fq 'PKR_VAR_nico_dpu_image=$dpu_export \' "$example_dir/run.sh"
-grep -Fq 'library/nico-lab "$repo_root/library/nico/lab"' \
+grep -Fq 'library/nico-lab "$repo_root/library/nico/lab/build"' \
   "$example_dir/run.sh"
 if grep -Fq 'nico-local-build-pxe-artifacts -' "$example_dir/run.sh"; then
   printf 'NICo-local must bake PXE artifacts into the control-plane image\n' >&2
@@ -229,13 +248,27 @@ grep -Fq 'f /dev/mst/mt41692_pciconf0 0600 root root -' \
 grep -Fq 'sudo /snap/bin/microk8s kubectl' "$example_dir/guest-kubectl.sh"
 grep -Fq '/usr/local/libexec/nico-local-oci-append \' \
   "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$context_dir/usr/local/bin"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$context_dir/usr/local/bin/nico-local-tftpd"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+if grep -Fq '"$context_dir/nico-local-tftpd"' \
+    "$lab_dir/build-pxe-artifacts.sh"; then
+  printf 'NICo-local TFTP binary is not installed at its pod command path\n' >&2
+  exit 1
+fi
+grep -Fq 'convert_attempts=3' "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'for attempt in $(seq 1 "$convert_attempts")' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'Image conversion failed after $convert_attempts attempts' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
 if grep -Fq 'docker buildx build --platform linux/amd64 --push' \
     "$lab_dir/build-pxe-artifacts.sh"; then
   printf 'NICo-local PXE artifacts must reuse registry layers without pulling NICo Core\n' >&2
   exit 1
 fi
 if rg -n 'nico-local-pxe-Dockerfile|boot-artifacts/Dockerfile' \
-    "$lab_dir/Image.pkr.hcl" "$lab_dir/provision.sh"; then
+    "$lab_dir/build/Image.pkr.hcl" "$lab_dir/provision.sh"; then
   printf 'NICo-local lab image still references the retired PXE Dockerfile\n' >&2
   exit 1
 fi

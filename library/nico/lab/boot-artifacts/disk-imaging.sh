@@ -7,6 +7,7 @@ set -euo pipefail
 image_url=NICO_LOCAL_IMAGE_URL
 image_sha=NICO_LOCAL_IMAGE_SHA256
 image_disk=/dev/vda
+convert_attempts=3
 
 echo "Verifying remote image $image_url"
 actual_sha=$(
@@ -19,8 +20,19 @@ if [ "$actual_sha" != "$image_sha" ]; then
   exit 1
 fi
 
-echo "Streaming $image_url to $image_disk"
-qemu-img convert -p -f qcow2 -O raw -S 0 "$image_url" "$image_disk"
+for attempt in $(seq 1 "$convert_attempts"); do
+  echo "Streaming $image_url to $image_disk (attempt $attempt/$convert_attempts)"
+  if qemu-img convert -p -f qcow2 -O raw -S 0 \
+      "$image_url" "$image_disk"; then
+    break
+  fi
+  if [ "$attempt" -eq "$convert_attempts" ]; then
+    echo "Image conversion failed after $convert_attempts attempts" >&2
+    exit 1
+  fi
+  echo "Image conversion attempt $attempt failed; retrying the complete image" >&2
+  sleep $((attempt * 5))
+done
 sync
 sgdisk -epv "$image_disk"
 partprobe "$image_disk"
