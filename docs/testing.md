@@ -103,6 +103,13 @@ round trips. Registry transfer uses a separate registry VM and a CLI-built
 4 GiB + 1-byte raw layer to cross the production chunk boundary. Those jobs
 run directly on assigned amd64 hosts, use KVM when it is
 available, and exercise the product's QEMU TCG fallback when it is not.
+While the assigned CI pool lacks KVM, `stack-network-link` and
+`network-pairing` carry explicit KVM requirements. The acceptance runner logs
+a warning and skips them when it detects TCG; under KVM they run normally and
+every failure remains blocking. Run both annotated cases on a prepared local
+KVM host with `just test-acceptance "stack-network-link network-pairing"`
+before merging a change that affects either path; remove the annotations when
+KVM CI is available.
 
 The pull-request gate is equivalent to:
 

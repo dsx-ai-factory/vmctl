@@ -68,6 +68,22 @@ finalize_run() {
 trap finalize_run EXIT
 
 "$VM_BINARY" version --format json >"$VM_VERSION_FILE"
+REQUIRE_KVM="$(acceptance_require_kvm)"
+readonly REQUIRE_KVM
+
+mapfile -t tests < <(integration_tests)
+if acceptance_should_skip_for_kvm "$REQUIRE_KVM" "$ACCELERATION"; then
+  for test in "${tests[@]}"; do
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      printf '::warning title=KVM required::Skipping %s because this runner uses QEMU TCG.\n' \
+        "$test"
+    else
+      printf 'warning: skipping %s because it requires KVM and this host uses QEMU TCG.\n' \
+        "$test" >&2
+    fi
+  done
+  exit 0
+fi
 
 record_result() {
   local test=$1 started_at=$2 finished_at=$3 result=$4 failed_phase=$5 cleanup_result=$6
@@ -138,7 +154,6 @@ run_test() {
 
 printf 'L0 host acceleration: %s\n' "$ACCELERATION"
 start_vm_daemon "$VM_BINARY" "$RUN_ROOT/vm-daemon.log" "$DAEMON_MODE"
-mapfile -t tests < <(integration_tests)
 for test in "${tests[@]}"; do
   run_test "$test"
 done

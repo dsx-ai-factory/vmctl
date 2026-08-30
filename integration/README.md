@@ -34,9 +34,15 @@ The default cases are:
 Each case runs in its own CI job and uses
 `integration/.state/<run-id>/<test>/` for VM state. The suite requires
 vhost-vsock and TUN devices. It uses KVM when the host exposes a usable device
-and otherwise runs the same cases with QEMU TCG. Cases that build bootable
-images pull the published `library/ubuntu-26.04-amd64` root by OCI manifest
-digest and build their test-owned QCOW layer from that local parent. The
+and otherwise runs the same cases with QEMU TCG. `stack-network-link` and
+`network-pairing` are visibly annotated as requiring KVM in CI. The acceptance
+runner checks the actual acceleration, logs a warning, and skips either case
+before starting its daemon when the assigned host uses TCG. Under KVM they run
+normally and every failure remains blocking. This is a temporary runner
+constraint, not a relaxation of their acceptance contract.
+Cases that build bootable images pull the published
+`library/ubuntu-26.04-amd64` root by OCI manifest digest and build their
+test-owned QCOW layer from that local parent. The
 registry-transfer case uses that root for its registry VM and builds a
 test-only, incompressible raw transfer layer of exactly 4 GiB + 1 byte through
 the repository-built CLI. It requires at least 24 GiB of free host storage.
@@ -68,6 +74,15 @@ Use `all` in place of `simple-pxe` for the complete default suite. The library
 workflow records the digest emitted by root publication and invokes the L0
 workflow with that exact value, so CI acceptance cannot race or silently move
 to another root image.
+
+Until the CI runner pool provides KVM, validate the two KVM-required cases
+together on a prepared KVM host before merging changes that affect their paths:
+
+```sh
+NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
+VM_INTEGRATION_LIBRARY_ROOT_DIGEST=sha256:<manifest-digest> \
+just test-acceptance "stack-network-link network-pairing"
+```
 
 The runner starts an isolated command-only daemon for the run. Setup,
 validation, and destruction remain owned by each test directory. Set

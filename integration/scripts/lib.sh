@@ -76,6 +76,23 @@ host_acceleration() {
   printf 'tcg\n'
 }
 
+acceptance_require_kvm() {
+  case "${VM_INTEGRATION_REQUIRE_KVM:-false}" in
+    true) printf 'true\n' ;;
+    false) printf 'false\n' ;;
+    *)
+      printf 'Invalid L0 require_kvm value: %s\n' \
+        "$VM_INTEGRATION_REQUIRE_KVM" >&2
+      return 1
+      ;;
+  esac
+}
+
+acceptance_should_skip_for_kvm() {
+  local require_kvm=$1 acceleration=$2
+  [[ "$require_kvm" == true && "$acceleration" != kvm ]]
+}
+
 acceptance_test_definitions() {
   local definition
   for definition in "$INTEGRATION_DIR"/tests/*; do
