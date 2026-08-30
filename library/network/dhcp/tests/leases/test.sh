@@ -15,9 +15,8 @@ vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
-layer_output=$(vm image layers library/dhcp)
-mapfile -t layers <<<"$layer_output"
-[[ ${#layers[@]} -eq 2 ]] || { printf 'DHCP image has %s layers; expected 2.\n' "${#layers[@]}" >&2; exit 1; }
+library_test_task 'validate DHCP image layers' \
+  validate_library_image_layers library/dhcp 2 'DHCP image'
 library_test_task 'wait for DHCP service' wait_for_guest_service dhcp dnsmasq
 library_test_task 'validate DHCP server configuration' vm shell dhcp -- sh -ceu '
   grep -Fq "dhcp-option=option:router,10.83.0.1" /etc/dnsmasq.d/vm.conf
