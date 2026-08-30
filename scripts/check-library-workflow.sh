@@ -26,6 +26,8 @@ readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/build/Image.pkr.hcl"
 readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/build/Image.pkr.hcl"
 readonly BMC_BUILD_INPUTS="$REPOSITORY_DIR/library/bmc/build-inputs.sh"
 readonly DPU_BUILD_INPUTS="$REPOSITORY_DIR/library/dpu/build-inputs.sh"
+readonly BMC_TEST="$REPOSITORY_DIR/library/bmc/tests/redfish-power/test.sh"
+readonly NETWORK_STACK_TEST="$REPOSITORY_DIR/library/tests/network-stack/test.sh"
 
 check_action_contract() {
   local expected
@@ -312,6 +314,11 @@ for contract in \
 done
 for contract in \
     'library_test_task()' \
+    'library_test_section_start()' \
+    'library_test_section_pass()' \
+    'library_test_section_fail()' \
+    'validate_library_image_layers()' \
+    'elapsed seconds:' \
     'wait_for_guest_service()' \
     'timeout --foreground --kill-after=5s' \
     'systemctl status "$unit"' \
@@ -322,6 +329,50 @@ for contract in \
   printf 'Library test readiness helpers are incomplete.\n' >&2
   printf '  missing requirement: %s\n' "$contract" >&2
   exit 1
+done
+for contract in \
+    "library_test_task 'start library test power daemon'" \
+    "library_test_task 'start library test daemon'" \
+    "library_test_task 'resolve required library test images'" \
+    'library_test_task "prepare library test image: $image"' \
+    "library_test_section_start 'prepare library test case inputs'" \
+    "library_test_task 'validate library test stack'" \
+    "library_test_task 'build and start library test stack'" \
+    "library_test_task 'capture library test failure diagnostics'" \
+    "library_test_task 'stop and remove library test stack'" \
+    "library_test_task 'stop library test daemon'"; do
+  if grep -Fq -- "$contract" "$LIBRARY_TEST_RUNNER"; then
+    continue
+  fi
+  printf 'Library test orchestration section coverage is incomplete.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+while IFS= read -r test_script; do
+  if ! grep -Fq -- 'library_test_task' "$test_script"; then
+    printf 'Library test has no named task sections: %s\n' "$test_script" >&2
+    exit 1
+  fi
+  if grep -Eq 'layer_output=\$\(vm image layers ' "$test_script"; then
+    printf 'Library test image inspection is outside a named task section: %s\n' \
+      "$test_script" >&2
+    exit 1
+  fi
+done < <(find "$REPOSITORY_DIR/library" -path '*/tests/*/test.sh' -type f -print | sort)
+for specification in \
+    "$BMC_TEST|validate BMC image layers|report BMC test stack status|validate Redfish power state|capture target boot ID|request Redfish ForceRestart|wait for target reboot" \
+    "$NETWORK_STACK_TEST|report composed network stack status|stop composed network stack|restart composed network stack"; do
+  IFS='|' read -r source first second third fourth fifth sixth <<<"$specification"
+  for contract in "$first" "$second" "$third" \
+      ${fourth:+"$fourth"} ${fifth:+"$fifth"} ${sixth:+"$sixth"}; do
+    if grep -Fq -- "$contract" "$source"; then
+      continue
+    fi
+    printf 'Library test case section coverage is incomplete.\n' >&2
+    printf '  test script: %s\n' "$source" >&2
+    printf '  missing requirement: %s\n' "$contract" >&2
+    exit 1
+  done
 done
 for contract in \
     'capture_failure_diagnostics "$status"' \

@@ -45,36 +45,68 @@ wait_for_new_boot() {
   return 1
 }
 
-layer_output=$(vm image layers library/bmc)
-mapfile -t layers <<<"$layer_output"
-if [[ ${#layers[@]} -ne 2 ]]; then
-  printf 'BMC image has %s layers; expected 2.\n' "${#layers[@]}" >&2
-  exit 1
-fi
+validate_redfish_power_state() {
+  local system status
 
-vm stack ps -f "$VM_LIBRARY_TEST_STACK"
+  if system=$(vm shell bmc -- curl --fail --silent --show-error --insecure \
+      --user root:redfish "$SYSTEM_URL"); then
+    :
+  else
+    status=$?
+    return "$status"
+  fi
+  if [[ "$system" != *'"PowerState":"On"'* ]]; then
+    printf 'Redfish reported an unexpected target state: %s\n' "$system" >&2
+    return 1
+  fi
+}
+
+initial_boot=
+capture_initial_boot() {
+  local status
+
+  if initial_boot=$(vm shell target -- cat /proc/sys/kernel/random/boot_id); then
+    :
+  else
+    status=$?
+    return "$status"
+  fi
+  if [[ -z "$initial_boot" ]]; then
+    printf 'Target returned an empty initial boot ID.\n' >&2
+    return 1
+  fi
+}
+
+request_force_restart() {
+  local response_status status
+
+  if response_status=$(vm shell bmc -- curl --silent --show-error --insecure \
+      --output /dev/null --write-out '%{http_code}' \
+      --user root:redfish \
+      --header 'Content-Type: application/json' \
+      --request POST \
+      --data '{"ResetType":"ForceRestart"}' \
+      "$RESET_URL"); then
+    :
+  else
+    status=$?
+    return "$status"
+  fi
+  if [[ "$response_status" != 204 ]]; then
+    printf 'Redfish ForceRestart returned HTTP %s; expected 204\n' \
+      "$response_status" >&2
+    return 1
+  fi
+}
+
+library_test_task 'validate BMC image layers' \
+  validate_library_image_layers library/bmc 2 'BMC image'
+library_test_task 'report BMC test stack status' \
+  vm stack ps -f "$VM_LIBRARY_TEST_STACK"
 library_test_task 'wait for BMC Redfish service' \
   wait_for_guest_service bmc vm-bmc-mock.service
-
-system=$(vm shell bmc -- curl --fail --silent --show-error --insecure \
-  --user root:redfish "$SYSTEM_URL")
-if [[ "$system" != *'"PowerState":"On"'* ]]; then
-  printf 'Redfish reported an unexpected target state: %s\n' "$system" >&2
-  exit 1
-fi
-
-initial_boot=$(vm shell target -- cat /proc/sys/kernel/random/boot_id)
-status=$(vm shell bmc -- curl --silent --show-error --insecure \
-  --output /dev/null --write-out '%{http_code}' \
-  --user root:redfish \
-  --header 'Content-Type: application/json' \
-  --request POST \
-  --data '{"ResetType":"ForceRestart"}' \
-  "$RESET_URL")
-if [[ "$status" != 204 ]]; then
-  printf 'Redfish ForceRestart returned HTTP %s; expected 204\n' "$status" >&2
-  exit 1
-fi
-
+library_test_task 'validate Redfish power state' validate_redfish_power_state
+library_test_task 'capture target boot ID' capture_initial_boot
+library_test_task 'request Redfish ForceRestart' request_force_restart
 library_test_task 'wait for target reboot' wait_for_new_boot "$initial_boot"
 printf 'bmc-redfish-power: authenticated Redfish ForceRestart rebooted the paired target VM.\n'

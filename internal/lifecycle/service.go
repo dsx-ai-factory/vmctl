@@ -22,6 +22,25 @@ var (
 	ErrRuntimeStateDisagreement = errors.New("machine runtime and saved state may disagree")
 )
 
+type appliedTransitionContextCause struct {
+	cause error
+}
+
+func (e *appliedTransitionContextCause) Error() string { return e.cause.Error() }
+func (e *appliedTransitionContextCause) Unwrap() error { return e.cause }
+
+// IsAppliedTransitionContextError reports whether the primary error says a
+// lifecycle transition was durably applied after its operation context ended.
+// Related cleanup failures make the error unsafe to treat as success.
+func IsAppliedTransitionContextError(err error) bool {
+	primary := diagnostic.Primary(err)
+	if primary == nil || len(primary.Related) != 0 {
+		return false
+	}
+	var applied *appliedTransitionContextCause
+	return errors.As(primary.Cause, &applied)
+}
+
 const (
 	startCleanupTimeout           = 30 * time.Second
 	transitionFinalizationTimeout = 5 * time.Second
@@ -336,7 +355,7 @@ func completedTransitionContextError(ctx context.Context, change transitionChang
 	return &diagnostic.Error{
 		Code: code, Summary: summary,
 		Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(change.target.ResultState)}},
-		Hint:   hint, Cause: ctxErr,
+		Hint:   hint, Cause: &appliedTransitionContextCause{cause: ctxErr},
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -183,6 +184,12 @@ func TestStopFinalizesStateWithFreshContextAfterDeadline(t *testing.T) {
 	}
 	if err.Error() != want {
 		t.Fatalf("Stop() error = %q, want %q", err, want)
+	}
+	if !IsAppliedTransitionContextError(err) {
+		t.Fatal("Stop() error does not identify the durably applied transition")
+	}
+	if IsAppliedTransitionContextError(diagnostic.WithRelated(err, errors.New("claim release failed"))) {
+		t.Fatal("applied transition with a related cleanup failure was treated as safe to continue")
 	}
 	if stopped.State != domain.MachineStopped || stopped.Runtime != nil {
 		t.Fatalf("Stop() machine = %#v, want stopped without runtime", stopped)
