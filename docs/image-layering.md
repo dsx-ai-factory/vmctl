@@ -192,6 +192,13 @@ functional metadata, exact payload sizes, and content digests. Import verifies
 the entire envelope and each QCOW backing reference before it publishes any
 local name.
 
+`vm image export --flatten` is the explicit exception to chain-preserving
+transfer. It converts the selected top through its verified local backing
+chain into one standalone sparse QCOW2, verifies that the result has no
+backing file and the same virtual size, and emits a one-layer bundle with a
+new parentless identity. The derived image is temporary export state and is
+not added to the local catalog.
+
 An OCI push emits the registry-v3 envelope. A QCOW artifact at or below 4 GiB
 uses one standard deterministic gzip/tar OCI blob; a larger artifact uses
 ordered transport-only part blobs with at most 4 GiB of contiguous QCOW

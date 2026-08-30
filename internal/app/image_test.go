@@ -4,6 +4,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"reflect"
@@ -14,6 +15,26 @@ import (
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 )
+
+func TestImageExportForwardsFlattenIntent(t *testing.T) {
+	var received vmimage.ExportRequest
+	service := NewImageService(ImageServiceConfig{
+		ExportResolved: func(_ context.Context, request vmimage.ExportRequest) (vmimage.ExportResult, error) {
+			received = request
+			return vmimage.ExportResult{Image: domain.Image{Hash: "sha256:flattened"}}, nil
+		},
+	})
+	output := &bytes.Buffer{}
+	response, err := service.Export(t.Context(), ExportImageRequest{
+		Target: "demo/layered", Destination: "flattened.vmi", Output: output, Flatten: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Image.Hash != "sha256:flattened" || received.Target != "demo/layered" || received.Destination != "flattened.vmi" || received.Output != output || !received.Flatten {
+		t.Fatalf("response/request = %#v/%#v", response, received)
+	}
+}
 
 func TestImageBuildForwardsTypedIntent(t *testing.T) {
 	var received vmimage.BuildRequest

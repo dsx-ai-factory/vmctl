@@ -94,6 +94,7 @@ type ExportImageRequest struct {
 	Target      string
 	Destination string
 	Output      io.Writer
+	Flatten     bool
 }
 
 type ImportImageRequest struct {
@@ -234,7 +235,7 @@ func (s imageApplication) export(ctx context.Context, request ExportImageRequest
 	if s.config.ExportResolved == nil {
 		return ExportImageResponse{}, unavailableImageOperation("export")
 	}
-	result, err := s.config.ExportResolved(ctx, vmimage.ExportRequest{Target: request.Target, Destination: request.Destination, Output: request.Output})
+	result, err := s.config.ExportResolved(ctx, vmimage.ExportRequest{Target: request.Target, Destination: request.Destination, Output: request.Output, Flatten: request.Flatten})
 	if err != nil {
 		return ExportImageResponse{}, err
 	}

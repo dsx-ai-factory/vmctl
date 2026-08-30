@@ -61,6 +61,21 @@ func TestLiveBuildsConvertCommand(t *testing.T) {
 	}
 }
 
+func TestLiveBuildsSparseConvertCommand(t *testing.T) {
+	runner := &recordingRunner{}
+	client := &Live{runner: runner}
+	request := ConvertRequest{Source: "/images/child.qcow2", Destination: "/exports/flattened.qcow2", Format: "qcow2", Sparse: true}
+	if err := client.Convert(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	want := subprocess.Spec{Operation: "qemu-img convert", Executable: "qemu-img", Arguments: []string{
+		"convert", "-S", "4k", "-O", "qcow2", "/images/child.qcow2", "/exports/flattened.qcow2",
+	}}
+	if len(runner.specs) != 1 || !reflect.DeepEqual(runner.specs[0], want) {
+		t.Fatalf("specs = %#v, want %#v", runner.specs, want)
+	}
+}
+
 func TestLiveInspectsQcowMetadata(t *testing.T) {
 	runner := &recordingRunner{stdout: `{"filename":"/images/child.qcow2","format":"qcow2","virtual-size":12884901888,"actual-size":1048576,"backing-filename":"../base/disk.qcow2","full-backing-filename":"/images/base/disk.qcow2"}`}
 	client := &Live{runner: runner}
