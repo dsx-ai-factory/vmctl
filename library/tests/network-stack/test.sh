@@ -29,7 +29,8 @@ wait_for_network_services() {
     wait_for_guest_service pxe tftpd-hpa
 }
 
-vm stack ps -f "$VM_LIBRARY_TEST_STACK"
+library_test_task 'report composed network stack status' \
+  vm stack ps -f "$VM_LIBRARY_TEST_STACK"
 wait_for_network_services
 library_test_task 'validate composed client networking' vm shell client -- sh -ceu '
   ip route show default | grep -Fq "via 10.88.0.1"
@@ -42,8 +43,10 @@ library_test_task 'validate composed DHCP lease' vm shell dhcp -- sh -ceu '
 library_test_task 'validate composed PXE request' vm shell pxe -- \
   sudo grep -Fq 'GET /autoinstall/meta-data' /var/log/nginx/access.log
 
-vm stack stop -f "$VM_LIBRARY_TEST_STACK"
-vm stack up -f "$VM_LIBRARY_TEST_STACK"
+library_test_task 'stop composed network stack' \
+  vm stack stop -f "$VM_LIBRARY_TEST_STACK"
+library_test_task 'restart composed network stack' \
+  vm stack up -f "$VM_LIBRARY_TEST_STACK"
 wait_for_network_services
 library_test_task 'validate composed addresses after restart' vm shell nat -- sh -ceu '
   ip -4 -o address show | grep -Fq "10.88.0.1/24"

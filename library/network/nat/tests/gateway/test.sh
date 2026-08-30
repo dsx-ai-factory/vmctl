@@ -15,9 +15,8 @@ vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
-layer_output=$(vm image layers library/nat)
-mapfile -t layers <<<"$layer_output"
-[[ ${#layers[@]} -eq 2 ]] || { printf 'NAT image has %s layers; expected 2.\n' "${#layers[@]}" >&2; exit 1; }
+library_test_task 'validate NAT image layers' \
+  validate_library_image_layers library/nat 2 'NAT image'
 library_test_task 'wait for NAT nftables service' \
   wait_for_guest_service nat nftables
 library_test_task 'wait for NAT resolver service' \

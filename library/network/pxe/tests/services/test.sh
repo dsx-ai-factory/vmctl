@@ -15,9 +15,8 @@ vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
-layer_output=$(vm image layers library/pxe)
-mapfile -t layers <<<"$layer_output"
-[[ ${#layers[@]} -eq 2 ]] || { printf 'PXE image has %s layers; expected 2.\n' "${#layers[@]}" >&2; exit 1; }
+library_test_task 'validate PXE image layers' \
+  validate_library_image_layers library/pxe 2 'PXE image'
 library_test_task 'wait for PXE HTTP service' wait_for_guest_service pxe nginx
 library_test_task 'wait for PXE TFTP service' wait_for_guest_service pxe tftpd-hpa
 library_test_task 'validate PXE service content' vm shell pxe -- sh -ceu '

@@ -15,9 +15,8 @@ vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
-layer_output=$(vm image layers library/dpu)
-mapfile -t layers <<<"$layer_output"
-[[ ${#layers[@]} -eq 2 ]] || { printf 'DPU image has %s layers; expected 2.\n' "${#layers[@]}" >&2; exit 1; }
+library_test_task 'validate DPU image layers' \
+  validate_library_image_layers library/dpu 2 'DPU image'
 library_test_task 'wait for DPU SSH-over-vsock service' \
   wait_for_guest_service dpu sshd-vsock.socket
 library_test_task 'wait for DPU Open vSwitch service' \

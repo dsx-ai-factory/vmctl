@@ -19,6 +19,64 @@ require_file "$INTEGRATION_DIR/scripts/run-l1-compat.sh"
 validate_base_selection
 validate_acceptance_selection
 
+if [[ "$(acceptance_require_kvm)" != false \
+    || "$(VM_INTEGRATION_REQUIRE_KVM=true acceptance_require_kvm)" != true ]]; then
+  printf 'L0 require_kvm boolean parsing is inconsistent.\n' >&2
+  exit 1
+fi
+if VM_INTEGRATION_REQUIRE_KVM=invalid acceptance_require_kvm >/dev/null 2>&1; then
+  printf 'L0 require_kvm accepts an invalid value.\n' >&2
+  exit 1
+fi
+if ! acceptance_should_skip_for_kvm true tcg; then
+  printf 'L0 KVM-required acceptance does not skip TCG.\n' >&2
+  exit 1
+fi
+if acceptance_should_skip_for_kvm true kvm; then
+  printf 'L0 KVM-required acceptance unexpectedly skips KVM.\n' >&2
+  exit 1
+fi
+if acceptance_should_skip_for_kvm false tcg; then
+  printf 'L0 ordinary acceptance unexpectedly skips TCG.\n' >&2
+  exit 1
+fi
+
+readonly L0_WORKFLOW="$REPOSITORY_DIR/.github/workflows/functional-acceptance.yml"
+require_file "$L0_WORKFLOW"
+annotated_kvm_requirements=$(awk '
+  /^[[:space:]]*- test: / { test = $3 }
+  /^[[:space:]]*require_kvm: true[[:space:]]*$/ { print test }
+' "$L0_WORKFLOW" | sort)
+readonly EXPECTED_KVM_REQUIREMENTS=$'network-pairing\nstack-network-link'
+if [[ "$annotated_kvm_requirements" != "$EXPECTED_KVM_REQUIREMENTS" ]]; then
+  printf 'L0 workflow KVM requirements do not match the reviewed exception set.\n' >&2
+  printf '  expected tests:\n%s\n' "$EXPECTED_KVM_REQUIREMENTS" >&2
+  printf '  annotated tests:\n%s\n' "$annotated_kvm_requirements" >&2
+  exit 1
+fi
+for contract in \
+    'VM_INTEGRATION_REQUIRE_KVM: ${{ matrix.require_kvm }}' \
+    'run: just test-acceptance "${{ matrix.test }}"'; do
+  if grep -Fq -- "$contract" "$L0_WORKFLOW"; then
+    continue
+  fi
+  printf 'L0 workflow KVM requirement is missing: %s\n' "$contract" >&2
+  exit 1
+done
+if grep -Fq -- 'continue-on-error:' "$L0_WORKFLOW"; then
+  printf 'L0 workflow must not suppress acceptance failures.\n' >&2
+  exit 1
+fi
+for contract in \
+    'acceptance_should_skip_for_kvm "$REQUIRE_KVM" "$ACCELERATION"' \
+    '::warning title=KVM required::Skipping %s because this runner uses QEMU TCG.'; do
+  if grep -Fq -- "$contract" "$INTEGRATION_DIR/scripts/run-l0-acceptance.sh"; then
+    continue
+  fi
+  printf 'L0 runner KVM skip policy is missing: %s\n' "$contract" >&2
+  exit 1
+done
+
 defined_daemon_tests=$(acceptance_test_definitions)
 configured_daemon_tests=$(acceptance_daemon_mode_tests)
 if [[ "$configured_daemon_tests" != "$defined_daemon_tests" ]]; then

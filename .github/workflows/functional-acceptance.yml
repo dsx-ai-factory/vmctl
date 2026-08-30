@@ -37,7 +37,7 @@ concurrency:
 
 jobs:
   l0-acceptance:
-    name: L0 acceptance (${{ matrix.test }})
+    name: L0 acceptance (${{ matrix.test }})${{ matrix.require_kvm && ' [requires KVM]' || '' }}
     runs-on:
       group: nv-cpu-general
       labels: linux-amd64-cpu16
@@ -46,19 +46,28 @@ jobs:
       fail-fast: false
       max-parallel: 3
       matrix:
-        test:
-          - simple-pxe
-          - oci-registry
-          - registry-transfer
-          - power-control
-          - dynamic-network-attachments
-          - network-export
-          - stack-network-link
-          - network-pairing
+        include:
+          - test: simple-pxe
+            require_kvm: false
+          - test: oci-registry
+            require_kvm: false
+          - test: registry-transfer
+            require_kvm: false
+          - test: power-control
+            require_kvm: false
+          - test: dynamic-network-attachments
+            require_kvm: false
+          - test: network-export
+            require_kvm: false
+          - test: stack-network-link
+            require_kvm: true
+          - test: network-pairing
+            require_kvm: true
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
       NVCR_USERNAME: $oauthtoken
       VM_INTEGRATION_LIBRARY_ROOT_DIGEST: ${{ inputs.library_manifest_digest }}
+      VM_INTEGRATION_REQUIRE_KVM: ${{ matrix.require_kvm }}
       VM_INTEGRATION_TESTS: ${{ matrix.test }}
       VM_INTEGRATION_RUN_ID: github-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.test }}
       VM_INTEGRATION_SOURCE_REVISION: ${{ inputs.source_revision }}

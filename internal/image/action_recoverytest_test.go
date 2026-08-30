@@ -48,7 +48,8 @@ func newBuildRecoveryFixture(t *testing.T) buildRecoveryFixture {
 
 func TestImageBuildRecoversAfterEveryDiscoveredAction(t *testing.T) {
 	recoverymatrix.Exercise(t, recoverymatrix.Scenario[buildRecoveryFixture]{
-		New: newBuildRecoveryFixture,
+		New:            newBuildRecoveryFixture,
+		AttemptTimeout: 5 * time.Second,
 		Run: func(ctx context.Context, fixture buildRecoveryFixture) error {
 			_, err := fixture.service.Build(ctx, BuildRequest{Tag: "recovery/base", Directory: "/build/context"})
 			return err

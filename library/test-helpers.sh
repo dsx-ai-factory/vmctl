@@ -18,31 +18,96 @@ library_test_vm_with_timeout() {
     "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
-library_test_task() {
-  local name=$1 status
-  shift
+LIBRARY_TEST_ACTIVE_SECTION=
+LIBRARY_TEST_ACTIVE_SECTION_STARTED_AT=
 
+library_test_section_start() {
+  local name=$1
+
+  if [[ -n "$LIBRARY_TEST_ACTIVE_SECTION" ]]; then
+    printf 'Library test section cannot start while another section is active.\n' >&2
+    printf '  active section: %s\n' "$LIBRARY_TEST_ACTIVE_SECTION" >&2
+    printf '  requested section: %s\n' "$name" >&2
+    return 1
+  fi
+
+  LIBRARY_TEST_ACTIVE_SECTION=$name
+  LIBRARY_TEST_ACTIVE_SECTION_STARTED_AT=$SECONDS
   if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     printf '::group::Library test task: %s\n' "$name"
   fi
   printf 'Library test task started: %s\n' "$name"
+}
+
+library_test_section_pass() {
+  local name=$LIBRARY_TEST_ACTIVE_SECTION
+  local started_at=$LIBRARY_TEST_ACTIVE_SECTION_STARTED_AT
+
+  [[ -n "$name" ]] || {
+    printf 'Library test section pass has no active section.\n' >&2
+    return 1
+  }
+
+  printf 'Library test task passed: %s (elapsed: %ss)\n' \
+    "$name" "$((SECONDS - started_at))"
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    printf '::endgroup::\n'
+  fi
+  LIBRARY_TEST_ACTIVE_SECTION=
+  LIBRARY_TEST_ACTIVE_SECTION_STARTED_AT=
+}
+
+library_test_section_fail() {
+  local status=$1
+  local name=$LIBRARY_TEST_ACTIVE_SECTION
+  local started_at=$LIBRARY_TEST_ACTIVE_SECTION_STARTED_AT
+
+  [[ -n "$name" ]] || return 0
+
+  printf 'Library test task failed: %s\n' "$name" >&2
+  printf '  exit status: %s\n' "$status" >&2
+  printf '  elapsed seconds: %s\n' "$((SECONDS - started_at))" >&2
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    printf '::endgroup::\n'
+  fi
+  LIBRARY_TEST_ACTIVE_SECTION=
+  LIBRARY_TEST_ACTIVE_SECTION_STARTED_AT=
+}
+
+library_test_task() {
+  local name=$1 status
+  shift
+
+  library_test_section_start "$name" || return
 
   if "$@"; then
-    printf 'Library test task passed: %s\n' "$name"
-    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-      printf '::endgroup::\n'
-    fi
+    library_test_section_pass
     return 0
   else
     status=$?
   fi
 
-  printf 'Library test task failed: %s\n' "$name" >&2
-  printf '  exit status: %s\n' "$status" >&2
-  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    printf '::endgroup::\n'
-  fi
+  library_test_section_fail "$status"
   return "$status"
+}
+
+validate_library_image_layers() {
+  local image=$1 expected=$2 label=$3 status
+  local layer_output
+  local -a layers=()
+
+  if layer_output=$(library_test_vm image layers "$image"); then
+    :
+  else
+    status=$?
+    return "$status"
+  fi
+  mapfile -t layers <<<"$layer_output"
+  if [[ ${#layers[@]} -ne "$expected" ]]; then
+    printf '%s has %s layers; expected %s.\n' \
+      "$label" "${#layers[@]}" "$expected" >&2
+    return 1
+  fi
 }
 
 print_guest_service_diagnostics() {
