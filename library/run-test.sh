@@ -233,6 +233,13 @@ if [[ -n "$diagnostics_dir" ]]; then
 fi
 readonly DIAGNOSTICS_DIR=$diagnostics_dir
 
+export VM_LIBRARY_TEST_VM_BINARY="$VM_BINARY"
+export VM_LIBRARY_TEST_STATE_DIR="$STATE_DIR"
+export VM_LIBRARY_TEST_STACK="$STACK_FILE"
+export VM_LIBRARY_TEST_HELPERS="$LIBRARY_DIR/test-helpers.sh"
+# shellcheck source=test-helpers.sh
+. "$VM_LIBRARY_TEST_HELPERS"
+
 ambient_runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 case "$ambient_runtime_dir" in
   /*) ;;
@@ -354,9 +361,18 @@ capture_failure_diagnostics() {
 cleanup() {
   local status=$? cleanup_status=0 keep_failed=0
   trap - EXIT INT TERM
+  if [[ -n "$LIBRARY_TEST_ACTIVE_SECTION" ]]; then
+    library_test_section_fail "$status"
+  fi
   if [[ "$status" != 0 ]]; then
-    capture_failure_diagnostics "$status" || cleanup_status=1
-    print_qemu_failure_logs || cleanup_status=1
+    if ! library_test_task 'capture library test failure diagnostics' \
+        capture_failure_diagnostics "$status"; then
+      cleanup_status=1
+    fi
+    if ! library_test_task 'print library test QEMU failure logs' \
+        print_qemu_failure_logs; then
+      cleanup_status=1
+    fi
   fi
   if [[ "$status" != 0 && "${VM_LIBRARY_TEST_KEEP_FAILED:-}" == 1 ]]; then
     keep_failed=1
@@ -364,28 +380,38 @@ cleanup() {
       "$TEST_KEY" "$STATE_DIR" "$RUNTIME_DIR" >&2
   fi
   if [[ "$stack_touched" == 1 && "$keep_failed" == 0 ]]; then
-    if ! "$VM_BINARY" --state-dir "$STATE_DIR" stack down \
-        --force --remove-orphans -f "$STACK_FILE"; then
+    if ! library_test_task 'stop and remove library test stack' \
+        "$VM_BINARY" --state-dir "$STATE_DIR" stack down \
+          --force --remove-orphans -f "$STACK_FILE"; then
       printf 'Library test stack cleanup failed: %s\n' "$TEST_KEY" >&2
       cleanup_status=1
     fi
   fi
   if [[ -n "$daemon_pid" ]] \
-      && ! stop_library_test_process "$daemon_pid" 'Library test daemon'; then
+      && ! library_test_task 'stop library test daemon' \
+        stop_library_test_process "$daemon_pid" 'Library test daemon'; then
     cleanup_status=1
   fi
   if [[ -n "$power_daemon_pid" ]] \
-      && ! stop_library_test_process "$power_daemon_pid" 'Library test power daemon'; then
+      && ! library_test_task 'stop library test power daemon' \
+        stop_library_test_process "$power_daemon_pid" 'Library test power daemon'; then
     cleanup_status=1
   fi
-  if [[ "$keep_failed" == 0 ]] && ! rm -rf -- "$RUNTIME_DIR"; then
-    printf 'Library test runtime directory could not be removed: %s\n' "$RUNTIME_DIR" >&2
-    cleanup_status=1
+  if [[ "$keep_failed" == 0 ]]; then
+    if ! library_test_task 'remove library test runtime directory' \
+        rm -rf -- "$RUNTIME_DIR"; then
+      printf 'Library test runtime directory could not be removed: %s\n' \
+        "$RUNTIME_DIR" >&2
+      cleanup_status=1
+    fi
   fi
-  if [[ "$keep_failed" == 0 && -n "$power_runtime_dir" ]] \
-      && ! rm -rf -- "$power_runtime_dir"; then
-    printf 'Library test power runtime directory could not be removed: %s\n' "$power_runtime_dir" >&2
-    cleanup_status=1
+  if [[ "$keep_failed" == 0 && -n "$power_runtime_dir" ]]; then
+    if ! library_test_task 'remove library test power runtime directory' \
+        rm -rf -- "$power_runtime_dir"; then
+      printf 'Library test power runtime directory could not be removed: %s\n' \
+        "$power_runtime_dir" >&2
+      cleanup_status=1
+    fi
   fi
   if [[ "$status" == 0 && "$cleanup_status" != 0 ]]; then
     status=$cleanup_status
@@ -413,60 +439,116 @@ wait_for_daemon_socket() {
   return 1
 }
 
-if [[ -f "$TEST_DIR/requires-power-daemon" && ! -S "$AMBIENT_DAEMON_SOCKET" ]]; then
-  power_runtime_dir=$(mktemp -d "$runtime_parent/vm-library-power.XXXXXX")
+start_library_test_power_daemon() {
+  local status
+
+  if power_runtime_dir=$(mktemp -d "$runtime_parent/vm-library-power.XXXXXX"); then
+    :
+  else
+    status=$?
+    return "$status"
+  fi
   case "$power_runtime_dir" in
     "$runtime_parent"/vm-library-power.*) ;;
-    *) printf 'Refusing unsafe library test power runtime path: %s\n' "$power_runtime_dir" >&2; exit 1 ;;
+    *)
+      printf 'Refusing unsafe library test power runtime path: %s\n' \
+        "$power_runtime_dir" >&2
+      return 1
+      ;;
   esac
   XDG_RUNTIME_DIR="$power_runtime_dir" \
     "$VM_BINARY" daemon >"$power_runtime_dir/vm-daemon.log" 2>&1 &
   power_daemon_pid=$!
-  wait_for_daemon_socket \
-    "$power_daemon_pid" "$power_runtime_dir/vm/daemon.sock" \
-    'Library test power daemon' "$power_runtime_dir/vm-daemon.log"
-fi
-readonly power_daemon_pid power_runtime_dir
+  if wait_for_daemon_socket \
+      "$power_daemon_pid" "$power_runtime_dir/vm/daemon.sock" \
+      'Library test power daemon' "$power_runtime_dir/vm-daemon.log"; then
+    return 0
+  else
+    status=$?
+  fi
+  return "$status"
+}
 
-"$VM_BINARY" daemon --command-only >"$RUNTIME_DIR/vm-daemon.log" 2>&1 &
-daemon_pid=$!
-readonly daemon_pid
-socket_path="$RUNTIME_DIR/vm/daemon.sock"
-wait_for_daemon_socket \
-  "$daemon_pid" "$socket_path" \
-  'Library test daemon' "$RUNTIME_DIR/vm-daemon.log"
+start_library_test_daemon() {
+  local status
 
-test_images=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
-  test "$TEST_KEY" images)
-while IFS= read -r image; do
-  [[ -n "$image" ]] || continue
-  [[ "$image" == library/* ]] || { printf 'Invalid image for library test %s: %s\n' "$TEST_KEY" "$image" >&2; exit 1; }
+  "$VM_BINARY" daemon --command-only >"$RUNTIME_DIR/vm-daemon.log" 2>&1 &
+  daemon_pid=$!
+  if wait_for_daemon_socket \
+      "$daemon_pid" "$RUNTIME_DIR/vm/daemon.sock" \
+      'Library test daemon' "$RUNTIME_DIR/vm-daemon.log"; then
+    return 0
+  else
+    status=$?
+  fi
+  return "$status"
+}
+
+test_images=
+resolve_library_test_images() {
+  local status
+
+  if test_images=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
+      test "$TEST_KEY" images); then
+    return 0
+  else
+    status=$?
+  fi
+  return "$status"
+}
+
+prepare_library_test_image() {
+  local image=$1 reference status
+
   if "$VM_BINARY" --state-dir "$STATE_DIR" image layers "$image" >/dev/null 2>&1; then
-    continue
+    return 0
   fi
   if [[ "${VM_LIBRARY_TEST_PULL:-}" != 1 ]]; then
     printf 'Library test image is unavailable: %s\n' "$image" >&2
-    printf 'Build it in %s or set VM_LIBRARY_TEST_PULL=1 with registry configuration.\n' "$STATE_DIR" >&2
-    exit 1
+    printf 'Build it in %s or set VM_LIBRARY_TEST_PULL=1 with registry configuration.\n' \
+      "$STATE_DIR" >&2
+    return 1
   fi
-  "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
-    --tag "$image" "$(remote_library_reference "$image")"
+  if reference=$(remote_library_reference "$image"); then
+    :
+  else
+    status=$?
+    return "$status"
+  fi
+  "$VM_BINARY" --state-dir "$STATE_DIR" image pull --tag "$image" "$reference"
+}
+
+if [[ -f "$TEST_DIR/requires-power-daemon" && ! -S "$AMBIENT_DAEMON_SOCKET" ]]; then
+  library_test_task 'start library test power daemon' \
+    start_library_test_power_daemon
+fi
+readonly power_daemon_pid power_runtime_dir
+
+library_test_task 'start library test daemon' start_library_test_daemon
+readonly daemon_pid
+
+library_test_task 'resolve required library test images' resolve_library_test_images
+while IFS= read -r image; do
+  [[ -n "$image" ]] || continue
+  [[ "$image" == library/* ]] || { printf 'Invalid image for library test %s: %s\n' "$TEST_KEY" "$image" >&2; exit 1; }
+  library_test_task "prepare library test image: $image" \
+    prepare_library_test_image "$image"
 done <<<"$test_images"
 
 if [[ -f "$TEST_DIR/prepare.sh" ]]; then
+  library_test_section_start 'prepare library test case inputs'
   # Preparation may export Packer variables consumed by a case-owned image.
   # shellcheck source=/dev/null
   . "$TEST_DIR/prepare.sh"
+  library_test_section_pass
 fi
 
-"$VM_BINARY" --state-dir "$STATE_DIR" stack validate -f "$STACK_FILE"
+library_test_task 'validate library test stack' \
+  "$VM_BINARY" --state-dir "$STATE_DIR" stack validate -f "$STACK_FILE"
 stack_touched=1
-"$VM_BINARY" --state-dir "$STATE_DIR" stack up --build -f "$STACK_FILE"
+library_test_task 'build and start library test stack' \
+  "$VM_BINARY" --state-dir "$STATE_DIR" stack up --build -f "$STACK_FILE"
 
-export VM_LIBRARY_TEST_VM_BINARY="$VM_BINARY"
-export VM_LIBRARY_TEST_STATE_DIR="$STATE_DIR"
-export VM_LIBRARY_TEST_STACK="$STACK_FILE"
-export VM_LIBRARY_TEST_HELPERS="$LIBRARY_DIR/test-helpers.sh"
 if bash "$TEST_SCRIPT" 2>&1 | tee "$RUNTIME_DIR/test.log"; then
   :
 else

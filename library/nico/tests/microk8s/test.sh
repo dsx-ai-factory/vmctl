@@ -15,10 +15,8 @@ vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
-layer_output=$(vm image layers library/nico)
-mapfile -t layers <<<"$layer_output"
-[[ ${#layers[@]} -eq 2 ]] || { printf 'NICo image has %s layers; expected 2.\n' "${#layers[@]}" >&2; exit 1; }
-
+library_test_task 'validate NICo image layers' \
+  validate_library_image_layers library/nico 2 'NICo image'
 library_test_task 'wait for MicroK8s readiness' library_test_vm_with_timeout 180 \
   shell nico -- /snap/bin/microk8s status --wait-ready
 library_test_task 'validate NICo development image' vm shell nico -- sh -ceu '

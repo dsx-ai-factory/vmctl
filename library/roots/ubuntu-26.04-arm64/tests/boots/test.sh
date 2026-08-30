@@ -15,9 +15,8 @@ vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
-layer_output=$(vm image layers library/ubuntu-26.04-arm64)
-mapfile -t layers <<<"$layer_output"
-[[ ${#layers[@]} -eq 1 ]] || { printf 'arm64 root has %s layers; expected 1.\n' "${#layers[@]}" >&2; exit 1; }
+library_test_task 'validate arm64 root image layers' \
+  validate_library_image_layers library/ubuntu-26.04-arm64 1 'arm64 root'
 library_test_task 'wait for arm64 SSH-over-vsock service' \
   wait_for_guest_service root sshd-vsock.socket
 library_test_task 'validate arm64 root image' vm shell root -- sh -ceu '
