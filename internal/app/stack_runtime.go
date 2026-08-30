@@ -249,7 +249,11 @@ func stackMachineTransition(ctx context.Context, target, operation string, chang
 	}
 	opCtx, cancel := context.WithTimeout(ctx, machineTransitionTimeout)
 	defer cancel()
-	return change(opCtx, target)
+	machine, err := change(opCtx, target)
+	if err != nil && ctx.Err() == nil && machine.State == domain.MachineStopped && lifecycle.IsAppliedTransitionContextError(err) {
+		return machine, nil
+	}
+	return machine, err
 }
 
 func (r *stackRuntime) DestroyMachine(ctx context.Context, target string) (domain.Machine, error) {
