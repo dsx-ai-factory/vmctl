@@ -173,10 +173,11 @@ jobs:
             go.sum
             tools/builder/go.sum
 
-      - name: Build library catalog tool
+      - name: Build library planning tools
         run: |
           mkdir -p build/bin
           go build -o build/bin/vm-library ./cmd/vm-library
+          go -C tools/builder build -o ../../build/bin/library-builder .
 
       - name: Download library manifest receipts
         uses: actions/download-artifact@v7

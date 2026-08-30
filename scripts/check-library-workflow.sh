@@ -18,6 +18,7 @@ readonly LIBRARY_BUILDER_MAIN="$REPOSITORY_DIR/tools/builder/main.go"
 readonly LIBRARY_BUILDER_HASH="$REPOSITORY_DIR/tools/builder/hash.go"
 readonly LIBRARY_BUILDER_PLAN="$REPOSITORY_DIR/tools/builder/plan.go"
 readonly LIBRARY_BUILDER_CLIENT="$REPOSITORY_DIR/internal/clients/librarybuilder/live.go"
+readonly LOCAL_LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/scripts/build-local-library.sh"
 readonly L0_RUNNER="$REPOSITORY_DIR/integration/scripts/run-l0-acceptance.sh"
 readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/build/Image.pkr.hcl"
 readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/build/Image.pkr.hcl"
@@ -117,6 +118,44 @@ check_job() {
   return 1
 }
 
+check_job_contract() {
+  local workflow=$1
+  local job=$2
+  local contract=$3
+  local summary=$4
+  local hint=$5
+
+  if awk \
+    -v header="  $job:" \
+    -v contract="$contract" '
+    $0 == header {
+      in_job = 1
+      found_job = 1
+      next
+    }
+    in_job && $0 ~ /^  [[:alnum:]_-]+:$/ {
+      in_job = 0
+    }
+    in_job && index($0, contract) {
+      found_contract = 1
+    }
+    END {
+      if (!found_job || !found_contract) {
+        exit 1
+      }
+    }
+  ' "$workflow"; then
+    return
+  fi
+
+  printf '%s\n' "$summary" >&2
+  printf '  workflow: %s\n' "$workflow" >&2
+  printf '  job: %s\n' "$job" >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  printf '  hint: %s\n' "$hint" >&2
+  return 1
+}
+
 check_action_contract
 
 check_job \
@@ -125,6 +164,19 @@ check_job \
   'run: just test-library' \
   "if: steps.work.outputs.needed == 'true'"
 check_job "$LIBRARY_WORKFLOW" composition 'run: just test-library'
+check_job_contract \
+  "$LIBRARY_WORKFLOW" \
+  composition \
+  'go -C tools/builder build -o ../../build/bin/library-builder .' \
+  'Library composition cannot calculate dependency fingerprints' \
+  'build both reusable-library planning tools before calculating the composition fingerprint'
+
+if [[ ! -x "$LOCAL_LIBRARY_BUILD_SCRIPT" ]]; then
+  printf 'Local reusable-library build helper is not executable\n' >&2
+  printf '  expected executable: %s\n' "$LOCAL_LIBRARY_BUILD_SCRIPT" >&2
+  printf '  hint: restore its executable file mode before running L0 acceptance\n' >&2
+  exit 1
+fi
 
 check_job \
   "$L1_WORKFLOW" \
