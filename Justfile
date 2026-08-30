@@ -278,6 +278,7 @@ check-ci: _require-go _require-actionlint _require-gosec _require-staticcheck ch
     go build -o build/bin/ ./...
     go -C tools/builder build -o ../../build/bin/library-builder .
     "{{ justfile_directory() }}/scripts/check-library-process-cleanup.sh"
+    bash "{{ justfile_directory() }}/scripts/check-library-test-helpers.sh"
     bash "{{ justfile_directory() }}/library/run-test.sh" --check
 
 # Verify Apache-2.0 SPDX headers on first-party source and documentation.
@@ -289,6 +290,7 @@ check-license:
 [group("check")]
 check-library: build
     "{{ justfile_directory() }}/scripts/check-library-process-cleanup.sh"
+    bash "{{ justfile_directory() }}/scripts/check-library-test-helpers.sh"
     bash "{{ justfile_directory() }}/library/run-test.sh" --check
 
 # Validate the L0 acceptance and L1 compatibility harnesses without booting a VM.

@@ -81,21 +81,32 @@ test_directory() {
 }
 
 test_fingerprint() {
-  local test=$1 directory image target fingerprint definition test_images
+  local test=$1 directory image target fingerprint definition test_images after_all workflow
   local -a files=() values=()
   directory=$(test_directory "$test") || return
   append_tree_files files "$directory"
   for file in \
       "$REPOSITORY_DIR/library/run-test.sh" \
+      "$REPOSITORY_DIR/library/test-helpers.sh" \
       "$REPOSITORY_DIR/library/process-cleanup.sh" \
       "$REPOSITORY_DIR/library/.Just" \
       "$REPOSITORY_DIR/Justfile" \
       "$REPOSITORY_DIR/scripts/library-ci.sh" \
-      "$REPOSITORY_DIR/.github/actions/prep-environment/action.yml" \
-      "$REPOSITORY_DIR/.github/workflows/library-acceptance.yml" \
-      "$REPOSITORY_DIR/.github/workflows/library-image.yml"; do
+      "$REPOSITORY_DIR/.github/actions/prep-environment/action.yml"; do
     append_required_file files "$file" || return
   done
+  after_all=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
+    test "$test" after-all) || return
+  case "$after_all" in
+    true) workflow="$REPOSITORY_DIR/.github/workflows/library-acceptance.yml" ;;
+    false) workflow="$REPOSITORY_DIR/.github/workflows/library-image.yml" ;;
+    *)
+      printf 'Reusable-library test has an invalid after-all value: %s\n' \
+        "$after_all" >&2
+      return 1
+      ;;
+  esac
+  append_required_file files "$workflow" || return
   definition=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
     test "$test" fingerprint-value) || return
   values+=("$definition")
@@ -113,7 +124,7 @@ test_fingerprint() {
     fingerprint=$(image_fingerprint "$target") || return
     values+=("image:$image:$fingerprint")
   done <<<"$test_images"
-  hash_files_and_values "vm-library-test-v1:$test" files values
+  hash_files_and_values "vm-library-test-v2:$test" files values
 }
 
 case "${1:-}" in

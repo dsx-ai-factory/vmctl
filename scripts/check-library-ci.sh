@@ -46,6 +46,7 @@ for relative in \
     library/.Just \
     library/process-cleanup.sh \
     library/run-test.sh \
+    library/test-helpers.sh \
     library/runtime/first-boot.sh \
     library/runtime/install-component.sh \
     library/runtime/vm-guest-environment.service \
@@ -63,6 +64,8 @@ for relative in \
     library/roots/ubuntu-26.04-amd64/tests/boots/test.sh \
     library/roots/ubuntu-26.04-arm64/tests/boots/vm.yaml \
     library/roots/ubuntu-26.04-arm64/tests/boots/test.sh \
+    library/tests/network-stack/vm.yaml \
+    library/tests/network-stack/test.sh \
     docs/unrelated.md; do
   write_fixture_file "$relative"
 done
@@ -94,7 +97,11 @@ tests:
     images: [ubuntu-26.04-amd64, dhcp]
   dpu/services:
     source: dpu/tests/services
-    images: [dpu]'
+    images: [dpu]
+  network-stack:
+    source: tests/network-stack
+    images: [ubuntu-26.04-amd64, dhcp]
+    after_all: true'
 write_fixture_file library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl $'locals {\n  vm_name = "library/ubuntu-26.04-amd64"\n}'
 write_fixture_file library/roots/ubuntu-26.04-arm64/build/Image.pkr.hcl $'locals {\n  vm_name = "library/ubuntu-26.04-arm64"\n}'
 write_fixture_file library/network/dhcp/build/Image.pkr.hcl $'locals {\n  vm_name        = "library/dhcp"\n  vm_from        = "library/ubuntu-26.04-amd64"\n  vm_input_paths = ["runtime"]\n}'
@@ -116,6 +123,7 @@ dhcp_before=$(fingerprint image-fingerprint dhcp)
 dpu_before=$(fingerprint image-fingerprint dpu)
 dhcp_test_before=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before=$(fingerprint test-fingerprint dpu/services)
+composition_test_before=$(fingerprint test-fingerprint network-stack)
 
 printf 'changed documentation\n' >> "$fixture/docs/unrelated.md"
 [[ "$(fingerprint image-fingerprint dhcp)" == "$dhcp_before" ]] \
@@ -123,6 +131,27 @@ printf 'changed documentation\n' >> "$fixture/docs/unrelated.md"
 [[ "$(fingerprint test-fingerprint network/dhcp/leases)" == "$dhcp_test_before" ]] \
   || fail 'an unrelated documentation change altered a test fingerprint'
 
+printf 'changed composition workflow\n' >> "$fixture/.github/workflows/library-acceptance.yml"
+[[ "$(fingerprint test-fingerprint network/dhcp/leases)" == "$dhcp_test_before" ]] \
+  || fail 'a composition-workflow change altered a per-image test fingerprint'
+[[ "$(fingerprint test-fingerprint dpu/services)" == "$dpu_test_before" ]] \
+  || fail 'a composition-workflow change altered an unrelated per-image test fingerprint'
+[[ "$(fingerprint test-fingerprint network-stack)" != "$composition_test_before" ]] \
+  || fail 'a composition-workflow change did not alter the after-all test fingerprint'
+
+dhcp_test_before_image_workflow=$(fingerprint test-fingerprint network/dhcp/leases)
+dpu_test_before_image_workflow=$(fingerprint test-fingerprint dpu/services)
+composition_before_image_workflow=$(fingerprint test-fingerprint network-stack)
+printf 'changed per-image workflow\n' >> "$fixture/.github/workflows/library-image.yml"
+[[ "$(fingerprint test-fingerprint network/dhcp/leases)" != "$dhcp_test_before_image_workflow" ]] \
+  || fail 'a per-image workflow change did not alter its test fingerprints'
+[[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before_image_workflow" ]] \
+  || fail 'a per-image workflow change did not alter every per-image test fingerprint'
+[[ "$(fingerprint test-fingerprint network-stack)" == "$composition_before_image_workflow" ]] \
+  || fail 'a per-image workflow change altered the after-all test fingerprint'
+
+dhcp_test_before=$(fingerprint test-fingerprint network/dhcp/leases)
+dpu_test_before=$(fingerprint test-fingerprint dpu/services)
 printf 'changed test\n' >> "$fixture/library/network/dhcp/tests/leases/test.sh"
 dhcp_after_test=$(fingerprint image-fingerprint dhcp)
 dhcp_test_after=$(fingerprint test-fingerprint network/dhcp/leases)

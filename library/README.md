@@ -219,6 +219,13 @@ Tests use images already present in `.state` by default. Select another local
 catalog with `VM_LIBRARY_TEST_STATE_DIR`. Set
 `VM_LIBRARY_TEST_KEEP_FAILED=1` to retain a failed stack and its runtime logs
 for diagnosis; clean up that exact stack through `vm stack down` afterward.
+Service-dependent cases run named readiness tasks with a 120-second default
+bound. Set `VM_LIBRARY_TEST_SERVICE_TIMEOUT_SECONDS` to a positive number of
+seconds when software emulation needs a different bound. A failed readiness
+task reports the unit state, status, and recent journal lines. Set
+`VM_LIBRARY_TEST_DIAGNOSTICS_DIR` to retain an owner-only failure bundle with
+the test output, daemon logs, QEMU logs, and stack status; CI uploads that
+bundle for failed library tests before removing per-run state.
 Ephemeral sockets default to a short owner-only directory under `/tmp`; set
 `VM_LIBRARY_TEST_RUNTIME_PARENT` to another short, absolute, owner-writable
 directory when `/tmp` is unsuitable.

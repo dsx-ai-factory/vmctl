@@ -6,6 +6,10 @@ set -euo pipefail
 
 : "${VM_LIBRARY_TEST_VM_BINARY:?VM_LIBRARY_TEST_VM_BINARY is required}"
 : "${VM_LIBRARY_TEST_STATE_DIR:?VM_LIBRARY_TEST_STATE_DIR is required}"
+: "${VM_LIBRARY_TEST_HELPERS:?VM_LIBRARY_TEST_HELPERS is required}"
+
+# shellcheck source=/dev/null
+. "$VM_LIBRARY_TEST_HELPERS"
 
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
@@ -15,12 +19,13 @@ layer_output=$(vm image layers library/nico)
 mapfile -t layers <<<"$layer_output"
 [[ ${#layers[@]} -eq 2 ]] || { printf 'NICo image has %s layers; expected 2.\n' "${#layers[@]}" >&2; exit 1; }
 
-vm shell nico -- sh -ceu '
+library_test_task 'wait for MicroK8s readiness' library_test_vm_with_timeout 180 \
+  shell nico -- /snap/bin/microk8s status --wait-ready
+library_test_task 'validate NICo development image' vm shell nico -- sh -ceu '
   . /etc/os-release
   test "$VERSION_ID" = 26.04
   test "$(uname -m)" = x86_64
   snap list microk8s >/dev/null
-  /snap/bin/microk8s status --wait-ready >/dev/null
   test -f /run/vm-nico-microk8s-ready
   test "$(stat -c %U:%G /home/vm/.kube/config)" = vm:vm
   test "$(stat -c %a /home/vm/.kube/config)" = 600
