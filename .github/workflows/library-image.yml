@@ -52,6 +52,7 @@ jobs:
       NVCR_USERNAME: $oauthtoken
       VM_LIBRARY_TEST_PULL: "1"
       VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/integration-library-${{ inputs.image_slug }}
+      VM_LIBRARY_TEST_DIAGNOSTICS_DIR: ${{ github.workspace }}/.state/library-test-diagnostics-${{ inputs.test_slug }}
       VM_INTEGRATION_LIBRARY_DIGESTS_FILE: ${{ github.workspace }}/.state/library-digests-${{ inputs.image_slug }}.tsv
     steps:
       - name: Check out source
@@ -97,7 +98,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ steps.fingerprints.outputs.test_receipt }}
-          key: library-test-v1-${{ steps.fingerprints.outputs.test }}
+          key: library-test-v2-${{ steps.fingerprints.outputs.test }}
 
       - name: Validate registry configuration
         env:
@@ -142,6 +143,8 @@ jobs:
           test_image=false
           if [[ "$BUILD" == true || "$CACHE_HIT" != true || "$FORCE_FULL" == true ]]; then
             test_image=true
+          else
+            printf 'Reusable image and test inputs are unchanged; skipping acceptance test.\n'
           fi
           needed=false
           if [[ "$BUILD" == true || "$test_image" == true ]]; then
@@ -200,6 +203,15 @@ jobs:
         if: steps.work.outputs.test == 'true'
         run: just test-library "${{ inputs.test }}"
 
+      - name: Retain failed test diagnostics
+        if: failure() && steps.test.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: library-test-diagnostics-${{ inputs.test_slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.VM_LIBRARY_TEST_DIAGNOSTICS_DIR }}
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Record successful test
         if: steps.work.outputs.test == 'true'
         env:
@@ -214,7 +226,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.fingerprints.outputs.test_receipt }}
-          key: library-test-v1-${{ steps.fingerprints.outputs.test }}
+          key: library-test-v2-${{ steps.fingerprints.outputs.test }}
 
       - name: Publish reusable image
         if: steps.artifact.outputs.build == 'true'
@@ -262,6 +274,10 @@ jobs:
           case "$VM_LIBRARY_TEST_STATE_DIR" in
             "$GITHUB_WORKSPACE"/.state/integration-library-*) rm -rf -- "$VM_LIBRARY_TEST_STATE_DIR" ;;
             *) printf 'Refusing unsafe library-state cleanup: %s\n' "$VM_LIBRARY_TEST_STATE_DIR" >&2; exit 1 ;;
+          esac
+          case "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" in
+            "$GITHUB_WORKSPACE"/.state/library-test-diagnostics-*) rm -rf -- "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" ;;
+            *) printf 'Refusing unsafe library diagnostics cleanup: %s\n' "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" >&2; exit 1 ;;
           esac
           case "${DOCKER_CONFIG:-}" in
             "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;

@@ -138,6 +138,9 @@ if [[ ${1:-} == --check ]]; then
     *) check_vm_binary="$REPOSITORY_DIR/$check_vm_binary" ;;
   esac
   [[ -x "$check_vm_binary" ]] || { printf 'Repository-built vm is missing: %s\n' "$check_vm_binary" >&2; exit 1; }
+  command -v timeout >/dev/null \
+    || { printf 'timeout is required for bounded library readiness checks.\n' >&2; exit 1; }
+  bash -n "$LIBRARY_DIR/test-helpers.sh"
   "$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" validate >/dev/null
   check_runtime_parent=$(library_runtime_parent)
   validate_runtime_socket_length "$check_runtime_parent/vm-library-test.XXXXXX"
@@ -208,6 +211,8 @@ case "$vm_binary" in
 esac
 readonly VM_BINARY=$vm_binary
 [[ -x "$VM_BINARY" ]] || { printf 'Repository-built vm is missing: %s\n' "$VM_BINARY" >&2; exit 1; }
+command -v timeout >/dev/null \
+  || { printf 'timeout is required for bounded library readiness checks.\n' >&2; exit 1; }
 
 state_dir=${VM_LIBRARY_TEST_STATE_DIR:-$REPOSITORY_DIR/.state}
 case "$state_dir" in
@@ -216,6 +221,17 @@ case "$state_dir" in
 esac
 readonly STATE_DIR=$state_dir
 install -d -m 0700 "$STATE_DIR"
+
+diagnostics_dir=${VM_LIBRARY_TEST_DIAGNOSTICS_DIR:-}
+if [[ -n "$diagnostics_dir" ]]; then
+  case "$diagnostics_dir" in
+    /*) ;;
+    *) diagnostics_dir="$REPOSITORY_DIR/$diagnostics_dir" ;;
+  esac
+  [[ "$diagnostics_dir" != / ]] \
+    || { printf 'Refusing broad library test diagnostics directory: %s\n' "$diagnostics_dir" >&2; exit 1; }
+fi
+readonly DIAGNOSTICS_DIR=$diagnostics_dir
 
 ambient_runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
 case "$ambient_runtime_dir" in
@@ -257,17 +273,89 @@ print_qemu_failure_logs() {
   local log_path
   for log_path in "$RUNTIME_DIR"/vm/*/qemu.log; do
     [[ -f "$log_path" ]] || continue
-    printf 'Library test QEMU failure log (%s):\n' "$log_path" >&2
+    printf 'Library test QEMU log captured after failure (%s):\n' "$log_path" >&2
     if ! sed -n '1,200p' "$log_path" >&2; then
-      printf 'Library test QEMU failure log could not be read: %s\n' "$log_path" >&2
+      printf 'Library test QEMU log could not be read: %s\n' "$log_path" >&2
       return 1
     fi
   done
+}
+copy_failure_log() {
+  local source=$1 destination=$2
+  [[ -f "$source" ]] || return 0
+  if install -m 0600 "$source" "$destination"; then
+    return 0
+  fi
+  printf 'Library test failure log could not be retained.\n' >&2
+  printf '  source log: %s\n' "$source" >&2
+  printf '  artifact log: %s\n' "$destination" >&2
+  return 1
+}
+capture_failure_diagnostics() {
+  local status=$1 capture_status=0 log_path machine_id destination
+  [[ -n "$DIAGNOSTICS_DIR" ]] || return 0
+
+  if [[ -L "$DIAGNOSTICS_DIR" ]]; then
+    printf 'Refusing symlinked library test diagnostics directory: %s\n' \
+      "$DIAGNOSTICS_DIR" >&2
+    return 1
+  fi
+  if ! install -d -m 0700 "$DIAGNOSTICS_DIR"; then
+    printf 'Library test diagnostics directory could not be created: %s\n' \
+      "$DIAGNOSTICS_DIR" >&2
+    return 1
+  fi
+  if ! {
+    printf 'test: %s\n' "$TEST_KEY"
+    printf 'exit status: %s\n' "$status"
+    printf 'stack definition: %s\n' "$STACK_FILE"
+  } >"$DIAGNOSTICS_DIR/summary.txt"; then
+    printf 'Library test diagnostic summary could not be written: %s\n' \
+      "$DIAGNOSTICS_DIR/summary.txt" >&2
+    capture_status=1
+  elif ! chmod 0600 "$DIAGNOSTICS_DIR/summary.txt"; then
+    printf 'Library test diagnostic summary permissions could not be restricted: %s\n' \
+      "$DIAGNOSTICS_DIR/summary.txt" >&2
+    capture_status=1
+  fi
+
+  copy_failure_log "$RUNTIME_DIR/test.log" "$DIAGNOSTICS_DIR/test.log" \
+    || capture_status=1
+  copy_failure_log "$RUNTIME_DIR/vm-daemon.log" "$DIAGNOSTICS_DIR/vm-daemon.log" \
+    || capture_status=1
+  if [[ -n "$power_runtime_dir" ]]; then
+    copy_failure_log "$power_runtime_dir/vm-daemon.log" \
+      "$DIAGNOSTICS_DIR/power-vm-daemon.log" || capture_status=1
+  fi
+  for log_path in "$RUNTIME_DIR"/vm/*/qemu.log; do
+    [[ -f "$log_path" ]] || continue
+    machine_id=$(basename -- "$(dirname -- "$log_path")")
+    destination="$DIAGNOSTICS_DIR/qemu-$machine_id.log"
+    copy_failure_log "$log_path" "$destination" || capture_status=1
+  done
+
+  if [[ "$stack_touched" == 1 ]]; then
+    destination="$DIAGNOSTICS_DIR/stack-ps.log"
+    if ! "$VM_BINARY" --state-dir "$STATE_DIR" stack ps -f "$STACK_FILE" \
+        >"$destination" 2>&1; then
+      printf 'Library test stack status could not be collected; the command output was retained.\n' >&2
+      printf '  artifact log: %s\n' "$destination" >&2
+    fi
+    if ! chmod 0600 "$destination"; then
+      printf 'Library test stack-status permissions could not be restricted: %s\n' \
+        "$destination" >&2
+      capture_status=1
+    fi
+  fi
+
+  printf 'Library test failure diagnostics retained: %s\n' "$DIAGNOSTICS_DIR" >&2
+  return "$capture_status"
 }
 cleanup() {
   local status=$? cleanup_status=0 keep_failed=0
   trap - EXIT INT TERM
   if [[ "$status" != 0 ]]; then
+    capture_failure_diagnostics "$status" || cleanup_status=1
     print_qemu_failure_logs || cleanup_status=1
   fi
   if [[ "$status" != 0 && "${VM_LIBRARY_TEST_KEEP_FAILED:-}" == 1 ]]; then
@@ -378,5 +466,18 @@ stack_touched=1
 export VM_LIBRARY_TEST_VM_BINARY="$VM_BINARY"
 export VM_LIBRARY_TEST_STATE_DIR="$STATE_DIR"
 export VM_LIBRARY_TEST_STACK="$STACK_FILE"
-bash "$TEST_SCRIPT"
+export VM_LIBRARY_TEST_HELPERS="$LIBRARY_DIR/test-helpers.sh"
+if bash "$TEST_SCRIPT" 2>&1 | tee "$RUNTIME_DIR/test.log"; then
+  :
+else
+  test_pipeline_status=("${PIPESTATUS[@]}")
+  if [[ "${test_pipeline_status[1]}" != 0 ]]; then
+    printf 'Library test output log could not be written: %s\n' \
+      "$RUNTIME_DIR/test.log" >&2
+    if [[ "${test_pipeline_status[0]}" == 0 ]]; then
+      exit "${test_pipeline_status[1]}"
+    fi
+  fi
+  exit "${test_pipeline_status[0]}"
+fi
 printf 'Library test %s passed.\n' "$TEST_KEY"

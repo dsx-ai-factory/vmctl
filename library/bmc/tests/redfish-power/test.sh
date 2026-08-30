@@ -7,8 +7,12 @@ set -euo pipefail
 : "${VM_LIBRARY_TEST_VM_BINARY:?VM_LIBRARY_TEST_VM_BINARY is required}"
 : "${VM_LIBRARY_TEST_STATE_DIR:?VM_LIBRARY_TEST_STATE_DIR is required}"
 : "${VM_LIBRARY_TEST_STACK:?VM_LIBRARY_TEST_STACK is required}"
+: "${VM_LIBRARY_TEST_HELPERS:?VM_LIBRARY_TEST_HELPERS is required}"
 readonly SYSTEM_URL='https://127.0.0.1/redfish/v1/Systems/1'
 readonly RESET_URL="$SYSTEM_URL/Actions/ComputerSystem.Reset"
+
+# shellcheck source=/dev/null
+. "$VM_LIBRARY_TEST_HELPERS"
 
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
@@ -16,15 +20,28 @@ vm() {
 
 wait_for_new_boot() {
   local previous=$1 current
-  for _ in $(seq 1 120); do
-    if current=$(vm shell target -- cat /proc/sys/kernel/random/boot_id 2>/dev/null) \
+  local timeout_seconds=120 deadline probe_timeout sleep_seconds
+  deadline=$((SECONDS + timeout_seconds))
+  while (( SECONDS < deadline )); do
+    probe_timeout=$((deadline - SECONDS))
+    if (( probe_timeout > 10 )); then
+      probe_timeout=10
+    fi
+    if current=$(library_test_vm_with_timeout "$probe_timeout" \
+        shell target -- cat /proc/sys/kernel/random/boot_id 2>/dev/null) \
         && [[ -n "$current" && "$current" != "$previous" ]]; then
-      printf '%s\n' "$current"
       return
     fi
-    sleep 1
+    if (( SECONDS < deadline )); then
+      sleep_seconds=$((deadline - SECONDS))
+      if (( sleep_seconds > 1 )); then
+        sleep_seconds=1
+      fi
+      sleep "$sleep_seconds"
+    fi
   done
-  printf 'target did not obtain a new boot ID after the Redfish ForceRestart\n' >&2
+  printf 'Target did not obtain a new boot ID after the Redfish ForceRestart.\n' >&2
+  printf '  timeout seconds: %s\n' "$timeout_seconds" >&2
   return 1
 }
 
@@ -36,7 +53,8 @@ if [[ ${#layers[@]} -ne 2 ]]; then
 fi
 
 vm stack ps -f "$VM_LIBRARY_TEST_STACK"
-vm shell bmc -- systemctl is-active --quiet vm-bmc-mock.service
+library_test_task 'wait for BMC Redfish service' \
+  wait_for_guest_service bmc vm-bmc-mock.service
 
 system=$(vm shell bmc -- curl --fail --silent --show-error --insecure \
   --user root:redfish "$SYSTEM_URL")
@@ -58,5 +76,5 @@ if [[ "$status" != 204 ]]; then
   exit 1
 fi
 
-wait_for_new_boot "$initial_boot" >/dev/null
+library_test_task 'wait for target reboot' wait_for_new_boot "$initial_boot"
 printf 'bmc-redfish-power: authenticated Redfish ForceRestart rebooted the paired target VM.\n'

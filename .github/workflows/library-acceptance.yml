@@ -155,6 +155,7 @@ jobs:
       NVCR_USERNAME: $oauthtoken
       VM_LIBRARY_TEST_PULL: "1"
       VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/library-test-network-stack
+      VM_LIBRARY_TEST_DIAGNOSTICS_DIR: ${{ github.workspace }}/.state/library-test-diagnostics-network-stack
       VM_INTEGRATION_LIBRARY_DIGESTS_FILE: ${{ github.workspace }}/.state/library-composition-digests.tsv
     steps:
       - name: Check out source
@@ -211,7 +212,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.state/library-test-receipts/${{ steps.fingerprint.outputs.test_slug }}
-          key: library-test-v1-${{ steps.fingerprint.outputs.value }}
+          key: library-test-v2-${{ steps.fingerprint.outputs.value }}
 
       - name: Prepare immutable image references
         id: references
@@ -243,6 +244,8 @@ jobs:
           run_test=false
           if [[ "$FORCE_FULL" == true || "$CACHE_HIT" != true || "$rebuilt" == true ]]; then
             run_test=true
+          else
+            printf 'Reusable images and composition inputs are unchanged; skipping composition test.\n'
           fi
           printf 'run_test=%s\n' "$run_test" >> "$GITHUB_OUTPUT"
 
@@ -278,6 +281,15 @@ jobs:
         if: steps.references.outputs.run_test == 'true'
         run: just test-library "${{ steps.fingerprint.outputs.test }}"
 
+      - name: Retain failed composition diagnostics
+        if: failure() && steps.test.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: library-test-diagnostics-${{ steps.fingerprint.outputs.test_slug }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ env.VM_LIBRARY_TEST_DIAGNOSTICS_DIR }}
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Record successful composition
         if: steps.references.outputs.run_test == 'true'
         run: |
@@ -290,7 +302,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/.state/library-test-receipts/${{ steps.fingerprint.outputs.test_slug }}
-          key: library-test-v1-${{ steps.fingerprint.outputs.value }}
+          key: library-test-v2-${{ steps.fingerprint.outputs.value }}
 
       - name: Log out of NVCR
         if: always() && steps.references.outputs.run_test == 'true'
@@ -303,6 +315,10 @@ jobs:
           case "$VM_LIBRARY_TEST_STATE_DIR" in
             "$GITHUB_WORKSPACE"/.state/library-test-*) rm -rf -- "$VM_LIBRARY_TEST_STATE_DIR" ;;
             *) printf 'Refusing unsafe library-test state cleanup: %s\n' "$VM_LIBRARY_TEST_STATE_DIR" >&2; exit 1 ;;
+          esac
+          case "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" in
+            "$GITHUB_WORKSPACE"/.state/library-test-diagnostics-*) rm -rf -- "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" ;;
+            *) printf 'Refusing unsafe library diagnostics cleanup: %s\n' "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" >&2; exit 1 ;;
           esac
           case "${DOCKER_CONFIG:-}" in
             "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;

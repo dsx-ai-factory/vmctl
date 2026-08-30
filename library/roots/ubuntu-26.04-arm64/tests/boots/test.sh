@@ -6,6 +6,10 @@ set -euo pipefail
 
 : "${VM_LIBRARY_TEST_VM_BINARY:?VM_LIBRARY_TEST_VM_BINARY is required}"
 : "${VM_LIBRARY_TEST_STATE_DIR:?VM_LIBRARY_TEST_STATE_DIR is required}"
+: "${VM_LIBRARY_TEST_HELPERS:?VM_LIBRARY_TEST_HELPERS is required}"
+
+# shellcheck source=/dev/null
+. "$VM_LIBRARY_TEST_HELPERS"
 
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
@@ -14,9 +18,10 @@ vm() {
 layer_output=$(vm image layers library/ubuntu-26.04-arm64)
 mapfile -t layers <<<"$layer_output"
 [[ ${#layers[@]} -eq 1 ]] || { printf 'arm64 root has %s layers; expected 1.\n' "${#layers[@]}" >&2; exit 1; }
-vm shell root -- sh -ceu '
+library_test_task 'wait for arm64 SSH-over-vsock service' \
+  wait_for_guest_service root sshd-vsock.socket
+library_test_task 'validate arm64 root image' vm shell root -- sh -ceu '
   . /etc/os-release
   test "$VERSION_ID" = 26.04
   test "$(uname -m)" = aarch64
-  systemctl is-active --quiet sshd-vsock.socket
 '

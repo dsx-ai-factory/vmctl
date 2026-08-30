@@ -12,6 +12,8 @@ readonly LIBRARY_IMAGE_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-image
 readonly L0_WORKFLOW="$REPOSITORY_DIR/.github/workflows/functional-acceptance.yml"
 readonly L1_WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
 readonly LIBRARY_CI="$REPOSITORY_DIR/scripts/library-ci.sh"
+readonly LIBRARY_TEST_HELPERS="$REPOSITORY_DIR/library/test-helpers.sh"
+readonly LIBRARY_TEST_RUNNER="$REPOSITORY_DIR/library/run-test.sh"
 readonly LIBRARY_REFERENCE="$REPOSITORY_DIR/integration/scripts/library-reference.sh"
 readonly LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/integration/scripts/build-library.sh"
 readonly LIBRARY_BUILDER_MAIN="$REPOSITORY_DIR/tools/builder/main.go"
@@ -230,7 +232,11 @@ for contract in \
     '| tee -a "$GITHUB_OUTPUT"' \
     'uses: actions/cache/restore@v4' \
     'uses: actions/cache/save@v4' \
+    'key: library-test-v2-${{ steps.fingerprints.outputs.test }}' \
     'VM_INTEGRATION_LIBRARY_DIGESTS_FILE:' \
+    'VM_LIBRARY_TEST_DIAGNOSTICS_DIR:' \
+    "if: failure() && steps.test.outcome == 'failure'" \
+    'name: library-test-diagnostics-${{ inputs.test_slug }}-${{ github.run_id }}-${{ github.run_attempt }}' \
     'if: steps.artifact.outputs.build == '\''true'\''' \
     'name: library-manifest-${{ inputs.image_slug }}-${{ github.run_id }}-${{ github.run_attempt }}'; do
   if grep -Fq -- "$contract" "$LIBRARY_IMAGE_WORKFLOW"; then
@@ -263,6 +269,8 @@ for contract in \
     "github.event_name == 'schedule'" \
     'pattern: library-manifest-*-${{ github.run_id }}-${{ github.run_attempt }}' \
     'steps.test-cache.outputs.cache-hit' \
+    'key: library-test-v2-${{ steps.fingerprint.outputs.value }}' \
+    'name: library-test-diagnostics-${{ steps.fingerprint.outputs.test_slug }}-${{ github.run_id }}-${{ github.run_attempt }}' \
     'if [[ "$built" == true ]]; then'; do
   if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
     continue
@@ -291,12 +299,39 @@ for contract in \
   exit 1
 done
 for contract in \
-    'vm-library-test-v1' \
+    'vm-library-test-v2' \
+    'test "$test" after-all' \
+    'library/test-helpers.sh' \
     '"$BUILDER_TOOL" --library-dir "$LIBRARY_DIR" node "$1" input-hash'; do
   if grep -Fq -- "$contract" "$LIBRARY_CI"; then
     continue
   fi
   printf 'Reusable-library fingerprint calculation is incomplete.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+for contract in \
+    'library_test_task()' \
+    'wait_for_guest_service()' \
+    'timeout --foreground --kill-after=5s' \
+    'systemctl status "$unit"' \
+    'journalctl --boot --unit "$unit"'; do
+  if grep -Fq -- "$contract" "$LIBRARY_TEST_HELPERS"; then
+    continue
+  fi
+  printf 'Library test readiness helpers are incomplete.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+for contract in \
+    'capture_failure_diagnostics "$status"' \
+    '"$RUNTIME_DIR/test.log"' \
+    '"$DIAGNOSTICS_DIR/stack-ps.log"' \
+    'export VM_LIBRARY_TEST_HELPERS='; do
+  if grep -Fq -- "$contract" "$LIBRARY_TEST_RUNNER"; then
+    continue
+  fi
+  printf 'Library test failure artifact capture is incomplete.\n' >&2
   printf '  missing requirement: %s\n' "$contract" >&2
   exit 1
 done
