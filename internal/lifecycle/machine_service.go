@@ -10,6 +10,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 // MachineService is the application boundary for machine mutations. Domain
@@ -33,8 +34,12 @@ type MachineServiceStore interface {
 	ClaimMachineOperation(context.Context, string) (func() error, error)
 }
 
-func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager) MachineService {
-	transitions := transitionService{Store: store, Backend: runtime, Network: networks}
+func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager, configs ...vmdconfig.VMDConfig) MachineService {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
+	transitions := transitionService{Store: store, Backend: runtime, Network: networks, Config: config}
 	publisher, _ := runtime.(backend.PortPublisher)
 	attacher, _ := runtime.(backend.NetworkAttacher)
 	attachmentObserver, _ := runtime.(backend.NetworkAttachmentObserver)

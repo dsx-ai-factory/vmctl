@@ -18,12 +18,8 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/machinespec"
 	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"github.com/nvidia-dev/vmctl/internal/vsock"
-)
-
-const (
-	reconcileTimeout     = 15 * time.Second
-	machineCreateTimeout = 15 * time.Second
 )
 
 // CreateMachine is the typed machine-creation application capability.
@@ -94,6 +90,7 @@ type CreateMachineResponse struct {
 // MachineServiceConfig supplies the named dependencies used to resolve and
 // execute machine intent.
 type MachineServiceConfig struct {
+	VMDConfig                vmdconfig.VMDConfig
 	ResolveImage             ResolveMachineImage
 	ResolveNetwork           ResolveMachineNetwork
 	CreateResolved           CreateResolvedMachine
@@ -129,6 +126,7 @@ type MachineServiceConfig struct {
 
 // NewMachineService constructs the typed machine application capabilities.
 func NewMachineService(config MachineServiceConfig) MachineService {
+	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := machineApplication{config: config}
 	return MachineService{
 		Create: service.create, Run: service.run, List: service.list, Inspect: service.inspect, Clone: service.clone,
@@ -161,7 +159,7 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 		}
 		registeredImage = &image
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return CreateMachineResponse{}, err
 	}
 	newID := s.config.NewID
@@ -172,7 +170,7 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 	if err != nil {
 		return CreateMachineResponse{}, err
 	}
-	operationCtx, cancel := context.WithTimeout(ctx, machineCreateTimeout)
+	operationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ActionTimeout)
 	defer cancel()
 	nics, err := s.resolveNICs(operationCtx, id, request)
 	if err != nil {
@@ -206,11 +204,15 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 	return CreateMachineResponse{Machine: created}, nil
 }
 
-func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime) error {
+func reconcileRuntimeState(ctx context.Context, reconcile ReconcileRuntime, configs ...vmdconfig.VMDConfig) error {
 	if reconcile == nil {
 		return nil
 	}
-	reconcileCtx, cancel := context.WithTimeout(ctx, reconcileTimeout)
+	config := vmdconfig.Default()
+	if len(configs) > 0 {
+		config = normalizedVMDConfig(configs[0])
+	}
+	reconcileCtx, cancel := context.WithTimeout(ctx, config.ReconciliationTimeout)
 	defer cancel()
 	if err := reconcile(reconcileCtx); err != nil {
 		if diagnostic.Primary(err) != nil || diagnostic.IsPrimary(err, context.Canceled) || diagnostic.IsPrimary(err, context.DeadlineExceeded) {

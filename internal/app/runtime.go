@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/pairing"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 // Scope contains the resolved configuration shared by services in one
@@ -31,6 +32,7 @@ type Scope struct {
 	StateDir    string
 	WorkingDir  string
 	ProcessOnly bool
+	VMDConfig   vmdconfig.VMDConfig
 	Stdin       io.Reader
 	Stdout      io.Writer
 	Stderr      io.Writer
@@ -67,6 +69,7 @@ type RuntimeFactory func(context.Context, Scope) (Runtime, error)
 // Runtime groups the typed application capabilities composed for one scope.
 type Runtime struct {
 	StateDir   string
+	VMDConfig  vmdconfig.VMDConfig
 	Machines   MachineService
 	Images     ImageService
 	Networks   NetworkService
@@ -143,6 +146,11 @@ type RuntimeDependencies struct {
 // application services for one explicit scope.
 func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 	return func(_ context.Context, scope Scope) (Runtime, error) {
+		config := normalizedVMDConfig(scope.VMDConfig)
+		if err := config.Validate(); err != nil {
+			return Runtime{}, err
+		}
+		scope.VMDConfig = config
 		var hostService HostService
 		if dependencies.Host != nil {
 			hostService = dependencies.Host(scope)
@@ -151,9 +159,9 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Daemon != nil {
 			daemonService = dependencies.Daemon(scope)
 		}
-		vsockService := NewVsockService(dependencies.DialVsock)
+		vsockService := NewVsockService(dependencies.DialVsock, config)
 		if scope.ProcessOnly {
-			return Runtime{Host: hostService, Daemon: daemonService, Vsock: vsockService, Close: func() error { return nil }}, nil
+			return Runtime{VMDConfig: config, Host: hostService, Daemon: daemonService, Vsock: vsockService, Close: func() error { return nil }}, nil
 		}
 		if strings.TrimSpace(scope.StateDir) == "" {
 			return Runtime{}, &diagnostic.Error{
@@ -161,7 +169,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 				Fields: []diagnostic.Field{{Label: "expected value", Value: "a non-empty state directory path"}},
 			}
 		}
-		store, err := state.New(scope.StateDir)
+		store, err := state.New(scope.StateDir, config)
 		if err != nil {
 			return Runtime{}, err
 		}
@@ -182,15 +190,15 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Health != nil {
 			observeHealth = dependencies.Health(store, scope.Emit)
 		}
-		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager)
-		imageResourceService := vmimage.NewImageService(store, resourceService, dependencies.ImageBuilder)
+		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager, config)
+		imageResourceService := vmimage.NewImageService(store, resourceService, dependencies.ImageBuilder, config)
 		registryCredentials := ociregistry.NewCredentialService()
-		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService)
+		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService, config)
 		networkResourceService := network.NewNetworkService(store, networkManager)
 		networkExportService := network.NewExportService(store, networkRuntime.Exports)
 		networkLinkService := network.NewLinkService(store, networkRuntime.Links, networkExportService)
-		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile})
-		pairingResourceService := pairing.NewService(store, networkRuntime.Pairs)
+		networkObservationService := network.NewObservationService(store, networkRuntime.Exports, reconcileRuntimeAdapter{reconcile: reconcile}, config)
+		pairingResourceService := pairing.NewService(store, networkRuntime.Pairs, config)
 		pairingResourceService.EndpointCheck = dependencies.PairEndpointCheck
 		var openConsole OpenResolvedMachineConsole
 		if dependencies.Console != nil {
@@ -203,6 +211,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			prepareShell = dependencies.Shell(store)
 		}
 		machines := NewMachineService(MachineServiceConfig{
+			VMDConfig:      config,
 			ResolveImage:   store.ResolveImage,
 			ResolveMachine: store.Resolve,
 			ResolveNetwork: func(ctx context.Context, name string) (domain.Network, error) {
@@ -236,6 +245,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			Now:                        dependencies.Now,
 		})
 		images := NewImageService(ImageServiceConfig{
+			VMDConfig:      config,
 			BuildResolved:  imageResourceService.Build,
 			ListResolved:   store.ListImages,
 			Resolve:        store.ResolveImage,
@@ -252,6 +262,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			Reconcile:      reconcile,
 		})
 		networks := NewNetworkService(NetworkServiceConfig{
+			VMDConfig:       config,
 			CreateResolved:  networkResourceService.Create,
 			DestroyResolved: networkResourceService.Destroy,
 			Resolve: func(ctx context.Context, target string) (domain.Network, error) {
@@ -270,6 +281,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			RemoveLinkResolved:    networkLinkService.Remove,
 		})
 		pairs := NewPairingService(PairingServiceConfig{
+			VMDConfig: config,
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
 				return network.Resolve(ctx, store, target)
 			},
@@ -289,6 +301,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ListMachines: store.List, ListImages: store.ListImages, ListNetworks: store.ListNetworks,
 		})
 		stackRuntime := NewStackRuntime(StackRuntimeConfig{
+			VMDConfig:             config,
 			Store:                 store,
 			CreateNetwork:         networkResourceService.Create,
 			DestroyNetwork:        networkResourceService.Destroy,
@@ -309,6 +322,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		})
 		stackResourceService := vmstack.NewStackService(store, stackRuntime)
 		stacks := NewStackService(StackServiceConfig{
+			VMDConfig:         config,
 			ResolveUpResolved: stackResourceService.ResolveUp,
 			UpResolved:        stackResourceService.Up,
 			StopResolved:      stackResourceService.Stop,
@@ -325,8 +339,15 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			HostArchitecture:           dependencies.HostArchitecture,
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 		})
-		return Runtime{StateDir: store.Dir(), Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: store.Close}, nil
+		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: store.Close}, nil
 	}
+}
+
+func normalizedVMDConfig(config vmdconfig.VMDConfig) vmdconfig.VMDConfig {
+	if config == (vmdconfig.VMDConfig{}) {
+		return vmdconfig.Default()
+	}
+	return config
 }
 
 type reconcileRuntimeAdapter struct {

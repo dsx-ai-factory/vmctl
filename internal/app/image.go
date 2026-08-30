@@ -13,6 +13,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type BuildImage func(context.Context, BuildImageRequest) (ImageResponse, error)
@@ -55,6 +56,7 @@ type ImageService struct {
 }
 
 type ImageServiceConfig struct {
+	VMDConfig      vmdconfig.VMDConfig
 	BuildResolved  BuildResolvedImage
 	ListResolved   ListResolvedImages
 	Resolve        ResolveImage
@@ -153,6 +155,7 @@ type PullImageResponse struct {
 }
 
 func NewImageService(config ImageServiceConfig) ImageService {
+	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := imageApplication{config: config}
 	return ImageService{
 		Build: service.build, List: service.list, Layers: service.layers,
@@ -170,7 +173,9 @@ func (s imageApplication) build(ctx context.Context, request BuildImageRequest) 
 	if s.config.BuildResolved == nil {
 		return ImageResponse{}, unavailableImageOperation("build")
 	}
-	image, err := s.config.BuildResolved(ctx, vmimage.BuildRequest{
+	operationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ImageBuildTimeout)
+	defer cancel()
+	image, err := s.config.BuildResolved(operationCtx, vmimage.BuildRequest{
 		Tag: request.Tag, Directory: request.Directory, Parent: request.Parent, Arguments: request.Arguments,
 	})
 	if err != nil {
@@ -180,7 +185,7 @@ func (s imageApplication) build(ctx context.Context, request BuildImageRequest) 
 }
 
 func (s imageApplication) list(ctx context.Context, _ ListImagesRequest) (ListImagesResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return ListImagesResponse{}, err
 	}
 	if s.config.ListResolved == nil {
@@ -204,7 +209,7 @@ func (s imageApplication) layers(ctx context.Context, request ImageTargetRequest
 
 func (s imageApplication) delete(ctx context.Context, request DeleteImagesRequest) (ListImagesResponse, error) {
 	response := ListImagesResponse{Images: make([]domain.Image, 0)}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return response, err
 	}
 	if s.config.DeleteResolved == nil {
@@ -221,7 +226,7 @@ func (s imageApplication) delete(ctx context.Context, request DeleteImagesReques
 }
 
 func (s imageApplication) prune(ctx context.Context, _ PruneImagesRequest) (ListImagesResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return ListImagesResponse{}, err
 	}
 	if s.config.PruneResolved == nil {
@@ -235,7 +240,9 @@ func (s imageApplication) export(ctx context.Context, request ExportImageRequest
 	if s.config.ExportResolved == nil {
 		return ExportImageResponse{}, unavailableImageOperation("export")
 	}
-	result, err := s.config.ExportResolved(ctx, vmimage.ExportRequest{Target: request.Target, Destination: request.Destination, Output: request.Output, Flatten: request.Flatten})
+	operationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ImagePackTimeout)
+	defer cancel()
+	result, err := s.config.ExportResolved(operationCtx, vmimage.ExportRequest{Target: request.Target, Destination: request.Destination, Output: request.Output, Flatten: request.Flatten})
 	if err != nil {
 		return ExportImageResponse{}, err
 	}
@@ -246,7 +253,9 @@ func (s imageApplication) importImage(ctx context.Context, request ImportImageRe
 	if s.config.ImportResolved == nil {
 		return ImageResponse{}, unavailableImageOperation("import")
 	}
-	image, err := s.config.ImportResolved(ctx, vmimage.ImportRequest{SourcePath: request.SourcePath, Input: request.Input, Tag: request.Tag, Replace: request.Replace})
+	operationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ImageUnpackTimeout)
+	defer cancel()
+	image, err := s.config.ImportResolved(operationCtx, vmimage.ImportRequest{SourcePath: request.SourcePath, Input: request.Input, Tag: request.Tag, Replace: request.Replace})
 	if err != nil {
 		return ImageResponse{}, err
 	}
@@ -273,7 +282,7 @@ func (s imageApplication) push(ctx context.Context, request PushImageRequest) (P
 	if s.config.PushResolved == nil {
 		return PushImageResponse{}, unavailableImageOperation("push")
 	}
-	operationCtx, cancel := context.WithCancel(ctx)
+	operationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ImagePushTimeout)
 	defer cancel()
 	progress := newImageProgress(operationCtx, cancel, s.config.Emit)
 	metadata, operationErr := s.config.PushResolved(operationCtx, ociregistry.PushRequest{
@@ -286,7 +295,7 @@ func (s imageApplication) pull(ctx context.Context, request PullImageRequest) (P
 	if s.config.PullResolved == nil {
 		return PullImageResponse{}, unavailableImageOperation("pull")
 	}
-	operationCtx, cancel := context.WithCancel(ctx)
+	operationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ImagePullTimeout)
 	defer cancel()
 	progress := newImageProgress(operationCtx, cancel, s.config.Emit)
 	result, operationErr := s.config.PullResolved(operationCtx, ociregistry.PullRequest{

@@ -5,19 +5,11 @@ package app
 
 import (
 	"context"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
-)
-
-const (
-	machineTransitionTimeout = time.Minute
-	machineRestartTimeout    = 90 * time.Second
-	machineDestroyTimeout    = 90 * time.Second
-	machineCloneTimeout      = 30 * time.Minute
 )
 
 type ListMachines func(context.Context, ListMachinesRequest) (ListMachinesResponse, error)
@@ -73,7 +65,7 @@ type DestroyMachinesResponse struct {
 }
 
 func (s machineApplication) list(ctx context.Context, _ ListMachinesRequest) (ListMachinesResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return ListMachinesResponse{}, err
 	}
 	if s.config.ListResolved == nil {
@@ -87,13 +79,13 @@ func (s machineApplication) list(ctx context.Context, _ ListMachinesRequest) (Li
 }
 
 func (s machineApplication) clone(ctx context.Context, request CloneMachineRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineResponse{}, err
 	}
 	if s.config.CloneResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("clone")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, machineCloneTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.DiskCloneTimeout)
 	defer cancel()
 	machine, err := s.config.CloneResolved(opCtx, lifecycle.CloneRequest{Source: request.Source, Name: request.Name})
 	if err != nil {
@@ -137,10 +129,10 @@ func (s machineApplication) changeState(ctx context.Context, operation, target s
 }
 
 func (s machineApplication) transition(ctx context.Context, change func(context.Context) (domain.Machine, error)) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineResponse{}, err
 	}
-	opCtx, cancel := context.WithTimeout(ctx, machineTransitionTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ActionTimeout)
 	defer cancel()
 	machine, err := change(opCtx)
 	if err != nil {
@@ -150,13 +142,13 @@ func (s machineApplication) transition(ctx context.Context, change func(context.
 }
 
 func (s machineApplication) restart(ctx context.Context, request RestartMachineRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineResponse{}, err
 	}
 	if s.config.RestartResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("restart")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, machineRestartTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ActionTimeout)
 	defer cancel()
 	machine, err := s.config.RestartResolved(opCtx, request.Target, request.Force)
 	if err != nil {
@@ -166,7 +158,7 @@ func (s machineApplication) restart(ctx context.Context, request RestartMachineR
 }
 
 func (s machineApplication) destroy(ctx context.Context, request DestroyMachinesRequest) (DestroyMachinesResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return DestroyMachinesResponse{}, err
 	}
 	if s.config.DestroyResolved == nil {
@@ -174,7 +166,7 @@ func (s machineApplication) destroy(ctx context.Context, request DestroyMachines
 	}
 	response := DestroyMachinesResponse{Machines: make([]domain.Machine, 0, len(request.Targets))}
 	for _, target := range request.Targets {
-		opCtx, cancel := context.WithTimeout(ctx, machineDestroyTimeout)
+		opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.ActionTimeout)
 		machine, err := s.config.DestroyResolved(opCtx, lifecycle.DestructionRequest{
 			Target: target, Force: request.Force, RemovePublications: request.Force,
 		})

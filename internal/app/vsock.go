@@ -8,9 +8,9 @@ import (
 	"errors"
 	"io"
 	"net"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type DialVsock func(context.Context, uint32, uint32) (net.Conn, error)
@@ -31,12 +31,16 @@ type VsockService struct {
 	Connect ConnectVsock
 }
 
-func NewVsockService(dial DialVsock) VsockService {
+func NewVsockService(dial DialVsock, configs ...vmdconfig.VMDConfig) VsockService {
 	if dial == nil {
 		return VsockService{}
 	}
+	config := vmdconfig.Default()
+	if len(configs) > 0 {
+		config = normalizedVMDConfig(configs[0])
+	}
 	return VsockService{Connect: func(ctx context.Context, request ConnectVsockRequest) (_ ConnectVsockResponse, returnErr error) {
-		dialCtx, cancelDial := context.WithTimeout(ctx, 2*time.Minute)
+		dialCtx, cancelDial := context.WithTimeout(ctx, config.RuntimeControlTimeout)
 		connection, err := dial(dialCtx, request.CID, request.Port)
 		cancelDial()
 		if err != nil {

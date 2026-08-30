@@ -7,20 +7,33 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
-type fixedStateRegistry struct{ directories []string }
+type fixedStateRegistry struct {
+	directories   []string
+	configuration vmdconfig.VMDConfig
+}
 
-func (r fixedStateRegistry) Register(context.Context, string) error { return nil }
+func (r fixedStateRegistry) Register(context.Context, string, vmdconfig.VMDConfig) error { return nil }
 func (r fixedStateRegistry) Directories() ([]string, error) {
 	return append([]string(nil), r.directories...), nil
+}
+func (r fixedStateRegistry) Configuration(string) (vmdconfig.VMDConfig, error) {
+	if r.configuration == (vmdconfig.VMDConfig{}) {
+		return vmdconfig.Default(), nil
+	}
+	return r.configuration, nil
 }
 
 type recordingPowerExecutor struct {
@@ -28,11 +41,11 @@ type recordingPowerExecutor struct {
 	actions  []string
 }
 
-func (e *recordingPowerExecutor) Inspect(_ context.Context, _, target string) (domain.Machine, error) {
+func (e *recordingPowerExecutor) Inspect(_ context.Context, _, target string, _ vmdconfig.VMDConfig) (domain.Machine, error) {
 	return e.machines[target], nil
 }
 
-func (e *recordingPowerExecutor) Apply(_ context.Context, _, target, action string) error {
+func (e *recordingPowerExecutor) Apply(_ context.Context, _, target, action string, _ vmdconfig.VMDConfig) error {
 	e.actions = append(e.actions, target+":"+action)
 	return nil
 }
@@ -98,6 +111,13 @@ func (fixedPowerBroker) Apply(context.Context, uint32, string) (string, error) {
 	return "on", nil
 }
 
+type failingPowerBroker struct{ err error }
+
+func (b failingPowerBroker) State(context.Context, uint32) (string, error) { return "", b.err }
+func (b failingPowerBroker) Apply(context.Context, uint32, string) (string, error) {
+	return "", b.err
+}
+
 func TestPowerServiceMatchesBMCMockJSONContract(t *testing.T) {
 	request, err := json.Marshal(powerRequest{Operation: "apply", Action: "On"})
 	if err != nil {
@@ -114,5 +134,149 @@ func TestPowerServiceMatchesBMCMockJSONContract(t *testing.T) {
 	}
 	if response.PowerState != "on" || response.Error != "" {
 		t.Fatalf("response = %#v", response)
+	}
+}
+
+func TestPowerServiceReturnsBrokerFailureForDaemonLoggingAfterSafeResponse(t *testing.T) {
+	cause := &diagnostic.Error{
+		Code: diagnostic.CodeTimeout, Summary: "BMC power operation timed out",
+		Fields: []diagnostic.Field{{Label: "configured timeout", Value: "20ms"}},
+		Cause:  context.DeadlineExceeded,
+	}
+	request, err := json.Marshal(powerRequest{Operation: "state"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := &memoryPowerConnection{input: bytes.NewReader(request), cid: 71}
+	service := &PowerService{Broker: failingPowerBroker{err: cause}, Deadline: time.Second}
+	err = service.handle(t.Context(), connection)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("handle() error = %v, want broker failure retained for daemon logging", err)
+	}
+	var response powerResponse
+	if decodeErr := json.Unmarshal(connection.output.Bytes(), &response); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if response.Error != cause.Summary {
+		t.Fatalf("guest response error = %q, want safe summary %q", response.Error, cause.Summary)
+	}
+}
+
+type timeoutPowerExecutor struct {
+	bmc         domain.Machine
+	target      domain.Machine
+	targetCalls int
+}
+
+func (e *timeoutPowerExecutor) Inspect(ctx context.Context, _, target string, _ vmdconfig.VMDConfig) (domain.Machine, error) {
+	if target == e.bmc.ID {
+		return e.bmc, nil
+	}
+	e.targetCalls++
+	if e.targetCalls == 1 {
+		return e.target, nil
+	}
+	<-ctx.Done()
+	return domain.Machine{}, ctx.Err()
+}
+
+func (*timeoutPowerExecutor) Apply(context.Context, string, string, string, vmdconfig.VMDConfig) error {
+	return nil
+}
+
+func TestPowerBrokerUsesRegisteredPowerRequestTimeout(t *testing.T) {
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", VsockCID: 91, State: domain.MachineRunning}
+	target := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning}
+	if err := store.Add(t.Context(), bmc); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	config := vmdconfig.Default()
+	config.PowerRequestTimeout = 20 * time.Millisecond
+	broker := &PowerBroker{
+		Registry: fixedStateRegistry{directories: []string{directory}, configuration: config},
+		Executor: &timeoutPowerExecutor{bmc: bmc, target: target},
+	}
+	_, err := broker.State(t.Context(), bmc.VsockCID)
+	if err == nil {
+		t.Fatal("State() error = nil, want timeout")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("State() error = %v, want deadline cause", err)
+	}
+	structured := diagnostic.Primary(err)
+	if structured == nil || structured.Code != diagnostic.CodeTimeout || structured.Summary != "BMC power operation timed out" {
+		t.Fatalf("State() diagnostic = %#v, want BMC timeout", structured)
+	}
+	want := "BMC power operation timed out\n" +
+		"  configured timeout: 20ms\n" +
+		"  system error: context deadline exceeded"
+	if err.Error() != want {
+		t.Fatalf("State() error = %q, want %q", err, want)
+	}
+}
+
+func TestPowerBrokerTargetLockAcquisitionObservesCancellation(t *testing.T) {
+	broker := &PowerBroker{}
+	release, err := broker.acquireTarget(t.Context(), "target-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := broker.acquireTarget(ctx, "target-id"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("acquireTarget() error = %v, want deadline exceeded", err)
+	}
+}
+
+type recordingCommandWorker struct {
+	environment []string
+}
+
+func (w *recordingCommandWorker) Output(_ context.Context, _, _ string, _, environment []string) ([]byte, error) {
+	w.environment = append([]string(nil), environment...)
+	return json.Marshal(domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning})
+}
+
+func TestPowerCommandExecutorPassesConfigurationSnapshotToWorker(t *testing.T) {
+	worker := &recordingCommandWorker{}
+	config := vmdconfig.Default()
+	config.DatabaseLockTimeout = 47 * time.Second
+	executor := &PowerCommandExecutor{
+		Executable: func() (string, error) { return "/usr/bin/vm", nil },
+		Worker:     worker,
+	}
+	if _, err := executor.Inspect(t.Context(), t.TempDir(), "target-id", config); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(name string) (string, bool) {
+		if name == ChildEnvironment {
+			return "1", true
+		}
+		prefix := name + "="
+		for _, entry := range worker.environment {
+			if strings.HasPrefix(entry, prefix) {
+				return strings.TrimPrefix(entry, prefix), true
+			}
+		}
+		return "", false
+	}
+	decoded, err := ConfigFromEnvironment(lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded != config {
+		t.Fatalf("BMC worker configuration = %#v, want %#v", decoded, config)
 	}
 }

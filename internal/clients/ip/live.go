@@ -24,6 +24,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type commandRunner interface {
@@ -41,16 +42,21 @@ func (liveRunner) Output(ctx context.Context, spec subprocess.Spec) ([]byte, err
 }
 
 type Live struct {
-	runner           commandRunner
-	enter            func(context.Context, int) (int, func() error, error)
-	processAliveByID func(int) (bool, error)
-	inspectProcess   func(int) (runtimeprocess.Identity, error)
+	runner               commandRunner
+	enter                func(context.Context, int) (int, func() error, error)
+	processAliveByID     func(int) (bool, error)
+	inspectProcess       func(int) (runtimeprocess.Identity, error)
+	namespaceStopTimeout time.Duration
 }
 
 var _ Client = (*Live)(nil)
 
-func NewLive() *Live {
-	return &Live{runner: liveRunner{}, inspectProcess: runtimeprocess.Live().Identity}
+func NewLive(configs ...vmdconfig.VMDConfig) *Live {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
+	return &Live{runner: liveRunner{}, inspectProcess: runtimeprocess.Live().Identity, namespaceStopTimeout: config.NetworkNamespaceStopTimeout}
 }
 
 type namespaceProcess interface {
@@ -204,7 +210,11 @@ func (c *Live) StopNamespace(ctx context.Context, pid int) error {
 func (c *Live) waitForNamespaceExit(ctx context.Context, expected runtimeprocess.Identity) error {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	timeout := time.NewTimer(5 * time.Second)
+	timeoutDuration := c.namespaceStopTimeout
+	if timeoutDuration <= 0 {
+		timeoutDuration = vmdconfig.Default().NetworkNamespaceStopTimeout
+	}
+	timeout := time.NewTimer(timeoutDuration)
 	defer timeout.Stop()
 	for {
 		observed, err := c.inspectProcess(expected.PID)
@@ -221,7 +231,14 @@ func (c *Live) waitForNamespaceExit(ctx context.Context, expected runtimeprocess
 		case <-ctx.Done():
 			return fmt.Errorf("wait for network namespace process exit: %w", ctx.Err())
 		case <-timeout.C:
-			return errors.New("network namespace process did not exit after SIGTERM")
+			return &diagnostic.Error{
+				Code: diagnostic.CodeTimeout, Summary: "network namespace process termination timed out",
+				Fields: []diagnostic.Field{
+					{Label: "process PID", Value: strconv.Itoa(expected.PID)},
+					{Label: "configured timeout", Value: timeoutDuration.String()},
+				},
+				Cause: context.DeadlineExceeded,
+			}
 		case <-ticker.C:
 		}
 	}

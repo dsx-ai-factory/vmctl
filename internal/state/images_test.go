@@ -4,6 +4,7 @@
 package state
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -338,6 +339,21 @@ func TestManagedImageDriftIsDetected(t *testing.T) {
 	}
 	if err := store.VerifyImage(image); err == nil || !strings.Contains(err.Error(), "failed integrity verification") {
 		t.Fatalf("VerifyImage error = %v", err)
+	}
+}
+
+func TestManagedImageVerificationObservesCancellationWhileReading(t *testing.T) {
+	if _, err := os.Stat("/dev/zero"); err != nil {
+		t.Skipf("infinite test stream is unavailable: %v", err)
+	}
+	store := MustNew(t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	err := store.VerifyImageContext(ctx, domain.Image{
+		Managed: true, Tag: "large-layer", Version: 1, DiskPath: "/dev/zero",
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("VerifyImageContext() error = %v, want context deadline", err)
 	}
 }
 

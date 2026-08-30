@@ -18,6 +18,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"golang.org/x/sys/unix"
 )
 
@@ -45,10 +46,14 @@ type PairingService struct {
 	ObserveTimeout   time.Duration
 }
 
-func NewService(store Store, runtime Runtime) PairingService {
+func NewService(store Store, runtime Runtime, configs ...vmdconfig.VMDConfig) PairingService {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
 	return PairingService{
 		Store: store, Runtime: runtime,
-		ReconcileTimeout: defaultPairReconcileTimeout, ObserveTimeout: defaultPairObserveTimeout,
+		ReconcileTimeout: config.ReconciliationTimeout, ObserveTimeout: config.RuntimeObservationTimeout,
 	}
 }
 

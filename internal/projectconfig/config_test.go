@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDiscoverUsesNearestAncestorAndResolvesRelativeStateDir(t *testing.T) {
@@ -29,6 +30,56 @@ func TestDiscoverUsesNearestAncestorAndResolvesRelativeStateDir(t *testing.T) {
 	}
 	if want := filepath.Join(nearest, ".state"); config.StateDir != want {
 		t.Fatalf("state dir = %q, want %q", config.StateDir, want)
+	}
+}
+
+func TestLoadAppliesNamedDaemonTimeoutOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), Filename)
+	contents := "state-dir: .state\n" +
+		"timeouts:\n" +
+		"  image-validation: 47m\n" +
+		"  runtime-launch: 9m\n" +
+		"  network-namespace-stop: 19s\n" +
+		"  database-lock: 17s\n" +
+		"  power-request: 11m\n"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.VMDConfig.ImageValidationTimeout != 47*time.Minute ||
+		config.VMDConfig.RuntimeLaunchTimeout != 9*time.Minute ||
+		config.VMDConfig.NetworkNamespaceStopTimeout != 19*time.Second ||
+		config.VMDConfig.DatabaseLockTimeout != 17*time.Second ||
+		config.VMDConfig.PowerRequestTimeout != 11*time.Minute {
+		t.Fatalf("daemon configuration = %#v", config.VMDConfig)
+	}
+	if config.VMDConfig.ImagePushTimeout != 2*time.Hour {
+		t.Fatalf("unconfigured image push timeout = %s, want compiled default", config.VMDConfig.ImagePushTimeout)
+	}
+}
+
+func TestLoadRejectsUnknownAndInvalidDaemonTimeouts(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		contents string
+		want     string
+	}{
+		"unknown": {"timeouts:\n  image-validaton: 1m\n", "timeouts.image-validaton is not supported"},
+		"invalid": {"timeouts:\n  image-validation: eventually\n", "timeouts.image-validation must be a duration greater than zero"},
+		"ceiling": {"timeouts:\n  action: 25h\n", "timeout settings are inconsistent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			if err := os.WriteFile(path, []byte(testCase.contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("Load() error = %v, want containing %q", err, testCase.want)
+			}
+		})
 	}
 }
 

@@ -21,12 +21,12 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 const (
-	BMCPowerPort       uint32 = 4051
-	bmcRequestDeadline        = 90 * time.Second
-	maximumBMCRequest         = 4 << 10
+	BMCPowerPort      uint32 = 4051
+	maximumBMCRequest        = 4 << 10
 )
 
 type PowerServer interface {
@@ -62,14 +62,18 @@ type PowerService struct {
 	Deadline time.Duration
 }
 
-func NewPowerService(registry StateRegistry, executable func() (string, error)) *PowerService {
+func NewPowerService(registry StateRegistry, executable func() (string, error), configs ...vmdconfig.VMDConfig) *PowerService {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
 	return &PowerService{
 		Port: BMCPowerPort,
 		Listen: func(port uint32) (PowerListener, error) {
 			return clientvsock.Listen(port)
 		},
-		Broker:   &PowerBroker{Registry: registry, Executor: &PowerCommandExecutor{Executable: executable}, targetLocks: make(map[string]*sync.Mutex)},
-		Deadline: bmcRequestDeadline,
+		Broker:   &PowerBroker{Registry: registry, Executor: &PowerCommandExecutor{Executable: executable}, targetLocks: make(map[string]chan struct{})},
+		Deadline: config.RequestTimeout,
 	}
 }
 
@@ -130,7 +134,7 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 	defer stopCancellation()
 	deadline := s.Deadline
 	if deadline <= 0 {
-		deadline = bmcRequestDeadline
+		deadline = vmdconfig.Default().RequestTimeout
 	}
 	if err := connection.SetDeadline(time.Now().Add(deadline)); err != nil {
 		return err
@@ -160,7 +164,7 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 		err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power operation is not supported"}
 	}
 	if err != nil {
-		return s.respond(connection, powerResponse{Error: safePowerError(err)}, nil)
+		return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
 	}
 	return s.respond(connection, powerResponse{PowerState: powerState}, nil)
 }
@@ -184,38 +188,46 @@ func safePowerError(err error) string {
 }
 
 type PowerExecutor interface {
-	Inspect(context.Context, string, string) (domain.Machine, error)
-	Apply(context.Context, string, string, string) error
+	Inspect(context.Context, string, string, vmdconfig.VMDConfig) (domain.Machine, error)
+	Apply(context.Context, string, string, string, vmdconfig.VMDConfig) error
 }
 
 type PowerBroker struct {
 	Registry    StateRegistry
 	Executor    PowerExecutor
 	mu          sync.Mutex
-	targetLocks map[string]*sync.Mutex
+	targetLocks map[string]chan struct{}
 }
 
 type resolvedPowerBinding struct {
 	Directory string
 	Binding   domain.PowerBinding
+	Config    vmdconfig.VMDConfig
 }
 
-func (b *PowerBroker) State(ctx context.Context, peerCID uint32) (string, error) {
+func (b *PowerBroker) State(ctx context.Context, peerCID uint32) (powerState string, returnErr error) {
 	resolved, _, err := b.resolve(ctx, peerCID)
 	if err != nil {
 		return "", err
 	}
-	lock := b.targetLock(resolved.Binding.TargetMachineID)
-	lock.Lock()
-	defer lock.Unlock()
-	target, err := b.Executor.Inspect(ctx, resolved.Directory, resolved.Binding.TargetMachineID)
+	operationCtx, cancel := context.WithTimeout(ctx, resolved.Config.PowerRequestTimeout)
+	defer cancel()
+	defer func() {
+		returnErr = powerOperationTimeout(ctx, operationCtx, resolved.Config.PowerRequestTimeout, returnErr)
+	}()
+	release, err := b.acquireTarget(operationCtx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	target, err := b.Executor.Inspect(operationCtx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
 	if err != nil {
 		return "", err
 	}
 	return machinePowerState(target)
 }
 
-func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) (string, error) {
+func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) (powerState string, returnErr error) {
 	if !supportedPowerAction(action) {
 		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}
 	}
@@ -223,10 +235,17 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 	if err != nil {
 		return "", err
 	}
-	lock := b.targetLock(resolved.Binding.TargetMachineID)
-	lock.Lock()
-	defer lock.Unlock()
-	current, err := b.Executor.Inspect(ctx, resolved.Directory, resolved.Binding.TargetMachineID)
+	operationCtx, cancel := context.WithTimeout(ctx, resolved.Config.PowerRequestTimeout)
+	defer cancel()
+	defer func() {
+		returnErr = powerOperationTimeout(ctx, operationCtx, resolved.Config.PowerRequestTimeout, returnErr)
+	}()
+	release, err := b.acquireTarget(operationCtx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	current, err := b.Executor.Inspect(operationCtx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
 	if err != nil {
 		return "", err
 	}
@@ -245,7 +264,7 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 	} else if current.State == domain.MachineStopped {
 		return "", &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC power restart requires a running target"}
 	}
-	if err := b.Executor.Apply(ctx, resolved.Directory, resolved.Binding.TargetMachineID, action); err != nil {
+	if err := b.Executor.Apply(operationCtx, resolved.Directory, resolved.Binding.TargetMachineID, action, resolved.Config); err != nil {
 		return "", err
 	}
 	if action == "ForceOff" || action == "GracefulShutdown" {
@@ -265,11 +284,19 @@ func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowe
 	var candidates []resolvedPowerBinding
 	var related []error
 	for _, directory := range directories {
+		config := vmdconfig.Default()
+		if registry, ok := b.Registry.(StateConfigurationRegistry); ok {
+			config, err = registry.Configuration(directory)
+			if err != nil {
+				related = append(related, err)
+				continue
+			}
+		}
 		if _, err := os.Stat(filepath.Join(directory, "state.db")); err != nil {
 			related = append(related, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "registered state database cannot be inspected", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(directory, "state.db")}}, Cause: err})
 			continue
 		}
-		store, err := state.New(directory)
+		store, err := state.New(directory, config)
 		if err != nil {
 			related = append(related, err)
 			continue
@@ -277,11 +304,11 @@ func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowe
 		binding, bindingErr := store.PowerBindingForCID(ctx, peerCID)
 		closeErr := store.Close()
 		if bindingErr == nil {
-			bmc, inspectErr := b.Executor.Inspect(ctx, directory, binding.BMCMachineID)
+			bmc, inspectErr := b.Executor.Inspect(ctx, directory, binding.BMCMachineID, config)
 			if inspectErr != nil {
 				related = append(related, inspectErr)
 			} else if bmc.VsockCID == peerCID && (bmc.State == domain.MachineRunning || bmc.State == domain.MachineFrozen) {
-				candidates = append(candidates, resolvedPowerBinding{Directory: directory, Binding: binding})
+				candidates = append(candidates, resolvedPowerBinding{Directory: directory, Binding: binding, Config: config})
 			}
 		} else if !errors.Is(bindingErr, identifier.ErrNotFound) {
 			related = append(related, bindingErr)
@@ -301,25 +328,47 @@ func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowe
 		return resolvedPowerBinding{}, domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "BMC peer identity is ambiguous across registered state directories", Fields: []diagnostic.Field{{Label: "peer CID", Value: fmt.Sprint(peerCID)}}, Hint: "use unique BMC vsock CIDs or remove stale daemon state-directory registrations"}
 	}
 	resolved := candidates[0]
-	target, err := b.Executor.Inspect(ctx, resolved.Directory, resolved.Binding.TargetMachineID)
+	target, err := b.Executor.Inspect(ctx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
 	if err != nil {
 		return resolvedPowerBinding{}, domain.Machine{}, err
 	}
 	return resolved, target, nil
 }
 
-func (b *PowerBroker) targetLock(target string) *sync.Mutex {
+func (b *PowerBroker) targetLock(target string) chan struct{} {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.targetLocks == nil {
-		b.targetLocks = make(map[string]*sync.Mutex)
+		b.targetLocks = make(map[string]chan struct{})
 	}
 	lock := b.targetLocks[target]
 	if lock == nil {
-		lock = &sync.Mutex{}
+		lock = make(chan struct{}, 1)
+		lock <- struct{}{}
 		b.targetLocks[target] = lock
 	}
 	return lock
+}
+
+func (b *PowerBroker) acquireTarget(ctx context.Context, target string) (func(), error) {
+	lock := b.targetLock(target)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-lock:
+		return func() { lock <- struct{}{} }, nil
+	}
+}
+
+func powerOperationTimeout(parent, operation context.Context, timeout time.Duration, err error) error {
+	if err == nil || parent.Err() != nil || !errors.Is(context.Cause(operation), context.DeadlineExceeded) {
+		return err
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeTimeout, Summary: "BMC power operation timed out",
+		Fields: []diagnostic.Field{{Label: "configured timeout", Value: timeout.String()}},
+		Cause:  err,
+	}
 }
 
 func machinePowerState(machine domain.Machine) (string, error) {
@@ -347,8 +396,8 @@ type PowerCommandExecutor struct {
 	Worker     clientvmworker.Client
 }
 
-func (e *PowerCommandExecutor) Inspect(ctx context.Context, directory, target string) (domain.Machine, error) {
-	stdout, err := e.run(ctx, directory, "inspect", target)
+func (e *PowerCommandExecutor) Inspect(ctx context.Context, directory, target string, config vmdconfig.VMDConfig) (domain.Machine, error) {
+	stdout, err := e.run(ctx, directory, config, "inspect", target)
 	if err != nil {
 		return domain.Machine{}, err
 	}
@@ -359,7 +408,7 @@ func (e *PowerCommandExecutor) Inspect(ctx context.Context, directory, target st
 	return machine, nil
 }
 
-func (e *PowerCommandExecutor) Apply(ctx context.Context, directory, target, action string) error {
+func (e *PowerCommandExecutor) Apply(ctx context.Context, directory, target, action string, config vmdconfig.VMDConfig) error {
 	var arguments []string
 	switch action {
 	case "On", "ForceOn":
@@ -375,11 +424,11 @@ func (e *PowerCommandExecutor) Apply(ctx context.Context, directory, target, act
 	default:
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}
 	}
-	_, err := e.run(ctx, directory, arguments...)
+	_, err := e.run(ctx, directory, config, arguments...)
 	return err
 }
 
-func (e *PowerCommandExecutor) run(ctx context.Context, stateDirectory string, arguments ...string) ([]byte, error) {
+func (e *PowerCommandExecutor) run(ctx context.Context, stateDirectory string, config vmdconfig.VMDConfig, arguments ...string) ([]byte, error) {
 	executable := e.Executable
 	if executable == nil {
 		executable = os.Executable
@@ -392,7 +441,15 @@ func (e *PowerCommandExecutor) run(ctx context.Context, stateDirectory string, a
 	if worker == nil {
 		worker = clientvmworker.NewLive()
 	}
-	stdout, err := worker.Output(ctx, path, stateDirectory, arguments)
+	snapshot, err := newConfigurationSnapshot(config)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := encodeConfigurationSnapshot(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := worker.Output(ctx, path, stateDirectory, arguments, []string{ConfigurationEnvironment + "=" + encoded})
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation could not be completed", Cause: err, CauseSensitive: true}
 	}

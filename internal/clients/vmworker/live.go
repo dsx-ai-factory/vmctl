@@ -14,19 +14,19 @@ import (
 const childEnvironment = "VM_DAEMON_CHILD=1"
 
 type Client interface {
-	Output(context.Context, string, string, []string) ([]byte, error)
+	Output(context.Context, string, string, []string, []string) ([]byte, error)
 }
 
 type Live struct{}
 
 func NewLive() *Live { return &Live{} }
 
-func (*Live) Output(ctx context.Context, executable, stateDirectory string, arguments []string) ([]byte, error) {
+func (*Live) Output(ctx context.Context, executable, stateDirectory string, arguments, environment []string) ([]byte, error) {
 	workerArguments := append([]string{"--state-dir", stateDirectory}, arguments...)
 	output, err := action.DoValue(ctx, "execute BMC power worker", func() ([]byte, error) {
 		return subprocess.Output(ctx, subprocess.Spec{
 			Operation: "execute BMC power worker", Executable: executable,
-			Arguments: workerArguments, Environment: []string{childEnvironment},
+			Arguments: workerArguments, Environment: append([]string{childEnvironment}, environment...),
 		})
 	})
 	if err != nil {

@@ -219,11 +219,17 @@ nearest `.vm.cfg` can provide the same default for every command in a project:
 
 ```yaml
 state-dir: .state
+timeouts:
+  database-lock: 30s
+  runtime-launch: 10m
 ```
 
 Relative paths are resolved from the config file's directory. The
 `VM_STATE_DIR` environment variable remains available as a process-wide
 fallback; repository-local development uses the ignored `.state/` directory.
+The strict `timeouts` map controls named daemon phase ceilings; see
+[`docs/project-config.md`](docs/project-config.md) for every setting, default,
+and snapshot rule.
 The directory contains the internal `state.db` SQLite database and other
 owned runtime assets; callers should not edit the database directly. Before an
 existing database schema is migrated, `vm` creates a consistent owner-only

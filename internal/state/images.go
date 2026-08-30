@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/contextio"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -107,7 +108,7 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 	}
 	hasher := sha256.New()
 	sparseDestination := sparsefile.NewWriter(destination)
-	written, copyErr := io.Copy(io.MultiWriter(sparseDestination, hasher), source)
+	written, copyErr := contextio.Copy(ctx, io.MultiWriter(sparseDestination, hasher), source)
 	if copyErr == nil {
 		copyErr = sparseDestination.Finish()
 	}
@@ -160,7 +161,7 @@ func (s *Store) publishImage(ctx context.Context, image domain.Image, replace *b
 		if _, statErr := os.Stat(finalDirectory); statErr != nil {
 			return domain.Image{}, fmt.Errorf("publish image directory: %w", err)
 		}
-		if verifyErr := verifyDiskFile(image.DiskPath, image.SizeBytes, image.ContentDigest); verifyErr != nil {
+		if verifyErr := verifyDiskFile(ctx, image.DiskPath, image.SizeBytes, image.ContentDigest); verifyErr != nil {
 			return domain.Image{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "existing image artifact conflicts with published content", Fields: []diagnostic.Field{{Label: "hash", Value: image.Hash}, {Label: "expected path", Value: image.DiskPath}}, Hint: "preserve the existing artifact and inspect the state directory", Cause: verifyErr}
 		}
 	} else {
@@ -227,13 +228,13 @@ func (s *Store) addImageArtifact(ctx context.Context, image domain.Image) error 
 	})
 }
 
-func verifyDiskFile(path string, expectedSize int64, expectedDigest string) error {
+func verifyDiskFile(ctx context.Context, path string, expectedSize int64, expectedDigest string) error {
 	file, err := os.Open(path) // #nosec G304 -- path is the managed disk path being verified against stored size and digest metadata
 	if err != nil {
 		return err
 	}
 	hasher := sha256.New()
-	size, err := io.Copy(hasher, file)
+	size, err := contextio.Copy(ctx, hasher, file)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	} else if closeErr != nil {
@@ -250,6 +251,12 @@ func verifyDiskFile(path string, expectedSize int64, expectedDigest string) erro
 }
 
 func (s *Store) VerifyImage(image domain.Image) error {
+	return s.VerifyImageContext(context.Background(), image)
+}
+
+// VerifyImageContext verifies one image artifact while observing request
+// cancellation between disk reads.
+func (s *Store) VerifyImageContext(ctx context.Context, image domain.Image) error {
 	if !image.Managed {
 		info, err := os.Stat(image.DiskPath)
 		if err != nil {
@@ -265,7 +272,7 @@ func (s *Store) VerifyImage(image domain.Image) error {
 		return imageArtifactUnavailable(image, "managed image artifact is unavailable", "rebuild the image or recreate this version", err)
 	}
 	hasher := sha256.New()
-	size, err := io.Copy(hasher, file)
+	size, err := contextio.Copy(ctx, hasher, file)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
 	} else if closeErr != nil {
@@ -296,7 +303,7 @@ func (s *Store) VerifyMachineImage(ctx context.Context, machine domain.Machine) 
 				return err
 			}
 			for _, artifact := range chain {
-				if err := s.VerifyImage(artifact); err != nil {
+				if err := s.VerifyImageContext(ctx, artifact); err != nil {
 					return err
 				}
 			}

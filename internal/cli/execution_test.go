@@ -12,7 +12,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
@@ -27,7 +29,7 @@ func TestStackReadOnlyActionsDoNotDispatchToDaemon(t *testing.T) {
 			command := New(&stdout, &stderr)
 			command.executionMode = executionClient
 			stateDirectory := filepath.Join(t.TempDir(), "state")
-			command.daemonDispatch = func(context.Context, []string, string) (int, error) {
+			command.daemonDispatch = func(context.Context, []string, string, vmdconfig.VMDConfig) (int, error) {
 				t.Fatal("read-only stack action dispatched to daemon")
 				return 1, nil
 			}
@@ -50,7 +52,7 @@ func TestStackStatefulActionDispatchesOriginalInvocation(t *testing.T) {
 	arguments := []string{"--state-dir", stateDirectory, "stack", "up", "--force", "-f", "missing.yaml"}
 	var receivedArguments []string
 	var receivedStateDirectory string
-	command.daemonDispatch = func(_ context.Context, dispatched []string, stateDir string) (int, error) {
+	command.daemonDispatch = func(_ context.Context, dispatched []string, stateDir string, _ vmdconfig.VMDConfig) (int, error) {
 		receivedArguments = append([]string(nil), dispatched...)
 		receivedStateDirectory = stateDir
 		return 0, nil
@@ -70,11 +72,88 @@ func TestStackStatefulActionDispatchesOriginalInvocation(t *testing.T) {
 	}
 }
 
+func TestDaemonDispatchUsesProjectTimeoutSnapshot(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte(
+		"state-dir: .state\n"+
+			"timeouts:\n"+
+			"  image-validation: 47m\n"+
+			"  power-request: 11m\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	var received vmdconfig.VMDConfig
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	command.executionMode = executionClient
+	command.daemonDispatch = func(_ context.Context, _ []string, _ string, config vmdconfig.VMDConfig) (int, error) {
+		received = config
+		return 0, nil
+	}
+	if code := command.Run(t.Context(), []string{"list"}); code != 0 {
+		t.Fatalf("list code = %d", code)
+	}
+	if received.ImageValidationTimeout != 47*time.Minute || received.PowerRequestTimeout != 11*time.Minute {
+		t.Fatalf("dispatched daemon configuration = %#v", received)
+	}
+}
+
+func TestLocalDaemonActionLoadsProjectTimeoutBeforeCreatingActionContext(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte(
+		"state-dir: .state\n"+
+			"timeouts:\n"+
+			"  action: 13h\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	command.executionMode = executionLocal
+	action := command.ownedAction(actionPolicy{dispatch: true, allowDaemonWorker: true}, func(ctx context.Context, _ *urfavecli.Command) error {
+		if command.VMDConfig.ActionTimeout != 13*time.Hour {
+			t.Fatalf("local action timeout = %s, want 13h", command.VMDConfig.ActionTimeout)
+		}
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) <= 12*time.Hour {
+			t.Fatalf("local action deadline = %v, want project-configured 13h budget", deadline)
+		}
+		return nil
+	})
+	if err := action(t.Context(), &urfavecli.Command{Name: "list"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStateSelectionKeepsOneProjectConfigurationSnapshot(t *testing.T) {
+	project := t.TempDir()
+	path := filepath.Join(project, ".vm.cfg")
+	if err := os.WriteFile(path, []byte("state-dir: first\ntimeouts:\n  action: 13h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	first, err := command.selectedStateDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("state-dir: second\ntimeouts:\n  action: 14h\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := command.selectedStateDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second != first || command.VMDConfig.ActionTimeout != 13*time.Hour {
+		t.Fatalf("second selection = %q with %s, want cached %q with 13h", second, command.VMDConfig.ActionTimeout, first)
+	}
+}
+
 func TestShellHelpDoesNotDispatchToDaemon(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	command := New(&stdout, &stderr)
 	command.executionMode = executionClient
-	command.daemonDispatch = func(context.Context, []string, string) (int, error) {
+	command.daemonDispatch = func(context.Context, []string, string, vmdconfig.VMDConfig) (int, error) {
 		t.Fatal("shell help dispatched to daemon")
 		return 1, nil
 	}
@@ -107,7 +186,7 @@ func TestLocalActionRejectsDaemonWorker(t *testing.T) {
 func TestDaemonWorkerExecutesDaemonActionWithoutRedispatch(t *testing.T) {
 	command := New(&bytes.Buffer{}, &bytes.Buffer{})
 	command.executionMode = executionDaemonWorker
-	command.daemonDispatch = func(context.Context, []string, string) (int, error) {
+	command.daemonDispatch = func(context.Context, []string, string, vmdconfig.VMDConfig) (int, error) {
 		t.Fatal("daemon worker redispatched daemon-owned action")
 		return 1, nil
 	}

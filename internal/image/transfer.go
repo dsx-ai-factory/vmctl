@@ -16,6 +16,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	"github.com/nvidia-dev/vmctl/internal/contextio"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
@@ -153,7 +154,7 @@ func (s ImageService) resolveExportChain(ctx context.Context, target string) (do
 		return domain.Image{}, nil, err
 	}
 	for _, layer := range chain {
-		if err := s.Store.VerifyImage(layer); err != nil {
+		if err := s.Store.VerifyImageContext(ctx, layer); err != nil {
 			return domain.Image{}, nil, err
 		}
 	}
@@ -242,7 +243,7 @@ func (s ImageService) prepareFlattenedExport(ctx context.Context, target string,
 	if info.VirtualSizeBytes != topInfo.VirtualSizeBytes {
 		return domain.Image{}, nil, invalidFlattenedDisk(target, fmt.Sprintf("virtual size is %d; expected %d", info.VirtualSizeBytes, topInfo.VirtualSizeBytes))
 	}
-	size, contentDigest, err := digestExportDisk(diskPath)
+	size, contentDigest, err := digestExportDisk(ctx, diskPath)
 	if err != nil {
 		return domain.Image{}, nil, flattenTransformError(target, "verify flattened disk content", err)
 	}
@@ -301,7 +302,7 @@ func (s ImageService) inspectLocalExportChain(ctx context.Context, chain []domai
 	return top, nil
 }
 
-func digestExportDisk(path string) (_ int64, _ string, returnErr error) {
+func digestExportDisk(ctx context.Context, path string) (_ int64, _ string, returnErr error) {
 	file, err := os.Open(path) // #nosec G304 -- path is the private flattened-export artifact created by vm
 	if err != nil {
 		return 0, "", err
@@ -315,7 +316,7 @@ func digestExportDisk(path string) (_ int64, _ string, returnErr error) {
 		return 0, "", errors.New("flattened disk is not a regular file")
 	}
 	hasher := sha256.New()
-	written, err := io.Copy(hasher, file)
+	written, err := contextio.Copy(ctx, hasher, file)
 	if err != nil {
 		return 0, "", err
 	}

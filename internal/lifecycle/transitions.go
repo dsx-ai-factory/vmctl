@@ -5,8 +5,11 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
@@ -51,10 +54,33 @@ func (s transitionService) prepareStart(ctx context.Context, target string, opti
 	if err != nil {
 		return transitionChange{}, err
 	}
-	if err := s.Store.VerifyMachineImage(ctx, machine); err != nil {
+	if err := s.verifyMachineImage(ctx, machine); err != nil {
 		return transitionChange{}, err
 	}
 	return s.startChange(machine, options...), nil
+}
+
+func (s transitionService) verifyMachineImage(ctx context.Context, machine domain.Machine) error {
+	timeout := s.config().ImageValidationTimeout
+	validationCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err := s.Store.VerifyMachineImage(validationCtx, machine)
+	return s.phaseTimeout(ctx, validationCtx, machine.Name, "image validation", timeout, err)
+}
+
+func (s transitionService) phaseTimeout(parent, phase context.Context, machine, phaseName string, timeout time.Duration, err error) error {
+	if err == nil || parent.Err() != nil || !errors.Is(context.Cause(phase), context.DeadlineExceeded) {
+		return err
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeTimeout, Summary: "machine operation phase timed out",
+		Fields: []diagnostic.Field{
+			{Label: "machine", Value: machine},
+			{Label: "phase", Value: phaseName},
+			{Label: "configured timeout", Value: timeout.String()},
+		},
+		Cause: err,
+	}
 }
 
 func (s transitionService) startChange(machine domain.Machine, options ...backend.StartOptions) transitionChange {

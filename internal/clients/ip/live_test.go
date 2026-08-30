@@ -13,9 +13,11 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type recordingCommandRunner struct {
@@ -103,6 +105,25 @@ func TestStopNamespaceWaitsForExactProcessExit(t *testing.T) {
 		t.Fatalf("Wait() error = %v, want signal exit", waitErr)
 	}
 	waited = true
+}
+
+func TestNamespaceExitWaitUsesConfiguredTimeout(t *testing.T) {
+	config := vmdconfig.Default()
+	config.NetworkNamespaceStopTimeout = 20 * time.Millisecond
+	expected := runtimeprocess.Identity{PID: 4242, StartTime: 47, HostBootID: "boot-id", State: 'S'}
+	client := NewLive(config)
+	client.inspectProcess = func(int) (runtimeprocess.Identity, error) { return expected, nil }
+	err := client.waitForNamespaceExit(t.Context(), expected)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("waitForNamespaceExit() error = %v, want deadline cause", err)
+	}
+	want := "network namespace process termination timed out\n" +
+		"  process PID: 4242\n" +
+		"  configured timeout: 20ms\n" +
+		"  system error: context deadline exceeded"
+	if err == nil || err.Error() != want {
+		t.Fatalf("waitForNamespaceExit() error = %q, want %q", err, want)
+	}
 }
 
 func TestParseInvokingUserCredentialReturnsMalformedIdentity(t *testing.T) {

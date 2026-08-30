@@ -14,11 +14,21 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/app"
 	"github.com/nvidia-dev/vmctl/internal/cli"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.TODO(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	config, err := vmd.ConfigFromEnvironment(os.LookupEnv)
+	if err != nil {
+		if writeErr := writeMainDiagnostic(os.Stderr, err); writeErr != nil {
+			stop()
+			os.Exit(1)
+		}
+		stop()
+		os.Exit(2)
+	}
 
 	profiler, err := startProfilerFromEnvironment(os.Args[1:], os.Stderr)
 	if err != nil {
@@ -30,7 +40,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	code := cli.ExitCodeWithRuntimeFactory(ctx, app.NewLiveRuntimeFactory())
+	code := cli.ExitCodeWithRuntimeFactoryAndConfig(ctx, app.NewLiveRuntimeFactory(config), config)
 	if profiler != nil {
 		if _, err := fmt.Fprintf(os.Stderr, "vm: command completed with exit status %d; blocking to allow pprof connection; send SIGINT or SIGTERM to exit\n", code); err != nil {
 			code = 1
@@ -55,7 +65,7 @@ func main() {
 	os.Exit(code)
 }
 
-func writeMainDiagnostic(output io.Writer, err *diagnostic.Error) error {
+func writeMainDiagnostic(output io.Writer, err error) error {
 	_, writeErr := fmt.Fprintf(output, "vm: %s\n", err.Error())
 	return writeErr
 }

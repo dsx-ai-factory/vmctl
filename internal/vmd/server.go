@@ -22,10 +22,12 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"golang.org/x/sys/unix"
 )
 
 type Server struct {
+	Config       vmdconfig.VMDConfig
 	SocketPath   string
 	Executable   func() (string, error)
 	EffectiveUID func() int
@@ -37,10 +39,14 @@ type Server struct {
 	warningMu    sync.Mutex
 }
 
-func NewServer(stderr io.Writer) *Server {
+func NewServer(stderr io.Writer, configs ...vmdconfig.VMDConfig) *Server {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
 	registry := NewFileStateRegistry()
-	server := &Server{Executable: os.Executable, EffectiveUID: os.Geteuid, Stderr: stderr, Registry: registry}
-	server.Power = NewPowerService(registry, server.Executable)
+	server := &Server{Config: config, Executable: os.Executable, EffectiveUID: os.Geteuid, Stderr: stderr, Registry: registry}
+	server.Power = NewPowerService(registry, server.Executable, config)
 	return server
 }
 
@@ -97,7 +103,11 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 		if generationErr != nil {
 			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon generation cannot be created", Cause: generationErr}
 		}
-		workers = NewWorkerLedger(filepath.Join(filepath.Dir(socketPath), "workers"), generation)
+		config := s.Config
+		if config == (vmdconfig.VMDConfig{}) {
+			config = vmdconfig.Default()
+		}
+		workers = NewWorkerLedger(filepath.Join(filepath.Dir(socketPath), "workers"), generation, config)
 		s.Workers = workers
 	} else if workers.Generation == "" {
 		generation, generationErr := identifier.New()
@@ -294,7 +304,7 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
 	}
 	if s.Registry != nil {
-		if err := s.Registry.Register(ctx, received.StateDir); err != nil {
+		if err := s.Registry.Register(ctx, received.StateDir, received.Configuration.Value); err != nil {
 			failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm command state directory could not be registered with the daemon", Fields: []diagnostic.Field{{Label: "state directory", Value: received.StateDir}}, Hint: "repair the user configuration directory, then run the command again", Cause: err}
 			return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
 		}
@@ -309,7 +319,7 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
 	}
 
-	requestCtx, cancel := context.WithCancel(ctx)
+	requestCtx, cancel := context.WithTimeout(ctx, received.Configuration.Value.RequestTimeout)
 	defer cancel()
 	disconnected := make(chan struct{})
 	go watchDisconnect(connection, cancel, disconnected)
@@ -328,13 +338,16 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 		return nil
 	}
 	command.Dir = received.Directory
-	command.Env = childEnvironment(received.Environment, s.Workers.Generation)
+	command.Env, err = childEnvironment(received.Environment, s.Workers.Generation, received.Configuration)
+	if err != nil {
+		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
+	}
 	command.Stdin, command.Stdout, command.Stderr = files[0], files[1], files[2]
 	commandErr := command.Start()
 	var warningErr error
 	var worker workerRecord
 	if commandErr == nil {
-		worker, commandErr = s.Workers.Register(command)
+		worker, commandErr = s.Workers.Register(command, received.Configuration.Value)
 		if commandErr != nil {
 			stopErr := command.Cancel()
 			waitErr := command.Wait()
@@ -484,6 +497,9 @@ func validateRequest(received request) error {
 	if received.Version != protocolVersion {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "vm daemon protocol version does not match", Hint: "restart vm-daemon.service so it uses the same vm executable"}
 	}
+	if err := received.Configuration.validate(); err != nil {
+		return err
+	}
 	// The worker CLI authorizes the resolved urfave Action. This boundary only
 	// validates transport data that must be trusted before the worker starts.
 	if !filepath.IsAbs(received.Directory) {
@@ -507,17 +523,22 @@ func validateRequest(received request) error {
 	return nil
 }
 
-func childEnvironment(environment []string, generation string) []string {
-	result := make([]string, 0, len(environment)+2)
+func childEnvironment(environment []string, generation string, snapshot configurationSnapshot) ([]string, error) {
+	encoded, err := encodeConfigurationSnapshot(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]string, 0, len(environment)+3)
 	childPrefix := ChildEnvironment + "="
 	generationPrefix := DaemonGenerationEnvironment + "="
+	configurationPrefix := ConfigurationEnvironment + "="
 	for _, entry := range environment {
-		if strings.HasPrefix(entry, childPrefix) || strings.HasPrefix(entry, generationPrefix) {
+		if strings.HasPrefix(entry, childPrefix) || strings.HasPrefix(entry, generationPrefix) || strings.HasPrefix(entry, configurationPrefix) {
 			continue
 		}
 		result = append(result, entry)
 	}
-	return append(result, ChildEnvironment+"=1", DaemonGenerationEnvironment+"="+generation)
+	return append(result, ChildEnvironment+"=1", DaemonGenerationEnvironment+"="+generation, ConfigurationEnvironment+"="+encoded), nil
 }
 
 func verifyPeerUID(connection *net.UnixConn, expected int) error {

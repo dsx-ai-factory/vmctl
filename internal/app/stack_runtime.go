@@ -18,6 +18,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/network"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type ConfigureStackPowerBinding func(context.Context, string, string, time.Time) error
@@ -28,6 +29,7 @@ type CreateStackNetworkLink func(context.Context, domain.Network, string, string
 type RemoveStackNetworkLink func(context.Context, string, string) (network.LinkResult, error)
 
 type StackRuntimeConfig struct {
+	VMDConfig             vmdconfig.VMDConfig
 	Store                 *state.Store
 	CreateNetwork         CreateResolvedNetwork
 	DestroyNetwork        DestroyResolvedNetwork
@@ -54,6 +56,7 @@ type stackRuntime struct {
 }
 
 func NewStackRuntime(config StackRuntimeConfig) vmstack.Runtime {
+	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	return &stackRuntime{config: config, pendingStarts: make(map[string]context.CancelFunc)}
 }
 
@@ -72,7 +75,7 @@ func (r *stackRuntime) PreflightNetworkLink(ctx context.Context, value domain.Ne
 	if r.config.PreflightNetworkLink == nil {
 		return unavailableNetworkOperation("preflight stack network link")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	err := r.config.PreflightNetworkLink(opCtx, value, externalInterface, ownerStack)
 	return r.stackNetworkLinkError(err, value, externalInterface, "up", vmstack.DownOptions{Source: source})
@@ -82,7 +85,7 @@ func (r *stackRuntime) EnsureNetworkLink(ctx context.Context, value domain.Netwo
 	if r.config.CreateNetworkLink == nil {
 		return domain.NetworkLink{}, unavailableNetworkOperation("create stack network link")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	result, err := r.config.CreateNetworkLink(opCtx, value, externalInterface, ownerStack)
 	return result.Link, r.stackNetworkLinkError(err, value, externalInterface, "up", vmstack.DownOptions{Source: source})
@@ -92,7 +95,7 @@ func (r *stackRuntime) RemoveNetworkLink(ctx context.Context, value domain.Netwo
 	if r.config.RemoveNetworkLink == nil {
 		return unavailableNetworkOperation("remove stack network link")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	_, err := r.config.RemoveNetworkLink(opCtx, value.ID, ownerStack)
 	return r.stackNetworkLinkError(err, value, "", "down", options)
@@ -137,7 +140,7 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 	}
 	machine := machineFromResolvedSpec(resolved.Spec, now().UTC())
 	image := resolved.Image
-	opCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)
 	defer cancel()
 	return r.config.CreateMachine(opCtx, lifecycle.CreationRequest{
 		Machine: machine, Image: &image, Start: false,
@@ -160,7 +163,7 @@ func (r *stackRuntime) AttachMachineNetwork(ctx context.Context, target, stack s
 	if r.config.AttachMachineNetwork == nil {
 		return domain.Machine{}, unavailableMachineOperation("attach stack network")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	return r.config.AttachMachineNetwork(opCtx, target, stack, nic)
 }
@@ -169,7 +172,7 @@ func (r *stackRuntime) UpdateMachineNetworks(ctx context.Context, target, stack 
 	if r.config.UpdateMachineNetworks == nil {
 		return domain.Machine{}, unavailableMachineOperation("update stack networks")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	return r.config.UpdateMachineNetworks(opCtx, target, stack, expected, desired)
 }
@@ -179,7 +182,7 @@ func (r *stackRuntime) StartMachine(ctx context.Context, target string, waitForC
 		return domain.Machine{}, unavailableMachineOperation("start stack machine")
 	}
 	opCtx, cancel := context.WithCancel(ctx)
-	timer := time.AfterFunc(15*time.Second, cancel)
+	timer := time.AfterFunc(r.config.VMDConfig.RuntimeLaunchTimeout, cancel)
 	running, err := r.config.StartMachine(opCtx, target, backend.StartOptions{WaitForCloudInit: waitForCloudInit})
 	timer.Stop()
 	if err != nil {
@@ -236,18 +239,22 @@ func (r *stackRuntime) WaitMachineReady(ctx context.Context, target, rawTimeout 
 }
 
 func (r *stackRuntime) StopMachine(ctx context.Context, target string) (domain.Machine, error) {
-	return stackMachineTransition(ctx, target, "stop stack machine", r.config.StopMachine)
+	return stackMachineTransitionWithTimeout(ctx, target, "stop stack machine", r.config.StopMachine, r.config.VMDConfig.RuntimeControlTimeout)
 }
 
 func (r *stackRuntime) KillMachine(ctx context.Context, target string) (domain.Machine, error) {
-	return stackMachineTransition(ctx, target, "kill stack machine", r.config.KillMachine)
+	return stackMachineTransitionWithTimeout(ctx, target, "kill stack machine", r.config.KillMachine, r.config.VMDConfig.RuntimeControlTimeout)
 }
 
 func stackMachineTransition(ctx context.Context, target, operation string, change ChangeResolvedMachineState) (domain.Machine, error) {
+	return stackMachineTransitionWithTimeout(ctx, target, operation, change, vmdconfig.Default().RuntimeControlTimeout)
+}
+
+func stackMachineTransitionWithTimeout(ctx context.Context, target, operation string, change ChangeResolvedMachineState, timeout time.Duration) (domain.Machine, error) {
 	if change == nil {
 		return domain.Machine{}, unavailableMachineOperation(operation)
 	}
-	opCtx, cancel := context.WithTimeout(ctx, machineTransitionTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	machine, err := change(opCtx, target)
 	if err != nil && ctx.Err() == nil && machine.State == domain.MachineStopped && lifecycle.IsAppliedTransitionContextError(err) {
@@ -260,7 +267,7 @@ func (r *stackRuntime) DestroyMachine(ctx context.Context, target string) (domai
 	if r.config.DestroyMachine == nil {
 		return domain.Machine{}, unavailableMachineOperation("destroy stack machine")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.CleanupTimeout)
 	defer cancel()
 	return r.config.DestroyMachine(opCtx, lifecycle.DestructionRequest{Target: target, RemovePublications: true, AllowStackManaged: true})
 }
@@ -269,7 +276,7 @@ func (r *stackRuntime) DestroyNetwork(ctx context.Context, value domain.Network,
 	if r.config.DestroyNetwork == nil {
 		return unavailableNetworkOperation("destroy stack network")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.NetworkOperationTimeout)
 	_, err := r.config.DestroyNetwork(opCtx, network.DestructionRequest{Target: value.ID, AllowStackManaged: true})
 	cancel()
 	if err == nil {
@@ -333,7 +340,7 @@ func (r *stackRuntime) InspectNetworkExports(ctx context.Context, config vmstack
 		if !exists || export.DesiredState != domain.ExportVisible {
 			continue
 		}
-		observeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		observeCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.NetworkOperationTimeout)
 		observed, observeErr := r.config.ExportObserver.Observe(observeCtx, value, export)
 		cancel()
 		if observeErr != nil {

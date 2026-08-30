@@ -5,17 +5,11 @@ package app
 
 import (
 	"context"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/network"
-)
-
-const (
-	networkCreateTimeout  = 15 * time.Second
-	networkDestroyTimeout = 2 * time.Minute
-	networkExportTimeout  = 30 * time.Second
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type CreateNetwork func(context.Context, CreateNetworkRequest) (NetworkResponse, error)
@@ -63,6 +57,7 @@ type NetworkLinkService struct {
 }
 
 type NetworkServiceConfig struct {
+	VMDConfig             vmdconfig.VMDConfig
 	CreateResolved        CreateResolvedNetwork
 	DestroyResolved       DestroyResolvedNetwork
 	Resolve               ResolveNetworkTarget
@@ -145,6 +140,7 @@ type ListNetworkLinksResponse struct {
 }
 
 func NewNetworkService(config NetworkServiceConfig) NetworkService {
+	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := networkApplication{config: config}
 	return NetworkService{
 		Create: service.create, List: service.list, Inspect: service.inspect,
@@ -163,7 +159,7 @@ func (s networkApplication) createLink(ctx context.Context, request CreateNetwor
 	if err != nil {
 		return NetworkLinkResponse{}, err
 	}
-	opCtx, cancel := context.WithTimeout(ctx, networkExportTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	result, err := s.config.CreateLinkResolved(opCtx, resolved, request.Interface)
 	return NetworkLinkResponse{Observation: networkLinkObservation(result)}, err
@@ -197,7 +193,7 @@ func (s networkApplication) resolveLink(ctx context.Context, target, operation s
 	if resolve == nil {
 		return NetworkLinkResponse{}, unavailableNetworkOperation(operation)
 	}
-	opCtx, cancel := context.WithTimeout(ctx, networkExportTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	result, err := resolve(opCtx, target)
 	return NetworkLinkResponse{Observation: networkLinkObservation(result)}, err
@@ -215,7 +211,7 @@ func (s networkApplication) create(ctx context.Context, request CreateNetworkReq
 	if s.config.CreateResolved == nil {
 		return NetworkResponse{}, unavailableNetworkOperation("create")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, networkCreateTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	created, err := s.config.CreateResolved(opCtx, network.CreationRequest{Name: request.Name, MTU: request.MTU})
 	return NetworkResponse{Network: created}, err
@@ -241,7 +237,7 @@ func (s networkApplication) destroy(ctx context.Context, request NetworkTargetRe
 	if s.config.DestroyResolved == nil {
 		return NetworkResponse{}, unavailableNetworkOperation("destroy")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, networkDestroyTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	destroyed, err := s.config.DestroyResolved(opCtx, network.DestructionRequest{Target: request.Target})
 	return NetworkResponse{Network: destroyed}, err
@@ -263,7 +259,7 @@ func (s networkApplication) changeExport(ctx context.Context, target, operation 
 	if err != nil {
 		return NetworkExportResponse{}, err
 	}
-	opCtx, cancel := context.WithTimeout(ctx, networkExportTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	result, err := change(opCtx, resolved)
 	if err != nil {
@@ -277,7 +273,7 @@ func (s networkApplication) reconcile(ctx context.Context, request ReconcileNetw
 		if s.config.ReconcileMachine == nil {
 			return ListNetworksResponse{}, unavailableNetworkOperation("machine attachment reconcile")
 		}
-		opCtx, cancel := context.WithTimeout(ctx, networkExportTimeout)
+		opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 		defer cancel()
 		machine, err := s.config.ReconcileMachine(opCtx, request.Machine)
 		return ListNetworksResponse{Machine: &machine}, err

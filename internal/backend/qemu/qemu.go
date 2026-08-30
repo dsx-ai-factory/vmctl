@@ -12,27 +12,35 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
-
-const transitionObservationTimeout = 5 * time.Second
 
 type Backend struct {
 	Client toolqemu.Client
+	Config vmdconfig.VMDConfig
 }
 
 var errInvalidPIDFile = toolqemu.ErrInvalidPIDFile
 
-func New(runtimeDir string) *Backend {
-	return &Backend{Client: toolqemu.NewLive(runtimeDir)}
+func New(runtimeDir string, configs ...vmdconfig.VMDConfig) *Backend {
+	return &Backend{Client: toolqemu.NewLive(runtimeDir), Config: backendConfig(configs)}
 }
 
-func NewWithClient(client toolqemu.Client) *Backend { return &Backend{Client: client} }
+func NewWithClient(client toolqemu.Client, configs ...vmdconfig.VMDConfig) *Backend {
+	return &Backend{Client: client, Config: backendConfig(configs)}
+}
+
+func backendConfig(configs []vmdconfig.VMDConfig) vmdconfig.VMDConfig {
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		return configs[0]
+	}
+	return vmdconfig.Default()
+}
 
 func (b *Backend) PrepareStart(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
 	planner, ok := b.tool().(toolqemu.StartPlanner)
@@ -306,7 +314,11 @@ func (b *Backend) transition(ctx context.Context, machine domain.Machine, desire
 	if mutationErr == nil {
 		return nil
 	}
-	observeCtx, cancelObserve := context.WithTimeout(context.WithoutCancel(ctx), transitionObservationTimeout)
+	config := b.Config
+	if config == (vmdconfig.VMDConfig{}) {
+		config = vmdconfig.Default()
+	}
+	observeCtx, cancelObserve := context.WithTimeout(context.WithoutCancel(ctx), config.RuntimeObservationTimeout)
 	defer cancelObserve()
 	observed, observeErr := observedRuntimeState(observeCtx, client, target)
 	if observeErr == nil && observed == desired {

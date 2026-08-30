@@ -21,6 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type ImageTransfer interface {
@@ -70,9 +71,10 @@ type PullResult struct {
 }
 
 type TransferService struct {
-	StateDir string
-	Images   ImageTransfer
-	Timeout  time.Duration
+	StateDir    string
+	Images      ImageTransfer
+	PushTimeout time.Duration
+	PullTimeout time.Duration
 
 	newTransport func() (Transport, error)
 	mkdirAll     func(string, os.FileMode) error
@@ -82,9 +84,13 @@ type TransferService struct {
 	open         func(string) (*os.File, error)
 }
 
-func NewTransferService(stateDir string, images ImageTransfer) TransferService {
+func NewTransferService(stateDir string, images ImageTransfer, configs ...vmdconfig.VMDConfig) TransferService {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
 	return TransferService{
-		StateDir: stateDir, Images: images, Timeout: 2 * time.Hour,
+		StateDir: stateDir, Images: images, PushTimeout: config.ImagePushTimeout, PullTimeout: config.ImagePullTimeout,
 		newTransport: defaultTransport, mkdirAll: os.MkdirAll, mkdirTemp: os.MkdirTemp,
 		removeAll: os.RemoveAll, openFile: os.OpenFile, open: os.Open,
 	}
@@ -105,7 +111,7 @@ func (s TransferService) Push(ctx context.Context, request PushRequest) (_ Metad
 	if request.Target == "" {
 		return Metadata{}, invalidTransfer("image push target is empty")
 	}
-	operationContext, cancel := s.operationContext(ctx)
+	operationContext, cancel := s.operationContext(ctx, s.PushTimeout)
 	defer cancel()
 	image, err := s.Images.ResolveExport(operationContext, request.Target)
 	if err != nil {
@@ -157,7 +163,7 @@ func (s TransferService) Pull(ctx context.Context, request PullRequest) (_ PullR
 	if err := s.validate(request.Reference); err != nil {
 		return PullResult{}, err
 	}
-	operationContext, cancel := s.operationContext(ctx)
+	operationContext, cancel := s.operationContext(ctx, s.PullTimeout)
 	defer cancel()
 	temporary, err := s.temporaryDirectory("pull")
 	if err != nil {
@@ -223,11 +229,11 @@ func (s TransferService) validate(reference name.Reference) error {
 	return nil
 }
 
-func (s TransferService) operationContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if s.Timeout <= 0 {
+func (s TransferService) operationContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, s.Timeout)
+	return context.WithTimeout(ctx, timeout)
 }
 
 func (s TransferService) temporaryDirectory(operation string) (string, error) {

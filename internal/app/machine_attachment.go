@@ -6,16 +6,10 @@ package app
 import (
 	"context"
 	"net/netip"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/network"
-)
-
-const (
-	machineNetworkAttachTimeout = 30 * time.Second
-	machineNetworkDetachTimeout = 2 * time.Minute
 )
 
 type AttachMachineNetwork func(context.Context, AttachMachineNetworkRequest) (MachineResponse, error)
@@ -51,7 +45,7 @@ type DetachMachineNetworkRequest struct {
 }
 
 func (s machineApplication) attachNetwork(ctx context.Context, request AttachMachineNetworkRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineResponse{}, err
 	}
 	resolvedNetwork, machine, err := s.resolveNetworkAndMachine(ctx, request.Network, request.Target)
@@ -81,7 +75,7 @@ func (s machineApplication) attachNetwork(ctx context.Context, request AttachMac
 	if s.config.AttachNetworkResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("attach network")
 	}
-	opCtx, cancel := context.WithTimeout(ctx, machineNetworkAttachTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	updated, err := s.config.AttachNetworkResolved(opCtx, machine.ID, nic)
 	if err != nil {
@@ -91,7 +85,7 @@ func (s machineApplication) attachNetwork(ctx context.Context, request AttachMac
 }
 
 func (s machineApplication) checkDetachNetwork(ctx context.Context, request CheckMachineNetworkDetachRequest) (CheckMachineNetworkDetachResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return CheckMachineNetworkDetachResponse{}, err
 	}
 	resolvedNetwork, machine, err := s.resolveNetworkAndMachine(ctx, request.Network, request.Target)
@@ -109,7 +103,7 @@ func (s machineApplication) checkDetachNetwork(ctx context.Context, request Chec
 }
 
 func (s machineApplication) detachNetwork(ctx context.Context, request DetachMachineNetworkRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineResponse{}, err
 	}
 	if s.config.ResolveNetwork == nil || s.config.DetachNetworkResolved == nil {
@@ -119,7 +113,7 @@ func (s machineApplication) detachNetwork(ctx context.Context, request DetachMac
 	if err != nil {
 		return MachineResponse{}, err
 	}
-	opCtx, cancel := context.WithTimeout(ctx, machineNetworkDetachTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	updated, err := s.config.DetachNetworkResolved(opCtx, request.Target, resolvedNetwork.ID, request.Force)
 	if err != nil {
