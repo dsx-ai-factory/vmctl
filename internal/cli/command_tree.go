@@ -35,8 +35,8 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 				return c.imagesDelete(ctx, command.Args().Slice(), command.Bool("force"))
 			}, boolOption("force", "destroy dependent machines and their storage", "f")),
 			commandLeaf("export", "export an image artifact", "<name|hash>", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.imageExport(ctx, command.Args().Slice(), command.String("output"))
-			}, fileOption("output", "", "artifact output path or '-'")),
+				return c.imageExport(ctx, command.Args().Slice(), command.String("output"), command.Bool("flatten"))
+			}, fileOption("output", "", "artifact output path or '-'"), boolOption("flatten", "export one standalone sparse QCOW2 layer")),
 			commandLeaf("import", "import an image artifact", "<path|->", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imageImport(ctx, command.Args().Slice(), command.String("tag"), command.Bool("replace"))
 			}, stringOption("tag", "", "local image name"), boolOption("replace", "replace the current local tag")),

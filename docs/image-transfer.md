@@ -10,6 +10,7 @@ directories without requiring Packer on the receiving host:
 
 ```sh
 vm image export <name-or-hash> --output image.vmi
+vm image export <name-or-hash> --flatten --output standalone.vmi
 vm image import image.vmi [--tag <name>] [--replace]
 ```
 
@@ -22,6 +23,17 @@ An output path or input path of `-` streams the artifact through standard
 output or standard input. A streamed export writes no status text to standard
 output. File exports are published with owner-only permissions and never
 overwrite an existing destination.
+
+By default, exporting a layered QCOW2 preserves its complete immutable backing
+chain. `--flatten` instead resolves and verifies that chain, converts it into
+one standalone sparse QCOW2, and exports a one-layer artifact with no parent.
+The derived disk retains the source virtual size, architecture, CPU and memory
+defaults, network-boot behavior, SSH user, and probe configuration. Its disk
+digest and parentless image identity are newly calculated, so the command
+prints a different image hash without registering that derived image in the
+local catalog. This also works with `--output -`; `vm` uses temporary private
+storage beneath the selected state directory so the new manifest identity is
+known before streaming begins.
 
 ## Identity and versions
 

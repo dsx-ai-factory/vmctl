@@ -20,6 +20,33 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
+func TestImageExportCLIForwardsFlattenIntent(t *testing.T) {
+	stateDir := t.TempDir()
+	var received app.ExportImageRequest
+	factory := app.RuntimeFactory(func(_ context.Context, _ app.Scope) (app.Runtime, error) {
+		return app.Runtime{
+			StateDir: stateDir,
+			Images: app.ImageService{Export: func(_ context.Context, request app.ExportImageRequest) (app.ExportImageResponse, error) {
+				received = request
+				return app.ExportImageResponse{Image: domain.Image{Hash: "sha256:flattened"}}, nil
+			}},
+			Close: func() error { return nil },
+		}, nil
+	})
+	var stdout, stderr bytes.Buffer
+	command := NewWithRuntimeFactory(&stdout, &stderr, factory)
+	artifact := filepath.Join(t.TempDir(), "flattened.vmi")
+	if code := command.Run(t.Context(), []string{"--state-dir", stateDir, "image", "export", "demo/layered", "--flatten", "--output", artifact}); code != 0 {
+		t.Fatalf("Run() code = %d, stderr = %q", code, stderr.String())
+	}
+	if received.Target != "demo/layered" || received.Destination != artifact || !received.Flatten || received.Output == nil {
+		t.Fatalf("export request = %#v", received)
+	}
+	if stdout.String() != "sha256:flattened\n" || stderr.Len() != 0 {
+		t.Fatalf("stdout/stderr = %q/%q", stdout.String(), stderr.String())
+	}
+}
+
 func TestInjectedRuntimeFactoryReceivesScopeAndMachineIntent(t *testing.T) {
 	stateDir := t.TempDir()
 	store := state.MustNew(stateDir)

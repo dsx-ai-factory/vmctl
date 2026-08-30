@@ -43,9 +43,12 @@ func (c *Live) CreateOverlay(ctx context.Context, request OverlayRequest) error 
 }
 
 func (c *Live) Convert(ctx context.Context, request ConvertRequest) error {
-	return c.run(ctx, OperationConvert, []string{
-		"convert", "-O", request.Format, request.Source, request.Destination,
-	})
+	arguments := []string{"convert"}
+	if request.Sparse {
+		arguments = append(arguments, "-S", "4k")
+	}
+	arguments = append(arguments, "-O", request.Format, request.Source, request.Destination)
+	return c.run(ctx, OperationConvert, arguments)
 }
 
 func (c *Live) Inspect(ctx context.Context, path string) (Info, error) {

@@ -7,13 +7,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/clients/qemuimg"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -55,6 +59,371 @@ func (bundleLayerInspector) Convert(context.Context, qemuimg.ConvertRequest) err
 }
 func (bundleLayerInspector) Rebase(context.Context, qemuimg.RebaseRequest) error {
 	return errors.New("unexpected rebase")
+}
+
+type flatteningDiskClient struct {
+	infos            map[string]qemuimg.Info
+	converts         []qemuimg.ConvertRequest
+	convertErr       error
+	flattenedBacking string
+}
+
+func (c *flatteningDiskClient) CreateOverlay(context.Context, qemuimg.OverlayRequest) error {
+	return errors.New("unexpected overlay creation")
+}
+
+func (c *flatteningDiskClient) Convert(_ context.Context, request qemuimg.ConvertRequest) error {
+	c.converts = append(c.converts, request)
+	if c.convertErr != nil {
+		return c.convertErr
+	}
+	file, err := os.OpenFile(request.Destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write([]byte("flattened-begin")); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if _, err := file.Seek(8<<20, 0); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if _, err := file.Write([]byte("flattened-end")); err != nil {
+		return errors.Join(err, file.Close())
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	source := c.infos[request.Source]
+	c.infos[request.Destination] = qemuimg.Info{
+		Path: request.Destination, Format: request.Format, VirtualSizeBytes: source.VirtualSizeBytes,
+		BackingFilename: c.flattenedBacking, FullBackingFilename: c.flattenedBacking,
+	}
+	return nil
+}
+
+func (c *flatteningDiskClient) Inspect(_ context.Context, path string) (qemuimg.Info, error) {
+	info, found := c.infos[path]
+	if !found {
+		return qemuimg.Info{}, fmt.Errorf("unexpected image inspection: %s", path)
+	}
+	return info, nil
+}
+
+func (*flatteningDiskClient) Rebase(context.Context, qemuimg.RebaseRequest) error {
+	return errors.New("unexpected rebase")
+}
+
+func newLayeredExportFixture(t *testing.T) (*state.Store, domain.Image, domain.Image, *flatteningDiskClient) {
+	t.Helper()
+	store := state.MustNew(t.TempDir())
+	rootPath := filepath.Join(t.TempDir(), "root.qcow2")
+	childPath := filepath.Join(t.TempDir(), "child.qcow2")
+	if err := os.WriteFile(rootPath, []byte("root sectors"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte("child sectors"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := store.PublishImage(t.Context(), domain.Image{
+		ID: "root-version", Tag: "base", DiskPath: rootPath, Format: "qcow2", Arch: "x86_64",
+		CPUModel: "host", CPUs: 2, MemoryMiB: 2048, VirtualSizeBytes: 8 << 30, CreatedAt: time.Unix(1, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	probes := &domain.ProbeRegistration{Version: 1, Readiness: &domain.ProbeSpec{Provider: "ssh", Command: []string{"true"}}}
+	child, err := store.PublishImage(t.Context(), domain.Image{
+		ID: "child-version", Tag: "demo/app", ParentHash: root.Hash, DiskPath: childPath,
+		Format: "qcow2", Arch: "x86_64", CPUModel: "max", CPUs: 4, MemoryMiB: 4096,
+		BootOnceNetwork: true, SSHUser: "ubuntu", Probes: probes,
+		VirtualSizeBytes: 12 << 30, CreatedAt: time.Unix(2, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical := filepath.Join("..", strings.TrimPrefix(root.Hash, "sha256:"), filepath.Base(root.DiskPath))
+	disks := &flatteningDiskClient{infos: map[string]qemuimg.Info{
+		root.DiskPath: {Path: root.DiskPath, Format: "qcow2", VirtualSizeBytes: root.VirtualSizeBytes},
+		child.DiskPath: {
+			Path: child.DiskPath, Format: "qcow2", VirtualSizeBytes: child.VirtualSizeBytes,
+			BackingFilename: canonical, FullBackingFilename: root.DiskPath,
+		},
+	}}
+	return store, root, child, disks
+}
+
+func assertNoFlattenedExportStorage(t *testing.T, directory string) {
+	t.Helper()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".export-flatten-") {
+			t.Fatalf("temporary flattened export storage remains: %s", entry.Name())
+		}
+	}
+}
+
+func allocatedExportFileBytes(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("file stat does not expose block allocation: %T", info.Sys())
+	}
+	return stat.Blocks * 512
+}
+
+func TestImageServiceExportsFlattenedSingleLayer(t *testing.T) {
+	sourceStore, _, source, disks := newLayeredExportFixture(t)
+	artifactPath := filepath.Join(t.TempDir(), "flattened.vmi")
+	exporter := NewImageService(sourceStore, nil, nil)
+	exporter.Disks = disks
+	result, err := exporter.Export(t.Context(), ExportRequest{Target: source.Tag, Destination: artifactPath, Flatten: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Streamed || result.Image.Hash == source.Hash || result.Image.ParentHash != "" || result.Image.IdentityVersion != 4 {
+		t.Fatalf("flattened export result = %#v", result)
+	}
+	if len(disks.converts) != 1 || disks.converts[0].Source != source.DiskPath || disks.converts[0].Format != "qcow2" || !disks.converts[0].Sparse {
+		t.Fatalf("flatten conversion = %#v", disks.converts)
+	}
+	if images, err := sourceStore.ListImages(t.Context()); err != nil || len(images) != 2 {
+		t.Fatalf("source catalog after flattened export = %#v, %v", images, err)
+	}
+	assertNoFlattenedExportStorage(t, sourceStore.Dir())
+
+	destinationStore := state.MustNew(t.TempDir())
+	importer := NewImageService(destinationStore, nil, nil)
+	importer.newIdentifier = func() (string, error) { return "flattened-import", nil }
+	imported, err := importer.Import(t.Context(), ImportRequest{SourcePath: artifactPath, Tag: "copied/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := destinationStore.ResolveImageChain(t.Context(), imported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chain) != 1 || chain[0].ParentHash != "" || chain[0].Hash != result.Image.Hash || chain[0].VirtualSizeBytes != source.VirtualSizeBytes {
+		t.Fatalf("imported flattened chain = %#v", chain)
+	}
+	if imported.Arch != source.Arch || imported.CPUModel != source.CPUModel || imported.CPUs != source.CPUs || imported.MemoryMiB != source.MemoryMiB || imported.BootOnceNetwork != source.BootOnceNetwork || imported.SSHUser != source.SSHUser || !reflect.DeepEqual(imported.Probes, source.Probes) {
+		t.Fatalf("flattened runtime metadata changed: source %#v imported %#v", source, imported)
+	}
+	info, err := os.Stat(imported.DiskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocated := allocatedExportFileBytes(t, imported.DiskPath); allocated >= info.Size()/4 {
+		t.Fatalf("imported flattened disk allocation = %d bytes for %d-byte sparse file", allocated, info.Size())
+	}
+}
+
+func TestImageServiceFlattenedExportPreservesLiveQEMUContents(t *testing.T) {
+	const virtualSize = int64(16 << 20)
+	ctx := t.Context()
+	disks := qemuimg.NewLive()
+	rawPath := filepath.Join(t.TempDir(), "root.raw")
+	raw, err := os.OpenFile(rawPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Write([]byte("root-begin")); err != nil {
+		t.Fatal(errors.Join(err, raw.Close()))
+	}
+	if _, err := raw.Seek(virtualSize-int64(len("root-end")), 0); err != nil {
+		t.Fatal(errors.Join(err, raw.Close()))
+	}
+	if _, err := raw.Write([]byte("root-end")); err != nil {
+		t.Fatal(errors.Join(err, raw.Close()))
+	}
+	if err := raw.Sync(); err != nil {
+		t.Fatal(errors.Join(err, raw.Close()))
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rootSource := filepath.Join(t.TempDir(), "root.qcow2")
+	if err := disks.Convert(ctx, qemuimg.ConvertRequest{Source: rawPath, Destination: rootSource, Format: "qcow2"}); err != nil {
+		if errors.Is(err, qemuimg.ErrNotInstalled) {
+			t.Skip("qemu-img is not installed")
+		}
+		t.Fatal(err)
+	}
+	store := state.MustNew(t.TempDir())
+	root, err := store.PublishImage(ctx, domain.Image{
+		ID: "live-root", Tag: "live/root", DiskPath: rootSource, Format: "qcow2", Arch: "x86_64",
+		VirtualSizeBytes: virtualSize, CreatedAt: time.Unix(1, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageStorage := filepath.Dir(filepath.Dir(root.DiskPath))
+	childDirectory, err := os.MkdirTemp(imageStorage, ".flatten-live-child-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(childDirectory); err != nil {
+			t.Errorf("remove live child fixture: %v", err)
+		}
+	})
+	childSource := filepath.Join(childDirectory, "disk.qcow2")
+	canonical := filepath.Join("..", strings.TrimPrefix(root.Hash, "sha256:"), filepath.Base(root.DiskPath))
+	if err := disks.CreateOverlay(ctx, qemuimg.OverlayRequest{
+		BackingPath: canonical, BackingFormat: "qcow2", Destination: childSource, Format: "qcow2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	child, err := store.PublishImage(ctx, domain.Image{
+		ID: "live-child", Tag: "live/child", ParentHash: root.Hash, DiskPath: childSource,
+		Format: "qcow2", Arch: "x86_64", CPUModel: "host", CPUs: 2, MemoryMiB: 2048,
+		SSHUser: "ubuntu", VirtualSizeBytes: virtualSize, CreatedAt: time.Unix(2, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactPath := filepath.Join(t.TempDir(), "flattened.vmi")
+	service := NewImageService(store, nil, nil)
+	result, err := service.Export(ctx, ExportRequest{Target: child.Tag, Destination: artifactPath, Flatten: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := state.MustNew(t.TempDir())
+	importer := NewImageService(destination, nil, nil)
+	importer.newIdentifier = func() (string, error) { return "live-import", nil }
+	imported, err := importer.Import(ctx, ImportRequest{SourcePath: artifactPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := disks.Inspect(ctx, imported.DiskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.BackingFilename != "" || info.FullBackingFilename != "" || info.VirtualSizeBytes != virtualSize || info.ActualSizeBytes >= virtualSize/4 {
+		t.Fatalf("imported flattened QCOW info = %#v", info)
+	}
+	flattenedRaw := filepath.Join(t.TempDir(), "flattened.raw")
+	if err := disks.Convert(ctx, qemuimg.ConvertRequest{Source: imported.DiskPath, Destination: flattenedRaw, Format: "raw"}); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(rawPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(flattenedRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatal("flattened QCOW logical contents differ from the complete source chain")
+	}
+	if result.Image.Hash != imported.Hash || result.Image.Hash == child.Hash || imported.ParentHash != "" || imported.CPUModel != child.CPUModel || imported.SSHUser != child.SSHUser {
+		t.Fatalf("live flattened result/import = %#v/%#v", result.Image, imported)
+	}
+	assertNoFlattenedExportStorage(t, store.Dir())
+}
+
+func TestImageServiceFlattenedStreamExportUsesDerivedIdentity(t *testing.T) {
+	sourceStore, _, source, disks := newLayeredExportFixture(t)
+	exporter := NewImageService(sourceStore, nil, nil)
+	exporter.Disks = disks
+	var stream bytes.Buffer
+	result, err := exporter.Export(t.Context(), ExportRequest{Target: source.Tag, Destination: "-", Output: &stream, Flatten: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Streamed || result.Image.Hash == source.Hash || stream.Len() == 0 {
+		t.Fatalf("flattened stream result = %#v, bytes = %d", result, stream.Len())
+	}
+	assertNoFlattenedExportStorage(t, sourceStore.Dir())
+	importer := NewImageService(state.MustNew(t.TempDir()), nil, nil)
+	importer.newIdentifier = func() (string, error) { return "stream-flattened", nil }
+	imported, err := importer.Import(t.Context(), ImportRequest{SourcePath: "-", Input: bytes.NewReader(stream.Bytes())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if imported.Hash != result.Image.Hash || imported.ParentHash != "" {
+		t.Fatalf("streamed flattened import = %#v", imported)
+	}
+}
+
+func TestImageServiceFlattenFailureIsStructuredAndCleansTemporaryStorage(t *testing.T) {
+	store, _, source, disks := newLayeredExportFixture(t)
+	disks.convertErr = errors.New("simulated conversion failure")
+	service := NewImageService(store, nil, nil)
+	service.Disks = disks
+	var output bytes.Buffer
+	_, err := service.Export(t.Context(), ExportRequest{Target: source.Tag, Destination: "-", Output: &output, Flatten: true})
+	want := "image could not be flattened\n" +
+		"  image: demo/app\n" +
+		"  stage: convert image chain\n" +
+		"  hint: verify the source image chain and available temporary storage, then retry"
+	if err == nil || err.Error() != want || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
+		t.Fatalf("flatten failure = %q, want %q", err, want)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("failed flattened export wrote %d stream bytes", output.Len())
+	}
+	assertNoFlattenedExportStorage(t, store.Dir())
+}
+
+func TestImageServiceFlattenedExportPreservesExistingDestination(t *testing.T) {
+	store, _, source, disks := newLayeredExportFixture(t)
+	destination := filepath.Join(t.TempDir(), "existing.vmi")
+	if err := os.WriteFile(destination, []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := NewImageService(store, nil, nil)
+	service.Disks = disks
+	_, err := service.Export(t.Context(), ExportRequest{Target: source.Tag, Destination: destination, Flatten: true})
+	want := "image artifact destination already exists\n  image: demo/app\n  destination: " + destination + "\n  hint: choose a different destination or remove the existing file"
+	if err == nil || err.Error() != want {
+		t.Fatalf("flattened existing-destination error = %q, want %q", err, want)
+	}
+	data, readErr := os.ReadFile(destination)
+	if readErr != nil || string(data) != "preserve" {
+		t.Fatalf("existing destination = %q, %v", data, readErr)
+	}
+	assertNoFlattenedExportStorage(t, store.Dir())
+}
+
+func TestImageServiceFlattenedFileExportDoesNotPublishAfterCleanupFailure(t *testing.T) {
+	store, _, source, disks := newLayeredExportFixture(t)
+	destination := filepath.Join(t.TempDir(), "flattened.vmi")
+	service := NewImageService(store, nil, nil)
+	service.Disks = disks
+	injected := errors.New("simulated cleanup failure")
+	var removedPath string
+	removeAttempts := 0
+	service.removeAll = func(path string) error {
+		removedPath = path
+		removeAttempts++
+		removeErr := os.RemoveAll(path)
+		if removeAttempts == 1 {
+			return errors.Join(removeErr, injected)
+		}
+		return removeErr
+	}
+	_, err := service.Export(t.Context(), ExportRequest{Target: source.Tag, Destination: destination, Flatten: true})
+	want := "temporary flattened image storage could not be durably removed\n" +
+		"  expected path: " + removedPath + "\n" +
+		"  system error: simulated cleanup failure"
+	if err == nil || err.Error() != want || !errors.Is(err, injected) || !diagnostic.IsCode(err, diagnostic.CodeUnavailable) {
+		t.Fatalf("flattened cleanup failure = %q, want %q", err, want)
+	}
+	if removeAttempts != 2 {
+		t.Fatalf("flattened cleanup attempts = %d, want 2", removeAttempts)
+	}
+	if _, statErr := os.Stat(destination); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("flattened destination was published after cleanup failure: %v", statErr)
+	}
+	assertNoFlattenedExportStorage(t, store.Dir())
 }
 
 func TestImageServiceExportsAndImportsFile(t *testing.T) {

@@ -31,6 +31,7 @@ type ConvertRequest struct {
 	Source      string
 	Destination string
 	Format      string
+	Sparse      bool
 }
 
 type Info struct {
