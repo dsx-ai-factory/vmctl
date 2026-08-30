@@ -19,6 +19,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/machinespec"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"github.com/nvidia-dev/vmctl/internal/vsock"
 )
 
@@ -45,6 +46,7 @@ type StackService struct {
 }
 
 type StackServiceConfig struct {
+	VMDConfig                  vmdconfig.VMDConfig
 	ResolveUpResolved          ResolveStackUp
 	UpResolved                 ApplyResolvedStackUp
 	StopResolved               StopResolvedStack
@@ -115,6 +117,7 @@ type stackApplication struct {
 }
 
 func NewStackService(config StackServiceConfig) StackService {
+	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := stackApplication{config: config}
 	result := StackService{}
 	if config.BuildImage != nil {
@@ -183,7 +186,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	}
 	resolvedImages := make(map[string]domain.Image)
 	if request.Config.Version == vmstack.FormatVersion {
-		if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 			return plan, err
 		}
 		plan.targets, err = s.config.ResolveUpResolved(ctx, request.Config)
@@ -206,7 +209,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		if err != nil {
 			return plan, err
 		}
-		if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 			return plan, err
 		}
 	} else if request.RebuildImages {
@@ -400,7 +403,7 @@ func (s stackApplication) up(ctx context.Context, request ApplyStackUpRequest) (
 }
 
 func (s stackApplication) list(ctx context.Context, request StackListRequest) (StackListResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return StackListResponse{}, err
 	}
 	machines, err := s.config.ListMachines(ctx)
@@ -474,7 +477,7 @@ func (s stackApplication) checkMachineHealth(ctx context.Context, machine domain
 }
 
 func (s stackApplication) stop(ctx context.Context, config vmstack.Config, targets []string) (StackResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return StackResponse{}, err
 	}
 	result, err := s.config.StopResolved(ctx, config, targets)
@@ -482,7 +485,7 @@ func (s stackApplication) stop(ctx context.Context, config vmstack.Config, targe
 }
 
 func (s stackApplication) down(ctx context.Context, config vmstack.Config, options vmstack.DownOptions) (StackResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return StackResponse{}, err
 	}
 	result, err := s.config.DownResolved(ctx, config, options)

@@ -19,6 +19,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	_ "modernc.org/sqlite"
 )
 
@@ -35,6 +36,7 @@ type Store struct {
 	db        *sql.DB
 	directory *os.File
 	lock      *os.File
+	config    vmdconfig.VMDConfig
 
 	resolveSudoOwner func() (sudoOwner, bool, error)
 	chownFile        stateFileChown
@@ -48,8 +50,18 @@ type sudoOwner struct {
 	gid int
 }
 
-func New(dir string) (*Store, error) {
-	return newStore(dir, filepath.Abs)
+func New(dir string, configs ...vmdconfig.VMDConfig) (*Store, error) {
+	store, err := newStore(dir, filepath.Abs)
+	if err != nil {
+		return nil, err
+	}
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		if err := configs[0].Validate(); err != nil {
+			return nil, err
+		}
+		store.config = configs[0]
+	}
+	return store, nil
 }
 
 func newStore(dir string, absolutePath func(string) (string, error)) (*Store, error) {
@@ -63,13 +75,13 @@ func newStore(dir string, absolutePath func(string) (string, error)) (*Store, er
 		}
 		dir = absolute
 	}
-	return &Store{dir: dir}, nil
+	return &Store{dir: dir, config: vmdconfig.Default()}, nil
 }
 
 // MustNew handles construction failure by panicking. It is intended for test
 // setup where a path-resolution failure makes the test environment unusable.
-func MustNew(dir string) *Store {
-	store, err := New(dir)
+func MustNew(dir string, configs ...vmdconfig.VMDConfig) *Store {
+	store, err := New(dir, configs...)
 	if err != nil {
 		panic(err)
 	}
@@ -77,6 +89,14 @@ func MustNew(dir string) *Store {
 }
 
 func (s *Store) Dir() string { return s.dir }
+
+func (s *Store) databaseLockTimeout() time.Duration {
+	timeout := s.config.DatabaseLockTimeout
+	if timeout <= 0 {
+		timeout = vmdconfig.Default().DatabaseLockTimeout
+	}
+	return timeout
+}
 
 func (s *Store) Close() error {
 	s.accessMu.Lock()
@@ -228,7 +248,8 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 	if err := lock.Chmod(0o600); err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state lock permissions cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "expected permissions", Value: "0600"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
 	}
-	lockDeadline := time.Now().Add(5 * time.Second)
+	lockTimeout := s.databaseLockTimeout()
+	lockDeadline := time.Now().Add(lockTimeout)
 	for {
 		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
@@ -236,7 +257,7 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 			break
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(lockDeadline) {
-			return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database is busy", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "timeout", Value: "5s"}}, Hint: "wait for the other vm operation to finish and retry", Cause: err}
+			return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database is busy", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "configured timeout", Value: lockTimeout.String()}}, Hint: "wait for the other vm operation to finish and retry", Cause: err}
 		}
 		select {
 		case <-ctx.Done():
@@ -679,14 +700,15 @@ func (s *Store) withDatabaseLock(ctx context.Context, operation func() error) (r
 	if s.lock == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "state database lock is unavailable", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}}}
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	lockTimeout := s.databaseLockTimeout()
+	deadline := time.Now().Add(lockTimeout)
 	for {
 		err := syscall.Flock(int(s.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			break
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) || time.Now().After(deadline) {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database is busy", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "timeout", Value: "5s"}}, Hint: "wait for the other vm operation to finish and retry", Cause: err}
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "state database is busy", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}, {Label: "configured timeout", Value: lockTimeout.String()}}, Hint: "wait for the other vm operation to finish and retry", Cause: err}
 		}
 		timer := time.NewTimer(25 * time.Millisecond)
 		select {

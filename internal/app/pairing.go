@@ -5,14 +5,12 @@ package app
 
 import (
 	"context"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
-
-const pairRemoveTimeout = 30 * time.Second
 
 type OfferNetworkPair func(context.Context, OfferNetworkPairRequest) (OfferNetworkPairResponse, error)
 type AcceptNetworkPair func(context.Context, AcceptNetworkPairRequest) (AcceptNetworkPairResponse, error)
@@ -49,6 +47,7 @@ type PairingService struct {
 }
 
 type PairingServiceConfig struct {
+	VMDConfig         vmdconfig.VMDConfig
 	ResolveNetwork    ResolveNetworkTarget
 	ResolvePair       ResolvePair
 	OfferResolved     OfferResolvedPair
@@ -129,6 +128,7 @@ type ListPairEndpointsResponse struct {
 }
 
 func NewPairingService(config PairingServiceConfig) PairingService {
+	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := pairingApplication{config: config}
 	return PairingService{
 		Offer: service.offer, Accept: service.accept, Complete: service.complete,
@@ -236,7 +236,7 @@ func (s pairingApplication) change(ctx context.Context, target, operation string
 	opCtx := ctx
 	cancel := func() {}
 	if timeout {
-		opCtx, cancel = context.WithTimeout(ctx, pairRemoveTimeout)
+		opCtx, cancel = context.WithTimeout(ctx, s.config.VMDConfig.NetworkOperationTimeout)
 	}
 	defer cancel()
 	err = change(opCtx, pair)

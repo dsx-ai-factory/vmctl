@@ -10,6 +10,9 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 func TestFileStateRegistryPersistsSortedOwnerOnlyDirectories(t *testing.T) {
@@ -19,7 +22,7 @@ func TestFileStateRegistryPersistsSortedOwnerOnlyDirectories(t *testing.T) {
 	first := filepath.Join(root, "z-state")
 	second := filepath.Join(root, "a-state")
 	for _, directory := range []string{first, second, first} {
-		if err := registry.Register(t.Context(), directory); err != nil {
+		if err := registry.Register(t.Context(), directory, vmdconfig.Default()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -39,6 +42,44 @@ func TestFileStateRegistryPersistsSortedOwnerOnlyDirectories(t *testing.T) {
 	}
 }
 
+func TestFileStateRegistryUpdatesDirectoryConfiguration(t *testing.T) {
+	root := t.TempDir()
+	registry := &FileStateRegistry{Path: filepath.Join(root, "config", "vm", "daemon-state-dirs.json")}
+	directory := filepath.Join(root, "state")
+	config := vmdconfig.Default()
+	if err := registry.Register(t.Context(), directory, config); err != nil {
+		t.Fatal(err)
+	}
+	config.PowerRequestTimeout = 47 * time.Minute
+	if err := registry.Register(t.Context(), directory, config); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := registry.Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored != config {
+		t.Fatalf("stored configuration = %#v, want %#v", stored, config)
+	}
+}
+
+func TestFileStateRegistryReadsVersionOneWithDefaults(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "daemon-state-dirs.json")
+	directory := filepath.Join(root, "state")
+	if err := os.WriteFile(path, []byte(fmt.Sprintf("{\"version\":1,\"directories\":[%q]}\n", directory)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registry := &FileStateRegistry{Path: path}
+	config, err := registry.Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config != vmdconfig.Default() {
+		t.Fatalf("migrated configuration = %#v, want defaults", config)
+	}
+}
+
 func TestFileStateRegistrySerializesConcurrentRegistrations(t *testing.T) {
 	root := t.TempDir()
 	registry := &FileStateRegistry{Path: filepath.Join(root, "config", "vm", "daemon-state-dirs.json")}
@@ -52,7 +93,7 @@ func TestFileStateRegistrySerializesConcurrentRegistrations(t *testing.T) {
 		want = append(want, directory)
 		go func() {
 			defer registrations.Done()
-			errorsByRegistration <- registry.Register(t.Context(), directory)
+			errorsByRegistration <- registry.Register(t.Context(), directory, vmdconfig.Default())
 		}()
 	}
 	registrations.Wait()

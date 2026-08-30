@@ -10,6 +10,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/projectconfig"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	urfavecli "github.com/urfave/cli/v3"
 )
 
@@ -38,7 +39,7 @@ type actionPolicy struct {
 	allowDaemonWorker bool
 }
 
-type daemonDispatch func(context.Context, []string, string) (int, error)
+type daemonDispatch func(context.Context, []string, string, vmdconfig.VMDConfig) (int, error)
 
 func (c *CLI) localAction(action urfavecli.ActionFunc) urfavecli.ActionFunc {
 	return c.ownedAction(actionPolicy{}, action)
@@ -77,10 +78,25 @@ func (c *CLI) ownedAction(policy actionPolicy, action urfavecli.ActionFunc) urfa
 		if policy.dispatch && c.executionMode == executionClient {
 			return c.dispatchAction(ctx)
 		}
-		if err := c.initializeActionApplication(ctx, policy.application); err != nil {
+		if policy.dispatch && c.executionMode == executionLocal {
+			if _, err := c.selectedStateDirectory(); err != nil {
+				return &commandExit{code: 1, cause: err}
+			}
+		}
+		actionCtx := ctx
+		cancelAction := func() {}
+		if policy.dispatch {
+			config := c.VMDConfig
+			if config == (vmdconfig.VMDConfig{}) {
+				config = vmdconfig.Default()
+			}
+			actionCtx, cancelAction = context.WithTimeout(ctx, config.ActionTimeout)
+		}
+		defer cancelAction()
+		if err := c.initializeActionApplication(actionCtx, policy.application); err != nil {
 			return &commandExit{code: 1, cause: err}
 		}
-		return action(ctx, command)
+		return action(actionCtx, command)
 	}
 }
 
@@ -114,7 +130,7 @@ func (c *CLI) dispatchAction(ctx context.Context) error {
 	if err != nil {
 		return &commandExit{code: 1, cause: err}
 	}
-	code, err := c.daemonDispatch(ctx, c.arguments, directory)
+	code, err := c.daemonDispatch(ctx, c.arguments, directory, c.VMDConfig)
 	if err != nil {
 		if code == 0 {
 			code = 1
@@ -128,11 +144,17 @@ func (c *CLI) dispatchAction(ctx context.Context) error {
 }
 
 func (c *CLI) selectedStateDirectory() (string, error) {
+	if c.stateDirectoryResolved {
+		return c.resolvedStateDirectory, nil
+	}
 	directory := c.requestedStateDirectory
 	if directory == "" {
 		config, err := projectconfig.Discover("")
 		if err != nil {
 			return "", err
+		}
+		if c.executionMode != executionDaemonWorker && config.Path != "" {
+			c.VMDConfig = config.VMDConfig
 		}
 		directory = config.StateDir
 	}
@@ -150,7 +172,9 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 			Fields: []diagnostic.Field{{Label: "received path", Value: directory}}, Cause: err,
 		}
 	}
-	return filepath.Clean(absolute), nil
+	c.resolvedStateDirectory = filepath.Clean(absolute)
+	c.stateDirectoryResolved = true
+	return c.resolvedStateDirectory, nil
 }
 
 func (c *CLI) wrapCommandActions(command *urfavecli.Command, wrap func(urfavecli.ActionFunc) urfavecli.ActionFunc) *urfavecli.Command {

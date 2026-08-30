@@ -73,7 +73,7 @@ func (s creationService) prepare(ctx context.Context, request CreationRequest) (
 		start:              request.Start,
 	}
 	if request.Start {
-		if err := s.store.VerifyMachineImage(ctx, request.Machine); err != nil {
+		if err := s.lifecycle.verifyMachineImage(ctx, request.Machine); err != nil {
 			return creationChange{}, err
 		}
 		change.startChange = s.lifecycle.startChange(request.Machine, request.StartOptions)

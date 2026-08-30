@@ -28,6 +28,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 const unresolvedPIDQEMUHelperMode = "VM_RECOVERY_TEST_UNRESOLVED_PID_QEMU"
@@ -415,8 +416,8 @@ func TestReconcileDoesNotForgetQEMUBeforePIDPublication(t *testing.T) {
 	backend := qemubackend.NewWithClient(client)
 	startup := StartupService{
 		Registry: startupRegistry{directories: []string{stateDirectory}},
-		Open: func(directory string) (StartupRuntime, error) {
-			restartedStore, openErr := state.New(directory)
+		Open: func(directory string, config vmdconfig.VMDConfig) (StartupRuntime, error) {
+			restartedStore, openErr := state.New(directory, config)
 			if openErr != nil {
 				return StartupRuntime{}, openErr
 			}

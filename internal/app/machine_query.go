@@ -5,13 +5,10 @@ package app
 
 import (
 	"context"
-	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 )
-
-const machinePublicationTimeout = 15 * time.Second
 
 type InspectMachine func(context.Context, MachineTargetRequest) (MachineResponse, error)
 type PublishMachinePort func(context.Context, PublishMachinePortRequest) (MachinePublicationResponse, error)
@@ -50,7 +47,7 @@ type ListMachinePublicationsResponse struct {
 }
 
 func (s machineApplication) inspect(ctx context.Context, request MachineTargetRequest) (MachineResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineResponse{}, err
 	}
 	if s.config.ResolveMachine == nil {
@@ -67,10 +64,10 @@ func (s machineApplication) publish(ctx context.Context, request PublishMachineP
 	if s.config.PublishResolved == nil {
 		return MachinePublicationResponse{}, unavailableMachineOperation("publish")
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachinePublicationResponse{}, err
 	}
-	opCtx, cancel := context.WithTimeout(ctx, machinePublicationTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.PublicationTimeout)
 	defer cancel()
 	result, err := s.config.PublishResolved(opCtx, request.Target, request.Publication)
 	if err != nil {
@@ -83,10 +80,10 @@ func (s machineApplication) unpublish(ctx context.Context, request UnpublishMach
 	if s.config.UnpublishResolved == nil {
 		return MachinePublicationResponse{}, unavailableMachineOperation("unpublish")
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachinePublicationResponse{}, err
 	}
-	opCtx, cancel := context.WithTimeout(ctx, machinePublicationTimeout)
+	opCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.PublicationTimeout)
 	defer cancel()
 	result, err := s.config.UnpublishResolved(opCtx, request.HostPort)
 	if err != nil {
@@ -96,7 +93,7 @@ func (s machineApplication) unpublish(ctx context.Context, request UnpublishMach
 }
 
 func (s machineApplication) listPublications(ctx context.Context, request ListMachinePublicationsRequest) (ListMachinePublicationsResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return ListMachinePublicationsResponse{}, err
 	}
 	if s.config.ListPublicationsResolved == nil {

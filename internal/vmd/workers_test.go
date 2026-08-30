@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 func TestWorkerLedgerPrunesValidatedPriorGenerationProcessGroup(t *testing.T) {
@@ -40,8 +42,14 @@ func TestWorkerLedgerPrunesValidatedPriorGenerationProcessGroup(t *testing.T) {
 			t.Errorf("cleanup worker: %v", err)
 		}
 	}()
-	if _, err := old.Register(command); err != nil {
+	config := vmdconfig.Default()
+	config.WorkerTerminationTimeout = 47 * time.Millisecond
+	record, err := old.Register(command, config)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if record.TerminationTimeout != config.WorkerTerminationTimeout {
+		t.Fatalf("worker termination timeout = %s, want %s", record.TerminationTimeout, config.WorkerTerminationTimeout)
 	}
 
 	current := NewWorkerLedger(directory, "new-generation")

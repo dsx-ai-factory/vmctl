@@ -21,6 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type CLI struct {
@@ -32,6 +33,7 @@ type CLI struct {
 	arguments               []string
 	Stdin                   io.Reader
 	BuildInfo               buildinfo.Info
+	VMDConfig               vmdconfig.VMDConfig
 	RuntimeFactory          app.RuntimeFactory
 	application             app.Runtime
 	applicationDir          string
@@ -39,6 +41,8 @@ type CLI struct {
 	executionMode           executionMode
 	daemonDispatch          daemonDispatch
 	requestedStateDirectory string
+	resolvedStateDirectory  string
+	stateDirectoryResolved  bool
 	stateDirectorySelected  func(string) error
 }
 
@@ -48,7 +52,7 @@ func New(stdout, stderr io.Writer) *CLI {
 	return &CLI{
 		Stdin: os.Stdin, Stdout: trackedStdout, Stderr: trackedStderr,
 		stdout: trackedStdout, stderr: trackedStderr,
-		BuildInfo: buildinfo.Current(),
+		BuildInfo: buildinfo.Current(), VMDConfig: vmdconfig.Default(),
 	}
 }
 
@@ -67,6 +71,8 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	c.command = "vm"
 	c.arguments = append(c.arguments[:0], args...)
 	c.requestedStateDirectory = ""
+	c.resolvedStateDirectory = ""
+	c.stateDirectoryResolved = false
 	ctx = context.WithValue(ctx, commandNameSinkKey{}, func(command string) { c.command = command })
 	defer func() {
 		if c.applicationOpen {
@@ -104,7 +110,7 @@ func networkAnchor(ctx context.Context, args []string) int {
 }
 
 func (c *CLI) initializeState(ctx context.Context, dir string) error {
-	requested, err := state.New(dir)
+	requested, err := state.New(dir, c.VMDConfig)
 	if err != nil {
 		return err
 	}
@@ -132,7 +138,8 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 	}
 	runtime, err := c.RuntimeFactory(ctx, app.Scope{
 		StateDir: stateDir, WorkingDir: workingDir,
-		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
+		VMDConfig: c.VMDConfig,
+		Stdin:     c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
 	})
 	if err != nil {
 		return err
@@ -171,7 +178,7 @@ func (c *CLI) initializeProcessApplication(ctx context.Context) error {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
 	}
 	runtime, err := c.RuntimeFactory(ctx, app.Scope{
-		WorkingDir: workingDir, ProcessOnly: true,
+		WorkingDir: workingDir, ProcessOnly: true, VMDConfig: c.VMDConfig,
 		Stdin: c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
 	})
 	if err != nil {
@@ -515,8 +522,15 @@ func ExitCode(ctx context.Context) int {
 // ExitCodeWithRuntimeFactory executes the process arguments with an injected
 // application runtime factory.
 func ExitCodeWithRuntimeFactory(ctx context.Context, factory app.RuntimeFactory) int {
+	return ExitCodeWithRuntimeFactoryAndConfig(ctx, factory, vmdconfig.Default())
+}
+
+// ExitCodeWithRuntimeFactoryAndConfig executes one process with an immutable
+// vm daemon configuration snapshot.
+func ExitCodeWithRuntimeFactoryAndConfig(ctx context.Context, factory app.RuntimeFactory, config vmdconfig.VMDConfig) int {
 	arguments := os.Args[1:]
 	command := NewWithRuntimeFactory(os.Stdout, os.Stderr, factory)
+	command.VMDConfig = config
 	switch {
 	case os.Geteuid() == 0:
 		command.executionMode = executionLocal
@@ -524,9 +538,10 @@ func ExitCodeWithRuntimeFactory(ctx context.Context, factory app.RuntimeFactory)
 		command.executionMode = executionDaemonWorker
 	default:
 		command.executionMode = executionClient
-		command.daemonDispatch = func(dispatchCtx context.Context, dispatchArguments []string, stateDirectory string) (int, error) {
+		command.daemonDispatch = func(dispatchCtx context.Context, dispatchArguments []string, stateDirectory string, config vmdconfig.VMDConfig) (int, error) {
 			client := vmd.NewClient()
 			client.StateDirectory = stateDirectory
+			client.Config = config
 			return client.Execute(dispatchCtx, dispatchArguments, os.Stdin, os.Stdout, os.Stderr)
 		}
 	}

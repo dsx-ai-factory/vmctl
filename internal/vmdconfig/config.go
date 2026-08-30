@@ -1,0 +1,138 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package vmdconfig defines the typed configuration shared by one vm daemon
+// request. It intentionally contains compiled defaults only; configuration
+// loading and transport belong to the request boundary.
+package vmdconfig
+
+import (
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+)
+
+// VMDConfig contains the last-resort request and action ceilings and the
+// smaller budgets owned by individual daemon phases.
+//
+// The value is designed to be copied once per request. Callers must validate a
+// complete snapshot before using it; zero values never imply defaults.
+type VMDConfig struct {
+	RequestTimeout               time.Duration `json:"request_timeout"`
+	ActionTimeout                time.Duration `json:"action_timeout"`
+	ReconciliationTimeout        time.Duration `json:"reconciliation_timeout"`
+	StartupReconciliationTimeout time.Duration `json:"startup_reconciliation_timeout"`
+	ImageValidationTimeout       time.Duration `json:"image_validation_timeout"`
+	ImageBuildTimeout            time.Duration `json:"image_build_timeout"`
+	ImagePackTimeout             time.Duration `json:"image_pack_timeout"`
+	ImageUnpackTimeout           time.Duration `json:"image_unpack_timeout"`
+	ImagePullTimeout             time.Duration `json:"image_pull_timeout"`
+	ImagePushTimeout             time.Duration `json:"image_push_timeout"`
+	DiskCloneTimeout             time.Duration `json:"disk_clone_timeout"`
+	RuntimeLaunchTimeout         time.Duration `json:"runtime_launch_timeout"`
+	GracefulShutdownTimeout      time.Duration `json:"graceful_shutdown_timeout"`
+	ForcedShutdownTimeout        time.Duration `json:"forced_shutdown_timeout"`
+	RuntimeControlTimeout        time.Duration `json:"runtime_control_timeout"`
+	RuntimeObservationTimeout    time.Duration `json:"runtime_observation_timeout"`
+	NetworkOperationTimeout      time.Duration `json:"network_operation_timeout"`
+	NetworkNamespaceStopTimeout  time.Duration `json:"network_namespace_stop_timeout"`
+	DatabaseLockTimeout          time.Duration `json:"database_lock_timeout"`
+	PublicationTimeout           time.Duration `json:"publication_timeout"`
+	PowerRequestTimeout          time.Duration `json:"power_request_timeout"`
+	CleanupTimeout               time.Duration `json:"cleanup_timeout"`
+	FinalizationTimeout          time.Duration `json:"finalization_timeout"`
+	WorkerTerminationTimeout     time.Duration `json:"worker_termination_timeout"`
+}
+
+// Default returns the compiled vm daemon configuration. These defaults are
+// deliberately generous at the request boundary while retaining bounded,
+// phase-specific failure detection.
+func Default() VMDConfig {
+	return VMDConfig{
+		RequestTimeout:               24 * time.Hour,
+		ActionTimeout:                12 * time.Hour,
+		ReconciliationTimeout:        30 * time.Second,
+		StartupReconciliationTimeout: 30 * time.Second,
+		ImageValidationTimeout:       2 * time.Hour,
+		ImageBuildTimeout:            12 * time.Hour,
+		ImagePackTimeout:             2 * time.Hour,
+		ImageUnpackTimeout:           2 * time.Hour,
+		ImagePullTimeout:             2 * time.Hour,
+		ImagePushTimeout:             2 * time.Hour,
+		DiskCloneTimeout:             30 * time.Minute,
+		RuntimeLaunchTimeout:         5 * time.Minute,
+		GracefulShutdownTimeout:      5 * time.Minute,
+		ForcedShutdownTimeout:        30 * time.Second,
+		RuntimeControlTimeout:        2 * time.Minute,
+		RuntimeObservationTimeout:    30 * time.Second,
+		NetworkOperationTimeout:      2 * time.Minute,
+		NetworkNamespaceStopTimeout:  5 * time.Second,
+		DatabaseLockTimeout:          5 * time.Second,
+		PublicationTimeout:           30 * time.Second,
+		PowerRequestTimeout:          5 * time.Minute,
+		CleanupTimeout:               2 * time.Minute,
+		FinalizationTimeout:          30 * time.Second,
+		WorkerTerminationTimeout:     10 * time.Second,
+	}
+}
+
+// Validate rejects incomplete snapshots and budgets that escape their owning
+// action or request ceiling.
+func (c VMDConfig) Validate() error {
+	values := []timeoutValue{
+		{name: "request_timeout", duration: c.RequestTimeout},
+		{name: "action_timeout", duration: c.ActionTimeout},
+		{name: "reconciliation_timeout", duration: c.ReconciliationTimeout},
+		{name: "startup_reconciliation_timeout", duration: c.StartupReconciliationTimeout},
+		{name: "image_validation_timeout", duration: c.ImageValidationTimeout},
+		{name: "image_build_timeout", duration: c.ImageBuildTimeout},
+		{name: "image_pack_timeout", duration: c.ImagePackTimeout},
+		{name: "image_unpack_timeout", duration: c.ImageUnpackTimeout},
+		{name: "image_pull_timeout", duration: c.ImagePullTimeout},
+		{name: "image_push_timeout", duration: c.ImagePushTimeout},
+		{name: "disk_clone_timeout", duration: c.DiskCloneTimeout},
+		{name: "runtime_launch_timeout", duration: c.RuntimeLaunchTimeout},
+		{name: "graceful_shutdown_timeout", duration: c.GracefulShutdownTimeout},
+		{name: "forced_shutdown_timeout", duration: c.ForcedShutdownTimeout},
+		{name: "runtime_control_timeout", duration: c.RuntimeControlTimeout},
+		{name: "runtime_observation_timeout", duration: c.RuntimeObservationTimeout},
+		{name: "network_operation_timeout", duration: c.NetworkOperationTimeout},
+		{name: "network_namespace_stop_timeout", duration: c.NetworkNamespaceStopTimeout},
+		{name: "database_lock_timeout", duration: c.DatabaseLockTimeout},
+		{name: "publication_timeout", duration: c.PublicationTimeout},
+		{name: "power_request_timeout", duration: c.PowerRequestTimeout},
+		{name: "cleanup_timeout", duration: c.CleanupTimeout},
+		{name: "finalization_timeout", duration: c.FinalizationTimeout},
+		{name: "worker_termination_timeout", duration: c.WorkerTerminationTimeout},
+	}
+	for _, value := range values {
+		if value.duration <= 0 {
+			return invalidTimeout(value, "a duration greater than zero")
+		}
+	}
+	if c.ActionTimeout > c.RequestTimeout {
+		return invalidTimeout(timeoutValue{name: "action_timeout", duration: c.ActionTimeout}, "no greater than request_timeout ("+c.RequestTimeout.String()+")")
+	}
+	for _, value := range values[2:] {
+		if value.duration > c.ActionTimeout {
+			return invalidTimeout(value, "no greater than action_timeout ("+c.ActionTimeout.String()+")")
+		}
+	}
+	return nil
+}
+
+type timeoutValue struct {
+	name     string
+	duration time.Duration
+}
+
+func invalidTimeout(value timeoutValue, expected string) error {
+	return &diagnostic.Error{
+		Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
+		Fields: []diagnostic.Field{
+			{Label: "setting", Value: value.name},
+			{Label: "received timeout", Value: value.duration.String()},
+			{Label: "expected", Value: expected},
+		},
+	}
+}

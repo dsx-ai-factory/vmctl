@@ -17,6 +17,10 @@ ownership. See [lab-model.md](lab-model.md).
 
 ```yaml
 state-dir: .state
+timeouts:
+  database-lock: 30s
+  runtime-launch: 10m
+  power-request: 3m
 ```
 
 Relative `state-dir` values are resolved from the directory containing
@@ -40,5 +44,51 @@ path if a project file is invalid. Unknown keys, empty values, malformed YAML,
 and multiple YAML documents fail closed. Paths are not subject to shell or
 environment-variable expansion.
 
-`state-dir` is currently the only global setting. New global options can be
-added to this strict schema as the CLI grows.
+## Daemon timeouts
+
+The optional `timeouts` map controls daemon-owned operation ceilings. Values
+use Go duration syntax, such as `750ms`, `30s`, `10m`, or `2h`. Every value
+must be greater than zero. `action` cannot exceed `request`, and every other
+timeout cannot exceed `action`.
+
+| Setting | Default | Bounds |
+| --- | ---: | --- |
+| `request` | `24h` | One client-to-daemon request, including its worker |
+| `action` | `12h` | One daemon-owned CLI action |
+| `reconciliation` | `30s` | Runtime reconciliation within an action |
+| `startup-reconciliation` | `30s` | Startup reconciliation for one registered state directory |
+| `image-validation` | `2h` | Image-chain and artifact validation |
+| `image-build` | `12h` | Image builder execution |
+| `image-pack` | `2h` | Image archive creation |
+| `image-unpack` | `2h` | Image archive extraction |
+| `image-pull` | `2h` | Registry image pull |
+| `image-push` | `2h` | Registry image push |
+| `disk-clone` | `30m` | Machine disk cloning |
+| `runtime-launch` | `5m` | Hypervisor launch and initial runtime observation |
+| `graceful-shutdown` | `5m` | Graceful guest shutdown |
+| `forced-shutdown` | `30s` | Forced runtime shutdown |
+| `runtime-control` | `2m` | Runtime pause, resume, and stack transitions |
+| `runtime-observation` | `30s` | Hypervisor, network, and pairing observation |
+| `network-operation` | `2m` | Host network changes |
+| `network-namespace-stop` | `5s` | Confirming a network namespace anchor exited after `SIGTERM` |
+| `database-lock` | `5s` | Waiting for the state database lock |
+| `publication` | `30s` | Machine and image publication |
+| `power-request` | `5m` | One guest-originated BMC power operation |
+| `cleanup` | `2m` | Rollback and destructive cleanup |
+| `finalization` | `30s` | Durable final state updates |
+| `worker-termination` | `10s` | Confirming a recorded daemon worker exited after termination |
+
+Unspecified settings retain their compiled defaults. Setting a shorter phase
+budget does not extend its enclosing action or request.
+
+The CLI loads and validates one complete timeout snapshot before dispatch. The
+daemon validates that same versioned snapshot and passes it unchanged to the
+worker, so edits to `.vm.cfg` cannot partially change an operation already in
+flight. Each daemon-accepted dispatch also associates the snapshot with its
+state directory. Guest BMC requests and daemon-startup reconciliation use the
+most recently registered snapshot because they do not originate from a normal
+CLI request.
+
+As with `state-dir`, an explicit `--state-dir` bypasses the entire project file,
+including `timeouts`. This provides a recovery path when a project timeout is
+invalid or too restrictive.

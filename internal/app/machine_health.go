@@ -39,7 +39,7 @@ func (s machineApplication) health(ctx context.Context, request HealthMachinesRe
 			Fields: []diagnostic.Field{{Label: "received value", Value: request.Timeout.String()}, {Label: "expected", Value: "a duration greater than zero"}},
 		}
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return response, err
 	}
 	if s.config.ResolveMachine == nil {

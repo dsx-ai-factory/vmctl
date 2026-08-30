@@ -20,6 +20,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/macaddr"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type namespaceRuntime struct {
@@ -38,8 +39,8 @@ type RuntimeServices struct {
 	Pairs       *PairRuntime
 }
 
-func NewRuntimeServices(store *state.Store) RuntimeServices {
-	client := toolip.NewLive()
+func NewRuntimeServices(store *state.Store, configs ...vmdconfig.VMDConfig) RuntimeServices {
+	client := toolip.NewLive(configs...)
 	return NewRuntimeServicesWithClients(store, client, toolwireguard.NewLive(client))
 }
 

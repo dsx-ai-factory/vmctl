@@ -58,7 +58,7 @@ func (s machineApplication) logs(ctx context.Context, request MachineTargetReque
 }
 
 func (s machineApplication) shell(ctx context.Context, request MachineShellRequest) (MachineShellResponse, error) {
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineShellResponse{}, err
 	}
 	if s.config.ResolveMachine == nil || s.config.PrepareShell == nil {

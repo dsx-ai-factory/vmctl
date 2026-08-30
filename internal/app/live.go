@@ -22,18 +22,23 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"github.com/nvidia-dev/vmctl/internal/vsock"
 )
 
 // NewLiveRuntimeFactory composes the production machine application service.
-func NewLiveRuntimeFactory() RuntimeFactory {
-	qemu := qemubackend.New(defaultQEMURuntimeDir())
+func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
+	qemu := qemubackend.New(defaultQEMURuntimeDir(), config)
 	vsockDialer := vsock.Dialer{}
 	return NewRuntimeFactory(RuntimeDependencies{
 		Backend: qemu,
 		Disk:    disk.NewCloner(toolqemuimg.NewLive()),
 		Network: func(store *state.Store) NetworkRuntime {
-			services := network.NewRuntimeServices(store)
+			services := network.NewRuntimeServices(store, config)
 			return NetworkRuntime{Attachments: services.Attachments, Exports: services.Exports, Links: services.Links, Pairs: services.Pairs}
 		},
 		Reconciler: func(store *state.Store, manager network.Manager) ReconcileRuntime {
@@ -61,18 +66,19 @@ func NewLiveRuntimeFactory() RuntimeFactory {
 		},
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
-			server := vmd.NewServer(scope.Stderr)
+			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
 			startup := reconcile.StartupService{
-				Registry: server.Registry,
-				Open: func(directory string) (reconcile.StartupRuntime, error) {
+				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,
+				Registry:            server.Registry,
+				Open: func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
 					if err := validateStartupState(directory); err != nil {
 						return reconcile.StartupRuntime{}, err
 					}
-					store, err := state.New(directory)
+					store, err := state.New(directory, directoryConfig)
 					if err != nil {
 						return reconcile.StartupRuntime{}, err
 					}
-					ip := toolip.NewLive()
+					ip := toolip.NewLive(directoryConfig)
 					networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
 					machines := reconcile.New(store, networks.Attachments, qemu)
 					anchors := reconcile.AnchorReconciler{Store: store, IP: ip}

@@ -12,6 +12,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type ObservationStore interface {
@@ -47,10 +48,14 @@ type ObservationService struct {
 	Now              func() time.Time
 }
 
-func NewObservationService(store ObservationStore, runtime ExportObserver, reconciler RuntimeStateReconciler) ObservationService {
+func NewObservationService(store ObservationStore, runtime ExportObserver, reconciler RuntimeStateReconciler, configs ...vmdconfig.VMDConfig) ObservationService {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
 	return ObservationService{
 		Store: store, Runtime: runtime, Reconciler: reconciler,
-		ReconcileTimeout: 15 * time.Second, ObserveTimeout: 5 * time.Second,
+		ReconcileTimeout: config.ReconciliationTimeout, ObserveTimeout: config.RuntimeObservationTimeout,
 		NewID: identifier.New, Now: time.Now,
 	}
 }

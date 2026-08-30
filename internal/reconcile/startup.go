@@ -8,12 +8,16 @@ import (
 	"errors"
 	"fmt"
 	"time"
-)
 
-const defaultStartupDirectoryTimeout = 30 * time.Second
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+)
 
 type StateDirectoryRegistry interface {
 	Directories() ([]string, error)
+}
+
+type StateDirectoryConfigurationRegistry interface {
+	Configuration(string) (vmdconfig.VMDConfig, error)
 }
 
 type StartupRuntime struct {
@@ -21,7 +25,7 @@ type StartupRuntime struct {
 	Close     func() error
 }
 
-type StartupRuntimeFactory func(string) (StartupRuntime, error)
+type StartupRuntimeFactory func(string, vmdconfig.VMDConfig) (StartupRuntime, error)
 
 type StartupReport struct {
 	Directories int
@@ -50,15 +54,25 @@ func (s StartupService) Reconcile(ctx context.Context) (StartupReport, error) {
 		return StartupReport{}, fmt.Errorf("read startup state directory registry: %w", err)
 	}
 	report := StartupReport{Directories: len(directories)}
-	timeout := s.PerDirectoryTimeout
-	if timeout <= 0 {
-		timeout = defaultStartupDirectoryTimeout
-	}
 	for _, directory := range directories {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		runtime, openErr := s.Open(directory)
+		config := vmdconfig.Default()
+		timeout := s.PerDirectoryTimeout
+		if registry, ok := s.Registry.(StateDirectoryConfigurationRegistry); ok {
+			registered, configErr := registry.Configuration(directory)
+			if configErr != nil {
+				report.Warnings = append(report.Warnings, fmt.Errorf("read configuration for startup state directory %s: %w", directory, configErr))
+				continue
+			}
+			config = registered
+			timeout = config.StartupReconciliationTimeout
+		}
+		if timeout <= 0 {
+			timeout = vmdconfig.Default().StartupReconciliationTimeout
+		}
+		runtime, openErr := s.Open(directory, config)
 		if openErr != nil {
 			report.Warnings = append(report.Warnings, fmt.Errorf("open state directory %s for startup reconciliation: %w", directory, openErr))
 			continue

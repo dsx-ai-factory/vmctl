@@ -17,8 +17,6 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/vsock"
 )
 
-const machineRunTimeout = 2 * time.Minute
-
 type RunMachine func(context.Context, RunMachineRequest) (MachineResponse, error)
 
 type RunMachineRequest struct {
@@ -53,7 +51,7 @@ func (s machineApplication) run(ctx context.Context, request RunMachineRequest) 
 	if err != nil {
 		return MachineResponse{}, err
 	}
-	if err := reconcileRuntimeState(ctx, s.config.Reconcile); err != nil {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return MachineResponse{}, err
 	}
 	effectiveProbes := probe.Resolve(image.Probes, request.ProbeOverride)
@@ -75,7 +73,7 @@ func (s machineApplication) run(ctx context.Context, request RunMachineRequest) 
 	if err != nil {
 		return MachineResponse{}, err
 	}
-	opCtx, cancelOperation := context.WithTimeout(ctx, machineRunTimeout)
+	opCtx, cancelOperation := context.WithTimeout(ctx, s.config.VMDConfig.ActionTimeout)
 	nics, err := s.resolveNICs(opCtx, id, CreateMachineRequest{
 		Name: request.Name, Networks: request.Networks,
 		NetworkIPs: request.NetworkIPs, NetworkMACs: request.NetworkMACs,

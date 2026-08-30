@@ -14,13 +14,21 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
-const stateRegistryVersion = 1
+const (
+	legacyStateRegistryVersion = 1
+	stateRegistryVersion       = 2
+)
 
 type StateRegistry interface {
-	Register(context.Context, string) error
+	Register(context.Context, string, vmdconfig.VMDConfig) error
 	Directories() ([]string, error)
+}
+
+type StateConfigurationRegistry interface {
+	Configuration(string) (vmdconfig.VMDConfig, error)
 }
 
 type FileStateRegistry struct {
@@ -30,33 +38,60 @@ type FileStateRegistry struct {
 }
 
 type stateRegistryDocument struct {
-	Version     int      `json:"version"`
-	Directories []string `json:"directories"`
+	Version       int                 `json:"version"`
+	Directories   []string            `json:"directories,omitempty"`
+	Registrations []stateRegistration `json:"registrations,omitempty"`
+}
+
+type stateRegistration struct {
+	Directory     string                `json:"directory"`
+	Configuration configurationSnapshot `json:"configuration"`
 }
 
 func NewFileStateRegistry() *FileStateRegistry {
 	return &FileStateRegistry{UserConfigDir: os.UserConfigDir}
 }
 
-func (r *FileStateRegistry) Register(ctx context.Context, directory string) (returnErr error) {
+func (r *FileStateRegistry) Register(ctx context.Context, directory string, config vmdconfig.VMDConfig) (returnErr error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if config == (vmdconfig.VMDConfig{}) {
+		config = vmdconfig.Default()
+	}
+	if err := config.Validate(); err != nil {
+		return err
+	}
+	snapshot, err := newConfigurationSnapshot(config)
+	if err != nil {
+		return err
+	}
 	absolute, err := filepath.Abs(directory)
 	if err != nil || !filepath.IsAbs(absolute) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "daemon state directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: directory}, {Label: "expected", Value: "an absolute path"}}, Cause: err}
 	}
-	directories, err := r.directories()
+	registrations, err := r.registrations()
 	if err != nil {
 		return err
 	}
-	for _, saved := range directories {
-		if saved == absolute {
-			return nil
+	absolute = filepath.Clean(absolute)
+	changed := false
+	for index := range registrations {
+		if registrations[index].Directory == absolute {
+			if registrations[index].Configuration == snapshot {
+				return nil
+			}
+			registrations[index].Configuration = snapshot
+			changed = true
+			break
 		}
 	}
-	directories = append(directories, filepath.Clean(absolute))
-	sort.Strings(directories)
-	payload, err := json.MarshalIndent(stateRegistryDocument{Version: stateRegistryVersion, Directories: directories}, "", "  ")
+	if !changed {
+		registrations = append(registrations, stateRegistration{Directory: absolute, Configuration: snapshot})
+	}
+	sort.Slice(registrations, func(left, right int) bool {
+		return registrations[left].Directory < registrations[right].Directory
+	})
+	payload, err := json.MarshalIndent(stateRegistryDocument{Version: stateRegistryVersion, Registrations: registrations}, "", "  ")
 	if err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "daemon state registry cannot be encoded", Cause: err}
 	}
@@ -120,10 +155,37 @@ func (r *FileStateRegistry) Register(ctx context.Context, directory string) (ret
 func (r *FileStateRegistry) Directories() ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.directories()
+	registrations, err := r.registrations()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]string, 0, len(registrations))
+	for _, registration := range registrations {
+		result = append(result, registration.Directory)
+	}
+	return result, nil
 }
 
-func (r *FileStateRegistry) directories() ([]string, error) {
+func (r *FileStateRegistry) Configuration(directory string) (vmdconfig.VMDConfig, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	absolute, err := filepath.Abs(directory)
+	if err != nil {
+		return vmdconfig.VMDConfig{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "daemon state directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: directory}}, Cause: err}
+	}
+	registrations, err := r.registrations()
+	if err != nil {
+		return vmdconfig.VMDConfig{}, err
+	}
+	for _, registration := range registrations {
+		if registration.Directory == filepath.Clean(absolute) {
+			return registration.Configuration.Value, nil
+		}
+	}
+	return vmdconfig.VMDConfig{}, &diagnostic.Error{Code: diagnostic.CodeNotFound, Summary: "daemon state directory is not registered", Fields: []diagnostic.Field{{Label: "state directory", Value: filepath.Clean(absolute)}}}
+}
+
+func (r *FileStateRegistry) registrations() ([]stateRegistration, error) {
 	path, err := r.path()
 	if err != nil {
 		return nil, err
@@ -139,22 +201,38 @@ func (r *FileStateRegistry) directories() ([]string, error) {
 	if err := json.Unmarshal(payload, &document); err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "daemon state registry is invalid", Fields: []diagnostic.Field{{Label: "source", Value: path}}, Hint: "remove the registry and run one vm command for each required state directory", Cause: err}
 	}
-	if document.Version != stateRegistryVersion {
+	var registrations []stateRegistration
+	switch document.Version {
+	case legacyStateRegistryVersion:
+		defaults, snapshotErr := newConfigurationSnapshot(vmdconfig.Default())
+		if snapshotErr != nil {
+			return nil, snapshotErr
+		}
+		for _, directory := range document.Directories {
+			registrations = append(registrations, stateRegistration{Directory: directory, Configuration: defaults})
+		}
+	case stateRegistryVersion:
+		registrations = document.Registrations
+	default:
 		return nil, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "daemon state registry version does not match", Fields: []diagnostic.Field{{Label: "source", Value: path}}, Hint: "restart vm-daemon.service with the current vm executable"}
 	}
-	seen := make(map[string]struct{}, len(document.Directories))
-	result := make([]string, 0, len(document.Directories))
-	for _, directory := range document.Directories {
+	seen := make(map[string]struct{}, len(registrations))
+	result := make([]stateRegistration, 0, len(registrations))
+	for _, registration := range registrations {
+		directory := registration.Directory
 		if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
 			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "daemon state registry is invalid", Fields: []diagnostic.Field{{Label: "source", Value: path}, {Label: "invalid directory", Value: directory}}, Hint: "remove the registry and run one vm command for each required state directory"}
 		}
 		if _, duplicate := seen[directory]; duplicate {
 			continue
 		}
+		if err := registration.Configuration.validate(); err != nil {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "daemon state registry is invalid", Fields: []diagnostic.Field{{Label: "source", Value: path}, {Label: "state directory", Value: directory}}, Hint: "run one vm command for the state directory to refresh its configuration", Cause: err}
+		}
 		seen[directory] = struct{}{}
-		result = append(result, directory)
+		result = append(result, registration)
 	}
-	sort.Strings(result)
+	sort.Slice(result, func(left, right int) bool { return result[left].Directory < result[right].Directory })
 	return result, nil
 }
 

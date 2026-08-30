@@ -6,14 +6,57 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
+
+func TestStartClassifiesImageValidationTimeoutAndLeavesStateAvailable(t *testing.T) {
+	if _, err := os.Stat("/dev/zero"); err != nil {
+		t.Skipf("infinite test stream is unavailable: %v", err)
+	}
+	store := state.MustNew(t.TempDir())
+	image := domain.Image{
+		ID: "image-id", Tag: "large-layer", Hash: "sha256:image", DiskPath: "/dev/zero",
+		Managed: true, SizeBytes: 1, ContentDigest: "sha256:unreachable", CreatedAt: time.Now().UTC(),
+	}
+	if err := store.AddImage(t.Context(), image); err != nil {
+		t.Fatal(err)
+	}
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineStopped,
+		BackingImageID: image.ID, BackingImageHash: image.Hash,
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	config := vmdconfig.Default()
+	config.ImageValidationTimeout = 20 * time.Millisecond
+	service := NewMachineService(store, nil, nil, nil, config)
+	_, err := service.Start(t.Context(), machine.ID)
+	if !diagnostic.IsCode(err, diagnostic.CodeTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Start() error = %v, want classified image-validation timeout", err)
+	}
+	for _, expected := range []string{"phase: image validation", "configured timeout: 20ms"} {
+		if !strings.Contains(err.Error(), expected) {
+			t.Fatalf("Start() error = %q, want %q", err, expected)
+		}
+	}
+	if strings.Contains(err.Error(), "database unavailable") {
+		t.Fatalf("Start() misclassified image timeout as database failure: %v", err)
+	}
+	if _, err := store.Resolve(t.Context(), machine.ID); err != nil {
+		t.Fatalf("state operation after image-validation timeout = %v", err)
+	}
+}
 
 func TestTransitionRejectsStateChangeBeforeRuntimeMutation(t *testing.T) {
 	store := state.MustNew(t.TempDir())

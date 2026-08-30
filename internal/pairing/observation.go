@@ -9,11 +9,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
-)
-
-const (
-	defaultPairReconcileTimeout = 30 * time.Second
-	defaultPairObserveTimeout   = 5 * time.Second
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 type PairStatus struct {
@@ -114,7 +110,7 @@ func (s PairingService) Observe(ctx context.Context, pair domain.NetworkPair) (P
 			Runtime: domain.PairRuntimeUnknown, Detail: "pair runtime is unavailable", ObservedAt: s.now(),
 		}}, nil
 	}
-	observeContext, cancel := pairContext(ctx, s.ObserveTimeout, defaultPairObserveTimeout)
+	observeContext, cancel := pairContext(ctx, s.ObserveTimeout, vmdconfig.Default().RuntimeObservationTimeout)
 	defer cancel()
 	observation, err := s.Runtime.ObservePair(observeContext, pair)
 	return PairStatus{Configuration: pair, Runtime: observation}, err
@@ -128,7 +124,7 @@ func (s PairingService) Reconcile(ctx context.Context, target string) (PairStatu
 	if err != nil {
 		return PairStatus{}, err
 	}
-	reconcileContext, cancel := pairContext(ctx, s.ReconcileTimeout, defaultPairReconcileTimeout)
+	reconcileContext, cancel := pairContext(ctx, s.ReconcileTimeout, vmdconfig.Default().ReconciliationTimeout)
 	pair, err := s.executeReconcile(reconcileContext, change)
 	cancel()
 	if err != nil {

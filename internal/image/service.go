@@ -21,6 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/identity"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 var (
@@ -38,7 +39,7 @@ type Store interface {
 	ListImageArtifacts(context.Context) ([]domain.Image, error)
 	ResolveImage(context.Context, string) (domain.Image, error)
 	ResolveImageChain(context.Context, domain.Image) ([]domain.Image, error)
-	VerifyImage(domain.Image) error
+	VerifyImageContext(context.Context, domain.Image) error
 	PruneImageArtifacts(context.Context) ([]domain.Image, error)
 	InspectImageRemoval(context.Context, string) ([]domain.Image, []identifier.Candidate, error)
 	RemoveImageIf(context.Context, string, func([]domain.Image, []identifier.Candidate) error) ([]domain.Image, error)
@@ -74,9 +75,13 @@ type ImageService struct {
 	removeAll      func(string) error
 }
 
-func NewImageService(store Store, machines MachineDestroyer, builder Builder) ImageService {
+func NewImageService(store Store, machines MachineDestroyer, builder Builder, configs ...vmdconfig.VMDConfig) ImageService {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
 	return ImageService{
-		Store: store, Machines: machines, Builder: builder, Disks: qemuimg.NewLive(), MachineTimeout: 30 * time.Second,
+		Store: store, Machines: machines, Builder: builder, Disks: qemuimg.NewLive(), MachineTimeout: config.CleanupTimeout,
 		ensureIdentity: identity.Ensure, newIdentifier: identifier.New,
 		now: time.Now, remove: os.Remove, removeAll: os.RemoveAll,
 	}

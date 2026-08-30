@@ -15,6 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 var (
@@ -41,15 +42,18 @@ func IsAppliedTransitionContextError(err error) bool {
 	return errors.As(primary.Cause, &applied)
 }
 
-const (
-	startCleanupTimeout           = 30 * time.Second
-	transitionFinalizationTimeout = 5 * time.Second
-)
-
 type transitionService struct {
 	Store   MachineStore
 	Backend backend.VM
 	Network network.Manager
+	Config  vmdconfig.VMDConfig
+}
+
+func (s transitionService) config() vmdconfig.VMDConfig {
+	if s.Config == (vmdconfig.VMDConfig{}) {
+		return vmdconfig.Default()
+	}
+	return s.Config
 }
 
 func (s transitionService) executeStart(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
@@ -72,10 +76,17 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		}
 		machine = pending
 	}
-	runtime, err := action.DoValue(ctx, "launch machine runtime", func() (*domain.Runtime, error) {
-		return s.Backend.Start(ctx, machine, attachment, change.startOptions)
+	launchCtx, cancelLaunch := context.WithCancelCause(ctx)
+	launchTimer := time.AfterFunc(s.config().RuntimeLaunchTimeout, func() {
+		cancelLaunch(context.DeadlineExceeded)
 	})
+	runtime, err := action.DoValue(launchCtx, "launch machine runtime", func() (*domain.Runtime, error) {
+		return s.Backend.Start(launchCtx, machine, attachment, change.startOptions)
+	})
+	launchTimer.Stop()
+	err = s.phaseTimeout(ctx, launchCtx, machine.Name, "runtime launch", s.config().RuntimeLaunchTimeout, err)
 	if err != nil {
+		cancelLaunch(context.Canceled)
 		if pendingRuntime == nil {
 			return domain.Machine{}, s.releaseFailedStartNetwork(ctx, machine, attachment, change.prepareNetwork, err)
 		}
@@ -106,7 +117,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		}
 		machine.Runtime = runtime
 		machine.State = domain.MachineRunning
-		cleanupCtx, cancelCleanup := startCleanupContext(ctx)
+		cleanupCtx, cancelCleanup := s.startCleanupContext(ctx)
 		defer cancelCleanup()
 		stopErr := s.Backend.Stop(cleanupCtx, machine)
 		var releaseErr error
@@ -174,7 +185,7 @@ func (s transitionService) savePendingRuntime(ctx context.Context, change transi
 }
 
 func (s transitionService) cleanupFailedPendingStart(ctx context.Context, machine domain.Machine, attachment domain.NetworkAttachment, prepareNetwork bool, prepared, returned *domain.Runtime, primary error) error {
-	cleanupCtx, cancelCleanup := startCleanupContext(ctx)
+	cleanupCtx, cancelCleanup := s.startCleanupContext(ctx)
 	defer cancelCleanup()
 	if returned == nil {
 		pending := machine
@@ -257,7 +268,7 @@ func (s transitionService) releaseFailedStartNetwork(ctx context.Context, machin
 	if !prepared {
 		return primary
 	}
-	cleanupCtx, cancelCleanup := startCleanupContext(ctx)
+	cleanupCtx, cancelCleanup := s.startCleanupContext(ctx)
 	defer cancelCleanup()
 	releaseErr := s.Network.Release(cleanupCtx, attachment)
 	if releaseErr == nil {
@@ -266,12 +277,12 @@ func (s transitionService) releaseFailedStartNetwork(ctx context.Context, machin
 	return runtimeDisagreement(machine.Name, "start", "stopped", "partially prepared", primary, releaseErr)
 }
 
-func startCleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), startCleanupTimeout)
+func (s transitionService) startCleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), s.config().CleanupTimeout)
 }
 
-func transitionFinalizationContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), transitionFinalizationTimeout)
+func (s transitionService) transitionFinalizationContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), s.config().FinalizationTimeout)
 }
 
 func startStateApplied(machine domain.Machine, change transitionChange, runtime *domain.Runtime) bool {
@@ -289,13 +300,16 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 		}
 		resumed = true
 	}
-	if err := s.Backend.Stop(ctx, machine); err != nil {
+	stopCtx, cancelStop := context.WithTimeout(ctx, s.config().GracefulShutdownTimeout)
+	stopErr := s.Backend.Stop(stopCtx, machine)
+	cancelStop()
+	if err := s.phaseTimeout(ctx, stopCtx, machine.Name, "graceful shutdown", s.config().GracefulShutdownTimeout, stopErr); err != nil {
 		if resumed {
 			return domain.Machine{}, runtimeDisagreement(machine.Name, "stop", "frozen", "running", err)
 		}
 		return domain.Machine{}, err
 	}
-	finalizeCtx, cancelFinalize := transitionFinalizationContext(ctx)
+	finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 	defer cancelFinalize()
 	if change.releaseNetwork && machine.Runtime != nil {
 		attachment := runtimeAttachment(machine.Runtime)
@@ -367,10 +381,13 @@ func withContextError(err error, ctx context.Context) error {
 }
 
 func (s transitionService) executeKill(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
-	if err := s.Backend.Kill(ctx, machine); err != nil {
+	killCtx, cancelKill := context.WithTimeout(ctx, s.config().ForcedShutdownTimeout)
+	killErr := s.Backend.Kill(killCtx, machine)
+	cancelKill()
+	if err := s.phaseTimeout(ctx, killCtx, machine.Name, "forced shutdown", s.config().ForcedShutdownTimeout, killErr); err != nil {
 		return domain.Machine{}, err
 	}
-	finalizeCtx, cancelFinalize := transitionFinalizationContext(ctx)
+	finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 	defer cancelFinalize()
 	if change.releaseNetwork && machine.Runtime != nil {
 		attachment := runtimeAttachment(machine.Runtime)
@@ -409,10 +426,13 @@ func runtimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {
 }
 
 func (s transitionService) executeFreeze(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
-	if err := s.Backend.Freeze(ctx, machine); err != nil {
+	controlCtx, cancelControl := context.WithTimeout(ctx, s.config().RuntimeControlTimeout)
+	controlErr := s.Backend.Freeze(controlCtx, machine)
+	cancelControl()
+	if err := s.phaseTimeout(ctx, controlCtx, machine.Name, "runtime control", s.config().RuntimeControlTimeout, controlErr); err != nil {
 		return domain.Machine{}, err
 	}
-	finalizeCtx, cancelFinalize := transitionFinalizationContext(ctx)
+	finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 	defer cancelFinalize()
 	updated, err := s.Store.Update(finalizeCtx, machine.ID, func(current *domain.Machine) error {
 		if current.State != change.target.CurrentState {
@@ -433,10 +453,13 @@ func (s transitionService) executeFreeze(ctx context.Context, change transitionC
 }
 
 func (s transitionService) executeUnfreeze(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
-	if err := s.Backend.Unfreeze(ctx, machine); err != nil {
+	controlCtx, cancelControl := context.WithTimeout(ctx, s.config().RuntimeControlTimeout)
+	controlErr := s.Backend.Unfreeze(controlCtx, machine)
+	cancelControl()
+	if err := s.phaseTimeout(ctx, controlCtx, machine.Name, "runtime control", s.config().RuntimeControlTimeout, controlErr); err != nil {
 		return domain.Machine{}, err
 	}
-	finalizeCtx, cancelFinalize := transitionFinalizationContext(ctx)
+	finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 	defer cancelFinalize()
 	updated, err := s.Store.Update(finalizeCtx, machine.ID, func(current *domain.Machine) error {
 		if current.State != change.target.CurrentState {

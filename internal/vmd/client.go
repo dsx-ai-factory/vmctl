@@ -15,21 +15,30 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"golang.org/x/sys/unix"
 )
 
 type Client struct {
 	SocketPath     string
 	StateDirectory string
+	Config         vmdconfig.VMDConfig
 	Getwd          func() (string, error)
 	Environ        func() []string
 }
 
 func NewClient() *Client {
-	return &Client{Getwd: os.Getwd, Environ: os.Environ}
+	return &Client{Config: vmdconfig.Default(), Getwd: os.Getwd, Environ: os.Environ}
 }
 
 func (c *Client) Execute(ctx context.Context, arguments []string, stdin, stdout, stderr *os.File) (exitCode int, returnErr error) {
+	snapshot, err := newConfigurationSnapshot(c.Config)
+	if err != nil {
+		return 1, err
+	}
+	requestCtx, cancelRequest := context.WithTimeout(ctx, snapshot.Value.RequestTimeout)
+	defer cancelRequest()
+	ctx = requestCtx
 	socketPath := c.SocketPath
 	if socketPath == "" {
 		var err error
@@ -42,7 +51,7 @@ func (c *Client) Execute(ctx context.Context, arguments []string, stdin, stdout,
 	if err != nil {
 		return 1, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "command working directory cannot be determined", Cause: err}
 	}
-	payload, err := json.Marshal(request{Version: protocolVersion, Arguments: arguments, Directory: directory, Environment: c.environment(), StateDir: c.StateDirectory})
+	payload, err := json.Marshal(request{Version: protocolVersion, Arguments: arguments, Directory: directory, Environment: c.environment(), StateDir: c.StateDirectory, Configuration: snapshot})
 	if err != nil {
 		return 1, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "vm daemon request cannot be encoded", Cause: err}
 	}

@@ -1,0 +1,73 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package vmdconfig
+
+import (
+	"testing"
+	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+)
+
+func TestDefaultIsValidAndComplete(t *testing.T) {
+	config := Default()
+	if err := config.Validate(); err != nil {
+		t.Fatalf("Default().Validate() error = %v", err)
+	}
+	if config.RequestTimeout != 24*time.Hour {
+		t.Fatalf("RequestTimeout = %s, want 24h", config.RequestTimeout)
+	}
+	if config.ActionTimeout != 12*time.Hour {
+		t.Fatalf("ActionTimeout = %s, want 12h", config.ActionTimeout)
+	}
+	if config.ImageValidationTimeout != 2*time.Hour {
+		t.Fatalf("ImageValidationTimeout = %s, want 2h", config.ImageValidationTimeout)
+	}
+	if config.RuntimeLaunchTimeout != 5*time.Minute {
+		t.Fatalf("RuntimeLaunchTimeout = %s, want 5m", config.RuntimeLaunchTimeout)
+	}
+	if config.PowerRequestTimeout != 5*time.Minute {
+		t.Fatalf("PowerRequestTimeout = %s, want 5m", config.PowerRequestTimeout)
+	}
+}
+
+func TestValidateRejectsNonPositiveTimeout(t *testing.T) {
+	config := Default()
+	config.ImageValidationTimeout = 0
+	err := config.Validate()
+	if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) {
+		t.Fatalf("Validate() error = %v, want invalid input", err)
+	}
+	want := "vm daemon configuration is invalid\n" +
+		"  setting: image_validation_timeout\n" +
+		"  received timeout: 0s\n" +
+		"  expected: a duration greater than zero"
+	if err.Error() != want {
+		t.Fatalf("Validate() error = %q, want %q", err, want)
+	}
+}
+
+func TestValidateRejectsActionLongerThanRequest(t *testing.T) {
+	config := Default()
+	config.ActionTimeout = config.RequestTimeout + time.Second
+	want := "vm daemon configuration is invalid\n" +
+		"  setting: action_timeout\n" +
+		"  received timeout: 24h0m1s\n" +
+		"  expected: no greater than request_timeout (24h0m0s)"
+	if err := config.Validate(); err == nil || err.Error() != want {
+		t.Fatalf("Validate() error = %q, want %q", err, want)
+	}
+}
+
+func TestValidateRejectsPhaseLongerThanAction(t *testing.T) {
+	config := Default()
+	config.ImageBuildTimeout = config.ActionTimeout + time.Second
+	want := "vm daemon configuration is invalid\n" +
+		"  setting: image_build_timeout\n" +
+		"  received timeout: 12h0m1s\n" +
+		"  expected: no greater than action_timeout (12h0m0s)"
+	if err := config.Validate(); err == nil || err.Error() != want {
+		t.Fatalf("Validate() error = %q, want %q", err, want)
+	}
+}

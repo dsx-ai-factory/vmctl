@@ -17,34 +17,41 @@ import (
 	"time"
 
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 const workerRecordVersion = 1
 
 type workerRecord struct {
-	Version      int    `json:"version"`
-	Generation   string `json:"generation"`
-	PID          int    `json:"pid"`
-	ProcessGroup int    `json:"process_group"`
-	StartTime    uint64 `json:"start_time"`
-	HostBootID   string `json:"host_boot_id"`
-	Executable   string `json:"executable"`
-	path         string
+	Version            int           `json:"version"`
+	Generation         string        `json:"generation"`
+	PID                int           `json:"pid"`
+	ProcessGroup       int           `json:"process_group"`
+	StartTime          uint64        `json:"start_time"`
+	HostBootID         string        `json:"host_boot_id"`
+	Executable         string        `json:"executable"`
+	TerminationTimeout time.Duration `json:"termination_timeout,omitempty"`
+	path               string
 }
 
 type WorkerLedger struct {
-	Directory  string
-	Generation string
-	Inspector  runtimeprocess.Inspector
-	ReadFile   func(string) ([]byte, error)
-	Readlink   func(string) (string, error)
-	Getpgid    func(int) (int, error)
-	Kill       func(int, syscall.Signal) error
+	Directory          string
+	Generation         string
+	TerminationTimeout time.Duration
+	Inspector          runtimeprocess.Inspector
+	ReadFile           func(string) ([]byte, error)
+	Readlink           func(string) (string, error)
+	Getpgid            func(int) (int, error)
+	Kill               func(int, syscall.Signal) error
 }
 
-func NewWorkerLedger(directory, generation string) *WorkerLedger {
+func NewWorkerLedger(directory, generation string, configs ...vmdconfig.VMDConfig) *WorkerLedger {
+	config := vmdconfig.Default()
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		config = configs[0]
+	}
 	return &WorkerLedger{
-		Directory: directory, Generation: generation, Inspector: runtimeprocess.Live(),
+		Directory: directory, Generation: generation, TerminationTimeout: config.WorkerTerminationTimeout, Inspector: runtimeprocess.Live(),
 		ReadFile: os.ReadFile, Readlink: os.Readlink, Getpgid: syscall.Getpgid, Kill: syscall.Kill,
 	}
 }
@@ -108,7 +115,7 @@ func (l *WorkerLedger) Prepare(ctx context.Context) ([]error, error) {
 	return warnings, nil
 }
 
-func (l *WorkerLedger) Register(command *exec.Cmd) (_ workerRecord, returnErr error) {
+func (l *WorkerLedger) Register(command *exec.Cmd, configs ...vmdconfig.VMDConfig) (_ workerRecord, returnErr error) {
 	if command == nil || command.Process == nil {
 		return workerRecord{}, errors.New("command worker process is unavailable")
 	}
@@ -137,6 +144,12 @@ func (l *WorkerLedger) Register(command *exec.Cmd) (_ workerRecord, returnErr er
 	record := workerRecord{
 		Version: workerRecordVersion, Generation: l.Generation, PID: pid, ProcessGroup: pgid,
 		StartTime: identity.StartTime, HostBootID: identity.HostBootID, Executable: executable,
+	}
+	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
+		if err := configs[0].Validate(); err != nil {
+			return workerRecord{}, err
+		}
+		record.TerminationTimeout = configs[0].WorkerTerminationTimeout
 	}
 	payload, err := json.Marshal(record)
 	if err != nil {
@@ -256,7 +269,14 @@ func (l *WorkerLedger) stop(ctx context.Context, record workerRecord) error {
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	timeout := time.NewTimer(5 * time.Second)
+	terminationTimeout := record.TerminationTimeout
+	if terminationTimeout <= 0 {
+		terminationTimeout = l.TerminationTimeout
+	}
+	if terminationTimeout <= 0 {
+		terminationTimeout = vmdconfig.Default().WorkerTerminationTimeout
+	}
+	timeout := time.NewTimer(terminationTimeout)
 	defer timeout.Stop()
 	for {
 		matched, _, err := l.inspector().Match(runtimeprocess.Identity{PID: record.PID, StartTime: record.StartTime, HostBootID: record.HostBootID})
