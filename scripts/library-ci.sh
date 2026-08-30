@@ -162,6 +162,14 @@ image_fingerprint() {
       "$LIBRARY_DIR"/network/*/build) append_tree_files files "$LIBRARY_DIR/runtime" ;;
     esac
   fi
+  if [[ "$image" == nico-lab ]]; then
+    # library/nico-lab consumes these build inputs outside its declared qcow
+    # parent. Keep this narrow bridge until the catalog can model generic
+    # non-parent artifacts and their source inputs directly.
+    append_image_tree_files files "$LIBRARY_DIR/bmc/bmc-mock"
+    value=$(image_fingerprint dpu) || return
+    values+=("artifact:library/dpu:$value")
+  fi
   append_shared_image_files files || return
   while IFS= read -r value; do
     [[ -n "$value" ]] && values+=("$value")

@@ -13,6 +13,9 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 VM_STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
+. "$example_dir/select-instances.sh"
+nico_local_select_instances
+export NICO_LOCAL_DPU_NUMBERS
 
 cleanup() {
   status=$?
@@ -28,7 +31,8 @@ trap cleanup EXIT INT TERM
 
 VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/run.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-agents.sh"
-VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-power-control.sh" 1 dpu
+VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-power-control.sh" \
+  "$NICO_LOCAL_FIRST_DPU_NUMBER" dpu
 VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-control-plane-restart.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-agents.sh"
 

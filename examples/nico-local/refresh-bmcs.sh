@@ -8,6 +8,13 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
+. "$example_dir/select-instances.sh"
+nico_local_select_instances
+
+command -v jq >/dev/null 2>&1 || {
+  echo "refreshing NICo BMCs requires jq" >&2
+  exit 1
+}
 
 # Both host and DPU BMCs share nico-local/bmc. Scope teardown to those six
 # machines. The scoped up manifest must also declare their power targets, so
@@ -18,19 +25,16 @@ up_manifest=$(mktemp "${TMPDIR:-/tmp}/nico-local-bmc-up.XXXXXX.json")
 target_inspections=$(mktemp "${TMPDIR:-/tmp}/nico-local-bmc-targets.XXXXXX.json")
 trap 'rm -f "$down_manifest" "$up_manifest" "$target_inspections"' EXIT HUP INT TERM
 printf '%s\n' 'name: nico-local' 'vms:' >"$down_manifest"
-for number in 1 2 3; do
+for number in $NICO_LOCAL_DPU_NUMBERS; do
   printf '  nico-local-host-bmc-%s:\n    image: nico-local/bmc\n' "$number" >>"$down_manifest"
   printf '  nico-local-dpu-bmc-%s:\n    image: nico-local/bmc\n' "$number" >>"$down_manifest"
   "$VM_BIN" --state-dir "$STATE_DIR" inspect "nico-local-host-$number" >>"$target_inspections"
   "$VM_BIN" --state-dir "$STATE_DIR" inspect "nico-local-dpu-$number" >>"$target_inspections"
 done
 
-command -v jq >/dev/null 2>&1 || {
-  echo "refreshing NICo BMCs requires jq" >&2
-  exit 1
-}
+selected_json=$(printf '%s\n' $NICO_LOCAL_DPU_NUMBERS | jq -s 'map(tonumber)')
 
-jq -s '
+jq -s --argjson selected "$selected_json" '
   def target_config:
     {
       image: .image,
@@ -60,9 +64,9 @@ jq -s '
 
   (reduce .[] as $machine ({};
     .[$machine.name] = ($machine | target_config))) as $targets |
-  reduce range(1; 4) as $number (
+  reduce $selected[] as $number (
     {version: "0.1", name: "nico-local", vms: $targets};
-    (["01", "02", "03"][$number - 1]) as $octet |
+    (($number | tostring) | if length == 1 then "0" + . else . end) as $octet |
     .vms["nico-local-host-bmc-\($number)"] = {
       image: "nico-local/bmc",
       smbios: {
@@ -102,4 +106,4 @@ jq -s '
 "$VM_BIN" --state-dir "$STATE_DIR" stack up -f "$up_manifest"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" "$example_dir/start-power-controller.sh"
 
-echo "refreshed six BMCs; host and DPU-agent VMs remained running"
+echo "refreshed BMCs for selected systems $NICO_LOCAL_DPU_NUMBERS; host and DPU-agent VMs remained running"

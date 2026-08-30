@@ -144,7 +144,10 @@ All four NICo stages are ordinary catalog-published images. Until the build
 graph can express non-parent artifacts, the lab build-input hook resolves the
 current immutable `library/dpu` artifact, builds the site-specific behavioral
 child beside the official recipe, and exports that child as the generated VMI
-consumed by `library/nico-lab`.
+consumed by `library/nico-lab`. Its temporary fingerprint bridge includes the
+full `library/dpu` fingerprint and the external BMC mock source and patch inputs
+so either dependency invalidates the lab image even though neither is its qcow
+parent.
 
 The final image assigns 8 vCPUs, 16 GiB of memory, and a sparse 220 GiB disk.
 On first runtime boot it reads the admin and fabric MACs, admin address, and

@@ -3,8 +3,8 @@
 
 [Unit]
 Description=Real NICo forge DHCP server (QEMU lab)
-After=network-online.target nico-hardware-shim.service
-Requires=nico-hardware-shim.service
+After=network-online.target nico-hardware-shim.service vm-nico-container-storage-reset.service
+Requires=nico-hardware-shim.service vm-nico-container-storage-reset.service
 Before=vm-nico-dpu-agent.service
 
 [Service]

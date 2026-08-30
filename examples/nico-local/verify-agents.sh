@@ -9,6 +9,8 @@ repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 WAIT_SECONDS=${NICO_LOCAL_AGENT_WAIT_SECONDS:-1200}
+. "$example_dir/select-instances.sh"
+nico_local_select_instances
 
 guest_status() {
   machine=$1
@@ -19,7 +21,7 @@ guest_status() {
     systemctl is-active --quiet vm-nico-dpu-scout.service
     systemctl is-active --quiet vm-nico-dpu-agent.service
     test ! -e /usr/local/bin/nico-dpu-bootstrap
-    test -x /opt/forge/forge-scout
+    sudo -n test -x /opt/forge/forge-scout
     test -f /var/lib/vm-nico-scout/completed
     ! systemctl cat nico-dpu-bootstrap.service >/dev/null 2>&1
     ! systemctl cat vm-nico-scout.service >/dev/null 2>&1
@@ -33,7 +35,7 @@ guest_status() {
   '
 }
 
-for number in 1 2 3; do
+for number in $NICO_LOCAL_DPU_NUMBERS; do
   machine="nico-local-dpu-$number"
   deadline=$(( $(date +%s) + WAIT_SECONDS ))
   while :; do
@@ -52,4 +54,4 @@ for number in 1 2 3; do
   done
 done
 
-echo "all three PXE-installed behavioral DPUs completed real Scout discovery and run enrolled dpu-agent containers"
+echo "selected PXE-installed behavioral DPUs completed real Scout discovery and run enrolled dpu-agent containers: $NICO_LOCAL_DPU_NUMBERS"

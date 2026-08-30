@@ -19,6 +19,28 @@ fi
 api_root=${NICO_REST_URL:-http://127.0.0.1:18388/v2/org/ncx/nico}
 site_name=${NICO_SITE_NAME:-nico-local-dns-lab}
 curl_args="--connect-timeout 5 --max-time 30"
+dpu_numbers=${NICO_LOCAL_DPU_NUMBERS:-1}
+selected_numbers=
+for number in $dpu_numbers; do
+  case "$number" in
+    1|2|3) ;;
+    *)
+      echo "NICO_LOCAL_DPU_NUMBERS accepts only space-separated DPU numbers 1, 2, and 3" >&2
+      exit 2
+      ;;
+  esac
+  case " $selected_numbers " in
+    *" $number "*)
+      echo "NICO_LOCAL_DPU_NUMBERS must not contain duplicate DPU number $number" >&2
+      exit 2
+      ;;
+  esac
+  selected_numbers="${selected_numbers:+$selected_numbers }$number"
+done
+[ -n "$selected_numbers" ] || {
+  echo "NICO_LOCAL_DPU_NUMBERS must select at least one DPU number" >&2
+  exit 2
+}
 
 api() {
   method=$1
@@ -52,7 +74,7 @@ sites=$(api GET '/site?pageSize=100')
 site_id=$(printf '%s' "$sites" | jq -er --arg name "$site_name" '.[] | select(.name == $name) | .id' | head -n1)
 
 expected=$(api GET "/expected-machine?siteId=$site_id&pageSize=100")
-for number in 1 2 3; do
+for number in $selected_numbers; do
   host_bmc_mac=$(printf '02:00:00:%02d:00:04' "$number")
   if printf '%s' "$expected" | jq -e --arg mac "$host_bmc_mac" 'any(.[]; (.bmcMacAddress | ascii_downcase) == ($mac | ascii_downcase))' >/dev/null; then
     continue
@@ -65,4 +87,4 @@ for number in 1 2 3; do
   api POST /expected-machine "$request" >/dev/null
 done
 
-echo "registered three Expected Machines for site $site_name ($site_id)"
+echo "registered Expected Machines $selected_numbers for site $site_name ($site_id)"

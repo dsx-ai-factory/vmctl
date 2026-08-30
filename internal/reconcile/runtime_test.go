@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -94,6 +95,35 @@ func TestReconcileStopsStaleMachinesAndCleansRuntime(t *testing.T) {
 	alive, err := store.Resolve(t.Context(), "alive")
 	if err != nil || alive.State != domain.MachineRunning || alive.Runtime == nil {
 		t.Fatalf("alive = %#v, %v", alive, err)
+	}
+}
+
+func TestReconcileTreatsRecycledRuntimePIDAsStale(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "machine", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			PIDFile: "/runtime/qemu.pid", PID: 4242, ProcessStartTime: 91, HostBootID: "host-boot",
+			NICs: []domain.RuntimeNIC{{Tap: "vmtnode"}},
+		},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	network := &recordingNetwork{}
+	reconciler := New(store, network, identityObserver{err: &toolqemu.ProcessIdentityError{
+		SavedPID: machine.Runtime.PID, SavedStartTime: machine.Runtime.ProcessStartTime, SavedHostBootID: machine.Runtime.HostBootID,
+		ObservedPID: machine.Runtime.PID, ObservedStartTime: machine.Runtime.ProcessStartTime + 1, ObservedHostBootID: machine.Runtime.HostBootID,
+	}})
+	if err := reconciler.Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(network.released) != 1 || len(network.released[0].NICs) != 1 || network.released[0].NICs[0].Tap != "vmtnode" {
+		t.Fatalf("released = %#v", network.released)
+	}
+	current, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil || current.State != domain.MachineStopped || current.Runtime != nil {
+		t.Fatalf("reconciled machine = %#v, %v", current, err)
 	}
 }
 

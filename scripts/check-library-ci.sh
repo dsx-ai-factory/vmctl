@@ -54,6 +54,16 @@ for relative in \
     library/network/dhcp/first-boot.sh \
     library/network/dhcp/build/Image.pkr.hcl \
     library/dpu/build/Image.pkr.hcl \
+    library/nico/control-plane/build/Image.pkr.hcl \
+    library/nico/lab/build/Image.pkr.hcl \
+    library/nico/lab/provision-lab.sh \
+    library/bmc/bmc-mock/build.sh \
+    library/bmc/bmc-mock/source.env \
+    library/bmc/bmc-mock/configurable-dpu-firmware.patch \
+    library/nico/control-plane/tests/microk8s/vm.yaml \
+    library/nico/control-plane/tests/microk8s/test.sh \
+    library/nico/lab/tests/artifacts/vm.yaml \
+    library/nico/lab/tests/artifacts/test.sh \
     library/network/dhcp/tests/leases/vm.yaml \
     library/network/dhcp/tests/leases/test.sh \
     library/dpu/tests/services/vm.yaml \
@@ -81,6 +91,14 @@ images:
     source: dpu/build
     parent: ubuntu-26.04-arm64
     test: dpu/services
+  nico:
+    source: nico/control-plane/build
+    parent: ubuntu-26.04-amd64
+    test: nico/control-plane/microk8s
+  nico-lab:
+    source: nico/lab/build
+    parent: nico
+    test: nico/lab/artifacts
 tests:
   roots/ubuntu-26.04-amd64/boots:
     source: roots/ubuntu-26.04-amd64/tests/boots
@@ -93,7 +111,13 @@ tests:
     images: [ubuntu-26.04-amd64, dhcp]
   dpu/services:
     source: dpu/tests/services
-    images: [dpu]'
+    images: [dpu]
+  nico/control-plane/microk8s:
+    source: nico/control-plane/tests/microk8s
+    images: [nico]
+  nico/lab/artifacts:
+    source: nico/lab/tests/artifacts
+    images: [nico-lab]'
 install -d -m 0755 "$fixture/scripts" "$fixture/integration/scripts"
 cp "$REPOSITORY_DIR/scripts/library-ci.sh" "$fixture/scripts/library-ci.sh"
 cp "$REPOSITORY_DIR/integration/scripts/library-reference.sh" \
@@ -186,6 +210,26 @@ printf 'changed builder\n' >> "$fixture/integration/scripts/build-library.sh"
   || fail 'a shared-builder change did not alter an AMD64 image fingerprint'
 [[ "$(fingerprint image-fingerprint dpu)" != "$dpu_before_builder" ]] \
   || fail 'a shared-builder change did not alter an ARM image fingerprint'
+
+nico_before_supplemental=$(fingerprint image-fingerprint nico)
+nico_lab_before_repair=$(fingerprint image-fingerprint nico-lab)
+printf 'changed portable-boot repair\n' >> "$fixture/library/nico/lab/provision-lab.sh"
+[[ "$(fingerprint image-fingerprint nico-lab)" != "$nico_lab_before_repair" ]] \
+  || fail 'a NICo lab boot-repair change did not alter the NICo lab fingerprint'
+
+nico_lab_before_dpu=$(fingerprint image-fingerprint nico-lab)
+printf 'changed DPU artifact\n' >> "$fixture/library/dpu/build/Image.pkr.hcl"
+[[ "$(fingerprint image-fingerprint nico)" == "$nico_before_supplemental" ]] \
+  || fail 'a DPU artifact change altered the NICo parent fingerprint'
+[[ "$(fingerprint image-fingerprint nico-lab)" != "$nico_lab_before_dpu" ]] \
+  || fail 'a DPU artifact change did not alter the NICo lab fingerprint'
+
+nico_lab_before_bmc=$(fingerprint image-fingerprint nico-lab)
+printf 'changed BMC build input\n' >> "$fixture/library/bmc/bmc-mock/configurable-dpu-firmware.patch"
+[[ "$(fingerprint image-fingerprint nico)" == "$nico_before_supplemental" ]] \
+  || fail 'a BMC build-input change altered the NICo parent fingerprint'
+[[ "$(fingerprint image-fingerprint nico-lab)" != "$nico_lab_before_bmc" ]] \
+  || fail 'a BMC build-input change did not alter the NICo lab fingerprint'
 
 write_fixture_file fake-bin/docker $'#!/usr/bin/env bash\ncase "${FAKE_DOCKER_MODE:?}" in\n  found) printf "Name: fixture\\nDigest: sha256:%064d\\n" 0 ;;\n  missing) printf "manifest unknown: not found\\n" >&2; exit 1 ;;\n  failed) printf "registry authorization failed\\n" >&2; exit 17 ;;\nesac'
 chmod +x "$fixture/fake-bin/docker"

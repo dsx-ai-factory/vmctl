@@ -5,6 +5,7 @@ package reconcile
 
 import (
 	"context"
+	"errors"
 
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -83,7 +84,11 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 			isAlive, aliveErr = r.Observer.Alive(ctx, machine)
 		}
 		if aliveErr != nil {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime could not be inspected during reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: aliveErr}
+			var identityMismatch *toolqemu.ProcessIdentityError
+			if !errors.As(aliveErr, &identityMismatch) {
+				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime could not be inspected during reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: aliveErr}
+			}
+			isAlive = false
 		}
 		if isAlive {
 			if r.Identity != nil && !identity.Complete() {

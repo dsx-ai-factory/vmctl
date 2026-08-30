@@ -13,9 +13,9 @@ cloud-init status --wait
   deployment/nico-rest-api -n nico-rest --timeout=15m
 
 test -s /tmp/nico-local-dpu-image.vmi
-/usr/local/libexec/nico-local-build-pxe-artifacts \
+NICO_LOCAL_PXE_CONSUME_INPUT=1 \
+  /usr/local/libexec/nico-local-build-pxe-artifacts \
   /tmp/nico-local-dpu-image.vmi
-rm -f /tmp/nico-local-dpu-image.vmi
 
 docker system prune --all --force --volumes
 rm -rf /var/cache/nico-local-mkosi

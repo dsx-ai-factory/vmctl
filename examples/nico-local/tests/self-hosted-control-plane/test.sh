@@ -27,7 +27,11 @@ lab_dir=$repo_root/library/nico/lab
 
 for script in \
   guest-kubectl.sh \
+  pxe-boot-dpus.sh \
+  refresh-bmcs.sh \
+  render-selected-stack.sh \
   run.sh \
+  select-instances.sh \
   test.sh \
   get-token.sh \
   verify.sh \
@@ -44,6 +48,7 @@ for script in \
   "$lab_dir/cleanup-build-inputs.sh" \
   "$lab_dir/build-pxe-artifacts.sh" \
   "$lab_dir/provision-lab.sh" \
+  "$lab_dir/wait-rest-api.sh" \
   "$lab_dir/finalize.sh" \
   "$deps_dir/enable-addons.sh" \
   "$deps_dir/first-boot.sh" \
@@ -164,6 +169,16 @@ grep -Fq 'source      = var.nico_dpu_image' \
   "$lab_dir/build/Image.pkr.hcl"
 grep -Fq 'default = "../output/dpu-image.vmi"' \
   "$lab_dir/build/Image.pkr.hcl"
+provision_line=$(rg -n 'script[[:space:]]+=[[:space:]]+"../provision.sh"' \
+  "$lab_dir/build/Image.pkr.hcl" | cut -d: -f1)
+dpu_upload_line=$(rg -n 'source[[:space:]]+=[[:space:]]+var.nico_dpu_image' \
+  "$lab_dir/build/Image.pkr.hcl" | cut -d: -f1)
+finalize_line=$(rg -n 'script[[:space:]]+=[[:space:]]+"../finalize.sh"' \
+  "$lab_dir/build/Image.pkr.hcl" | cut -d: -f1)
+if (( provision_line >= dpu_upload_line || dpu_upload_line >= finalize_line )); then
+  printf 'NICo-local must stage its DPU VMI after heavy provisioning and before finalization\n' >&2
+  exit 1
+fi
 grep -Fq '/usr/local/libexec/nico-local-build-pxe-artifacts \' \
   "$lab_dir/finalize.sh"
 grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
@@ -175,6 +190,24 @@ grep -Fq 'deployment/nico-rest-api -n nico-rest >/dev/null' \
   "$lab_dir/provision-lab.sh"
 grep -Fq 'deployment/nico-rest-api -n nico-rest --timeout=15m' \
   "$lab_dir/provision-lab.sh"
+grep -Fq '"$assets/wait-rest-api.sh"' \
+  "$lab_dir/provision-lab.sh"
+grep -Fq 'source      = "../wait-rest-api.sh"' \
+  "$lab_dir/build/Image.pkr.hcl"
+grep -Fq '/usr/share/nico-local/wait-rest-api.sh' \
+  "$lab_dir/provision.sh"
+grep -Fq 'source      = "../boot-artifacts/unwrap-vendor-uki.py"' \
+  "$lab_dir/build/Image.pkr.hcl"
+grep -Fq '/usr/share/nico-local/boot-artifacts/unwrap-vendor-uki.py' \
+  "$lab_dir/provision.sh"
+grep -Fq -- '--postinst-script=/work/nico-local-unwrap-vendor-uki.postinst.chroot' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'NICO_LOCAL_DPU_NUMBERS="${NICO_LOCAL_DPU_NUMBERS:-1}"' \
+  "$lab_dir/provision-lab.sh"
+grep -Fq 'dpu_numbers=${NICO_LOCAL_DPU_NUMBERS:-1}' \
+  "$lab_dir/configure-example.sh"
+grep -Fq 'for number in $selected_numbers' \
+  "$lab_dir/configure-example.sh"
 
 for assignment in \
   'NICO_ADMIN_MAC:' \
@@ -219,14 +252,22 @@ grep -Fq 'image: library/nico-lab' "$example_dir/control-plane.vm.yaml"
 grep -Fq 'image: library/nico' "$lab_dir/bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
-grep -Fq 'expected 13' "$example_dir/verify.sh"
+grep -Fq 'expected_count=$((1 + (4 * NICO_LOCAL_DPU_COUNT)))' \
+  "$example_dir/verify.sh"
+grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
+  "$example_dir/verify-agents.sh"
+grep -Fq 'machine=${NICO_LOCAL_CONTROL_PLANE_MACHINE:-nico-local-nico}' \
+  "$example_dir/verify-control-plane-restart.sh"
 grep -Fq '.network.name == $network and .network.namespace_pid > 0' \
   "$example_dir/verify.sh"
 grep -Fq '10.120.0.176/24' "$lab_dir/attach-nico.sh"
 grep -Fq -- '--field-selector=status.phase=Failed' \
   "$lab_dir/attach-nico.sh"
 grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$lab_dir/build-inputs.sh"
-grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/run.sh"
+grep -Fq 'sudo env NICO_LOCAL_DPU_NUMBERS="$NICO_LOCAL_DPU_NUMBERS"' \
+  "$example_dir/run.sh"
+grep -Fq '"$example_dir/render-selected-stack.sh" >"$selected_stack"' \
+  "$example_dir/run.sh"
 grep -Fq 'nico-deps \' "$example_dir/run.sh"
 grep -Fq 'nico-images \' "$example_dir/run.sh"
 grep -Fq 'nico-lab;' "$example_dir/run.sh"
@@ -261,6 +302,60 @@ grep -Fq '"$context_dir/usr/local/bin"' \
   "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq '"$context_dir/usr/local/bin/nico-local-tftpd"' \
   "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'pxe_release=${NICO_LOCAL_PXE_RELEASE:-noble}' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'e2fsprogs qemu-user-binfmt qemu-utils' "$lab_dir/provision.sh"
+grep -Fq 'qemu-img convert -p -f qcow2 -O qcow2 "$dpu_layer" "$flattened_dpu"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'qemu-img compare -p -f qcow2 -F qcow2 "$dpu_layer" "$flattened_dpu"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'qemu-nbd --connect="$nbd_device" --format=qcow2 "$flattened_dpu"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'e2fsck -f -y "$dpu_root_partition"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'e2fsck -f -n "$dpu_root_partition"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$payload_fsck_dir/ld-linux-aarch64.so.1"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'libext2fs.so.2' "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'chain_dir=$(mktemp -d /dev/shm/nico-local-dpu-chain.XXXXXX)' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'tar -xzf "$1" -C "$chain_dir"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'NICO_LOCAL_PXE_CONSUME_INPUT=1' "$lab_dir/finalize.sh"
+if grep -Fq 'install -m 0600 -- "$1" "$work_dir/dpu-image.vmi"' \
+    "$lab_dir/build-pxe-artifacts.sh"; then
+  printf 'NICo-local PXE build still duplicates its staged VMI on disk\n' >&2
+  exit 1
+fi
+grep -Fq '(has("backing-filename") | not)' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'public/blobs/internal/dpu-image/disk.qcow2' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$context_dir/dpu-image/disk.qcow2"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'test -s \"$dpu_destination/disk.qcow2\"' \
+  "$lab_dir/k8s/pxe-patch.json"
+if rg -n 'top-hash|layers/.+disk\.qcow2' "$lab_dir/k8s/pxe-patch.json"; then
+  printf 'NICo-local PXE init still validates the retired dependent QCOW chain\n' >&2
+  exit 1
+fi
+grep -Fq 'test -s "$dpu_root/disk.qcow2"' "$example_dir/verify.sh"
+if rg -n 'top-hash|layers/.+disk\.qcow2' "$example_dir/verify.sh"; then
+  printf 'NICo-local verification still validates the retired dependent QCOW chain\n' >&2
+  exit 1
+fi
+if grep -Fq 'mv "$work_dir/dpu-image" "$context_dir/dpu-image"' \
+    "$lab_dir/build-pxe-artifacts.sh"; then
+  printf 'NICo-local PXE artifacts still publish the dependent QCOW chain\n' >&2
+  exit 1
+fi
+grep -Fq -- '--env NICO_LOCAL_PXE_RELEASE="$pxe_release"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq -- '--release="$NICO_LOCAL_PXE_RELEASE"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq -- '--kernel-command-line-extra=console=ttyAMA0,115200' \
+  "$lab_dir/build-pxe-artifacts.sh"
 if grep -Fq '"$context_dir/nico-local-tftpd"' \
     "$lab_dir/build-pxe-artifacts.sh"; then
   printf 'NICo-local TFTP binary is not installed at its pod command path\n' >&2
@@ -269,7 +364,20 @@ fi
 grep -Fq 'convert_attempts=3' "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'for attempt in $(seq 1 "$convert_attempts")' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
-grep -Fq 'Image conversion failed after $convert_attempts attempts' \
+grep -Fq 'qemu-img compare -p -f qcow2 -F raw' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'NICO_LOCAL_PAYLOAD_FSCK_ROOT:-/opt/forge/payload-fsck' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'run_payload_fsck -f -y "${image_disk}1"' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'run_payload_fsck -f -n "${image_disk}1"' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+if grep -Eq '(^|[[:space:]])e2fsck([[:space:]]|$)' \
+    "$lab_dir/boot-artifacts/disk-imaging.sh"; then
+  printf 'NICo-local PXE imaging invokes its older e2fsck directly\n' >&2
+  exit 1
+fi
+grep -Fq 'Image conversion or verification failed after $convert_attempts attempts' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
 if grep -Fq 'docker buildx build --platform linux/amd64 --push' \
     "$lab_dir/build-pxe-artifacts.sh"; then
@@ -289,7 +397,7 @@ grep -Fq 'REGISTRY_UPSTREAM = ("192.168.49.250", 32000)' \
   "$lab_dir/k8s/dhcp-relay.yaml"
 grep -Fq 'add: [NET_BIND_SERVICE, NET_RAW]' \
   "$lab_dir/k8s/dhcp-relay.yaml"
-grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
+grep -Fq '"$NICO_LOCAL_FIRST_DPU_NUMBER" dpu' "$example_dir/test.sh"
 grep -Fq '/usr/share/nico-local/detach-nico.sh' "$example_dir/down.sh"
 grep -Fq '"mountPath":"/forge-boot-artifacts","$patch":"delete"' \
   "$lab_dir/detach-nico.sh"
@@ -325,6 +433,48 @@ grep -Fq 'vm-nico-vault-unseal.service' \
 
 values_test_dir=$(mktemp -d)
 trap 'rm -rf -- "$values_test_dir"' EXIT
+
+single_stack="$values_test_dir/single-stack.yaml"
+NICO_LOCAL_DPU_NUMBERS=2 \
+  "$example_dir/render-selected-stack.sh" >"$single_stack"
+"$vm_binary" --state-dir "$repo_root/.state" stack validate \
+  -f "$single_stack" >/dev/null
+for expected in \
+    'host-link-2:' \
+    'nico-local-host-2:' \
+    'nico-local-dpu-2:' \
+    'nico-local-host-bmc-2:' \
+    'nico-local-dpu-bmc-2:'; do
+  grep -Fq "$expected" "$single_stack"
+done
+if grep -Eq 'host-link-[13]:|nico-local-(host|dpu|host-bmc|dpu-bmc)-[13]:' \
+    "$single_stack"; then
+  printf 'single-instance NICo-local stack contains an unselected system\n' >&2
+  exit 1
+fi
+
+multi_stack="$values_test_dir/multi-stack.yaml"
+NICO_LOCAL_DPU_NUMBERS='1 3' \
+  "$example_dir/render-selected-stack.sh" >"$multi_stack"
+"$vm_binary" --state-dir "$repo_root/.state" stack validate \
+  -f "$multi_stack" >/dev/null
+grep -Fq 'nico-local-dpu-1:' "$multi_stack"
+grep -Fq 'nico-local-dpu-3:' "$multi_stack"
+if grep -Fq 'nico-local-dpu-2:' "$multi_stack"; then
+  printf 'multi-instance NICo-local stack contains unselected DPU 2\n' >&2
+  exit 1
+fi
+
+if NICO_LOCAL_DPU_NUMBERS='1 1' \
+    "$example_dir/render-selected-stack.sh" \
+    >"$values_test_dir/invalid-stack.yaml" \
+    2>"$values_test_dir/invalid-selection"; then
+  printf 'NICo-local instance selection accepted a duplicate number\n' >&2
+  exit 1
+fi
+grep -Fq 'must not contain duplicate DPU number 1' \
+  "$values_test_dir/invalid-selection"
+
 printf '%s\n' enabled >"$values_test_dir/qemu-aarch64"
 if NICO_LOCAL_QEMU_AARCH64_BINFMT="$values_test_dir/qemu-aarch64" \
   bash "$lab_dir/build-pxe-artifacts.sh" \

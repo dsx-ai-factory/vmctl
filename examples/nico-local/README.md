@@ -6,9 +6,10 @@ SPDX-License-Identifier: Apache-2.0
 # NICo, DPU, and BMC local acceptance lab
 
 This example builds and runs a self-contained NICo development lab with one
-control-plane VM and three modeled systems. Each system contains an x86_64
-host, an arm64 DPU, a host BMC, and a DPU BMC, for 13 VMs in total. Private
-host/DPU links prevent a host from bypassing its paired DPU.
+control-plane VM and one selected modeled system by default. Each system
+contains an x86_64 host, an arm64 DPU, a host BMC, and a DPU BMC, for five VMs
+in the default run. Private host/DPU links prevent a host from bypassing its
+paired DPU.
 
 The example is an end-to-end behavioral test of NICo orchestration, DPU
 discovery and enrollment, Redfish power control, and control-plane restart
@@ -126,6 +127,28 @@ Then run the complete workflow:
 VM_BIN=vm ./examples/nico-local/test.sh
 ```
 
+The default selects system `1`, avoiding concurrent ARM software-emulated PXE
+installs. Select any non-empty, duplicate-free subset of the three modeled
+systems with space-separated `NICO_LOCAL_DPU_NUMBERS`:
+
+```sh
+NICO_LOCAL_DPU_NUMBERS="1 2 3" VM_BIN=vm ./examples/nico-local/test.sh
+```
+
+The selected input scopes the workload stack, NICo Expected Machine
+registration, agent enrollment checks, and Redfish restart target. The full
+three-system topology contains 13 VMs including the control plane.
+
+NICo onboarding performs a DPU restart before it begins waiting for the DPU
+agent. Because the stack's BMC power binding requires its target to start
+first, that reset can overlap the target's first PXE install. The example
+observes the VM runtime change caused by the onboarding reset, removes only the
+affected DPU and its paired BMC, and reconciles that pair with a fresh target
+disk. The second PXE install then owns its reboot boundary. A DPU that completes
+installation before any external lifecycle reset is retained. The interlock
+waits up to 1,200 seconds by default; set
+`NICO_LOCAL_LIFECYCLE_WAIT_SECONDS` to adjust that deadline.
+
 KVM is optional. The runtime uses it when available and falls back to QEMU
 software emulation when it is not. ARM64 DPUs use TCG on an x86_64 host in
 either case. The first run is intentionally substantial because it builds the
@@ -135,9 +158,9 @@ artifact already installed.
 
 The acceptance path verifies:
 
-- all 13 VMs and their guest-local network attachments;
+- all selected VMs and their guest-local network attachments;
 - the PXE artifact and complete exported qcow layer chain;
-- official Scout completion and DPU-agent enrollment on every DPU;
+- official Scout completion and DPU-agent enrollment on every selected DPU;
 - DPU restart through its real `bmc-mock` Redfish endpoint;
 - MicroK8s and NICo recovery after a control-plane stop/start;
 - stable certificates across ordinary restart with no build-time or runtime IP

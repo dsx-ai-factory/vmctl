@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+
+: "${NICO_TEST_CURL_ATTEMPT_FILE:?}"
+: "${NICO_TEST_CURL_RESULTS:?}"
+
+attempt=0
+if [[ -f "$NICO_TEST_CURL_ATTEMPT_FILE" ]]; then
+  read -r attempt <"$NICO_TEST_CURL_ATTEMPT_FILE"
+fi
+attempt=$((attempt + 1))
+printf '%d\n' "$attempt" >"$NICO_TEST_CURL_ATTEMPT_FILE"
+
+result=$(awk -v field="$attempt" '{print $field}' <<<"$NICO_TEST_CURL_RESULTS")
+[[ -n "$result" ]] || result=$(awk '{print $NF}' <<<"$NICO_TEST_CURL_RESULTS")
+printf '%s' "$result"
+[[ "$result" != 000 ]]

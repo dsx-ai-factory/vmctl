@@ -25,6 +25,7 @@ install -m 0755 /tmp/nico-hardware-shim /usr/local/bin/nico-hardware-shim
 install -m 0755 /tmp/nico-flint /usr/local/bin/flint
 install -m 0644 \
   /tmp/nico-hardware-shim.service \
+  /tmp/vm-nico-container-storage-reset.service \
   /tmp/vm-nico-dpu-agent.service \
   /tmp/vm-nico-dhcp-server.service \
   /etc/systemd/system/

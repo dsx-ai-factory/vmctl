@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Reset disposable NICo container storage after a power cycle
+After=local-fs.target
+Before=vm-nico-dhcp-server.service vm-nico-dpu-agent.service
+ConditionPathExists=/usr/bin/podman
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/podman system reset --force
+RemainAfterExit=yes

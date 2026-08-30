@@ -10,12 +10,20 @@ VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
+. "$example_dir/select-instances.sh"
+nico_local_select_instances
 
 kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
 }
 
-for network in bmc-admin fabric host-link-1 host-link-2 host-link-3; do
+for network in bmc-admin fabric; do
+  "$VM_BIN" --state-dir "$STATE_DIR" network inspect --format json "$network" |
+    jq -e --arg network "$network" \
+      '.network.name == $network and .network.namespace_pid > 0' >/dev/null
+done
+for number in $NICO_LOCAL_DPU_NUMBERS; do
+  network="host-link-$number"
   "$VM_BIN" --state-dir "$STATE_DIR" network inspect --format json "$network" |
     jq -e --arg network "$network" \
       '.network.name == $network and .network.namespace_pid > 0' >/dev/null
@@ -23,11 +31,22 @@ done
 
 stack_ps=$("$VM_BIN" --state-dir "$STATE_DIR" stack -f "$example_dir/vm.yaml" ps)
 running_count=$(printf '%s\n' "$stack_ps" | awk 'NR > 1 && $1 ~ /^nico-local-/ && $2 == "running" { count++ } END { print count + 0 }')
-[ "$running_count" -eq 13 ] || {
-  echo "NICo local stack has $running_count running VMs, expected 13" >&2
+expected_count=$((1 + (4 * NICO_LOCAL_DPU_COUNT)))
+[ "$running_count" -eq "$expected_count" ] || {
+  echo "NICo local stack has $running_count running VMs, expected $expected_count" >&2
   printf '%s\n' "$stack_ps" >&2
   exit 1
 }
+for number in $NICO_LOCAL_DPU_NUMBERS; do
+  for role in host dpu host-bmc dpu-bmc; do
+    machine="nico-local-$role-$number"
+    printf '%s\n' "$stack_ps" |
+      awk -v machine="$machine" 'NR > 1 && $1 == machine && $2 == "running" { found = 1 } END { exit !found }' || {
+        echo "selected NICo local machine is not running: $machine" >&2
+        exit 1
+      }
+  done
+done
 
 for deployment in nico-pxe nico-dhcp nico-bmc-proxy nico-api; do
   kube rollout status deployment/"$deployment" -n nico-system --timeout=2m >/dev/null
@@ -80,12 +99,7 @@ for artifact in qcow-imager.efi scout.efi; do
 done
 kube exec -n nico-system "$pxe_pod" -- sh -ceu '
   dpu_root=/forge-boot-artifacts/blobs/internal/dpu-image
-  test -s "$dpu_root/manifest.json"
-  top_hash=$(cat "$dpu_root/top-hash")
-  top_digest=${top_hash#sha256:}
-  case "$top_digest" in *[!0-9a-f]*|"") exit 1 ;; esac
-  test "${#top_digest}" -eq 64
-  test -s "$dpu_root/layers/$top_digest/disk.qcow2"
+  test -s "$dpu_root/disk.qcow2"
 '
 
 # DHCP leases, Redfish readiness, the DPU image install, and agent enrollment
@@ -95,4 +109,4 @@ kube exec -n nico-system "$pxe_pod" -- sh -ceu '
 : "$proxy_pod"
 : "$api_pod"
 : "$relay_pod"
-echo "13 VMs, guest-local Multus attachments, and fake-DPU PXE artifacts are healthy"
+echo "$expected_count VMs, guest-local Multus attachments, and fake-DPU PXE artifacts are healthy for instances: $NICO_LOCAL_DPU_NUMBERS"

@@ -106,6 +106,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "../vm-nico-container-storage-reset.service"
+    destination = "/tmp/vm-nico-container-storage-reset.service"
+  }
+
+  provisioner "file" {
     source      = "../vm-nico-agent-filesystem.conf"
     destination = "/tmp/vm-nico-agent-filesystem.conf"
   }
@@ -124,7 +129,7 @@ build {
       "vm.cpus"       = "2"
       "vm.memory_mib" = "2048"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test \"$(uname -m)\" = aarch64; systemctl is-active --quiet openvswitch-switch; command -v podman; command -v ovs-vsctl; command -v openssl; command -v nico-hardware-shim; command -v flint; systemctl cat nico-hardware-shim.service vm-nico-dpu-agent.service vm-nico-dhcp-server.service >/dev/null"] } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test \"$(uname -m)\" = aarch64; systemctl is-active --quiet openvswitch-switch; command -v podman; command -v ovs-vsctl; command -v openssl; command -v nico-hardware-shim; command -v flint; systemctl cat nico-hardware-shim.service vm-nico-container-storage-reset.service vm-nico-dpu-agent.service vm-nico-dhcp-server.service >/dev/null"] } })
     }
   }
 }

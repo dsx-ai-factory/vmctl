@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -eu
+
+: "${NICO_TEST_EVENTS:?}"
+: "${NICO_TEST_INSPECT_COUNT:?}"
+: "${NICO_TEST_MODE:?}"
+
+if [ "${1:-}" = --state-dir ]; then
+  shift 2
+fi
+
+command=${1:-}
+[ -n "$command" ] || exit 2
+shift
+
+case "$command" in
+  inspect)
+    machine=${1:-}
+    printf 'inspect %s\n' "$machine" >>"$NICO_TEST_EVENTS"
+    count=0
+    [ ! -f "$NICO_TEST_INSPECT_COUNT" ] ||
+      count=$(cat "$NICO_TEST_INSPECT_COUNT")
+    count=$((count + 1))
+    printf '%s\n' "$count" >"$NICO_TEST_INSPECT_COUNT"
+    boot_id=initial-runtime
+    if [ "$NICO_TEST_MODE" = reset ] && [ "$count" -gt 1 ]; then
+      boot_id=post-nico-reset
+    fi
+    printf '{"runtime":{"boot_id":"%s"}}\n' "$boot_id"
+    ;;
+  shell)
+    machine=${1:-}
+    shift
+    [ "${1:-}" != -- ] || shift
+    printf 'shell %s %s\n' "$machine" "$*" >>"$NICO_TEST_EVENTS"
+    [ "$NICO_TEST_MODE" = ready ] || exit 1
+    case "$*" in
+      'uname -m') printf 'aarch64\n' ;;
+      'test -f /run/vm-behavioral-dpu-ready') ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  stack)
+    operation=${1:-}
+    shift
+    printf 'stack %s %s\n' "$operation" "$*" >>"$NICO_TEST_EVENTS"
+    if [ "$operation" = up ]; then
+      manifest=
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          -f)
+            manifest=$2
+            shift 2
+            ;;
+          *) shift ;;
+        esac
+      done
+      [ -z "${NICO_TEST_RECREATE_CAPTURE:-}" ] ||
+        cp "$manifest" "$NICO_TEST_RECREATE_CAPTURE"
+    fi
+    ;;
+  *) exit 2 ;;
+esac

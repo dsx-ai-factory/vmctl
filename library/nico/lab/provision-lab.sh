@@ -50,6 +50,18 @@ token=$(
   exit 1
 }
 
+# The site agents initialize their Temporal subscription once. On a portable
+# VM boot they can become ready before Temporal accepts connections, then stay
+# ready without a workflow consumer. Wait for Temporal and replace the agents
+# so Expected Machine workflows have a live subscriber before the REST API is
+# used.
+"$kubectl" --kubeconfig "$kubeconfig" rollout status \
+  deployment/temporal-frontend -n temporal --timeout=15m
+"$kubectl" --kubeconfig "$kubeconfig" rollout restart \
+  statefulset/nico-rest-site-agent -n nico-rest >/dev/null
+"$kubectl" --kubeconfig "$kubeconfig" rollout status \
+  statefulset/nico-rest-site-agent -n nico-rest --timeout=15m
+
 # The REST API initializes its accepted JWT issuers from Keycloak's JWKS. On a
 # portable VM boot, its pods can become ready before Keycloak is listening and
 # permanently skip that issuer. A successfully minted token is our Keycloak
@@ -60,7 +72,15 @@ token=$(
 "$kubectl" --kubeconfig "$kubeconfig" rollout status \
   deployment/nico-rest-api -n nico-rest --timeout=15m
 
+# Kubernetes can complete the rollout before the service proxy has published
+# the replacement endpoints. Cross the same authenticated service boundary
+# that the example uses before issuing its first one-shot REST request.
 printf '%s' "$token" |
+  "$assets/wait-rest-api.sh" \
+    "http://$rest_ip:8388/v2/org/ncx/nico/site?pageSize=1"
+
+printf '%s' "$token" |
+  NICO_LOCAL_DPU_NUMBERS="${NICO_LOCAL_DPU_NUMBERS:-1}" \
   NICO_REST_TOKEN_FILE=- \
   NICO_REST_URL="http://$rest_ip:8388/v2/org/ncx/nico" \
     "$assets/provision.sh"

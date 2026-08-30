@@ -30,7 +30,7 @@ fstrim --all --verbose
 
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  qemu-user-binfmt
+  e2fsprogs qemu-user-binfmt qemu-utils
 systemctl restart systemd-binfmt.service
 test -r /proc/sys/fs/binfmt_misc/qemu-aarch64
 grep -Fqx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64
@@ -47,6 +47,8 @@ install -m 0644 /tmp/nico-local-pxe-dhcp.network \
   /usr/share/nico-local/boot-artifacts/dhcp.network
 install -m 0755 /tmp/nico-local-pxe-disk-imaging \
   /usr/share/nico-local/boot-artifacts/disk-imaging.sh
+install -m 0755 /tmp/nico-local-pxe-unwrap-vendor-uki \
+  /usr/share/nico-local/boot-artifacts/unwrap-vendor-uki.py
 go build -trimpath -o /usr/share/nico-local/boot-artifacts/nico-local-tftpd \
   /tmp/nico-local-tftpd.go
 go build -trimpath -o /usr/local/libexec/nico-local-oci-append \
@@ -62,6 +64,8 @@ install -m 0755 /tmp/nico-local-provision \
   /usr/share/nico-local/provision.sh
 install -m 0755 /tmp/nico-local-provision-lab \
   /usr/share/nico-local/provision-lab.sh
+install -m 0755 /tmp/nico-local-wait-rest-api \
+  /usr/share/nico-local/wait-rest-api.sh
 install -m 0644 /tmp/nico-local-networks.yaml \
   /usr/share/nico-local/k8s/networks.yaml
 install -m 0644 /tmp/nico-local-dhcp-relay.yaml \

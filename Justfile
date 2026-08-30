@@ -263,6 +263,10 @@ check-ci: _require-go _require-actionlint _require-gosec _require-staticcheck ch
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
     bash "{{ justfile_directory() }}/scripts/check-clean-integration.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/pxe-disk-integrity/test.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/pxe-kernel-unwrapping/test.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/pxe-lifecycle-interlock/test.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/rest-readiness/test.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/self-hosted-control-plane/test.sh"
     go test ./...
     go -C tools/builder test ./...
@@ -307,6 +311,10 @@ check-clean-integration:
 [group("check")]
 check-nico-local:
     bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/pxe-disk-integrity/test.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/pxe-kernel-unwrapping/test.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/pxe-lifecycle-interlock/test.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/rest-readiness/test.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/self-hosted-control-plane/test.sh"
 
 # Run every host-safe test, then direct-host functional acceptance.

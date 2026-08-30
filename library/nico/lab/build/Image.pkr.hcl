@@ -83,11 +83,6 @@ build {
   sources = ["source.qemu.nico_lab"]
 
   provisioner "file" {
-    source      = var.nico_dpu_image
-    destination = "/tmp/nico-local-dpu-image.vmi"
-  }
-
-  provisioner "file" {
     source      = "../build-pxe-artifacts.sh"
     destination = "/tmp/nico-local-build-pxe-artifacts"
   }
@@ -100,6 +95,11 @@ build {
   provisioner "file" {
     source      = "../boot-artifacts/disk-imaging.sh"
     destination = "/tmp/nico-local-pxe-disk-imaging"
+  }
+
+  provisioner "file" {
+    source      = "../boot-artifacts/unwrap-vendor-uki.py"
+    destination = "/tmp/nico-local-pxe-unwrap-vendor-uki"
   }
 
   provisioner "file" {
@@ -138,6 +138,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "../wait-rest-api.sh"
+    destination = "/tmp/nico-local-wait-rest-api"
+  }
+
+  provisioner "file" {
     source      = "../k8s/networks.yaml"
     destination = "/tmp/nico-local-networks.yaml"
   }
@@ -170,6 +175,11 @@ build {
   provisioner "shell" {
     execute_command = "chmod +x '{{ .Path }}'; sudo -E '{{ .Path }}'"
     script          = "../provision.sh"
+  }
+
+  provisioner "file" {
+    source      = var.nico_dpu_image
+    destination = "/tmp/nico-local-dpu-image.vmi"
   }
 
   provisioner "shell" {
