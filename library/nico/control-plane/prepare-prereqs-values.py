@@ -130,10 +130,18 @@ def main() -> None:
         '    kubectl exec -n "${NAMESPACE}" vault-0 -c vault -- \\\n'
         '        vault operator init -tls-skip-verify -key-shares=5 -key-threshold=3 -format=json \\\n'
         '        > /tmp/cluster-keys.json',
-        "    VAULT_POD_IP=\"$(kubectl get pod vault-0 -n \"${NAMESPACE}\" "
+        '    VAULT_POD_IP=""\n'
+        '    for ATTEMPT in $(seq 1 "${VAULT_POD_IP_ATTEMPTS:-36}"); do\n'
+        "        VAULT_POD_IP=\"$(kubectl get pod vault-0 -n \"${NAMESPACE}\" "
         "-o jsonpath='{.status.podIP}')\"\n"
+        '        if [[ -n "${VAULT_POD_IP}" ]]; then\n'
+        '            break\n'
+        '        fi\n'
+        '        echo "vault-0 has no pod IP (${ATTEMPT}/${VAULT_POD_IP_ATTEMPTS:-36}); retrying in ${VAULT_POD_IP_RETRY_DELAY_SECONDS:-5}s..." >&2\n'
+        '        sleep "${VAULT_POD_IP_RETRY_DELAY_SECONDS:-5}"\n'
+        '    done\n'
         '    if [[ -z "${VAULT_POD_IP}" ]]; then\n'
-        '        echo "ERROR: vault-0 has no pod IP" >&2\n'
+        '        echo "ERROR: vault-0 has no pod IP after ${VAULT_POD_IP_ATTEMPTS:-36} attempts" >&2\n'
         '        exit 1\n'
         '    fi\n'
         '    VAULT_INIT_RESPONSE=/tmp/vault-init-response.json\n'

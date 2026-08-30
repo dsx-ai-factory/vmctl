@@ -404,6 +404,12 @@ grep -Fq 'min_quorum                    = 1' "$values_test_dir/vault.yaml"
 grep -Fq 'instances: 1' "$values_test_dir/prereqs.yaml"
 grep -Fq 'synchronousMode: false' "$values_test_dir/prereqs.yaml"
 grep -Fq 'for POD in vault-0; do' "$values_test_dir/unseal-vault.sh"
+grep -Fq 'for ATTEMPT in $(seq 1 "${VAULT_POD_IP_ATTEMPTS:-36}"); do' \
+  "$values_test_dir/unseal-vault.sh"
+grep -Fq 'sleep "${VAULT_POD_IP_RETRY_DELAY_SECONDS:-5}"' \
+  "$values_test_dir/unseal-vault.sh"
+grep -Fq 'ERROR: vault-0 has no pod IP after ${VAULT_POD_IP_ATTEMPTS:-36} attempts' \
+  "$values_test_dir/unseal-vault.sh"
 grep -Fq '"${_schedulable}" -lt 1' "$values_test_dir/preflight.sh"
 
 printf 'NICo library layering and NICo-local composition are valid.\n'

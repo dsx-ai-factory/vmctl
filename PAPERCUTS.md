@@ -86,6 +86,13 @@ item when the workaround is no longer required.
   MicroK8s, and `RemainAfterExit=yes` made the later start a no-op while the
   replacement Vault pod was sealed. Remove this image-owned sequencing once
   NICo's deployment reports readiness only after its required Vault is usable.
+- NICo's Vault unseal script waits for the pod's Kubernetes `Initialized`
+  condition and then immediately requires `.status.podIP`. During a clean
+  control-plane image build on 2026-08-30, Vault was initialized and sealed but
+  the pod did not yet have an IP, so setup failed before unseal. The local
+  compatibility transform now adds a bounded pod-IP wait before calling the
+  Vault API. NICo should wait on a network-ready condition itself and report a
+  useful timeout when the pod never becomes reachable.
 - The NICo bootstrap did not observe the site-agent's expected
   `NicoClient: successfully connected to server` log during its full 24-attempt
   window on the 2026-08-29 image build. It restarted all three site-agent pods
