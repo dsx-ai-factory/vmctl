@@ -122,6 +122,7 @@ type MachineServiceConfig struct {
 	HostArchitecture           string
 	NewID                      func() (string, error)
 	Now                        func() time.Time
+	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
 }
 
 // NewMachineService constructs the typed machine application capabilities.
@@ -188,6 +189,15 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 	})
 	if err != nil {
 		return CreateMachineResponse{}, err
+	}
+	managedKey, managed, err := managedSSHPublicKey(ctx, s.config.ManagedSSHPublicKey)
+	if err != nil {
+		return CreateMachineResponse{}, err
+	}
+	if managed {
+		if err := applyManagedSSHPublicKey(&resolved, managedKey); err != nil {
+			return CreateMachineResponse{}, err
+		}
 	}
 	if s.config.CreateResolved == nil {
 		return CreateMachineResponse{}, unavailableMachineCreate("machine mutation service is unavailable")

@@ -9,12 +9,14 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identity"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/network"
@@ -173,6 +175,13 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if err != nil {
 			return Runtime{}, err
 		}
+		resolveManagedSSHPublicKey := func(ctx context.Context) (string, error) {
+			managedIdentity, err := identity.Ensure(ctx, filepath.Join(store.Dir(), "ssh"))
+			if err != nil {
+				return "", err
+			}
+			return managedIdentity.PublicKey, nil
+		}
 		var networkRuntime NetworkRuntime
 		if dependencies.Network != nil {
 			networkRuntime = dependencies.Network(store)
@@ -243,6 +252,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			NewID:                      dependencies.NewID,
 			Now:                        dependencies.Now,
+			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
 		images := NewImageService(ImageServiceConfig{
 			VMDConfig:      config,
@@ -338,6 +348,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			LookupEnv:                  os.LookupEnv,
 			HostArchitecture:           dependencies.HostArchitecture,
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
+			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
 		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: store.Close}, nil
 	}

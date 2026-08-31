@@ -26,8 +26,5 @@ vms:
         value: "192.168.49.250/24"
       NICO_NETWORK_MTU:
         value: "1500"
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     wait_ready: true
     ready_timeout: 45m

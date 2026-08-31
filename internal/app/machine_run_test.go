@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 )
 
@@ -56,6 +57,10 @@ func TestMachineRunOwnsCreationAndReadinessWorkflow(t *testing.T) {
 		},
 		HostArchitecture: "amd64",
 		NewID:            func() (string, error) { return machineID, nil },
+		ManagedSSHPublicKey: func(context.Context) (string, error) {
+			actions = append(actions, "resolve managed SSH key")
+			return "ssh-ed25519 managed vm-managed\n", nil
+		},
 	})
 
 	response, err := service.Run(t.Context(), RunMachineRequest{
@@ -67,7 +72,7 @@ func TestMachineRunOwnsCreationAndReadinessWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantActions := []string{"resolve image demo/base", "reconcile", "resolve network default", "create and start", "emit machine-waiting node", "wait ready"}
+	wantActions := []string{"resolve image demo/base", "reconcile", "resolve network default", "resolve managed SSH key", "create and start", "emit machine-waiting node", "wait ready"}
 	if !reflect.DeepEqual(actions, wantActions) {
 		t.Fatalf("actions = %#v, want %#v", actions, wantActions)
 	}
@@ -76,6 +81,9 @@ func TestMachineRunOwnsCreationAndReadinessWorkflow(t *testing.T) {
 	}
 	if !creation.Start || !creation.StartOptions.WaitForCloudInit || len(creation.Machine.Publications) != 1 {
 		t.Fatalf("creation request = %#v", creation)
+	}
+	if creation.Machine.Env[guestenv.SSHAuthorizedKeyEnvironment] != "ssh-ed25519 managed vm-managed" {
+		t.Fatalf("creation environment = %#v", creation.Machine.Env)
 	}
 }
 

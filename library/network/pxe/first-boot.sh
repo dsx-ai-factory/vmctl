@@ -6,6 +6,7 @@ set -eu
 
 . /etc/vm/environment
 : "${PXE_CIDR:?PXE_CIDR is required}"
+: "${VM_SSH_AUTHORIZED_KEY:?VM_SSH_AUTHORIZED_KEY is required}"
 
 validate_interface() {
     case "$1" in
@@ -89,7 +90,6 @@ initrd http://${PXE_SERVER}/initrd
 boot
 IPXE
 
-key=$(cat /srv/http/vm-authorized-key)
 cat >/srv/http/autoinstall/user-data <<AUTOINSTALL
 #cloud-config
 autoinstall:
@@ -117,7 +117,7 @@ autoinstall:
     install-server: true
     allow-pw: false
     authorized-keys:
-      - ${key}
+      - ${VM_SSH_AUTHORIZED_KEY}
   user-data:
     disable_root: true
     ssh_pwauth: false

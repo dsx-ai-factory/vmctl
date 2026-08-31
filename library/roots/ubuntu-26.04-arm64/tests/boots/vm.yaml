@@ -9,9 +9,5 @@ vms:
     image: library/ubuntu-26.04-arm64:latest
     arch: aarch64
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
-    env:
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     wait_ready: true
     ready_timeout: 20m

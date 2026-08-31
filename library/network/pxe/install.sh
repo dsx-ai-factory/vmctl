@@ -7,7 +7,6 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 : "${UBUNTU_ISO_URL:?UBUNTU_ISO_URL is required}"
 : "${UBUNTU_ISO_CHECKSUM:?UBUNTU_ISO_CHECKSUM is required}"
-: "${VM_SSH_AUTHORIZED_KEY:?VM_SSH_AUTHORIZED_KEY is required}"
 
 apt-get update
 apt-get install -y --no-install-recommends curl nginx python3 tftpd-hpa
@@ -20,7 +19,6 @@ cp /mnt/ubuntu-iso/casper/vmlinuz /mnt/ubuntu-iso/casper/initrd /srv/http/
 umount /mnt/ubuntu-iso
 cp /srv/http/vmlinuz /srv/http/initrd /srv/tftp/
 
-printf '%s\n' "$VM_SSH_AUTHORIZED_KEY" >/srv/http/vm-authorized-key
 printf '%s\n' \
   'TFTP_USERNAME="tftp"' \
   'TFTP_DIRECTORY="/srv/tftp"' \

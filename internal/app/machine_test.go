@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 )
 
@@ -39,6 +40,10 @@ func TestMachineServiceCreateResolvesUserIntent(t *testing.T) {
 		HostArchitecture: "amd64",
 		NewID:            func() (string, error) { return machineID, nil },
 		Now:              func() time.Time { return fixedTime },
+		ManagedSSHPublicKey: func(context.Context) (string, error) {
+			actions = append(actions, "resolve managed SSH key")
+			return "ssh-ed25519 managed vm-managed\n", nil
+		},
 	})
 
 	response, err := service.Create(t.Context(), CreateMachineRequest{
@@ -50,7 +55,7 @@ func TestMachineServiceCreateResolvesUserIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := actions, []string{"resolve image base", "reconcile", "resolve network admin", "resolve network data", "create"}; !reflect.DeepEqual(got, want) {
+	if got, want := actions, []string{"resolve image base", "reconcile", "resolve network admin", "resolve network data", "resolve managed SSH key", "create"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("actions = %#v, want %#v", got, want)
 	}
 	machine := response.Machine
@@ -65,6 +70,10 @@ func TestMachineServiceCreateResolvesUserIntent(t *testing.T) {
 	}
 	if machine.NICs[0].NetworkName != "admin" || machine.NICs[0].MAC != "02:00:00:00:80:11" || machine.NICs[1].IP != "10.81.0.11/24" {
 		t.Fatalf("resolved NICs = %#v", machine.NICs)
+	}
+	if machine.Env[guestenv.SSHAuthorizedKeyEnvironment] != "ssh-ed25519 managed vm-managed" ||
+		received.Machine.Env[guestenv.SSHAuthorizedKeyEnvironment] != "ssh-ed25519 managed vm-managed" {
+		t.Fatalf("managed SSH environment = response %#v, request %#v", machine.Env, received.Machine.Env)
 	}
 }
 
