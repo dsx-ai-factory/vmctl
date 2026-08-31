@@ -7,34 +7,79 @@ set -eu
 . /etc/vm/environment
 : "${PXE_CIDR:?PXE_CIDR is required}"
 
+validate_interface() {
+    case "$1" in
+        ""|*[!A-Za-z0-9_.-]*)
+            printf 'PXE interface name is invalid: %s\n' "$1" >&2
+            return 1
+            ;;
+    esac
+    if [ ! -d "/sys/class/net/$1" ]; then
+        printf 'PXE interface was not found: %s\n' "$1" >&2
+        return 1
+    fi
+}
+
 if [ -s /run/vm-library-network-internal ]; then
     interface=$(cat /run/vm-library-network-internal)
 else
     interface=${PXE_INTERFACE:-$(ip -o link show | awk -F': ' '$2 != "lo" {sub(/@.*/, "", $2); print $2; exit}')}
 fi
-test -n "$interface"
-eval "$(python3 - "$PXE_CIDR" <<'PYTHON'
+validate_interface "$interface"
+network_values=$(python3 - "$PXE_CIDR" "${PXE_ADDRESS:-}" "${PXE_GATEWAY:-}" "${PXE_DNS_SERVER:-}" <<'PYTHON'
 import ipaddress
 import shlex
 import sys
+
 network = ipaddress.ip_network(sys.argv[1], strict=True)
 if network.version != 4 or network.num_addresses < 16:
     raise SystemExit("PXE_CIDR must be an IPv4 network with at least 16 addresses")
+address = ipaddress.ip_interface(sys.argv[2] or f"{network.network_address + 2}/{network.prefixlen}")
+gateway = ipaddress.ip_address(sys.argv[3] or str(network.network_address + 1))
+dns = ipaddress.ip_address(sys.argv[4] or str(network.network_address + 3))
+if address.version != 4 or address.network != network:
+    raise SystemExit("PXE_ADDRESS must be an IPv4 interface inside PXE_CIDR")
+if address.ip in (network.network_address, network.broadcast_address):
+    raise SystemExit("PXE_ADDRESS must be a usable host address")
+if gateway.version != 4 or gateway not in network or gateway in (network.network_address, network.broadcast_address):
+    raise SystemExit("PXE_GATEWAY must be a usable IPv4 address inside PXE_CIDR")
+if dns.version != 4:
+    raise SystemExit("PXE_DNS_SERVER must be an IPv4 address")
 values = {
-    "PXE_ADDRESS": f"{network.network_address + 2}/{network.prefixlen}",
-    "PXE_SERVER": str(network.network_address + 2),
-    "PXE_ROUTER": str(network.network_address + 1),
-    "PXE_DNS": str(network.network_address + 3),
+    "PXE_ADDRESS": str(address),
+    "PXE_SERVER": str(address.ip),
+    "PXE_GATEWAY": str(gateway),
+    "PXE_DNS_SERVER": str(dns),
 }
 for name, value in values.items():
     print(f"{name}={shlex.quote(value)}")
 PYTHON
-)"
+)
+eval "$network_values"
 
-ip address flush dev "$interface" scope global
-ip address add "$PXE_ADDRESS" dev "$interface"
-ip route replace default via "$PXE_ROUTER" dev "$interface"
-printf 'nameserver %s\n' "$PXE_DNS" >/etc/resolv.conf
+template=/usr/local/libexec/vm-library/network--pxe/netplan.yaml.tmpl
+rendered=$(mktemp /run/vm-library-pxe-netplan.XXXXXXXX)
+cleanup_rendered() {
+    rm -f "$rendered"
+}
+trap cleanup_rendered EXIT
+sed \
+    -e "s|{{PXE_INTERFACE}}|$interface|g" \
+    -e "s|{{PXE_ADDRESS}}|$PXE_ADDRESS|g" \
+    -e "s|{{PXE_GATEWAY}}|$PXE_GATEWAY|g" \
+    -e "s|{{PXE_DNS_SERVER}}|$PXE_DNS_SERVER|g" \
+    "$template" >"$rendered"
+if grep -Fq '{{' "$rendered"; then
+    printf 'PXE netplan template contains unresolved markers.\n' >&2
+    exit 1
+fi
+install -d -m 0755 /etc/netplan
+install -m 0600 "$rendered" /etc/netplan/90-vm-library-pxe.yaml
+rm -f /etc/netplan/50-vm-library.yaml
+netplan generate
+netplan apply
+cleanup_rendered
+trap - EXIT
 
 cat >/srv/tftp/boot.ipxe <<IPXE
 #!ipxe
