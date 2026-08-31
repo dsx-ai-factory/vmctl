@@ -153,46 +153,81 @@ index 50d52ae..28aeb71 100644
          let MachineInfo::Host(host) = host else {
              panic!("expected host machine info");
          };
-@@ -503,4 +539,42 @@ mod tests {
+@@ -503,4 +539,46 @@ mod tests {
          assert_eq!(host.dpus[1].serial, dpu.serial);
          assert_eq!(host.dpus[1].bmc_mac_address, dpu.bmc_mac_address);
      }
 +
 +    #[test]
 +    fn reports_configured_dpu_firmware_versions() {
-+        let config = config(&[
-+            "bmc-mock",
-+            "--machine-role",
-+            "dpu",
-+            "--state-backend",
-+            "internal",
-+            "--hardware-profile",
-+            "hpe_proliant_dl380a_gen11",
-+            "--dpu-count",
-+            "1",
-+            "--dpu-bmc-firmware",
-+            "BF-25.10-20",
-+            "--dpu-uefi-firmware",
-+            "4.13.2-12-g943a91640d",
-+            "--dpu-cec-firmware",
-+            "00.02.0195.0000_n02",
-+            "--dpu-nic-firmware",
-+            "32.47.2682",
-+        ])
-+        .unwrap();
-+        let (_, state) = generated_mock(config);
++        for machine_role in ["host", "dpu"] {
++            let config = config(&[
++                "bmc-mock",
++                "--machine-role",
++                machine_role,
++                "--state-backend",
++                "internal",
++                "--hardware-profile",
++                "hpe_proliant_dl380a_gen11",
++                "--dpu-count",
++                "1",
++                "--dpu-bmc-firmware",
++                "BF-25.10-20",
++                "--dpu-uefi-firmware",
++                "4.13.2-12-g943a91640d",
++                "--dpu-cec-firmware",
++                "00.02.0195.0000_n02",
++                "--dpu-nic-firmware",
++                "32.47.2682",
++            ])
++            .unwrap();
++            let (_, state) = generated_mock(config);
 +
-+        for (inventory_id, expected) in [
-+            ("BMC_Firmware", "BF-25.10-20"),
-+            ("DPU_UEFI", "4.13.2-12-g943a91640d"),
-+            ("Bluefield_FW_ERoT", "00.02.0195.0000_n02"),
-+            ("DPU_NIC", "32.47.2682"),
-+        ] {
-+            let inventory = state
-+                .update_service_state
-+                .find_firmware_inventory(inventory_id)
-+                .unwrap_or_else(|| panic!("missing {inventory_id} firmware inventory"));
-+            assert_eq!(inventory["Version"].as_str(), Some(expected));
++            for (inventory_id, expected) in [
++                ("BMC_Firmware", "BF-25.10-20"),
++                ("DPU_UEFI", "4.13.2-12-g943a91640d"),
++                ("Bluefield_FW_ERoT", "00.02.0195.0000_n02"),
++                ("DPU_NIC", "32.47.2682"),
++            ] {
++                let inventory = state
++                    .update_service_state
++                    .find_firmware_inventory(inventory_id)
++                    .unwrap_or_else(|| {
++                        panic!("missing {inventory_id} firmware inventory for {machine_role}")
++                    });
++                assert_eq!(inventory["Version"].as_str(), Some(expected));
++            }
 +        }
 +    }
  }
+diff --git a/crates/bmc-mock/src/machine_info.rs b/crates/bmc-mock/src/machine_info.rs
+index 1b4b1fd..7fc98fc 100644
+--- a/crates/bmc-mock/src/machine_info.rs
++++ b/crates/bmc-mock/src/machine_info.rs
+@@ -558,6 +558,25 @@ impl HostMachineInfo {
+             config.apply_host_firmware_versions(fw);
+         }
+-
++
++        // Generated host and DPU endpoints model two BMC views of the same
++        // BlueField. When explicit DPU versions are configured, expose that
++        // inventory through the host endpoint as well so both views agree.
++        if let Some(dpu) = self.primary_dpu().filter(|dpu| {
++            let fw = &dpu.settings.firmware_versions;
++            fw.bmc.is_some() || fw.uefi.is_some() || fw.cec.is_some() || fw.nic.is_some()
++        }) {
++            for inventory in dpu.update_service_config().firmware_inventory {
++                let inventory_id = inventory.id.as_ref();
++                if !config
++                    .firmware_inventory
++                    .iter()
++                    .any(|existing| existing.id.as_ref() == inventory_id)
++                {
++                    config.firmware_inventory.push(inventory);
++                }
++            }
++        }
++
+         // Populate the ordered pending_upgrades map so UpdateServiceState knows
+         // what version to stage for each component when an upload arrives.
+         // machine-a-tron sets desired_host_firmware from desired_firmware_versions

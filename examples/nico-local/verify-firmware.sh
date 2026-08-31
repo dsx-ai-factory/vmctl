@@ -10,6 +10,8 @@ VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 BMC_USERNAME=${NICO_LOCAL_BMC_USERNAME:-root}
 BMC_PASSWORD=${NICO_LOCAL_BMC_PASSWORD:-nico-local-rotated}
+BMC_WAIT_SECONDS=${NICO_LOCAL_BMC_WAIT_SECONDS:-300}
+BMC_RETRY_DELAY_SECONDS=${NICO_LOCAL_BMC_RETRY_DELAY_SECONDS:-5}
 
 command -v jq >/dev/null 2>&1 || {
   echo "jq is required to verify NICo BMC firmware" >&2
@@ -21,11 +23,21 @@ check_inventory() {
   inventory_id=$2
   expected=$3
   url="https://127.0.0.1/redfish/v1/UpdateService/FirmwareInventory/$inventory_id"
-  document=$(
-    "$VM_BIN" --state-dir "$STATE_DIR" shell "$bmc" -- \
-      curl --fail --silent --show-error --insecure \
-        --user "$BMC_USERNAME:$BMC_PASSWORD" "$url"
-  )
+  deadline=$(( $(date +%s) + BMC_WAIT_SECONDS ))
+  while :; do
+    if document=$(
+      "$VM_BIN" --state-dir "$STATE_DIR" shell "$bmc" -- \
+        curl --fail --silent --show-error --insecure \
+          --user "$BMC_USERNAME:$BMC_PASSWORD" "$url" 2>/dev/null
+    ); then
+      break
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      echo "$bmc did not expose $inventory_id within ${BMC_WAIT_SECONDS}s" >&2
+      exit 1
+    fi
+    sleep "$BMC_RETRY_DELAY_SECONDS"
+  done
   actual=$(printf '%s\n' "$document" | jq -er '.Version')
   [ "$actual" = "$expected" ] || {
     echo "$bmc reported $inventory_id version $actual; expected $expected" >&2

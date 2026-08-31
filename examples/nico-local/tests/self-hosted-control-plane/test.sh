@@ -406,6 +406,42 @@ grep -Fq 'vm-nico-vault-unseal.service' \
 
 values_test_dir=$(mktemp -d)
 trap 'rm -rf -- "$values_test_dir"' EXIT
+
+cat >"$values_test_dir/firmware-vm" <<'SCRIPT'
+#!/bin/sh
+set -eu
+test "$1" = --state-dir
+test "$3" = shell
+test "$5" = --
+count=0
+test ! -f "$VM_NICO_FIRMWARE_TEST_COUNT" ||
+  count=$(cat "$VM_NICO_FIRMWARE_TEST_COUNT")
+count=$((count + 1))
+printf '%s\n' "$count" >"$VM_NICO_FIRMWARE_TEST_COUNT"
+if [ "$count" -eq 1 ]; then
+  exit 7
+fi
+for argument in "$@"; do
+  url=$argument
+done
+case "$url" in
+  */BMC_Firmware) version=BF-25.10-20 ;;
+  */DPU_UEFI) version=4.13.2-12-g943a91640d ;;
+  */Bluefield_FW_ERoT) version=00.02.0195.0000_n02 ;;
+  */DPU_NIC) version=32.47.2682 ;;
+  *) exit 2 ;;
+esac
+printf '{"Version":"%s"}\n' "$version"
+SCRIPT
+chmod +x "$values_test_dir/firmware-vm"
+VM_BIN="$values_test_dir/firmware-vm" \
+VM_STATE_DIR="$values_test_dir/state" \
+VM_NICO_FIRMWARE_TEST_COUNT="$values_test_dir/firmware-attempts" \
+NICO_LOCAL_BMC_WAIT_SECONDS=1 \
+NICO_LOCAL_BMC_RETRY_DELAY_SECONDS=0 \
+  "$example_dir/verify-firmware.sh" >/dev/null
+test "$(cat "$values_test_dir/firmware-attempts")" = 25
+
 printf '%s\n' enabled >"$values_test_dir/qemu-aarch64"
 if NICO_LOCAL_QEMU_AARCH64_BINFMT="$values_test_dir/qemu-aarch64" \
   bash "$lab_dir/build-pxe-artifacts.sh" \
