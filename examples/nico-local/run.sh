@@ -144,7 +144,7 @@ if [[ "$reuse_images" == false ]]; then
     -t nico-local/dpu-os "$example_dir/dpu"
   "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
 
-  "$VM_BIN" --state-dir "$STATE_DIR" image export \
+  "$VM_BIN" --state-dir "$STATE_DIR" image export --flatten \
     nico-local/dpu-os --output "$dpu_export" >/dev/null
   PKR_VAR_nico_dpu_image=$dpu_export \
     "$VM_BIN" --state-dir "$STATE_DIR" image build \

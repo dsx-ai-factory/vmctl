@@ -212,12 +212,3 @@ Manual teardown is:
 ```sh
 ./examples/nico-local/down.sh
 ```
-
-## Static validation
-
-The host-safe checks validate the Scout lifecycle and self-contained
-orchestration contracts without starting a VM:
-
-```sh
-just check-nico-local
-```

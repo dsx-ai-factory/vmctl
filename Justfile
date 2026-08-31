@@ -255,6 +255,7 @@ check-ci: _require-go _require-actionlint _require-gosec _require-staticcheck ch
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-example-workflow.sh"
     bash "{{ justfile_directory() }}/scripts/check-clean-integration.sh"
+    bash "{{ justfile_directory() }}/examples/nico-local/tests/disk-imaging/test.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/self-hosted-control-plane/test.sh"
     go test ./...
@@ -297,12 +298,6 @@ check-acceptance: check-clean-integration
 [group("check")]
 check-clean-integration:
     bash "{{ justfile_directory() }}/scripts/check-clean-integration.sh"
-
-# Validate the NICo-local example without starting a VM.
-[group("check")]
-check-nico-local:
-    bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
-    bash "{{ justfile_directory() }}/examples/nico-local/tests/self-hosted-control-plane/test.sh"
 
 # Run every host-safe test, then functional acceptance on a prepared VM test host.
 [group("test")]
