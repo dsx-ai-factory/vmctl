@@ -55,20 +55,23 @@ if ! grep -Fq -- 'GOBIN: ${{ runner.temp }}/vm-tools/bin' "$EXAMPLE_WORKFLOW"; t
 fi
 
 if ! awk '
+  $0 == "        run: just check-examples all" && check_line == 0 {
+    check_line = NR
+  }
   $0 == "        run: go install ./cmd/vm" && install_line == 0 {
     install_line = NR
   }
-  $0 == "        run: just test-examples \"$EXAMPLE_TEST\"" && test_line == 0 {
+  $0 == "        run: just test-examples all" && test_line == 0 {
     test_line = NR
   }
   END {
-    exit(install_line > 0 && test_line > install_line ? 0 : 1)
+    exit(check_line > 0 && install_line > check_line && test_line > install_line ? 0 : 1)
   }
 ' "$EXAMPLE_WORKFLOW"; then
   fail \
-    'Post-merge example workflow can run without the current vm CLI on PATH' \
+    'Post-merge example workflow does not validate and run every example with the current vm CLI' \
     "workflow: $EXAMPLE_WORKFLOW" \
-    'install vm into the workflow tool directory before running example tests'
+    'validate all examples, install vm into the workflow tool directory, then run all examples'
 fi
 
 if ! grep -Fq -- './scripts/check-example-workflow.sh' "$REQUIRED_CI"; then
@@ -78,4 +81,4 @@ if ! grep -Fq -- './scripts/check-example-workflow.sh' "$REQUIRED_CI"; then
     'run scripts/check-example-workflow.sh with the repository checks'
 fi
 
-printf 'Example tests install the current vm CLI on PATH before execution.\n'
+printf 'Example tests validate and run every example with the current vm CLI on PATH.\n'

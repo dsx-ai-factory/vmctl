@@ -108,14 +108,29 @@ these VM environment values on first boot and reapply them on later boots:
 | Image | Required VM environment | Purpose |
 | --- | --- | --- |
 | `library/bmc` | None until configured by a derived deployment | Supplies the AMD64 `bmc-mock` service boundary, pinned source/patch build recipe, and compiled virsh-to-vmd power shim. |
-| `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
+| `library/dhcp` | `DHCP_CIDR` | Configures a static service interface, serves offsets 10 through broadcast-minus-2, and forwards DNS through the configured upstream resolver. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
-| `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
+| `library/nat` | `NAT_CIDR` | Configures a static internal interface, exposes a forwarding resolver on that address, and masquerades through the DHCP-configured uplink. |
 | `library/nico-deps` | None; build-stage image | Installs and initializes MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
 | `library/nico-images` | None; build-stage image | Clones NICo, builds the upstream Core, REST, Scout, DPU, DHCP, DNS, and Keycloak payloads, and retains them in the embedded registry. |
 | `library/nico` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploys the complete single-node NICo stack from `library/nico-images`. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
 | `library/nico-lab` (example-only) | Same as `library/nico` | Adds the behavioral DPU disk, patched BMC mock, PXE payload, and NICo-local integration on top of the clean control plane. It is built explicitly by the example and is not offered by the manual publication workflow. |
-| `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
+| `library/nico-lab` (example-only) | Same as `library/nico` | Adds the behavioral DPU disk, patched BMC mock, PXE payload, and NICo-local integration on top of the clean control plane. It is built explicitly by the example and is not published by library CI. |
+| `library/pxe` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
+
+The network images render their checked-in `netplan.yaml.tmpl` during the
+cloud-init configuration hook. Defaults retain the catalog convention while
+each address remains independently configurable:
+
+| Image | Optional address overrides | Default |
+| --- | --- | --- |
+| `library/nat` | `NAT_ADDRESS` | CIDR offset 1 with the CIDR prefix |
+| `library/pxe` | `PXE_ADDRESS`, `PXE_GATEWAY`, `PXE_DNS_SERVER` | CIDR offsets 2, 1, and 3 respectively |
+| `library/dhcp` | `DHCP_ADDRESS`, `DHCP_ROUTER`, `DHCP_DNS_SERVER`, `DHCP_UPSTREAM_DNS_SERVER`, `DHCP_BOOT_SERVER` | CIDR offset 3, offset 1, the DHCP address, the router, and offset 2 respectively |
+
+Rendered plans replace the root image's catch-all DHCP configuration. DHCP is
+enabled only on the NAT uplink; NAT's internal interface and the PXE and DHCP
+service interfaces remain static across lease activity and reboots.
 
 Every library image also accepts optional `VM_SSH_AUTHORIZED_KEY` on first
 boot. When set to an Ed25519 public key, it atomically replaces the build-host
@@ -127,11 +142,12 @@ DHCP and PXE use the first non-loopback NIC as their internal network. NAT
 identifies its uplink from the existing IPv4 default route, then uses another
 non-loopback NIC as its internal network. If no default route exists, NAT falls
 back to the first NIC as internal and the second as uplink. Set
-`NAT_INTERNAL_INTERFACE` and `NAT_UPLINK_INTERFACE` to override that detection.
+`NAT_INTERNAL_INTERFACE` and `NAT_UPLINK_INTERFACE` to override that detection;
+`PXE_INTERFACE` and `DHCP_INTERFACE` override the corresponding single-interface
+detection.
 Each configurable network image installs one shared oneshot dispatcher. On
-later boots it reapplies the runtime environment, restores interface addresses
-and routes, restarts the relevant service, and emits one fresh readiness
-marker.
+later boots it reapplies the runtime environment, renders and applies its
+netplan, restarts the relevant service, and emits one fresh readiness marker.
 
 Library build hosts must expose usable KVM. A cross-ISA ARM build on an x86_64
 KVM host still uses QEMU TCG for that guest and is correspondingly slow. For

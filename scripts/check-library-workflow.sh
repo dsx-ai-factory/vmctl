@@ -29,6 +29,16 @@ readonly DPU_BUILD_INPUTS="$REPOSITORY_DIR/library/dpu/build-inputs.sh"
 readonly BMC_TEST="$REPOSITORY_DIR/library/bmc/tests/redfish-power/test.sh"
 readonly NETWORK_STACK_TEST="$REPOSITORY_DIR/library/tests/network-stack/test.sh"
 
+rg_matches() {
+  local status=0
+  rg "$@" || status=$?
+  case "$status" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) exit "$status" ;;
+  esac
+}
+
 check_action_contract() {
   local expected
   local -a expectations=(
@@ -65,7 +75,7 @@ check_action_contract() {
     return 1
   done
 
-  if rg -n -- 'install-host-dependencies' "$PREP_ACTION"; then
+  if rg_matches -n -- 'install-host-dependencies' "$PREP_ACTION"; then
     printf 'VM environment preparation permits incomplete host setup\n' >&2
     printf '  action: %s\n' "$PREP_ACTION" >&2
     printf '  hint: install runtime and image-build dependencies through vm host deps before configuring host access\n' >&2
@@ -411,7 +421,7 @@ for specification in \
     exit 1
   done
 done
-if rg -n 'registry-digest|vm-library-image-v1|append_production_go_files|parent_fingerprint' "$LIBRARY_CI"; then
+if rg_matches -n 'registry-digest|vm-library-image-v1|append_production_go_files|parent_fingerprint' "$LIBRARY_CI"; then
   printf 'Reusable-library shell orchestration retains obsolete image hashing or registry resolution.\n' >&2
   printf '  hint: keep image input hashes and remote build decisions in the Go planner\n' >&2
   exit 1
@@ -485,7 +495,7 @@ for contract in \
   printf '  hint: cross-compile BMC and DPU shims before entering the launcher\n' >&2
   exit 1
 done
-if rg -n 'shims/build-(amd64|arm64)|output/shims|vm-bmc-virsh|nico-hardware-shim|nico-flint' \
+if rg_matches -n 'shims/build-(amd64|arm64)|output/shims|vm-bmc-virsh|nico-hardware-shim|nico-flint' \
     "$LIBRARY_BUILD_SCRIPT"; then
   printf 'Shared library orchestration owns image-specific build behavior.\n' >&2
   printf '  hint: keep compiled-input commands and validation in each image directory\n' >&2
@@ -505,7 +515,7 @@ for specification in \
     exit 1
   done
 done
-if rg -n 'provisioner "shell-local"' "$BMC_TEMPLATE" "$DPU_TEMPLATE"; then
+if rg_matches -n 'provisioner "shell-local"' "$BMC_TEMPLATE" "$DPU_TEMPLATE"; then
   printf 'Library image templates compile guest inputs inside the launcher.\n' >&2
   printf '  hint: consume the host-built shim binaries as file inputs\n' >&2
   exit 1
@@ -531,19 +541,19 @@ if [[ "$key_handoff_count" != 3 ]]; then
   exit 1
 fi
 
-if rg -n 'install-host-dependencies' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
+if rg_matches -n 'install-host-dependencies' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
   printf 'VM acceptance workflow configures obsolete preparation behavior\n' >&2
   printf '  hint: use the shared preparation action without dependency-installation inputs\n' >&2
   exit 1
 fi
 
-if rg -n 'run: just setup-dev' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
+if rg_matches -n 'run: just setup-dev' "$LIBRARY_WORKFLOW" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
   printf 'VM acceptance workflow bypasses shared environment preparation\n' >&2
   printf '  hint: replace direct setup-dev calls with ./.github/actions/prep-environment\n' >&2
   exit 1
 fi
 
-if rg -n 'test-integration' "$L0_WORKFLOW" "$L1_WORKFLOW"; then
+if rg_matches -n 'test-integration' "$L0_WORKFLOW" "$L1_WORKFLOW"; then
   printf 'VM acceptance workflows retain obsolete nested execution.\n' >&2
   printf '  hint: keep complex acceptance directly on L0 hosts and L1 limited to compatibility\n' >&2
   exit 1
@@ -560,7 +570,7 @@ for contract in \
   printf '  hint: require the host devices used by acceptance without requiring KVM\n' >&2
   exit 1
 done
-if rg -n 'TCG is not accepted|requires read-write access to /dev/kvm|for device in /dev/kvm' \
+if rg_matches -n 'TCG is not accepted|requires read-write access to /dev/kvm|for device in /dev/kvm' \
     "$L0_WORKFLOW"; then
   printf 'L0 workflow incorrectly requires KVM acceleration.\n' >&2
   printf '  hint: let vm use QEMU TCG when the L0 host has no usable KVM device\n' >&2
@@ -578,7 +588,7 @@ for contract in \
   printf '  hint: require the host devices used by compatibility without requiring KVM\n' >&2
   exit 1
 done
-if rg -n -- 'Require KVM|requires (read-write access to )?/dev/kvm|for device in /dev/kvm|! -[crw] /dev/kvm' \
+if rg_matches -n -- 'Require KVM|requires (read-write access to )?/dev/kvm|for device in /dev/kvm|! -[crw] /dev/kvm' \
     "$PREP_ACTION" "$L0_WORKFLOW" "$L1_WORKFLOW"; then
   printf 'VM acceptance CI incorrectly requires KVM acceleration.\n' >&2
   printf '  hint: use KVM when it is usable and otherwise allow QEMU TCG\n' >&2

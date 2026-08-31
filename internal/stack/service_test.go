@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/machinespec"
@@ -19,6 +20,7 @@ import (
 
 type recordingRuntime struct {
 	events        []string
+	accelerators  []acceleration.Policy
 	createStopped bool
 	preflightErr  map[string]error
 	ensureErr     map[string]error
@@ -68,8 +70,9 @@ func (r *recordingRuntime) UpdateMachineNetworks(_ context.Context, target, _ st
 	r.events = append(r.events, "update-networks:"+target+":"+strings.Join(names, ","))
 	return domain.Machine{ID: target, State: domain.MachineStopped, NICs: append([]domain.MachineNIC(nil), desired...)}, nil
 }
-func (r *recordingRuntime) StartMachine(_ context.Context, target string, _ bool) (domain.Machine, error) {
+func (r *recordingRuntime) StartMachine(_ context.Context, target string, _ bool, accelerator acceleration.Policy) (domain.Machine, error) {
 	r.events = append(r.events, "start:"+target)
+	r.accelerators = append(r.accelerators, accelerator)
 	return domain.Machine{ID: target, State: domain.MachineRunning}, nil
 }
 func (r *recordingRuntime) WaitMachineReady(_ context.Context, target, _ string) error {
@@ -383,6 +386,84 @@ func TestStackUpRemovalRequiresAuthorizationThenRecyclesOnce(t *testing.T) {
 				t.Fatalf("events = %#v, want one recycle %#v", runtime.events, want)
 			}
 		})
+	}
+}
+
+func TestStackUpAcceleratorChangeRequiresAuthorizationThenRecycles(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := matchingStackMachine(domain.MachineRunning, nil)
+	machine.Runtime = &domain.Runtime{Accelerator: acceleration.TCG, QMPPath: "/qmp", BootID: "boot"}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {}}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := matchingResolvedStackMachine(machine, nil)
+	resolved.Accelerator = acceleration.KVM
+	request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}
+	_, err = service.Up(t.Context(), config, targets, request)
+	var restart *GuestRestartRequiredError
+	if !errors.As(err, &restart) || !reflect.DeepEqual(restart.Machines, []string{"node"}) {
+		t.Fatalf("authorization error = %#v, want node restart", err)
+	}
+	if len(runtime.events) != 0 {
+		t.Fatalf("authorization failure caused effects: %#v", runtime.events)
+	}
+	request.RestartAuthorized = true
+	if _, err := service.Up(t.Context(), config, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []string{"stop:machine-id", "start:machine-id", "inspect-exports:demo"}
+	if !reflect.DeepEqual(runtime.events, wantEvents) || !reflect.DeepEqual(runtime.accelerators, []acceleration.Policy{acceleration.KVM}) {
+		t.Fatalf("events/accelerators = %#v/%#v, want %#v/KVM", runtime.events, runtime.accelerators, wantEvents)
+	}
+}
+
+func TestStackUpRejectsInvalidResolvedAcceleratorBeforeMutation(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	runtime := &recordingRuntime{}
+	service := deterministicStackService(store, runtime, "machine-id")
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {}}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := resolvedStackMachine("machine-id", "node", "demo", "")
+	resolved.Accelerator = acceleration.Policy("hvf")
+	_, err = service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}})
+	if !errors.Is(err, acceleration.ErrInvalidPolicy) {
+		t.Fatalf("Up error = %v, want invalid accelerator policy", err)
+	}
+	if len(runtime.events) != 0 {
+		t.Fatalf("invalid accelerator caused effects: %#v", runtime.events)
+	}
+}
+
+func TestStackUpTreatsMissingSavedAcceleratorAsAuto(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := matchingStackMachine(domain.MachineRunning, nil)
+	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot"}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {}}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := matchingResolvedStackMachine(machine, nil)
+	if _, err := service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(runtime.events, []string{"inspect-exports:demo"}) {
+		t.Fatalf("automatic accelerator caused a restart: %#v", runtime.events)
 	}
 }
 

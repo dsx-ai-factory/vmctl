@@ -8,12 +8,6 @@ on:
     branches:
       - main
   workflow_dispatch:
-    inputs:
-      test:
-        description: Example test key, or all tests when omitted.
-        required: false
-        default: all
-        type: string
 
 permissions:
   contents: read
@@ -27,8 +21,6 @@ jobs:
     name: Example tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      EXAMPLE_TEST: ${{ inputs.test || 'all' }}
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -46,8 +38,13 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
+      - name: Install example test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ripgrep
+
       - name: Validate example test definitions
-        run: just check-examples "$EXAMPLE_TEST"
+        run: just check-examples all
 
       - name: Install vm
         env:
@@ -55,4 +52,4 @@ jobs:
         run: go install ./cmd/vm
 
       - name: Run example tests
-        run: just test-examples "$EXAMPLE_TEST"
+        run: just test-examples all

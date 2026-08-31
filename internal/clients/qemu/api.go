@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 )
 
@@ -103,6 +104,7 @@ type StartRequest struct {
 	VsockCID           uint32
 	GuestAgent         bool
 	WaitForCloudInit   bool
+	Accelerator        acceleration.Policy
 	NICs               []NIC
 	AllowEgress        bool
 	PortForwards       []PortForward
@@ -133,6 +135,7 @@ type PortForward struct {
 }
 
 type Runtime struct {
+	Accelerator            acceleration.Policy
 	PIDFile                string
 	PID                    int
 	ProcessStartTime       uint64
@@ -222,6 +225,8 @@ func (e *QMPCommandError) Error() string {
 var (
 	ErrInvalidPIDFile          = errors.New("invalid QEMU PID file")
 	ErrKVMInitialization       = errors.New("QEMU could not initialize KVM on this host")
+	ErrKVMUnavailable          = errors.New("KVM acceleration is unavailable")
+	ErrAccelerationConflict    = errors.New("QEMU accelerator policy conflicts with the machine type")
 	ErrNotInstalled            = errors.New("QEMU is not installed")
 	ErrUnsupportedArch         = errors.New("unsupported QEMU architecture")
 	ErrRuntimeAlreadyPresent   = errors.New("QEMU runtime already exists")
@@ -230,6 +235,28 @@ var (
 	ErrUnsafeRuntimeDirectory  = errors.New("unsafe QEMU runtime directory")
 	ErrProcessIdentityMismatch = errors.New("QEMU process identity does not match saved runtime")
 )
+
+type AccelerationError struct {
+	Policy acceleration.Policy
+	Reason string
+	Kind   error
+	Cause  error
+}
+
+func (e *AccelerationError) Error() string {
+	return fmt.Sprintf("QEMU accelerator %s cannot be used: %s", e.Policy, e.Reason)
+}
+
+func (e *AccelerationError) Unwrap() []error {
+	var causes []error
+	if e.Kind != nil {
+		causes = append(causes, e.Kind)
+	}
+	if e.Cause != nil {
+		causes = append(causes, e.Cause)
+	}
+	return causes
+}
 
 type ProcessIdentityError struct {
 	SavedPID           int

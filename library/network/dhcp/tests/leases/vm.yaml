@@ -9,12 +9,17 @@ vms:
     image: library/dhcp:latest
     env:
       DHCP_CIDR: {value: 10.83.0.0/24}
+      DHCP_ADDRESS: {value: 10.83.0.8/24}
+      DHCP_ROUTER: {value: 10.83.0.9}
+      DHCP_DNS_SERVER: {value: 10.83.0.8}
+      DHCP_UPSTREAM_DNS_SERVER: {value: 10.83.0.9}
+      DHCP_BOOT_SERVER: {value: 10.83.0.7}
       VM_SSH_AUTHORIZED_KEY:
         valueFrom:
           env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
-        ip: 10.83.0.3/24
+        ip: 10.83.0.8/24
         mac: "02:00:00:83:00:03"
     wait_ready: true
 

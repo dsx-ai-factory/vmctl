@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -94,6 +95,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 	}
 
 	plans := make(map[string]stackMachineNICPlan, len(order))
+	recycles := make(map[string]bool, len(order))
 	var restartMachines []string
 	for _, name := range order {
 		target, targetOK := targets.machines[name]
@@ -101,6 +103,12 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		if !targetOK || !resolvedOK || resolved.Spec.ID != target.ID || resolved.Spec.Name != name || resolved.Spec.Stack != config.Name || resolved.Image.ID != resolved.Spec.Image.ID {
 			return Result{}, invalidStackOperation("resolved machine targets are incomplete or inconsistent")
 		}
+		accelerator, parseErr := acceleration.Parse(string(resolved.Accelerator))
+		if parseErr != nil {
+			return Result{}, invalidStackOperationCause(fmt.Sprintf("resolved accelerator for machine %q is invalid", name), parseErr)
+		}
+		resolved.Accelerator = accelerator
+		request.Machines[name] = resolved
 		if target.existing != nil {
 			plan, field, different, planErr := planStackMachineNICs(resolved.Spec, *target.existing)
 			if planErr != nil {
@@ -110,7 +118,13 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 				return Result{}, machineChanged(target.existing.Name, machineDriftLabel(field))
 			}
 			plans[name] = plan
-			if plan.recycle {
+			active := target.existing.State == domain.MachineRunning || target.existing.State == domain.MachineFrozen
+			currentAccelerator, acceleratorErr := savedAccelerator(*target.existing)
+			if acceleratorErr != nil {
+				return Result{}, acceleratorErr
+			}
+			recycles[name] = plan.recycle || active && currentAccelerator != resolved.Accelerator
+			if recycles[name] {
 				restartMachines = append(restartMachines, name)
 			}
 		}
@@ -194,7 +208,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		} else {
 			plan := plans[name]
 			machine = *target.existing
-			if plan.recycle {
+			if recycles[name] {
 				if request.ForceRestart {
 					machine, err = s.Runtime.KillMachine(ctx, target.ID)
 				} else {
@@ -238,7 +252,7 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 			return result, err
 		}
 		if machine.State == domain.MachineStopped {
-			machine, err = s.Runtime.StartMachine(ctx, target.ID, resolved.WaitReady)
+			machine, err = s.Runtime.StartMachine(ctx, target.ID, resolved.WaitReady, resolved.Accelerator)
 			if err != nil {
 				if target.existing == nil && !errors.Is(err, lifecycle.ErrRuntimeStateDisagreement) {
 					return result, cleanupNewStackMachine(ctx, s.Runtime, target.ID, err)
@@ -261,6 +275,21 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		return result, err
 	}
 	return result, nil
+}
+
+func savedAccelerator(machine domain.Machine) (acceleration.Policy, error) {
+	if machine.Runtime == nil {
+		return acceleration.Auto, nil
+	}
+	policy, err := acceleration.Parse(string(machine.Runtime.Accelerator))
+	if err != nil {
+		return "", &diagnostic.Error{
+			Code: diagnostic.CodeInternal, Summary: "saved machine accelerator policy is invalid",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved accelerator", Value: string(machine.Runtime.Accelerator)}},
+			Cause:  err,
+		}
+	}
+	return policy, nil
 }
 
 func cleanupStackNetworkSetup(ctx context.Context, runtime Runtime, createdNetworks, createdLinks []domain.Network, config Config, primary error) error {

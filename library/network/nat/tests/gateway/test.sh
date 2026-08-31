@@ -23,7 +23,19 @@ library_test_task 'wait for NAT resolver service' \
   wait_for_guest_service nat systemd-resolved
 library_test_task 'validate NAT gateway configuration' vm shell nat -- sh -ceu '
   test "$(sysctl -n net.ipv4.ip_forward)" = 1
-  ip -o -4 address show | grep -Fq "10.84.0.1/24"
-  grep -Fq "DNSStubListenerExtra=10.84.0.1" /etc/systemd/resolved.conf.d/vm-internal.conf
+  ip -o -4 address show | grep -Fq "10.84.0.9/24"
+  grep -Fq "DNSStubListenerExtra=10.84.0.9" /etc/systemd/resolved.conf.d/vm-internal.conf
   sudo nft list ruleset | grep -Fq masquerade
+'
+library_test_task 'reconfigure NAT internal network without DHCP' vm shell nat -- sh -ceu '
+  interface=$(cat /run/vm-library-network-internal)
+  sudo networkctl reconfigure "$interface"
+  attempt=0
+  until ip -4 -o address show dev "$interface" | grep -Fq "10.84.0.9/24"; do
+    attempt=$((attempt + 1))
+    test "$attempt" -lt 50
+    sleep 0.1
+  done
+  ! ip -4 -o address show dev "$interface" | grep -Fq " dynamic "
+  ! ip -4 route show dev "$interface" | grep -Fq "proto dhcp"
 '

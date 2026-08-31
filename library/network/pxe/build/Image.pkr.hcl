@@ -90,6 +90,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "../netplan.yaml.tmpl"
+    destination = "/tmp/vm-component-netplan"
+  }
+
+  provisioner "file" {
     source      = "../../../runtime/first-boot.sh"
     destination = "/tmp/vm-library-first-boot"
   }

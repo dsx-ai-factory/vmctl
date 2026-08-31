@@ -17,6 +17,16 @@ images_recipe=$images_dir/build/Image.pkr.hcl
 nico_recipe=$nico_dir/build/Image.pkr.hcl
 lab_recipe=$lab_dir/Image.pkr.hcl
 
+rg_matches() {
+  local status=0
+  rg "$@" || status=$?
+  case "$status" in
+    0) return 0 ;;
+    1) return 1 ;;
+    *) exit "$status" ;;
+  esac
+}
+
 if ! vm_binary=$(command -v "$vm_binary"); then
   printf 'vm command is unavailable\n' >&2
   printf '  command: %s\n' "${VM_BIN:-vm}" >&2
@@ -100,7 +110,7 @@ grep -Fq 'make -C "$source_dir/rest-api" docker-build' "$images_dir/provision.sh
 grep -Fq 'REST_IMAGES="$image"' "$images_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-build-arm64 "$source_dir"' \
   "$images_dir/provision.sh"
-if rg -n 'nico-bmc-mock|configurable-dpu-firmware|nico-flint|nico-hardware-shim|nico-local-pxe' \
+if rg_matches -n 'nico-bmc-mock|configurable-dpu-firmware|nico-flint|nico-hardware-shim|nico-local-pxe' \
     "$deps_dir" "$images_dir" "$nico_dir"; then
   printf 'NICo dependency, image, and control-plane layers contain lab-only code\n' >&2
   exit 1
@@ -124,7 +134,7 @@ grep -Fq -- '--core-values /tmp/nico-core-values.yaml' "$nico_dir/provision.sh"
 grep -Fq 'systemctl enable vm-nico-vault-unseal.service' "$nico_dir/provision.sh"
 grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
   "$nico_dir/provision.sh"
-if rg -n 'git clone|images-core|REST_IMAGES=|docker buildx build' \
+if rg_matches -n 'git clone|images-core|REST_IMAGES=|docker buildx build' \
     "$nico_dir/provision.sh"; then
   printf 'library/nico must deploy the retained payload without rebuilding it\n' >&2
   exit 1
@@ -157,7 +167,7 @@ if grep -Fq 'builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-localhost:3
   printf 'NICo-local PXE tooling must not pull NICo Core as its builder image\n' >&2
   exit 1
 fi
-if rg -n 'git clone|images-core|REST_IMAGES=|helm-prereqs/setup.sh|build-arm64-nico' \
+if rg_matches -n 'git clone|images-core|REST_IMAGES=|helm-prereqs/setup.sh|build-arm64-nico' \
     "$lab_dir"; then
   printf 'library/nico/lab must not build or deploy upstream NICo\n' >&2
   exit 1
@@ -276,7 +286,7 @@ if grep -Fq 'docker buildx build --platform linux/amd64 --push' \
   printf 'NICo-local PXE artifacts must reuse registry layers without pulling NICo Core\n' >&2
   exit 1
 fi
-if rg -n 'nico-local-pxe-Dockerfile|boot-artifacts/Dockerfile' \
+if rg_matches -n 'nico-local-pxe-Dockerfile|boot-artifacts/Dockerfile' \
     "$lab_recipe" "$lab_dir/provision.sh"; then
   printf 'NICo-local lab image still references the retired PXE Dockerfile\n' >&2
   exit 1

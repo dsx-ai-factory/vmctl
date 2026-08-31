@@ -95,7 +95,8 @@ func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, er
 
 func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 	runtime := Runtime{
-		PIDFile: filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
+		Accelerator: request.Accelerator,
+		PIDFile:     filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
 		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
 	}
 	if SupportsNetworkHotplug(request) {
@@ -163,13 +164,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		hostArchitecture = gort.GOARCH
 	}
 	kvmAvailable := true
-	probeKVMForRequest, err := usesAutomaticNativeKVM(request, hostArchitecture)
+	probeKVMForRequest, requireKVM, err := kvmProbeForRequest(request, hostArchitecture)
 	if err != nil {
-		received := request.Architecture
-		if received == "" || strings.EqualFold(strings.TrimSpace(received), "host") {
-			received = hostArchitecture
-		}
-		return Runtime{}, &ArchitectureError{Architecture: received, Cause: err}
+		return Runtime{}, err
 	}
 	if probeKVMForRequest {
 		probe := c.KVMProbe
@@ -177,6 +174,11 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			probe = probeKVM
 		}
 		if probeErr := probe(); probeErr != nil {
+			if requireKVM {
+				return Runtime{}, &AccelerationError{
+					Policy: request.Accelerator, Reason: "KVM device could not be opened", Kind: ErrKVMUnavailable, Cause: probeErr,
+				}
+			}
 			warn := c.Warn
 			if warn == nil {
 				warn = warnKVMFallback
@@ -215,6 +217,22 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		}
 		if alive {
 			return nil
+		}
+		if requireKVM {
+			readFile := c.ReadFile
+			if readFile == nil {
+				readFile = os.ReadFile
+			}
+			unavailable, inspectErr := shouldFallbackFromKVM(runtime.LogPath, readFile)
+			if inspectErr != nil {
+				return errors.Join(runErr, inspectErr)
+			}
+			if unavailable {
+				return &AccelerationError{
+					Policy: request.Accelerator, Reason: "QEMU could not initialize KVM", Kind: ErrKVMUnavailable, Cause: runErr,
+				}
+			}
+			return runErr
 		}
 		if !probeKVMForRequest || !kvmAvailable {
 			return runErr

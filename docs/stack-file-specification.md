@@ -76,6 +76,7 @@ vms:
         args:
           ROLE: controller
     arch: x86_64
+    accelerator: auto
     smbios:
       manufacturer: Example
       product: Controller
@@ -231,6 +232,7 @@ Each `vms` key is the stack-local VM name.
 | --- | --- | --- | --- | --- |
 | `image` | string or 0.2/0.3 build mapping | yes | none | Existing image catalog tag, or inline image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
+| `accelerator` | string | no | `auto` | QEMU accelerator policy: `auto`, `kvm`, or `tcg`. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
@@ -253,6 +255,13 @@ Each `vms` key is the stack-local VM name.
 paths become absolute during normalization. `cpu_model` is passed to QEMU as
 one `-cpu` expression and has higher precedence than both the inherited image
 default and vm's platform default.
+
+`accelerator` is available in every accepted stack format without a format
+version bump. Omitting it is equivalent to `auto`, which prefers KVM for a
+native-architecture guest and falls back to TCG when KVM is unavailable. `kvm`
+requires usable KVM and never falls back; `tcg` forces software emulation.
+Changing the value for a running or frozen VM requires the normal stack guest
+restart confirmation. New and stopped VMs use the configured policy on start.
 
 CPU and memory values cannot be negative. Their effective values after image
 defaults and stack overrides must be positive. Effective machine properties

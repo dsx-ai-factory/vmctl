@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 )
 
@@ -169,6 +170,56 @@ func TestStartFallsBackToTCGWhenNativeKVMIsUnavailable(t *testing.T) {
 	joined := strings.Join(runner.arguments, " ")
 	if !strings.Contains(joined, "accel=tcg") || !strings.Contains(joined, "-cpu qemu64") {
 		t.Fatalf("fallback QEMU arguments = %q", joined)
+	}
+}
+
+func TestStartForcesTCGWithoutProbingKVM(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner := &argumentRunner{}
+	probed := false
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner,
+		KVMProbe: func() error { probed = true; return nil },
+		Warn:     func(err error) { t.Fatalf("forced TCG warning = %v", err) },
+	}
+	_, err := client.Start(t.Context(), StartRequest{
+		ID: "machine-id", Name: "node", Architecture: "host", CPUs: 1, MemoryMiB: 512, Accelerator: acceleration.TCG,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probed {
+		t.Fatal("forced TCG probed KVM")
+	}
+	joined := strings.Join(runner.arguments, " ")
+	if !strings.Contains(joined, "-machine q35,accel=tcg") || !strings.Contains(joined, "-cpu qemu64") {
+		t.Fatalf("forced TCG arguments = %q", joined)
+	}
+}
+
+func TestStartRequiresAvailableKVM(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	probeErr := errors.New("KVM device is missing")
+	runner := &argumentRunner{}
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: "amd64", Runner: runner,
+		KVMProbe: func() error { return probeErr },
+		Warn:     func(err error) { t.Fatalf("required KVM warning = %v", err) },
+	}
+	_, err := client.Start(t.Context(), StartRequest{
+		ID: "machine-id", Name: "node", Architecture: "host", CPUs: 1, MemoryMiB: 512, Accelerator: acceleration.KVM,
+	})
+	if !errors.Is(err, ErrKVMUnavailable) || !errors.Is(err, probeErr) {
+		t.Fatalf("required KVM error = %v", err)
+	}
+	if runner.executable != "" {
+		t.Fatalf("required KVM launched %q", runner.executable)
 	}
 }
 

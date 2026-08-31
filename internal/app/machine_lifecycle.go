@@ -40,6 +40,7 @@ type CloneMachineRequest struct {
 type StartMachineRequest struct {
 	Target           string
 	WaitForCloudInit bool
+	Accelerator      string
 }
 
 type MachineTargetRequest struct {
@@ -98,8 +99,14 @@ func (s machineApplication) start(ctx context.Context, request StartMachineReque
 	if s.config.StartResolved == nil {
 		return MachineResponse{}, unavailableMachineOperation("start")
 	}
+	accelerator, err := acceleratorPolicy(request.Accelerator)
+	if err != nil {
+		return MachineResponse{}, err
+	}
 	return s.transition(ctx, func(opCtx context.Context) (domain.Machine, error) {
-		return s.config.StartResolved(opCtx, request.Target, backend.StartOptions{WaitForCloudInit: request.WaitForCloudInit})
+		return s.config.StartResolved(opCtx, request.Target, backend.StartOptions{
+			WaitForCloudInit: request.WaitForCloudInit, Accelerator: accelerator,
+		})
 	})
 }
 
