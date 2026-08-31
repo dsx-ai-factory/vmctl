@@ -8,7 +8,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
+	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -21,6 +24,25 @@ type identityObserver struct {
 	err           error
 	launchPresent bool
 	launchErr     error
+}
+
+type runtimeReplacementClient struct {
+	toolqemu.Client
+	entered             chan struct{}
+	replacementFinished chan struct{}
+	identity            domain.ProcessIdentity
+}
+
+func (c *runtimeReplacementClient) ObserveProcess(ctx context.Context, _ toolqemu.Target) (toolqemu.ProcessObservation, error) {
+	close(c.entered)
+	select {
+	case <-c.replacementFinished:
+		return toolqemu.ProcessObservation{
+			Alive: true, PID: c.identity.PID, StartTime: c.identity.StartTime, HostBootID: c.identity.HostBootID,
+		}, nil
+	case <-ctx.Done():
+		return toolqemu.ProcessObservation{}, ctx.Err()
+	}
 }
 
 func (o identityObserver) Alive(context.Context, domain.Machine) (bool, error) {
@@ -111,6 +133,74 @@ func TestReconcileBackfillsIdentityForLiveLegacyRuntime(t *testing.T) {
 	current, err := store.Resolve(t.Context(), machine.ID)
 	if err != nil || current.Runtime == nil || current.Runtime.PID != identity.PID || current.Runtime.ProcessStartTime != identity.StartTime || current.Runtime.HostBootID != identity.HostBootID {
 		t.Fatalf("reconciled runtime = %#v, %v", current.Runtime, err)
+	}
+}
+
+func TestReconcilePreventsRuntimeGenerationReplacementDuringObservation(t *testing.T) {
+	directory := t.TempDir()
+	firstStore := state.MustNew(directory)
+	secondStore := state.MustNew(directory)
+	t.Cleanup(func() {
+		if err := errors.Join(secondStore.Close(), firstStore.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+
+	firstIdentity := domain.ProcessIdentity{PID: 41, StartTime: 51, HostBootID: "first-host-boot"}
+	secondIdentity := domain.ProcessIdentity{PID: 42, StartTime: 52, HostBootID: "second-host-boot"}
+	machine := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000001", Name: "node",
+		State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock",
+			PID: firstIdentity.PID, ProcessStartTime: firstIdentity.StartTime, HostBootID: firstIdentity.HostBootID,
+		},
+	}
+	if err := firstStore.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	client := &runtimeReplacementClient{
+		entered: make(chan struct{}), replacementFinished: make(chan struct{}), identity: firstIdentity,
+	}
+	reconcileResult := make(chan error, 1)
+	go func() {
+		reconciler := New(firstStore, nil, qemubackend.NewWithClient(client))
+		reconcileResult <- reconciler.Reconcile(t.Context())
+	}()
+	select {
+	case <-client.entered:
+	case <-time.After(time.Second):
+		t.Fatal("reconciliation did not begin runtime observation")
+	}
+
+	claimResult := make(chan error, 1)
+	go func() {
+		claimCtx, cancelClaim := context.WithTimeout(t.Context(), 75*time.Millisecond)
+		releaseClaim, claimErr := secondStore.ClaimMachineOperation(claimCtx, machine.ID)
+		cancelClaim()
+		if claimErr != nil {
+			close(client.replacementFinished)
+			claimResult <- claimErr
+			return
+		}
+		_, updateErr := secondStore.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+			current.Runtime.PID = secondIdentity.PID
+			current.Runtime.ProcessStartTime = secondIdentity.StartTime
+			current.Runtime.HostBootID = secondIdentity.HostBootID
+			return nil
+		})
+		client.identity = secondIdentity
+		releaseErr := releaseClaim()
+		close(client.replacementFinished)
+		claimResult <- errors.Join(updateErr, releaseErr)
+	}()
+
+	claimErr := <-claimResult
+	if err := <-reconcileResult; err != nil {
+		t.Fatalf("Reconcile() error = %v; an unclaimed pass would compare the first saved identity with the replacement runtime", err)
+	}
+	if !errors.Is(claimErr, context.DeadlineExceeded) {
+		t.Fatalf("runtime replacement claim error = %v, want reconciliation to hold the machine claim", claimErr)
 	}
 }
 

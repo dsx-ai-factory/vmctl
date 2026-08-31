@@ -76,7 +76,11 @@ machine UUID. It spans the selected machine's external effects and catalog
 update, preventing overlapping CLI workers from controlling the same QEMU
 runtime while allowing operations on different machines to proceed. The claim
 uses an owner-only file in the selected state directory and is released by the
-kernel if a worker exits.
+kernel if a worker exits. Runtime reconciliation uses the same claim, resolves
+the saved runtime again after acquiring it, and retains it through process
+observation, cleanup, and the catalog update. A reconciliation pass therefore
+cannot inspect one runtime generation while a lifecycle worker replaces it
+with another.
 
 Each worker leads its own process group and is bounded by the daemon request.
 Orderly daemon shutdown cancels active requests and waits for their workers.
