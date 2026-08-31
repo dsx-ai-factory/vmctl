@@ -44,6 +44,10 @@ exclusion boundary. A worker crash releases the kernel claim automatically;
 the empty lock file remains so the same machine ID always selects the same
 inode. Claims for different machines are independent, and composite operations
 such as restart and forced detach retain one claim across all of their phases.
+Runtime reconciliation shares this claim, re-resolves the machine after entry,
+and holds it across observation, cleanup, and the saved-state update so it
+cannot mix observations from one runtime generation with another generation's
+catalog record.
 
 ## Machine operations
 
