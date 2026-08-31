@@ -40,6 +40,13 @@ for expected in \
     'install the Go version from go.mod before building example dependencies'
 done
 
+if ! grep -Fq -- 'VM_BIN: ${{ github.workspace }}/build/bin/vm' "$EXAMPLE_WORKFLOW"; then
+  fail \
+    'Post-merge example workflow does not provide the current vm binary' \
+    "workflow: $EXAMPLE_WORKFLOW" \
+    'inject the repository-built vm path through VM_BIN when running example tests'
+fi
+
 if ! awk '
   $0 == "        run: just build" && build_line == 0 {
     build_line = NR

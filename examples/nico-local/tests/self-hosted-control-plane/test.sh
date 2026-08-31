@@ -7,7 +7,7 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
-vm_binary=${VM_BIN:-$repo_root/build/bin/vm}
+vm_binary=${VM_BIN:-vm}
 deps_dir=$repo_root/library/nico/deps
 images_dir=$repo_root/library/nico/images
 nico_dir=$repo_root/library/nico/control-plane
@@ -17,10 +17,12 @@ images_recipe=$images_dir/build/Image.pkr.hcl
 nico_recipe=$nico_dir/build/Image.pkr.hcl
 lab_recipe=$lab_dir/Image.pkr.hcl
 
-[[ -x "$vm_binary" ]] || {
-  printf 'repository-built vm is missing: %s\n' "$vm_binary" >&2
+if ! vm_binary=$(command -v "$vm_binary"); then
+  printf 'vm command is unavailable\n' >&2
+  printf '  command: %s\n' "${VM_BIN:-vm}" >&2
+  printf '  hint: install vm in PATH or set VM_BIN to an executable\n' >&2
   exit 1
-}
+fi
 
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
   -f "$example_dir/control-plane.vm.yaml" >/dev/null
