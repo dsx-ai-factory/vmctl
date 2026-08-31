@@ -417,6 +417,10 @@ grep -Fq 'for attempt in $(seq 1 "$convert_attempts")' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'Image conversion failed after $convert_attempts attempts' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq '"$work_dir/qcow-extra/etc/systemd/system-preset"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq "'enable disk-imaging.service'" \
+  "$lab_dir/build-pxe-artifacts.sh"
 if grep -Fq 'docker buildx build --platform linux/amd64 --push' \
     "$lab_dir/build-pxe-artifacts.sh"; then
   printf 'NICo-local PXE artifacts must reuse registry layers without pulling NICo Core\n' >&2

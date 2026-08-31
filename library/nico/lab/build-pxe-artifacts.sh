@@ -66,6 +66,7 @@ install -d -m 0755 \
   "$work_dir/dpu-image" \
   "$work_dir/qcow-extra/opt/forge" \
   "$work_dir/qcow-extra/etc/systemd/network" \
+  "$work_dir/qcow-extra/etc/systemd/system-preset" \
   "$work_dir/qcow-output" \
   "$mkosi_cache"
 tar -xzf "$work_dir/dpu-image.vmi" -C "$work_dir/dpu-image"
@@ -94,6 +95,8 @@ awk -v image_url="$pxe_dpu_url" -v image_sha="$dpu_sha" '
 chmod 0755 "$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
 install -m 0644 "$asset_root/dhcp.network" \
   "$work_dir/qcow-extra/etc/systemd/network/dhcp.network"
+printf '%s\n' 'enable disk-imaging.service' \
+  >"$work_dir/qcow-extra/etc/systemd/system-preset/00-nico-local-disk-imaging.preset"
 
 if ! docker image inspect "$builder_image" >/dev/null 2>&1; then
   if [[ -n ${NICO_LOCAL_PXE_BUILDER_IMAGE:-} ]] &&
