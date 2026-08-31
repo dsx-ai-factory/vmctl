@@ -16,6 +16,10 @@ install -d -m 0755 \
     "/usr/local/libexec/vm-library/$VM_LIBRARY_COMPONENT"
 install -m 0755 /tmp/vm-component-configure \
     "/usr/local/libexec/vm-library/$VM_LIBRARY_COMPONENT/configure"
+if [ -f /tmp/vm-component-netplan ]; then
+    install -m 0644 /tmp/vm-component-netplan \
+        "/usr/local/libexec/vm-library/$VM_LIBRARY_COMPONENT/netplan.yaml.tmpl"
+fi
 install -m 0755 /tmp/vm-library-first-boot \
     /usr/local/libexec/vm-first-boot
 install -m 0644 /tmp/vm-guest-environment.service \
