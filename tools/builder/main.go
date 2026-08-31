@@ -303,7 +303,7 @@ func requireUsableKVM(device string) error {
 	info, err := os.Stat(device)
 	if err == nil && info.Mode()&os.ModeCharDevice != 0 {
 		var file *os.File
-		file, err = os.OpenFile(device, os.O_RDWR, 0)
+		file, err = os.OpenFile(device, os.O_RDWR, 0) // #nosec G304 -- device is fixed to /dev/kvm at the only production call site
 		if err == nil {
 			if closeErr := file.Close(); closeErr == nil {
 				return nil
