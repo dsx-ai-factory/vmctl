@@ -32,6 +32,13 @@ Changing one image therefore invalidates that image and its descendants, not
 unrelated images. DHCP, NAT, and PXE declare `library/runtime` because they
 install that shared runtime payload.
 
+The NICo graph publishes `library/nico-deps`, `library/nico-images`, and
+`library/nico` as separate fingerprinted artifacts, so consumers may select a
+build-stage or fully deployed layer without rebuilding it. `library/nico-lab`
+is an example-owned derivation, not a catalog image: its recipe intentionally
+does not live beneath a literal `build/` directory, and the library acceptance
+workflow does not discover or publish it.
+
 Planner, workflow, acceptance catalog, and general `vm` source changes are not
 image inputs by themselves. When shared builder semantics materially change
 the produced image, the planner's input-hash domain must be bumped so every
@@ -49,13 +56,13 @@ build/bin/library-builder --library-dir library node library/dhcp input-hash
 
 NVCR uses one flat repository per image beneath the configured organization or
 team. Nested logical names replace `/` with `--` in that repository segment;
-flat names retain their existing spelling. A normal run looks for the immutable
+flat names retain their existing spelling. Every push to `main` starts the
+library acceptance workflow. A normal run looks for the immutable
 `inputs-<input-hash>` tag, builds and publishes only when that exact artifact
-is absent, and records the returned
-OCI manifest digest. Successful test fingerprints are retained independently,
-so a test-only change reruns the affected test against digest-pinned images
-without rebuilding them. Parent fingerprints are part of child fingerprints,
-which makes a changed root rebuild every affected descendant.
+is absent, and records the returned OCI manifest digest. If the artifact
+already exists, CI reuses its digest and runs the focused test only when the
+test fingerprint requires it. Parent fingerprints are part of child
+fingerprints, which makes a changed root rebuild every affected descendant.
 
 Scheduled runs rebuild and retest the complete matrix. Manually dispatched runs
 default to the same full validation and can disable it for selective
@@ -105,7 +112,10 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/dhcp` | `DHCP_CIDR` | Configures address offset 3, serves offsets 10 through broadcast-minus-2, and forwards DNS to the NAT gateway at offset 1. |
 | `library/dpu` | None | Supplies the ARM64 NICo DPU guest layer: workload prerequisites, agent launcher units, writable HBN layout, and the compiled NVUE/flint QEMU shims. |
 | `library/nat` | `NAT_CIDR` | Configures address offset 1, exposes a forwarding resolver on that address, and masquerades through the interface that already owns the default route. |
-| `library/nico` | None | Supplies a 150 GiB AMD64 NICo control-plane VM with first-boot MicroK8s, DNS, hostpath storage, Helm, the community addon repository, and Multus. |
+| `library/nico-deps` | None; build-stage image | Installs and initializes MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
+| `library/nico-images` | None; build-stage image | Clones NICo, builds the upstream Core, REST, Scout, DPU, DHCP, DNS, and Keycloak payloads, and retains them in the embedded registry. |
+| `library/nico` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploys the complete single-node NICo stack from `library/nico-images`. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
+| `library/nico-lab` (example-only) | Same as `library/nico` | Adds the behavioral DPU disk, patched BMC mock, PXE payload, and NICo-local integration on top of the clean control plane. It is built explicitly by the example and is not published by library CI. |
 | `library/pxe` | `PXE_CIDR` | Configures address offset 2 and renders matching iPXE/autoinstall URLs. |
 
 Every library image also accepts optional `VM_SSH_AUTHORIZED_KEY` on first
@@ -132,29 +142,74 @@ documented image export/import or registry workflow when another host needs an
 image. The current BMC, DHCP, NAT, NICo, and PXE images select the amd64
 root; the arm64 root is the parent of `library/dpu`.
 
-The `library/nico` artifact intentionally does not contain an initialized
-MicroK8s data directory or any NICo workload. Its final VM installs MicroK8s
-from the recipe's `1.32/stable` default channel on first boot, generates a
-unique cluster CA, administrator identity, and dqlite state, then enables the
-addons required by the NICo lab. This first boot requires egress and can take
-several minutes. Override the initial install channel with the non-secret
-`microk8s_channel` image build argument or `NICO_MICROK8S_CHANNEL` guest
-environment. An existing installation is never refreshed implicitly on a
-later boot.
+The NICo recipes are grouped under `library/nico/`. The published control-plane
+chain has four qcow layers: the Ubuntu root followed by the `deps/`, `images/`,
+and `control-plane/` derivations. The example-only `lab/` derivation adds a
+fifth qcow layer. OCI transport chunking is independent of these qcow backing
+layers and may produce a different number of OCI blobs.
 
-The image assigns 8 vCPUs, 16 GiB of memory, and a sparse 150 GiB disk to final
-VMs. It generates `/home/vm/.kube/config` with owner-only permissions and
-installs `kubectl` and `helm` entrypoints, allowing NICo deployment tooling to
-target the VM over SSH. Site credentials, registry trust, NICo images, and
-NICo resources remain deployment inputs and are never baked into the image.
+`deps/` produces `library/nico-deps` and initializes MicroK8s and the build
+toolchain.
+Its `microk8s_channel` image-build variable selects the versioned MicroK8s
+channel; this is intentionally not a runtime cloud-init setting because the
+snap and cluster are created in that layer.
+`images/` produces `library/nico-images`, performs the expensive upstream
+source clone and image builds once, stores every required payload in the
+embedded registry, and retains the ARM64 Scout binary and exact resolved source
+revision. `control-plane/` produces `library/nico`, applies the single-node
+prerequisite configuration, and deploys the complete stack during image
+construction. These first three derivations contain no behavioral DPU or
+patched BMC payload. `lab/` produces the local `library/nico-lab` tag and adds
+those example artifacts, including the PXE-served DPU disk. The example does
+not clone NICo or build its upstream containers.
 
-Run a standalone control-plane target with egress and wait for MicroK8s:
+The final image assigns 8 vCPUs, 16 GiB of memory, and a sparse 220 GiB disk.
+On first runtime boot it reads the admin and fabric MACs, admin address, and
+optional MTU from `/etc/vm/environment`, creates the two NICo-facing bridges,
+refreshes staged MicroK8s certificates once against the final guest identity,
+and waits for the deployed API workloads. Ordinary restarts reuse that
+identity and MicroK8s restarts the retained workloads. A derived image may set
+`NICO_CONFIGURE_RUNTIME=false` only during its own construction, then restage
+the certificate refresh before publication.
 
-```sh
-vm --state-dir .state run --name nico --allow-egress \
-  --wait-ready --ready-timeout 45m library/nico
-vm --state-dir .state shell nico -- kubectl get nodes
-```
+The 220 GiB value is virtual capacity, not a transfer-size promise. The
+`nico-images` derivation retains a populated container registry and therefore
+dominates the allocated and published bytes. Sparse qcow extents and OCI
+chunking determine the actual storage and transfer size for a particular
+build; inspect the resulting manifest rather than treating virtual disk size
+or qcow layer count as OCI blob size or count.
+
+The deployed single-node profile currently bakes one internally consistent
+address plan into its NICo values and Kubernetes resources:
+
+| Purpose | Address or range |
+| --- | --- |
+| Admin network | `192.168.49.0/24` |
+| Internal MetalLB pool | `192.168.49.200-192.168.49.220` |
+| External MetalLB pool | `192.168.49.221-192.168.49.230` |
+| Embedded registry and control-plane bridge | `192.168.49.250:32000` and `192.168.49.250/24` |
+| BMC underlay | `192.168.50.0/24` |
+| Fabric | `10.120.0.0/24` |
+
+The MAC variables select whichever two runtime NICs back the admin and fabric
+bridges; they are not baked into the image. The address and MTU variables are
+exposed so cloud-init can construct those bridges, but changing only those
+values does not rewrite the deployed MetalLB, Multus, DHCP, DNS, PXE, and NICo
+site configuration. A derived image may support another plan by reconciling
+all of those inputs together.
+
+Multus gives selected NICo pods secondary interfaces on the guest-local
+`nico-vm-admin` and `nico-vm-fabric` bridges. Those interfaces place DHCP, PXE,
+BMC, API, and fabric traffic directly on the same guest-visible L2 networks as
+the modeled systems; no host-side network export is part of this topology.
+
+`library/nico` and `library/nico-lab` are debug/development images, not
+production control planes. They retain initialized single-node Vault state and
+its Kubernetes-managed unseal material. The lab also installs known disposable
+BMC, UEFI, factory, and Keycloak client credentials. Keep the images and their
+networks inside a trusted test environment. A derived deployment can replace
+Vault and rotate every credential, but doing so is outside this image's
+acceptance contract.
 
 The DPU layer packages the NICo agent launcher units and the independent NVUE
 and flint behavioral boundaries under [`library/dpu/shims`](dpu/shims). The
@@ -210,6 +265,8 @@ List and run cases from the repository root:
 ```sh
 just test-library-list
 just test-library bmc/redfish-power
+just test-library nico/deps/toolchain
+just test-library nico/images/payloads
 just test-library nico/microk8s
 just test-library network/pxe/services
 just test-library roots/ubuntu-26.04-arm64/boots

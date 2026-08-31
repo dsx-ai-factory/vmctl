@@ -94,7 +94,7 @@ func run(arguments []string, output io.Writer) error {
 		return printTestField(output, catalog, args[1], args[2])
 	case "matrix":
 		if len(args) != 2 {
-			return usageError(errors.New("matrix requires roots or children"))
+			return usageError(errors.New("matrix requires roots, children, or a zero-based layer number"))
 		}
 		return printMatrix(output, catalog, args[1])
 	default:
@@ -200,15 +200,20 @@ func printMatrix(output io.Writer, catalog *librarycatalog.Catalog, generation s
 	case "roots":
 		names = catalog.RootImages()
 	case "children":
-		names = catalog.ChildImages()
-		for _, name := range names {
-			parent := catalog.Images[name].Parent
-			if catalog.Images[parent].Parent != "" {
-				return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "library workflow supports only one child generation", Fields: []diagnostic.Field{{Label: "image", Value: name}, {Label: "parent image", Value: parent}}, Hint: "extend the workflow with another catalog generation before adding this image"}
-			}
+		var err error
+		names, err = matrixLayerImages(catalog, 1)
+		if err != nil {
+			return err
 		}
 	default:
-		return usageError(fmt.Errorf("unknown matrix generation %q", generation))
+		layer, err := strconv.Atoi(generation)
+		if err != nil || layer < 0 || layer > 6 {
+			return usageError(fmt.Errorf("unknown matrix generation %q", generation))
+		}
+		names, err = matrixLayerImages(catalog, layer)
+		if err != nil {
+			return err
+		}
 	}
 	result := matrix{Include: make([]matrixEntry, 0, len(names))}
 	for _, name := range names {
@@ -236,6 +241,20 @@ func printMatrix(output io.Writer, catalog *librarycatalog.Catalog, generation s
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "library workflow matrix could not be written", Cause: err}
 	}
 	return nil
+}
+
+func matrixLayerImages(catalog *librarycatalog.Catalog, layer int) ([]string, error) {
+	var names []string
+	for _, name := range catalog.ImageNames() {
+		count, err := catalog.LayerCount(name)
+		if err != nil {
+			return nil, err
+		}
+		if count-1 == layer {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 func writeLines(output io.Writer, values []string) error {

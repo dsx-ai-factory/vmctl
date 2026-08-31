@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: vip-pool-internal
+  namespace: metallb-system
+spec:
+  addresses:
+    - 192.168.49.200-192.168.49.220
+---
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: vip-pool-external
+  namespace: metallb-system
+spec:
+  addresses:
+    - 192.168.49.221-192.168.49.230
+---
+apiVersion: metallb.io/v1beta1
+kind: L2Advertisement
+metadata:
+  name: nico-local
+  namespace: metallb-system
+spec:
+  ipAddressPools:
+    - vip-pool-internal
+    - vip-pool-external

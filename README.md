@@ -82,7 +82,7 @@ contract](docs/image-layering.md).
 | [`stack-network-link`](examples/stack-network-link) | Format 0.3 stack-owned link to an existing Ethernet interface. |
 | [`bmc-redfish`](examples/bmc-redfish) | Dual-plane PXE and Redfish provisioning demonstration. |
 | [`network-services`](examples/network-services) | Reusable DHCP, PXE, endpoint, and behavioral-DPU images. |
-| [`nico-local`](examples/nico-local) | Twelve-VM NICo development lab with explicit simulation boundaries. |
+| [`nico-local`](examples/nico-local) | 13-VM NICo development lab with explicit simulation boundaries. |
 
 ## Release installation
 
@@ -305,13 +305,16 @@ configuration through `/etc/vm/environment`. See
 
 ## NICo development lab
 
-The NICo lab combines ordinary stack images, exported L2 networks, Multus,
-real NICo BMC/DPU services, and a deliberately small hardware boundary.
+The NICo lab combines ordinary managed L2 networks, guest-local Multus
+attachments, real NICo BMC/DPU services, and a deliberately small hardware
+boundary. It does not export lab networks into the host namespace.
 
 ```sh
 vm stack validate -f examples/nico-local/vm.yaml
 ```
 
-The runnable workflow and its external NICo source requirements live in
-[`examples/nico-local`](examples/nico-local). Its fidelity boundary is recorded
-in [docs/dpu-and-nico.md](docs/dpu-and-nico.md).
+The self-contained build and runnable workflow live in
+[`examples/nico-local`](examples/nico-local); NICo source and product images are
+created inside the guest image builds, not supplied by the host. Its fidelity
+and security boundaries are recorded in
+[docs/dpu-and-nico.md](docs/dpu-and-nico.md).

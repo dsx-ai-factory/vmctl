@@ -6,6 +6,7 @@ set -euo pipefail
 
 readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
+readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
 readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
@@ -19,6 +20,7 @@ mkdir -p "$fixture/bin" "$fixture/state"
 printf '%s\n' \
   "NICO_CORE_API=https://nico.example.test:1079" \
   "DPU_MACHINE_INTERFACE_ID=11111111-2222-3333-4444-555555555555" \
+  "DPU_FACTORY_MAC=02:00:00:01:00:02" \
   >"$fixture/environment"
 printf '%s\n' 'test root CA' >"$fixture/root.pem"
 
@@ -32,12 +34,14 @@ cat >"$fixture/forge-scout" <<'SCRIPT'
 #!/bin/sh
 printf 'called\n' >>"$SCOUT_CALLS_FILE"
 printf '%s\n' "$@" >"$SCOUT_ARGS_FILE"
+printf '%s\n' "$DPU_FACTORY_MAC" >"$SCOUT_FACTORY_MAC_FILE"
 exit "${SCOUT_EXIT_CODE:-0}"
 SCRIPT
 chmod 0755 "$fixture/forge-scout"
 
 export SCOUT_ARGS_FILE="$fixture/args"
 export SCOUT_CALLS_FILE="$fixture/calls"
+export SCOUT_FACTORY_MAC_FILE="$fixture/factory-mac"
 export VM_NICO_SCOUT_ENVIRONMENT_FILE="$fixture/environment"
 export VM_NICO_SCOUT_ROOT_CA="$fixture/root.pem"
 export VM_NICO_SCOUT_BINARY="$fixture/forge-scout"
@@ -58,6 +62,7 @@ expected=(
   printf 'received: %s\n' "${arguments[*]}" >&2
   exit 1
 }
+grep -Fqx '02:00:00:01:00:02' "$fixture/factory-mac"
 
 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null
 [[ $(wc -l <"$fixture/calls") -eq 1 ]] || {
@@ -75,7 +80,7 @@ test ! -e "$fixture/state/completed"
 grep -Fqx 'Before=vm-nico-dpu-agent.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
 grep -Fqx 'Requires=vm-nico-dpu-scout.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-agent-scout.conf"
 grep -Fq -- '--bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
-  "$EXAMPLE_DIR/build-arm64-nico.sh"
+  "$REPO_ROOT/library/nico/images/build-arm64-nico.sh"
 grep -Fq 'source      = var.nico_scout_binary' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
   "$EXAMPLE_DIR/dpu/Image.pkr.hcl"

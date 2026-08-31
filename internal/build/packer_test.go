@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	toolpacker "github.com/nvidia-dev/vmctl/internal/clients/packer"
@@ -187,4 +188,59 @@ func TestPackerBuildRejectsMalformedProbeMetadataAtomically(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "vm.probes") || image.DiskPath != "" {
 		t.Fatalf("image/error = %#v, %v", image, err)
 	}
+}
+
+func TestCopyFilePreservesSparseAllocation(t *testing.T) {
+	const logicalSize = int64(16 << 20)
+	source := filepath.Join(t.TempDir(), "sparse-parent.qcow2")
+	destination := filepath.Join(t.TempDir(), "prepared-parent.qcow2")
+	file, err := os.OpenFile(source, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(logicalSize); err != nil {
+		t.Fatal(errors.Join(err, file.Close()))
+	}
+	if _, err := file.WriteAt([]byte("begin"), 0); err != nil {
+		t.Fatal(errors.Join(err, file.Close()))
+	}
+	if _, err := file.WriteAt([]byte("end"), logicalSize-3); err != nil {
+		t.Fatal(errors.Join(err, file.Close()))
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := copyFile(source, destination); err != nil {
+		t.Fatal(err)
+	}
+	sourceData, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destinationData, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(destinationData, sourceData) {
+		t.Fatal("sparse copy changed the logical byte stream")
+	}
+	if sourceAllocated := allocatedBytes(t, source); sourceAllocated < logicalSize/8 {
+		if destinationAllocated := allocatedBytes(t, destination); destinationAllocated >= logicalSize/8 {
+			t.Fatalf("prepared parent allocation = %d bytes for %d-byte sparse source", destinationAllocated, logicalSize)
+		}
+	}
+}
+
+func allocatedBytes(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("file information for %q does not include allocated blocks", path)
+	}
+	return stat.Blocks * 512
 }

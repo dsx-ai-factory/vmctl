@@ -124,11 +124,10 @@ For example, NICo's `vm-bmc-admin` attachment can remain in `nico-system` while
 the runtime transit attachment lives in `vm-system`; both name
 `nico-vm-admin` as their underlying bridge.
 
-Do not run `examples/nico-local/export-networks.sh` for this topology. That
-helper connects exports created by a host-running `vm` process directly to the
-node bridges. Here, the only VM-facing node ports are the two bridge-CNI peers;
-the exports belong inside the runtime pod. Reusing both paths could connect an
-unexpected runtime or create a duplicate L2 path.
+Do not create host-side `vm network export` links for this topology. Here, the
+only VM-facing node ports are the two bridge-CNI peers; the links belong inside
+the runtime pod. Reusing both paths could connect an unexpected runtime or
+create a duplicate L2 path.
 
 Do not schedule two active runtime pods against the same state directory. Use
 one replica, a recreate-style update, a single-writer PVC, and node placement

@@ -67,7 +67,9 @@ defaults in the source. TLS files default to
 The flint component accepts the production query shape
 `flint -d /dev/mst/mt*_pciconf0 q full`. It requires `DPU_FACTORY_MAC` and
 prints only the firmware/VPD fields consumed by NICo. It does not create a
-hardware snapshot, enroll a DPU, or emulate a Mellanox PCI device.
+hardware snapshot, enroll a DPU, or emulate a Mellanox PCI device. The library
+image creates an empty matching `/dev/mst` path at boot so NICo's production
+enumerator reaches this explicit shim on generic QEMU hardware.
 
 This component can be removed independently once the VM hardware model exposes
 the BlueField PCI function, MST device, and firmware VPD expected by production

@@ -15,20 +15,16 @@ kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
 }
 
-systemctl --user is-active --quiet vm-daemon.service || {
-  echo "vm user runtime daemon is not active" >&2
-  exit 1
-}
-
 for network in bmc-admin fabric host-link-1 host-link-2 host-link-3; do
   "$VM_BIN" --state-dir "$STATE_DIR" network inspect --format json "$network" |
-    jq -e '.desired_state == "visible" and .runtime == "present"' >/dev/null
+    jq -e --arg network "$network" \
+      '.network.name == $network and .network.namespace_pid > 0' >/dev/null
 done
 
 stack_ps=$("$VM_BIN" --state-dir "$STATE_DIR" stack -f "$example_dir/vm.yaml" ps)
 running_count=$(printf '%s\n' "$stack_ps" | awk 'NR > 1 && $1 ~ /^nico-local-/ && $2 == "running" { count++ } END { print count + 0 }')
-[ "$running_count" -eq 12 ] || {
-  echo "NICo local stack has $running_count running VMs, expected 12" >&2
+[ "$running_count" -eq 13 ] || {
+  echo "NICo local stack has $running_count running VMs, expected 13" >&2
   printf '%s\n' "$stack_ps" >&2
   exit 1
 }
@@ -99,4 +95,4 @@ kube exec -n nico-system "$pxe_pod" -- sh -ceu '
 : "$proxy_pod"
 : "$api_pod"
 : "$relay_pod"
-echo "12 VMs, five exports, exact Multus addresses, and fake-DPU PXE artifacts are healthy"
+echo "13 VMs, guest-local Multus attachments, and fake-DPU PXE artifacts are healthy"

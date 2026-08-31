@@ -72,7 +72,7 @@ jobs:
             printf 'children=%s\n' "$(build/bin/vm-library matrix children)"
             for layer in {0..6}; do
               printf 'layer_%s=%s\n' "$layer" \
-                "$(build/bin/library-builder --library-dir library --max-layer 6 matrix "$layer")"
+                "$(build/bin/vm-library matrix "$layer")"
             done
           } >> "$GITHUB_OUTPUT"
 
@@ -143,9 +143,110 @@ jobs:
       force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
     secrets: inherit
 
+  image-build-2:
+    name: Library layer 2 (${{ matrix.image }})
+    needs: [catalog, image-build]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.catalog.outputs.layer_2) }}
+    uses: ./.github/workflows/library-image.yml
+    with:
+      image: ${{ matrix.image }}
+      image_slug: ${{ matrix.slug }}
+      test: ${{ matrix.test }}
+      test_slug: ${{ matrix.test_slug }}
+      parent_image: ${{ matrix.parent_image }}
+      parent_image_slug: ${{ matrix.parent_slug }}
+      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
+    secrets: inherit
+
+  image-build-3:
+    name: Library layer 3 (${{ matrix.image }})
+    needs: [catalog, image-build-2]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.catalog.outputs.layer_3) }}
+    uses: ./.github/workflows/library-image.yml
+    with:
+      image: ${{ matrix.image }}
+      image_slug: ${{ matrix.slug }}
+      test: ${{ matrix.test }}
+      test_slug: ${{ matrix.test_slug }}
+      parent_image: ${{ matrix.parent_image }}
+      parent_image_slug: ${{ matrix.parent_slug }}
+      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
+    secrets: inherit
+
+  image-build-4:
+    name: Library layer 4 (${{ matrix.image }})
+    needs: [catalog, image-build-3]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.catalog.outputs.layer_4) }}
+    uses: ./.github/workflows/library-image.yml
+    with:
+      image: ${{ matrix.image }}
+      image_slug: ${{ matrix.slug }}
+      test: ${{ matrix.test }}
+      test_slug: ${{ matrix.test_slug }}
+      parent_image: ${{ matrix.parent_image }}
+      parent_image_slug: ${{ matrix.parent_slug }}
+      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
+    secrets: inherit
+
+  image-build-5:
+    name: Library layer 5 (${{ matrix.image }})
+    needs: [catalog, image-build-4]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.catalog.outputs.layer_5) }}
+    uses: ./.github/workflows/library-image.yml
+    with:
+      image: ${{ matrix.image }}
+      image_slug: ${{ matrix.slug }}
+      test: ${{ matrix.test }}
+      test_slug: ${{ matrix.test_slug }}
+      parent_image: ${{ matrix.parent_image }}
+      parent_image_slug: ${{ matrix.parent_slug }}
+      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
+    secrets: inherit
+
+  image-build-6:
+    name: Library layer 6 (${{ matrix.image }})
+    needs: [catalog, image-build-5]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.catalog.outputs.layer_6) }}
+    uses: ./.github/workflows/library-image.yml
+    with:
+      image: ${{ matrix.image }}
+      image_slug: ${{ matrix.slug }}
+      test: ${{ matrix.test }}
+      test_slug: ${{ matrix.test_slug }}
+      parent_image: ${{ matrix.parent_image }}
+      parent_image_slug: ${{ matrix.parent_slug }}
+      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
+    secrets: inherit
+
   composition:
     name: Test library composition
-    needs: image-build
+    needs:
+      - image-build
+      - image-build-2
+      - image-build-3
+      - image-build-4
+      - image-build-5
+      - image-build-6
+    if: >-
+      ${{
+        always() && !cancelled() &&
+        (needs.image-build.result == 'success' || needs.image-build.result == 'skipped') &&
+        (needs.image-build-2.result == 'success' || needs.image-build-2.result == 'skipped') &&
+        (needs.image-build-3.result == 'success' || needs.image-build-3.result == 'skipped') &&
+        (needs.image-build-4.result == 'success' || needs.image-build-4.result == 'skipped') &&
+        (needs.image-build-5.result == 'success' || needs.image-build-5.result == 'skipped') &&
+        (needs.image-build-6.result == 'success' || needs.image-build-6.result == 'skipped')
+      }}
     runs-on:
       group: nv-cpu-general
       labels: linux-amd64-cpu16

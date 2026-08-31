@@ -5,11 +5,12 @@ SPDX-License-Identifier: Apache-2.0
 
 # NICo local lab fidelity boundary
 
-[`examples/nico-local`](../examples/nico-local) connects twelve local VMs to
-an existing NICo development cluster. Three systems each contain a host, an
-arm64 DPU, a host BMC, and a DPU BMC. Private host/DPU links prevent a host
-from bypassing its paired DPU, while exported admin and fabric networks attach
-NICo through Multus.
+[`examples/nico-local`](../examples/nico-local) creates a self-contained NICo
+development cluster and connects twelve additional local VMs to it. Three
+systems each contain a host, an arm64 DPU, a host BMC, and a DPU BMC. Private
+host/DPU links prevent a host from bypassing its paired DPU, while the
+control-plane VM attaches NICo to the shared admin and fabric networks through
+guest-local Multus bridges.
 
 This accepted example favors a reproducible single-workstation deployment:
 x86_64 roles use KVM and arm64 DPU roles use TCG. It therefore demonstrates lab
@@ -28,6 +29,9 @@ example rather than booting NICo's production host Scout artifact. NICo
 remains authoritative for discovery, machine identity, lifecycle, VPC
 allocation, and VNI selection. The example uses the public NICo APIs, does not
 patch the controller or agents, and does not write its database directly.
+The ordinary QEMU hosts complete the BMC system model but do not claim
+production hardware-discovery coverage: the acceptance path exercises DPU
+discovery and enrollment, not synthetic GPU, TPM, disk, or PCIe inventory.
 
 The repository-built `vm daemon` owns local QEMU lifecycle. A BMC can request
 power only for its stack-declared `power_target`; the host derives that target
@@ -63,10 +67,45 @@ Scout succeeds. The agent init-container remains responsible for its hardware
 snapshot and bootstrap CA; it is not a substitute for Scout's
 `DiscoveryCompleted` transition.
 
-The independent reusable `library/nico` image supplies a single-node
-MicroK8s target for NICo deployment. Its cluster identity and administrator
-credentials are generated on first boot and no NICo workload, site secret, or
-registry credential is stored in the reusable artifact.
+The NICo images are grouped under `library/nico/`. The first three recipes are
+`deps/`, `images/`, and `control-plane/`, producing `library/nico-deps`,
+`library/nico-images`, and `library/nico`. They initialize MicroK8s, clone and
+build upstream NICo, and deploy the retained payload into MicroK8s during image
+construction. Those three images are catalog-owned, fingerprinted artifacts
+published by library CI. The fourth `lab/` recipe produces the local
+`library/nico-lab` tag; it deliberately sits outside catalog discovery and is
+not automatically published. It is the only NICo control-plane derivation that
+contains the behavioral DPU image, patched BMC mock, PXE payload, and lab
+integration.
+
+Including the Ubuntu root, the reusable control plane has four qcow layers and
+the example lab has five. Cloud-init environment values select the final admin
+and fabric interfaces, admin address, and MTU. Before each image is captured,
+the derivation stages certificate fingerprints and build addresses; the first
+runtime boot refreshes those certificates once against the final guest network
+identity. Ordinary restarts recreate the guest-local bridges and reuse that
+refreshed identity.
+
+The accepted profile couples the admin network `192.168.49.0/24`, internal
+MetalLB range `192.168.49.200-192.168.49.220`, external MetalLB range
+`192.168.49.221-192.168.49.230`, registry address `192.168.49.250:32000`, BMC
+underlay `192.168.50.0/24`, fabric `10.120.0.0/24`, and MTU 1500. The MAC
+environment values remain runtime-selectable. The address and MTU variables
+construct the bridges, but changing them alone does not rewrite every deployed
+NICo, MetalLB, Multus, DHCP, DNS, PXE, and guest input; another topology
+requires a derived image that reconciles the complete plan.
+
+Multus gives NICo pods secondary interfaces directly on the guest-local admin
+and fabric bridges. This is how DHCP, PXE, BMC, API, and fabric traffic joins
+the same guest-visible L2 as the modeled systems without exporting an interface
+into the host namespace.
+
+The control-plane and lab images are development artifacts. They retain an
+initialized single-node Vault and Kubernetes-managed unseal material, while
+the lab adds known disposable BMC, UEFI, factory, and Keycloak client
+credentials. They must remain on trusted test networks and are not suitable as
+production security baselines. Replacing Vault or rotating every credential in
+a derived deployment is permitted but outside this acceptance boundary.
 
 The independent reusable `library/bmc` guest layer installs `bmc-mock` service
 packaging, owns its full upstream commit/archive pin and downstream firmware
@@ -81,22 +120,20 @@ NMI are rejected rather than simulated.
 
 ## Acceptance
 
-The recorded checks prove that all twelve VMs and their network attachments
-exist, the real DPU Scouts complete discovery, the agents enroll,
-authenticated Redfish restarts reach the
-paired QEMU processes, and a two-host VPC permits hosts 1 and 2 while isolating
-host 3. Detailed build, provisioning, verification, and cleanup commands stay
-with the [example README](../examples/nico-local/README.md).
+The recorded checks prove that all 13 VMs and their network attachments exist,
+the real DPU Scouts complete discovery, the agents enroll, authenticated
+Redfish restarts reach paired DPU processes, and NICo plus the agents recover
+after a control-plane restart without leaking transient IP addresses into the
+MicroK8s serving certificate. Detailed build, provisioning, verification, and
+cleanup commands stay with the
+[example README](../examples/nico-local/README.md).
 
-That behavioral result is accepted, and the BMC power boundary is now
-reproducible from the in-tree `library/bmc` source. A clean checkout still
-cannot rebuild the external host-lifecycle VM-lab adapter named by the
-example. Its source ownership, versioning, and a clean-build acceptance run
-are tracked in the
-[NICo adapter roadmap](../TODO/nico-lab-adapter-ownership.md).
-The entire NICo lab is example work built on vm; none of its components,
-adapters, external repositories, or acceptance results are part of the core vm
-1.0 support or release gate.
+That behavioral result and the BMC power boundary are reproducible from a
+clean checkout. NICo source is cloned only while building the `images/` recipe
+as `library/nico-images`; the host and the example supply no NICo checkout, Helm,
+kubectl, Docker daemon, MicroK8s cluster, registry, or product-image build.
+The NICo lab remains vm library/example work; none of its external components
+or acceptance results are part of the core vm 1.0 support or release gate.
 
 This contract demonstrates NICo control-plane behavior against behavioral
 QEMU hardware. It is not evidence that QEMU reproduces physical BlueField
