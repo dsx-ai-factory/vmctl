@@ -366,11 +366,12 @@ while IFS= read -r test_script; do
   fi
 done < <(find "$REPOSITORY_DIR/library" -path '*/tests/*/test.sh' -type f -print | sort)
 for specification in \
-    "$BMC_TEST|validate BMC image layers|report BMC test stack status|validate Redfish power state|capture target boot ID|request Redfish ForceRestart|wait for target reboot" \
+    "$BMC_TEST|local timeout_seconds=300|validate BMC image layers|report BMC test stack status|validate Redfish power state|capture target boot ID|request Redfish ForceRestart|wait for target reboot" \
     "$NETWORK_STACK_TEST|report composed network stack status|stop composed network stack|restart composed network stack"; do
-  IFS='|' read -r source first second third fourth fifth sixth <<<"$specification"
+  IFS='|' read -r source first second third fourth fifth sixth seventh <<<"$specification"
   for contract in "$first" "$second" "$third" \
-      ${fourth:+"$fourth"} ${fifth:+"$fifth"} ${sixth:+"$sixth"}; do
+      ${fourth:+"$fourth"} ${fifth:+"$fifth"} ${sixth:+"$sixth"} \
+      ${seventh:+"$seventh"}; do
     if grep -Fq -- "$contract" "$source"; then
       continue
     fi

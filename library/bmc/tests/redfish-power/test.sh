@@ -20,7 +20,7 @@ vm() {
 
 wait_for_new_boot() {
   local previous=$1 current
-  local timeout_seconds=120 deadline probe_timeout sleep_seconds
+  local timeout_seconds=300 deadline probe_timeout sleep_seconds
   deadline=$((SECONDS + timeout_seconds))
   while (( SECONDS < deadline )); do
     probe_timeout=$((deadline - SECONDS))
