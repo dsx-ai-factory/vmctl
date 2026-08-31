@@ -89,6 +89,12 @@ jobs:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
+      - name: Install repository check tools
+        if: matrix.name == 'Repository checks'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ripgrep
+
       - name: Install actionlint
         if: matrix.install_actionlint
         run: just install-actionlint
