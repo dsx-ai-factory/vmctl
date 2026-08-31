@@ -63,6 +63,7 @@ for script in \
   "$lab_dir/provision.sh" \
   "$lab_dir/build-pxe-artifacts.sh" \
   "$lab_dir/provision-lab.sh" \
+  "$lab_dir/wait-rest-api.sh" \
   "$lab_dir/finalize.sh" \
   "$deps_dir/enable-addons.sh" \
   "$deps_dir/first-boot.sh" \
@@ -216,6 +217,96 @@ grep -Fq 'deployment/nico-rest-api -n nico-rest >/dev/null' \
   "$lab_dir/provision-lab.sh"
 grep -Fq 'deployment/nico-rest-api -n nico-rest --timeout=15m' \
   "$lab_dir/provision-lab.sh"
+grep -Fq '"$assets/wait-rest-api.sh"' "$lab_dir/provision-lab.sh"
+grep -Fq '/usr/share/nico-local/wait-rest-api.sh' "$lab_dir/provision.sh"
+
+readiness_test_dir=$(mktemp -d)
+cleanup_readiness_test() {
+  rm -rf -- "$readiness_test_dir"
+}
+trap cleanup_readiness_test EXIT
+cat >"$readiness_test_dir/curl" <<'EOF'
+#!/bin/sh
+set -eu
+
+args=$*
+case "$args" in
+  *nico-local-test-token*)
+    echo "NICo REST token was exposed in curl arguments" >&2
+    exit 97
+    ;;
+esac
+config=$(cat)
+case "$config" in
+  *'Authorization: Bearer nico-local-test-token'*) ;;
+  *) echo "curl did not receive the bearer token through stdin" >&2; exit 98 ;;
+esac
+
+response=
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --output ]; then
+    response=$2
+    break
+  fi
+  shift
+done
+[ -n "$response" ] || exit 99
+
+count=0
+[ ! -f "$CURL_COUNT_FILE" ] || count=$(cat "$CURL_COUNT_FILE")
+count=$(( count + 1 ))
+printf '%s\n' "$count" >"$CURL_COUNT_FILE"
+case "$count" in
+  1) exit 7 ;;
+  2) printf '{"message":"temporarily unavailable"}\n' >"$response"; printf 503 ;;
+  *) printf '[]\n' >"$response"; printf 200 ;;
+esac
+EOF
+chmod +x "$readiness_test_dir/curl"
+readiness_output=$(
+  printf %s nico-local-test-token |
+    CURL_BIN="$readiness_test_dir/curl" \
+    CURL_COUNT_FILE="$readiness_test_dir/count" \
+    NICO_REST_TOKEN_FILE=- \
+    NICO_REST_URL=http://nico-rest.test/v2/org/ncx/nico \
+    NICO_REST_READY_TIMEOUT=10 \
+    NICO_REST_READY_INTERVAL=0 \
+      "$lab_dir/wait-rest-api.sh"
+)
+[[ "$readiness_output" == 'NICo REST service is ready' ]]
+[[ "$(cat "$readiness_test_dir/count")" == 5 ]]
+rm -f "$readiness_test_dir/count"
+cat >"$readiness_test_dir/curl" <<'EOF'
+#!/bin/sh
+set -eu
+cat >/dev/null
+response=
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --output ]; then
+    response=$2
+    break
+  fi
+  shift
+done
+printf '{"message":"unauthorized"}\n' >"$response"
+printf 401
+EOF
+chmod +x "$readiness_test_dir/curl"
+if permanent_output=$(
+  printf %s nico-local-test-token |
+    CURL_BIN="$readiness_test_dir/curl" \
+    NICO_REST_TOKEN_FILE=- \
+    NICO_REST_URL=http://nico-rest.test/v2/org/ncx/nico \
+    NICO_REST_READY_TIMEOUT=10 \
+    NICO_REST_READY_INTERVAL=0 \
+      "$lab_dir/wait-rest-api.sh" 2>&1
+); then
+  echo "NICo REST readiness accepted a permanent HTTP error" >&2
+  exit 1
+fi
+[[ "$permanent_output" == $'NICo REST readiness probe returned HTTP 401\n{"message":"unauthorized"}' ]]
+cleanup_readiness_test
+trap - EXIT
 
 for assignment in \
   'NICO_ADMIN_MAC:' \
@@ -287,6 +378,7 @@ fi
 grep -Fq '"$repo_root/library/bmc/build-inputs.sh"' "$example_dir/run.sh"
 grep -Fq '"$repo_root/library/dpu/build-inputs.sh"' "$example_dir/run.sh"
 grep -Fq 'mktemp -d "$input_dir/.dpu-image.XXXXXX"' "$example_dir/run.sh"
+grep -Fq 'image export --flatten \' "$example_dir/run.sh"
 grep -Fq 'nico-local/dpu-os --output "$dpu_export"' "$example_dir/run.sh"
 grep -Fq 'PKR_VAR_nico_dpu_image=$dpu_export \' "$example_dir/run.sh"
 grep -Fq 'library/nico-lab "$repo_root/library/nico/lab"' \

@@ -136,6 +136,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "wait-rest-api.sh"
+    destination = "/tmp/nico-local-wait-rest-api"
+  }
+
+  provisioner "file" {
     source      = "k8s/networks.yaml"
     destination = "/tmp/nico-local-networks.yaml"
   }

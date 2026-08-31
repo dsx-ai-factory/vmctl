@@ -60,6 +60,15 @@ token=$(
 "$kubectl" --kubeconfig "$kubeconfig" rollout status \
   deployment/nico-rest-api -n nico-rest --timeout=15m
 
+# A rollout only proves that the pods passed their readiness probes. MicroK8s
+# can take a little longer to program both the REST and NICo API ClusterIP
+# paths. Require several successful authenticated requests through the exact
+# service path before beginning any write operations.
+printf '%s' "$token" |
+  NICO_REST_TOKEN_FILE=- \
+  NICO_REST_URL="http://$rest_ip:8388/v2/org/ncx/nico" \
+    "$assets/wait-rest-api.sh"
+
 printf '%s' "$token" |
   NICO_REST_TOKEN_FILE=- \
   NICO_REST_URL="http://$rest_ip:8388/v2/org/ncx/nico" \
