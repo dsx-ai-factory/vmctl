@@ -257,8 +257,14 @@ for contract in \
     'build/bin/vm-library validate' \
     'build/bin/vm-library matrix roots' \
     'build/bin/vm-library matrix children' \
+    'build/bin/vm-library matrix "$layer"' \
     'matrix: ${{ fromJSON(needs.catalog.outputs.roots) }}' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.children) }}'; do
+    'matrix: ${{ fromJSON(needs.catalog.outputs.children) }}' \
+    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_2) }}' \
+    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_3) }}' \
+    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_4) }}' \
+    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_5) }}' \
+    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_6) }}'; do
   if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
     continue
   fi

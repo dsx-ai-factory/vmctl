@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+version: "0.1"
+name: library-nico-deps-toolchain
+
+vms:
+  nico-deps:
+    image: library/nico-deps
+    allow_egress: true
+    env:
+      VM_SSH_AUTHORIZED_KEY:
+        valueFrom:
+          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
+    wait_ready: true
+    ready_timeout: 30m

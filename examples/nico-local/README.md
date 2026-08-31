@@ -21,27 +21,39 @@ The host supplies the repository-built `vm` CLI and its ordinary hypervisor
 dependencies. It does not supply a NICo checkout, Helm, kubectl, Docker,
 MicroK8s, a container registry, or prebuilt NICo payloads.
 
-The expensive work belongs to the grouped NICo library chain under
+The expensive work belongs to the grouped NICo image chain under
 `library/nico/`:
 
-1. `deps/` builds `library/nico-deps` and installs and initializes MicroK8s, its embedded registry,
-   and the guest-local build and deployment tooling.
-2. `images/` builds `library/nico-images` and clones the configured NICo revision inside its build
-   VM.
-3. That library layer builds the AMD64 Core and REST images, the ARM64 `forge-scout`,
-   `forge-dpu-agent`, and `forge-dhcp-server` payloads. The upstream payloads
-   are pushed to the MicroK8s registry stored in the image.
-4. `control-plane/` builds `library/nico` and deploys those retained images at build time with one Vault
-   instance and one PostgreSQL instance.
-5. `lab/` builds `library/nico-lab`. This is the first layer containing local
-   behavioral payloads: the patched `bmc-mock` image, the exported DPU disk
+1. `deps/` builds `library/nico-deps` and initializes MicroK8s, its embedded
+   registry, and the guest-local build and deployment tooling.
+2. `images/` builds `library/nico-images`, clones the configured NICo revision
+   inside its build VM, and builds the AMD64 Core and REST images plus the ARM64
+   `forge-scout`, `forge-dpu-agent`, and `forge-dhcp-server` payloads. It pushes
+   those payloads to the MicroK8s registry retained in the image and records the
+   exact resolved source commit.
+3. `control-plane/` builds `library/nico` and deploys those retained images at
+   build time with one Vault instance and one PostgreSQL instance.
+4. `lab/` builds the local `library/nico-lab` tag. This is the first layer
+   containing example-owned behavioral payloads: the patched `bmc-mock` image,
+   the exported DPU disk
    containing the QEMU hardware boundaries, and the PXE artifact container.
    It does not clone, build, or deploy upstream NICo.
 
-The host transports the DPU image between image builds only through
+The first three images are catalog-owned reusable artifacts. On `main`, the
+library acceptance workflow resolves or publishes each one under its immutable
+`inputs-<input-hash>` tag and runs its focused acceptance test. The `lab/` recipe
+is deliberately outside a literal `build/` directory, so catalog discovery
+does not publish it; this example builds it explicitly from `library/nico` and
+the exported DPU image.
+
+Including the Ubuntu root, `library/nico` has four qcow layers and
+`library/nico-lab` has five. OCI registry chunking is separate from that qcow
+backing chain and may create a different number of blobs.
+
+The host transports the DPU image between guest image builds only through
 `vm image export` and the child-image build input. All mkosi, Docker, package,
-source, and container work runs inside the control-plane image build. The
-running lab never builds its PXE payload on demand.
+source, and container work runs inside a guest image build. The running lab
+never builds its PXE payload on demand.
 
 ## Runtime portability
 
@@ -94,8 +106,10 @@ path, QMP socket, arbitrary machine selector, or general daemon API.
 ## Networks
 
 The control-plane VM connects directly to the same managed `vm` networks as
-the other guests. Multus attaches NICo pods to guest-local bridges; no host
-network export is required.
+the other guests. Multus gives selected NICo pods secondary interfaces on the
+guest-local `nico-vm-admin` and `nico-vm-fabric` bridges. DHCP, PXE, BMC, API,
+and fabric traffic therefore reaches the modeled systems at L2; no host network
+export is required.
 
 | Plane | CIDR | Reserved addresses |
 |---|---|---|
@@ -109,6 +123,26 @@ The DPU image pulls from `192.168.49.250:32000`. BMCs use the relay's
 registry without routing the two lab subnets on the host. NICo PXE serves the
 behavioral disk chain and ARM64 qcow-imager from direct Multus addresses.
 
+This address plan is intentionally fixed in the debug image. Runtime
+cloud-init supplies the admin and fabric NIC MACs so the control plane can find
+the correct interfaces, but the supported admin address remains
+`192.168.49.250/24` and the supported MTU remains 1500. Changing only
+`NICO_ADMIN_ADDRESS` or `NICO_NETWORK_MTU` does not rewrite NICo's site values,
+MetalLB pools, Multus attachments, DHCP, DNS, PXE, or guest defaults. A custom
+derived layer can replace the topology by updating all of those inputs
+together.
+
+## Security boundary
+
+This is a disposable debug lab, not a production control plane. The captured
+control-plane image retains initialized single-node Vault state and the
+Kubernetes secret used to unseal it after a restart. The lab layer also installs
+known BMC, UEFI, factory, and Keycloak client credentials. Do not expose the
+guest networks or publish the example-only `library/nico-lab` artifact to an
+untrusted registry. A dedicated user may replace Vault or rotate all lab
+credentials in a derived image, but that is outside this example's acceptance
+contract.
+
 ## Run the acceptance test
 
 Install the host dependencies and build `vm` first:
@@ -121,7 +155,7 @@ just build
 Then run the complete workflow:
 
 ```sh
-VM_BIN=vm ./examples/nico-local/test.sh
+./examples/nico-local/test.sh
 ```
 
 KVM is optional. The runtime uses it when available and falls back to QEMU
@@ -150,7 +184,7 @@ changes.
 Manual teardown is:
 
 ```sh
-VM_BIN=vm ./examples/nico-local/down.sh
+./examples/nico-local/down.sh
 ```
 
 ## Static validation

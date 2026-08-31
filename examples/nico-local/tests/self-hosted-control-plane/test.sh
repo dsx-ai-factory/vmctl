@@ -12,6 +12,10 @@ deps_dir=$repo_root/library/nico/deps
 images_dir=$repo_root/library/nico/images
 nico_dir=$repo_root/library/nico/control-plane
 lab_dir=$repo_root/library/nico/lab
+deps_recipe=$deps_dir/build/Image.pkr.hcl
+images_recipe=$images_dir/build/Image.pkr.hcl
+nico_recipe=$nico_dir/build/Image.pkr.hcl
+lab_recipe=$lab_dir/Image.pkr.hcl
 
 [[ -x "$vm_binary" ]] || {
   printf 'repository-built vm is missing: %s\n' "$vm_binary" >&2
@@ -71,10 +75,10 @@ for script in run.sh; do
 done
 
 # The reusable library owns the complete build and deployment pipeline.
-grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' "$deps_dir/Image.pkr.hcl"
-grep -Fq 'vm_from = "library/nico-deps"' "$images_dir/Image.pkr.hcl"
-grep -Fq 'vm_from = "library/nico-images"' "$nico_dir/Image.pkr.hcl"
-grep -Fq 'vm_from = "library/nico"' "$lab_dir/Image.pkr.hcl"
+grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' "$deps_recipe"
+grep -Fq 'vm_from = "library/nico-deps"' "$images_recipe"
+grep -Fq 'vm_from = "library/nico-images"' "$nico_recipe"
+grep -Fq 'vm_from = "library/nico"' "$lab_recipe"
 
 grep -Fq 'snap install microk8s' "$deps_dir/first-boot.sh"
 grep -Fq 'dns hostpath-storage helm3 community multus registry' \
@@ -124,7 +128,7 @@ if rg -n 'git clone|images-core|REST_IMAGES=|docker buildx build' \
   exit 1
 fi
 
-# The fourth library layer owns all behavioral lab fixtures, but cannot own
+# The fourth NICo derivation owns all behavioral lab fixtures, but cannot own
 # the upstream NICo source build or control-plane deployment.
 grep -Fq 'test -s /usr/share/nico/forge-scout' \
   "$lab_dir/provision.sh"
@@ -157,9 +161,9 @@ if rg -n 'git clone|images-core|REST_IMAGES=|helm-prereqs/setup.sh|build-arm64-n
   exit 1
 fi
 grep -Fq 'NICO_CONFIGURE_RUNTIME=false' \
-  "$lab_dir/Image.pkr.hcl"
+  "$lab_recipe"
 grep -Fq 'source      = var.nico_dpu_image' \
-  "$lab_dir/Image.pkr.hcl"
+  "$lab_recipe"
 grep -Fq '/usr/local/libexec/nico-local-build-pxe-artifacts \' \
   "$lab_dir/finalize.sh"
 grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
@@ -194,17 +198,17 @@ grep -Fq 'ExecStart=/usr/local/libexec/vm-nico-configure-runtime' \
   "$nico_dir/configure-runtime.service"
 grep -Fq 'systemctl enable vm-nico-configure-runtime.service' \
   "$nico_dir/provision.sh"
-for image_file in "$nico_dir/Image.pkr.hcl" "$lab_dir/Image.pkr.hcl"; do
+for image_file in "$nico_recipe" "$lab_recipe"; do
   grep -Fq "ip -d link show dev nico-vm-admin | grep -q ' bridge '" \
     "$image_file"
   grep -Fq "ip -d link show dev nico-vm-fabric | grep -q ' bridge '" \
     "$image_file"
 done
 
-for layer_dir in "$deps_dir" "$images_dir" "$nico_dir" "$lab_dir"; do
-  grep -Fq 'disk_discard         = "unmap"' "$layer_dir/Image.pkr.hcl"
-  grep -Fq 'disk_detect_zeroes   = "unmap"' "$layer_dir/Image.pkr.hcl"
-  grep -Fq 'cpu_model            = "max"' "$layer_dir/Image.pkr.hcl"
+for image_file in "$deps_recipe" "$images_recipe" "$nico_recipe" "$lab_recipe"; do
+  grep -Fq 'disk_discard         = "unmap"' "$image_file"
+  grep -Fq 'disk_detect_zeroes   = "unmap"' "$image_file"
+  grep -Fq 'cpu_model            = "max"' "$image_file"
 done
 
 grep -Fq 'image: library/nico-lab' "$example_dir/control-plane.vm.yaml"
@@ -268,7 +272,7 @@ if grep -Fq 'docker buildx build --platform linux/amd64 --push' \
   exit 1
 fi
 if rg -n 'nico-local-pxe-Dockerfile|boot-artifacts/Dockerfile' \
-    "$lab_dir/Image.pkr.hcl" "$lab_dir/provision.sh"; then
+    "$lab_recipe" "$lab_dir/provision.sh"; then
   printf 'NICo-local lab image still references the retired PXE Dockerfile\n' >&2
   exit 1
 fi

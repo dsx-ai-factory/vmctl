@@ -71,14 +71,41 @@ The NICo images are grouped under `library/nico/`. The first three recipes are
 `deps/`, `images/`, and `control-plane/`, producing `library/nico-deps`,
 `library/nico-images`, and `library/nico`. They initialize MicroK8s, clone and
 build upstream NICo, and deploy the retained payload into MicroK8s during image
-construction. The fourth `lab/` recipe produces `library/nico-lab`; it is the
-only NICo control-plane layer that contains the behavioral DPU image, patched
-BMC mock, PXE payload, and lab integration. Cloud-init
-environment values select the final admin and fabric interfaces, admin address,
-and MTU. Before publication, each derivation stages certificate fingerprints
-and build addresses; the first runtime boot refreshes those certificates once
-against the final guest network identity. Ordinary restarts reuse that
+construction. Those three images are catalog-owned, fingerprinted artifacts
+published by library CI. The fourth `lab/` recipe produces the local
+`library/nico-lab` tag; it deliberately sits outside catalog discovery and is
+not automatically published. It is the only NICo control-plane derivation that
+contains the behavioral DPU image, patched BMC mock, PXE payload, and lab
+integration.
+
+Including the Ubuntu root, the reusable control plane has four qcow layers and
+the example lab has five. Cloud-init environment values select the final admin
+and fabric interfaces, admin address, and MTU. Before each image is captured,
+the derivation stages certificate fingerprints and build addresses; the first
+runtime boot refreshes those certificates once against the final guest network
+identity. Ordinary restarts recreate the guest-local bridges and reuse that
 refreshed identity.
+
+The accepted profile couples the admin network `192.168.49.0/24`, internal
+MetalLB range `192.168.49.200-192.168.49.220`, external MetalLB range
+`192.168.49.221-192.168.49.230`, registry address `192.168.49.250:32000`, BMC
+underlay `192.168.50.0/24`, fabric `10.120.0.0/24`, and MTU 1500. The MAC
+environment values remain runtime-selectable. The address and MTU variables
+construct the bridges, but changing them alone does not rewrite every deployed
+NICo, MetalLB, Multus, DHCP, DNS, PXE, and guest input; another topology
+requires a derived image that reconciles the complete plan.
+
+Multus gives NICo pods secondary interfaces directly on the guest-local admin
+and fabric bridges. This is how DHCP, PXE, BMC, API, and fabric traffic joins
+the same guest-visible L2 as the modeled systems without exporting an interface
+into the host namespace.
+
+The control-plane and lab images are development artifacts. They retain an
+initialized single-node Vault and Kubernetes-managed unseal material, while
+the lab adds known disposable BMC, UEFI, factory, and Keycloak client
+credentials. They must remain on trusted test networks and are not suitable as
+production security baselines. Replacing Vault or rotating every credential in
+a derived deployment is permitted but outside this acceptance boundary.
 
 The independent reusable `library/bmc` guest layer installs `bmc-mock` service
 packaging, owns its full upstream commit/archive pin and downstream firmware

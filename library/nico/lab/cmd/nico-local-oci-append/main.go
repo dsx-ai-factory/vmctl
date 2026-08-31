@@ -259,7 +259,7 @@ func appendImageLayer(ctx context.Context, client *registryClient, base, target 
 }
 
 func (client *registryClient) resolveManifest(ctx context.Context, image imageReference) (manifestDocument, error) {
-	document, body, err := client.getManifest(ctx, image.Repository, image.Reference)
+	document, _, err := client.getManifest(ctx, image.Repository, image.Reference)
 	if err != nil {
 		return manifestDocument{}, err
 	}
@@ -278,14 +278,14 @@ func (client *registryClient) resolveManifest(ctx context.Context, image imageRe
 	if selected == nil {
 		return manifestDocument{}, errors.New("base image index has no linux/amd64 manifest")
 	}
-	document, body, err = client.getManifest(ctx, image.Repository, selected.Digest)
+	selectedDocument, body, err := client.getManifest(ctx, image.Repository, selected.Digest)
 	if err != nil {
 		return manifestDocument{}, err
 	}
 	if err := verifyContent(body, selected.Digest, selected.Size); err != nil {
 		return manifestDocument{}, fmt.Errorf("verify selected manifest: %w", err)
 	}
-	return document, nil
+	return selectedDocument, nil
 }
 
 func (client *registryClient) getManifest(ctx context.Context, repository, reference string) (manifestDocument, []byte, error) {
@@ -389,7 +389,7 @@ func (client *registryClient) uploadBlob(ctx context.Context, repository string,
 	query.Set("digest", blob.Digest)
 	uploadURL.RawQuery = query.Encode()
 
-	file, err := os.Open(path)
+	file, err := openRootedFile(path)
 	if err != nil {
 		return fmt.Errorf("open blob %s: %w", path, err)
 	}
@@ -410,6 +410,30 @@ func (client *registryClient) uploadBlob(ctx context.Context, repository string,
 		readErr = errors.Join(readErr, fmt.Errorf("registry rejected blob upload (%s): %s", http.StatusText(response.StatusCode), strings.TrimSpace(string(body))))
 	}
 	return errors.Join(readErr, closeErr)
+}
+
+func openRootedFile(path string) (*os.File, error) {
+	directory, name := filepath.Split(path)
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil, fmt.Errorf("open file parent %s: %w", directory, err)
+	}
+	file, openErr := root.Open(name)
+	rootCloseErr := root.Close()
+	if rootCloseErr != nil {
+		rootCloseErr = fmt.Errorf("close file parent %s: %w", directory, rootCloseErr)
+	}
+	if openErr != nil {
+		return nil, errors.Join(fmt.Errorf("open rooted file %s: %w", path, openErr), rootCloseErr)
+	}
+	if rootCloseErr != nil {
+		fileCloseErr := file.Close()
+		if fileCloseErr != nil {
+			fileCloseErr = fmt.Errorf("close rooted file %s: %w", path, fileCloseErr)
+		}
+		return nil, errors.Join(rootCloseErr, fileCloseErr)
+	}
+	return file, nil
 }
 
 func (client *registryClient) putManifest(ctx context.Context, repository, reference, mediaType string, body []byte) error {
@@ -555,9 +579,17 @@ func writeConfigBlob(content []byte, mediaType string) (string, descriptor, erro
 }
 
 func buildLayer(root string) (layerArtifact, error) {
+	layerRoot, err := os.OpenRoot(root)
+	if err != nil {
+		return layerArtifact{}, fmt.Errorf("open layer root %s: %w", root, err)
+	}
 	file, err := os.CreateTemp("", "nico-local-layer-*.tar.gz")
 	if err != nil {
-		return layerArtifact{}, fmt.Errorf("create temporary layer: %w", err)
+		rootCloseErr := layerRoot.Close()
+		if rootCloseErr != nil {
+			rootCloseErr = fmt.Errorf("close layer root %s: %w", root, rootCloseErr)
+		}
+		return layerArtifact{}, errors.Join(fmt.Errorf("create temporary layer: %w", err), rootCloseErr)
 	}
 	path := file.Name()
 	compressedHash := sha256.New()
@@ -567,16 +599,12 @@ func buildLayer(root string) (layerArtifact, error) {
 	diffHash := sha256.New()
 	tarWriter := tar.NewWriter(io.MultiWriter(gzipWriter, diffHash))
 
-	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+	walkErr := fs.WalkDir(layerRoot.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if path == root {
+		if path == "." {
 			return nil
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return fmt.Errorf("resolve layer path %s: %w", path, err)
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -584,7 +612,7 @@ func buildLayer(root string) (layerArtifact, error) {
 		}
 		linkTarget := ""
 		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, err = os.Readlink(path)
+			linkTarget, err = layerRoot.Readlink(path)
 			if err != nil {
 				return fmt.Errorf("read layer symlink %s: %w", path, err)
 			}
@@ -595,7 +623,7 @@ func buildLayer(root string) (layerArtifact, error) {
 		if err != nil {
 			return fmt.Errorf("create layer header for %s: %w", path, err)
 		}
-		header.Name = filepath.ToSlash(relative)
+		header.Name = filepath.ToSlash(path)
 		header.Uid = 0
 		header.Gid = 0
 		header.Uname = ""
@@ -610,7 +638,7 @@ func buildLayer(root string) (layerArtifact, error) {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		entryFile, err := os.Open(path)
+		entryFile, err := layerRoot.Open(path)
 		if err != nil {
 			return fmt.Errorf("open layer file %s: %w", path, err)
 		}
@@ -618,11 +646,15 @@ func buildLayer(root string) (layerArtifact, error) {
 		closeErr := entryFile.Close()
 		return errors.Join(copyErr, closeErr)
 	})
+	rootCloseErr := layerRoot.Close()
+	if rootCloseErr != nil {
+		rootCloseErr = fmt.Errorf("close layer root %s: %w", root, rootCloseErr)
+	}
 	tarCloseErr := tarWriter.Close()
 	gzipCloseErr := gzipWriter.Close()
 	syncErr := file.Sync()
 	closeErr := file.Close()
-	combinedErr := errors.Join(walkErr, tarCloseErr, gzipCloseErr, syncErr, closeErr)
+	combinedErr := errors.Join(walkErr, rootCloseErr, tarCloseErr, gzipCloseErr, syncErr, closeErr)
 	if combinedErr != nil {
 		removeErr := os.Remove(path)
 		if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
