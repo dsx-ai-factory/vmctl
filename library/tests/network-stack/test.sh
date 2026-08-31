@@ -32,6 +32,24 @@ wait_for_network_services() {
 library_test_task 'report composed network stack status' \
   vm stack ps -f "$VM_LIBRARY_TEST_STACK"
 wait_for_network_services
+library_test_task 'validate composed NAT address remains static' vm shell nat -- sh -ceu '
+  interface=$(cat /run/vm-library-network-internal)
+  ip -4 -o address show dev "$interface" | grep -Fq "10.88.0.1/24"
+  ! ip -4 -o address show dev "$interface" | grep -Fq " dynamic "
+  ! ip -4 route show dev "$interface" | grep -Fq "proto dhcp"
+'
+library_test_task 'validate composed PXE address remains static' vm shell pxe -- sh -ceu '
+  interface=$(ip -o -4 address show | awk '\''$4 == "10.88.0.2/24" {print $2; exit}'\'')
+  test -n "$interface"
+  ! ip -4 -o address show dev "$interface" | grep -Fq " dynamic "
+  ! ip -4 route show dev "$interface" | grep -Fq "proto dhcp"
+'
+library_test_task 'validate composed DHCP address remains static' vm shell dhcp -- sh -ceu '
+  interface=$(ip -o -4 address show | awk '\''$4 == "10.88.0.3/24" {print $2; exit}'\'')
+  test -n "$interface"
+  ! ip -4 -o address show dev "$interface" | grep -Fq " dynamic "
+  ! ip -4 route show dev "$interface" | grep -Fq "proto dhcp"
+'
 library_test_task 'validate composed client networking' vm shell client -- sh -ceu '
   ip route show default | grep -Fq "via 10.88.0.1"
   getent ahostsv4 archive.ubuntu.com >/dev/null
