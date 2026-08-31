@@ -10,7 +10,12 @@ SPDX-License-Identifier: Apache-2.0
 - Store repository-local `vm` state in `.state/` by passing
   `--state-dir .state` to the CLI.
 - Build local binaries with `just build`. The recipe writes executables to
-  `build/bin/`; use those binaries instead of installed copies when possible.
+  `build/bin/`; agents must use those binaries for agent-run local tests instead
+  of installed copies.
+- Treat `build/bin/` as an agent-local testing detail. Do not reference it from
+  CI workflows or CI-owned scripts. CI must install any repository commands it
+  needs into its tool `PATH` during setup and invoke them by command name, such
+  as `vm` or `vm-library`.
 - Every bugfix must include a regression test that fails without the fix and
   passes with it.
 
@@ -35,8 +40,9 @@ SPDX-License-Identifier: Apache-2.0
 
 ## VM operations
 
-- Perform all image builds, VM lifecycle operations, stack operations, and
-  acceptance runs through the repository-built `vm` CLI in `build/bin/`.
+- For agent-run local tests, perform all image builds, VM lifecycle operations,
+  stack operations, and acceptance runs through the repository-built `vm` CLI
+  in `build/bin/`. CI must follow the `PATH`-based installation rule above.
 - Never invoke Packer, QEMU, `qemu-img`, or another underlying image-builder or
   hypervisor tool directly. Do not create manual disks, overlays, config drives,
   or one-off VM launches to bypass the `vm` CLI, including for debugging or

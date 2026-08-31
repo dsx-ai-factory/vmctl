@@ -40,28 +40,35 @@ for expected in \
     'install the Go version from go.mod before building example dependencies'
 done
 
-if ! grep -Fq -- 'VM_BIN: ${{ github.workspace }}/build/bin/vm' "$EXAMPLE_WORKFLOW"; then
+if grep -Fq -- 'build/bin/vm' "$EXAMPLE_WORKFLOW"; then
   fail \
-    'Post-merge example workflow does not provide the current vm binary' \
+    'Post-merge example workflow uses an agent-local vm binary' \
     "workflow: $EXAMPLE_WORKFLOW" \
-    'inject the repository-built vm path through VM_BIN when running example tests'
+    'install the current vm CLI into the workflow tool PATH'
+fi
+
+if ! grep -Fq -- 'GOBIN: ${{ runner.temp }}/vm-tools/bin' "$EXAMPLE_WORKFLOW"; then
+  fail \
+    'Post-merge example workflow installs vm outside its tool PATH' \
+    "workflow: $EXAMPLE_WORKFLOW" \
+    'install vm into the same workflow tool directory added to PATH'
 fi
 
 if ! awk '
-  $0 == "        run: just build" && build_line == 0 {
-    build_line = NR
+  $0 == "        run: go install ./cmd/vm" && install_line == 0 {
+    install_line = NR
   }
   $0 == "        run: just test-examples \"$EXAMPLE_TEST\"" && test_line == 0 {
     test_line = NR
   }
   END {
-    exit(build_line > 0 && test_line > build_line ? 0 : 1)
+    exit(install_line > 0 && test_line > install_line ? 0 : 1)
   }
 ' "$EXAMPLE_WORKFLOW"; then
   fail \
-    'Post-merge example workflow can run without repository commands' \
+    'Post-merge example workflow can run without the current vm CLI on PATH' \
     "workflow: $EXAMPLE_WORKFLOW" \
-    'run just build before just test-examples'
+    'install vm into the workflow tool directory before running example tests'
 fi
 
 if ! grep -Fq -- './scripts/check-example-workflow.sh' "$REQUIRED_CI"; then
@@ -71,4 +78,4 @@ if ! grep -Fq -- './scripts/check-example-workflow.sh' "$REQUIRED_CI"; then
     'run scripts/check-example-workflow.sh with the repository checks'
 fi
 
-printf 'Example tests build repository commands before execution.\n'
+printf 'Example tests install the current vm CLI on PATH before execution.\n'

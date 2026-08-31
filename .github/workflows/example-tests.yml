@@ -49,10 +49,10 @@ jobs:
       - name: Validate example test definitions
         run: just check-examples "$EXAMPLE_TEST"
 
-      - name: Build repository commands
-        run: just build
+      - name: Install vm
+        env:
+          GOBIN: ${{ runner.temp }}/vm-tools/bin
+        run: go install ./cmd/vm
 
       - name: Run example tests
-        env:
-          VM_BIN: ${{ github.workspace }}/build/bin/vm
         run: just test-examples "$EXAMPLE_TEST"
