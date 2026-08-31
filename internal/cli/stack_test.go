@@ -55,7 +55,7 @@ func TestStackGuestRestartConfirmationListsAllMachinesOnce(t *testing.T) {
 	if err != nil || !confirmed {
 		t.Fatalf("confirmation = %v, %v", confirmed, err)
 	}
-	want := "Stack network changes will stop and restart these guests, discarding their in-memory state:\n" +
+	want := "Stack changes will stop and restart these guests, discarding their in-memory state:\n" +
 		"  control\n" +
 		"  worker\n" +
 		"Continue? [y/N]: "

@@ -66,6 +66,27 @@ machines on amd64 hosts and aarch64 machines on arm64 hosts, then pairs the
 managed networks that should be shared. Placement remains an operator decision;
 the resolver never selects a remote host or migrates a machine.
 
+`vm start` accepts a QEMU accelerator policy:
+
+```sh
+vm start --accelerator tcg test-node
+```
+
+For a new imperative machine, create its stopped definition first and then
+start it with the required policy. A stack VM may declare the same policy at
+`vms.<name>.accelerator`.
+
+`auto` is the default and preserves automatic KVM selection with a warning and
+TCG fallback. `tcg` forces software emulation even when `/dev/kvm` is
+available. `kvm` requires a native-architecture guest and an accessible KVM
+device; it fails with an actionable diagnostic instead of falling back. A
+requested policy that conflicts with an explicit `accel=` machine-type option
+fails before QEMU launches. The active runtime records the selected policy so
+ordinary restarts and guest BMC power cycles preserve it. The policy is runtime
+state for imperative machines and declarative machine intent when set in stack
+YAML. A missing stack value or legacy persisted runtime value normalizes to
+`auto`.
+
 The imperative and stack adapters each resolve their surface-specific
 references and network attachments, then invoke the same resolver. One mapper
 converts the result into the durable machine registration consumed by

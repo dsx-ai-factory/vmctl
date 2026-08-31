@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
@@ -28,6 +29,7 @@ type StartPreparer interface {
 
 type StartOptions struct {
 	WaitForCloudInit bool
+	Accelerator      acceleration.Policy
 }
 
 type PortPublisher interface {

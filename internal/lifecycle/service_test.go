@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -25,6 +26,7 @@ type fakeBackend struct {
 	observations []backend.NetworkAttachmentObservation
 	publishErr   error
 	unpublishErr error
+	startOptions []backend.StartOptions
 }
 
 func (b *fakeBackend) ObserveNetworkAttachment(_ context.Context, _ domain.Machine, nic domain.RuntimeNIC) (backend.NetworkAttachmentObservation, error) {
@@ -57,9 +59,10 @@ func (n catalogNetwork) Release(ctx context.Context, _ domain.NetworkAttachment)
 }
 func (catalogNetwork) Destroy(context.Context, domain.Network) error { return nil }
 
-func (b *fakeBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
+func (b *fakeBackend) Start(_ context.Context, _ domain.Machine, _ domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
 	b.commands = append(b.commands, "start")
-	return &domain.Runtime{QMPPath: "/qmp"}, b.startErr
+	b.startOptions = append(b.startOptions, options)
+	return &domain.Runtime{QMPPath: "/qmp", Accelerator: options.Accelerator}, b.startErr
 }
 func (b *fakeBackend) Stop(context.Context, domain.Machine) error {
 	b.commands = append(b.commands, "stop")
@@ -135,7 +138,7 @@ func TestMachineRestartUsesGracefulOrForcedShutdownPolicy(t *testing.T) {
 	}{{name: "graceful", want: "stop,start"}, {name: "forced", force: true, want: "kill,start"}} {
 		t.Run(testCase.name, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
-			if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
+			if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp", Accelerator: acceleration.TCG}}); err != nil {
 				t.Fatal(err)
 			}
 			backend := &fakeBackend{}
@@ -146,6 +149,12 @@ func TestMachineRestartUsesGracefulOrForcedShutdownPolicy(t *testing.T) {
 			}
 			if got := join(backend.commands); got != testCase.want {
 				t.Fatalf("commands = %q, want %q", got, testCase.want)
+			}
+			if len(backend.startOptions) != 1 || backend.startOptions[0].Accelerator != acceleration.TCG {
+				t.Fatalf("restart start options = %#v, want persisted TCG policy", backend.startOptions)
+			}
+			if machine.Runtime == nil || machine.Runtime.Accelerator != acceleration.TCG {
+				t.Fatalf("restarted runtime = %#v, want persisted TCG policy", machine.Runtime)
 			}
 		})
 	}

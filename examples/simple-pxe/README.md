@@ -17,11 +17,12 @@ implicit `default` network is a pure L2 bridge. The gateway is its only member
 with host-provided egress; DHCP, DNS forwarding, TFTP, HTTP, and autoinstall are
 provided by ordinary VMs.
 
-The DHCP image is configured at first boot rather than baking its DHCP network
-into the image. `vm.yaml` supplies `DHCP_CIDR` through the VM's `env` map; the
-runtime NoCloud seed writes `/etc/vm/environment`, and the image's
-`/usr/local/libexec/vm-first-boot` hook renders and validates the dnsmasq
-configuration before readiness succeeds.
+The infrastructure images are configured at first boot rather than baking the
+lab network into their disks. `vm.yaml` supplies each role's CIDR through the
+VM's `env` map; the runtime NoCloud seed writes `/etc/vm/environment`, and each
+image's `/usr/local/libexec/vm-first-boot` hook renders and applies its readable
+netplan template. The DHCP hook also renders and validates dnsmasq configuration
+before readiness succeeds.
 
 The reusable infrastructure layers are based on the official Ubuntu 26.04
 Resolute amd64 cloud image. Their Packer recipes declare

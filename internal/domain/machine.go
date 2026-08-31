@@ -6,6 +6,8 @@ package domain
 import (
 	"fmt"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 )
 
 type MachineState string
@@ -64,19 +66,20 @@ type PortPublication struct {
 }
 
 type Runtime struct {
-	PIDFile                string       `json:"pid_file"`
-	PID                    int          `json:"pid,omitempty"`
-	ProcessStartTime       uint64       `json:"process_start_time,omitempty"`
-	HostBootID             string       `json:"host_boot_id,omitempty"`
-	QMPPath                string       `json:"qmp_path"`
-	LogPath                string       `json:"log_path"`
-	NICs                   []RuntimeNIC `json:"nics,omitempty"`
-	BootID                 string       `json:"boot_id,omitempty"`
-	GuestAgentPath         string       `json:"guest_agent_path,omitempty"`
-	SerialPath             string       `json:"serial_path,omitempty"`
-	NamespacePID           int          `json:"namespace_pid,omitempty"`
-	NetworkTopologyVersion int          `json:"network_topology_version,omitempty"`
-	MaxNICSlots            int          `json:"max_nic_slots,omitempty"`
+	Accelerator            acceleration.Policy `json:"accelerator,omitempty"`
+	PIDFile                string              `json:"pid_file"`
+	PID                    int                 `json:"pid,omitempty"`
+	ProcessStartTime       uint64              `json:"process_start_time,omitempty"`
+	HostBootID             string              `json:"host_boot_id,omitempty"`
+	QMPPath                string              `json:"qmp_path"`
+	LogPath                string              `json:"log_path"`
+	NICs                   []RuntimeNIC        `json:"nics,omitempty"`
+	BootID                 string              `json:"boot_id,omitempty"`
+	GuestAgentPath         string              `json:"guest_agent_path,omitempty"`
+	SerialPath             string              `json:"serial_path,omitempty"`
+	NamespacePID           int                 `json:"namespace_pid,omitempty"`
+	NetworkTopologyVersion int                 `json:"network_topology_version,omitempty"`
+	MaxNICSlots            int                 `json:"max_nic_slots,omitempty"`
 }
 
 type MachineNIC struct {

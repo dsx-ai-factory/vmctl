@@ -4,8 +4,11 @@
 package qemu
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 )
 
 func TestCommandBuildsHardwareAndCloudInitContract(t *testing.T) {
@@ -45,6 +48,8 @@ func TestCommandSelectsAccelerationForHostAndGuestArchitectures(t *testing.T) {
 		{name: "native amd64 without KVM uses portable CPU", hostArchitecture: "amd64", request: StartRequest{Architecture: "x86_64"}, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=tcg", wantCPU: "qemu64"},
 		{name: "emulated arm64", hostArchitecture: "amd64", request: StartRequest{Architecture: "aarch64"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=tcg", wantCPU: "cortex-a72"},
 		{name: "native arm64", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=kvm", wantCPU: "host"},
+		{name: "forced TCG on native host", hostArchitecture: "amd64", request: StartRequest{Architecture: "amd64", Accelerator: acceleration.TCG}, kvmAvailable: true, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=tcg", wantCPU: "qemu64"},
+		{name: "required KVM on native host", hostArchitecture: "amd64", request: StartRequest{Architecture: "amd64", Accelerator: acceleration.KVM}, kvmAvailable: true, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=kvm", wantCPU: "host"},
 		{name: "explicit acceleration", hostArchitecture: "arm64", request: StartRequest{Architecture: "arm64", MachineType: "virt,accel=tcg"}, kvmAvailable: true, wantExecutable: "qemu-system-aarch64", wantMachine: "virt,accel=tcg", wantCPU: "cortex-a72"},
 		{name: "explicit KVM is not replaced", hostArchitecture: "amd64", request: StartRequest{Architecture: "x86_64", MachineType: "q35,accel=kvm"}, wantExecutable: "qemu-system-x86_64", wantMachine: "q35,accel=kvm", wantCPU: "host"},
 	}
@@ -67,6 +72,32 @@ func TestCommandSelectsAccelerationForHostAndGuestArchitectures(t *testing.T) {
 			}
 			if strings.Count(joined, "accel=") != 1 {
 				t.Fatalf("QEMU args contain duplicate acceleration: %s", joined)
+			}
+		})
+	}
+}
+
+func TestCommandRejectsUnsatisfiedAccelerationPolicy(t *testing.T) {
+	tests := []struct {
+		name    string
+		request StartRequest
+		host    string
+		want    error
+	}{
+		{
+			name: "machine type conflict", host: "amd64", want: ErrAccelerationConflict,
+			request: StartRequest{Architecture: "amd64", MachineType: "q35,accel=kvm", Accelerator: acceleration.TCG},
+		},
+		{
+			name: "cross architecture KVM", host: "amd64", want: ErrKVMUnavailable,
+			request: StartRequest{Architecture: "aarch64", Accelerator: acceleration.KVM},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, err := commandForHostKVM(test.request, Runtime{}, test.host, true)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("command error = %v, want %v", err, test.want)
 			}
 		})
 	}

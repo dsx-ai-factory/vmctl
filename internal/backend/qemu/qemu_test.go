@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	vmbackend "github.com/nvidia-dev/vmctl/internal/backend"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
@@ -110,7 +111,8 @@ func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *tes
 	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{
 		AttachmentID: "network-id", Slot: 0, NetworkID: "network-id", Tap: "vmtap0", NamespacePID: 41,
 	}}}
-	prepared, err := backend.PrepareStart(t.Context(), machine, attachment, vmbackend.StartOptions{})
+	options := vmbackend.StartOptions{Accelerator: acceleration.TCG}
+	prepared, err := backend.PrepareStart(t.Context(), machine, attachment, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +122,10 @@ func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *tes
 	if len(prepared.NICs) != 1 || prepared.NICs[0].Phase != domain.RuntimeNICPrepared {
 		t.Fatalf("prepared runtime NICs = %#v", prepared.NICs)
 	}
-	started, err := backend.Start(t.Context(), machine, attachment, vmbackend.StartOptions{})
+	if prepared.Accelerator != acceleration.TCG {
+		t.Fatalf("prepared runtime accelerator = %q, want %q", prepared.Accelerator, acceleration.TCG)
+	}
+	started, err := backend.Start(t.Context(), machine, attachment, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +134,18 @@ func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *tes
 	}
 	if len(started.NICs) != 1 || started.NICs[0].Phase != domain.RuntimeNICAttached {
 		t.Fatalf("started runtime NICs = %#v", started.NICs)
+	}
+	if started.Accelerator != acceleration.TCG {
+		t.Fatalf("started runtime accelerator = %q, want %q", started.Accelerator, acceleration.TCG)
+	}
+}
+
+func TestStartRequestCarriesAcceleratorPolicy(t *testing.T) {
+	request := startRequest(domain.Machine{ID: "id", Name: "node"}, domain.NetworkAttachment{}, vmbackend.StartOptions{
+		Accelerator: acceleration.TCG,
+	})
+	if request.Accelerator != acceleration.TCG {
+		t.Fatalf("start request accelerator = %q, want %q", request.Accelerator, acceleration.TCG)
 	}
 }
 
@@ -146,6 +163,21 @@ func TestQEMUStartErrorHidesRawLog(t *testing.T) {
 		"  system error: exit status 1"
 	if err.Error() != want || !errors.Is(err, cause) || strings.Contains(err.Error(), "failed to open") {
 		t.Fatalf("start error = %q, want %q", err.Error(), want)
+	}
+}
+
+func TestRequiredKVMFailureIsActionable(t *testing.T) {
+	cause := errors.New("open /dev/kvm: no such file or directory")
+	err := startDiagnostic(domain.Machine{Name: "node"}, &toolqemu.AccelerationError{
+		Policy: acceleration.KVM, Reason: "KVM device could not be opened", Kind: toolqemu.ErrKVMUnavailable, Cause: cause,
+	})
+	want := "machine accelerator policy cannot be satisfied\n" +
+		"  machine: node\n" +
+		"  requested accelerator: kvm\n" +
+		"  reason: KVM device could not be opened\n" +
+		"  hint: enable KVM on this host or retry with '--accelerator auto' or '--accelerator tcg'"
+	if err.Error() != want || !errors.Is(err, cause) || !errors.Is(err, toolqemu.ErrKVMUnavailable) {
+		t.Fatalf("start diagnostic = %q, want %q", err, want)
 	}
 }
 

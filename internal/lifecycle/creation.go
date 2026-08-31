@@ -76,7 +76,11 @@ func (s creationService) prepare(ctx context.Context, request CreationRequest) (
 		if err := s.lifecycle.verifyMachineImage(ctx, request.Machine); err != nil {
 			return creationChange{}, err
 		}
-		change.startChange = s.lifecycle.startChange(request.Machine, request.StartOptions)
+		startChange, err := s.lifecycle.startChange(request.Machine, request.StartOptions)
+		if err != nil {
+			return creationChange{}, err
+		}
+		change.startChange = startChange
 	}
 	return change, nil
 }
@@ -180,6 +184,10 @@ func (s creationService) validateRequest(request CreationRequest) error {
 }
 
 func validateCreationChange(change creationChange, request CreationRequest) error {
+	normalizedOptions, err := normalizedStartOptions(request.StartOptions)
+	if err != nil {
+		return err
+	}
 	if change.prepareDisk != (request.Image != nil) ||
 		change.prepareConfigDrive != (request.Image != nil && len(request.Machine.Env) != 0) ||
 		change.start != request.Start {
@@ -187,7 +195,7 @@ func validateCreationChange(change creationChange, request CreationRequest) erro
 	}
 	if request.Start && (change.startChange.operation != operationStart ||
 		change.startChange.target != (transitionTarget{MachineID: request.Machine.ID, CurrentState: domain.MachineStopped, ResultState: domain.MachineRunning}) ||
-		change.startChange.startOptions != request.StartOptions) {
+		change.startChange.startOptions != normalizedOptions) {
 		return invalidCreationOperation("resolved start inputs are inconsistent")
 	}
 	return nil

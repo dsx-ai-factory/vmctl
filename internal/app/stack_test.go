@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
@@ -61,7 +63,7 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	config := vmstack.Config{
 		Version: vmstack.FormatVersion, Name: "demo",
 		VMs: map[string]vmstack.VMConfig{"node": {
-			Image: "demo/base", CPUModel: "max", CPUs: 4,
+			Image: "demo/base", Accelerator: "tcg", CPUModel: "max", CPUs: 4,
 			Env: map[string]vmstack.EnvValue{"ROLE": {Value: &value}},
 		}},
 	}
@@ -73,7 +75,7 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	if !ok {
 		t.Fatalf("plan = %#v", plan)
 	}
-	if resolved.Image.ID != image.ID || resolved.Spec.CPUModel != "max" || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value {
+	if resolved.Image.ID != image.ID || resolved.Accelerator != acceleration.TCG || resolved.Spec.CPUModel != "max" || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value {
 		t.Fatalf("resolved machine = %#v", resolved)
 	}
 	machines, err := store.List(t.Context())
@@ -82,6 +84,25 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	}
 	if len(machines) != 0 {
 		t.Fatalf("preparation mutated machines: %#v", machines)
+	}
+}
+
+func TestStackRuntimePassesAcceleratorToMachineStart(t *testing.T) {
+	var received backend.StartOptions
+	runtime := NewStackRuntime(StackRuntimeConfig{
+		StartMachine: func(_ context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
+			if target != "node" || len(options) != 1 {
+				t.Fatalf("start target/options = %q/%#v", target, options)
+			}
+			received = options[0]
+			return domain.Machine{ID: "machine-id", State: domain.MachineRunning}, nil
+		},
+	})
+	if _, err := runtime.StartMachine(t.Context(), "node", false, acceleration.TCG); err != nil {
+		t.Fatal(err)
+	}
+	if received.Accelerator != acceleration.TCG || received.WaitForCloudInit {
+		t.Fatalf("start options = %#v, want TCG without readiness wait", received)
 	}
 }
 
