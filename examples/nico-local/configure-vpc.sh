@@ -8,8 +8,9 @@ example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
-REST_API=${NICO_LOCAL_REST_API:-http://127.0.0.1:30388/v2/org/ncx/nico}
+REST_API=${NICO_LOCAL_REST_API:-}
 TOKEN_FILE=${NICO_REST_TOKEN_FILE:--}
+control_plane=nico-local-nico
 VPC_NAME=${NICO_LOCAL_VPC_NAME:-nico-local-two-hosts}
 PREFIX_NAME=${NICO_LOCAL_VPC_PREFIX_NAME:-nico-local-host-network}
 PREFIX_LENGTH=${NICO_LOCAL_VPC_PREFIX_LENGTH:-29}
@@ -23,12 +24,16 @@ HOST1_SERIAL=${NICO_LOCAL_HOST1_SERIAL:-020000010004}
 HOST2_SERIAL=${NICO_LOCAL_HOST2_SERIAL:-020000020004}
 HOST3_SERIAL=${NICO_LOCAL_HOST3_SERIAL:-020000030004}
 
-for command in curl jq; do
+for command in jq; do
   command -v "$command" >/dev/null 2>&1 || {
     echo "$command is required" >&2
     exit 1
   }
 done
+[ -x "$VM_BIN" ] || {
+  echo "vm binary is missing or not executable: $VM_BIN" >&2
+  exit 1
+}
 case "$REBOOT_HOSTS" in
   true|false) ;;
   *)
@@ -36,13 +41,6 @@ case "$REBOOT_HOSTS" in
     exit 1
     ;;
 esac
-if [ "$REBOOT_HOSTS" = true ]; then
-  [ -x "$VM_BIN" ] || {
-    echo "vm binary is missing or not executable: $VM_BIN" >&2
-    exit 1
-  }
-fi
-
 case "$PREFIX_LENGTH" in
   ''|*[!0-9]*)
     echo "NICO_LOCAL_VPC_PREFIX_LENGTH must be an integer" >&2
@@ -68,15 +66,30 @@ fi
   exit 1
 }
 
+if [ -z "$REST_API" ]; then
+  rest_ip=$(
+    "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+      sudo /snap/bin/microk8s kubectl get service nico-rest-api \
+        -n nico-rest -o jsonpath='{.spec.clusterIP}'
+  )
+  [ -n "$rest_ip" ] && [ "$rest_ip" != None ] || {
+    echo "NICo REST service has no cluster IP" >&2
+    exit 1
+  }
+  REST_API="http://$rest_ip:8388/v2/org/ncx/nico"
+fi
+
+# Run REST calls inside the control-plane VM, where the ClusterIP is reachable.
 # Supply the bearer header through curl's standard-input config so the token
-# never appears in the curl process arguments. Request payloads contain only
-# non-confidential NICo resource definitions.
+# never appears in the host or guest process arguments. Request payloads
+# contain only non-confidential NICo resource definitions.
 rest() {
   method=$1
   path=$2
   payload=${3:-}
   if [ -n "$payload" ]; then
     if response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+      "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
       curl --config - --fail-with-body --silent --show-error \
         --request "$method" \
         --header 'Content-Type: application/json' \
@@ -89,6 +102,7 @@ rest() {
     fi
   else
     if response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+      "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
       curl --config - --fail-with-body --silent --show-error \
         --request "$method" \
         "$REST_API$path"); then

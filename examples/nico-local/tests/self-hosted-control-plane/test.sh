@@ -43,14 +43,19 @@ fi
 
 for script in \
   guest-kubectl.sh \
+  configure-vpc.sh \
   run.sh \
   test.sh \
   get-token.sh \
   verify.sh \
+  verify-firmware.sh \
   verify-agents.sh \
+  verify-vpc.sh \
   verify-power-control.sh \
   verify-control-plane-restart.sh \
   down.sh \
+  host/first-boot.sh \
+  host/interface-discovery.sh \
   "$lab_dir/attach-nico.sh" \
   "$lab_dir/detach-nico.sh" \
   "$lab_dir/seed-credentials.sh" \
@@ -79,6 +84,20 @@ for script in \
   esac
 done
 
+# Every example-owned shell entrypoint must remain syntactically valid, even
+# when it is a manual recovery helper rather than part of the default run.
+while IFS= read -r script; do
+  bash -n "$script"
+done < <(find "$example_dir" -type f -name '*.sh' -print | LC_ALL=C sort)
+
+for script in \
+  "$repo_root/library/bmc/bmc-mock/build.sh" \
+  "$repo_root/library/bmc/bmc-mock/image-reference.sh" \
+  "$repo_root/library/bmc/bmc-mock/test.sh" \
+  "$repo_root/library/bmc/run-bmc-mock.sh"; do
+  bash -n "$script"
+done
+
 for script in run.sh; do
   [[ -x "$example_dir/$script" ]] || {
     printf 'NICo-local entrypoint is not executable: %s\n' "$example_dir/$script" >&2
@@ -103,7 +122,14 @@ grep -Fq 'docker-buildx docker.io git golang-go' "$deps_dir/provision.sh"
 grep -Fq 'helmfile_version=1.7.2' "$deps_dir/provision.sh"
 grep -Fq 'sha256sum --check --strict' "$deps_dir/provision.sh"
 
-grep -Fq 'git clone --depth 1 --branch "$NICO_BRANCH" --recurse-submodules' \
+grep -Fq 'variable "nico_version" {' "$images_recipe"
+. "$repo_root/library/bmc/bmc-mock/source.env"
+grep -Fq "default = \"$BMC_MOCK_UPSTREAM_COMMIT\"" "$images_recipe"
+grep -Fq 'git -C "$source_dir" fetch --depth 1 --no-tags origin "$fetch_ref"' \
+  "$images_dir/provision.sh"
+grep -Fq '[[ "$source_kind" == commit && "$source_revision" != "$NICO_VERSION" ]]' \
+  "$images_dir/provision.sh"
+grep -Fq "printf '%s\\n' \"\$NICO_VERSION\" >/usr/share/nico/source-version" \
   "$images_dir/provision.sh"
 grep -Fq 'make -C "$source_dir" images-core' "$images_dir/provision.sh"
 grep -Fq 'make -C "$source_dir/rest-api" docker-build' "$images_dir/provision.sh"
@@ -147,6 +173,9 @@ grep -Fq 'test -s /usr/share/nico/forge-scout' \
 grep -Fq 'cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe' \
   "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
+grep -Fq '/usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico' \
+  "$lab_dir/provision.sh"
+grep -Fq 'source      = "../../bmc/bmc-mock/image-reference.sh"' "$lab_recipe"
 grep -Fq 'qemu-user-binfmt' "$lab_dir/provision.sh"
 grep -Fq '/proc/sys/fs/binfmt_misc/qemu-aarch64' \
   "$lab_dir/provision.sh"
@@ -227,6 +256,15 @@ grep -Fq 'image: library/nico-lab:latest' "$example_dir/control-plane.vm.yaml"
 grep -Fq 'image: library/nico:latest' "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
+test "$(grep -Fc 'image: nico-local/host' "$example_dir/vm.yaml")" -eq 3
+grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' \
+  "$example_dir/host/Image.pkr.hcl"
+grep -Fq 'set-name: host0' "$example_dir/host/first-boot.sh"
+grep -Fq 'addresses: [$ENDPOINT_ADDRESS]' "$example_dir/host/first-boot.sh"
+if rg -n -g '!**/tests/**' 'nico-host-discovery' "$example_dir"; then
+  printf 'NICo-local still depends on the retired external host adapter\n' >&2
+  exit 1
+fi
 grep -Fq 'expected 13' "$example_dir/verify.sh"
 grep -Fq '.network.name == $network and .network.namespace_pid > 0' \
   "$example_dir/verify.sh"
@@ -237,6 +275,8 @@ grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/run.sh"
 grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/run.sh"
 grep -Fq 'library/nico-deps' "$example_dir/run.sh"
 grep -Fq 'library/nico-images' "$example_dir/run.sh"
+grep -Fq 'PKR_VAR_nico_version="$nico_version" \' "$example_dir/run.sh"
+grep -Fq 'default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT' "$example_dir/run.sh"
 grep -Fq 'library/nico' "$example_dir/run.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/run.sh"
 if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/run.sh" ||
@@ -256,8 +296,12 @@ if grep -Fq 'nico-local-build-pxe-artifacts -' "$example_dir/run.sh"; then
   exit 1
 fi
 
-grep -Fq '192.168.50.1:32000/nico/bmc-mock:nico-local' \
-  "$example_dir/bmc/Image.pkr.hcl"
+if rg -n 'bmc-mock:nico-local(["[:space:]]|$)' \
+    "$example_dir" "$lab_dir"; then
+  printf 'NICo-local uses an unversioned bmc-mock image tag\n' >&2
+  exit 1
+fi
+grep -Fq 'library/bmc/bmc-mock/image-reference.sh' "$example_dir/run.sh"
 grep -Fq '192.168.49.250:32000/nico/forge-dpu-agent:nico-local' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq '/api/v0/cloud-init/dpu/user-data' \
@@ -300,6 +344,18 @@ grep -Fq 'REGISTRY_UPSTREAM = ("192.168.49.250", 32000)' \
 grep -Fq 'add: [NET_BIND_SERVICE, NET_RAW]' \
   "$lab_dir/k8s/dhcp-relay.yaml"
 grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
+grep -Fq 'verify-firmware.sh"' "$example_dir/test.sh"
+grep -Fq 'configure-vpc.sh"' "$example_dir/test.sh"
+test "$(grep -Fc 'verify-vpc.sh"' "$example_dir/test.sh")" -eq 3
+grep -Fq 'shell "$control_plane" -- \' "$example_dir/configure-vpc.sh"
+grep -Fq 'service nico-rest-api' "$example_dir/configure-vpc.sh"
+if grep -Fq '127.0.0.1:30388' "$example_dir/configure-vpc.sh"; then
+  printf 'NICo VPC configuration still expects an unpublished host port\n' >&2
+  exit 1
+fi
+for inventory in BMC_Firmware DPU_UEFI Bluefield_FW_ERoT DPU_NIC; do
+  grep -Fq "$inventory" "$example_dir/verify-firmware.sh"
+done
 grep -Fq '/usr/share/nico-local/detach-nico.sh' "$example_dir/down.sh"
 grep -Fq '"mountPath":"/forge-boot-artifacts","$patch":"delete"' \
   "$lab_dir/detach-nico.sh"
@@ -322,6 +378,20 @@ if grep -Fq '/path/to/infra-controller' "$example_dir/run.sh"; then
   printf 'NICo-local orchestration must not accept host NICo source\n' >&2
   exit 1
 fi
+
+if invalid_version_output=$("$example_dir/run.sh" invalid/version 2>&1); then
+  printf 'NICo-local accepted an invalid NICo version\n' >&2
+  exit 1
+fi
+[[ "$invalid_version_output" == \
+  'NICo version must be a tag name or full lowercase commit SHA' ]]
+if reuse_version_output=$(NICO_LOCAL_REUSE_IMAGES=true \
+    "$example_dir/run.sh" v2.0.2 2>&1); then
+  printf 'NICo-local silently ignored a version while reusing images\n' >&2
+  exit 1
+fi
+[[ "$reuse_version_output" == \
+  'an explicit NICo version cannot be used with NICO_LOCAL_REUSE_IMAGES=true' ]]
 if grep -Fq 'docker ' "$example_dir/run.sh"; then
   printf 'NICo-local orchestration must not invoke host Docker\n' >&2
   exit 1

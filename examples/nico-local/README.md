@@ -26,11 +26,12 @@ The expensive work belongs to the grouped NICo image chain under
 
 1. `deps/` builds `library/nico-deps` and initializes MicroK8s, its embedded
    registry, and the guest-local build and deployment tooling.
-2. `images/` builds `library/nico-images`, clones the configured NICo revision
-   inside its build VM, and builds the AMD64 Core and REST images plus the ARM64
+2. `images/` builds `library/nico-images`, fetches the selected NICo tag or
+   commit inside its build VM, and builds the AMD64 Core and REST images plus the ARM64
    `forge-scout`, `forge-dpu-agent`, and `forge-dhcp-server` payloads. It pushes
    those payloads to the MicroK8s registry retained in the image and records the
-   exact resolved source commit.
+   requested version and resolved source commit. The default matches the
+   `infra-controller` revision used by the patched `bmc-mock`.
 3. `control-plane/` builds `library/nico` and deploys those retained images at
    build time with one Vault instance and one PostgreSQL instance.
 4. `lab/` builds the local `library/nico-lab` tag. This is the first layer
@@ -98,6 +99,11 @@ Core-issued certificate. The ordinary host VMs complete the BMC system model
 but do not claim production GPU, TPM, disk, PCIe, or host-Scout discovery
 coverage.
 
+The host image is a small example-owned child of `library/ubuntu-26.04-amd64`.
+Its first-boot script configures the fixed admin fallback and private host-link
+addresses used by the VPC dataplane test. It contains no external lifecycle
+adapter or synthetic host-discovery service.
+
 The repository-built `vm daemon` owns local QEMU lifecycle. Each BMC may act
 only on its stack-declared `power_target`; the daemon derives that target from
 the calling guest's kernel-reported vsock CID. A BMC never receives a state
@@ -158,6 +164,21 @@ Then run the complete workflow:
 ./examples/nico-local/test.sh
 ```
 
+The optional argument selects a NICo release tag or full lowercase commit SHA.
+It defaults to the revision validated by this example,
+`cefabca687c50384d52161eea744349b947fb7ba`. To select a release tag instead:
+
+```sh
+./examples/nico-local/test.sh v2.0.2
+```
+
+`NICO_VERSION=v2.0.2 ./examples/nico-local/test.sh` is equivalent. A positional
+argument takes precedence over the environment variable. The separately
+patched `bmc-mock` remains on its integrity-checked source pin, so a different
+NICo version must remain compatible with that mock and the modeled firmware
+policy. An explicit version is rejected with `NICO_LOCAL_REUSE_IMAGES=true`
+because reuse would bypass the requested source build.
+
 KVM is optional. The runtime uses it when available and falls back to QEMU
 software emulation when it is not. ARM64 DPUs use TCG on an x86_64 host in
 either case. The first run is intentionally substantial because it builds the
@@ -170,11 +191,16 @@ The acceptance path verifies:
 - all 13 VMs and their guest-local network attachments;
 - the PXE artifact and complete exported qcow layer chain;
 - official Scout completion and DPU-agent enrollment on every DPU;
+- the pinned BMC, UEFI, CEC, and NIC firmware inventory from both BMC views;
+- a two-host FNN VPC, NICo-selected shared VNI, and isolation from host 3;
 - DPU restart through its real `bmc-mock` Redfish endpoint;
 - MicroK8s and NICo recovery after a control-plane stop/start;
 - stable certificates across ordinary restart with no build-time or runtime IP
   SAN leakage; and
 - DPU-agent recovery after the control-plane restart.
+
+VPC API calls execute inside the control-plane VM against its ClusterIP; the
+host does not export or route the lab networks.
 
 Successful tests tear down the disposable lab. Set `NICO_LOCAL_KEEP=true` to
 retain it. Set `NICO_LOCAL_REUSE_IMAGES=true` while diagnosing an already-built

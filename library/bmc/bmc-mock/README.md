@@ -16,9 +16,13 @@ used by the reusable BMC image:
 - [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) is the
   complete readable source change. It adds four generated-machine CLI options
   and a regression test for the Redfish firmware inventory.
+- [`image-reference.sh`](image-reference.sh) derives the only default example
+  tag from the upstream commit and downstream patch revision.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
   applies the patch with fuzz disabled, and builds the OCI image from that
   exact workspace.
+- [`test.sh`](test.sh) performs the same archive and zero-fuzz patch checks and
+  runs the focused Rust firmware-inventory regression.
 
 The pinned upstream source can be read directly at
 [`cefabca687c50384d52161eea744349b947fb7ba`](https://github.com/NVIDIA/infra-controller/tree/cefabca687c50384d52161eea744349b947fb7ba/crates/bmc-mock).
@@ -34,12 +38,15 @@ The added options are:
 --dpu-nic-firmware VERSION
 ```
 
-To build and push an image, pass its complete reference:
+The NICo lab invokes the builder inside its `vm image build`; the derived image
+reference for its embedded registry is:
 
 ```sh
-./library/bmc/bmc-mock/build.sh \
-  localhost:5000/nico/bmc-mock:nico-local-cefabca687c5-vm1
+./library/bmc/bmc-mock/image-reference.sh localhost:32000/nico
 ```
+
+Run the source-level regression without building a VM or OCI image with
+`./library/bmc/bmc-mock/test.sh`.
 
 Updating the pin requires an intentional change to the commit, URL, and digest
 in `source.env`, rebasing the patch onto that snapshot, and running the patched

@@ -178,9 +178,9 @@ toolchain.
 Its `microk8s_channel` image-build variable selects the versioned MicroK8s
 channel; this is intentionally not a runtime cloud-init setting because the
 snap and cluster are created in that layer.
-`images/` produces `library/nico-images`, performs the expensive upstream
-source clone and image builds once, stores every required payload in the
-embedded registry, and retains the ARM64 Scout binary and exact resolved source
+`images/` produces `library/nico-images`, fetches one exact upstream commit and
+performs the expensive image builds once, stores every required payload in the
+embedded registry, and retains the ARM64 Scout binary and pinned source
 revision. `control-plane/` produces `library/nico`, applies the single-node
 prerequisite configuration, and deploys the complete stack during image
 construction. These first three derivations contain no behavioral DPU or

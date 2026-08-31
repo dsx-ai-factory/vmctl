@@ -26,8 +26,7 @@ variable "vm_ssh_private_key_file" {
 }
 
 variable "nico_bmc_image" {
-  type    = string
-  default = "192.168.50.1:32000/nico/bmc-mock:nico-local"
+  type = string
 }
 
 variable "nico_dpu_bmc_firmware" {

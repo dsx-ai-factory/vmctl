@@ -4,8 +4,8 @@
 
 set -eu
 
-[ "$#" -eq 0 ] || {
-  echo "usage: $0" >&2
+[ "$#" -le 1 ] || {
+  echo "usage: $0 [NICO_VERSION]" >&2
   exit 2
 }
 
@@ -26,10 +26,17 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/run.sh"
+VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/run.sh" "$@"
+VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-firmware.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-agents.sh"
+VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/get-token.sh" |
+  VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" \
+    "$example_dir/configure-vpc.sh"
+VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-vpc.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-power-control.sh" 1 dpu
+VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-vpc.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-control-plane-restart.sh"
 VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-agents.sh"
+VM_BIN="$VM_BIN" VM_STATE_DIR="$VM_STATE_DIR" "$example_dir/verify-vpc.sh"
 
-echo "NICo, DPU Scout and agents, Redfish power, certificate portability, and restart recovery passed end to end."
+echo "NICo firmware policy, VPC isolation, DPU Scout and agents, Redfish power, certificate portability, and restart recovery passed end to end."

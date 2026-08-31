@@ -20,9 +20,41 @@ cloud-init status --wait
 systemctl enable --now docker.service
 /usr/local/libexec/vm-nico-wait-registry
 
+case "$NICO_VERSION" in
+  [A-Za-z0-9]*) ;;
+  *) echo "NICo version must be a tag name or full lowercase commit SHA" >&2; exit 1 ;;
+esac
+case "$NICO_VERSION" in
+  *[!A-Za-z0-9._-]*|*..*|*.lock|*.)
+    echo "NICo version must be a tag name or full lowercase commit SHA" >&2
+    exit 1
+    ;;
+esac
+if [[ ${#NICO_VERSION} -gt 128 ]]; then
+  echo "NICo version must be a tag name or full lowercase commit SHA" >&2
+  exit 1
+fi
+
+source_kind=tag
+fetch_ref=refs/tags/$NICO_VERSION
+if [[ "$NICO_VERSION" =~ ^[0-9a-f]{40}$ ]]; then
+  source_kind=commit
+  fetch_ref=$NICO_VERSION
+fi
+
 rm -rf "$source_dir"
-git clone --depth 1 --branch "$NICO_BRANCH" --recurse-submodules \
-  --shallow-submodules "$NICO_REPOSITORY" "$source_dir"
+git init "$source_dir"
+git -C "$source_dir" remote add origin "$NICO_REPOSITORY"
+git -C "$source_dir" fetch --depth 1 --no-tags origin "$fetch_ref"
+source_revision=$(git -C "$source_dir" rev-parse 'FETCH_HEAD^{commit}')
+if [[ "$source_kind" == commit && "$source_revision" != "$NICO_VERSION" ]]; then
+  echo "fetched NICo source revision does not match the pinned commit" >&2
+  exit 1
+fi
+selected_revision=$source_revision
+git -C "$source_dir" checkout --detach "$source_revision"
+git -C "$source_dir" -c protocol.version=2 submodule update \
+  --init --recursive --depth 1
 
 make -C "$source_dir" images-core \
   IMAGE_REGISTRY="$registry" \
@@ -86,14 +118,9 @@ docker tag quay.io/keycloak/keycloak:24.0 "$registry/keycloak:24.0"
 docker push "$registry/keycloak:24.0"
 docker image rm quay.io/keycloak/keycloak:24.0 "$registry/keycloak:24.0"
 
-head_ref=$(sed -n 's/^ref: //p' "$source_dir/.git/HEAD")
-test -n "$head_ref"
-source_revision=$(cat "$source_dir/.git/$head_ref")
-case "$source_revision" in
-  *[!0-9a-f]*|'') echo "cloned NICo source revision is invalid: $source_revision" >&2; exit 1 ;;
-esac
-if [[ ${#source_revision} -ne 40 ]]; then
-  echo "cloned NICo source revision is not a full commit ID: $source_revision" >&2
+source_revision=$(git -C "$source_dir" rev-parse HEAD)
+if [[ "$source_revision" != "$selected_revision" ]]; then
+  echo "built NICo source revision does not match the selected version" >&2
   exit 1
 fi
 case "$NICO_IMAGE_TAG" in
@@ -102,6 +129,7 @@ esac
 
 install -d -m 0755 /usr/share/nico
 printf '%s\n' "$NICO_REPOSITORY" >/usr/share/nico/source-repository
+printf '%s\n' "$NICO_VERSION" >/usr/share/nico/source-version
 printf '%s\n' "$source_revision" >/usr/share/nico/source-revision
 printf '%s\n' "$NICO_IMAGE_TAG" >/usr/share/nico/image-tag
 printf '%s\n' "$registry" >/usr/share/nico/image-registry

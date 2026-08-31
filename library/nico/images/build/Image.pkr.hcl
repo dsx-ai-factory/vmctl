@@ -31,9 +31,19 @@ variable "nico_repository" {
   default = "https://github.com/NVIDIA/infra-controller.git"
 }
 
-variable "nico_branch" {
+variable "nico_version" {
   type    = string
-  default = "main"
+  default = "cefabca687c50384d52161eea744349b947fb7ba"
+  validation {
+    condition = (
+      length(var.nico_version) <= 128 &&
+      can(regex("^[A-Za-z0-9][A-Za-z0-9._-]*$", var.nico_version)) &&
+      length(regexall("\\.\\.", var.nico_version)) == 0 &&
+      length(regexall("\\.$", var.nico_version)) == 0 &&
+      length(regexall("\\.lock$", var.nico_version)) == 0
+    )
+    error_message = "The nico_version value must be a tag name or full lowercase commit SHA."
+  }
 }
 
 variable "nico_image_tag" {
@@ -90,7 +100,7 @@ build {
     destination = "/tmp/nico-build-defaults"
     content     = <<-ENVIRONMENT
       NICO_REPOSITORY='${var.nico_repository}'
-      NICO_BRANCH='${var.nico_branch}'
+      NICO_VERSION='${var.nico_version}'
       NICO_IMAGE_TAG='${var.nico_image_tag}'
     ENVIRONMENT
   }
@@ -134,7 +144,7 @@ build {
       "vm.cpus"       = "8"
       "vm.memory_mib" = "16384"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -s /usr/share/nico/forge-scout; test -s /usr/share/nico/source-revision; curl --fail --silent http://localhost:32000/v2/ >/dev/null"] } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -s /usr/share/nico/forge-scout; test -s /usr/share/nico/source-version; test -s /usr/share/nico/source-revision; curl --fail --silent http://localhost:32000/v2/ >/dev/null"] } })
     }
   }
 }

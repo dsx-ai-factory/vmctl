@@ -20,10 +20,14 @@ install -m 0755 /tmp/nico-bmc-mock-build \
   /usr/local/libexec/nico-bmc-mock/build.sh
 install -m 0644 /tmp/nico-bmc-mock-source.env \
   /usr/local/libexec/nico-bmc-mock/source.env
+install -m 0755 /tmp/nico-bmc-mock-image-reference \
+  /usr/local/libexec/nico-bmc-mock/image-reference.sh
 install -m 0644 /tmp/nico-bmc-mock-configurable-dpu-firmware.patch \
   /usr/local/libexec/nico-bmc-mock/configurable-dpu-firmware.patch
-/usr/local/libexec/nico-bmc-mock/build.sh \
-  localhost:32000/nico/bmc-mock:nico-local
+bmc_image=$(
+  /usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico
+)
+/usr/local/libexec/nico-bmc-mock/build.sh "$bmc_image"
 docker system prune --all --force --volumes
 sync
 fstrim --all --verbose

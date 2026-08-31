@@ -161,6 +161,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "../../bmc/bmc-mock/image-reference.sh"
+    destination = "/tmp/nico-bmc-mock-image-reference"
+  }
+
+  provisioner "file" {
     source      = "../../bmc/bmc-mock/configurable-dpu-firmware.patch"
     destination = "/tmp/nico-bmc-mock-configurable-dpu-firmware.patch"
   }

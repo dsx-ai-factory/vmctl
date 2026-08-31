@@ -4,13 +4,25 @@
 
 set -euo pipefail
 
-[[ "$#" -eq 0 ]] || {
-  echo "usage: $0" >&2
+[[ "$#" -le 1 ]] || {
+  echo "usage: $0 [NICO_VERSION]" >&2
   exit 2
 }
 
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
+source "$repo_root/library/bmc/bmc-mock/source.env"
+default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT
+nico_version_explicit=false
+if [[ "$#" -eq 1 ]]; then
+  nico_version=$1
+  nico_version_explicit=true
+elif [[ -n ${NICO_VERSION+x} ]]; then
+  nico_version=$NICO_VERSION
+  nico_version_explicit=true
+else
+  nico_version=$default_nico_version
+fi
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 reuse_images=${NICO_LOCAL_REUSE_IMAGES:-false}
@@ -28,6 +40,24 @@ case "$reuse_images" in
   true|false) ;;
   *) echo "NICO_LOCAL_REUSE_IMAGES must be true or false" >&2; exit 2 ;;
 esac
+case "$nico_version" in
+  [A-Za-z0-9]*) ;;
+  *) echo "NICo version must be a tag name or full lowercase commit SHA" >&2; exit 2 ;;
+esac
+case "$nico_version" in
+  *[!A-Za-z0-9._-]*|*..*|*.lock|*.)
+    echo "NICo version must be a tag name or full lowercase commit SHA" >&2
+    exit 2
+    ;;
+esac
+if [[ ${#nico_version} -gt 128 ]]; then
+  echo "NICo version must be a tag name or full lowercase commit SHA" >&2
+  exit 2
+fi
+if [[ "$reuse_images" == true && "$nico_version_explicit" == true ]]; then
+  echo "an explicit NICo version cannot be used with NICO_LOCAL_REUSE_IMAGES=true" >&2
+  exit 2
+fi
 
 "$VM_BIN" setup
 
@@ -37,8 +67,9 @@ if [[ "$reuse_images" == false ]]; then
     -t library/ubuntu-26.04-amd64:latest "$repo_root/library/roots/ubuntu-26.04-amd64/build"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
     -t library/nico-deps:latest "$repo_root/library/nico/deps/build"
-  "$VM_BIN" --state-dir "$STATE_DIR" image build \
-    -t library/nico-images:latest "$repo_root/library/nico/images/build"
+  PKR_VAR_nico_version="$nico_version" \
+    "$VM_BIN" --state-dir "$STATE_DIR" image build \
+      -t library/nico-images:latest "$repo_root/library/nico/images/build"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
     -t library/nico:latest "$repo_root/library/nico/control-plane/build"
 
@@ -94,7 +125,10 @@ if [[ "$reuse_images" == false ]]; then
 
   export PKR_VAR_nico_forge_root_ca=$site_root
   export PKR_VAR_nico_scout_binary=$scout_binary
-  export PKR_VAR_nico_bmc_image="$bmc_registry/bmc-mock:nico-local"
+  PKR_VAR_nico_bmc_image=$(
+    "$repo_root/library/bmc/bmc-mock/image-reference.sh" "$bmc_registry"
+  )
+  export PKR_VAR_nico_bmc_image
   export PKR_VAR_nico_dpu_agent_image="$registry/forge-dpu-agent:nico-local"
   export PKR_VAR_nico_dhcp_server_image="$registry/forge-dhcp-server:nico-local"
 
