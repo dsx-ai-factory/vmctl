@@ -32,14 +32,15 @@ esac
 "$VM_BIN" setup
 
 if [[ "$reuse_images" == false ]]; then
+  "$repo_root/scripts/require-library-kvm.sh"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
-    -t library/ubuntu-26.04-amd64 "$repo_root/library/roots/ubuntu-26.04-amd64/build"
+    -t library/ubuntu-26.04-amd64:latest "$repo_root/library/roots/ubuntu-26.04-amd64/build"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
-    -t library/nico-deps "$repo_root/library/nico/deps/build"
+    -t library/nico-deps:latest "$repo_root/library/nico/deps/build"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
-    -t library/nico-images "$repo_root/library/nico/images/build"
+    -t library/nico-images:latest "$repo_root/library/nico/images/build"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
-    -t library/nico "$repo_root/library/nico/control-plane/build"
+    -t library/nico:latest "$repo_root/library/nico/control-plane/build"
 
   input_dir=${NICO_LOCAL_INPUT_DIR:-$STATE_DIR/nico-local-inputs}
   install -d -m 0700 "$input_dir"
@@ -99,12 +100,12 @@ if [[ "$reuse_images" == false ]]; then
 
   "$repo_root/library/bmc/build-inputs.sh"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
-    -t library/bmc "$repo_root/library/bmc/build"
+    -t library/bmc:latest "$repo_root/library/bmc/build"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
-    -t library/ubuntu-26.04-arm64 "$repo_root/library/roots/ubuntu-26.04-arm64/build"
+    -t library/ubuntu-26.04-arm64:latest "$repo_root/library/roots/ubuntu-26.04-arm64/build"
   "$repo_root/library/dpu/build-inputs.sh"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
-    -t library/dpu "$repo_root/library/dpu/build"
+    -t library/dpu:latest "$repo_root/library/dpu/build"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
     -t nico-local/dpu-os "$example_dir/dpu"
   "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
@@ -113,7 +114,7 @@ if [[ "$reuse_images" == false ]]; then
     nico-local/dpu-os --output "$dpu_export" >/dev/null
   PKR_VAR_nico_dpu_image=$dpu_export \
     "$VM_BIN" --state-dir "$STATE_DIR" image build \
-      -t library/nico-lab "$repo_root/library/nico/lab"
+      -t library/nico-lab:latest "$repo_root/library/nico/lab"
 
   trap - EXIT HUP INT TERM
   cleanup_build_inputs

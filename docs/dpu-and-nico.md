@@ -71,10 +71,11 @@ The NICo images are grouped under `library/nico/`. The first three recipes are
 `deps/`, `images/`, and `control-plane/`, producing `library/nico-deps`,
 `library/nico-images`, and `library/nico`. They initialize MicroK8s, clone and
 build upstream NICo, and deploy the retained payload into MicroK8s during image
-construction. Those three images are catalog-owned, fingerprinted artifacts
-published by library CI. The fourth `lab/` recipe produces the local
-`library/nico-lab` tag; it deliberately sits outside catalog discovery and is
-not automatically published. It is the only NICo control-plane derivation that
+construction. Those three images are catalog-owned and can be published
+manually under their explicit `latest` tags. The fourth `lab/` recipe produces
+the local `library/nico-lab:latest` tag; it deliberately sits outside catalog
+discovery and is not offered by the manual publication workflow. It is the
+only NICo control-plane derivation that
 contains the behavioral DPU image, patched BMC mock, PXE payload, and lab
 integration.
 

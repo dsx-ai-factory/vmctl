@@ -6,7 +6,7 @@ name: library-network-stack
 
 vms:
   nat:
-    image: library/nat
+    image: library/nat:latest
     env:
       NAT_CIDR: {value: 10.88.0.0/24}
       VM_SSH_AUTHORIZED_KEY:
@@ -19,7 +19,7 @@ vms:
     wait_ready: true
 
   pxe:
-    image: library/pxe
+    image: library/pxe:latest
     env:
       PXE_CIDR: {value: 10.88.0.0/24}
       VM_SSH_AUTHORIZED_KEY:
@@ -33,7 +33,7 @@ vms:
     depends_on: [nat]
 
   dhcp:
-    image: library/dhcp
+    image: library/dhcp:latest
     env:
       DHCP_CIDR: {value: 10.88.0.0/24}
       VM_SSH_AUTHORIZED_KEY:
@@ -47,7 +47,7 @@ vms:
     depends_on: [pxe]
 
   client:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     env:
       VM_SSH_AUTHORIZED_KEY:
         valueFrom:

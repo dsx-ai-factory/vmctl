@@ -6,7 +6,7 @@ name: library-ubuntu-26-04-amd64-boots
 
 vms:
   root:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     env:
       VM_SSH_AUTHORIZED_KEY:
         valueFrom:

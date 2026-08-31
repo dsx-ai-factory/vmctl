@@ -8,7 +8,6 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 readonly PREP_ACTION="$REPOSITORY_DIR/.github/actions/prep-environment/action.yml"
 readonly LIBRARY_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-acceptance.yml"
-readonly LIBRARY_IMAGE_WORKFLOW="$REPOSITORY_DIR/.github/workflows/library-image.yml"
 readonly L0_WORKFLOW="$REPOSITORY_DIR/.github/workflows/functional-acceptance.yml"
 readonly L1_WORKFLOW="$REPOSITORY_DIR/.github/workflows/l1-acceptance.yml"
 readonly LIBRARY_CI="$REPOSITORY_DIR/scripts/library-ci.sh"
@@ -21,6 +20,7 @@ readonly LIBRARY_BUILDER_HASH="$REPOSITORY_DIR/tools/builder/hash.go"
 readonly LIBRARY_BUILDER_PLAN="$REPOSITORY_DIR/tools/builder/plan.go"
 readonly LIBRARY_BUILDER_CLIENT="$REPOSITORY_DIR/internal/clients/librarybuilder/live.go"
 readonly LOCAL_LIBRARY_BUILD_SCRIPT="$REPOSITORY_DIR/scripts/build-local-library.sh"
+readonly LIBRARY_KVM_CHECK="$REPOSITORY_DIR/scripts/require-library-kvm.sh"
 readonly L0_RUNNER="$REPOSITORY_DIR/integration/scripts/run-l0-acceptance.sh"
 readonly BMC_TEMPLATE="$REPOSITORY_DIR/library/bmc/build/Image.pkr.hcl"
 readonly DPU_TEMPLATE="$REPOSITORY_DIR/library/dpu/build/Image.pkr.hcl"
@@ -173,17 +173,97 @@ check_job_contract() {
 check_action_contract
 
 check_job \
-  "$LIBRARY_IMAGE_WORKFLOW" \
-  image \
-  'run: just test-library' \
-  "if: steps.work.outputs.needed == 'true'"
-check_job "$LIBRARY_WORKFLOW" composition 'run: just test-library'
+  "$LIBRARY_WORKFLOW" \
+  build \
+  'run: just library-build "${{ inputs.image }}" build-push'
 check_job_contract \
   "$LIBRARY_WORKFLOW" \
-  composition \
-  'go -C tools/builder build -o ../../build/bin/library-builder .' \
-  'Library composition cannot calculate dependency fingerprints' \
-  'build both reusable-library planning tools before calculating the composition fingerprint'
+  build \
+  'VM_INTEGRATION_LIBRARY_TAG: latest' \
+  'Manual library publication does not use the latest tag' \
+  'publish the selected image under the explicit latest tag'
+
+for contract in \
+    'workflow_dispatch:' \
+    'type: choice' \
+    'description: Reusable-library image to build and publish as latest.' \
+    'group: library-image-${{ inputs.image }}' \
+    'run: scripts/require-library-kvm.sh' \
+    'docker login nvcr.io'; do
+  if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
+    continue
+  fi
+  printf 'Manual library workflow is incomplete.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+for image in ubuntu-26.04-amd64 ubuntu-26.04-arm64 bmc dhcp dpu nat nico-deps nico-images nico pxe; do
+  if grep -Fq -- "          - $image" "$LIBRARY_WORKFLOW"; then
+    continue
+  fi
+  printf 'Manual library workflow omits a catalog image.\n' >&2
+  printf '  missing image: %s\n' "$image" >&2
+  exit 1
+done
+if grep -Eq '^  (push|schedule|workflow_call):' "$LIBRARY_WORKFLOW"; then
+  printf 'Library publication workflow has an automated trigger.\n' >&2
+  printf '  hint: keep publication manual until the builder pool provides KVM\n' >&2
+  exit 1
+fi
+if grep -Eq 'uses: \./\.github/workflows/library-image\.yml|matrix:' "$LIBRARY_WORKFLOW"; then
+  printf 'Manual library workflow can fan out to more than one image.\n' >&2
+  printf '  hint: build only the image selected by workflow_dispatch\n' >&2
+  exit 1
+fi
+if rg -n \
+    'vm_from\s*=\s*"library/[^":]+"|^\s+(image|tag):\s+library/[^[:space:]:]+\s*$|-t\s+library/[^[:space:]:]+(\s|$)|validate_library_image_layers\s+library/[^[:space:]:]+(\s|$)' \
+    "$REPOSITORY_DIR/examples" \
+    "$REPOSITORY_DIR/integration" \
+    "$REPOSITORY_DIR/library" \
+    "$REPOSITORY_DIR/GETTING_STARTED.md" \
+    "$REPOSITORY_DIR/docs/reusable-library.md"; then
+  printf 'A reusable-library image consumer omits the explicit latest tag.\n' >&2
+  printf '  hint: use library/<name>:latest for every local image reference\n' >&2
+  exit 1
+fi
+
+if [[ ! -x "$LIBRARY_KVM_CHECK" ]]; then
+  printf 'Library KVM requirement helper is not executable.\n' >&2
+  printf '  expected executable: %s\n' "$LIBRARY_KVM_CHECK" >&2
+  exit 1
+fi
+for contract in \
+    '-c /dev/kvm' \
+    '-r /dev/kvm' \
+    '-w /dev/kvm' \
+    'Library image build requires usable KVM.'; do
+  if grep -Fq -- "$contract" "$LIBRARY_KVM_CHECK"; then
+    continue
+  fi
+  printf 'Library KVM requirement helper is incomplete.\n' >&2
+  printf '  missing requirement: %s\n' "$contract" >&2
+  exit 1
+done
+for source in \
+    "$LOCAL_LIBRARY_BUILD_SCRIPT" \
+    "$LIBRARY_BUILD_SCRIPT" \
+    "$REPOSITORY_DIR/examples/nico-local/run.sh" \
+    "$REPOSITORY_DIR/examples/simple-pxe/run.sh"; do
+  if grep -Fq -- 'require-library-kvm.sh' "$source"; then
+    continue
+  fi
+  printf 'A library build entry point does not enforce KVM.\n' >&2
+  printf '  source: %s\n' "$source" >&2
+  exit 1
+done
+if ! grep -Fq 'requireLibraryBuildKVM(runner)' \
+  "$REPOSITORY_DIR/tools/builder/main.go" || \
+   ! grep -Fq 'requireUsableKVM("/dev/kvm")' \
+  "$REPOSITORY_DIR/tools/builder/main.go"; then
+  printf 'The standalone library builder does not enforce KVM.\n' >&2
+  printf '  hint: reject direct library builds when /dev/kvm is unusable\n' >&2
+  exit 1
+fi
 
 if [[ ! -x "$LOCAL_LIBRARY_BUILD_SCRIPT" ]]; then
   printf 'Local reusable-library build helper is not executable\n' >&2
@@ -219,86 +299,8 @@ if grep -Eq '^  (push|schedule):' "$L0_WORKFLOW"; then
   exit 1
 fi
 
-for contract in \
-    'uses: ./.github/workflows/library-image.yml' \
-    'name: library-manifest-ubuntu-26.04-amd64-${{ github.run_id }}-${{ github.run_attempt }}' \
-    'root-digest:' \
-    'uses: actions/download-artifact@v7' \
-    'needs: root-digest' \
-    'uses: ./.github/workflows/functional-acceptance.yml' \
-    'library_manifest_digest: ${{ needs.root-digest.outputs.manifest_digest }}'; do
-  if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
-    continue
-  fi
-  printf 'Library workflow does not hand its published root digest to L0.\n' >&2
-  printf '  missing requirement: %s\n' "$contract" >&2
-  exit 1
-done
-
-for contract in \
-    'workflow_call:' \
-    'scripts/library-ci.sh image-fingerprint' \
-    'scripts/library-ci.sh test-fingerprint' \
-    'build/bin/library-builder --library-dir library inputs' \
-    'build/bin/library-builder --library-dir library resolve' \
-    '| tee -a "$GITHUB_OUTPUT"' \
-    'uses: actions/cache/restore@v4' \
-    'uses: actions/cache/save@v4' \
-    'key: library-test-v2-${{ steps.fingerprints.outputs.test }}' \
-    'VM_INTEGRATION_LIBRARY_DIGESTS_FILE:' \
-    'VM_LIBRARY_TEST_DIAGNOSTICS_DIR:' \
-    "if: failure() && steps.test.outcome == 'failure'" \
-    'name: library-test-diagnostics-${{ inputs.test_slug }}-${{ github.run_id }}-${{ github.run_attempt }}' \
-    'if: steps.artifact.outputs.build == '\''true'\''' \
-    'name: library-manifest-${{ inputs.image_slug }}-${{ github.run_id }}-${{ github.run_attempt }}'; do
-  if grep -Fq -- "$contract" "$LIBRARY_IMAGE_WORKFLOW"; then
-    continue
-  fi
-  printf 'Reusable library-image workflow is not dependency-aware.\n' >&2
-  printf '  missing requirement: %s\n' "$contract" >&2
-  exit 1
-done
-for contract in \
-    'catalog:' \
-    'go -C tools/builder build -o ../../build/bin/library-builder .' \
-    'build/bin/library-builder --library-dir library --max-layer 6 plan' \
-    'for layer in {0..6}; do' \
-    'layer_6: ${{ steps.plan.outputs.layer_6 }}' \
-    'build/bin/vm-library validate' \
-    'build/bin/vm-library matrix roots' \
-    'build/bin/vm-library matrix children' \
-    'build/bin/vm-library matrix "$layer"' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.roots) }}' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.children) }}' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_2) }}' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_3) }}' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_4) }}' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_5) }}' \
-    'matrix: ${{ fromJSON(needs.catalog.outputs.layer_6) }}'; do
-  if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
-    continue
-  fi
-  printf 'Library workflow does not consume its validated catalog plan.\n' >&2
-  printf '  missing requirement: %s\n' "$contract" >&2
-  exit 1
-done
-for contract in \
-    'force_full:' \
-    "github.event_name == 'schedule'" \
-    'pattern: library-manifest-*-${{ github.run_id }}-${{ github.run_attempt }}' \
-    'steps.test-cache.outputs.cache-hit' \
-    'key: library-test-v2-${{ steps.fingerprint.outputs.value }}' \
-    'name: library-test-diagnostics-${{ steps.fingerprint.outputs.test_slug }}-${{ github.run_id }}-${{ github.run_attempt }}' \
-    'if [[ "$built" == true ]]; then'; do
-  if grep -Fq -- "$contract" "$LIBRARY_WORKFLOW"; then
-    continue
-  fi
-  printf 'Library workflow does not preserve selective and forced acceptance.\n' >&2
-  printf '  missing requirement: %s\n' "$contract" >&2
-  exit 1
-done
 if grep -Fq 'VM_INTEGRATION_LIBRARY_TAG: ${{ github.sha }}' \
-    "$LIBRARY_WORKFLOW" "$LIBRARY_IMAGE_WORKFLOW"; then
+    "$LIBRARY_WORKFLOW"; then
   printf 'Library workflow assumes every image has a source-revision tag.\n' >&2
   printf '  hint: resolve fingerprint artifacts and consume their immutable digests\n' >&2
   exit 1
@@ -469,7 +471,7 @@ fi
   for contract in \
       'manifest_digest=$("$VM_BINARY"' \
       'readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"' \
-      'remote_library_tag_reference "$LOCAL_TAG"' \
+      'remote_library_tag_reference "$LIBRARY_IMAGE"' \
       'printf '\''%s\n'\'' "$manifest_digest" >"$MANIFEST_DIGEST_FILE"'; do
   if grep -Fq -- "$contract" "$LIBRARY_BUILD_SCRIPT"; then
     continue

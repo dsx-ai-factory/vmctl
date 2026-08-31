@@ -21,7 +21,7 @@ The Ubuntu root recipes follow the release image and its adjacent upstream
 digest; capability and L0 acceptance builds therefore receive a local parent
 URL and checksum calculated by `vm`, rather than following a registry tag.
 
-## CI publication and retention
+## Manual publication
 
 The library build planner calculates a deterministic input hash for each
 reusable image. It hashes the content, repository-relative path, and executable
@@ -32,12 +32,12 @@ Changing one image therefore invalidates that image and its descendants, not
 unrelated images. DHCP, NAT, and PXE declare `library/runtime` because they
 install that shared runtime payload.
 
-The NICo graph publishes `library/nico-deps`, `library/nico-images`, and
-`library/nico` as separate fingerprinted artifacts, so consumers may select a
-build-stage or fully deployed layer without rebuilding it. `library/nico-lab`
-is an example-owned derivation, not a catalog image: its recipe intentionally
-does not live beneath a literal `build/` directory, and the library acceptance
-workflow does not discover or publish it.
+The NICo graph publishes `library/nico-deps:latest`,
+`library/nico-images:latest`, and `library/nico:latest` as separate artifacts,
+so consumers may select a build-stage or fully deployed layer without
+rebuilding it. `library/nico-lab:latest` is an example-owned derivation, not a
+catalog image: its recipe intentionally does not live beneath a literal
+`build/` directory, and the manual publication workflow does not offer it.
 
 Planner, workflow, acceptance catalog, and general `vm` source changes are not
 image inputs by themselves. When shared builder semantics materially change
@@ -46,8 +46,8 @@ artifact is intentionally invalidated. Test directories instead feed a
 separate test fingerprint together with the shared library-test harness and
 every image the test consumes.
 
-The planner prints the complete per-image input set and composite hash for CI
-logs and local diagnosis:
+The planner prints the complete per-image input set and composite hash for
+build logs and local diagnosis:
 
 ```sh
 build/bin/library-builder --library-dir library inputs library/dhcp
@@ -56,25 +56,24 @@ build/bin/library-builder --library-dir library node library/dhcp input-hash
 
 NVCR uses one flat repository per image beneath the configured organization or
 team. Nested logical names replace `/` with `--` in that repository segment;
-flat names retain their existing spelling. Every push to `main` starts the
-library acceptance workflow. A normal run looks for the immutable
-`inputs-<input-hash>` tag, builds and publishes only when that exact artifact
-is absent, and records the returned OCI manifest digest. If the artifact
-already exists, CI reuses its digest and runs the focused test only when the
-test fingerprint requires it. Parent fingerprints are part of child
-fingerprints, which makes a changed root rebuild every affected descendant.
+flat names retain their existing spelling. Publication uses the mutable
+`latest` tag deliberately. The GitHub workflow has only a manual dispatch
+trigger, accepts one catalog image, and builds and publishes only that image.
+It never expands the request into a matrix or recursively publishes parents.
 
-Scheduled runs rebuild and retest the complete matrix. Manually dispatched runs
-default to the same full validation and can disable it for selective
-troubleshooting. A forced rebuild of an existing fingerprint publishes under a
-run-specific immutable tag rather than replacing the canonical fingerprint
-tag. Downstream image builds, composition tests, and L0 acceptance consume the
-manifest receipts from that run, never a moving or assumed commit tag.
+Build in parent-first order. A child build pulls its parent's `latest` image
+from NVCR, so that parent must already exist. Every library build requires a
+host with usable KVM. The manual workflow stops before building on a TCG-only
+builder. Automatic library publication must not be restored until its builder
+nodes provide KVM.
 
-The repository does not publish mutable aliases and does not delete registry
-artifacts. Registry-side retention policy determines how long fingerprint- and
-run-tagged images and their manifests remain available; consumers that require
-a particular retained artifact should record and use its manifest digest.
+To build and publish one image locally or through equivalent runner setup:
+
+```sh
+NVCR_REPOSITORY=nvcr.io/<organization>/<team> \
+VM_INTEGRATION_LIBRARY_TAG=latest \
+just library-build dhcp build-push
+```
 
 Build catalog images explicitly in parent-first order:
 
@@ -97,7 +96,7 @@ version: "0.2"
 name: lab
 vms:
   gateway:
-    image: library/nat
+    image: library/nat:latest
     env:
       NAT_CIDR: {value: 10.77.0.0/24}
     allow_egress: true
@@ -115,7 +114,7 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/nico-deps` | None; build-stage image | Installs and initializes MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
 | `library/nico-images` | None; build-stage image | Clones NICo, builds the upstream Core, REST, Scout, DPU, DHCP, DNS, and Keycloak payloads, and retains them in the embedded registry. |
 | `library/nico` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploys the complete single-node NICo stack from `library/nico-images`. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
-| `library/nico-lab` (example-only) | Same as `library/nico` | Adds the behavioral DPU disk, patched BMC mock, PXE payload, and NICo-local integration on top of the clean control plane. It is built explicitly by the example and is not published by library CI. |
+| `library/nico-lab` (example-only) | Same as `library/nico` | Adds the behavioral DPU disk, patched BMC mock, PXE payload, and NICo-local integration on top of the clean control plane. It is built explicitly by the example and is not offered by the manual publication workflow. |
 | `library/pxe` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
 
 The network images render their checked-in `netplan.yaml.tmpl` during the
@@ -149,13 +148,14 @@ Each configurable network image installs one shared oneshot dispatcher. On
 later boots it reapplies the runtime environment, renders and applies its
 netplan, restarts the relevant service, and emits one fresh readiness marker.
 
-The ARM root can use QEMU TCG on an x86_64 host for portable development and is
-correspondingly slow. For performance, build and run arm64 roles on an arm64
-lab host and x86_64 roles on an amd64 lab host, then pair the managed networks
-that should remain one guest-visible L2. Catalogs remain host-local; use the
-documented image export/import or registry workflow when another host needs an
-image. The current BMC, DHCP, NAT, NICo, and PXE images select the amd64
-root; the arm64 root is the parent of `library/dpu`.
+Library build hosts must expose usable KVM. A cross-ISA ARM build on an x86_64
+KVM host still uses QEMU TCG for that guest and is correspondingly slow. For
+performance, build and run arm64 roles on an arm64 lab host and x86_64 roles on
+an amd64 lab host, then pair the managed networks that should remain one
+guest-visible L2. Catalogs remain host-local; use the documented image
+export/import or registry workflow when another host needs an image. The
+current BMC, DHCP, NAT, NICo, and PXE images select the amd64 root; the arm64
+root is the parent of `library/dpu`.
 
 The NICo recipes are grouped under `library/nico/`. The published control-plane
 chain has four qcow layers: the Ubuntu root followed by the `deps/`, `images/`,
@@ -301,29 +301,27 @@ bundle for failed library tests before removing per-run state.
 Ephemeral sockets default to a short owner-only directory under `/tmp`; set
 `VM_LIBRARY_TEST_RUNTIME_PARENT` to another short, absolute, owner-writable
 directory when `/tmp` is unsuitable.
-To pull a missing image under an immutable tag explicitly from the CI registry,
-supply the registry inputs and opt in:
+To pull a missing `latest` image explicitly from the registry, supply the
+registry inputs and opt in:
 
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/vm-integration \
-VM_INTEGRATION_LIBRARY_TAG=<immutable-tag> \
+VM_INTEGRATION_LIBRARY_TAG=latest \
 VM_LIBRARY_TEST_PULL=1 \
 VM_LIBRARY_TEST_STATE_DIR=.state/library-test-network-stack \
 just test-library network-stack
 ```
 
-The root and capability build jobs run their catalog-owned case independently.
+Each catalog image retains a focused local acceptance case.
 The BMC case derives a fixture image from `library/bmc`, preloads a local
 Redfish contract container, pairs it with an amd64 target, and verifies that an
 authenticated `ForceRestart` changes the target guest's boot ID through the
 production service runner and packaged virsh shim. The reusable layer owns the
 source pin and patch; the configured deployment still supplies the built OCI
 image reference.
-After all publications succeed, the separate `network-stack` composition case
-proves DHCP, NAT, PXE, DNS, and HTTP
-interoperability across standalone images. These checks are library
-acceptance in `.github/workflows/library-acceptance.yml`, not core L0
-functional acceptance. The primary `getting-started` example and the core
-`simple-pxe` case may consume the recipes. After the AMD64 root is published,
-the library workflow records its OCI manifest digest and passes it to the
-separately owned L0 workflow; L0 never selects the root through a mutable tag.
+The separate `network-stack` composition case proves DHCP, NAT, PXE, DNS, and
+HTTP interoperability across standalone images. Run these checks explicitly
+with `just test-library`; the manual GitHub publication workflow builds and
+pushes one image and does not run the old automated acceptance matrix. The
+primary `getting-started` example and the core `simple-pxe` case may consume
+the recipes.

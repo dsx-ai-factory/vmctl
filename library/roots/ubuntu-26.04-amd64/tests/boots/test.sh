@@ -16,7 +16,7 @@ vm() {
 }
 
 library_test_task 'validate amd64 root image layers' \
-  validate_library_image_layers library/ubuntu-26.04-amd64 1 'amd64 root'
+  validate_library_image_layers library/ubuntu-26.04-amd64:latest 1 'amd64 root'
 library_test_task 'wait for amd64 SSH-over-vsock service' \
   wait_for_guest_service root sshd-vsock.socket
 library_test_task 'validate amd64 root image' vm shell root -- sh -ceu '

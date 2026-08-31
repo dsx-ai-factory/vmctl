@@ -498,9 +498,10 @@ resolve_library_test_images() {
 }
 
 prepare_library_test_image() {
-  local image=$1 reference status
+  local image=$1 local_image reference status
 
-  if "$VM_BINARY" --state-dir "$STATE_DIR" image layers "$image" >/dev/null 2>&1; then
+  local_image="$image:latest"
+  if "$VM_BINARY" --state-dir "$STATE_DIR" image layers "$local_image" >/dev/null 2>&1; then
     return 0
   fi
   if [[ "${VM_LIBRARY_TEST_PULL:-}" != 1 ]]; then
@@ -515,7 +516,7 @@ prepare_library_test_image() {
     status=$?
     return "$status"
   fi
-  "$VM_BINARY" --state-dir "$STATE_DIR" image pull --tag "$image" "$reference"
+  "$VM_BINARY" --state-dir "$STATE_DIR" image pull --tag "$local_image" "$reference"
 }
 
 if [[ -f "$TEST_DIR/requires-power-daemon" && ! -S "$AMBIENT_DAEMON_SOCKET" ]]; then

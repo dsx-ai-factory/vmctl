@@ -32,7 +32,6 @@ for relative in \
     integration/Justfile \
     .github/actions/prep-environment/action.yml \
     .github/workflows/library-acceptance.yml \
-    .github/workflows/library-image.yml \
     Justfile \
     install_just.sh \
     go.mod \
@@ -104,8 +103,8 @@ tests:
     after_all: true'
 write_fixture_file library/roots/ubuntu-26.04-amd64/build/Image.pkr.hcl $'locals {\n  vm_name = "library/ubuntu-26.04-amd64"\n}'
 write_fixture_file library/roots/ubuntu-26.04-arm64/build/Image.pkr.hcl $'locals {\n  vm_name = "library/ubuntu-26.04-arm64"\n}'
-write_fixture_file library/network/dhcp/build/Image.pkr.hcl $'locals {\n  vm_name        = "library/dhcp"\n  vm_from        = "library/ubuntu-26.04-amd64"\n  vm_input_paths = ["runtime"]\n}'
-write_fixture_file library/dpu/build/Image.pkr.hcl $'locals {\n  vm_name = "library/dpu"\n  vm_from = "library/ubuntu-26.04-arm64"\n}'
+write_fixture_file library/network/dhcp/build/Image.pkr.hcl $'locals {\n  vm_name        = "library/dhcp"\n  vm_from        = "library/ubuntu-26.04-amd64:latest"\n  vm_input_paths = ["runtime"]\n}'
+write_fixture_file library/dpu/build/Image.pkr.hcl $'locals {\n  vm_name = "library/dpu"\n  vm_from = "library/ubuntu-26.04-arm64:latest"\n}'
 install -d -m 0755 "$fixture/scripts" "$fixture/integration/scripts"
 cp "$REPOSITORY_DIR/scripts/library-ci.sh" "$fixture/scripts/library-ci.sh"
 cp "$REPOSITORY_DIR/integration/scripts/library-reference.sh" \
@@ -132,23 +131,12 @@ printf 'changed documentation\n' >> "$fixture/docs/unrelated.md"
   || fail 'an unrelated documentation change altered a test fingerprint'
 
 printf 'changed composition workflow\n' >> "$fixture/.github/workflows/library-acceptance.yml"
-[[ "$(fingerprint test-fingerprint network/dhcp/leases)" == "$dhcp_test_before" ]] \
-  || fail 'a composition-workflow change altered a per-image test fingerprint'
-[[ "$(fingerprint test-fingerprint dpu/services)" == "$dpu_test_before" ]] \
-  || fail 'a composition-workflow change altered an unrelated per-image test fingerprint'
+[[ "$(fingerprint test-fingerprint network/dhcp/leases)" != "$dhcp_test_before" ]] \
+  || fail 'a publication-workflow change did not alter a per-image test fingerprint'
+[[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before" ]] \
+  || fail 'a publication-workflow change did not alter every per-image test fingerprint'
 [[ "$(fingerprint test-fingerprint network-stack)" != "$composition_test_before" ]] \
-  || fail 'a composition-workflow change did not alter the after-all test fingerprint'
-
-dhcp_test_before_image_workflow=$(fingerprint test-fingerprint network/dhcp/leases)
-dpu_test_before_image_workflow=$(fingerprint test-fingerprint dpu/services)
-composition_before_image_workflow=$(fingerprint test-fingerprint network-stack)
-printf 'changed per-image workflow\n' >> "$fixture/.github/workflows/library-image.yml"
-[[ "$(fingerprint test-fingerprint network/dhcp/leases)" != "$dhcp_test_before_image_workflow" ]] \
-  || fail 'a per-image workflow change did not alter its test fingerprints'
-[[ "$(fingerprint test-fingerprint dpu/services)" != "$dpu_test_before_image_workflow" ]] \
-  || fail 'a per-image workflow change did not alter every per-image test fingerprint'
-[[ "$(fingerprint test-fingerprint network-stack)" == "$composition_before_image_workflow" ]] \
-  || fail 'a per-image workflow change altered the after-all test fingerprint'
+  || fail 'a publication-workflow change did not alter the after-all test fingerprint'
 
 dhcp_test_before=$(fingerprint test-fingerprint network/dhcp/leases)
 dpu_test_before=$(fingerprint test-fingerprint dpu/services)

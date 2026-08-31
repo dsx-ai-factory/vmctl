@@ -26,7 +26,7 @@ variable "bmc_virsh_binary" {
 }
 
 locals {
-  vm_from = "library/ubuntu-26.04-amd64"
+  vm_from = "library/ubuntu-26.04-amd64:latest"
 }
 
 variable "vm_parent_url" { type = string }

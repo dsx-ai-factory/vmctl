@@ -6,7 +6,7 @@ name: library-bmc-redfish-power
 
 vms:
   target:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     env:
       VM_SSH_AUTHORIZED_KEY:
         valueFrom:

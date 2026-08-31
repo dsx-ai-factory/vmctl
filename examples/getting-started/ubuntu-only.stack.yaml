@@ -7,7 +7,7 @@ name: getting-started-ubuntu
 
 vms:
   ubuntu:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     nics:
       - network: pair
     probes:

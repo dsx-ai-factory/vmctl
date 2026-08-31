@@ -12,7 +12,7 @@ the shared recipes under `library/network/`; the workload keeps its
 example-specific blank-disk recipe. The
 omitted workload tag normalizes to `simple-pxe/workload`. `run.sh` builds the
 required Ubuntu root layer, explicitly builds the stack images, then applies
-the four detached VM runs. The
+the four detached VM runs. Run it on a host with usable `/dev/kvm`. The
 implicit `default` network is a pure L2 bridge. The gateway is its only member
 with host-provided egress; DHCP, DNS forwarding, TFTP, HTTP, and autoinstall are
 provided by ordinary VMs.
@@ -26,7 +26,7 @@ before readiness succeeds.
 
 The reusable infrastructure layers are based on the official Ubuntu 26.04
 Resolute amd64 cloud image. Their Packer recipes declare
-`local.vm_from = "library/ubuntu-26.04-amd64"`; stack builds do not recursively
+`local.vm_from = "library/ubuntu-26.04-amd64:latest"`; stack builds do not recursively
 build or pull that parent, which is why `run.sh` builds it first. The PXE server
 verifies and stores the official Ubuntu 26.04
 live-server ISO, then serves its kernel, initrd, ISO, and NoCloud autoinstall

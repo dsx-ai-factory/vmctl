@@ -27,7 +27,7 @@ remote_library_repository() {
 
 remote_library_tag_reference() {
   local image=$1 repository
-  : "${VM_INTEGRATION_LIBRARY_TAG:?VM_INTEGRATION_LIBRARY_TAG must name an immutable library image tag}"
+  : "${VM_INTEGRATION_LIBRARY_TAG:?VM_INTEGRATION_LIBRARY_TAG must name a library image tag}"
   repository=$(remote_library_repository "$image") || return
   printf '%s:%s\n' "$repository" "$VM_INTEGRATION_LIBRARY_TAG"
 }

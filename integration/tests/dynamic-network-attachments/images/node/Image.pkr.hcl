@@ -22,7 +22,7 @@ variable "vm_ssh_private_key_file" {
 }
 
 locals {
-  vm_from = "library/ubuntu-26.04-amd64"
+  vm_from = "library/ubuntu-26.04-amd64:latest"
 }
 
 variable "vm_parent_url" { type = string }

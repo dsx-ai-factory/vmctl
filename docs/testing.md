@@ -29,10 +29,10 @@ policy, or ambient VM state.
 | Static | Gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
 | Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
-| L0 functional acceptance | Real QEMU, Packer, Distribution compatibility, registry transfer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | After each AMD64 library-root publication, including `main`, daily, and manual library runs |
+| L0 functional acceptance | Real QEMU, Packer, Distribution compatibility, registry transfer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | Manual with an explicitly supplied library-root digest |
 | L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One L1 VM per supported or qualified OS, using KVM when available and TCG otherwise; no L2 guest or image build | `just test-compat <base>` | Every `main` push, daily from `main`, and manual dispatch |
 | Full aggregate | Every host-safe test followed by direct-host L0 functional acceptance | Host-safe effects followed by the L0 boundary above | `just test-full` | Manual on a prepared amd64 host |
-| Reusable-library acceptance | Per-image boot and functional contracts plus explicit multi-image composition | Direct VM stacks on a dedicated runner; native KVM when available and TCG fallback where supported | `just test-library <key>` | Each library build and publication workflow |
+| Reusable-library acceptance | Per-image boot and functional contracts plus explicit multi-image composition | Direct VM stacks on a KVM host | `just test-library <key>` | Manual |
 
 The host-safe and real-system suite entry points are:
 
@@ -60,10 +60,10 @@ just test-library network-stack
 ```
 
 The reusable-library catalog maps each root or capability image to a stack and
-assertion script. CI resolves roots in parallel, then derives every child job
-from the validated catalog. A job rebuilds only when its planner-owned
-dependency-closure input hash has no immutable registry artifact, and reruns
-its colocated contract only when the image or test/harness fingerprint changed.
+assertion script. Run the selected contract explicitly on a KVM host after the
+required `latest` images are available in local state. The manual publication
+workflow builds and pushes one selected image; it does not fan out or run the
+acceptance matrix.
 The BMC case derives a fixture image, starts a paired target and BMC, and proves
 that authenticated Redfish `ForceRestart` reaches vmd through the packaged
 virsh shim and changes the target's boot ID. The separate `network-stack` case
@@ -94,10 +94,9 @@ three jobs run concurrently. Every cell installs the candidate, runs `vm setup`
 and `vm doctor` twice, verifies the user daemon, and sends `vm network list`.
 It does not execute functional tests or start an L2 guest.
 
-The reusable L0 workflow creates one job per complex acceptance case after the
-library workflow publishes the AMD64 Ubuntu root. The publisher passes the
-exact OCI manifest digest into L0. Bootable image-building cases layer on that
-pulled local root. OCI registry compatibility boots that root, runs the pinned
+The reusable L0 workflow accepts an exact AMD64 Ubuntu root OCI manifest
+digest from its caller and creates one job per complex acceptance case.
+Bootable image-building cases layer on that pulled local root. OCI registry compatibility boots that root, runs the pinned
 official Distribution binary in the guest, and exercises scaled legacy and v3
 round trips. Registry transfer uses a separate registry VM and a CLI-built
 4 GiB + 1-byte raw layer to cross the production chunk boundary. Those jobs
@@ -146,10 +145,10 @@ than deterministic pull-request behavior. Both L0 and L1 use KVM when it is
 available and fall back to TCG when it is not. The five L1 OS jobs also run for
 every commit pushed to `main`;
 changes to their minimal image definitions rebuild and publish the rolling NVCR
-image set before compatibility runs. Library build and acceptance jobs publish
-and test their exact source revision. The AMD64 root publication gates L0 so
-functional acceptance cannot race the registry object it consumes; L1
-compatibility remains independently scheduled.
+image set before compatibility runs. Library publication and acceptance are
+manual, and every library build must run on KVM. L0 callers supply the exact
+root digest they intend to test; L1 compatibility remains independently
+scheduled.
 
 ## Required layers
 

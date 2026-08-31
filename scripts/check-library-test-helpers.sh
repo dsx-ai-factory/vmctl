@@ -83,13 +83,13 @@ fi
 
 library_test_vm() {
   case " $* " in
-    *' image layers library/fixture '* ) printf 'layer-one\nlayer-two\n' ;;
+    *' image layers library/fixture:latest '* ) printf 'layer-one\nlayer-two\n' ;;
     *) printf 'unexpected fake vm invocation: %s\n' "$*" >&2; return 1 ;;
   esac
 }
 
 layer_output=$(library_test_task 'validate fixture image layers' \
-  validate_library_image_layers library/fixture 2 'fixture image' 2>&1)
+  validate_library_image_layers library/fixture:latest 2 'fixture image' 2>&1)
 [[ "$layer_output" == *'Library test task passed: validate fixture image layers'* ]] \
   || fail 'image-layer validation did not run inside a named task'
 
