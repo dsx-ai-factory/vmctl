@@ -24,10 +24,18 @@ const ServiceName = "vm-daemon.service"
 
 const managedUnitMarker = "# Managed by vm setup.\n"
 
-const serviceUnitPrefix = "[Unit]\n" +
+const serviceUnitHeader = "[Unit]\n" +
 	"Description=vm user runtime daemon\n" +
 	"After=default.target\n\n" +
-	"[Service]\n" +
+	"[Service]\n"
+
+const serviceUnitPrefix = serviceUnitHeader +
+	"Type=notify\n" +
+	"NotifyAccess=main\n" +
+	"TimeoutStartSec=30s\n" +
+	"ExecStart="
+
+const legacyServiceUnitPrefix = serviceUnitHeader +
 	"Type=simple\n" +
 	"ExecStart="
 
@@ -240,10 +248,14 @@ func serviceUnit(executable string) (string, error) {
 func isManagedUnit(content []byte) bool {
 	unit := string(content)
 	unit = strings.TrimPrefix(unit, managedUnitMarker)
-	if !strings.HasPrefix(unit, serviceUnitPrefix) || !strings.HasSuffix(unit, serviceUnitSuffix) {
+	return isManagedUnitShape(unit, serviceUnitPrefix) || isManagedUnitShape(unit, legacyServiceUnitPrefix)
+}
+
+func isManagedUnitShape(unit, prefix string) bool {
+	if !strings.HasPrefix(unit, prefix) || !strings.HasSuffix(unit, serviceUnitSuffix) {
 		return false
 	}
-	quoted := strings.TrimSuffix(strings.TrimPrefix(unit, serviceUnitPrefix), serviceUnitSuffix)
+	quoted := strings.TrimSuffix(strings.TrimPrefix(unit, prefix), serviceUnitSuffix)
 	if quoted == "" || strings.ContainsAny(quoted, "\r\n") {
 		return false
 	}

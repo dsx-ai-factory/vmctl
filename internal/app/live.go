@@ -67,6 +67,7 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
+			server.Ready = toolsystemd.NotifyReady
 			startup := reconcile.StartupService{
 				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,
 				Registry:            server.Registry,

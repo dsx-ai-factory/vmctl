@@ -36,24 +36,15 @@ fi
 systemctl --user reset-failed "$legacy_unit" >/dev/null 2>&1 || true
 
 # Register this exact executable as the long-lived runtime owner. The harmless
-# list also durably registers this state directory for BMC CID resolution.
+# list also durably registers this state directory for BMC CID resolution;
+# successful setup now guarantees that the daemon can serve the request.
 "$VM_BIN" setup
-for attempt in $(seq 1 30); do
-  if systemctl --user is-active --quiet vm-daemon.service &&
-    "$VM_BIN" --state-dir "$STATE_DIR" list -q >/dev/null 2>&1; then
-    echo "vm-daemon.service owns BMC power control on host vsock port $POWER_CONTROLLER_PORT"
-    exit 0
-  fi
-  sleep 1
-done
-if systemctl --user is-active --quiet vm-daemon.service; then
-  echo "vm-daemon.service did not accept the state-directory registration:" >&2
-  echo "  state directory: $STATE_DIR" >&2
-  if ! "$VM_BIN" --state-dir "$STATE_DIR" list -q >/dev/null; then
-    echo "hint: inspect vm-daemon.service logs for registration failures" >&2
-  fi
-elif ! systemctl --user status vm-daemon.service --no-pager >&2; then
-  echo "vm-daemon.service is not active" >&2
+if systemctl --user is-active --quiet vm-daemon.service &&
+  "$VM_BIN" --state-dir "$STATE_DIR" list -q >/dev/null; then
+  echo "vm-daemon.service owns BMC power control on host vsock port $POWER_CONTROLLER_PORT"
+  exit 0
 fi
-echo "timed out starting vm-daemon.service" >&2
+echo "vm-daemon.service did not accept the state-directory registration:" >&2
+echo "  state directory: $STATE_DIR" >&2
+echo "hint: inspect vm-daemon.service logs for registration failures" >&2
 exit 1

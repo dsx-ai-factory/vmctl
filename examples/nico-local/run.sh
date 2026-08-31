@@ -30,16 +30,6 @@ case "$reuse_images" in
 esac
 
 "$VM_BIN" setup
-for attempt in $(seq 1 30); do
-  if "$VM_BIN" --state-dir "$STATE_DIR" list -q >/dev/null 2>&1; then
-    break
-  fi
-  if [[ "$attempt" -eq 30 ]]; then
-    echo "vm daemon did not become ready after setup" >&2
-    exit 1
-  fi
-  sleep 1
-done
 
 if [[ "$reuse_images" == false ]]; then
   "$VM_BIN" --state-dir "$STATE_DIR" image build \

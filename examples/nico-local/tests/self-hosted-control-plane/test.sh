@@ -227,8 +227,11 @@ grep -Fq 'library/nico-deps' "$example_dir/run.sh"
 grep -Fq 'library/nico-images' "$example_dir/run.sh"
 grep -Fq 'library/nico' "$example_dir/run.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/run.sh"
-grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" list -q' "$example_dir/run.sh"
-grep -Fq 'vm daemon did not become ready after setup' "$example_dir/run.sh"
+if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/run.sh" ||
+   grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" list -q' "$example_dir/run.sh"; then
+  printf 'NICo-local must rely on the vm setup daemon-readiness contract\n' >&2
+  exit 1
+fi
 grep -Fq '"$repo_root/library/bmc/build-inputs.sh"' "$example_dir/run.sh"
 grep -Fq '"$repo_root/library/dpu/build-inputs.sh"' "$example_dir/run.sh"
 grep -Fq 'mktemp -d "$input_dir/.dpu-image.XXXXXX"' "$example_dir/run.sh"
