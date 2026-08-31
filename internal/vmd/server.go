@@ -35,6 +35,7 @@ type Server struct {
 	Registry     StateRegistry
 	Power        PowerServer
 	Startup      func(context.Context) ([]error, error)
+	Ready        func() error
 	Workers      *WorkerLedger
 	warningMu    sync.Mutex
 }
@@ -214,6 +215,16 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 		}
 	})
 	defer stopAccept()
+	if s.Ready != nil {
+		if err := s.Ready(); err != nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "vm daemon readiness could not be reported",
+				Fields: []diagnostic.Field{{Label: "expected socket", Value: socketPath}},
+				Hint:   "inspect vm-daemon.service with 'systemctl --user status vm-daemon.service', then restart it",
+				Cause:  err,
+			}
+		}
+	}
 	for {
 		connection, err := listener.AcceptUnix()
 		if err != nil {

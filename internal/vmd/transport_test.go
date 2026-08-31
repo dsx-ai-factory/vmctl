@@ -6,6 +6,7 @@ package vmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -123,6 +124,7 @@ func TestDaemonCompletesStartupReconciliationBeforeServing(t *testing.T) {
 	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
 	started := make(chan struct{})
 	release := make(chan struct{})
+	ready := make(chan error, 1)
 	serverContext, cancelServer := context.WithCancel(t.Context())
 	server := &Server{
 		SocketPath: socketPath, EffectiveUID: os.Geteuid,
@@ -135,6 +137,14 @@ func TestDaemonCompletesStartupReconciliationBeforeServing(t *testing.T) {
 				return nil, ctx.Err()
 			}
 		},
+		Ready: func() error {
+			info, err := os.Lstat(socketPath)
+			if err == nil && info.Mode().Perm() != 0o600 {
+				err = fmt.Errorf("socket permissions = %o, want 600", info.Mode().Perm())
+			}
+			ready <- err
+			return err
+		},
 	}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.ServeCommands(serverContext) }()
@@ -145,8 +155,20 @@ func TestDaemonCompletesStartupReconciliationBeforeServing(t *testing.T) {
 		}
 		t.Fatal("daemon accepted a connection before startup reconciliation completed")
 	}
+	select {
+	case err := <-ready:
+		t.Fatalf("daemon reported readiness before startup reconciliation completed: %v", err)
+	default:
+	}
 	close(release)
-	waitForSocket(t, socketPath)
+	select {
+	case err := <-ready:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not report readiness")
+	}
 	cancelServer()
 	select {
 	case err := <-serverDone:
@@ -155,6 +177,30 @@ func TestDaemonCompletesStartupReconciliationBeforeServing(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not stop")
+	}
+}
+
+func TestDaemonFailsWhenReadinessCannotBeReported(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	cause := errors.New("notification socket rejected readiness")
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		Ready: func() error { return cause },
+	}
+	err := server.ServeCommands(t.Context())
+	want := "vm daemon readiness could not be reported\n" +
+		"  expected socket: " + socketPath + "\n" +
+		"  hint: inspect vm-daemon.service with 'systemctl --user status vm-daemon.service', then restart it"
+	if err == nil || err.Error() != want || !errors.Is(err, cause) {
+		t.Fatalf("ServeCommands() error = %q, want %q wrapping notification failure", err, want)
+	}
+	if _, statErr := os.Lstat(socketPath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("socket after readiness failure = %v, want absent", statErr)
 	}
 }
 

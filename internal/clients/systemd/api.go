@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package systemd isolates user-service administration behind a semantic
-// interface.
+// Package systemd isolates service-manager integration behind semantic
+// interfaces.
 package systemd
 
 import (
@@ -24,6 +24,7 @@ const (
 	OperationEnableUser  Operation = "systemd.enable-user"
 	OperationRestartUser Operation = "systemd.restart-user"
 	OperationDisableUser Operation = "systemd.disable-user-now"
+	OperationNotifyReady Operation = "systemd.notify-ready"
 )
 
 type Error struct {
