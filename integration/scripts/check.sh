@@ -175,7 +175,7 @@ for template in \
     "$INTEGRATION_DIR/tests/dynamic-network-attachments/images/node/Image.pkr.hcl" \
     "$INTEGRATION_DIR/tests/network-pairing/images/node/Image.pkr.hcl"; do
   for contract in \
-      'vm_from = "library/ubuntu-26.04-amd64"' \
+      'vm_from = "library/ubuntu-26.04-amd64:latest"' \
       'iso_url[[:space:]]*=[[:space:]]*var.vm_parent_url' \
       'iso_checksum[[:space:]]*=[[:space:]]*var.vm_parent_checksum' \
       'use_backing_file[[:space:]]*=[[:space:]]*true' \

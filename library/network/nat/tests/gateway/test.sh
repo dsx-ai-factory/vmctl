@@ -16,7 +16,7 @@ vm() {
 }
 
 library_test_task 'validate NAT image layers' \
-  validate_library_image_layers library/nat 2 'NAT image'
+  validate_library_image_layers library/nat:latest 2 'NAT image'
 library_test_task 'wait for NAT nftables service' \
   wait_for_guest_service nat nftables
 library_test_task 'wait for NAT resolver service' \

@@ -6,7 +6,7 @@ name: library-nico-deps-toolchain
 
 vms:
   nico-deps:
-    image: library/nico-deps
+    image: library/nico-deps:latest
     allow_egress: true
     env:
       VM_SSH_AUTHORIZED_KEY:

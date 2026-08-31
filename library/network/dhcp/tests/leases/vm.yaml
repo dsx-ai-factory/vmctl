@@ -6,7 +6,7 @@ name: library-dhcp-leases
 
 vms:
   dhcp:
-    image: library/dhcp
+    image: library/dhcp:latest
     env:
       DHCP_CIDR: {value: 10.83.0.0/24}
       VM_SSH_AUTHORIZED_KEY:
@@ -19,7 +19,7 @@ vms:
     wait_ready: true
 
   client:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     env:
       VM_SSH_AUTHORIZED_KEY:
         valueFrom:

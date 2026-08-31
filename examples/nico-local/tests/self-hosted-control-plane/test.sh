@@ -77,10 +77,10 @@ for script in run.sh; do
 done
 
 # The reusable library owns the complete build and deployment pipeline.
-grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' "$deps_recipe"
-grep -Fq 'vm_from = "library/nico-deps"' "$images_recipe"
-grep -Fq 'vm_from = "library/nico-images"' "$nico_recipe"
-grep -Fq 'vm_from = "library/nico"' "$lab_recipe"
+grep -Fq 'vm_from = "library/ubuntu-26.04-amd64:latest"' "$deps_recipe"
+grep -Fq 'vm_from = "library/nico-deps:latest"' "$images_recipe"
+grep -Fq 'vm_from = "library/nico-images:latest"' "$nico_recipe"
+grep -Fq 'vm_from = "library/nico:latest"' "$lab_recipe"
 
 grep -Fq 'snap install microk8s' "$deps_dir/first-boot.sh"
 grep -Fq 'dns hostpath-storage helm3 community multus registry' \
@@ -213,8 +213,8 @@ for image_file in "$deps_recipe" "$images_recipe" "$nico_recipe" "$lab_recipe"; 
   grep -Fq 'cpu_model            = "max"' "$image_file"
 done
 
-grep -Fq 'image: library/nico-lab' "$example_dir/control-plane.vm.yaml"
-grep -Fq 'image: library/nico' "$example_dir/nico-bootstrap.vm.yaml"
+grep -Fq 'image: library/nico-lab:latest' "$example_dir/control-plane.vm.yaml"
+grep -Fq 'image: library/nico:latest' "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
 grep -Fq 'expected 13' "$example_dir/verify.sh"

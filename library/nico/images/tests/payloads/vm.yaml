@@ -6,7 +6,7 @@ name: library-nico-images-payloads
 
 vms:
   nico-images:
-    image: library/nico-images
+    image: library/nico-images:latest
     allow_egress: true
     env:
       VM_SSH_AUTHORIZED_KEY:

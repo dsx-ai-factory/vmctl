@@ -6,7 +6,7 @@ name: library-ubuntu-26-04-arm64-boots
 
 vms:
   root:
-    image: library/ubuntu-26.04-arm64
+    image: library/ubuntu-26.04-arm64:latest
     arch: aarch64
     firmware: /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
     env:

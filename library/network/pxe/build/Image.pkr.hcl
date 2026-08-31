@@ -13,7 +13,7 @@ packer {
 
 locals {
   vm_name        = "library/pxe"
-  vm_from        = "library/ubuntu-26.04-amd64"
+  vm_from        = "library/ubuntu-26.04-amd64:latest"
   vm_input_paths = ["runtime"]
 }
 

@@ -13,7 +13,7 @@ packer {
 
 locals {
 	vm_name = "library/bmc"
-  vm_from = "library/ubuntu-26.04-amd64"
+  vm_from = "library/ubuntu-26.04-amd64:latest"
 }
 
 variable "vm_ssh_authorized_key" {

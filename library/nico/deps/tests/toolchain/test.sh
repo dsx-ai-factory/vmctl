@@ -16,7 +16,7 @@ vm() {
 }
 
 library_test_task 'validate NICo dependency image layers' \
-  validate_library_image_layers library/nico-deps 2 'NICo dependency image'
+  validate_library_image_layers library/nico-deps:latest 2 'NICo dependency image'
 library_test_task 'validate NICo dependency toolchain' vm shell nico-deps -- sh -ceu '
   . /etc/os-release
   test "$VERSION_ID" = 26.04

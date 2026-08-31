@@ -16,7 +16,7 @@ vm() {
 }
 
 library_test_task 'validate DPU image layers' \
-  validate_library_image_layers library/dpu 2 'DPU image'
+  validate_library_image_layers library/dpu:latest 2 'DPU image'
 library_test_task 'wait for DPU SSH-over-vsock service' \
   wait_for_guest_service dpu sshd-vsock.socket
 library_test_task 'wait for DPU Open vSwitch service' \

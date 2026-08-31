@@ -17,7 +17,7 @@ The Packer recipe declares build-graph metadata as literal local values:
 ```hcl
 locals {
   vm_name        = "library/dhcp"
-  vm_from        = "library/ubuntu-26.04-amd64"
+  vm_from        = "library/ubuntu-26.04-amd64:latest"
   vm_input_paths = ["runtime"]
 }
 ```
@@ -100,24 +100,24 @@ build/bin/library-builder --library-dir library \
 It runs an optional image-owned `build-inputs.sh` adjacent to `build/`, then
 invokes `vm image build`. It does not recursively build or pull the parent. A
 caller must make the declared parent available first, locally or through the
-CI registry workflow.
+manual registry publication flow.
 
-## CI layering and registry handoff
+## Manual registry publication
 
-The Library acceptance planning job builds and runs `library-builder` with the
-layer-6 limit. The current image set occupies layers 0 and 1; the plan format
-also supports the deeper single-parent NICo builds without changing its
-schema. Fixed CI jobs can consume `matrix <layer>` in order, running every node
-within one layer in parallel and waiting for the entire prior layer before
-starting.
+Automated matrix publication is disabled. The checked-in GitHub workflow has
+only a manual dispatch trigger and accepts exactly one catalog image. It
+publishes that image to `<repository>/library-<slug>:latest`; nested logical
+names encode `/` as `--` in the flat NVCR repository name.
 
-For each image, the planner inspects
-`<repository>/library-<slug>:inputs-<input-hash>`. An existing tag returns its
-OCI manifest digest and skips the build. A missing tag requests a build and
-publication under that canonical tag. Forced runs publish a run-specific
-immutable tag rather than replacing an existing canonical artifact. A child
-job pulls its immediate parent using the recorded digest, not a moving tag.
-Registry retention policy owns eventual cleanup.
+The selected image's parent must already be available as `latest`. Build and
+publish dependencies in parent-first order; the workflow does not recursively
+build them. Every library build requires usable KVM, and the workflow rejects
+a TCG-only GitHub builder before starting the build. Restoring push-,
+schedule-, or matrix-triggered library publication requires KVM-capable
+builder nodes.
+
+The planner's layers and input hashes remain useful for local ordering,
+diagnosis, and future automation, but they do not select current registry tags.
 
 ## Network images
 

@@ -6,7 +6,7 @@ name: integration-oci-registry
 
 vms:
   registry:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     cpus: 2
     memory_mib: 2048
     allow_egress: true

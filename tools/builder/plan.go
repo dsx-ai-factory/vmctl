@@ -19,7 +19,10 @@ import (
 	"github.com/zclconf/go-cty/cty"
 )
 
-const recipeName = "Image.pkr.hcl"
+const (
+	recipeName       = "Image.pkr.hcl"
+	libraryLatestTag = ":latest"
+)
 
 var libraryImageName = regexp.MustCompile(`^library/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?:/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)*$`)
 
@@ -347,8 +350,14 @@ func inspectRecipe(path string) (recipeMetadata, error) {
 		return recipeMetadata{}, recipeFieldProblem("library image recipe declares an invalid image name", path, "local.vm_name", "use a slash-separated library/<name> tag with lowercase path segments")
 	}
 	parent := values["vm_from"]
-	if parent != "" && !libraryImageName.MatchString(parent) {
-		return recipeMetadata{}, recipeFieldProblem("library image recipe declares an invalid parent name", path, "local.vm_from", "use a slash-separated library/<name> tag with lowercase path segments")
+	if parent != "" {
+		if !strings.HasSuffix(parent, libraryLatestTag) {
+			return recipeMetadata{}, recipeFieldProblem("library image recipe declares an invalid parent name", path, "local.vm_from", "use an explicit slash-separated library/<name>:latest tag with lowercase path segments")
+		}
+		parent = strings.TrimSuffix(parent, libraryLatestTag)
+		if !libraryImageName.MatchString(parent) {
+			return recipeMetadata{}, recipeFieldProblem("library image recipe declares an invalid parent name", path, "local.vm_from", "use an explicit slash-separated library/<name>:latest tag with lowercase path segments")
+		}
 	}
 	sort.Strings(inputPaths)
 	return recipeMetadata{Name: name, Parent: parent, InputPaths: inputPaths}, nil

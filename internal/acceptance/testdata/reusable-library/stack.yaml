@@ -9,7 +9,7 @@ networks:
 
 vms:
   nat:
-    image: library/nat
+    image: library/nat:latest
     env:
       NAT_CIDR: {value: 10.78.0.0/24}
     nics:
@@ -21,7 +21,7 @@ vms:
     ready_timeout: 10m
 
   dhcp:
-    image: library/dhcp
+    image: library/dhcp:latest
     env:
       DHCP_CIDR: {value: 10.78.0.0/24}
     nics:
@@ -33,7 +33,7 @@ vms:
     depends_on: [nat]
 
   ubuntu:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     nics:
       - network: lab
     probes:

@@ -6,7 +6,7 @@ name: integration-registry-transfer
 
 vms:
   registry:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     cpus: 2
     memory_mib: 4096
     allow_egress: true

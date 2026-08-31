@@ -55,14 +55,17 @@ Local library tags retain their `library/` namespace. NVCR repositories are
 flat beneath the configured organization or team, so publication maps those
 tags to names such as
 `${NVCR_REPOSITORY}/library-ubuntu-26.04-amd64:${VM_INTEGRATION_LIBRARY_TAG}`
-and `${NVCR_REPOSITORY}/library-dhcp:${VM_INTEGRATION_LIBRARY_TAG}`. Library CI
-uses deterministic input-fingerprint tags to locate artifacts, then hands
-manifest-digest references to parent builds, image tests, composition tests,
-and L0 acceptance. The NICo graph emits three independently addressable
-artifacts:
+and `${NVCR_REPOSITORY}/library-dhcp:${VM_INTEGRATION_LIBRARY_TAG}`. Current
+manual publication sets `VM_INTEGRATION_LIBRARY_TAG=latest` and builds one
+selected image at a time. Parent images are pulled from their `latest` tags,
+so callers publish in parent-first order. All library builds must run on a
+KVM-capable host; the manual GitHub workflow rejects its assigned builder when
+only TCG is available.
+
+The NICo graph emits three
+independently addressable artifacts:
 `library-nico-deps`, `library-nico-images`, and `library-nico`. Their shared
-ancestry is content-addressed, so the registry can reuse already uploaded
-layer blobs.
+ancestry lets the registry reuse already uploaded layer blobs.
 
 Run one case or the complete default suite on a prepared host after configuring
 NVCR credentials, the repository, and the published root digest:
@@ -75,9 +78,8 @@ just test-acceptance simple-pxe
 ```
 
 Use `all` in place of `simple-pxe` for the complete default suite. The library
-workflow records the digest emitted by root publication and invokes the L0
-workflow with that exact value, so CI acceptance cannot race or silently move
-to another root image.
+publisher prints the root manifest digest; supply that exact value to L0 so
+acceptance cannot race or silently move to another root image.
 
 Until the CI runner pool provides KVM, validate the two KVM-required cases
 together on a prepared KVM host before merging changes that affect their paths:

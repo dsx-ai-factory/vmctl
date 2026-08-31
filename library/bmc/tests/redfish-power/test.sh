@@ -100,7 +100,7 @@ request_force_restart() {
 }
 
 library_test_task 'validate BMC image layers' \
-  validate_library_image_layers library/bmc 2 'BMC image'
+  validate_library_image_layers library/bmc:latest 2 'BMC image'
 library_test_task 'report BMC test stack status' \
   vm stack ps -f "$VM_LIBRARY_TEST_STACK"
 library_test_task 'wait for BMC Redfish service' \

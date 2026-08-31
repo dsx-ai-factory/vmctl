@@ -24,7 +24,7 @@ networks:
 
 vms:
   nico-local-host-1:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     smbios:
       manufacturer: NICo Local
       product: Tenant Host
@@ -102,7 +102,7 @@ vms:
         value: "1"
 
   nico-local-host-2:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     smbios:
       manufacturer: NICo Local
       product: Tenant Host
@@ -180,7 +180,7 @@ vms:
         value: "1"
 
   nico-local-host-3:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     smbios:
       manufacturer: NICo Local
       product: Tenant Host

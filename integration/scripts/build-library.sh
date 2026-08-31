@@ -24,6 +24,10 @@ case "$ACTION" in
     ;;
 esac
 
+if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
+  "$REPOSITORY_DIR/scripts/require-library-kvm.sh"
+fi
+
 require_file "$CATALOG_TOOL"
 "$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" validate >/dev/null
 readonly SOURCE_DIR="$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" image "$TARGET" source)"
@@ -51,11 +55,12 @@ fi
 
 require_file "$REPOSITORY_DIR/build/bin/vm"
 : "${NVCR_REPOSITORY:?NVCR_REPOSITORY must name the NVCR repository}"
-: "${VM_INTEGRATION_LIBRARY_TAG:?VM_INTEGRATION_LIBRARY_TAG must name an immutable library image tag}"
+: "${VM_INTEGRATION_LIBRARY_TAG:?VM_INTEGRATION_LIBRARY_TAG must name a library image tag}"
 
 readonly VM_BINARY="$REPOSITORY_DIR/build/bin/vm"
 readonly STATE_DIR="$REPOSITORY_DIR/.state/integration-library-$TARGET_SLUG"
-readonly LOCAL_TAG="library/$TARGET"
+readonly LIBRARY_IMAGE="library/$TARGET"
+readonly LOCAL_TAG="$LIBRARY_IMAGE:latest"
 readonly MANIFEST_DIGEST_FILE="$STATE_DIR/$TARGET_SLUG.manifest-digest"
 install -d -m 0700 "$STATE_DIR"
 start_vm_daemon "$VM_BINARY" "$STATE_DIR/vm-daemon.log"
@@ -74,9 +79,10 @@ trap cleanup_library_build EXIT
 
 if [[ "$ACTION" == build || "$ACTION" == build-push ]]; then
   if [[ -n "$PARENT" ]]; then
-    parent_tag="library/$PARENT"
+    parent_image="library/$PARENT"
+    parent_tag="$parent_image:latest"
     "$VM_BINARY" --state-dir "$STATE_DIR" image pull \
-      --tag "$parent_tag" "$(remote_library_reference "$parent_tag")"
+      --tag "$parent_tag" "$(remote_library_reference "$parent_image")"
   fi
   "$VM_BINARY" --state-dir "$STATE_DIR" image build -t "$LOCAL_TAG" "$SOURCE_DIR"
 fi
@@ -91,7 +97,7 @@ fi
 
 if [[ "$ACTION" == push || "$ACTION" == build-push ]]; then
   manifest_digest=$("$VM_BINARY" --state-dir "$STATE_DIR" image push \
-    "$LOCAL_TAG" "$(remote_library_tag_reference "$LOCAL_TAG")")
+    "$LOCAL_TAG" "$(remote_library_tag_reference "$LIBRARY_IMAGE")")
   if [[ ! "$manifest_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     printf 'Reusable-library publication returned an invalid manifest digest: %s\n' \
       "$manifest_digest" >&2

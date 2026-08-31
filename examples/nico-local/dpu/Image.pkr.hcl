@@ -12,7 +12,7 @@ packer {
 }
 
 locals {
-  vm_from = "library/dpu"
+  vm_from = "library/dpu:latest"
 }
 
 variable "vm_ssh_authorized_key" {

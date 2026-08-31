@@ -19,7 +19,7 @@ networks:
 vms:
   client-a:
     image:
-      tag: library/ubuntu-26.04-amd64
+      tag: library/ubuntu-26.04-amd64:latest
       build:
         path: ../../library/roots/ubuntu-26.04-amd64/build
     cpus: 1
@@ -36,7 +36,7 @@ vms:
 
   client-b:
     image:
-      tag: library/ubuntu-26.04-amd64
+      tag: library/ubuntu-26.04-amd64:latest
       build:
         path: ../../library/roots/ubuntu-26.04-amd64/build
     cpus: 1

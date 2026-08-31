@@ -6,7 +6,7 @@ name: library-pxe-services
 
 vms:
   pxe:
-    image: library/pxe
+    image: library/pxe:latest
     env:
       PXE_CIDR: {value: 10.85.0.0/24}
       VM_SSH_AUTHORIZED_KEY:
