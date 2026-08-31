@@ -34,6 +34,33 @@ func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {
 	}
 }
 
+func TestProcessIdentityDiagnosticReportsSavedAndObservedRuntime(t *testing.T) {
+	cause := &toolqemu.ProcessIdentityError{
+		SavedPID: 41, SavedStartTime: 51, SavedHostBootID: "saved-boot",
+		ObservedPID: 42, ObservedStartTime: 52, ObservedHostBootID: "observed-boot",
+	}
+	err := processIdentityDiagnostic(domain.Machine{
+		ID: "machine-id", Name: "node", Runtime: &domain.Runtime{
+			PIDFile: "/run/user/1000/vm/machine-id/qemu.pid",
+			PID:     41, ProcessStartTime: 51, HostBootID: "saved-boot",
+		},
+	}, cause)
+	want := "machine runtime process identity does not match saved state\n" +
+		"  machine: node\n" +
+		"  machine ID: machine-id\n" +
+		"  PID file: /run/user/1000/vm/machine-id/qemu.pid\n" +
+		"  saved PID: 41\n" +
+		"  saved process start time: 51\n" +
+		"  saved host boot ID: saved-boot\n" +
+		"  observed PID: 42\n" +
+		"  observed process start time: 52\n" +
+		"  observed host boot ID: observed-boot\n" +
+		"  hint: inspect the saved QEMU runtime before retrying"
+	if err.Error() != want || !errors.Is(err, toolqemu.ErrProcessIdentityMismatch) {
+		t.Fatalf("process identity diagnostic = %q", err)
+	}
+}
+
 func TestTransitionReobservesWithFreshContextAfterDeadline(t *testing.T) {
 	base := qemudry.New(t.TempDir())
 	scripted := qemudry.NewScripted(base, qemudry.ResponseScript{})

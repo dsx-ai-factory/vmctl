@@ -131,6 +131,12 @@ managed network, external-interface name, and generated bridge name, with
 separate desired and applying/ready operation state for recovery. Existing
 networks and exports are unchanged and receive no implicit link.
 
+Migration 23 replaces retired supervisor-unit locators with the PID, procfs
+start time, and host boot ID needed to identify a direct runtime process.
+Existing runtime rows receive an incomplete zero identity; reconciliation
+backfills it only when the process behind the saved PID file is live and can be
+observed. The migration does not select, replace, or rewrite a live PID.
+
 Migration 24 adds the effective CPU model to immutable image artifacts and
 expands accepted image identities through version 4. Existing artifacts receive
 an empty model and retain their version-1, version-2, or version-3 identity and

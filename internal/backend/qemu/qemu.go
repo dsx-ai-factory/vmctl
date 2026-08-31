@@ -430,7 +430,21 @@ func (b *Backend) RuntimeLaunchPresent(ctx context.Context, machine domain.Machi
 func processIdentityDiagnostic(machine domain.Machine, cause error) error {
 	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
 	if machine.Runtime != nil {
-		fields = append(fields, diagnostic.Field{Label: "saved PID", Value: fmt.Sprint(machine.Runtime.PID)})
+		fields = append(fields,
+			diagnostic.Field{Label: "machine ID", Value: machine.ID},
+			diagnostic.Field{Label: "PID file", Value: machine.Runtime.PIDFile},
+			diagnostic.Field{Label: "saved PID", Value: fmt.Sprint(machine.Runtime.PID)},
+			diagnostic.Field{Label: "saved process start time", Value: fmt.Sprint(machine.Runtime.ProcessStartTime)},
+			diagnostic.Field{Label: "saved host boot ID", Value: machine.Runtime.HostBootID},
+		)
+	}
+	var mismatch *toolqemu.ProcessIdentityError
+	if errors.As(cause, &mismatch) {
+		fields = append(fields,
+			diagnostic.Field{Label: "observed PID", Value: fmt.Sprint(mismatch.ObservedPID)},
+			diagnostic.Field{Label: "observed process start time", Value: fmt.Sprint(mismatch.ObservedStartTime)},
+			diagnostic.Field{Label: "observed host boot ID", Value: mismatch.ObservedHostBootID},
+		)
 	}
 	return &diagnostic.Error{
 		Code: diagnostic.CodeConflict, Summary: "machine runtime process identity does not match saved state",
