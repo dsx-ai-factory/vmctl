@@ -131,11 +131,21 @@ Rendered plans replace the root image's catch-all DHCP configuration. DHCP is
 enabled only on the NAT uplink; NAT's internal interface and the PXE and DHCP
 service interfaces remain static across lease activity and reboots.
 
-Every library image also accepts optional `VM_SSH_AUTHORIZED_KEY` on first
-boot. When set to an Ed25519 public key, it atomically replaces the build-host
-key for the `vm` account. Registry consumers use this to manage a pulled image
-with their own state identity; the private key never enters the image or
-registry.
+Every library image must consume `VM_SSH_AUTHORIZED_KEY` on first boot and
+atomically install it for the `vm` account. The `vm` tool owns this value: before
+`vm create`, `vm run`, or `vm stack up` creates a machine, it ensures one
+Ed25519 key pair beneath the selected state directory at `ssh/identity` and
+`ssh/identity.pub`, then writes the public key to the machine config drive as
+`VM_SSH_AUTHORIZED_KEY`. A stack declaration cannot override this
+platform-owned value. Later starts, restarts, clones, and `vm shell` reuse the
+same state identity, so users do not need to create, select, or pass SSH keys.
+
+`vm image build` uses that same state identity for its Packer communicator and
+injects the public key into the image under construction. This keeps personal
+image builds immediately manageable while the library first-boot contract
+replaces the build-time authorization with the identity belonging to the state
+directory that runs the machine. The private key never enters the image,
+config drive, or registry.
 
 DHCP and PXE use the first non-loopback NIC as their internal network. NAT
 identifies its uplink from the existing IPv4 default route, then uses another

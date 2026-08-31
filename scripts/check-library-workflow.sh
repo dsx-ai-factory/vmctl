@@ -356,6 +356,7 @@ for contract in \
     "library_test_section_start 'prepare library test case inputs'" \
     "library_test_task 'validate library test stack'" \
     "library_test_task 'build and start library test stack'" \
+    "library_test_task 'validate managed SSH access for every library test machine'" \
     "library_test_task 'capture library test failure diagnostics'" \
     "library_test_task 'stop and remove library test stack'" \
     "library_test_task 'stop library test daemon'"; do

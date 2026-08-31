@@ -40,6 +40,27 @@ SPDX-License-Identifier: Apache-2.0
 
 ## VM operations
 
+- Use the repository-local `$deploy-vmctl-vm` skill for agent-authored tests of
+  real `vm` behavior. It owns the disposable outer-VM workflow, defaults to
+  Ubuntu 26.04 amd64, and launches the outer VM with at least 200 GiB of root
+  filesystem space.
+- Run agent-authored tests of real `vm` behavior inside a disposable outer VM
+  launched and managed by the host's already-running `vm` daemon. Use Ubuntu
+  26.04 amd64 as the default outer test OS unless the behavior under test
+  requires another OS or architecture.
+- Launch the outer test VM with KVM acceleration and host CPU passthrough so
+  nested virtualization reaches the guest. Before running an inner VM test,
+  verify that `/dev/kvm` exists and is readable and writable inside the outer
+  VM. Do not silently fall back to TCG for these nested tests; stop and report
+  unavailable nested KVM instead.
+- The client executable matching the host daemon may be used only for the
+  host-side operations prescribed by `$deploy-vmctl-vm`: build or resolve its
+  dedicated outer support image and create, inspect, enter, or remove the
+  disposable outer test VM through that daemon.
+  Inside the outer VM, build the checked-out source with `just build` and use
+  its `build/bin/vm` for every inner image build, lifecycle operation, stack
+  operation, and acceptance run. Never use an installed guest copy of `vm` as
+  the binary under test.
 - For agent-run local tests, perform all image builds, VM lifecycle operations,
   stack operations, and acceptance runs through the repository-built `vm` CLI
   in `build/bin/`. CI must follow the `PATH`-based installation rule above.

@@ -6,12 +6,17 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/guestenv"
+	"github.com/nvidia-dev/vmctl/internal/machinespec"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -64,7 +69,10 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 		Version: vmstack.FormatVersion, Name: "demo",
 		VMs: map[string]vmstack.VMConfig{"node": {
 			Image: "demo/base", Accelerator: "tcg", CPUModel: "max", CPUs: 4,
-			Env: map[string]vmstack.EnvValue{"ROLE": {Value: &value}},
+			Env: map[string]vmstack.EnvValue{
+				"ROLE":                               {Value: &value},
+				guestenv.SSHAuthorizedKeyEnvironment: {ValueFrom: &vmstack.EnvValueSource{Env: "UNSET_AND_IGNORED"}},
+			},
 		}},
 	}
 	plan, err := runtime.Stacks.PrepareUp(t.Context(), StackUpRequest{Config: config})
@@ -75,8 +83,15 @@ func TestStackServicePreparesCanonicalMachineWithoutCLI(t *testing.T) {
 	if !ok {
 		t.Fatalf("plan = %#v", plan)
 	}
-	if resolved.Image.ID != image.ID || resolved.Accelerator != acceleration.TCG || resolved.Spec.CPUModel != "max" || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value {
+	publicKey, err := os.ReadFile(filepath.Join(directory, "ssh", "identity.pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Image.ID != image.ID || resolved.Accelerator != acceleration.TCG || resolved.Spec.CPUModel != "max" || resolved.Spec.CPUs != 4 || resolved.Spec.Arch != "x86_64" || resolved.Spec.Environment["ROLE"] != value || resolved.Spec.Environment[guestenv.SSHAuthorizedKeyEnvironment] != strings.TrimSpace(string(publicKey)) {
 		t.Fatalf("resolved machine = %#v", resolved)
+	}
+	if resolved.Spec.Provenance.Environment[guestenv.SSHAuthorizedKeyEnvironment] != machinespec.SourcePlatform {
+		t.Fatalf("managed SSH environment provenance = %#v", resolved.Spec.Provenance.Environment)
 	}
 	machines, err := store.List(t.Context())
 	if err != nil {

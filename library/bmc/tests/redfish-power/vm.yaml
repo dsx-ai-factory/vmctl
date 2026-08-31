@@ -7,10 +7,6 @@ name: library-bmc-redfish-power
 vms:
   target:
     image: library/ubuntu-26.04-amd64:latest
-    env:
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     wait_ready: true
   bmc:
     image:
@@ -27,9 +23,6 @@ vms:
       BMC_DPU_UEFI_FIRMWARE: {value: BF-test-uefi}
       BMC_DPU_CEC_FIRMWARE: {value: BF-test-cec}
       BMC_DPU_NIC_FIRMWARE: {value: BF-test-nic}
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     power_target: target
     wait_ready: true
     depends_on: [target]

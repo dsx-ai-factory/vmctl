@@ -9,9 +9,6 @@ vms:
     image: library/nat:latest
     env:
       NAT_CIDR: {value: 10.88.0.0/24}
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         mac: "02:00:00:88:00:01"
@@ -22,9 +19,6 @@ vms:
     image: library/pxe:latest
     env:
       PXE_CIDR: {value: 10.88.0.0/24}
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         ip: 10.88.0.2/24
@@ -36,9 +30,6 @@ vms:
     image: library/dhcp:latest
     env:
       DHCP_CIDR: {value: 10.88.0.0/24}
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         ip: 10.88.0.3/24
@@ -48,10 +39,6 @@ vms:
 
   client:
     image: library/ubuntu-26.04-amd64:latest
-    env:
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         mac: "02:00:00:88:00:10"

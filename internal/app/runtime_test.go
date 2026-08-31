@@ -7,9 +7,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -52,6 +54,13 @@ func TestRuntimeFactoryScopesMachineServiceToStore(t *testing.T) {
 	}
 	if stored.Name != "node" || stored.ID != response.Machine.ID {
 		t.Fatalf("stored machine = %#v, response = %#v", stored, response.Machine)
+	}
+	publicKey, err := os.ReadFile(filepath.Join(directory, "ssh", "identity.pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Env[guestenv.SSHAuthorizedKeyEnvironment] != strings.TrimSpace(string(publicKey)) {
+		t.Fatalf("stored environment = %#v, public key = %q", stored.Env, publicKey)
 	}
 }
 

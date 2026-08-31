@@ -20,7 +20,10 @@ library_test_task 'validate PXE image layers' \
 library_test_task 'wait for PXE HTTP service' wait_for_guest_service pxe nginx
 library_test_task 'wait for PXE TFTP service' wait_for_guest_service pxe tftpd-hpa
 library_test_task 'validate PXE service content' vm shell pxe -- sh -ceu '
+  . /etc/vm/environment
   grep -Fq "http://10.85.0.9/vmlinuz" /srv/tftp/boot.ipxe
+  grep -Fq -- "$VM_SSH_AUTHORIZED_KEY" /srv/http/autoinstall/user-data
+  test ! -e /srv/http/vm-authorized-key
   test -s /srv/http/ubuntu-26.04-live-server-amd64.iso
   test -s /srv/http/vmlinuz
   test -s /srv/http/initrd

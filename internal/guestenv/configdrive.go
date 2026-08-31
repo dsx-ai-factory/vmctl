@@ -19,12 +19,13 @@ import (
 )
 
 const (
-	ConfigDriveName = "config-drive.img"
-	EnvironmentPath = "/etc/vm/environment"
-	FirstBootHook   = "/usr/local/libexec/vm-first-boot"
-	configDriveSize = 2 * 1024 * 1024
-	maxVariables    = 256
-	maxEncodedSize  = 64 * 1024
+	ConfigDriveName             = "config-drive.img"
+	EnvironmentPath             = "/etc/vm/environment"
+	FirstBootHook               = "/usr/local/libexec/vm-first-boot"
+	SSHAuthorizedKeyEnvironment = "VM_SSH_AUTHORIZED_KEY"
+	configDriveSize             = 2 * 1024 * 1024
+	maxVariables                = 256
+	maxEncodedSize              = 64 * 1024
 )
 
 func RenderEnvironment(values map[string]string) (string, error) {
