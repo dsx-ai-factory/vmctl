@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -31,9 +33,17 @@ type runtimeReplacementClient struct {
 	entered             chan struct{}
 	replacementFinished chan struct{}
 	identity            domain.ProcessIdentity
+	targets             chan toolqemu.Target
 }
 
-func (c *runtimeReplacementClient) ObserveProcess(ctx context.Context, _ toolqemu.Target) (toolqemu.ProcessObservation, error) {
+func (c *runtimeReplacementClient) ObserveProcess(ctx context.Context, target toolqemu.Target) (toolqemu.ProcessObservation, error) {
+	if c.targets != nil {
+		select {
+		case c.targets <- target:
+		case <-ctx.Done():
+			return toolqemu.ProcessObservation{}, ctx.Err()
+		}
+	}
 	close(c.entered)
 	select {
 	case <-c.replacementFinished:
@@ -44,6 +54,67 @@ func (c *runtimeReplacementClient) ObserveProcess(ctx context.Context, _ toolqem
 		return toolqemu.ProcessObservation{}, ctx.Err()
 	}
 }
+
+type forcedRestartBackend struct {
+	killEntered chan struct{}
+	releaseKill chan struct{}
+	replacement *domain.Runtime
+}
+
+func (b *forcedRestartBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
+	replacement := *b.replacement
+	replacement.NICs = append([]domain.RuntimeNIC(nil), b.replacement.NICs...)
+	return &replacement, nil
+}
+
+func (*forcedRestartBackend) Stop(context.Context, domain.Machine) error { return nil }
+
+func (b *forcedRestartBackend) Kill(ctx context.Context, _ domain.Machine) error {
+	close(b.killEntered)
+	select {
+	case <-b.releaseKill:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (*forcedRestartBackend) Freeze(context.Context, domain.Machine) error   { return nil }
+func (*forcedRestartBackend) Unfreeze(context.Context, domain.Machine) error { return nil }
+
+type restartNetwork struct {
+	attachment domain.NetworkAttachment
+}
+
+func (n restartNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
+	return n.attachment, nil
+}
+
+func (restartNetwork) Release(context.Context, domain.NetworkAttachment) error { return nil }
+func (restartNetwork) Destroy(context.Context, domain.Network) error           { return nil }
+
+type blockingReleaseNetwork struct {
+	entered    chan struct{}
+	release    chan struct{}
+	attachment domain.NetworkAttachment
+}
+
+func (*blockingReleaseNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
+	return domain.NetworkAttachment{}, nil
+}
+
+func (n *blockingReleaseNetwork) Release(ctx context.Context, attachment domain.NetworkAttachment) error {
+	n.attachment = attachment
+	close(n.entered)
+	select {
+	case <-n.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (*blockingReleaseNetwork) Destroy(context.Context, domain.Network) error { return nil }
 
 func (o identityObserver) Alive(context.Context, domain.Machine) (bool, error) {
 	return o.alive, o.err
@@ -201,6 +272,214 @@ func TestReconcilePreventsRuntimeGenerationReplacementDuringObservation(t *testi
 	}
 	if !errors.Is(claimErr, context.DeadlineExceeded) {
 		t.Fatalf("runtime replacement claim error = %v, want reconciliation to hold the machine claim", claimErr)
+	}
+}
+
+func TestReconcileWaitsForForcedRestartAndReloadsRuntimeGeneration(t *testing.T) {
+	directory := t.TempDir()
+	lifecycleStore := state.MustNew(directory)
+	reconcileStore := state.MustNew(directory)
+	t.Cleanup(func() {
+		if err := errors.Join(reconcileStore.Close(), lifecycleStore.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+
+	firstIdentity := domain.ProcessIdentity{PID: 41, StartTime: 51, HostBootID: "first-host-boot"}
+	secondIdentity := domain.ProcessIdentity{PID: 42, StartTime: 52, HostBootID: "second-host-boot"}
+	const pidFile = "/runtime/qemu.pid"
+	const tap = "vmttest"
+	machine := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000002", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			PIDFile: pidFile, QMPPath: "/runtime/qmp.sock",
+			PID: firstIdentity.PID, ProcessStartTime: firstIdentity.StartTime, HostBootID: firstIdentity.HostBootID,
+			NICs: []domain.RuntimeNIC{{Tap: tap}},
+		},
+	}
+	if err := lifecycleStore.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+
+	releaseKill := make(chan struct{})
+	defer func() {
+		select {
+		case <-releaseKill:
+		default:
+			close(releaseKill)
+		}
+	}()
+	runtime := &forcedRestartBackend{
+		killEntered: make(chan struct{}), releaseKill: releaseKill,
+		replacement: &domain.Runtime{
+			PIDFile: pidFile, QMPPath: "/runtime/qmp.sock",
+			PID: secondIdentity.PID, ProcessStartTime: secondIdentity.StartTime, HostBootID: secondIdentity.HostBootID,
+			NICs: []domain.RuntimeNIC{{Tap: tap}},
+		},
+	}
+	service := lifecycle.NewMachineService(lifecycleStore, nil, runtime, restartNetwork{
+		attachment: domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: tap}}},
+	})
+	type restartOutcome struct {
+		machine domain.Machine
+		err     error
+	}
+	restartResult := make(chan restartOutcome, 1)
+	go func() {
+		restarted, err := service.Restart(t.Context(), machine.ID, true)
+		restartResult <- restartOutcome{machine: restarted, err: err}
+	}()
+	select {
+	case <-runtime.killEntered:
+	case <-time.After(time.Second):
+		t.Fatal("forced restart did not reach runtime replacement")
+	}
+
+	replacementFinished := make(chan struct{})
+	defer func() {
+		select {
+		case <-replacementFinished:
+		default:
+			close(replacementFinished)
+		}
+	}()
+	client := &runtimeReplacementClient{
+		entered: make(chan struct{}), replacementFinished: replacementFinished,
+		identity: secondIdentity, targets: make(chan toolqemu.Target, 1),
+	}
+	reconcileNetwork := &recordingNetwork{}
+	reconcileResult := make(chan error, 1)
+	go func() {
+		reconciler := New(reconcileStore, reconcileNetwork, qemubackend.NewWithClient(client))
+		reconcileResult <- reconciler.Reconcile(t.Context())
+	}()
+
+	observedWhileRestartHeldClaim := false
+	var earlyReconcileErr error
+	reconcileReturnedEarly := false
+	select {
+	case <-client.entered:
+		observedWhileRestartHeldClaim = true
+	case earlyReconcileErr = <-reconcileResult:
+		reconcileReturnedEarly = true
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(releaseKill)
+
+	var restart restartOutcome
+	select {
+	case restart = <-restartResult:
+	case <-time.After(time.Second):
+		t.Fatal("forced restart did not complete")
+	}
+	close(replacementFinished)
+
+	reconcileErr := earlyReconcileErr
+	if !reconcileReturnedEarly {
+		select {
+		case reconcileErr = <-reconcileResult:
+		case <-time.After(time.Second):
+			t.Fatal("reconciliation did not complete after forced restart")
+		}
+	}
+	if restart.err != nil || restart.machine.Runtime == nil || restart.machine.Runtime.PID != secondIdentity.PID {
+		t.Fatalf("Restart() = %#v, %v, want replacement runtime", restart.machine, restart.err)
+	}
+	if observedWhileRestartHeldClaim {
+		t.Error("reconciliation observed the saved runtime while forced restart held the machine claim")
+	}
+	if reconcileReturnedEarly {
+		t.Errorf("reconciliation returned before forced restart completed: %v", earlyReconcileErr)
+	}
+	if reconcileErr != nil {
+		t.Fatalf("Reconcile() error = %v, want replacement generation accepted", reconcileErr)
+	}
+
+	var target toolqemu.Target
+	select {
+	case target = <-client.targets:
+	case <-time.After(time.Second):
+		t.Fatal("replacement runtime was not observed")
+	}
+	if target.Runtime.PIDFile != pidFile || target.Runtime.PID != secondIdentity.PID ||
+		target.Runtime.ProcessStartTime != secondIdentity.StartTime || target.Runtime.HostBootID != secondIdentity.HostBootID {
+		t.Fatalf("observed runtime = %#v, want reloaded replacement identity", target.Runtime)
+	}
+	if len(reconcileNetwork.released) != 0 {
+		t.Fatalf("reconciliation released replacement networking: %#v", reconcileNetwork.released)
+	}
+	saved, err := reconcileStore.Resolve(t.Context(), machine.ID)
+	if err != nil || saved.State != domain.MachineRunning || saved.Runtime == nil || saved.Runtime.PID != secondIdentity.PID {
+		t.Fatalf("saved replacement runtime = %#v, %v", saved, err)
+	}
+}
+
+func TestReconcileHoldsMachineClaimThroughStaleRuntimeCleanup(t *testing.T) {
+	directory := t.TempDir()
+	reconcileStore := state.MustNew(directory)
+	competingStore := state.MustNew(directory)
+	t.Cleanup(func() {
+		if err := errors.Join(competingStore.Close(), reconcileStore.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000003", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			PIDFile: "/runtime/qemu.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot",
+			NICs: []domain.RuntimeNIC{{Tap: "vmttest"}},
+		},
+	}
+	if err := reconcileStore.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	network := &blockingReleaseNetwork{entered: make(chan struct{}), release: make(chan struct{})}
+	defer func() {
+		select {
+		case <-network.release:
+		default:
+			close(network.release)
+		}
+	}()
+	reconcileResult := make(chan error, 1)
+	go func() {
+		reconciler := Reconciler{Store: reconcileStore, Network: network, Alive: func(domain.Machine) (bool, error) {
+			return false, nil
+		}}
+		reconcileResult <- reconciler.Reconcile(t.Context())
+	}()
+	select {
+	case <-network.entered:
+	case <-time.After(time.Second):
+		t.Fatal("stale runtime cleanup did not reach network release")
+	}
+
+	claimCtx, cancelClaim := context.WithTimeout(t.Context(), 75*time.Millisecond)
+	releaseClaim, claimErr := competingStore.ClaimMachineOperation(claimCtx, machine.ID)
+	cancelClaim()
+	if releaseClaim != nil {
+		if err := releaseClaim(); err != nil {
+			t.Error(err)
+		}
+	}
+	close(network.release)
+	select {
+	case err := <-reconcileResult:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stale runtime reconciliation did not complete")
+	}
+	if !errors.Is(claimErr, context.DeadlineExceeded) {
+		t.Fatalf("competing machine claim error = %v, want cleanup to retain the reconciliation claim", claimErr)
+	}
+	if len(network.attachment.NICs) != 1 || network.attachment.NICs[0].Tap != "vmttest" {
+		t.Fatalf("released attachment = %#v", network.attachment)
+	}
+	saved, err := reconcileStore.Resolve(t.Context(), machine.ID)
+	if err != nil || saved.State != domain.MachineStopped || saved.Runtime != nil {
+		t.Fatalf("reconciled stale runtime = %#v, %v", saved, err)
 	}
 }
 
