@@ -231,6 +231,52 @@ func TestLoadStackFormatVersionCompatibility(t *testing.T) {
 	}
 }
 
+func TestLoadAcceleratorIsSupportedWithoutAFormatVersionBump(t *testing.T) {
+	versions := map[string]string{
+		"unversioned": "",
+		"0.1":         "version: \"0.1\"\n",
+		"0.2":         "version: \"0.2\"\n",
+		"0.3":         "version: \"0.3\"\n",
+	}
+	for name, prefix := range versions {
+		t.Run(name, func(t *testing.T) {
+			config, err := Load(writeConfig(t, prefix+"vms:\n  node: {image: demo/node, accelerator: TCG}\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := config.VMs["node"].Accelerator; got != "tcg" {
+				t.Fatalf("accelerator = %q, want tcg", got)
+			}
+			normalized, err := Marshal(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(normalized), "accelerator: tcg") {
+				t.Fatalf("normalized config omitted accelerator:\n%s", normalized)
+			}
+		})
+	}
+}
+
+func TestLoadAcceleratorDefaultsToAutoAndRejectsInvalidValues(t *testing.T) {
+	config, err := Load(writeConfig(t, "vms:\n  node: {image: demo/node}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.VMs["node"].Accelerator; got != "" {
+		t.Fatalf("omitted accelerator = %q, want an omitted value interpreted as auto", got)
+	}
+
+	for name, value := range map[string]string{"unsupported": "hvf", "non-string": "42"} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(writeConfig(t, "vms:\n  node: {image: demo/node, accelerator: "+value+"}\n"))
+			if err == nil {
+				t.Fatal("Load() accepted an invalid accelerator")
+			}
+		})
+	}
+}
+
 func TestMarshalRejectsUnsupportedStackFormatVersion(t *testing.T) {
 	_, err := Marshal(Config{Version: "2"})
 	if err == nil || err.Error() != `stack format version "2" is unsupported; supported versions are "0.1", "0.2", and "0.3"` {
@@ -438,6 +484,8 @@ func TestLoadRejectsUnknownFieldsAliasesAndCycles(t *testing.T) {
 		"duration":          "vms:\n  node: {image: x, wait_ready: true, ready_timeout: soon}\n",
 		"architecture":      "vms:\n  node: {image: x, arch: mips}\n",
 		"architecture type": "vms:\n  node: {image: x, arch: 64}\n",
+		"accelerator":       "vms:\n  node: {image: x, accelerator: hvf}\n",
+		"accelerator type":  "vms:\n  node: {image: x, accelerator: 64}\n",
 		"CPU model type":    "vms:\n  node: {image: x, cpu_model: 64}\n",
 		"unknown SMBIOS":    "vms:\n  node: {image: x, smbios: {vendor: Nvidia}}\n",
 		"SMBIOS value type": "vms:\n  node: {image: x, smbios: {manufacturer: 42}}\n",

@@ -142,7 +142,8 @@ func runtimeResult(runtime toolqemu.Runtime, attachment domain.NetworkAttachment
 		return nil
 	}
 	result := &domain.Runtime{
-		PIDFile: runtime.PIDFile, PID: runtime.PID, ProcessStartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID,
+		Accelerator: runtime.Accelerator,
+		PIDFile:     runtime.PIDFile, PID: runtime.PID, ProcessStartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID,
 		QMPPath: runtime.QMPPath, LogPath: runtime.LogPath, BootID: runtime.BootID,
 		GuestAgentPath: runtime.GuestAgentPath, SerialPath: runtime.SerialPath, NamespacePID: attachment.NamespacePID,
 		NetworkTopologyVersion: runtime.NetworkTopologyVersion, MaxNICSlots: runtime.MaxNICSlots,
@@ -171,6 +172,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		CPUs: machine.CPUs, MemoryMiB: machine.MemoryMiB, MaxNICSlots: machine.MaxNICSlots, DiskPath: diskPath, ConfigDrivePath: machine.ConfigDrivePath,
 		BootOnceNetwork: machine.BootOnceNetwork, VsockCID: machine.VsockCID,
 		GuestAgent: registeredProvider(machine, "guest-agent"), WaitForCloudInit: options.WaitForCloudInit,
+		Accelerator: options.Accelerator,
 		AllowEgress: attachment.AllowEgress,
 	}
 	desiredByNetwork := make(map[string]domain.MachineNIC, len(machine.NICs))
@@ -450,6 +452,24 @@ func runtimeTarget(machine domain.Machine) (toolqemu.Target, error) {
 }
 
 func startDiagnostic(machine domain.Machine, err error) error {
+	var accelerator *toolqemu.AccelerationError
+	if errors.As(err, &accelerator) {
+		code := diagnostic.CodeInvalidInput
+		hint := "select an accelerator compatible with the machine architecture and image metadata"
+		if errors.Is(err, toolqemu.ErrKVMUnavailable) {
+			code = diagnostic.CodeUnavailable
+			hint = "enable KVM on this host or retry with '--accelerator auto' or '--accelerator tcg'"
+		}
+		return &diagnostic.Error{
+			Code: code, Summary: "machine accelerator policy cannot be satisfied",
+			Fields: []diagnostic.Field{
+				{Label: "machine", Value: machine.Name},
+				{Label: "requested accelerator", Value: string(accelerator.Policy)},
+				{Label: "reason", Value: accelerator.Reason},
+			},
+			Hint: hint, Cause: err,
+		}
+	}
 	var architecture *toolqemu.ArchitectureError
 	if errors.As(err, &architecture) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "machine architecture is not supported", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "received architecture", Value: architecture.Architecture}, {Label: "supported architectures", Value: "host, x86_64, aarch64"}}, Cause: err}

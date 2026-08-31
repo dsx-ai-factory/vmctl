@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 	vmbuild "github.com/nvidia-dev/vmctl/internal/build"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -81,6 +82,7 @@ type VMConfig struct {
 	imageObject  bool                    `yaml:"-"`
 	imageTagSet  bool                    `yaml:"-"`
 	Arch         string                  `yaml:"arch,omitempty"`
+	Accelerator  string                  `yaml:"accelerator,omitempty"`
 	CPUModel     string                  `yaml:"cpu_model,omitempty"`
 	SMBIOS       *SMBIOSConfig           `yaml:"smbios,omitempty"`
 	NICModel     string                  `yaml:"nic_model,omitempty"`
@@ -386,6 +388,13 @@ func decode(abs string, data []byte) (Config, error) {
 			}
 			vm.Arch = selectedArchitecture
 		}
+		if vm.Accelerator != "" {
+			selectedAccelerator, acceleratorErr := acceleration.Parse(vm.Accelerator)
+			if acceleratorErr != nil {
+				return Config{}, fmt.Errorf("VM %q accelerator: %w", name, acceleratorErr)
+			}
+			vm.Accelerator = string(selectedAccelerator)
+		}
 		if vm.Firmware != "" {
 			vm.Firmware = resolvePath(base, vm.Firmware)
 		}
@@ -559,7 +568,7 @@ func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
 		"name": true, "tag": true, "path": true,
 		"build": true, "image": true, "network": true, "interface": true,
-		"ip": true, "mac": true, "arch": true, "cpu_model": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
+		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
 	if node.Kind == yaml.MappingNode {
 		for index := 0; index+1 < len(node.Content); index += 2 {
@@ -714,6 +723,9 @@ func (c Config) Validate() error {
 		}
 		if _, err := architecture.Selection(vm.Arch); err != nil {
 			return fmt.Errorf("VM %q architecture: %w", name, err)
+		}
+		if _, err := acceleration.Parse(vm.Accelerator); err != nil {
+			return fmt.Errorf("VM %q accelerator: %w", name, err)
 		}
 		if _, err := vm.ResolveEnv(func(string) (string, bool) { return "", true }); err != nil {
 			return fmt.Errorf("VM %q env: %w", name, err)

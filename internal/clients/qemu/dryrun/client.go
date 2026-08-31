@@ -116,7 +116,8 @@ func (c *Client) PlanStart(ctx context.Context, request qemu.StartRequest) (qemu
 	}
 	directory := filepath.Join(c.runtimeDir, request.ID)
 	runtime := qemu.Runtime{
-		PIDFile: filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
+		Accelerator: request.Accelerator,
+		PIDFile:     filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
 		LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
 	}
 	if qemu.SupportsNetworkHotplug(request) {
@@ -187,7 +188,8 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		c.nextStart++
 		directory := filepath.Join(c.runtimeDir, request.ID)
 		runtime := qemu.Runtime{
-			PIDFile: filepath.Join(directory, "qemu.pid"), PID: 5000 + c.nextBoot,
+			Accelerator: request.Accelerator,
+			PIDFile:     filepath.Join(directory, "qemu.pid"), PID: 5000 + c.nextBoot,
 			ProcessStartTime: c.nextStart, HostBootID: "dry-run-host-boot",
 			QMPPath: filepath.Join(directory, "qmp.sock"),
 			LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),

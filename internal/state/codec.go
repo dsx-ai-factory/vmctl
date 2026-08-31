@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
@@ -157,14 +158,19 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		return fmt.Errorf("read NICs for machine %q: %w", machine.Name, err)
 	}
 	var runtime domain.Runtime
+	var runtimeAccelerator sql.NullString
 	err = r.QueryRowContext(ctx, `SELECT pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
-	guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+	guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots, accelerator FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
 		&runtime.PIDFile, &runtime.PID, &runtime.ProcessStartTime, &runtime.HostBootID,
 		&runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
-		&runtime.NetworkTopologyVersion, &runtime.MaxNICSlots,
+		&runtime.NetworkTopologyVersion, &runtime.MaxNICSlots, &runtimeAccelerator,
 	)
 	if err == nil {
+		runtime.Accelerator, err = decodeAccelerator(runtimeAccelerator)
+		if err != nil {
+			return stateDecodeError(fmt.Errorf("decode runtime accelerator for machine %q: %w", machine.Name, err))
+		}
 		runtimeRows, rowsErr := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, tap, namespace_pid, device_id, netdev_id, phase
 FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		if rowsErr != nil {
@@ -363,10 +369,14 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 		return err
 	}
 	runtime := machine.Runtime
+	accelerator, err := acceleration.Parse(string(runtime.Accelerator))
+	if err != nil {
+		return stateDecodeError(fmt.Errorf("encode runtime accelerator for machine %q: %w", machine.Name, err))
+	}
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
 	machine_id, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
-	network_topology_version, max_nic_slots
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	network_topology_version, max_nic_slots, accelerator
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(machine_id) DO UPDATE SET
 	pid_file = excluded.pid_file, pid = excluded.pid,
 	process_start_time = excluded.process_start_time, host_boot_id = excluded.host_boot_id,
@@ -375,9 +385,10 @@ log_path = excluded.log_path, boot_id = excluded.boot_id,
 	guest_agent_path = excluded.guest_agent_path, serial_path = excluded.serial_path,
 namespace_pid = excluded.namespace_pid,
 network_topology_version = excluded.network_topology_version,
-		max_nic_slots = excluded.max_nic_slots`, machine.ID, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
+		max_nic_slots = excluded.max_nic_slots,
+		accelerator = excluded.accelerator`, machine.ID, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
 		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
-		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots); err != nil {
+		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots, accelerator); err != nil {
 		return err
 	}
 	if _, err := r.ExecContext(ctx, `DELETE FROM machine_runtime_nics WHERE machine_id = ?`, machine.ID); err != nil {
@@ -393,6 +404,13 @@ machine_id, ordinal, attachment_id, slot, network_id, tap, namespace_pid, device
 		}
 	}
 	return nil
+}
+
+func decodeAccelerator(value sql.NullString) (acceleration.Policy, error) {
+	if !value.Valid {
+		return acceleration.Auto, nil
+	}
+	return acceleration.Parse(value.String)
 }
 
 func syncMachineProbeConfig(ctx context.Context, r sqlRunner, machine domain.Machine) error {

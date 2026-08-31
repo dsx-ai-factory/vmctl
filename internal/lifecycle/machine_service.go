@@ -161,7 +161,14 @@ func (s MachineService) Restart(ctx context.Context, target string, force bool) 
 }
 
 func (s MachineService) restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
-	var err error
+	machine, err := s.transitions.Store.Resolve(ctx, target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	var options []backend.StartOptions
+	if machine.Runtime != nil && machine.Runtime.Accelerator != "" {
+		options = []backend.StartOptions{{Accelerator: machine.Runtime.Accelerator}}
+	}
 	if force {
 		_, err = s.kill(ctx, target)
 	} else {
@@ -170,7 +177,7 @@ func (s MachineService) restart(ctx context.Context, target string, force bool) 
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	return s.start(ctx, target)
+	return s.start(ctx, target, options...)
 }
 
 // Kill forcibly stops a machine through the machine-specific lifecycle

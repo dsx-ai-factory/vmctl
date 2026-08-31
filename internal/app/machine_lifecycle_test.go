@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
@@ -46,18 +47,38 @@ func TestMachineStartOwnsReconciliationAndStartOptions(t *testing.T) {
 		},
 		StartResolved: func(_ context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
 			actions = append(actions, "start "+target)
-			if len(options) != 1 || !options[0].WaitForCloudInit {
+			if len(options) != 1 || !options[0].WaitForCloudInit || options[0].Accelerator != acceleration.TCG {
 				t.Fatalf("start options = %#v", options)
 			}
 			return domain.Machine{ID: "machine-id", Name: target}, nil
 		},
 	})
-	response, err := service.Start(t.Context(), StartMachineRequest{Target: "node", WaitForCloudInit: true})
+	response, err := service.Start(t.Context(), StartMachineRequest{
+		Target: "node", WaitForCloudInit: true, Accelerator: "tcg",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if response.Machine.ID != "machine-id" || !reflect.DeepEqual(actions, []string{"reconcile", "start node"}) {
 		t.Fatalf("response/actions = %#v %#v", response, actions)
+	}
+}
+
+func TestMachineRestartDefersRelaunchPolicyToLifecycle(t *testing.T) {
+	service := NewMachineService(MachineServiceConfig{
+		RestartResolved: func(_ context.Context, target string, force bool) (domain.Machine, error) {
+			if target != "node" || !force {
+				t.Fatalf("restart target/force = %q %t", target, force)
+			}
+			return domain.Machine{ID: "machine-id", Name: target}, nil
+		},
+	})
+	response, err := service.Restart(t.Context(), RestartMachineRequest{Target: "node", Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Machine.ID != "machine-id" {
+		t.Fatalf("response = %#v", response)
 	}
 }
 

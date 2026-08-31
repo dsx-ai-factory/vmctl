@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -144,7 +145,7 @@ func (r *stackRuntime) CreateMachine(ctx context.Context, resolved vmstack.Resol
 	defer cancel()
 	return r.config.CreateMachine(opCtx, lifecycle.CreationRequest{
 		Machine: machine, Image: &image, Start: false,
-		StartOptions: backend.StartOptions{WaitForCloudInit: resolved.WaitReady},
+		StartOptions: backend.StartOptions{WaitForCloudInit: resolved.WaitReady, Accelerator: resolved.Accelerator},
 	})
 }
 
@@ -177,13 +178,13 @@ func (r *stackRuntime) UpdateMachineNetworks(ctx context.Context, target, stack 
 	return r.config.UpdateMachineNetworks(opCtx, target, stack, expected, desired)
 }
 
-func (r *stackRuntime) StartMachine(ctx context.Context, target string, waitForCloudInit bool) (domain.Machine, error) {
+func (r *stackRuntime) StartMachine(ctx context.Context, target string, waitForCloudInit bool, accelerator acceleration.Policy) (domain.Machine, error) {
 	if r.config.StartMachine == nil {
 		return domain.Machine{}, unavailableMachineOperation("start stack machine")
 	}
 	opCtx, cancel := context.WithCancel(ctx)
 	timer := time.AfterFunc(r.config.VMDConfig.RuntimeLaunchTimeout, cancel)
-	running, err := r.config.StartMachine(opCtx, target, backend.StartOptions{WaitForCloudInit: waitForCloudInit})
+	running, err := r.config.StartMachine(opCtx, target, backend.StartOptions{WaitForCloudInit: waitForCloudInit, Accelerator: accelerator})
 	timer.Stop()
 	if err != nil {
 		cancel()

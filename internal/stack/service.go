@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
@@ -42,7 +43,7 @@ type Runtime interface {
 	ConfigurePowerBinding(context.Context, string, string) error
 	AttachMachineNetwork(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
 	UpdateMachineNetworks(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
-	StartMachine(context.Context, string, bool) (domain.Machine, error)
+	StartMachine(context.Context, string, bool, acceleration.Policy) (domain.Machine, error)
 	WaitMachineReady(context.Context, string, string) error
 	StopMachine(context.Context, string) (domain.Machine, error)
 	KillMachine(context.Context, string) (domain.Machine, error)
@@ -103,6 +104,7 @@ func (t UpTargets) Machine(name string) (MachineTarget, bool) {
 type ResolvedMachine struct {
 	Spec         machinespec.ResolvedMachineSpec
 	Image        domain.Image
+	Accelerator  acceleration.Policy
 	WaitReady    bool
 	ReadyTimeout string
 }
@@ -115,13 +117,13 @@ type UpRequest struct {
 }
 
 // GuestRestartRequiredError is returned only after stack-up has validated all
-// machine network deltas and before it performs a resource mutation.
+// machine changes and before it performs a resource mutation.
 type GuestRestartRequiredError struct {
 	Machines []string
 }
 
 func (e *GuestRestartRequiredError) Error() string {
-	return "stack network changes require guest restart authorization"
+	return "stack changes require guest restart authorization"
 }
 
 type DownOptions struct {
@@ -382,7 +384,11 @@ func pairUsesNetwork(pair domain.NetworkPair, networkID string) bool {
 }
 
 func invalidStackOperation(problem string) error {
-	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stack operation is unavailable", Fields: []diagnostic.Field{{Label: "problem", Value: problem}}}
+	return invalidStackOperationCause(problem, nil)
+}
+
+func invalidStackOperationCause(problem string, cause error) error {
+	return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "stack operation is unavailable", Fields: []diagnostic.Field{{Label: "problem", Value: problem}}, Cause: cause}
 }
 
 func staleStack(resource, name, problem string) error {

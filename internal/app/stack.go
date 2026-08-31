@@ -260,6 +260,10 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		if err != nil {
 			return plan, err
 		}
+		accelerator, err := acceleratorPolicy(vm.Accelerator)
+		if err != nil {
+			return plan, err
+		}
 		if vm.WaitReady && !s.config.AllowReadinessWithoutProbe && (spec.Probes == nil || spec.Probes.Readiness == nil) {
 			return plan, &diagnostic.Error{
 				Code: diagnostic.CodeInvalidInput, Summary: "machine cannot wait for a disabled readiness probe",
@@ -268,7 +272,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			}
 		}
 		plan.request.Machines[name] = vmstack.ResolvedMachine{
-			Spec: spec, Image: image, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
+			Spec: spec, Image: image, Accelerator: accelerator, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
 		}
 	}
 	return plan, nil

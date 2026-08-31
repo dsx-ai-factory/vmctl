@@ -44,7 +44,7 @@ peers.
 In formats 0.2 and 0.3, each VM names an existing image tag or owns an inline
 image build. An inline build requires a path containing `Image.pkr.hcl`; its optional
 tag defaults to `<stack-name>/<VM-key>`. A VM may also set `arch`, `smbios`,
-`cpu_model`, `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`,
+`accelerator`, `cpu_model`, `nic_model`, `firmware`, `cpus`, `memory_mib`, `max_nic_slots`,
 `nics`, `allow_egress`, `env`, `wait_ready`, `ready_timeout`, `probes`,
 `depends_on`, and `power_target`.
 `vm stack build` explicitly builds each unique inline image. Plain `stack up`
@@ -66,7 +66,14 @@ vms:
   bmc:
     image: demo/bmc-arm
     arch: aarch64
+    accelerator: tcg
 ```
+
+`accelerator` accepts `auto`, `kvm`, or `tcg` in every accepted stack format;
+omitting it defaults to `auto`. `auto` preserves automatic KVM selection and
+TCG fallback, `kvm` requires usable KVM, and `tcg` forces software emulation.
+Changing the policy of a running or frozen stack VM uses the same restart
+confirmation flow as other stack changes that must recycle a guest.
 
 `firmware` selects the QEMU firmware file for a stack VM. Relative paths are
 resolved from the directory containing the stack file. For example, a host

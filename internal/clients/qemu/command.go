@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 )
 
@@ -43,23 +44,48 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.MachineType != "" {
 		machineType = request.MachineType
 	}
-	acceleration := "tcg"
+	selectedAcceleration := "tcg"
 	hostISA, hostErr := architecture.Canonical(hostArchitecture)
 	if hostErr != nil {
 		return "", nil, &ArchitectureError{Architecture: hostArchitecture, Cause: hostErr}
 	}
-	if guestISA == hostISA && kvmAvailable {
-		acceleration = "kvm"
+	policy, err := acceleration.Parse(string(request.Accelerator))
+	if err != nil {
+		return "", nil, err
 	}
-	if configured := configuredAcceleration(machineType); configured != "" {
-		acceleration = configured
+	configured := configuredAcceleration(machineType)
+	if policy != acceleration.Auto && configured != "" && configured != string(policy) {
+		return "", nil, &AccelerationError{
+			Policy: policy, Reason: fmt.Sprintf("machine type requests %s", configured), Kind: ErrAccelerationConflict,
+		}
+	}
+	switch policy {
+	case acceleration.KVM:
+		if guestISA != hostISA {
+			return "", nil, &AccelerationError{
+				Policy: policy, Reason: "guest architecture differs from the host architecture", Kind: ErrKVMUnavailable,
+			}
+		}
+		if !kvmAvailable {
+			return "", nil, &AccelerationError{Policy: policy, Reason: "KVM is unavailable on this host", Kind: ErrKVMUnavailable}
+		}
+		selectedAcceleration = "kvm"
+	case acceleration.TCG:
+		selectedAcceleration = "tcg"
+	case acceleration.Auto:
+		if guestISA == hostISA && kvmAvailable {
+			selectedAcceleration = "kvm"
+		}
+	}
+	if configured != "" {
+		selectedAcceleration = configured
 	} else {
-		machineType += ",accel=" + acceleration
+		machineType += ",accel=" + selectedAcceleration
 	}
 	cpuModel := request.CPUModel
 	if cpuModel == "" {
 		switch {
-		case acceleration == "kvm":
+		case selectedAcceleration == "kvm":
 			cpuModel = "host"
 		case guestISA == architecture.AArch64:
 			// QEMU 10 TCG can leave AAVMF spinning before disk boot with the
@@ -183,19 +209,41 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	return executable, args, nil
 }
 
-func usesAutomaticNativeKVM(request StartRequest, hostArchitecture string) (bool, error) {
-	if configuredAcceleration(request.MachineType) != "" {
-		return false, nil
+func kvmProbeForRequest(request StartRequest, hostArchitecture string) (probe, required bool, returnErr error) {
+	policy, err := acceleration.Parse(string(request.Accelerator))
+	if err != nil {
+		return false, false, err
+	}
+	configured := configuredAcceleration(request.MachineType)
+	if policy != acceleration.Auto && configured != "" && configured != string(policy) {
+		return false, false, &AccelerationError{
+			Policy: policy, Reason: fmt.Sprintf("machine type requests %s", configured), Kind: ErrAccelerationConflict,
+		}
+	}
+	if policy == acceleration.TCG || policy == acceleration.Auto && configured != "" {
+		return false, false, nil
 	}
 	guestISA, err := architecture.Resolve(request.Architecture, hostArchitecture)
 	if err != nil {
-		return false, err
+		received := request.Architecture
+		if received == "" || strings.EqualFold(strings.TrimSpace(received), "host") {
+			received = hostArchitecture
+		}
+		return false, false, &ArchitectureError{Architecture: received, Cause: err}
 	}
 	hostISA, err := architecture.Canonical(hostArchitecture)
 	if err != nil {
-		return false, err
+		return false, false, &ArchitectureError{Architecture: hostArchitecture, Cause: err}
 	}
-	return guestISA == hostISA, nil
+	if policy == acceleration.KVM {
+		if guestISA != hostISA {
+			return false, true, &AccelerationError{
+				Policy: policy, Reason: "guest architecture differs from the host architecture", Kind: ErrKVMUnavailable,
+			}
+		}
+		return true, true, nil
+	}
+	return guestISA == hostISA, false, nil
 }
 
 func configuredAcceleration(machineType string) string {
