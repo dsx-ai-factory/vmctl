@@ -69,7 +69,7 @@ jobs:
             install_actionlint: false
             install_analysis_tools: true
           - name: Repository checks
-            command: just check-license && ./scripts/check-library-workflow.sh && ./scripts/check-race-workflow.sh && just check-library && just check-examples
+            command: just check-license && ./scripts/check-library-workflow.sh && ./scripts/check-race-workflow.sh && ./scripts/check-example-workflow.sh && just check-library && just check-examples
             install_actionlint: false
             install_analysis_tools: false
     steps:

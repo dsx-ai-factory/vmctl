@@ -261,6 +261,7 @@ check-ci: _require-go _require-actionlint _require-gosec _require-staticcheck ch
     bash "{{ justfile_directory() }}/scripts/check-library-plan.sh"
     "{{ justfile_directory() }}/scripts/check-library-workflow.sh"
     "{{ justfile_directory() }}/scripts/check-race-workflow.sh"
+    "{{ justfile_directory() }}/scripts/check-example-workflow.sh"
     bash "{{ justfile_directory() }}/scripts/check-clean-integration.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/self-hosted-control-plane/test.sh"
