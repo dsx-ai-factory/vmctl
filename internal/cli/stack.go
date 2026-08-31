@@ -131,7 +131,7 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 		}
 		if !confirmed {
 			return c.fail(&diagnostic.Error{
-				Code: diagnostic.CodeConflict, Summary: "stack network reconciliation was cancelled",
+				Code: diagnostic.CodeConflict, Summary: "stack reconciliation was cancelled",
 				Fields: []diagnostic.Field{{Label: "stack", Value: config.Name}, {Label: "guests requiring restart", Lines: restartRequired.Machines}},
 				Hint:   "no stack machine or network state was changed",
 			})
@@ -149,14 +149,14 @@ func (c *CLI) stackUp(ctx context.Context, config vmstack.Config, rebuild, force
 
 func stackRestartConfirmationRequired(stackName string, machines []string) error {
 	return &diagnostic.Error{
-		Code: diagnostic.CodeInvalidInput, Summary: "stack network changes require guest restart confirmation",
+		Code: diagnostic.CodeInvalidInput, Summary: "stack changes require guest restart confirmation",
 		Fields: []diagnostic.Field{{Label: "stack", Value: stackName}, {Label: "guests requiring restart", Lines: machines}},
 		Hint:   "rerun with '--force' to force-stop and restart the listed guests non-interactively",
 	}
 }
 
 func (c *CLI) confirmStackGuestRestarts(machines []string) (bool, error) {
-	if err := c.writeStderr("Stack network changes will stop and restart these guests, discarding their in-memory state:\n"); err != nil {
+	if err := c.writeStderr("Stack changes will stop and restart these guests, discarding their in-memory state:\n"); err != nil {
 		return false, err
 	}
 	for _, machine := range machines {

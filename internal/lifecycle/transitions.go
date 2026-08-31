@@ -8,6 +8,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -57,7 +58,7 @@ func (s transitionService) prepareStart(ctx context.Context, target string, opti
 	if err := s.verifyMachineImage(ctx, machine); err != nil {
 		return transitionChange{}, err
 	}
-	return s.startChange(machine, options...), nil
+	return s.startChange(machine, options...)
 }
 
 func (s transitionService) verifyMachineImage(ctx context.Context, machine domain.Machine) error {
@@ -83,13 +84,34 @@ func (s transitionService) phaseTimeout(parent, phase context.Context, machine, 
 	}
 }
 
-func (s transitionService) startChange(machine domain.Machine, options ...backend.StartOptions) transitionChange {
+func (s transitionService) startChange(machine domain.Machine, options ...backend.StartOptions) (transitionChange, error) {
 	change := newTransition(operationStart, machine, domain.MachineRunning)
 	if len(options) != 0 {
 		change.startOptions = options[0]
 	}
+	normalized, err := normalizedStartOptions(change.startOptions)
+	if err != nil {
+		return transitionChange{}, err
+	}
+	change.startOptions = normalized
 	change.prepareNetwork = s.Network != nil
-	return change
+	return change, nil
+}
+
+func normalizedStartOptions(options backend.StartOptions) (backend.StartOptions, error) {
+	policy, err := acceleration.Parse(string(options.Accelerator))
+	if err != nil {
+		return backend.StartOptions{}, &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "machine accelerator policy is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "received accelerator", Value: string(options.Accelerator)},
+				{Label: "supported accelerators", Value: "auto, kvm, tcg"},
+			},
+			Cause: err,
+		}
+	}
+	options.Accelerator = policy
+	return options, nil
 }
 
 func (s transitionService) prepareStop(ctx context.Context, target string) (transitionChange, error) {

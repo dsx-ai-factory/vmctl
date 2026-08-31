@@ -263,7 +263,7 @@ func (c *CLI) vsockApplicationService() app.VsockService {
 	return c.application.Vsock
 }
 
-func (c *CLI) lifecycle(ctx context.Context, command string, args []string) int {
+func (c *CLI) lifecycle(ctx context.Context, command string, args []string, accelerator string) int {
 	if len(args) != 1 {
 		return c.usageFail(requiredInput("machine", "vm "+command, "vm "+command+" <machine>"))
 	}
@@ -275,7 +275,7 @@ func (c *CLI) lifecycle(ctx context.Context, command string, args []string) int 
 		if service.Start == nil {
 			return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine start capability is unavailable"})
 		}
-		response, err = service.Start(ctx, app.StartMachineRequest{Target: args[0]})
+		response, err = service.Start(ctx, app.StartMachineRequest{Target: args[0], Accelerator: accelerator})
 	case "stop":
 		response, err = callMachineStateCapability(ctx, service.Stop, command, args[0])
 	case "kill":

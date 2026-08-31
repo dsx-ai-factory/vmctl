@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -83,6 +84,13 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	runtime, err := action.DoValue(launchCtx, "launch machine runtime", func() (*domain.Runtime, error) {
 		return s.Backend.Start(launchCtx, machine, attachment, change.startOptions)
 	})
+	if normalizeErr := normalizeRuntimeAccelerator(machine.Name, runtime, change.startOptions.Accelerator); normalizeErr != nil {
+		if err == nil {
+			err = normalizeErr
+		} else {
+			err = diagnostic.WithRelated(err, normalizeErr)
+		}
+	}
 	launchTimer.Stop()
 	err = s.phaseTimeout(ctx, launchCtx, machine.Name, "runtime launch", s.config().RuntimeLaunchTimeout, err)
 	if err != nil {
@@ -163,7 +171,30 @@ func (s transitionService) preparePendingRuntime(ctx context.Context, machine do
 	if runtime == nil || runtime.PIDFile == "" || runtime.QMPPath == "" {
 		return nil, invalidMachineOperation(transitionChange{operation: operationStart, target: transitionTarget{MachineID: machine.ID}})
 	}
+	if err := normalizeRuntimeAccelerator(machine.Name, runtime, options.Accelerator); err != nil {
+		return nil, err
+	}
 	return runtime, nil
+}
+
+func normalizeRuntimeAccelerator(machine string, runtime *domain.Runtime, fallback acceleration.Policy) error {
+	if runtime == nil {
+		return nil
+	}
+	value := runtime.Accelerator
+	if value == "" {
+		value = fallback
+	}
+	policy, err := acceleration.Parse(string(value))
+	if err != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInternal, Summary: "machine runtime reported an invalid accelerator policy",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "reported accelerator", Value: string(value)}},
+			Cause:  err,
+		}
+	}
+	runtime.Accelerator = policy
+	return nil
 }
 
 func (s transitionService) savePendingRuntime(ctx context.Context, change transitionChange, machine domain.Machine, runtime *domain.Runtime) (domain.Machine, error) {

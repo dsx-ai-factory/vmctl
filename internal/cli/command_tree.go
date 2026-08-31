@@ -292,10 +292,14 @@ func (c *CLI) healthCommand() *urfavecli.Command {
 		boolOption("quiet", "print stable name and status fields only", "q"))
 }
 
-func (c *CLI) lifecycleCommand(name, usage string) *urfavecli.Command {
-	return leaf(name, usage, "<machine>", func(ctx context.Context, args []string) int {
-		return c.lifecycle(ctx, name, args)
-	})
+func (c *CLI) lifecycleCommand(name, usage string, options ...urfavecli.Flag) *urfavecli.Command {
+	return commandLeaf(name, usage, "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.lifecycle(ctx, name, command.Args().Slice(), command.String("accelerator"))
+	}, options...)
+}
+
+func acceleratorOption() urfavecli.Flag {
+	return stringOption("accelerator", "auto", "QEMU accelerator policy: auto, kvm, or tcg")
 }
 
 func (c *CLI) rootCommands() []*urfavecli.Command {
@@ -319,7 +323,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(c.publishCommand()),
 		c.daemonActions(leaf("unpublish", "remove a host-loopback TCP publication", "<host-port>[/tcp]", c.unpublish)),
 		c.daemonActions(c.runCommand()),
-		c.daemonActions(c.lifecycleCommand("start", "start a stopped machine")),
+		c.daemonActions(c.lifecycleCommand("start", "start a stopped machine", acceleratorOption())),
 		c.daemonActions(c.lifecycleCommand("stop", "stop a running machine")),
 		c.daemonActions(commandLeaf("restart", "restart a running machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.restart(ctx, command.Args().Slice(), command.Bool("force"))

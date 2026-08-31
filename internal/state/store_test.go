@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/pressly/goose/v3"
@@ -423,7 +424,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		ReadinessObservation: &domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, ObservedAt: now, BootID: "boot", ExitCode: &exitCode, Detail: "ready\nnow"},
 		HealthObservation:    &domain.ProbeObservation{Kind: "health", Status: domain.ProbeUnhealthy, ObservedAt: now, BootID: "boot", Detail: "not ready"},
 		State:                domain.MachineRunning,
-		Runtime: &domain.Runtime{PIDFile: "/pid", PID: 321, ProcessStartTime: 654, HostBootID: "host-boot", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
+		Runtime: &domain.Runtime{Accelerator: acceleration.TCG, PIDFile: "/pid", PID: 321, ProcessStartTime: 654, HostBootID: "host-boot", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
 			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
 		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, MaxNICSlots: 8},
 		CreatedAt: now, Stack: "demo",
@@ -493,8 +494,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 25\n" +
-		"  supported version: 24\n" +
+		"  database version: 26\n" +
+		"  supported version: 25\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -1223,7 +1224,7 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	if networkID != "network-id" || mac != "02:00:00:00:00:01" || attachmentID != "network-id" || slot != 0 {
 		t.Fatalf("migrated NIC = network %q MAC %q attachment %q slot %d", networkID, mac, attachmentID, slot)
 	}
-	var tap string
+	var tap, accelerator string
 	var runtimeNamespacePID int
 	if err := db.QueryRow(`SELECT tap, namespace_pid FROM machine_runtime_nics WHERE machine_id = 'machine-id'`).Scan(&tap, &runtimeNamespacePID); err != nil {
 		t.Fatal(err)
@@ -1235,11 +1236,11 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	if err := db.QueryRow(`SELECT max_nic_slots FROM machines WHERE id = 'machine-id'`).Scan(&maxNICSlots); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT network_topology_version, max_nic_slots FROM machine_runtimes WHERE machine_id = 'machine-id'`).Scan(&topologyVersion, &runtimeMaxNICSlots); err != nil {
+	if err := db.QueryRow(`SELECT network_topology_version, max_nic_slots, accelerator FROM machine_runtimes WHERE machine_id = 'machine-id'`).Scan(&topologyVersion, &runtimeMaxNICSlots, &accelerator); err != nil {
 		t.Fatal(err)
 	}
-	if maxNICSlots != 8 || topologyVersion != 0 || runtimeMaxNICSlots != 0 {
-		t.Fatalf("migrated NIC capacity/topology = %d/%d/%d", maxNICSlots, topologyVersion, runtimeMaxNICSlots)
+	if maxNICSlots != 8 || topologyVersion != 0 || runtimeMaxNICSlots != 0 || accelerator != "auto" {
+		t.Fatalf("migrated NIC capacity/topology/accelerator = %d/%d/%d/%q", maxNICSlots, topologyVersion, runtimeMaxNICSlots, accelerator)
 	}
 	var defaultNetworkID string
 	if err := db.QueryRow(`SELECT network_id FROM machine_nics WHERE machine_id = 'default-machine'`).Scan(&defaultNetworkID); err != nil {
