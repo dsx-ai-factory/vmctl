@@ -33,16 +33,6 @@ variable "nico_scout_binary" {
   type = string
 }
 
-variable "nico_dpu_agent_image" {
-  type    = string
-  default = "192.168.49.250:32000/nico/forge-dpu-agent:nico-local"
-}
-
-variable "nico_dhcp_server_image" {
-  type    = string
-  default = "192.168.49.250:32000/nico/forge-dhcp-server:nico-local"
-}
-
 variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
@@ -98,15 +88,7 @@ build {
     destination = "/tmp/nico-local-defaults"
     content     = <<-ENVIRONMENT
       DPU_CONTROL_MODE='nico-dpu-agent'
-      DPU_ADMIN_CIDR='192.168.49.0/24'
-      DPU_ADMIN_GATEWAY='192.168.49.1'
       NICO_CORE_API='https://carbide-api.forge:1079'
-      NICO_CORE_DNS_ADDRESS='10.120.0.176'
-      NICO_NTP_DNS_ADDRESSES='192.168.49.203,192.168.49.204,192.168.49.205'
-      NICO_PXE_URL='http://192.168.49.201:8080'
-      NICO_DNS_ADDRESSES='192.168.49.222'
-      NICO_DPU_AGENT_IMAGE='${var.nico_dpu_agent_image}'
-      NICO_DHCP_SERVER_IMAGE='${var.nico_dhcp_server_image}'
       NVUE_USERNAME='carbide'
       NVUE_PASSWORD='nico-local-nvue'
     ENVIRONMENT
@@ -196,10 +178,16 @@ build {
         nico-dpu-agent)
           : "$${DPU_FABRIC_ADDRESS:?DPU_FABRIC_ADDRESS is required in agent mode}"
           : "$${DPU_FABRIC_PEER_IPS:?DPU_FABRIC_PEER_IPS is required in agent mode}"
+          : "$${DPU_FABRIC_GATEWAY:?DPU_FABRIC_GATEWAY is required in agent mode}"
+          : "$${DPU_ADMIN_CIDR:?DPU_ADMIN_CIDR is required in agent mode}"
+          : "$${DPU_ADMIN_GATEWAY:?DPU_ADMIN_GATEWAY is required in agent mode}"
           : "$${DPU_ADMIN_MAC:?DPU_ADMIN_MAC is required in agent mode}"
           : "$${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required in agent mode}"
           : "$${NICO_CORE_API:?NICO_CORE_API is required in agent mode}"
+          : "$${NICO_CORE_DNS_ADDRESS:?NICO_CORE_DNS_ADDRESS is required in agent mode}"
+          : "$${NICO_NTP_DNS_ADDRESSES:?NICO_NTP_DNS_ADDRESSES is required in agent mode}"
           : "$${NICO_PXE_URL:?NICO_PXE_URL is required in agent mode}"
+          : "$${NICO_PXE_DNS_ADDRESS:?NICO_PXE_DNS_ADDRESS is required in agent mode}"
           : "$${NICO_DNS_ADDRESSES:?NICO_DNS_ADDRESSES is required in agent mode}"
           : "$${NICO_DPU_AGENT_IMAGE:?NICO_DPU_AGENT_IMAGE is required in agent mode}"
           : "$${NICO_DHCP_SERVER_IMAGE:?NICO_DHCP_SERVER_IMAGE is required in agent mode}"
@@ -212,8 +200,6 @@ build {
                 >/etc/containers/registries.conf.d/vm-nico-agent.conf
               ;;
           esac
-          DPU_ADMIN_CIDR=$${DPU_ADMIN_CIDR:-192.168.49.0/24}
-          DPU_ADMIN_GATEWAY=$${DPU_ADMIN_GATEWAY:-192.168.49.1}
           rename_interface "$admin_interface" admin0
           ip link set dev admin0 up
           fabric_address=$DPU_FABRIC_ADDRESS
@@ -250,7 +236,7 @@ build {
 
       [Network]
       Address=$fabric_address
-      Gateway=10.120.0.1
+      Gateway=$DPU_FABRIC_GATEWAY
       EOF
           cat >/etc/systemd/network/01-vm-nico-admin.network <<'EOF'
       [Match]
@@ -276,9 +262,9 @@ build {
             }
           fi
           grep -q '[[:space:]]carbide-api\.forge\([[:space:]]\|$\)' /etc/hosts ||
-            printf '%s\n' '10.120.0.176 carbide-api.forge nico-api.lab.nico' >>/etc/hosts
+            printf '%s %s\n' "$NICO_CORE_DNS_ADDRESS" 'carbide-api.forge nico-api.lab.nico' >>/etc/hosts
           grep -q '[[:space:]]carbide-pxe\.forge\([[:space:]]\|$\)' /etc/hosts ||
-            printf '%s\n' '192.168.49.201 carbide-pxe.forge carbide-pxe' >>/etc/hosts
+            printf '%s %s\n' "$NICO_PXE_DNS_ADDRESS" 'carbide-pxe.forge carbide-pxe' >>/etc/hosts
           if ! grep -q '[[:space:]]carbide-ntp\.forge\([[:space:]]\|$\)' /etc/hosts; then
             for ntp_address in $(printf '%s' "$${NICO_NTP_DNS_ADDRESSES:-}" | tr ',' ' '); do
               printf '%s %s\n' "$ntp_address" carbide-ntp.forge >>/etc/hosts
@@ -298,12 +284,14 @@ build {
             DPU_CONTROL_MODE "$DPU_CONTROL_MODE" \
             DPU_ADMIN_CIDR "$DPU_ADMIN_CIDR" \
             DPU_ADMIN_GATEWAY "$DPU_ADMIN_GATEWAY" \
+            DPU_FABRIC_GATEWAY "$DPU_FABRIC_GATEWAY" \
             DPU_FABRIC_IP "$DPU_FABRIC_IP" \
             DPU_MACHINE_INTERFACE_ID "$DPU_MACHINE_INTERFACE_ID" \
             NICO_CORE_API "$NICO_CORE_API" \
             NICO_CORE_DNS_ADDRESS "$NICO_CORE_DNS_ADDRESS" \
             NICO_NTP_DNS_ADDRESSES "$NICO_NTP_DNS_ADDRESSES" \
             NICO_PXE_URL "$NICO_PXE_URL" \
+            NICO_PXE_DNS_ADDRESS "$NICO_PXE_DNS_ADDRESS" \
             NICO_DNS_ADDRESSES "$NICO_DNS_ADDRESSES" \
             NICO_DPU_AGENT_IMAGE "$NICO_DPU_AGENT_IMAGE" \
             NICO_DHCP_SERVER_IMAGE "$NICO_DHCP_SERVER_IMAGE" \
@@ -410,7 +398,6 @@ build {
       "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=nico-hardware-shim -keyout /etc/nico-hardware-shim/tls.key -out /etc/nico-hardware-shim/tls.crt",
       "sudo chmod 0600 /etc/nico-hardware-shim/tls.key",
       "sudo install -d -m 0755 /etc/containers/registries.conf.d",
-      "printf '%s\n' '[[registry]]' 'location = \"10.120.0.1:5000\"' 'insecure = true' | sudo tee /etc/containers/registries.conf.d/nico-lab.conf >/dev/null",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
       "sudo truncate -s 0 /etc/machine-id"

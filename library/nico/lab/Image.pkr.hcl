@@ -116,6 +116,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "render-template.py"
+    destination = "/tmp/nico-local-render-template"
+  }
+
+  provisioner "file" {
     source      = "detach-nico.sh"
     destination = "/tmp/nico-local-detach"
   }

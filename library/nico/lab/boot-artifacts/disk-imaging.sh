@@ -8,10 +8,22 @@ if [ -w /dev/console ]; then
   exec >/dev/console 2>&1
 fi
 
-image_url=NICO_LOCAL_IMAGE_URL
+environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}
+image_path=NICO_LOCAL_IMAGE_PATH
 image_sha=NICO_LOCAL_IMAGE_SHA256
 image_disk=/dev/vda
 convert_attempts=3
+
+. "$environment_file"
+: "${NICO_LOCAL_PXE_DPU_ORIGIN:?NICO_LOCAL_PXE_DPU_ORIGIN is required}"
+case "$NICO_LOCAL_PXE_DPU_ORIGIN" in
+  http://*|https://*) ;;
+  *) echo "NICO_LOCAL_PXE_DPU_ORIGIN must be an HTTP or HTTPS origin" >&2; exit 1 ;;
+esac
+case "$image_path" in
+  /*|'') echo "the baked DPU image path must be relative" >&2; exit 1 ;;
+esac
+image_url="${NICO_LOCAL_PXE_DPU_ORIGIN%/}/$image_path"
 
 echo "Verifying remote image $image_url"
 actual_sha=$(

@@ -108,7 +108,7 @@ build {
       "vm.cpus"       = "1"
       "vm.memory_mib" = "8192"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "test -f /run/vm-nico-local-host-ready; ip -4 -o address show dev host0 | grep -F 'inet 10.123.0.' >/dev/null"], attempts = 100, interval = "2s", timeout = "3s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", ". /etc/vm/environment; test -f /run/vm-nico-local-host-ready; ip -4 -o address show dev host0 | grep -F \"inet $${ENDPOINT_ADDRESS%/*}/\" >/dev/null"], attempts = 100, interval = "2s", timeout = "3s" } })
     }
   }
 }

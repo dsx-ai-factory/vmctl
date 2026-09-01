@@ -140,14 +140,14 @@ The DPU image pulls from `192.168.49.250:32000`. BMCs use the relay's
 registry without routing the two lab subnets on the host. NICo PXE serves the
 behavioral disk chain and ARM64 qcow-imager from direct Multus addresses.
 
-This address plan is intentionally fixed in the debug image. Runtime
-cloud-init supplies the admin and fabric NIC MACs so the control plane can find
-the correct interfaces, but the supported admin address remains
-`192.168.49.250/24` and the supported MTU remains 1500. Changing only
-`NICO_ADMIN_ADDRESS` or `NICO_NETWORK_MTU` does not rewrite NICo's site values,
-MetalLB pools, Multus attachments, DHCP, DNS, PXE, or guest defaults. A custom
-derived layer can replace the topology by updating all of those inputs
-together.
+This is the example's default address plan, not an image-level contract. The
+stack passes the complete topology through cloud-init. On first boot the
+control plane renders NICo's site values, updates the MetalLB pools, and then
+uses the same values for Multus, DHCP relay, DNS, PXE, and registry endpoints.
+The DPU, BMC, host, and ARM disk-imager images also require their addresses and
+origins from that runtime environment. To relocate the lab, update the values
+in `control-plane.vm.yaml`, `nico-bootstrap.vm.yaml`, and `vm.yaml` together;
+the image build does not need topology-specific edits.
 
 ## Security boundary
 

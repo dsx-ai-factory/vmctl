@@ -15,18 +15,21 @@ state_dir=$fixture/state
 generated_script=$fixture/disk-imaging.sh
 output=$fixture/output
 image_disk=$fixture/disk
-image_url=https://nico.test/dpu.qcow2
+image_origin=https://nico.test
+image_path=images/dpu.qcow2
+image_url=$image_origin/$image_path
 image_payload=test-image
 image_sha=$(printf '%s' "$image_payload" | sha256sum | awk '{print $1}')
 mkdir -p "$bin_dir" "$state_dir"
 
-awk -v image_url="$image_url" -v image_sha="$image_sha" -v image_disk="$image_disk" '
-  $0 == "image_url=NICO_LOCAL_IMAGE_URL" { print "image_url=" image_url; next }
+awk -v image_path="$image_path" -v image_sha="$image_sha" -v image_disk="$image_disk" '
+  $0 == "image_path=NICO_LOCAL_IMAGE_PATH" { print "image_path=" image_path; next }
   $0 == "image_sha=NICO_LOCAL_IMAGE_SHA256" { print "image_sha=" image_sha; next }
   $0 == "image_disk=/dev/vda" { print "image_disk=" image_disk; next }
   { print }
 ' "$source_script" >"$generated_script"
 chmod 0755 "$generated_script"
+printf 'NICO_LOCAL_PXE_DPU_ORIGIN=%s\n' "$image_origin" >"$fixture/environment"
 
 cat >"$bin_dir/curl" <<'EOF'
 #!/bin/sh
@@ -80,6 +83,7 @@ EOF
 chmod 0755 "$bin_dir/blockdev"
 
 PATH="$bin_dir:$PATH" TEST_STATE="$state_dir" \
+VM_NICO_ENVIRONMENT_FILE="$fixture/environment" \
   "$generated_script" >"$output" 2>&1
 
 test "$(cat "$state_dir/convert-count")" -eq 2

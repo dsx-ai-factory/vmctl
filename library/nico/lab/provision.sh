@@ -66,6 +66,8 @@ go build -trimpath -o /usr/local/libexec/nico-local-oci-append \
 cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe
 install -m 0755 /tmp/nico-local-attach \
   /usr/share/nico-local/attach-nico.sh
+install -m 0755 /tmp/nico-local-render-template \
+  /usr/local/libexec/nico-local-render-template
 install -m 0755 /tmp/nico-local-detach \
   /usr/share/nico-local/detach-nico.sh
 install -m 0755 /tmp/nico-local-seed-credentials \

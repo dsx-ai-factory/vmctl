@@ -65,8 +65,10 @@ for number in "$@"; do
     install -m 0644 "$staged/nico-hardware-shim.service" /etc/systemd/system/nico-hardware-shim.service
     install -m 0644 "$staged/vm-nico-dpu-agent.service" /etc/systemd/system/vm-nico-dpu-agent.service
     install -m 0644 "$staged/vm-nico-dhcp-server.service" /etc/systemd/system/vm-nico-dhcp-server.service
-    grep -q "^NICO_DNS_ADDRESSES=" /etc/vm/environment ||
-      printf "%s\n" "NICO_DNS_ADDRESSES=192.168.49.222" >>/etc/vm/environment
+    grep -q "^NICO_DNS_ADDRESSES=" /etc/vm/environment || {
+      echo "NICO_DNS_ADDRESSES is missing from the DPU cloud-init environment" >&2
+      exit 1
+    }
     # The reduced shim persists only its applied VLAN/VNI projection. Remove
     # the obsolete revision-database document; the simultaneously restarted
     # real agent immediately submits its complete current intent again.

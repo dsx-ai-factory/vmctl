@@ -10,6 +10,7 @@ data:
   relay.py: |
     import fcntl
     import ipaddress
+    import os
     import select
     import socket
     import struct
@@ -19,29 +20,26 @@ data:
     INTERFACE = "bmcadmin"
     ADMIN_CLIENT_MACS = {
       bytes.fromhex("020000010002"),
-      bytes.fromhex("020000010003"),
       bytes.fromhex("020000020002"),
-      bytes.fromhex("020000020003"),
       bytes.fromhex("020000030002"),
-      bytes.fromhex("020000030003"),
     }
     BLANK_DPU_CLIENT_MACS = {
       bytes.fromhex("020000010003"),
       bytes.fromhex("020000020003"),
       bytes.fromhex("020000030003"),
     }
-    ADMIN_LINK_SELECTION = ipaddress.IPv4Address("192.168.49.1").packed
-    BMC_LINK_SELECTION = ipaddress.IPv4Address("192.168.50.1").packed
+    ADMIN_LINK_SELECTION = ipaddress.IPv4Address(os.environ["NICO_LOCAL_RELAY_ADMIN_IP"]).packed
+    BMC_LINK_SELECTION = ipaddress.IPv4Address(os.environ["NICO_LOCAL_RELAY_BMC_IP"]).packed
     # Force an absolute lookup. With ndots:5, the four-dot service name would
     # otherwise try pod search suffixes first and can cache a public wildcard
     # answer when cluster DNS is temporarily unavailable.
     SERVER = (socket.gethostbyname("nico-dhcp.nico-system.svc.cluster.local."), 67)
     CLIENT_BROADCAST = ("255.255.255.255", 68)
-    REGISTRY_LISTEN = ("192.168.50.1", 32000)
-    REGISTRY_UPSTREAM = ("192.168.49.250", 32000)
-    PXE_SERVER = ipaddress.IPv4Address("192.168.49.231").packed
-    PXE_TFTP_SERVER_NAME = b"192.168.49.231"
-    PXE_HTTP_BOOT_URL = b"http://192.168.49.201:8080/public/blobs/internal/aarch64/scout.efi"
+    REGISTRY_LISTEN = (os.environ["NICO_LOCAL_REGISTRY_LISTEN_IP"], 32000)
+    REGISTRY_UPSTREAM = (os.environ["NICO_LOCAL_REGISTRY_UPSTREAM_IP"], 32000)
+    PXE_SERVER = ipaddress.IPv4Address(os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"]).packed
+    PXE_TFTP_SERVER_NAME = os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"].encode()
+    PXE_HTTP_BOOT_URL = os.environ["NICO_LOCAL_PXE_BMC_BOOT_URL"].encode()
     PXE_TFTP_BOOT_FILE = b"scout.efi"
 
     def option_end(message):
@@ -265,13 +263,26 @@ spec:
         app.kubernetes.io/name: nico-local-dhcp-relay
         app.kubernetes.io/part-of: nico-local
       annotations:
-        k8s.v1.cni.cncf.io/networks: '[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["192.168.49.1/24","192.168.50.1/24"]}]'
+        k8s.v1.cni.cncf.io/networks: '[{"name":"vm-bmc-admin","interface":"bmcadmin","ips":["@NICO_LOCAL_RELAY_ADMIN_ADDRESS@","@NICO_LOCAL_RELAY_BMC_ADDRESS@"]}]'
     spec:
       containers:
         - name: relay
-          image: NICO_DHCP_IMAGE
+          image: "@NICO_DHCP_IMAGE@"
           imagePullPolicy: IfNotPresent
           command: [sh, -c, "exec python3 /relay/relay.py 2>/dev/termination-log"]
+          env:
+            - name: NICO_LOCAL_RELAY_ADMIN_IP
+              value: "@NICO_LOCAL_RELAY_ADMIN_IP@"
+            - name: NICO_LOCAL_RELAY_BMC_IP
+              value: "@NICO_LOCAL_RELAY_BMC_IP@"
+            - name: NICO_LOCAL_REGISTRY_LISTEN_IP
+              value: "@NICO_LOCAL_REGISTRY_LISTEN_IP@"
+            - name: NICO_LOCAL_REGISTRY_UPSTREAM_IP
+              value: "@NICO_LOCAL_REGISTRY_UPSTREAM_IP@"
+            - name: NICO_LOCAL_PXE_BMC_TFTP_IP
+              value: "@NICO_LOCAL_PXE_BMC_TFTP_IP@"
+            - name: NICO_LOCAL_PXE_BMC_BOOT_URL
+              value: "@NICO_LOCAL_PXE_BMC_BOOT_URL@"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

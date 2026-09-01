@@ -29,8 +29,6 @@ reuse_images=${NICO_LOCAL_REUSE_IMAGES:-false}
 control_plane=nico-local-nico
 bootstrap_control_plane=nico-local-bootstrap
 bootstrap_stack=$example_dir/nico-bootstrap.vm.yaml
-registry=192.168.49.250:32000/nico
-bmc_registry=192.168.50.1:32000/nico
 
 [[ -x "$VM_BIN" ]] || {
   echo "repository-built vm is missing: $VM_BIN" >&2
@@ -125,13 +123,6 @@ if [[ "$reuse_images" == false ]]; then
 
   export PKR_VAR_nico_forge_root_ca=$site_root
   export PKR_VAR_nico_scout_binary=$scout_binary
-  PKR_VAR_nico_bmc_image=$(
-    "$repo_root/library/bmc/bmc-mock/image-reference.sh" "$bmc_registry"
-  )
-  export PKR_VAR_nico_bmc_image
-  export PKR_VAR_nico_dpu_agent_image="$registry/forge-dpu-agent:nico-local"
-  export PKR_VAR_nico_dhcp_server_image="$registry/forge-dhcp-server:nico-local"
-
   "$repo_root/library/bmc/build-inputs.sh"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
     -t library/bmc:latest "$repo_root/library/bmc/build"

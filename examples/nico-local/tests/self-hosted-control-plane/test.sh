@@ -76,6 +76,7 @@ for script in \
   "$images_dir/build-dpu-agent.sh" \
   "$images_dir/provision.sh" \
   "$nico_dir/configure-runtime.sh" \
+  "$nico_dir/configure-topology.sh" \
   "$nico_dir/first-boot.sh" \
   "$nico_dir/prepare-certificate-refresh.sh" \
   "$nico_dir/refresh-certificates.sh" \
@@ -168,15 +169,38 @@ grep -Fq '"$source_dir/helm-prereqs/setup.sh" -y --skip-dpf \' \
   "$nico_dir/provision.sh"
 grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
   "$nico_dir/provision.sh"
-grep -Fq -- '--metallb-config /tmp/nico-metallb-config </dev/null' \
+grep -Fq -- '--metallb-config /tmp/nico-metallb-rendered.yaml </dev/null' \
   "$nico_dir/provision.sh"
 grep -Fq -- '--core-values /tmp/nico-core-values.yaml' "$nico_dir/provision.sh"
 grep -Fq 'systemctl enable vm-nico-vault-unseal.service' "$nico_dir/provision.sh"
 grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
   "$nico_dir/provision.sh"
+grep -Fq '/usr/local/libexec/vm-nico-configure-topology' \
+  "$nico_dir/provision.sh"
 if rg_matches -n 'git clone|images-core|REST_IMAGES=|docker buildx build' \
     "$nico_dir/provision.sh"; then
   printf 'library/nico must deploy the retained payload without rebuilding it\n' >&2
+  exit 1
+fi
+
+# Routable example topology belongs in the stack environment (or the explicit
+# build seed), never in reusable image behavior.
+if rg_matches -n --pcre2 \
+    '(?<![0-9])(?:10\.|192\.168\.|172\.(?:1[6-9]|2[0-9]|3[01])\.)(?:[0-9]{1,3}\.){1,2}[0-9]{1,3}(?![0-9])' \
+    "$example_dir/bmc/Image.pkr.hcl" \
+    "$example_dir/bmc/first-boot.sh" \
+    "$example_dir/dpu/Image.pkr.hcl" \
+    "$example_dir/host/Image.pkr.hcl" \
+    "$example_dir/host/first-boot.sh" \
+    "$nico_dir/prepare-core-values.py" \
+    "$nico_dir/configure-topology.sh" \
+    "$nico_dir/metallb-config.yaml" \
+    "$lab_dir/attach-nico.sh" \
+    "$lab_dir/detach-nico.sh" \
+    "$lab_dir/build-pxe-artifacts.sh" \
+    "$lab_dir/boot-artifacts/disk-imaging.sh" \
+    "$lab_dir/k8s/dhcp-relay.yaml"; then
+  printf 'NICo image behavior contains a baked private topology address\n' >&2
   exit 1
 fi
 
@@ -335,7 +359,11 @@ for assignment in \
   'NICO_ADMIN_MAC:' \
   'NICO_FABRIC_MAC:' \
   'NICO_ADMIN_ADDRESS:' \
-  'NICO_NETWORK_MTU:'; do
+  'NICO_NETWORK_MTU:' \
+  'NICO_CONFIGURE_TOPOLOGY:' \
+  'NICO_SITE_ADMIN_PREFIX:' \
+  'NICO_SITE_PXE_VIP:' \
+  'NICO_LOCAL_PXE_BMC_BOOT_URL:'; do
   grep -Fq "$assignment" "$example_dir/control-plane.vm.yaml"
 done
 grep -Fq ': "${NICO_ADMIN_MAC:?NICO_ADMIN_MAC is required}"' \
@@ -353,6 +381,7 @@ grep -Fq 'ExecStart=/usr/local/libexec/vm-nico-configure-runtime' \
   "$nico_dir/configure-runtime.service"
 grep -Fq 'systemctl enable vm-nico-configure-runtime.service' \
   "$nico_dir/provision.sh"
+grep -Fq '"$configure_topology"' "$nico_dir/first-boot.sh"
 for image_file in "$nico_recipe" "$lab_recipe"; do
   grep -Fq "ip -d link show dev nico-vm-admin | grep -q ' bridge '" \
     "$image_file"
@@ -403,7 +432,8 @@ fi
 grep -Fq 'expected 13' "$example_dir/verify.sh"
 grep -Fq '.network.name == $network and .network.namespace_pid > 0' \
   "$example_dir/verify.sh"
-grep -Fq '10.120.0.176/24' "$lab_dir/attach-nico.sh"
+grep -Fq -- '--arg fabric "$NICO_LOCAL_API_FABRIC_ADDRESS"' \
+  "$lab_dir/attach-nico.sh"
 grep -Fq -- '--field-selector=status.phase=Failed' \
   "$lab_dir/attach-nico.sh"
 grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/run.sh"
@@ -441,8 +471,18 @@ if rg -n 'bmc-mock:nico-local(["[:space:]]|$)' \
   printf 'NICo-local uses an unversioned bmc-mock image tag\n' >&2
   exit 1
 fi
-grep -Fq 'library/bmc/bmc-mock/image-reference.sh' "$example_dir/run.sh"
-grep -Fq '192.168.49.250:32000/nico/forge-dpu-agent:nico-local' \
+expected_bmc_image=$(
+  "$repo_root/library/bmc/bmc-mock/image-reference.sh" \
+    192.168.50.1:32000/nico
+)
+test "$(grep -Fc "value: $expected_bmc_image" "$example_dir/vm.yaml")" -eq 6
+if rg -n '"vm\.boot_once"[[:space:]]*=[[:space:]]*"network"' \
+    "$example_dir/dpu-target/Image.pkr.hcl"; then
+  printf 'NICo-local DPU targets must wait for the BMC network-boot override\n' >&2
+  exit 1
+fi
+grep -Fq 'NICO_DPU_AGENT_IMAGE:' "$example_dir/vm.yaml"
+grep -Fq ': "$${NICO_DPU_AGENT_IMAGE:?NICO_DPU_AGENT_IMAGE is required in agent mode}"' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq '/api/v0/cloud-init/user-data' \
   "$example_dir/dpu/Image.pkr.hcl"
@@ -469,6 +509,12 @@ grep -Fq 'for attempt in $(seq 1 "$convert_attempts")' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq 'Image conversion failed after $convert_attempts attempts' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq ': "${NICO_LOCAL_PXE_DPU_ORIGIN:?NICO_LOCAL_PXE_DPU_ORIGIN is required}"' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'pxe_dpu_path=public/blobs/internal/dpu-image/layers/$dpu_digest/disk.qcow2' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq -- '--package=cloud-init' "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'After=cloud-final.service' "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq '"$work_dir/qcow-extra/etc/systemd/system-preset"' \
   "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq "'enable disk-imaging.service'" \
@@ -485,12 +531,33 @@ if rg_matches -n 'nico-local-pxe-Dockerfile|boot-artifacts/Dockerfile' \
 fi
 grep -Fq 'if output=\$("\$cli" "\$@" 2>&1); then' \
   "$lab_dir/seed-credentials.sh"
-grep -Fq 'REGISTRY_LISTEN = ("192.168.50.1", 32000)' \
+grep -Fq 'REGISTRY_LISTEN = (os.environ["NICO_LOCAL_REGISTRY_LISTEN_IP"], 32000)' \
   "$lab_dir/k8s/dhcp-relay.yaml"
-grep -Fq 'REGISTRY_UPSTREAM = ("192.168.49.250", 32000)' \
+grep -Fq 'REGISTRY_UPSTREAM = (os.environ["NICO_LOCAL_REGISTRY_UPSTREAM_IP"], 32000)' \
   "$lab_dir/k8s/dhcp-relay.yaml"
+grep -Fq 'PXE_SERVER = ipaddress.IPv4Address(os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"]).packed' \
+  "$lab_dir/k8s/dhcp-relay.yaml"
+grep -Fq 'PXE_HTTP_BOOT_URL = os.environ["NICO_LOCAL_PXE_BMC_BOOT_URL"].encode()' \
+  "$lab_dir/k8s/dhcp-relay.yaml"
+grep -Fq -- '--arg bmc_tftp "$NICO_LOCAL_PXE_BMC_TFTP_ADDRESS"' \
+  "$lab_dir/attach-nico.sh"
+grep -Fq 'check_attachment nico-pxe bmcadmin 192.168.50.231' \
+  "$example_dir/verify.sh"
 grep -Fq 'add: [NET_BIND_SERVICE, NET_RAW]' \
   "$lab_dir/k8s/dhcp-relay.yaml"
+admin_clients=$(sed -n '/ADMIN_CLIENT_MACS = {/,/^    }/p' \
+  "$lab_dir/k8s/dhcp-relay.yaml")
+blank_dpu_clients=$(sed -n '/BLANK_DPU_CLIENT_MACS = {/,/^    }/p' \
+  "$lab_dir/k8s/dhcp-relay.yaml")
+for number in 01 02 03; do
+  printf '%s\n' "$admin_clients" | grep -Fq "020000${number}0002"
+  if printf '%s\n' "$admin_clients" | grep -Fq "020000${number}0003"; then
+    printf 'DPU %s PXE MAC is incorrectly classified on the admin segment\n' \
+      "$number" >&2
+    exit 1
+  fi
+  printf '%s\n' "$blank_dpu_clients" | grep -Fq "020000${number}0003"
+done
 grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
 grep -Fq 'verify-firmware.sh"' "$example_dir/test.sh"
 grep -Fq 'configure-vpc.sh"' "$example_dir/test.sh"
@@ -633,6 +700,24 @@ VM_NICO_REGISTRY_TEST_COUNT="$values_test_dir/registry-attempts" \
   "$deps_dir/wait-registry.sh"
 test "$(cat "$values_test_dir/registry-attempts")" = 2
 
+set -a
+. "$nico_dir/topology.env"
+set +a
+NICO_SITE_ADMIN_PREFIX=172.20.49.0/24 \
+NICO_SITE_ADMIN_GATEWAY=172.20.49.1 \
+NICO_SITE_BMC_PREFIX=172.20.50.0/24 \
+NICO_SITE_BMC_GATEWAY=172.20.50.1 \
+NICO_SITE_FABRIC_PREFIX=172.20.120.0/24 \
+NICO_SITE_LOOPBACK_START=172.20.120.240 \
+NICO_SITE_LOOPBACK_END=172.20.120.249 \
+NICO_SITE_DHCP_VIP=172.20.49.200 \
+NICO_SITE_API_VIP=172.20.49.221 \
+NICO_SITE_DNS_VIPS=172.20.49.222,172.20.49.223 \
+NICO_SITE_PXE_VIP=172.20.49.201 \
+NICO_SITE_SSH_VIP=172.20.49.202 \
+NICO_SITE_NTP_VIPS=172.20.49.203,172.20.49.204,172.20.49.205 \
+NICO_SITE_UNBOUND_VIP=172.20.49.206 \
+NICO_SITE_UPSTREAM_DNS=9.9.9.9 \
 python3 "$nico_dir/prepare-core-values.py" \
   "$test_dir/testdata/nico-core-blank.yaml" \
   "$values_test_dir/nico-core.yaml" \
@@ -643,16 +728,72 @@ for expected in \
   'hostname: "nico-api.nico-local.test"' \
   'sitename = "nico-local-dns-lab"' \
   'allow_insecure_discovery = true' \
-  'prefix = "192.168.49.0/24"' \
-  'prefix = "192.168.50.0/24"' \
-  'metallb.universe.tf/loadBalancerIPs: "192.168.49.221"' \
-  'metallb.universe.tf/loadBalancerIPs: "192.168.49.200"' \
-  'nameservers: "192.168.49.206"' \
+  'prefix = "172.20.49.0/24"' \
+  'prefix = "172.20.50.0/24"' \
+  'site_fabric_prefixes = ["172.20.120.0/24"]' \
+  'metallb.universe.tf/loadBalancerIPs: "172.20.49.221"' \
+  'metallb.universe.tf/loadBalancerIPs: "172.20.49.200"' \
+  'nameservers: "172.20.49.206"' \
+  'forward-addr: 9.9.9.9' \
   'repository: "registry.example.test/nico/nico-unbound"' \
   'tag: "test-tag"' \
-  'addresses: ["192.168.49.203", "192.168.49.204", "192.168.49.205"]'; do
+  'addresses: ["172.20.49.203", "172.20.49.204", "172.20.49.205"]'; do
   grep -Fq "$expected" "$values_test_dir/nico-core.yaml"
 done
+
+printf '%s\n' \
+  'address: "@NICO_LOCAL_RELAY_BMC_IP@"' \
+  'image: "@NICO_DHCP_IMAGE@"' >"$values_test_dir/template.yaml"
+NICO_LOCAL_RELAY_BMC_IP=172.31.50.1 \
+NICO_DHCP_IMAGE=registry.example.test/nico/dhcp:test \
+  python3 "$lab_dir/render-template.py" \
+    "$values_test_dir/template.yaml" >"$values_test_dir/rendered.yaml"
+grep -Fq 'address: "172.31.50.1"' "$values_test_dir/rendered.yaml"
+grep -Fq 'image: "registry.example.test/nico/dhcp:test"' \
+  "$values_test_dir/rendered.yaml"
+
+topology_test_dir=$values_test_dir/topology-runtime
+mkdir -p \
+  "$topology_test_dir/source/helm-prereqs/values" \
+  "$topology_test_dir/source/helm" \
+  "$topology_test_dir/runtime"
+cp "$test_dir/testdata/nico-core-blank.yaml" \
+  "$topology_test_dir/source/helm-prereqs/values/nico-core.yaml"
+cp "$nico_dir/topology.env" "$topology_test_dir/environment"
+printf '%s\n' \
+  'NICO_CONFIGURE_TOPOLOGY=true' \
+  'NICO_SITE_ADMIN_PREFIX=172.30.49.0/24' \
+  'NICO_SITE_ADMIN_GATEWAY=172.30.49.1' \
+  >>"$topology_test_dir/environment"
+printf '%s\n' registry.example.test/nico \
+  >"$topology_test_dir/image-registry"
+printf '%s\n' test-tag >"$topology_test_dir/image-tag"
+cat >"$topology_test_dir/microk8s" <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf '%s\n' "$*" >>"$VM_NICO_TOPOLOGY_TEST_LOG"
+SCRIPT
+chmod +x "$topology_test_dir/microk8s"
+VM_NICO_ENVIRONMENT_FILE="$topology_test_dir/environment" \
+VM_NICO_PREPARE_CORE_VALUES_COMMAND="$nico_dir/prepare-core-values.py" \
+VM_NICO_METALLB_TEMPLATE="$nico_dir/metallb-config.yaml" \
+VM_NICO_MICROK8S_COMMAND="$topology_test_dir/microk8s" \
+VM_NICO_SOURCE_DIR="$topology_test_dir/source" \
+VM_NICO_TOPOLOGY_RUNTIME_DIR="$topology_test_dir/runtime" \
+VM_NICO_IMAGE_REGISTRY_FILE="$topology_test_dir/image-registry" \
+VM_NICO_IMAGE_TAG_FILE="$topology_test_dir/image-tag" \
+VM_NICO_TOPOLOGY_TEST_LOG="$topology_test_dir/microk8s.log" \
+  "$nico_dir/configure-topology.sh"
+grep -Fq 'prefix = "172.30.49.0/24"' \
+  "$topology_test_dir/runtime/nico-core-values.yaml"
+grep -Fq 'gateway = "172.30.49.1"' \
+  "$topology_test_dir/runtime/nico-core-values.yaml"
+grep -Fq '192.168.49.200-192.168.49.220' \
+  "$topology_test_dir/runtime/metallb-config.yaml"
+grep -Fq 'helm3 upgrade nico ./helm --namespace nico-system' \
+  "$topology_test_dir/microk8s.log"
+grep -Fq 'kubectl rollout restart deployment/nico-api -n nico-system' \
+  "$topology_test_dir/microk8s.log"
 
 cp "$test_dir/testdata/keycloak-production.yaml" "$values_test_dir/keycloak.yaml"
 cp "$test_dir/testdata/keycloak-setup-production.sh" "$values_test_dir/keycloak-setup.sh"

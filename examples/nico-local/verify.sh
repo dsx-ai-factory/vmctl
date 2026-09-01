@@ -69,6 +69,8 @@ proxy_pod=$(check_attachment nico-bmc-proxy bmcadmin 192.168.49.210)
 check_attachment nico-bmc-proxy bmcadmin 192.168.50.210 >/dev/null
 pxe_pod=$(check_attachment nico-pxe bmcadmin 192.168.49.231)
 check_attachment nico-pxe bmcadmin 192.168.49.201 >/dev/null
+check_attachment nico-pxe bmcadmin 192.168.50.231 >/dev/null
+check_attachment nico-pxe bmcadmin 192.168.50.201 >/dev/null
 test "$(kube get pod "$pxe_pod" -n nico-system \
   -o jsonpath='{.spec.containers[?(@.name=="nico-local-pxe-http-80")].env[?(@.name=="PXE_BIND_PORT")].value}')" = 80
 api_pod=$(check_attachment nico-api fabric 10.120.0.176)

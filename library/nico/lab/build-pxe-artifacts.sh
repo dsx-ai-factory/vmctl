@@ -68,7 +68,9 @@ fi
 install -d -m 0755 \
   "$work_dir/dpu-image" \
   "$work_dir/qcow-extra/opt/forge" \
+  "$work_dir/qcow-extra/etc/cloud/cloud.cfg.d" \
   "$work_dir/qcow-extra/etc/systemd/network" \
+  "$work_dir/qcow-extra/etc/systemd/system/disk-imaging.service.d" \
   "$work_dir/qcow-extra/etc/systemd/system-preset" \
   "$work_dir/qcow-output" \
   "$mkosi_cache"
@@ -89,15 +91,22 @@ dpu_layer="$work_dir/dpu-image/layers/$dpu_digest/disk.qcow2"
 }
 printf '%s\n' "$dpu_hash" >"$work_dir/dpu-image/top-hash"
 dpu_sha=$(sha256sum "$dpu_layer" | awk '{print $1}')
-pxe_dpu_url=${NICO_LOCAL_PXE_DPU_URL:-http://192.168.49.201:8080/public/blobs/internal/dpu-image/layers/$dpu_digest/disk.qcow2}
-awk -v image_url="$pxe_dpu_url" -v image_sha="$dpu_sha" '
-  $0 == "image_url=NICO_LOCAL_IMAGE_URL" { print "image_url=" image_url; next }
+pxe_dpu_path=public/blobs/internal/dpu-image/layers/$dpu_digest/disk.qcow2
+awk -v image_path="$pxe_dpu_path" -v image_sha="$dpu_sha" '
+  $0 == "image_path=NICO_LOCAL_IMAGE_PATH" { print "image_path=" image_path; next }
   $0 == "image_sha=NICO_LOCAL_IMAGE_SHA256" { print "image_sha=" image_sha; next }
   { print }
 ' "$asset_root/disk-imaging.sh" >"$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
 chmod 0755 "$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
 install -m 0644 "$asset_root/dhcp.network" \
   "$work_dir/qcow-extra/etc/systemd/network/dhcp.network"
+printf '%s\n' 'network: {config: disabled}' \
+  >"$work_dir/qcow-extra/etc/cloud/cloud.cfg.d/99-disable-network-config.cfg"
+cat >"$work_dir/qcow-extra/etc/systemd/system/disk-imaging.service.d/10-cloud-init.conf" <<'EOF'
+[Unit]
+Wants=cloud-final.service
+After=cloud-final.service
+EOF
 printf '%s\n' 'enable disk-imaging.service' \
   >"$work_dir/qcow-extra/etc/systemd/system-preset/00-nico-local-disk-imaging.preset"
 
@@ -139,6 +148,7 @@ docker run --rm --privileged \
       --profile qcow-imager-aarch64 \
       --output-dir=/work/qcow-output \
       --package-cache-directory=/cache \
+      --package=cloud-init \
       --package=qemu-block-extra \
       --extra-tree=/work/qcow-extra \
       build
