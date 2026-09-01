@@ -71,7 +71,8 @@ SPDX-License-Identifier: Apache-2.0
   `-f` immediately terminates running or frozen targets before removing them.
 - `vm run` is detached. The parser recognizes `--attach`, but the current
   runtime rejects it with an unsupported diagnostic before mutation; there is
-  no foreground console contract.
+  no run-time foreground attachment contract. A running machine has the
+  separate `vm machine console <machine>` attachment command.
 - `vm shell <machine>` opens an interactive shell over a host-private transport
   and must not require the caller to know the guest IP address. Supplying a
   `--` followed by a command and its arguments after the machine, for example
@@ -82,6 +83,18 @@ SPDX-License-Identifier: Apache-2.0
 - `vm logs <machine>` prints the managed guest serial-console log;
   `vm logs --follow <machine>` follows appended output. QEMU replaces the log
   at each boot inside the validated owner-only runtime directory.
+- `vm machine console <machine>` connects the user's terminal to the running
+  machine's bidirectional serial console. When both input and output are
+  terminals, it uses an alternate-screen TUI with a centered, responsive
+  terminal-emulator panel and a fixed one-row metadata bar. The bar identifies
+  the machine and displays the local escape commands while guest VT sequences
+  remain confined to the panel. The TUI restores the prior terminal mode on
+  every exit path. Non-terminal streams retain direct byte forwarding.
+  OpenSSH-style escapes are recognized only at the beginning of a line: `~.`
+  disconnects, `~~` sends a literal `~`, and `~?` shows local help. The live
+  console does not replay earlier boot output; `vm logs` remains the durable
+  history interface. Machines started by an older runtime must be restarted
+  once to create the managed console socket.
 - Each machine has a stable, non-reserved AF_VSOCK CID. QEMU exposes
   `vhost-vsock-pci`; `vm shell` runs the system SSH client through `vm`'s own
   AF_VSOCK proxy and manages its private key. Guest host keys are ephemeral:

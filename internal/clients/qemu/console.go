@@ -4,9 +4,11 @@
 package qemu
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 
@@ -14,6 +16,7 @@ import (
 )
 
 const serialLogName = "serial.log"
+const serialSocketName = "console.sock"
 
 // OpenSerial opens the managed guest serial log relative to a validated
 // owner-only runtime directory. O_NOFOLLOW prevents replacement with a
@@ -55,6 +58,42 @@ func (c *Live) OpenSerial(target Target) (io.ReadCloser, error) {
 		return nil, errors.Join(primary, file.Close())
 	}
 	return file, nil
+}
+
+// ConnectSerial opens the managed two-way guest serial console after
+// validating its owner-only runtime directory and socket type.
+func (c *Live) ConnectSerial(ctx context.Context, target Target) (io.ReadWriteCloser, error) {
+	directory, directoryPath, err := c.openExistingMachineRuntimeDirectory(target.ID)
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(directoryPath, serialSocketName)
+	found, exists, typeErr := runtimePathTypeAt(int(directory.Fd()), serialSocketName)
+	if typeErr != nil {
+		primary := &PathError{Operation: PathOpenRuntimeArtifact, Artifact: "serial console socket", Path: path, Cause: typeErr}
+		return nil, errors.Join(primary, directory.Close())
+	}
+	if !exists {
+		primary := &PathError{Operation: PathOpenRuntimeArtifact, Artifact: "serial console socket", Path: path, Cause: os.ErrNotExist}
+		return nil, errors.Join(primary, directory.Close())
+	}
+	if found != "socket" {
+		primary := &PathError{
+			Operation: PathOpenRuntimeArtifact, Artifact: "serial console socket", Path: path,
+			Reason: fmt.Sprintf("expected a socket; found %s", found), Cause: ErrUnsafeRuntimeDirectory,
+		}
+		return nil, errors.Join(primary, directory.Close())
+	}
+	connection, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		primary := &PathError{Operation: PathOpenRuntimeArtifact, Artifact: "serial console socket", Path: path, Cause: err}
+		return nil, errors.Join(primary, directory.Close())
+	}
+	if err := directory.Close(); err != nil {
+		primary := &PathError{Operation: PathOpenRuntimeArtifact, Artifact: "serial console socket", Path: path, Cause: err}
+		return nil, errors.Join(primary, connection.Close())
+	}
+	return connection, nil
 }
 
 func fileType(info os.FileInfo) string {

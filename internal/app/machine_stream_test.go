@@ -14,6 +14,13 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
+type testConsoleConnection struct {
+	io.Reader
+	io.Writer
+}
+
+func (testConsoleConnection) Close() error { return nil }
+
 func TestMachineLogsReturnsResolvedConsoleStream(t *testing.T) {
 	console := io.NopCloser(strings.NewReader("booted\n"))
 	service := NewMachineService(MachineServiceConfig{
@@ -33,6 +40,55 @@ func TestMachineLogsReturnsResolvedConsoleStream(t *testing.T) {
 	}
 	if response.Machine.Name != "node" || response.Console != console {
 		t.Fatalf("response = %#v", response)
+	}
+}
+
+func TestMachineConsoleReturnsResolvedInteractiveConnection(t *testing.T) {
+	connection := testConsoleConnection{Reader: strings.NewReader("login: "), Writer: io.Discard}
+	var actions []string
+	service := NewMachineService(MachineServiceConfig{
+		Reconcile: func(context.Context) error {
+			actions = append(actions, "reconcile")
+			return nil
+		},
+		ResolveMachine: func(_ context.Context, target string) (domain.Machine, error) {
+			actions = append(actions, "resolve "+target)
+			return domain.Machine{ID: "machine-id", Name: target, State: domain.MachineRunning}, nil
+		},
+		ConnectConsole: func(_ context.Context, machine domain.Machine) (io.ReadWriteCloser, error) {
+			actions = append(actions, "connect "+machine.Name)
+			return connection, nil
+		},
+	})
+	response, err := service.Console(t.Context(), MachineTargetRequest{Target: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Machine.Name != "node" || response.Connection != connection {
+		t.Fatalf("response = %#v", response)
+	}
+	if !reflect.DeepEqual(actions, []string{"reconcile", "resolve node", "connect node"}) {
+		t.Fatalf("actions = %#v", actions)
+	}
+}
+
+func TestMachineConsoleRejectsStoppedMachineBeforeConnecting(t *testing.T) {
+	connected := false
+	service := NewMachineService(MachineServiceConfig{
+		ResolveMachine: func(context.Context, string) (domain.Machine, error) {
+			return domain.Machine{Name: "node", State: domain.MachineStopped}, nil
+		},
+		ConnectConsole: func(context.Context, domain.Machine) (io.ReadWriteCloser, error) {
+			connected = true
+			return nil, nil
+		},
+	})
+	_, err := service.Console(t.Context(), MachineTargetRequest{Target: "node"})
+	if err == nil || err.Error() != "machine interactive console is unavailable\n  machine: node\n  current state: stopped\n  required state: running\n  hint: run 'vm start node' first" {
+		t.Fatalf("Console() error = %v", err)
+	}
+	if connected {
+		t.Fatal("Console() connected to a stopped machine")
 	}
 }
 

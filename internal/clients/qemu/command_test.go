@@ -17,7 +17,7 @@ func TestCommandBuildsHardwareAndCloudInitContract(t *testing.T) {
 		SMBIOSManufacturer: "Nvidia", SMBIOSProduct: "BlueField-3 DPU", SMBIOSSerial: "MT020000010003", NICModel: "e1000", Firmware: "/firmware/aavmf.fd", CPUs: 2, MemoryMiB: 1024,
 		WaitForCloudInit: true, NICs: []NIC{{Tap: "vmttest"}},
 	}
-	runtime := Runtime{PIDFile: "/run/qemu.pid", QMPPath: "/run/qmp.sock", LogPath: "/run/qemu.log", SerialPath: "/run/serial.log"}
+	runtime := Runtime{PIDFile: "/run/qemu.pid", QMPPath: "/run/qmp.sock", LogPath: "/run/qemu.log", SerialPath: "/run/serial.log", ConsolePath: "/run/console.sock"}
 	executable, args, err := commandForHost(request, runtime, "amd64")
 	if err != nil {
 		t.Fatal(err)
@@ -26,7 +26,7 @@ func TestCommandBuildsHardwareAndCloudInitContract(t *testing.T) {
 		t.Fatalf("executable = %q", executable)
 	}
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"virt,accel=tcg", "-cpu max", "-smbios type=1,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-smbios type=2,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-bios /firmware/aavmf.fd", "e1000,addr=0x3", "file,id=serial-console,path=/run/serial.log", "chardev:serial-console"} {
+	for _, want := range []string{"virt,accel=tcg", "-cpu max", "-smbios type=1,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-smbios type=2,manufacturer=Nvidia,product=BlueField-3 DPU,serial=MT020000010003", "-bios /firmware/aavmf.fd", "e1000,addr=0x3", "socket,id=serial-console,path=/run/console.sock,server=on,wait=off,logfile=/run/serial.log,logappend=on", "chardev:serial-console"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}
