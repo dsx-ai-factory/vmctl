@@ -312,11 +312,6 @@ check-nico-local:
     bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/self-hosted-control-plane/test.sh"
 
-# Verify the pinned bmc-mock patch and its focused upstream regressions.
-[group("test")]
-test-bmc-mock-source:
-    sh "{{ justfile_directory() }}/library/bmc/bmc-mock/test.sh"
-
 # Run every host-safe test, then direct-host functional acceptance.
 [group("test")]
 test-full: test

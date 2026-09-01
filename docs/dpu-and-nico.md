@@ -110,9 +110,9 @@ a derived deployment is permitted but outside this acceptance boundary.
 
 The independent reusable `library/bmc` guest layer installs `bmc-mock` service
 packaging, owns its full upstream commit/archive pin and downstream firmware
-patch, and installs the image-only `vm-bmc-virsh` Go shim. The patch adds four
-generated-machine firmware options and makes failed libvirt reconciliation
-visible to the originating Redfish mutation. The shim implements the bounded
+patch, and installs the image-only `vm-bmc-virsh` Go shim. The patch adds only
+four generated-machine firmware options and retains `bmc-mock`'s existing
+Redfish and libvirt implementation. The shim implements the bounded
 power verbs plus the `dumpxml --inactive` and `define` boot-order sequence used
 for `Pxe` and `UefiHttp` one-shot overrides. It never sends a target identity.
 The `vm daemon` process derives the only authorized target from the caller's

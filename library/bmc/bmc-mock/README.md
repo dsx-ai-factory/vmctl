@@ -14,22 +14,16 @@ used by the reusable BMC image:
   immutable GitHub archive URL, the archive SHA-256 digest, and a downstream
   revision used to invalidate patched image tags.
 - [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) is the
-  complete readable source change. It adds four generated-machine CLI options,
-  makes failed libvirt state reconciliation fail the originating Redfish
-  mutation, and includes focused regressions for both behaviors.
+  complete readable source change. It adds four generated-machine CLI options
+  and a regression test for the Redfish firmware inventory.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
   applies the patch with fuzz disabled, and builds the OCI image from that
   exact workspace.
-- [`test.sh`](test.sh) performs the same archive and zero-fuzz patch checks and
-  runs the focused Rust firmware-inventory and state-reconciliation
-  regressions.
 
 The pinned upstream source can be read directly at
 [`cefabca687c50384d52161eea744349b947fb7ba`](https://github.com/NVIDIA/infra-controller/tree/cefabca687c50384d52161eea744349b947fb7ba/crates/bmc-mock).
 The patch uses `DpuFirmwareVersions`, which already exists in upstream
-`bmc-mock`; it does not replace the simulator. The downstream libvirt change
-only makes an unapplied state mutation observable to its Redfish caller so the
-controller can retry it.
+`bmc-mock`; it does not replace the simulator or alter its libvirt backend.
 
 The added options are:
 
@@ -52,9 +46,3 @@ in `source.env`, rebasing the patch onto that snapshot, and running the patched
 Rust regression tests. Changing the patch without changing the pin requires a
 downstream revision bump. An archive or source mismatch fails instead of
 silently building a different `bmc-mock`.
-
-Run the source regressions with:
-
-```sh
-just test-bmc-mock-source
-```
