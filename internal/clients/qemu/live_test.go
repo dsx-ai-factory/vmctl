@@ -290,6 +290,54 @@ func TestObserveRejectsReusedSavedPID(t *testing.T) {
 	}
 }
 
+func TestObserveUsesSavedIdentityAfterPIDFileDisappears(t *testing.T) {
+	identity := runtimeprocess.Identity{PID: 4242, StartTime: 77, HostBootID: "host-boot"}
+	client := &Live{
+		Process: fixedProcess{alive: false},
+		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
+			return runtimeprocess.Identity{}, false, nil
+		},
+		InspectIdentity: func(int) (runtimeprocess.Identity, error) {
+			return identity, nil
+		},
+	}
+	observation, err := client.Observe(t.Context(), Target{Runtime: Runtime{
+		PIDFile: "/runtime/qemu.pid", PID: identity.PID, ProcessStartTime: identity.StartTime, HostBootID: identity.HostBootID,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observation.State != RuntimeRunning {
+		t.Fatalf("Observe() state = %s, want running", observation.State)
+	}
+}
+
+func TestKillWaitsForSavedIdentityAfterPIDFileDisappears(t *testing.T) {
+	identity := runtimeprocess.Identity{PID: 4242, StartTime: 77, HostBootID: "host-boot"}
+	monitor := &recordingControlMonitor{}
+	client := &Live{
+		Monitor: monitor, Process: fixedProcess{alive: false},
+		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
+			return runtimeprocess.Identity{}, false, nil
+		},
+		InspectIdentity: func(int) (runtimeprocess.Identity, error) {
+			return identity, nil
+		},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	err := client.Kill(ctx, Target{Runtime: Runtime{
+		PIDFile: "/runtime/qemu.pid", PID: identity.PID, ProcessStartTime: identity.StartTime, HostBootID: identity.HostBootID,
+		QMPPath: "/runtime/qmp.sock",
+	}})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Kill() error = %v, want context deadline exceeded", err)
+	}
+	if len(monitor.commands) != 1 || monitor.commands[0] != "quit" {
+		t.Fatalf("QMP commands = %#v, want [quit]", monitor.commands)
+	}
+}
+
 func TestObserveDebugLogsSavedAndObservedRuntimeIdentities(t *testing.T) {
 	var output bytes.Buffer
 	logger, err := logging.New(&output, logging.LevelDebug)
