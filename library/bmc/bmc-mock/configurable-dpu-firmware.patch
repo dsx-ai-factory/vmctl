@@ -5,7 +5,7 @@ index 0e73a1f..53dbe64 100644
 @@ -105,6 +105,34 @@ pub(super) struct Args {
      )]
      pub(super) dpu_index: Option<usize>,
- 
+
 +    #[clap(
 +        long,
 +        requires = "hardware_profile",
@@ -129,7 +129,7 @@ index 50d52ae..28aeb71 100644
      match machine_role {
          MachineRole::Host => MachineInfo::Host(HostMachineInfo::new(
 @@ -490,8 +512,22 @@ mod tests {
- 
+
      #[test]
      fn host_and_dpu_endpoints_share_deterministic_dpu_identity() {
 -        let host = generated_machine_info(MachineRole::Host, HardwareType::WiwynnGB200Nvl, 2, 0, 3);
@@ -234,76 +234,60 @@ index 1b4b1fd..7fc98fc 100644
 diff --git a/crates/bmc-mock/src/lib.rs b/crates/bmc-mock/src/lib.rs
 --- a/crates/bmc-mock/src/lib.rs
 +++ b/crates/bmc-mock/src/lib.rs
-@@ -225,6 +225,10 @@ pub trait Callbacks: std::fmt::Debug + Send + Sync {
+@@ -225,6 +225,11 @@
      }
- 
+
      fn state_refresh_indication(&self);
 +
-+    fn take_state_refresh_error(&self) -> Option<String> {
-+        None
++    fn try_state_refresh_indication(&self) -> Result<(), String> {
++        self.state_refresh_indication();
++        Ok(())
 +    }
  }
- 
  pub trait HostnameQuerying: std::fmt::Debug + Send + Sync {
 diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
 --- a/crates/bmc-mock/src/libvirt.rs
 +++ b/crates/bmc-mock/src/libvirt.rs
-@@ -52,6 +52,7 @@ pub struct LibvirtCallbacks {
-     restore_boot_after_power_on: Mutex<bool>,
-     system_state: OnceLock<Weak<SystemState>>,
-     applied_state: Mutex<AppliedState>,
-+    state_refresh_error: Mutex<Option<String>>,
- }
- 
- #[derive(Clone, Debug, Default, Eq, PartialEq)]
-@@ -67,6 +68,7 @@ impl LibvirtCallbacks {
-             restore_boot_after_power_on: Mutex::new(false),
-             system_state: OnceLock::new(),
-             applied_state: Mutex::new(AppliedState::default()),
-+            state_refresh_error: Mutex::new(None),
-         }
+@@ -360,21 +360,7 @@
      }
- 
-@@ -361,6 +363,8 @@ impl Callbacks for LibvirtCallbacks {
- 
+
      fn state_refresh_indication(&self) {
-         let Some(system_state) = self.system_state.get().and_then(Weak::upgrade) else {
-+            *self.state_refresh_error.lock().unwrap() =
-+                Some("libvirt backend is not bound to BMC mock state".to_string());
-             tracing::error!(
-                 domain = %self.config.domain,
-                 "libvirt backend is not bound to BMC mock state",
-@@ -368,13 +372,17 @@ impl Callbacks for LibvirtCallbacks {
-             return;
-         };
-         let Some(controlled_system) = system_state.controlled_system() else {
-+            *self.state_refresh_error.lock().unwrap() =
-+                Some("BMC mock state has no controlled ComputerSystem".to_string());
-             tracing::error!(
-                 domain = %self.config.domain,
-                 "BMC mock state has no controlled ComputerSystem",
-             );
-             return;
-         };
+-        let Some(system_state) = self.system_state.get().and_then(Weak::upgrade) else {
+-            tracing::error!(
+-                domain = %self.config.domain,
+-                "libvirt backend is not bound to BMC mock state",
+-            );
+-            return;
+-        };
+-        let Some(controlled_system) = system_state.controlled_system() else {
+-            tracing::error!(
+-                domain = %self.config.domain,
+-                "BMC mock state has no controlled ComputerSystem",
+-            );
+-            return;
+-        };
 -        if let Err(error) = self.reconcile_state(AppliedState::from(controlled_system)) {
-+        let result = self.reconcile_state(AppliedState::from(controlled_system));
-+        *self.state_refresh_error.lock().unwrap() = result.as_ref().err().cloned();
-+        if let Err(error) = result {
++        if let Err(error) = self.try_state_refresh_indication() {
              tracing::error!(
                  domain = %self.config.domain,
                  error = %error,
-@@ -382,6 +390,10 @@ impl Callbacks for LibvirtCallbacks {
+@@ -382,6 +368,16 @@
              );
          }
      }
 +
-+    fn take_state_refresh_error(&self) -> Option<String> {
-+        self.state_refresh_error.lock().unwrap().take()
++    fn try_state_refresh_indication(&self) -> Result<(), String> {
++        let Some(system_state) = self.system_state.get().and_then(Weak::upgrade) else {
++            return Err("libvirt backend is not bound to BMC mock state".to_string());
++        };
++        let Some(controlled_system) = system_state.controlled_system() else {
++            return Err("BMC mock state has no controlled ComputerSystem".to_string());
++        };
++        self.reconcile_state(AppliedState::from(controlled_system))
 +    }
  }
- 
  fn set_boot_order_xml(xml: &str, devices: &[&str]) -> Result<String, String> {
-@@ -616,6 +628,7 @@ mod tests {
+@@ -616,6 +612,7 @@
          let directory = tempfile::tempdir().unwrap();
          let virsh_path = directory.path().join("virsh");
          let log_path = directory.path().join("virsh.log");
@@ -311,7 +295,7 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
          let defined_xml_path = directory.path().join("defined.xml");
          let attached_xml_path = directory.path().join("attached.xml");
          let script = format!(
-@@ -625,11 +638,15 @@ case "$3" in
+@@ -625,11 +622,15 @@
    domstate) printf 'shut off\n' ;;
    dumpxml) printf '<domain><os><type>hvm</type><boot dev="hd"/></os><devices/></domain>\n' ;;
    domblklist) printf 'Type Device Target Source\nnetwork cdrom sdb http://example/old.iso\n' ;;
@@ -328,7 +312,7 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
              defined_xml_path.display(),
              attached_xml_path.display(),
          );
-@@ -727,5 +744,20 @@ esac
+@@ -727,5 +728,20 @@
          let defined_xml = fs::read_to_string(defined_xml_path).unwrap();
          assert!(defined_xml.contains("<boot dev=\"hd\"/>"));
          assert!(!defined_xml.contains("<boot dev=\"cdrom\"/>"));
@@ -352,11 +336,12 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
 diff --git a/crates/bmc-mock/src/middleware_router.rs b/crates/bmc-mock/src/middleware_router.rs
 --- a/crates/bmc-mock/src/middleware_router.rs
 +++ b/crates/bmc-mock/src/middleware_router.rs
-@@ -87,6 +87,15 @@ async fn process(State(mut state): State<Middleware>, request: Request<Body>) -> Response {
+@@ -86,7 +86,15 @@
+         );
      }
      if !is_safe && response.status().is_success() {
-         state.callbacks.state_refresh_indication();
-+        if let Some(error) = state.callbacks.take_state_refresh_error() {
+-        state.callbacks.state_refresh_indication();
++        if let Err(error) = state.callbacks.try_state_refresh_indication() {
 +            tracing::error!(
 +                method = %method,
 +                path,

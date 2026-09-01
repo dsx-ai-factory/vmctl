@@ -57,3 +57,9 @@ in `source.env`, rebasing the patch onto that snapshot, and running the patched
 Rust regression tests. Changing the patch without changing the pin requires a
 downstream revision bump. An archive or source mismatch fails instead of
 silently building a different `bmc-mock`.
+
+Run the source regressions with:
+
+```sh
+just test-bmc-mock-source
+```
