@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"os"
 	"strings"
@@ -70,6 +71,15 @@ func TestRunConsoleSessionCancellationUnblocksTerminalInput(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("runConsoleSession() did not unblock terminal input after cancellation")
+	}
+}
+
+func TestConsolePollFDRejectsDescriptorOutsidePollRange(t *testing.T) {
+	fd := uintptr(math.MaxInt32) + 1
+	_, err := consolePollFD(fd)
+	want := "console terminal file descriptor 2147483648 exceeds poll limit 2147483647"
+	if err == nil || err.Error() != want {
+		t.Fatalf("consolePollFD(%d) error = %q, want %q", fd, err, want)
 	}
 }
 

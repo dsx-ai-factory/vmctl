@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"sync"
 
@@ -124,7 +125,7 @@ func consoleTransferError(err error, closing bool) error {
 type pollingConsoleReader struct {
 	ctx    context.Context
 	source io.Reader
-	fd     int
+	fd     uintptr
 }
 
 func contextConsoleInput(ctx context.Context, input io.Reader) io.Reader {
@@ -132,15 +133,19 @@ func contextConsoleInput(ctx context.Context, input io.Reader) io.Reader {
 	if !ok {
 		return input
 	}
-	return pollingConsoleReader{ctx: ctx, source: input, fd: int(file.Fd())}
+	return pollingConsoleReader{ctx: ctx, source: input, fd: file.Fd()}
 }
 
 func (r pollingConsoleReader) Read(buffer []byte) (int, error) {
+	pollFD, err := consolePollFD(r.fd)
+	if err != nil {
+		return 0, err
+	}
 	for {
 		if err := r.ctx.Err(); err != nil {
 			return 0, err
 		}
-		descriptors := []unix.PollFd{{Fd: int32(r.fd), Events: unix.POLLIN}}
+		descriptors := []unix.PollFd{{Fd: pollFD, Events: unix.POLLIN}}
 		ready, err := unix.Poll(descriptors, 100)
 		if errors.Is(err, unix.EINTR) {
 			continue
@@ -156,6 +161,13 @@ func (r pollingConsoleReader) Read(buffer []byte) (int, error) {
 		}
 		return r.source.Read(buffer)
 	}
+}
+
+func consolePollFD(fd uintptr) (int32, error) {
+	if fd > math.MaxInt32 {
+		return -1, fmt.Errorf("console terminal file descriptor %d exceeds poll limit %d", fd, math.MaxInt32)
+	}
+	return int32(fd), nil // #nosec G115 -- the range check above guarantees this conversion
 }
 
 func copyConsoleInput(input io.Reader, output io.Writer, notices io.Writer) error {
