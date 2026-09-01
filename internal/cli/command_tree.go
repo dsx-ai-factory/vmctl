@@ -283,6 +283,15 @@ func (c *CLI) shellCommand() *urfavecli.Command {
 	}
 }
 
+func (c *CLI) machineCommand() *urfavecli.Command {
+	return &urfavecli.Command{
+		Name: "machine", Usage: "interact with machines", OnUsageError: frameworkUsageError,
+		Commands: []*urfavecli.Command{
+			leaf("console", "attach to a machine serial console", "<machine>", c.machineConsole),
+		},
+	}
+}
+
 func (c *CLI) healthCommand() *urfavecli.Command {
 	return commandLeaf("health", "actively check machine health", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
 		return c.health(ctx, command.Args().Slice(), healthOptions{
@@ -331,6 +340,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(c.lifecycleCommand("kill", "force-stop a running or frozen machine")),
 		c.daemonActions(c.lifecycleCommand("freeze", "freeze a running machine")),
 		c.daemonActions(c.lifecycleCommand("unfreeze", "resume a frozen machine")),
+		c.daemonActions(c.machineCommand()),
 		c.shellCommand(),
 		c.daemonActions(commandLeaf("logs", "show a machine serial console", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.logs(ctx, command.Args().Slice(), command.Bool("follow"))

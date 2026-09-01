@@ -119,6 +119,7 @@ func (c *Client) PlanStart(ctx context.Context, request qemu.StartRequest) (qemu
 		Accelerator: request.Accelerator,
 		PIDFile:     filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
 		LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
+		ConsolePath: filepath.Join(directory, "console.sock"),
 	}
 	if qemu.SupportsNetworkHotplug(request) {
 		runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion
@@ -193,7 +194,8 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 			ProcessStartTime: c.nextStart, HostBootID: "dry-run-host-boot",
 			QMPPath: filepath.Join(directory, "qmp.sock"),
 			LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
-			BootID: fmt.Sprintf("dry-boot-%d", c.nextBoot),
+			ConsolePath: filepath.Join(directory, "console.sock"),
+			BootID:      fmt.Sprintf("dry-boot-%d", c.nextBoot),
 		}
 		if qemu.SupportsNetworkHotplug(request) {
 			runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion

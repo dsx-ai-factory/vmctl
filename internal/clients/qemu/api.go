@@ -145,6 +145,7 @@ type Runtime struct {
 	BootID                 string
 	GuestAgentPath         string
 	SerialPath             string
+	ConsolePath            string
 	NetworkTopologyVersion int
 	MaxNICSlots            int
 }

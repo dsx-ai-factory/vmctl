@@ -42,6 +42,13 @@ check_markdown_header() {
     && [[ "$(line "$file" 4)" == '-->' ]]
 }
 
+check_skill_header() {
+  local file=$1
+  [[ "$(line "$file" 1)" == '---' ]] \
+    && [[ "$(line "$file" 2)" == "# $COPYRIGHT" ]] \
+    && [[ "$(line "$file" 3)" == "# $LICENSE_ID" ]]
+}
+
 check_sql_header() {
   local file=$1
   [[ "$(line "$file" 1)" == "-- $COPYRIGHT" ]] \
@@ -69,6 +76,9 @@ while IFS= read -r -d '' file; do
   case "$file" in
     *.go)
       check_slash_header "$file" || { report_missing "$file"; status=1; }
+      ;;
+    */SKILL.md)
+      check_skill_header "$file" || { report_missing "$file"; status=1; }
       ;;
     *.md)
       check_markdown_header "$file" || { report_missing "$file"; status=1; }

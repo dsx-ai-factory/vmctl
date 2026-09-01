@@ -98,6 +98,7 @@ func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 		Accelerator: request.Accelerator,
 		PIDFile:     filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
 		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
+		ConsolePath: filepath.Join(directoryPath, serialSocketName),
 	}
 	if SupportsNetworkHotplug(request) {
 		runtime.NetworkTopologyVersion = NetworkTopologyVersion
@@ -347,7 +348,7 @@ func removeStartArtifacts(ctx context.Context, directory *os.File, directoryPath
 	artifacts := []struct {
 		artifact string
 		name     string
-	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}}
+	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}, {"serial console socket", serialSocketName}}
 	if guestAgent {
 		artifacts = append(artifacts, struct {
 			artifact string

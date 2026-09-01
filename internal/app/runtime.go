@@ -122,21 +122,22 @@ type DaemonServiceFactory func(Scope) DaemonService
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
-	Backend           backend.VM
-	Console           backend.ConsoleOpener
-	Disk              lifecycle.MachineDisk
-	Network           NetworkRuntimeFactory
-	Reconciler        ReconcilerFactory
-	Readiness         ReadinessFactory
-	Health            HealthFactory
-	Shell             ShellFactory
-	ImageBuilder      vmimage.Builder
-	PairEndpoints     DiscoverPairEndpoints
-	PairEndpointCheck pairing.EndpointAvailabilityChecker
-	Host              HostServiceFactory
-	Daemon            DaemonServiceFactory
-	DialVsock         DialVsock
-	HostArchitecture  string
+	Backend            backend.VM
+	Console            backend.ConsoleOpener
+	InteractiveConsole backend.ConsoleConnector
+	Disk               lifecycle.MachineDisk
+	Network            NetworkRuntimeFactory
+	Reconciler         ReconcilerFactory
+	Readiness          ReadinessFactory
+	Health             HealthFactory
+	Shell              ShellFactory
+	ImageBuilder       vmimage.Builder
+	PairEndpoints      DiscoverPairEndpoints
+	PairEndpointCheck  pairing.EndpointAvailabilityChecker
+	Host               HostServiceFactory
+	Daemon             DaemonServiceFactory
+	DialVsock          DialVsock
+	HostArchitecture   string
 	// AllowReadinessWithoutProbe records that the injected readiness adapter
 	// can wait without a declarative guest probe.
 	AllowReadinessWithoutProbe bool
@@ -215,6 +216,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		} else if console, ok := dependencies.Backend.(backend.ConsoleOpener); ok {
 			openConsole = console.OpenConsole
 		}
+		var connectConsole ConnectResolvedMachineConsole
+		if dependencies.InteractiveConsole != nil {
+			connectConsole = dependencies.InteractiveConsole.ConnectConsole
+		} else if console, ok := dependencies.Backend.(backend.ConsoleConnector); ok {
+			connectConsole = console.ConnectConsole
+		}
 		var prepareShell PrepareResolvedMachineShell
 		if dependencies.Shell != nil {
 			prepareShell = dependencies.Shell(store)
@@ -242,6 +249,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			WaitReady:                  waitReady,
 			ObserveHealth:              observeHealth,
 			OpenConsole:                openConsole,
+			ConnectConsole:             connectConsole,
 			PrepareShell:               prepareShell,
 			AttachNetworkResolved:      resourceService.AttachNetwork,
 			DetachNetworkResolved:      resourceService.DetachNetwork,

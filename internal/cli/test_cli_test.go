@@ -37,27 +37,28 @@ import (
 
 type testCLI struct {
 	*CLI
-	Store             *state.Store
-	Backend           backend.VM
-	Console           backend.ConsoleOpener
-	Network           vmnetwork.Manager
-	NetworkExports    vmnetwork.ExportManager
-	NetworkLinks      vmnetwork.LinkManager
-	Builder           vmimage.Builder
-	Disk              lifecycle.MachineDisk
-	Dialer            readiness.Dialer
-	Ready             ReadyWaiter
-	Probes            ProbeRunner
-	ShellSSH          toolssh.Client
-	Reconciler        RuntimeReconciler
-	PairRuntime       pairing.Runtime
-	PairEndpoints     pairing.EndpointDiscoverer
-	PairEndpointCheck pairing.EndpointAvailabilityChecker
-	HostSetup         HostSetupManager
-	HostReadiness     HostReadinessInspector
-	DaemonSetup       UserDaemonSetupManager
-	DaemonServer      UserDaemonServer
-	HostArchitecture  string
+	Store              *state.Store
+	Backend            backend.VM
+	Console            backend.ConsoleOpener
+	InteractiveConsole backend.ConsoleConnector
+	Network            vmnetwork.Manager
+	NetworkExports     vmnetwork.ExportManager
+	NetworkLinks       vmnetwork.LinkManager
+	Builder            vmimage.Builder
+	Disk               lifecycle.MachineDisk
+	Dialer             readiness.Dialer
+	Ready              ReadyWaiter
+	Probes             ProbeRunner
+	ShellSSH           toolssh.Client
+	Reconciler         RuntimeReconciler
+	PairRuntime        pairing.Runtime
+	PairEndpoints      pairing.EndpointDiscoverer
+	PairEndpointCheck  pairing.EndpointAvailabilityChecker
+	HostSetup          HostSetupManager
+	HostReadiness      HostReadinessInspector
+	DaemonSetup        UserDaemonSetupManager
+	DaemonServer       UserDaemonServer
+	HostArchitecture   string
 }
 
 type ReadyWaiter interface {
@@ -181,7 +182,7 @@ func hasStateDirectoryArgument(arguments []string) bool {
 
 func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 	return app.NewRuntimeFactory(app.RuntimeDependencies{
-		Backend: c.Backend, Console: c.Console, Disk: c.Disk, ImageBuilder: c.Builder,
+		Backend: c.Backend, Console: c.Console, InteractiveConsole: c.InteractiveConsole, Disk: c.Disk, ImageBuilder: c.Builder,
 		Network: func(store *state.Store) app.NetworkRuntime {
 			services := vmnetwork.NewRuntimeServices(store)
 			attachments := c.Network

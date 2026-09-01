@@ -151,9 +151,9 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			"-chardev", "socket,id=probe-qga,path="+qemuRuntime.GuestAgentPath+",server=on,wait=off",
 			"-device", "virtserialport,bus=probe-serial-bus.0,chardev=probe-qga,name=org.qemu.guest_agent.0")
 	}
-	if qemuRuntime.SerialPath != "" {
+	if qemuRuntime.SerialPath != "" && qemuRuntime.ConsolePath != "" {
 		args = append(args,
-			"-chardev", "file,id=serial-console,path="+qemuRuntime.SerialPath,
+			"-chardev", "socket,id=serial-console,path="+qemuRuntime.ConsolePath+",server=on,wait=off,logfile="+qemuRuntime.SerialPath+",logappend=on",
 			"-serial", "chardev:serial-console")
 	}
 	if supportsNetworkHotplugForHost(request, hostArchitecture) {
