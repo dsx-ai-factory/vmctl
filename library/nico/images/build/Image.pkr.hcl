@@ -111,6 +111,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "../build-x86-pxe.sh"
+    destination = "/tmp/nico-build-x86-pxe"
+  }
+
+  provisioner "file" {
     source      = "../build-dhcp-server.sh"
     destination = "/tmp/nico-build-dhcp-server"
   }
@@ -144,7 +149,7 @@ build {
       "vm.cpus"       = "8"
       "vm.memory_mib" = "16384"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -s /usr/share/nico/forge-scout; test -s /usr/share/nico/source-version; test -s /usr/share/nico/source-revision; curl --fail --silent http://localhost:32000/v2/ >/dev/null"] } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "test -s /usr/share/nico/forge-scout; for artifact in ipxe.efi scout.efi scout.squashfs; do test -s /usr/share/nico/boot-artifacts/x86_64/$artifact; done; test -s /usr/share/nico/source-version; test -s /usr/share/nico/source-revision; curl --fail --silent http://localhost:32000/v2/ >/dev/null"] } })
     }
   }
 }

@@ -22,6 +22,9 @@ qemu_aarch64_binfmt=${NICO_LOCAL_QEMU_AARCH64_BINFMT:-/proc/sys/fs/binfmt_misc/q
 
 for required in \
   "$asset_root/dhcp.network" \
+  "$asset_root/x86_64/ipxe.efi" \
+  "$asset_root/x86_64/scout.efi" \
+  "$asset_root/x86_64/scout.squashfs" \
   "$vendor_source/pxe/mkosi/bin/mkosi" \
   "$asset_root/disk-imaging.sh" \
   "$asset_root/nico-local-tftpd" \
@@ -144,6 +147,7 @@ docker run --rm --privileged \
 context_dir="$work_dir/context"
 install -d -m 0755 \
   "$context_dir/aarch64" \
+  "$context_dir/x86_64" \
   "$context_dir/usr/local/bin"
 install -m 0755 "$asset_root/nico-local-tftpd" \
   "$context_dir/usr/local/bin/nico-local-tftpd"
@@ -151,6 +155,10 @@ install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
   "$context_dir/aarch64/qcow-imager.efi"
 install -m 0644 "$work_dir/qcow-output/qcow-imager.efi" \
   "$context_dir/aarch64/scout.efi"
+for artifact in ipxe.efi scout.efi scout.squashfs; do
+  install -m 0644 "$asset_root/x86_64/$artifact" \
+    "$context_dir/x86_64/$artifact"
+done
 mv "$work_dir/dpu-image" "$context_dir/dpu-image"
 
 docker system prune --all --force --volumes
@@ -162,8 +170,8 @@ fstrim --all --verbose
   --base-image "$artifact_base_image" \
   --target-image "$artifact_image" \
   --layer-dir "$context_dir" \
-  --label "org.opencontainers.image.title=NICo local fake-DPU PXE artifacts" \
-  --label "org.opencontainers.image.description=An ARM lab qcow imager and the behavioral DPU OS" \
+  --label "org.opencontainers.image.title=NICo local host and DPU PXE artifacts" \
+  --label "org.opencontainers.image.description=The source-built x86 Scout bundle, ARM lab qcow imager, and behavioral DPU OS" \
   --label "io.vm.nico-local.dpu-image-sha256=$dpu_sha" \
   --label "io.vm.nico-local.dpu-image-hash=$dpu_hash"
 

@@ -14,6 +14,9 @@ cloud-init status --wait
   deployment/nico-rest-api -n nico-rest --timeout=15m
 test -d "$source_dir/pxe"
 test -s /usr/share/nico/forge-scout
+for artifact in ipxe.efi scout.efi scout.squashfs; do
+  test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
+done
 
 install -d -m 0755 /usr/local/libexec/nico-bmc-mock
 install -m 0755 /tmp/nico-bmc-mock-build \
@@ -42,6 +45,7 @@ rm -rf /var/lib/apt/lists/*
 
 install -d -m 0755 \
   /usr/share/nico-local/boot-artifacts \
+  /usr/share/nico-local/boot-artifacts/x86_64 \
   /usr/share/nico-local/k8s \
   /usr/share/nico-local/source \
   /usr/local/libexec
@@ -51,6 +55,10 @@ install -m 0644 /tmp/nico-local-pxe-dhcp.network \
   /usr/share/nico-local/boot-artifacts/dhcp.network
 install -m 0755 /tmp/nico-local-pxe-disk-imaging \
   /usr/share/nico-local/boot-artifacts/disk-imaging.sh
+for artifact in ipxe.efi scout.efi scout.squashfs; do
+  install -m 0644 "/usr/share/nico/boot-artifacts/x86_64/$artifact" \
+    "/usr/share/nico-local/boot-artifacts/x86_64/$artifact"
+done
 go build -trimpath -o /usr/share/nico-local/boot-artifacts/nico-local-tftpd \
   /tmp/nico-local-tftpd.go
 go build -trimpath -o /usr/local/libexec/nico-local-oci-append \

@@ -23,6 +23,8 @@ host_interface=$(interface_for_pci_slot 02:00.0) || {
 admin_mac=$(cat "/sys/class/net/$admin_interface/address")
 host_mac=$(cat "/sys/class/net/$host_interface/address")
 
+/usr/local/libexec/vm-nico-stage-host-pxe "$admin_mac"
+
 for address in "$ENDPOINT_ADDRESS" "$NICO_HOST_ADMIN_FALLBACK_ADDRESS"; do
   case "$address" in
     *[!0-9./]*|'') echo "invalid NICo host address: $address" >&2; exit 1 ;;

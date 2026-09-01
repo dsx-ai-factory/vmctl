@@ -91,9 +91,16 @@ for service in nico-pxe-external nico-pxe-external-80; do
     -p '{"spec":{"type":"ClusterIP"}}' >/dev/null
 done
 
-pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" \
+pxe_image=$(kube get deployment nico-pxe -n nico-system \
+  -o jsonpath='{.spec.template.spec.containers[?(@.name=="nico-pxe")].image}')
+[ -n "$pxe_image" ] || {
+  echo "nico-pxe deployment is missing its application image" >&2
+  exit 1
+}
+pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" --arg pxe_image "$pxe_image" \
   '.spec.template.spec.initContainers[0].image = $image |
-   (.spec.template.spec.containers[] | select(.name == "nico-local-tftp") | .image) = $image' \
+   (.spec.template.spec.containers[] | select(.name == "nico-local-tftp") | .image) = $image |
+   (.spec.template.spec.containers[] | select(.name == "nico-local-pxe-http-80") | .image) = $pxe_image' \
   "$example_dir/k8s/pxe-patch.json")
 kube patch deployment nico-pxe -n nico-system --type strategic -p "$pxe_patch" >/dev/null
 # Remove the previous iPXE autoexec injection when upgrading an already

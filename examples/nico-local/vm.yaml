@@ -31,7 +31,7 @@ vms:
       manufacturer: NICo Local
       product: Tenant Host
       serial: "020000010004"
-    nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom
+    nic_model: virtio-net-pci
     firmware: /usr/share/ovmf/OVMF.fd
     nics:
       - network: bmc-admin
@@ -109,7 +109,7 @@ vms:
       manufacturer: NICo Local
       product: Tenant Host
       serial: "020000020004"
-    nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom
+    nic_model: virtio-net-pci
     firmware: /usr/share/ovmf/OVMF.fd
     nics:
       - network: bmc-admin
@@ -187,7 +187,7 @@ vms:
       manufacturer: NICo Local
       product: Tenant Host
       serial: "020000030004"
-    nic_model: virtio-net-pci,romfile=/usr/lib/ipxe/qemu/compat-256k-efi-virtio.rom
+    nic_model: virtio-net-pci
     firmware: /usr/share/ovmf/OVMF.fd
     nics:
       - network: bmc-admin

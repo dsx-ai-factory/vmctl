@@ -100,11 +100,14 @@ for image in "${rest_images[@]}"; do
 done
 
 install -m 0755 /tmp/nico-build-arm64 \
-  /tmp/nico-build-dhcp-server /tmp/nico-build-dpu-agent /usr/local/libexec/
+  /tmp/nico-build-x86-pxe /tmp/nico-build-dhcp-server \
+  /tmp/nico-build-dpu-agent /usr/local/libexec/
 install -m 0644 /tmp/arm64-services.Dockerfile /usr/local/libexec/arm64-services.Dockerfile
 
 NICO_BUILD_VERSION=v0.0.0-vm \
   /usr/local/libexec/nico-build-arm64 "$source_dir"
+NICO_BUILD_VERSION=v0.0.0-vm \
+  /usr/local/libexec/nico-build-x86-pxe "$source_dir"
 NICO_DHCP_SERVER_BUILD_IMAGE="$registry/forge-dhcp-server:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dhcp-server "$source_dir"
 NICO_DPU_AGENT_BUILD_IMAGE="$registry/forge-dpu-agent:$NICO_IMAGE_TAG" \
@@ -136,6 +139,9 @@ printf '%s\n' "$registry" >/usr/share/nico/image-registry
 install -m 0755 \
   "$source_dir/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout" \
   /usr/share/nico/forge-scout
+for artifact in ipxe.efi scout.efi scout.squashfs; do
+  test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
+done
 
 rm -rf \
   "$source_dir/target" \
