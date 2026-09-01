@@ -13,6 +13,8 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 )
 
+const oneShotNetworkBootDeviceID = "vm-network-boot-device"
+
 func command(request StartRequest, qemuRuntime Runtime) (string, []string, error) {
 	return commandForHostKVM(request, qemuRuntime, runtime.GOARCH, true)
 }
@@ -31,15 +33,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		}
 		return "", nil, &ArchitectureError{Architecture: received, Cause: err}
 	}
-	guestArchitecture, err := architecture.GOARCH(guestISA)
-	if err != nil {
-		return "", nil, &ArchitectureError{Architecture: request.Architecture, Cause: err}
-	}
 	switch guestISA {
 	case architecture.X86_64:
-		executable, machineType, guestArchitecture = "qemu-system-x86_64", "q35", "amd64"
+		executable, machineType = "qemu-system-x86_64", "q35"
 	case architecture.AArch64:
-		executable, machineType, guestArchitecture = "qemu-system-aarch64", "virt", "arm64"
+		executable, machineType = "qemu-system-aarch64", "virt"
 	}
 	if request.MachineType != "" {
 		machineType = request.MachineType
@@ -131,16 +129,28 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		args = append(args, "-bios", request.Firmware)
 	}
 	if request.DiskPath != "" {
-		args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2")
+		if guestISA == architecture.AArch64 {
+			bootIndex := 1
+			if request.BootOnceNetwork {
+				bootIndex = 2
+			}
+			args = append(args,
+				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2",
+				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex))
+		} else {
+			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2")
+		}
 	}
 	if request.ConfigDrivePath != "" {
 		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
 	}
-	// ARM virt firmware discovers the network after an empty target disk and
-	// the flashed EFI disk after reboot. QEMU does not implement the legacy
-	// boot-device list used by -boot once/order for this architecture.
-	if request.BootOnceNetwork && guestArchitecture == "amd64" {
+	if request.BootOnceNetwork && guestISA == architecture.X86_64 {
 		args = append(args, "-boot", "once=n,order=cn")
+	} else if guestISA == architecture.AArch64 && request.DiskPath != "" {
+		// AAVMF consumes per-device boot indexes. Strict mode prevents an
+		// unbootable blank disk from falling through to an attached NIC before
+		// its BMC has explicitly armed a network boot.
+		args = append(args, "-boot", "strict=on")
 	}
 	if request.VsockCID >= 3 {
 		args = append(args, "-device", "vhost-vsock-pci,addr=0x5,guest-cid="+strconv.FormatUint(uint64(request.VsockCID), 10))
@@ -170,6 +180,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		nicModel = "virtio-net-pci"
 	}
 	nextFD := 3
+	networkBootAssigned := false
 	for index, nic := range request.NICs {
 		if nic.Tap == "" {
 			continue
@@ -192,6 +203,10 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		if nic.MAC != "" {
 			device += ",mac=" + nic.MAC
 		}
+		if request.BootOnceNetwork && guestISA == architecture.AArch64 && !networkBootAssigned {
+			device += ",id=" + oneShotNetworkBootDeviceID + ",bootindex=1"
+			networkBootAssigned = true
+		}
 		tapBackend := "tap,id=" + backendID + ",ifname=" + nic.Tap + ",script=no,downscript=no"
 		if nic.File != nil {
 			tapBackend = "tap,id=" + backendID + ",fd=" + strconv.Itoa(nextFD)
@@ -204,9 +219,37 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		for _, publication := range request.PortForwards {
 			usernet += fmt.Sprintf(",hostfwd=%s:%s:%d-:%d", publication.Protocol, publication.ListenAddress, publication.HostPort, publication.GuestPort)
 		}
-		args = append(args, "-netdev", usernet, "-device", nicModel+",addr="+pciAddress(len(request.NICs))+",netdev=egress")
+		device := nicModel + ",addr=" + pciAddress(len(request.NICs)) + ",netdev=egress"
+		if request.BootOnceNetwork && guestISA == architecture.AArch64 && !networkBootAssigned {
+			device += ",id=" + oneShotNetworkBootDeviceID + ",bootindex=1"
+			networkBootAssigned = true
+		}
+		args = append(args, "-netdev", usernet, "-device", device)
+	}
+	if request.BootOnceNetwork && guestISA == architecture.AArch64 && request.DiskPath != "" && networkBootAssigned {
+		// QEMU snapshots the indexed device list into fw_cfg during its
+		// initial reset. Keep the CPUs paused until Start removes the NIC's
+		// runtime index; the snapshot boots from network now, while the next
+		// reset regenerates a disk-only order.
+		args = append(args, "-S")
 	}
 	return executable, args, nil
+}
+
+func needsOneShotNetworkBootDisarm(request StartRequest, hostArchitecture string) bool {
+	if !request.BootOnceNetwork || request.DiskPath == "" {
+		return false
+	}
+	guestISA, err := architecture.Resolve(request.Architecture, hostArchitecture)
+	if err != nil || guestISA != architecture.AArch64 {
+		return false
+	}
+	for _, nic := range request.NICs {
+		if nic.Tap != "" {
+			return true
+		}
+	}
+	return request.AllowEgress
 }
 
 func kvmProbeForRequest(request StartRequest, hostArchitecture string) (probe, required bool, returnErr error) {

@@ -56,6 +56,62 @@ func TestQMPMonitorNegotiatesAndSendsCommand(t *testing.T) {
 	}
 }
 
+func TestQMPMonitorSetsDeviceBootIndex(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	monitor := qmpMonitor{dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil }}
+	done := make(chan error, 1)
+	go func() {
+		var runErr error
+		defer func() { done <- errors.Join(runErr, serverConn.Close()) }()
+		writer := json.NewEncoder(serverConn)
+		reader := json.NewDecoder(bufio.NewReader(serverConn))
+		if err := writer.Encode(map[string]any{"QMP": map[string]any{"version": map[string]any{}}}); err != nil {
+			runErr = err
+			return
+		}
+		var capabilities struct {
+			Execute string `json:"execute"`
+		}
+		if err := reader.Decode(&capabilities); err != nil {
+			runErr = err
+			return
+		}
+		if capabilities.Execute != "qmp_capabilities" {
+			runErr = fmt.Errorf("command = %q, want qmp_capabilities", capabilities.Execute)
+			return
+		}
+		if err := writer.Encode(map[string]any{"return": map[string]any{}}); err != nil {
+			runErr = err
+			return
+		}
+		var request struct {
+			Execute   string `json:"execute"`
+			Arguments struct {
+				Path     string `json:"path"`
+				Property string `json:"property"`
+				Value    int    `json:"value"`
+			} `json:"arguments"`
+		}
+		if err := reader.Decode(&request); err != nil {
+			runErr = err
+			return
+		}
+		if request.Execute != "qom-set" || request.Arguments.Path != "/machine/peripheral/"+oneShotNetworkBootDeviceID || request.Arguments.Property != "bootindex" || request.Arguments.Value != -1 {
+			runErr = fmt.Errorf("boot-index request = %#v", request)
+			return
+		}
+		if err := writer.Encode(map[string]any{"return": map[string]any{}}); err != nil {
+			runErr = err
+		}
+	}()
+	if err := monitor.SetBootIndex(t.Context(), "ignored", oneShotNetworkBootDeviceID, -1); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestQMPMonitorReportsPausedStatus(t *testing.T) {
 	clientConn, serverConn := net.Pipe()
 	monitor := qmpMonitor{dial: func(context.Context, string, string) (net.Conn, error) { return clientConn, nil }}

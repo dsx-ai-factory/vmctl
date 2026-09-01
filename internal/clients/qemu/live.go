@@ -31,6 +31,10 @@ type Monitor interface {
 	HumanMonitorCommand(context.Context, string, string) (string, error)
 }
 
+type BootIndexMonitor interface {
+	SetBootIndex(context.Context, string, string, int) error
+}
+
 type StatusMonitor interface {
 	Status(context.Context, string) (RuntimeState, error)
 }
@@ -159,7 +163,14 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		return Runtime{}, err
 	}
 	logging.Debug(ctx, "QEMU PID liveness observed before start", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile, "alive", alive)
+	hostArchitecture := c.HostArchitecture
+	if hostArchitecture == "" {
+		hostArchitecture = gort.GOARCH
+	}
 	if alive {
+		if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+			return Runtime{}, err
+		}
 		if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
 			return runtime, err
 		}
@@ -167,10 +178,6 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	}
 	if err := removeStartArtifacts(ctx, directory, directoryPath, request.GuestAgent); err != nil {
 		return Runtime{}, err
-	}
-	hostArchitecture := c.HostArchitecture
-	if hostArchitecture == "" {
-		hostArchitecture = gort.GOARCH
 	}
 	kvmAvailable := true
 	probeKVMForRequest, requireKVM, err := kvmProbeForRequest(request, hostArchitecture)
@@ -291,6 +298,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		if err := runWithFallback(); err != nil {
 			return Runtime{}, startError(err)
 		}
+		if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+			return Runtime{}, startError(err)
+		}
 		if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
 			return runtime, startError(err)
 		}
@@ -328,12 +338,40 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			if err != nil {
 				return Runtime{}, startError(err)
 			}
+			if err := c.configureOneShotNetworkBoot(ctx, request, runtime, hostArchitecture); err != nil {
+				return Runtime{}, startError(err)
+			}
 			runnerDone = true
 		case <-ctx.Done():
 			return Runtime{}, startError(ctx.Err())
 		case <-ticker.C:
 		}
 	}
+}
+
+func (c *Live) configureOneShotNetworkBoot(ctx context.Context, request StartRequest, runtime Runtime, hostArchitecture string) error {
+	if !needsOneShotNetworkBootDisarm(request, hostArchitecture) {
+		return nil
+	}
+	monitor := c.monitor()
+	bootIndexMonitor, ok := monitor.(BootIndexMonitor)
+	if !ok {
+		return &ControlError{
+			Operation: "configure one-shot network boot", Socket: runtime.QMPPath,
+			Cause: errors.New("QMP monitor does not support boot-index changes"),
+		}
+	}
+	if err := action.Do(ctx, "configure QEMU one-shot network boot", func() error {
+		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, oneShotNetworkBootDeviceID, -1)
+	}); err != nil {
+		return &ControlError{Operation: "configure one-shot network boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	if err := action.Do(ctx, DescribeOperation(OperationResume), func() error {
+		return monitor.Execute(ctx, runtime.QMPPath, "cont")
+	}); err != nil {
+		return &ControlError{Operation: "resume after configuring one-shot network boot", Socket: runtime.QMPPath, Cause: err}
+	}
+	return nil
 }
 
 func (c *Live) captureProcessIdentity(ctx context.Context, runtime *Runtime) error {

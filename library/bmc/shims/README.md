@@ -6,8 +6,9 @@ SPDX-License-Identifier: Apache-2.0
 # BMC guest shims
 
 `vm-bmc-virsh` implements only the virsh command subset that `bmc-mock` uses
-for target power state and lifecycle. It translates those commands to the
-existing vm daemon BMC power protocol on host AF_VSOCK CID 2, port 4051.
+for target power state, lifecycle, and boot-source override. It translates
+those commands to the vm daemon BMC protocol on host AF_VSOCK CID 2, port
+4051.
 
 The domain argument is the fixed placeholder `power-target`. It is never sent
 to the host. The vm daemon authenticates the calling guest by its kernel-
@@ -25,7 +26,10 @@ on the host before shared orchestration starts the integration launcher.
 Packer consumes the resulting binary as an input and does not require a Go
 toolchain inside the launcher.
 
-The shim deliberately rejects libvirt inventory, boot-order, virtual-media,
-suspend, resume, and NMI commands. The current vm daemon guest protocol is a
-power-only boundary and the shim must not report success for effects it cannot
+The shim accepts `dumpxml --inactive` and `define` only for bmc-mock's bounded
+disk/network boot-order sequence. A network-first definition arms durable
+one-shot state on the bound target; a disk-first definition disarms it. The
+daemon consumes the pending override only after a successful target launch.
+The shim still rejects general libvirt inventory, virtual-media, suspend,
+resume, and NMI commands and never reports success for effects it cannot
 apply.

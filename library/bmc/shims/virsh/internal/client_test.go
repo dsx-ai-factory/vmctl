@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestParseCommandRejectsUnboundedVirshCommandsAndTargets(t *testing.T) {
 		{name: "different URI", arguments: []string{"--connect", "qemu:///system", "reset", PowerTargetDomain}},
 		{name: "different target", arguments: []string{"reset", "chosen-by-guest"}},
 		{name: "arbitrary command", arguments: []string{"list", PowerTargetDomain}},
-		{name: "boot override", arguments: []string{"dumpxml", "--inactive", PowerTargetDomain}},
+		{name: "different boot target", arguments: []string{"dumpxml", "--inactive", "chosen-by-guest"}},
 		{name: "virtual media", arguments: []string{"domblklist", "--details", PowerTargetDomain}},
 		{name: "pause", arguments: []string{"suspend", PowerTargetDomain}},
 		{name: "extra argument", arguments: []string{"reset", PowerTargetDomain, "extra"}},
@@ -58,6 +59,93 @@ func TestParseCommandRejectsUnboundedVirshCommandsAndTargets(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := parseCommand(test.arguments); err == nil {
 				t.Fatal("invalid virsh command was accepted")
+			}
+		})
+	}
+}
+
+func TestClientTranslatesBMCMockBootOrderCommands(t *testing.T) {
+	definition := t.TempDir() + "/domain.xml"
+	if err := os.WriteFile(definition, []byte("<domain><os><boot dev=\"network\"/><boot dev=\"hd\"/></os></domain>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, testCase := range []struct {
+		name       string
+		arguments  []string
+		response   powerResponse
+		operation  string
+		bootDevice string
+		wantOutput string
+	}{
+		{
+			name: "read disk order", arguments: []string{"dumpxml", "--inactive", PowerTargetDomain},
+			response: powerResponse{BootDevice: "disk"}, operation: "boot_device", wantOutput: "<boot dev=\"hd\"/>",
+		},
+		{
+			name: "arm network once", arguments: []string{"define", definition},
+			response: powerResponse{BootDevice: "network"}, operation: "set_boot_device", bootDevice: "network",
+		},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			clientConnection, serverConnection := net.Pipe()
+			serverErrors := make(chan error, 1)
+			go func() {
+				var returnErr error
+				defer func() { serverErrors <- errors.Join(returnErr, serverConnection.Close()) }()
+				var request powerRequest
+				if err := json.NewDecoder(serverConnection).Decode(&request); err != nil {
+					returnErr = err
+					return
+				}
+				if request.Operation != testCase.operation || request.BootDevice != testCase.bootDevice {
+					returnErr = &unexpectedRequestError{request: request}
+					return
+				}
+				returnErr = json.NewEncoder(serverConnection).Encode(testCase.response)
+			}()
+			client := Client{Dialer: pipeDialer{connection: clientConnection}, Deadline: time.Second}
+			stdout, err := client.Run(t.Context(), testCase.arguments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if testCase.wantOutput != "" && !strings.Contains(stdout, testCase.wantOutput) {
+				t.Fatalf("stdout = %q, want %q", stdout, testCase.wantOutput)
+			}
+			if err := <-serverErrors; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestBootDeviceFromDomainXMLAcceptsOnlyBoundedDiskAndNetworkOrder(t *testing.T) {
+	for _, testCase := range []struct {
+		name       string
+		xml        string
+		wantDevice string
+		wantError  string
+	}{
+		{name: "disk", xml: `<domain><os><boot dev="hd"/></os></domain>`, wantDevice: "disk"},
+		{name: "network then disk", xml: `<domain><os><boot dev="network"/><boot dev="hd"/></os></domain>`, wantDevice: "network"},
+		{name: "disk then network", xml: `<domain><os><boot dev="hd"/><boot dev="network"/></os></domain>`, wantDevice: "disk"},
+		{name: "missing boot device", xml: `<domain><os/></domain>`, wantError: "has no boot device"},
+		{name: "unsupported boot device", xml: `<domain><os><boot dev="cdrom"/></os></domain>`, wantError: "is not supported"},
+		{name: "trailing document", xml: `<domain><os><boot dev="hd"/></os></domain><domain/>`, wantError: "is invalid"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			path := t.TempDir() + "/domain.xml"
+			if err := os.WriteFile(path, []byte(testCase.xml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			device, err := bootDeviceFromDomainXML(path)
+			if testCase.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), testCase.wantError) {
+					t.Fatalf("bootDeviceFromDomainXML() error = %v, want %q", err, testCase.wantError)
+				}
+				return
+			}
+			if err != nil || device != testCase.wantDevice {
+				t.Fatalf("bootDeviceFromDomainXML() = %q, %v; want %q", device, err, testCase.wantDevice)
 			}
 		})
 	}

@@ -516,7 +516,7 @@ func (q *recordingQMP) Execute(_ context.Context, socket, command string) error 
 func TestStartBuildsDirectQEMUCommand(t *testing.T) {
 	runner := &recordingRunner{}
 	backend := testBackend(t, t.TempDir(), runner, &recordingQMP{})
-	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", ConfigDrivePath: "/machines/id/config-drive.img", BootOnceNetwork: true, VsockCID: 42}
+	machine := domain.Machine{ID: "id", Name: "node", Arch: "x86_64", CPUs: 4, MemoryMiB: 4096, DiskPath: "/images/node.qcow2", ConfigDrivePath: "/machines/id/config-drive.img", PendingBootOnceNetwork: true, VsockCID: 42}
 	attachment := domain.NetworkAttachment{NICs: []domain.NICAttachment{{Tap: "vmtabcdef"}}, AllowEgress: true}
 	runtime, err := backend.Start(t.Context(), machine, attachment, vmbackend.StartOptions{})
 	if err != nil {

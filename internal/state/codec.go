@@ -24,7 +24,7 @@ type sqlRunner interface {
 
 const machineColumns = `id, name, image, backing_image_id, backing_image_hash, disk_path, arch, machine_type,
 cpu_model, smbios_manufacturer, smbios_product, smbios_serial, nic_model, firmware, cpus, memory_mib, allow_egress, boot_once_network,
-vsock_cid, ssh_user, state, created_at, stack,
+pending_boot_once_network, vsock_cid, ssh_user, state, created_at, stack,
 config_drive_path, max_nic_slots`
 
 var errInvalidStateRow = errors.New("invalid saved state row")
@@ -69,14 +69,14 @@ type scanner interface{ Scan(...any) error }
 func scanMachine(row scanner) (domain.Machine, error) {
 	var machine domain.Machine
 	var backingImageID sql.NullString
-	var allowEgress, bootOnce int
+	var allowEgress, bootOnce, pendingBootOnce int
 	var state, createdAt string
 	err := row.Scan(
 		&machine.ID, &machine.Name, &machine.Image, &backingImageID, &machine.BackingImageHash,
 		&machine.DiskPath, &machine.Arch,
 		&machine.MachineType, &machine.CPUModel, &machine.SMBIOSManufacturer, &machine.SMBIOSProduct, &machine.SMBIOSSerial, &machine.NICModel,
 		&machine.Firmware, &machine.CPUs, &machine.MemoryMiB,
-		&allowEgress, &bootOnce, &machine.VsockCID,
+		&allowEgress, &bootOnce, &pendingBootOnce, &machine.VsockCID,
 		&machine.SSHUser, &state, &createdAt, &machine.Stack,
 		&machine.ConfigDrivePath, &machine.MaxNICSlots,
 	)
@@ -88,6 +88,7 @@ func scanMachine(row scanner) (domain.Machine, error) {
 	}
 	machine.AllowEgress = allowEgress != 0
 	machine.BootOnceNetwork = bootOnce != 0
+	machine.PendingBootOnceNetwork = pendingBootOnce != 0
 	machine.State = domain.MachineState(state)
 	machine.CreatedAt, err = parseTime(createdAt)
 	if err != nil {
@@ -260,12 +261,12 @@ func closeRows(primary error, rows *sql.Rows) error {
 
 func insertMachine(ctx context.Context, r sqlRunner, machine domain.Machine) error {
 	_, err := r.ExecContext(ctx, `INSERT INTO machines (`+machineColumns+`) VALUES (
-?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		machine.ID, machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch,
 		machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
-		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork),
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork),
 		machine.VsockCID, machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
 		machine.ConfigDrivePath, machine.MaxNICSlots,
 	)
@@ -279,14 +280,14 @@ func updateMachineRow(ctx context.Context, r sqlRunner, machine domain.Machine) 
 	result, err := r.ExecContext(ctx, `UPDATE machines SET
 name = ?, image = ?, backing_image_id = ?, backing_image_hash = ?, disk_path = ?,
 arch = ?, machine_type = ?, cpu_model = ?, smbios_manufacturer = ?, smbios_product = ?, smbios_serial = ?, nic_model = ?, firmware = ?, cpus = ?,
-memory_mib = ?, allow_egress = ?, boot_once_network = ?, vsock_cid = ?,
+memory_mib = ?, allow_egress = ?, boot_once_network = ?, pending_boot_once_network = ?, vsock_cid = ?,
 ssh_user = ?, state = ?, created_at = ?,
 stack = ?, config_drive_path = ?, max_nic_slots = ?
 WHERE id = ?`,
 		machine.Name, machine.Image, nullString(machine.BackingImageID), machine.BackingImageHash,
 		machine.DiskPath, machine.Arch, machine.MachineType, machine.CPUModel, machine.SMBIOSManufacturer, machine.SMBIOSProduct, machine.SMBIOSSerial, machine.NICModel,
 		machine.Firmware, machine.CPUs, machine.MemoryMiB,
-		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), machine.VsockCID,
+		boolInt(machine.AllowEgress), boolInt(machine.BootOnceNetwork), boolInt(machine.PendingBootOnceNetwork), machine.VsockCID,
 		machine.SSHUser, string(machine.State), formatTime(machine.CreatedAt), machine.Stack,
 		machine.ConfigDrivePath, machine.MaxNICSlots, machine.ID,
 	)

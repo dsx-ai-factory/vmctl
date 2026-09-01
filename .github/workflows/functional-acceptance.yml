@@ -49,6 +49,8 @@ jobs:
         include:
           - test: simple-pxe
             require_kvm: false
+          - test: command-pxe
+            require_kvm: false
           - test: oci-registry
             require_kvm: false
           - test: registry-transfer

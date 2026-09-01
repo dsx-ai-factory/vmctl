@@ -103,7 +103,7 @@ func TestCommandRejectsUnsatisfiedAccelerationPolicy(t *testing.T) {
 	}
 }
 
-func TestCommandOmitsUnsupportedBootDeviceListForARM(t *testing.T) {
+func TestCommandUsesStrictIndexedNetworkBootForARM(t *testing.T) {
 	request := StartRequest{
 		Name: "dpu", Architecture: "aarch64", CPUs: 4, MemoryMiB: 4096,
 		DiskPath: "/images/dpu.qcow2", BootOnceNetwork: true,
@@ -113,8 +113,61 @@ func TestCommandOmitsUnsupportedBootDeviceListForARM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if joined := strings.Join(args, " "); strings.Contains(joined, "-boot") || strings.Contains(joined, "once=n,order=cn") {
-		t.Fatalf("ARM QEMU args contain unsupported boot device list: %s", joined)
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"-drive file=/images/dpu.qcow2,if=none,id=vm-root-disk,format=qcow2",
+		"virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=2",
+		"virtio-net-pci,addr=0x3,netdev=l2,id=" + oneShotNetworkBootDeviceID + ",bootindex=1",
+		"-boot strict=on",
+		"-S",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("ARM QEMU args missing %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "once=n,order=cn") {
+		t.Fatalf("ARM QEMU args contain unsupported legacy boot device list: %s", joined)
+	}
+}
+
+func TestCommandUsesStrictDiskOnlyBootForARM(t *testing.T) {
+	request := StartRequest{
+		Name: "dpu", Architecture: "aarch64", CPUs: 4, MemoryMiB: 4096,
+		DiskPath: "/images/dpu.qcow2", NICs: []NIC{{Tap: "vmtdpu"}},
+	}
+	_, args, err := commandForHost(request, Runtime{}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=1",
+		"-boot strict=on",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("ARM QEMU args missing %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "bootindex=2") || strings.Contains(joined, "netdev=l2,bootindex=") || strings.Contains(joined, " -S") {
+		t.Fatalf("disk-only ARM QEMU args prioritize the network: %s", joined)
+	}
+}
+
+func TestCommandUsesEgressForIndexedNetworkBootOnARM(t *testing.T) {
+	request := StartRequest{
+		Name: "dpu", Architecture: "aarch64", CPUs: 4, MemoryMiB: 4096,
+		DiskPath: "/images/dpu.qcow2", BootOnceNetwork: true, AllowEgress: true,
+	}
+	_, args, err := commandForHost(request, Runtime{}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "virtio-net-pci,addr=0x3,netdev=egress,id="+oneShotNetworkBootDeviceID+",bootindex=1") {
+		t.Fatalf("ARM QEMU args do not prioritize the only network device: %s", joined)
+	}
+	if !strings.Contains(joined, " -S") {
+		t.Fatalf("ARM QEMU does not start paused while one-shot network boot is configured: %s", joined)
 	}
 }
 

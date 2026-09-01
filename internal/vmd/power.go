@@ -44,15 +44,19 @@ type PowerListenerFactory func(uint32) (PowerListener, error)
 type PowerRequestBroker interface {
 	State(context.Context, uint32) (string, error)
 	Apply(context.Context, uint32, string) (string, error)
+	BootDevice(context.Context, uint32) (string, error)
+	SetBootDevice(context.Context, uint32, string) (string, error)
 }
 
 type powerRequest struct {
-	Operation string `json:"operation"`
-	Action    string `json:"action,omitempty"`
+	Operation  string `json:"operation"`
+	Action     string `json:"action,omitempty"`
+	BootDevice string `json:"boot_device,omitempty"`
 }
 
 type powerResponse struct {
 	PowerState string `json:"power_state,omitempty"`
+	BootDevice string `json:"boot_device,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
@@ -150,24 +154,40 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
-	var powerState string
+	var powerState, bootDevice string
 	var err error
 	switch request.Operation {
 	case "state":
-		if request.Action != "" {
-			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state request must not include a power action"}
+		if request.Action != "" || request.BootDevice != "" {
+			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "state request must not include a value"}
 		} else {
 			powerState, err = s.Broker.State(requestCtx, connection.PeerCID())
 		}
 	case "apply":
-		powerState, err = s.Broker.Apply(requestCtx, connection.PeerCID(), request.Action)
+		if request.BootDevice != "" {
+			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "power request must not include a boot device"}
+		} else {
+			powerState, err = s.Broker.Apply(requestCtx, connection.PeerCID(), request.Action)
+		}
+	case "boot_device":
+		if request.Action != "" || request.BootDevice != "" {
+			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "boot device request must not include a value"}
+		} else {
+			bootDevice, err = s.Broker.BootDevice(requestCtx, connection.PeerCID())
+		}
+	case "set_boot_device":
+		if request.Action != "" {
+			err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "set boot device request must not include a power action"}
+		} else {
+			bootDevice, err = s.Broker.SetBootDevice(requestCtx, connection.PeerCID(), request.BootDevice)
+		}
 	default:
 		err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power operation is not supported"}
 	}
 	if err != nil {
 		return s.respond(connection, powerResponse{Error: safePowerError(err)}, err)
 	}
-	return s.respond(connection, powerResponse{PowerState: powerState}, nil)
+	return s.respond(connection, powerResponse{PowerState: powerState, BootDevice: bootDevice}, nil)
 }
 
 func (s *PowerService) respond(connection clientvsock.Conn, response powerResponse, related error) error {
@@ -272,6 +292,90 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 		return "off", nil
 	}
 	return "on", nil
+}
+
+func (b *PowerBroker) BootDevice(ctx context.Context, peerCID uint32) (bootDevice string, returnErr error) {
+	resolved, _, err := b.resolve(ctx, peerCID)
+	if err != nil {
+		return "", err
+	}
+	operationCtx, cancel := context.WithTimeout(ctx, resolved.Config.PowerRequestTimeout)
+	defer cancel()
+	defer func() {
+		returnErr = powerOperationTimeout(ctx, operationCtx, resolved.Config.PowerRequestTimeout, returnErr)
+	}()
+	release, err := b.acquireTarget(operationCtx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return withBoundTarget(operationCtx, resolved, func(_ *state.Store, target domain.Machine) (string, error) {
+		return machineBootDevice(target), nil
+	})
+}
+
+func (b *PowerBroker) SetBootDevice(ctx context.Context, peerCID uint32, bootDevice string) (result string, returnErr error) {
+	if bootDevice != "disk" && bootDevice != "network" {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC boot device is not supported"}
+	}
+	resolved, _, err := b.resolve(ctx, peerCID)
+	if err != nil {
+		return "", err
+	}
+	operationCtx, cancel := context.WithTimeout(ctx, resolved.Config.PowerRequestTimeout)
+	defer cancel()
+	defer func() {
+		returnErr = powerOperationTimeout(ctx, operationCtx, resolved.Config.PowerRequestTimeout, returnErr)
+	}()
+	release, err := b.acquireTarget(operationCtx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	return withBoundTarget(operationCtx, resolved, func(store *state.Store, target domain.Machine) (string, error) {
+		_, err := store.Update(operationCtx, target.ID, func(current *domain.Machine) error {
+			current.PendingBootOnceNetwork = bootDevice == "network"
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		return bootDevice, nil
+	})
+}
+
+func withBoundTarget[T any](ctx context.Context, resolved resolvedPowerBinding, operation func(*state.Store, domain.Machine) (T, error)) (_ T, returnErr error) {
+	var zero T
+	store, err := state.New(resolved.Directory, resolved.Config)
+	if err != nil {
+		return zero, err
+	}
+	defer func() {
+		if closeErr := store.Close(); closeErr != nil {
+			returnErr = retainCleanup(returnErr, closeErr)
+		}
+	}()
+	release, err := store.ClaimMachineOperation(ctx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return zero, err
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			returnErr = retainCleanup(returnErr, releaseErr)
+		}
+	}()
+	target, err := store.Resolve(ctx, resolved.Binding.TargetMachineID)
+	if err != nil {
+		return zero, err
+	}
+	return operation(store, target)
+}
+
+func machineBootDevice(machine domain.Machine) string {
+	if machine.PendingBootOnceNetwork {
+		return "network"
+	}
+	return "disk"
 }
 
 func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowerBinding, domain.Machine, error) {
