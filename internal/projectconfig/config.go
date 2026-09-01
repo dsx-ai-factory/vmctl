@@ -14,6 +14,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/nvidia-dev/vmctl/internal/registryhost"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"gopkg.in/yaml.v3"
 )
@@ -27,9 +28,10 @@ type Config struct {
 }
 
 type fileConfig struct {
-	StateDir *string           `yaml:"state-dir,omitempty"`
-	LogLevel *string           `yaml:"log-level,omitempty"`
-	Timeouts map[string]string `yaml:"timeouts,omitempty"`
+	StateDir        *string           `yaml:"state-dir,omitempty"`
+	LogLevel        *string           `yaml:"log-level,omitempty"`
+	DefaultRegistry *string           `yaml:"default-registry,omitempty"`
+	Timeouts        map[string]string `yaml:"timeouts,omitempty"`
 }
 
 func Discover(startDir string) (Config, error) {
@@ -111,6 +113,15 @@ func Load(path string) (_ Config, returnErr error) {
 			config.StateDir = filepath.Join(filepath.Dir(path), config.StateDir)
 		}
 		config.StateDir = filepath.Clean(config.StateDir)
+	}
+	if raw.DefaultRegistry != nil {
+		if strings.TrimSpace(*raw.DefaultRegistry) == "" {
+			return Config{}, invalidConfig(path, "default-registry must not be empty", nil)
+		}
+		if _, err := registryhost.Parse(*raw.DefaultRegistry); err != nil {
+			return Config{}, invalidConfig(path, "default-registry must be an explicit registry host without a scheme or path", err)
+		}
+		config.VMDConfig.DefaultImageRegistry = *raw.DefaultRegistry
 	}
 	keys := make([]string, 0, len(raw.Timeouts))
 	for key := range raw.Timeouts {

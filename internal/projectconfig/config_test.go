@@ -36,17 +36,7 @@ func TestDiscoverUsesNearestAncestorAndResolvesRelativeStateDir(t *testing.T) {
 }
 
 func TestLoadAppliesNamedDaemonTimeoutOverrides(t *testing.T) {
-	path := filepath.Join(t.TempDir(), Filename)
-	contents := "state-dir: .state\n" +
-		"timeouts:\n" +
-		"  image-validation: 47m\n" +
-		"  runtime-launch: 9m\n" +
-		"  network-namespace-stop: 19s\n" +
-		"  database-lock: 17s\n" +
-		"  power-request: 11m\n"
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := filepath.Join("testdata", "default-registry", Filename)
 	config, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +50,9 @@ func TestLoadAppliesNamedDaemonTimeoutOverrides(t *testing.T) {
 	}
 	if config.VMDConfig.ImagePushTimeout != 2*time.Hour {
 		t.Fatalf("unconfigured image push timeout = %s, want compiled default", config.VMDConfig.ImagePushTimeout)
+	}
+	if config.VMDConfig.DefaultImageRegistry != "127.0.0.1:9" {
+		t.Fatalf("default image registry = %q, want 127.0.0.1:9", config.VMDConfig.DefaultImageRegistry)
 	}
 }
 
@@ -125,9 +118,11 @@ func TestLoadRejectsUnknownAndEmptyValues(t *testing.T) {
 		contents string
 		want     string
 	}{
-		"unknown":  {"state-dir: .state\ntyop: true\n", `field "tyop" is not supported`},
-		"empty":    {"state-dir: \"\"\n", "state-dir must not be empty"},
-		"document": {"state-dir: .state\n---\nstate-dir: other\n", "multiple YAML documents"},
+		"unknown":          {"state-dir: .state\ntyop: true\n", `field "tyop" is not supported`},
+		"empty":            {"state-dir: \"\"\n", "state-dir must not be empty"},
+		"empty registry":   {"default-registry: \"\"\n", "default-registry must not be empty"},
+		"invalid registry": {"default-registry: https://registry.example.com/team\n", "default-registry must be an explicit registry host"},
+		"document":         {"state-dir: .state\n---\nstate-dir: other\n", "multiple YAML documents"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), Filename)

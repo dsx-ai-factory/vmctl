@@ -67,13 +67,13 @@ func (c *CLI) imageLogout(ctx context.Context, args []string) int {
 
 func (c *CLI) imagePush(ctx context.Context, args []string, replace bool) int {
 	if len(args) < 2 {
-		return c.usageFail(requiredInput("image and remote reference", "vm image push", "vm image push <name|hash> <registry/repository:tag> [--replace]"))
+		return c.usageFail(requiredInput("image and remote reference", "vm image push", "vm image push <name|hash> <[registry/]repository[:tag]> [--replace]"))
 	}
 	if len(args) > 2 {
-		return c.usageFail(unexpectedArguments("vm image push", []string{args[2]}, "vm image push <name|hash> <registry/repository:tag> [--replace]"))
+		return c.usageFail(unexpectedArguments("vm image push", []string{args[2]}, "vm image push <name|hash> <[registry/]repository[:tag]> [--replace]"))
 	}
 	target, rawReference := args[0], args[1]
-	reference, err := ociregistry.ParseReference(rawReference, true)
+	reference, err := ociregistry.ParseReferenceWithDefaultRegistry(rawReference, true, c.VMDConfig.DefaultImageRegistry)
 	if err != nil {
 		return c.usageFail(registryInputError("vm image push", rawReference, err))
 	}
@@ -91,13 +91,13 @@ func (c *CLI) imagePush(ctx context.Context, args []string, replace bool) int {
 
 func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace bool) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("remote image reference", "vm image pull", "vm image pull <registry/repository:tag|@digest> [--tag <name>] [--replace]"))
+		return c.usageFail(requiredInput("remote image reference", "vm image pull", "vm image pull <[registry/]repository[:tag|@digest]> [--tag <name>] [--replace]"))
 	}
 	if len(args) > 1 {
-		return c.usageFail(unexpectedArguments("vm image pull", []string{args[1]}, "vm image pull <registry/repository:tag|@digest> [--tag <name>] [--replace]"))
+		return c.usageFail(unexpectedArguments("vm image pull", []string{args[1]}, "vm image pull <[registry/]repository[:tag|@digest]> [--tag <name>] [--replace]"))
 	}
 	rawReference := args[0]
-	reference, err := ociregistry.ParseReference(rawReference, false)
+	reference, err := ociregistry.ParseReferenceWithDefaultRegistry(rawReference, false, c.VMDConfig.DefaultImageRegistry)
 	if err != nil {
 		return c.usageFail(registryInputError("vm image pull", rawReference, err))
 	}

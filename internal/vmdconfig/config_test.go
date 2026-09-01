@@ -35,6 +35,22 @@ func TestDefaultIsValidAndComplete(t *testing.T) {
 	if config.PowerRequestTimeout != 5*time.Minute {
 		t.Fatalf("PowerRequestTimeout = %s, want 5m", config.PowerRequestTimeout)
 	}
+	if config.DefaultImageRegistry != "" {
+		t.Fatalf("DefaultImageRegistry = %q, want opt-in empty default", config.DefaultImageRegistry)
+	}
+}
+
+func TestValidateRejectsInvalidDefaultImageRegistry(t *testing.T) {
+	config := Default()
+	config.DefaultImageRegistry = "https://registry.example.com/team"
+	err := config.Validate()
+	want := "vm daemon configuration is invalid\n" +
+		"  setting: default_image_registry\n" +
+		"  problem: registry host is invalid\n" +
+		"  hint: use an explicit registry host such as registry.example.com, or remove the setting"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Validate() error = %q, want %q", err, want)
+	}
 }
 
 func TestValidateRejectsUnsupportedLogLevel(t *testing.T) {

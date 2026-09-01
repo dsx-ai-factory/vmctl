@@ -339,7 +339,9 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	server := httptest.NewServer(registry.New())
 	defer server.Close()
-	reference := strings.TrimPrefix(server.URL, "http://") + "/team/ubuntu-vm:v1"
+	registryHost := strings.TrimPrefix(server.URL, "http://")
+	rawReference := "team/ubuntu-vm"
+	reference := registryHost + "/team/ubuntu-vm:latest"
 
 	sourceDirectory, destinationDirectory := t.TempDir(), t.TempDir()
 	disk := filepath.Join(t.TempDir(), "worker.qcow2")
@@ -362,7 +364,8 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	var pushOut, pushErr bytes.Buffer
 	pusher := newTestCLI(&pushOut, &pushErr)
 	pusher.Reconciler = nil
-	if code := pusher.Run(t.Context(), []string{"--state-dir", sourceDirectory, "image", "push", want.Tag, reference}); code != 0 {
+	pusher.VMDConfig.DefaultImageRegistry = registryHost
+	if code := pusher.Run(t.Context(), []string{"--state-dir", sourceDirectory, "image", "push", want.Tag, rawReference}); code != 0 {
 		t.Fatalf("push code = %d, stderr = %q", code, pushErr.String())
 	}
 	if !strings.HasPrefix(strings.TrimSpace(pushOut.String()), "sha256:") {
@@ -376,7 +379,8 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	var pullOut, pullErr bytes.Buffer
 	puller := newTestCLI(&pullOut, &pullErr)
 	puller.Reconciler = nil
-	if code := puller.Run(t.Context(), []string{"--state-dir", destinationDirectory, "image", "pull", reference, "--tag", "copied/worker"}); code != 0 {
+	puller.VMDConfig.DefaultImageRegistry = registryHost
+	if code := puller.Run(t.Context(), []string{"--state-dir", destinationDirectory, "image", "pull", rawReference, "--tag", "copied/worker"}); code != 0 {
 		t.Fatalf("pull code = %d, stderr = %q", code, pullErr.String())
 	}
 	if strings.TrimSpace(pullOut.String()) != want.Hash {
