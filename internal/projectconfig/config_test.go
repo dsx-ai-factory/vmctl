@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/logging"
 )
 
 func TestDiscoverUsesNearestAncestorAndResolvesRelativeStateDir(t *testing.T) {
@@ -58,6 +60,31 @@ func TestLoadAppliesNamedDaemonTimeoutOverrides(t *testing.T) {
 	}
 	if config.VMDConfig.ImagePushTimeout != 2*time.Hour {
 		t.Fatalf("unconfigured image push timeout = %s, want compiled default", config.VMDConfig.ImagePushTimeout)
+	}
+}
+
+func TestLoadAppliesDaemonLogLevel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), Filename)
+	if err := os.WriteFile(path, []byte("log-level: debug\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.VMDConfig.LogLevel != logging.LevelDebug {
+		t.Fatalf("daemon log level = %q, want debug", config.VMDConfig.LogLevel)
+	}
+}
+
+func TestLoadRejectsUnsupportedDaemonLogLevel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), Filename)
+	if err := os.WriteFile(path, []byte("log-level: trace\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(path)
+	if err == nil || !strings.Contains(err.Error(), "log-level must be debug, info, warn, or error") {
+		t.Fatalf("Load() error = %v", err)
 	}
 }
 

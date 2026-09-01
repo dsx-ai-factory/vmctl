@@ -17,6 +17,7 @@ import (
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
@@ -395,15 +396,20 @@ func (b *Backend) RuntimeIdentity(ctx context.Context, machine domain.Machine) (
 		}
 	}
 	identity := domain.ProcessIdentity{PID: observed.PID, StartTime: observed.StartTime, HostBootID: observed.HostBootID}
+	arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", target.Runtime.PIDFile, "alive", observed.Alive}
+	arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
 	if observed.Alive && machine.Runtime != nil {
 		saved := domain.ProcessIdentity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID}
+		arguments = append(arguments, logging.ProcessIdentity("saved", saved.PID, saved.StartTime, saved.HostBootID)...)
 		if saved.Complete() && saved != identity {
+			logging.Debug(ctx, "machine runtime identity mismatch detected", arguments...)
 			return domain.ProcessIdentity{}, false, processIdentityDiagnostic(machine, &toolqemu.ProcessIdentityError{
 				SavedPID: saved.PID, SavedStartTime: saved.StartTime, SavedHostBootID: saved.HostBootID,
 				ObservedPID: identity.PID, ObservedStartTime: identity.StartTime, ObservedHostBootID: identity.HostBootID,
 			})
 		}
 	}
+	logging.Debug(ctx, "machine runtime identity accepted", arguments...)
 	return identity, observed.Alive, nil
 }
 

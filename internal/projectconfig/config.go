@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"gopkg.in/yaml.v3"
 )
@@ -27,6 +28,7 @@ type Config struct {
 
 type fileConfig struct {
 	StateDir *string           `yaml:"state-dir,omitempty"`
+	LogLevel *string           `yaml:"log-level,omitempty"`
 	Timeouts map[string]string `yaml:"timeouts,omitempty"`
 }
 
@@ -93,6 +95,13 @@ func Load(path string) (_ Config, returnErr error) {
 	}
 
 	config := Config{Path: path, VMDConfig: vmdconfig.Default()}
+	if raw.LogLevel != nil {
+		level, err := logging.ParseLevel(*raw.LogLevel)
+		if err != nil {
+			return Config{}, invalidConfig(path, "log-level must be debug, info, warn, or error", err)
+		}
+		config.VMDConfig.LogLevel = level
+	}
 	if raw.StateDir != nil {
 		if strings.TrimSpace(*raw.StateDir) == "" {
 			return Config{}, invalidConfig(path, "state-dir must not be empty", nil)

@@ -15,6 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -58,6 +59,7 @@ func (s transitionService) config() vmdconfig.VMDConfig {
 }
 
 func (s transitionService) executeStart(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
+	logging.Debug(ctx, "machine runtime start transition entered", runtimeLogArguments(machine)...)
 	var attachment domain.NetworkAttachment
 	if change.prepareNetwork {
 		var err error
@@ -76,6 +78,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 			return domain.Machine{}, s.releaseFailedStartNetwork(ctx, machine, attachment, change.prepareNetwork, saveErr)
 		}
 		machine = pending
+		logging.Debug(ctx, "pending machine runtime state saved", runtimeLogArguments(machine)...)
 	}
 	launchCtx, cancelLaunch := context.WithCancelCause(ctx)
 	launchTimer := time.AfterFunc(s.config().RuntimeLaunchTimeout, func() {
@@ -84,6 +87,9 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	runtime, err := action.DoValue(launchCtx, "launch machine runtime", func() (*domain.Runtime, error) {
 		return s.Backend.Start(launchCtx, machine, attachment, change.startOptions)
 	})
+	launched := machine
+	launched.Runtime = runtime
+	logging.Debug(ctx, "machine runtime launch returned", runtimeLogArguments(launched)...)
 	if normalizeErr := normalizeRuntimeAccelerator(machine.Name, runtime, change.startOptions.Accelerator); normalizeErr != nil {
 		if err == nil {
 			err = normalizeErr
@@ -141,6 +147,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		}
 		return domain.Machine{}, runtimeDisagreement(machine.Name, "start", "stopped", "running", err, stopErr, releaseErr, clearErr)
 	}
+	logging.Debug(ctx, "machine runtime start transition committed", runtimeLogArguments(running)...)
 	return running, nil
 }
 
@@ -171,6 +178,9 @@ func (s transitionService) preparePendingRuntime(ctx context.Context, machine do
 	if runtime == nil || runtime.PIDFile == "" || runtime.QMPPath == "" {
 		return nil, invalidMachineOperation(transitionChange{operation: operationStart, target: transitionTarget{MachineID: machine.ID}})
 	}
+	planned := machine
+	planned.Runtime = runtime
+	logging.Debug(ctx, "pending machine runtime PID path prepared", runtimeLogArguments(planned)...)
 	if err := normalizeRuntimeAccelerator(machine.Name, runtime, options.Accelerator); err != nil {
 		return nil, err
 	}
@@ -324,6 +334,7 @@ func startStateApplied(machine domain.Machine, change transitionChange, runtime 
 }
 
 func (s transitionService) executeStop(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
+	logging.Debug(ctx, "graceful machine runtime stop transition entered", runtimeLogArguments(machine)...)
 	resumed := false
 	if change.resumeBeforeStop {
 		if err := s.Backend.Unfreeze(ctx, machine); err != nil {
@@ -340,6 +351,7 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 		}
 		return domain.Machine{}, err
 	}
+	logging.Debug(ctx, "graceful machine runtime process stop completed", runtimeLogArguments(machine)...)
 	finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 	defer cancelFinalize()
 	if change.releaseNetwork && machine.Runtime != nil {
@@ -367,6 +379,7 @@ func (s transitionService) executeStop(ctx context.Context, change transitionCha
 		finalizeErr := &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: diagnostic.WithRelated(err, observeErr)}
 		return domain.Machine{}, withContextError(finalizeErr, ctx)
 	}
+	logging.Debug(ctx, "graceful machine runtime stop state committed", runtimeLogArguments(updated)...)
 	return updated, completedTransitionContextError(ctx, change, machine)
 }
 
@@ -412,12 +425,14 @@ func withContextError(err error, ctx context.Context) error {
 }
 
 func (s transitionService) executeKill(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
+	logging.Debug(ctx, "forced machine runtime stop transition entered", runtimeLogArguments(machine)...)
 	killCtx, cancelKill := context.WithTimeout(ctx, s.config().ForcedShutdownTimeout)
 	killErr := s.Backend.Kill(killCtx, machine)
 	cancelKill()
 	if err := s.phaseTimeout(ctx, killCtx, machine.Name, "forced shutdown", s.config().ForcedShutdownTimeout, killErr); err != nil {
 		return domain.Machine{}, err
 	}
+	logging.Debug(ctx, "forced machine runtime process stop completed", runtimeLogArguments(machine)...)
 	finalizeCtx, cancelFinalize := s.transitionFinalizationContext(ctx)
 	defer cancelFinalize()
 	if change.releaseNetwork && machine.Runtime != nil {
@@ -445,7 +460,17 @@ func (s transitionService) executeKill(ctx context.Context, change transitionCha
 		finalizeErr := &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "machine stopped but its saved state could not be updated", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "stopped"}}, Hint: fmt.Sprintf("run 'vm inspect %s' to reconcile its state", machine.Name), Cause: diagnostic.WithRelated(err, observeErr)}
 		return domain.Machine{}, withContextError(finalizeErr, ctx)
 	}
+	logging.Debug(ctx, "forced machine runtime stop state committed", runtimeLogArguments(updated)...)
 	return updated, completedTransitionContextError(ctx, change, machine)
+}
+
+func runtimeLogArguments(machine domain.Machine) []any {
+	arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "saved_state", machine.State}
+	if machine.Runtime == nil {
+		return append(arguments, "runtime_present", false)
+	}
+	arguments = append(arguments, "runtime_present", true, "pid_file", machine.Runtime.PIDFile)
+	return append(arguments, logging.ProcessIdentity("runtime", machine.Runtime.PID, machine.Runtime.ProcessStartTime, machine.Runtime.HostBootID)...)
 }
 
 func runtimeAttachment(runtime *domain.Runtime) domain.NetworkAttachment {

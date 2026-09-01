@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 )
 
 // VMDConfig contains the last-resort request and action ceilings and the
@@ -18,6 +19,7 @@ import (
 // The value is designed to be copied once per request. Callers must validate a
 // complete snapshot before using it; zero values never imply defaults.
 type VMDConfig struct {
+	LogLevel                     logging.Level `json:"log_level"`
 	RequestTimeout               time.Duration `json:"request_timeout"`
 	ActionTimeout                time.Duration `json:"action_timeout"`
 	ReconciliationTimeout        time.Duration `json:"reconciliation_timeout"`
@@ -49,6 +51,7 @@ type VMDConfig struct {
 // phase-specific failure detection.
 func Default() VMDConfig {
 	return VMDConfig{
+		LogLevel:                     logging.LevelInfo,
 		RequestTimeout:               24 * time.Hour,
 		ActionTimeout:                12 * time.Hour,
 		ReconciliationTimeout:        30 * time.Second,
@@ -79,6 +82,16 @@ func Default() VMDConfig {
 // Validate rejects incomplete snapshots and budgets that escape their owning
 // action or request ceiling.
 func (c VMDConfig) Validate() error {
+	if !c.LogLevel.Valid() {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
+			Fields: []diagnostic.Field{
+				{Label: "setting", Value: "log_level"},
+				{Label: "received value", Value: string(c.LogLevel)},
+				{Label: "expected", Value: "debug, info, warn, or error"},
+			},
+		}
+	}
 	values := []timeoutValue{
 		{name: "request_timeout", duration: c.RequestTimeout},
 		{name: "action_timeout", duration: c.ActionTimeout},

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 )
 
 const machineOperationLockPrefix = "machine-operation-"
@@ -76,6 +77,8 @@ func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (fu
 		return nil, openErr
 	}
 
+	waitStarted := time.Now()
+	logging.Debug(ctx, "machine operation claim waiting", "machine_id", machineID, "lock_path", lockPath)
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctxErr), lock.Close())
@@ -87,8 +90,14 @@ func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (fu
 			}
 			var once sync.Once
 			var releaseErr error
+			logging.Debug(ctx, "machine operation claim acquired", "machine_id", machineID, "lock_path", lockPath, "wait_duration", time.Since(waitStarted))
 			return func() error {
-				once.Do(func() { releaseErr = releaseMachineOperationClaim(lock, machineID, lockPath) })
+				once.Do(func() {
+					releaseErr = releaseMachineOperationClaim(lock, machineID, lockPath)
+					if releaseErr == nil {
+						logging.Debug(ctx, "machine operation claim released", "machine_id", machineID, "lock_path", lockPath)
+					}
+				})
 				return releaseErr
 			}, nil
 		}
