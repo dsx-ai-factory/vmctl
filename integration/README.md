@@ -23,6 +23,7 @@ The default cases are:
 | Key | Contract |
 | --- | --- |
 | `simple-pxe` | Build and provision a workload through the reusable PXE topology. |
+| `command-pxe` | Arm PXE once through an authenticated Redfish BMC, install a network image, and prove the next restart returns directly to disk. |
 | `oci-registry` | Run scaled legacy-layer and split-v3 round trips against an official Distribution server in a registry VM. |
 | `registry-transfer` | Push and pull an incompressible 4 GiB + 1-byte image layer through a registry VM, verifying the v3 layer becomes two OCI blobs. |
 | `power-control` | Exercise authenticated BMC power state, restart, off, and on behavior. |

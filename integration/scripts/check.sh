@@ -86,8 +86,9 @@ if [[ "$configured_daemon_tests" != "$defined_daemon_tests" ]]; then
   exit 1
 fi
 for daemon_case in \
+    'command-pxe|full' \
     'power-control|full' \
-    'simple-pxe power-control|full' \
+    'simple-pxe command-pxe|full' \
     'simple-pxe registry-transfer|command-only'; do
   selection=${daemon_case%%|*}
   expected_mode=${daemon_case#*|}
@@ -171,6 +172,8 @@ if (( checksum_count == 0 )); then
 fi
 
 for template in \
+    "$INTEGRATION_DIR/tests/command-pxe/images/bmc/Image.pkr.hcl" \
+    "$INTEGRATION_DIR/tests/command-pxe/images/target/Image.pkr.hcl" \
     "$INTEGRATION_DIR/tests/power-control/images/node/Image.pkr.hcl" \
     "$INTEGRATION_DIR/tests/dynamic-network-attachments/images/node/Image.pkr.hcl" \
     "$INTEGRATION_DIR/tests/network-pairing/images/node/Image.pkr.hcl"; do
@@ -190,7 +193,7 @@ for template in \
   done
 done
 
-for setup in simple-pxe oci-registry registry-transfer power-control dynamic-network-attachments \
+for setup in simple-pxe command-pxe oci-registry registry-transfer power-control dynamic-network-attachments \
     stack-network-link network-pairing; do
   setup_script="$INTEGRATION_DIR/tests/$setup/setup.sh"
   if grep -Fq 'pull_amd64_library_root' "$setup_script"; then
