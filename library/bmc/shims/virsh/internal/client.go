@@ -194,7 +194,7 @@ type domainDefinition struct {
 }
 
 func bootDeviceFromDomainXML(path string) (bootDevice string, returnErr error) {
-	file, err := os.Open(path)
+	file, err := os.Open(path) // #nosec G304 -- path is the explicit domain XML supplied to virsh define
 	if err != nil {
 		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC domain XML cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
 	}
