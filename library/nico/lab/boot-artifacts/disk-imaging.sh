@@ -9,10 +9,21 @@ if [ -w /dev/console ]; then
 fi
 
 environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}
-image_path=NICO_LOCAL_IMAGE_PATH
-image_sha=NICO_LOCAL_IMAGE_SHA256
+environment_wait_seconds=120
 image_disk=/dev/vda
 convert_attempts=3
+metadata_path=public/blobs/internal/dpu-image
+
+for ((attempt = 1; attempt <= environment_wait_seconds; attempt++)); do
+  if [ -f "$environment_file" ]; then
+    break
+  fi
+  sleep 1
+done
+if [ ! -f "$environment_file" ]; then
+  echo "cloud-init did not create $environment_file within ${environment_wait_seconds}s" >&2
+  exit 1
+fi
 
 . "$environment_file"
 : "${NICO_LOCAL_PXE_DPU_ORIGIN:?NICO_LOCAL_PXE_DPU_ORIGIN is required}"
@@ -20,9 +31,28 @@ case "$NICO_LOCAL_PXE_DPU_ORIGIN" in
   http://*|https://*) ;;
   *) echo "NICO_LOCAL_PXE_DPU_ORIGIN must be an HTTP or HTTPS origin" >&2; exit 1 ;;
 esac
-case "$image_path" in
-  /*|'') echo "the baked DPU image path must be relative" >&2; exit 1 ;;
+metadata_url="${NICO_LOCAL_PXE_DPU_ORIGIN%/}/$metadata_path"
+
+image_hash=$(curl --fail --retry 5 --retry-all-errors -k -L "$metadata_url/top-hash")
+image_digest=${image_hash#sha256:}
+case "$image_digest" in
+  *[!0-9a-f]*|'') echo "the published DPU image hash is invalid: $image_hash" >&2; exit 1 ;;
 esac
+if [ "${#image_digest}" -ne 64 ]; then
+  echo "the published DPU image hash is invalid: $image_hash" >&2
+  exit 1
+fi
+
+image_sha=$(curl --fail --retry 5 --retry-all-errors -k -L "$metadata_url/layer-sha256")
+case "$image_sha" in
+  *[!0-9a-f]*|'') echo "the published DPU image checksum is invalid: $image_sha" >&2; exit 1 ;;
+esac
+if [ "${#image_sha}" -ne 64 ]; then
+  echo "the published DPU image checksum is invalid: $image_sha" >&2
+  exit 1
+fi
+
+image_path=$metadata_path/layers/$image_digest/disk.qcow2
 image_url="${NICO_LOCAL_PXE_DPU_ORIGIN%/}/$image_path"
 
 echo "Verifying remote image $image_url"

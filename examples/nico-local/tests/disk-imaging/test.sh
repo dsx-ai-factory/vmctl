@@ -16,24 +16,35 @@ generated_script=$fixture/disk-imaging.sh
 output=$fixture/output
 image_disk=$fixture/disk
 image_origin=https://nico.test
-image_path=images/dpu.qcow2
+image_digest=$(printf '%064d' 0 | tr 0 a)
+metadata_path=public/blobs/internal/dpu-image
+image_path=$metadata_path/layers/$image_digest/disk.qcow2
 image_url=$image_origin/$image_path
 image_payload=test-image
 image_sha=$(printf '%s' "$image_payload" | sha256sum | awk '{print $1}')
 mkdir -p "$bin_dir" "$state_dir"
 
-awk -v image_path="$image_path" -v image_sha="$image_sha" -v image_disk="$image_disk" '
-  $0 == "image_path=NICO_LOCAL_IMAGE_PATH" { print "image_path=" image_path; next }
-  $0 == "image_sha=NICO_LOCAL_IMAGE_SHA256" { print "image_sha=" image_sha; next }
+awk -v image_disk="$image_disk" '
   $0 == "image_disk=/dev/vda" { print "image_disk=" image_disk; next }
   { print }
 ' "$source_script" >"$generated_script"
 chmod 0755 "$generated_script"
-printf 'NICO_LOCAL_PXE_DPU_ORIGIN=%s\n' "$image_origin" >"$fixture/environment"
+printf 'NICO_LOCAL_PXE_DPU_ORIGIN=%s\n' "$image_origin" \
+  >"$fixture/environment.pending"
 
 cat >"$bin_dir/curl" <<'EOF'
 #!/bin/sh
-printf '%s' test-image
+set -eu
+for argument in "$@"; do
+  url=$argument
+done
+printf '%s\n' "$url" >>"$TEST_STATE/curl-urls"
+case "$url" in
+  */top-hash) printf 'sha256:%s' "$TEST_IMAGE_DIGEST" ;;
+  */layer-sha256) printf '%s' "$TEST_IMAGE_SHA" ;;
+  "$TEST_IMAGE_URL") printf '%s' "$TEST_IMAGE_PAYLOAD" ;;
+  *) printf 'unexpected URL: %s\n' "$url" >&2; exit 2 ;;
+esac
 EOF
 chmod 0755 "$bin_dir/curl"
 
@@ -64,9 +75,18 @@ cat >"$bin_dir/success" <<'EOF'
 exit 0
 EOF
 chmod 0755 "$bin_dir/success"
-for command in partprobe sgdisk sleep sync systemctl; do
+for command in partprobe sgdisk sync systemctl; do
   ln -s success "$bin_dir/$command"
 done
+
+cat >"$bin_dir/sleep" <<'EOF'
+#!/bin/sh
+set -eu
+if [ -f "$TEST_ENVIRONMENT.pending" ]; then
+  mv "$TEST_ENVIRONMENT.pending" "$TEST_ENVIRONMENT"
+fi
+EOF
+chmod 0755 "$bin_dir/sleep"
 
 cat >"$bin_dir/e2fsck" <<'EOF'
 #!/bin/sh
@@ -83,12 +103,18 @@ EOF
 chmod 0755 "$bin_dir/blockdev"
 
 PATH="$bin_dir:$PATH" TEST_STATE="$state_dir" \
+TEST_IMAGE_DIGEST="$image_digest" TEST_IMAGE_SHA="$image_sha" \
+TEST_IMAGE_URL="$image_url" TEST_IMAGE_PAYLOAD="$image_payload" \
+TEST_ENVIRONMENT="$fixture/environment" \
 VM_NICO_ENVIRONMENT_FILE="$fixture/environment" \
   "$generated_script" >"$output" 2>&1
 
 test "$(cat "$state_dir/convert-count")" -eq 2
 test "$(cat "$state_dir/compare-count")" -eq 2
 test "$(cat "$state_dir/blockdev-args")" = "--flushbufs $image_disk"
+test "$(sed -n '1p' "$state_dir/curl-urls")" = "$image_origin/$metadata_path/top-hash"
+test "$(sed -n '2p' "$state_dir/curl-urls")" = "$image_origin/$metadata_path/layer-sha256"
+test "$(sed -n '3p' "$state_dir/curl-urls")" = "$image_url"
 grep -Fq 'Installed image verification failed; retrying the complete image' "$output"
 grep -Fq 'Image installed; rebooting' "$output"
 

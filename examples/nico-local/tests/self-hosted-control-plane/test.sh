@@ -63,6 +63,7 @@ for script in \
   "$lab_dir/configure-example.sh" \
   "$lab_dir/provision.sh" \
   "$lab_dir/build-pxe-artifacts.sh" \
+  "$lab_dir/publish-dpu-image.sh" \
   "$lab_dir/provision-lab.sh" \
   "$lab_dir/wait-rest-api.sh" \
   "$lab_dir/finalize.sh" \
@@ -198,14 +199,15 @@ if rg_matches -n --pcre2 \
     "$lab_dir/attach-nico.sh" \
     "$lab_dir/detach-nico.sh" \
     "$lab_dir/build-pxe-artifacts.sh" \
+    "$lab_dir/publish-dpu-image.sh" \
     "$lab_dir/boot-artifacts/disk-imaging.sh" \
     "$lab_dir/k8s/dhcp-relay.yaml"; then
   printf 'NICo image behavior contains a baked private topology address\n' >&2
   exit 1
 fi
 
-# The fourth NICo derivation owns all behavioral lab fixtures, but cannot own
-# the upstream NICo source build or control-plane deployment.
+# The fourth NICo derivation owns the static control-plane lab fixtures, but
+# cannot own the site DPU payload, upstream source build, or deployment.
 grep -Fq 'test -s /usr/share/nico/forge-scout' \
   "$lab_dir/provision.sh"
 grep -Fq 'cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe' \
@@ -227,8 +229,12 @@ grep -Fq 'builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:n
   "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq 'artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local}' \
   "$lab_dir/build-pxe-artifacts.sh"
-grep -Fq 'artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}' \
+grep -Fq 'artifact_image=${NICO_LOCAL_PXE_STATIC_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static}' \
   "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'artifact_base_image=${NICO_LOCAL_PXE_STATIC_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static}' \
+  "$lab_dir/publish-dpu-image.sh"
+grep -Fq 'artifact_image=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}' \
+  "$lab_dir/publish-dpu-image.sh"
 grep -Fq 'PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}' \
   "$lab_dir/attach-nico.sh"
 grep -Fq 'cp -a /x86_64/.' \
@@ -251,10 +257,14 @@ if rg_matches -n 'git clone|images-core|REST_IMAGES=|helm-prereqs/setup.sh|build
 fi
 grep -Fq 'NICO_CONFIGURE_RUNTIME=false' \
   "$lab_recipe"
-grep -Fq 'source      = var.nico_dpu_image' \
-  "$lab_recipe"
-grep -Fq '/usr/local/libexec/nico-local-build-pxe-artifacts \' \
+if grep -Fq 'nico_dpu_image' "$lab_recipe"; then
+  printf 'NICo-local control-plane image still accepts a site DPU payload\n' >&2
+  exit 1
+fi
+grep -Fqx '/usr/local/libexec/nico-local-build-pxe-artifacts' \
   "$lab_dir/finalize.sh"
+grep -Fq '/usr/local/libexec/nico-local-publish-dpu-image' \
+  "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
   "$lab_dir/finalize.sh"
 grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
@@ -395,7 +405,7 @@ for image_file in "$deps_recipe" "$images_recipe" "$nico_recipe" "$lab_recipe"; 
   grep -Fq 'cpu_model            = "max"' "$image_file"
 done
 
-grep -Fq 'image: library/nico-lab:latest' "$example_dir/control-plane.vm.yaml"
+grep -Fq 'image: nico-local/control-plane:latest' "$example_dir/control-plane.vm.yaml"
 grep -Fq 'image: library/nico:latest' "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
@@ -455,14 +465,14 @@ if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/run.sh" |
 fi
 grep -Fq '"$repo_root/library/bmc/build-inputs.sh"' "$example_dir/run.sh"
 grep -Fq '"$repo_root/library/dpu/build-inputs.sh"' "$example_dir/run.sh"
-grep -Fq 'mktemp -d "$input_dir/.dpu-image.XXXXXX"' "$example_dir/run.sh"
 grep -Fq 'image export --flatten \' "$example_dir/run.sh"
-grep -Fq 'nico-local/dpu-os --output "$dpu_export"' "$example_dir/run.sh"
-grep -Fq 'PKR_VAR_nico_dpu_image=$dpu_export \' "$example_dir/run.sh"
-grep -Fq -- '-t library/nico-lab:latest "$repo_root/library/nico/lab"' \
+grep -Fq 'nico-local/dpu-os --output - |' "$example_dir/run.sh"
+grep -Fq 'sudo /usr/local/libexec/nico-local-publish-dpu-image -' \
   "$example_dir/run.sh"
-if grep -Fq 'nico-local-build-pxe-artifacts -' "$example_dir/run.sh"; then
-  printf 'NICo-local must bake PXE artifacts into the control-plane image\n' >&2
+grep -Fq -- '-t nico-local/control-plane:latest "$repo_root/library/nico/lab"' \
+  "$example_dir/run.sh"
+if rg_matches -n 'dpu_export|PKR_VAR_nico_dpu_image' "$example_dir/run.sh"; then
+  printf 'NICo-local still stages the DPU payload through a host temporary file\n' >&2
   exit 1
 fi
 
@@ -511,14 +521,23 @@ grep -Fq 'Image conversion failed after $convert_attempts attempts' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
 grep -Fq ': "${NICO_LOCAL_PXE_DPU_ORIGIN:?NICO_LOCAL_PXE_DPU_ORIGIN is required}"' \
   "$lab_dir/boot-artifacts/disk-imaging.sh"
-grep -Fq 'pxe_dpu_path=public/blobs/internal/dpu-image/layers/$dpu_digest/disk.qcow2' \
-  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'metadata_path=public/blobs/internal/dpu-image' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'image_path=$metadata_path/layers/$image_digest/disk.qcow2' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'printf '\''%s\n'\'' "$dpu_sha" >"$dpu_dir/layer-sha256"' \
+  "$lab_dir/publish-dpu-image.sh"
 grep -Fq -- '--package=cloud-init' "$lab_dir/build-pxe-artifacts.sh"
-grep -Fq 'After=cloud-final.service' "$lab_dir/build-pxe-artifacts.sh"
-grep -Fq '"$work_dir/qcow-extra/etc/systemd/system-preset"' \
-  "$lab_dir/build-pxe-artifacts.sh"
-grep -Fq "'enable disk-imaging.service'" \
-  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'environment_wait_seconds=120' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+grep -Fq 'if [ -f "$environment_file" ]; then' \
+  "$lab_dir/boot-artifacts/disk-imaging.sh"
+if rg_matches -n \
+    'cloud-final.service|multi-user.target.wants/disk-imaging.service|system-preset' \
+    "$lab_dir/build-pxe-artifacts.sh"; then
+  printf 'NICo-local PXE build overrides NICo disk-imaging activation\n' >&2
+  exit 1
+fi
 if grep -Fq 'docker buildx build --platform linux/amd64 --push' \
     "$lab_dir/build-pxe-artifacts.sh"; then
   printf 'NICo-local PXE artifacts must reuse registry layers without pulling NICo Core\n' >&2
@@ -573,6 +592,8 @@ for inventory in BMC_Firmware DPU_UEFI Bluefield_FW_ERoT DPU_NIC; do
 done
 grep -Fq '/usr/share/nico-local/detach-nico.sh' "$example_dir/down.sh"
 grep -Fq '"mountPath":"/forge-boot-artifacts","$patch":"delete"' \
+  "$lab_dir/detach-nico.sh"
+grep -Fq '{"name":"nico-local-pxe-http-80","$patch":"delete"}' \
   "$lab_dir/detach-nico.sh"
 grep -Fq 'control-plane.vm.yaml' "$example_dir/down.sh"
 grep -Fq 'nico-bootstrap.vm.yaml' "$example_dir/down.sh"
@@ -658,14 +679,54 @@ NICO_LOCAL_BMC_RETRY_DELAY_SECONDS=0 \
 test "$(cat "$values_test_dir/firmware-attempts")" = 25
 
 printf '%s\n' enabled >"$values_test_dir/qemu-aarch64"
-if NICO_LOCAL_QEMU_AARCH64_BINFMT="$values_test_dir/qemu-aarch64" \
-  bash "$lab_dir/build-pxe-artifacts.sh" \
-    "$values_test_dir/missing.vmi" 2>"$values_test_dir/pxe-usage"; then
-  printf 'PXE builder accepted a missing DPU image input\n' >&2
+if bash "$lab_dir/build-pxe-artifacts.sh" unexpected \
+    2>"$values_test_dir/pxe-usage"; then
+  printf 'PXE builder accepted an unexpected input\n' >&2
   exit 1
 fi
-grep -Fq 'usage: nico-local-build-pxe-artifacts {-|DPU_IMAGE.vmi}' \
+grep -Fq 'usage: nico-local-build-pxe-artifacts' \
   "$values_test_dir/pxe-usage"
+
+publisher_test_dir=$values_test_dir/publisher
+publisher_digest=$(printf '%064d' 0 | tr 0 b)
+publisher_source=$publisher_test_dir/source
+publisher_layer=$publisher_source/layers/$publisher_digest/disk.qcow2
+mkdir -p "$(dirname -- "$publisher_layer")"
+printf '{"topHash":"sha256:%s"}\n' "$publisher_digest" \
+  >"$publisher_source/manifest.json"
+printf 'site-specific-dpu-image' >"$publisher_layer"
+publisher_sha=$(sha256sum "$publisher_layer" | awk '{print $1}')
+tar -czf "$publisher_test_dir/dpu.vmi" -C "$publisher_source" .
+cat >"$publisher_test_dir/oci-append" <<'SCRIPT'
+#!/bin/sh
+set -eu
+base_image=
+target_image=
+layer_dir=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --base-image) base_image=$2; shift 2 ;;
+    --target-image) target_image=$2; shift 2 ;;
+    --layer-dir) layer_dir=$2; shift 2 ;;
+    --label) shift 2 ;;
+    *) echo "unexpected publisher argument: $1" >&2; exit 2 ;;
+  esac
+done
+test "$base_image" = localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static
+test "$target_image" = localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
+test -d "$layer_dir/dpu-image"
+cp "$layer_dir/dpu-image/top-hash" "$PUBLISHER_TEST_STATE/top-hash"
+cp "$layer_dir/dpu-image/layer-sha256" "$PUBLISHER_TEST_STATE/layer-sha256"
+test -s "$layer_dir/dpu-image/layers/$PUBLISHER_TEST_DIGEST/disk.qcow2"
+SCRIPT
+chmod +x "$publisher_test_dir/oci-append"
+cat "$publisher_test_dir/dpu.vmi" |
+  NICO_LOCAL_OCI_APPEND="$publisher_test_dir/oci-append" \
+  PUBLISHER_TEST_STATE="$publisher_test_dir" \
+  PUBLISHER_TEST_DIGEST="$publisher_digest" \
+    "$lab_dir/publish-dpu-image.sh" - >/dev/null
+test "$(cat "$publisher_test_dir/top-hash")" = "sha256:$publisher_digest"
+test "$(cat "$publisher_test_dir/layer-sha256")" = "$publisher_sha"
 
 cat >"$values_test_dir/microk8s" <<'SCRIPT'
 #!/bin/sh
@@ -772,6 +833,11 @@ cat >"$topology_test_dir/microk8s" <<'SCRIPT'
 #!/bin/sh
 set -eu
 printf '%s\n' "$*" >>"$VM_NICO_TOPOLOGY_TEST_LOG"
+case "$*" in
+  *"kubectl get deployment/nico-api -n nico-system -o jsonpath="*)
+    printf '1'
+    ;;
+esac
 SCRIPT
 chmod +x "$topology_test_dir/microk8s"
 VM_NICO_ENVIRONMENT_FILE="$topology_test_dir/environment" \
@@ -792,8 +858,21 @@ grep -Fq '192.168.49.200-192.168.49.220' \
   "$topology_test_dir/runtime/metallb-config.yaml"
 grep -Fq 'helm3 upgrade nico ./helm --namespace nico-system' \
   "$topology_test_dir/microk8s.log"
-grep -Fq 'kubectl rollout restart deployment/nico-api -n nico-system' \
+grep -Fq 'kubectl scale deployment/nico-api -n nico-system --replicas=0' \
   "$topology_test_dir/microk8s.log"
+grep -Fq \
+  'kubectl delete pod -n nico-system -l app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash --grace-period=30 --wait=true --timeout=10m' \
+  "$topology_test_dir/microk8s.log"
+grep -Fq 'kubectl scale deployment/nico-api -n nico-system --replicas=1' \
+  "$topology_test_dir/microk8s.log"
+grep -Fq \
+  'kubectl rollout status deployment/nico-api -n nico-system --timeout=10m' \
+  "$topology_test_dir/microk8s.log"
+if grep -Fq 'kubectl rollout restart deployment/nico-api' \
+    "$topology_test_dir/microk8s.log"; then
+  printf 'topology configuration must not surge-restart the memory-heavy NICo API\n' >&2
+  exit 1
+fi
 
 cp "$test_dir/testdata/keycloak-production.yaml" "$values_test_dir/keycloak.yaml"
 cp "$test_dir/testdata/keycloak-setup-production.sh" "$values_test_dir/keycloak-setup.sh"

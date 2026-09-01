@@ -29,10 +29,6 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
-variable "nico_dpu_image" {
-  type = string
-}
-
 source "qemu" "nico_lab" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
@@ -81,13 +77,13 @@ build {
   sources = ["source.qemu.nico_lab"]
 
   provisioner "file" {
-    source      = var.nico_dpu_image
-    destination = "/tmp/nico-local-dpu-image.vmi"
+    source      = "build-pxe-artifacts.sh"
+    destination = "/tmp/nico-local-build-pxe-artifacts"
   }
 
   provisioner "file" {
-    source      = "build-pxe-artifacts.sh"
-    destination = "/tmp/nico-local-build-pxe-artifacts"
+    source      = "publish-dpu-image.sh"
+    destination = "/tmp/nico-local-publish-dpu-image"
   }
 
   provisioner "file" {

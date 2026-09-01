@@ -51,6 +51,8 @@ install -d -m 0755 \
   /usr/local/libexec
 install -m 0755 /tmp/nico-local-build-pxe-artifacts \
   /usr/local/libexec/nico-local-build-pxe-artifacts
+install -m 0755 /tmp/nico-local-publish-dpu-image \
+  /usr/local/libexec/nico-local-publish-dpu-image
 install -m 0644 /tmp/nico-local-pxe-dhcp.network \
   /usr/share/nico-local/boot-artifacts/dhcp.network
 install -m 0755 /tmp/nico-local-pxe-disk-imaging \

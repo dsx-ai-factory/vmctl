@@ -29,7 +29,7 @@ test "$#" -eq 0 || printf ' %s' "$*" >>"$VM_NICO_STARTUP_TEST_LOG"
 printf '\n' >>"$VM_NICO_STARTUP_TEST_LOG"
 SCRIPT
 chmod +x "$startup_test_dir/startup-step"
-for command in configure-runtime deps-first-boot refresh-certificates; do
+for command in configure-runtime deps-first-boot configure-topology refresh-certificates; do
   cp "$startup_test_dir/startup-step" "$startup_test_dir/$command"
 done
 cat >"$startup_test_dir/systemctl" <<'SCRIPT'
@@ -56,6 +56,7 @@ startup_ready=$startup_test_dir/startup.ready
 startup_serial=$startup_test_dir/startup.serial
 VM_NICO_CONFIGURE_RUNTIME_COMMAND="$startup_test_dir/configure-runtime" \
 VM_NICO_DEPS_FIRST_BOOT_COMMAND="$startup_test_dir/deps-first-boot" \
+VM_NICO_CONFIGURE_TOPOLOGY_COMMAND="$startup_test_dir/configure-topology" \
 VM_NICO_REFRESH_CERTIFICATES_COMMAND="$startup_test_dir/refresh-certificates" \
 VM_NICO_MICROK8S_COMMAND="$startup_test_dir/microk8s-startup" \
 VM_NICO_SYSTEMCTL_COMMAND="$startup_test_dir/systemctl" \
@@ -66,6 +67,7 @@ VM_NICO_STARTUP_TEST_LOG="$startup_log" \
 cat >"$startup_test_dir/startup.expected" <<'EOF'
 configure-runtime
 deps-first-boot
+configure-topology
 refresh-certificates
 systemctl restart vm-nico-vault-unseal.service
 microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=900s
@@ -79,6 +81,7 @@ grep -Fxq 'VM-NICO-CONTROL-PLANE/1 READY' "$startup_serial"
 rm -f -- "$startup_ready" "$startup_serial"
 if VM_NICO_CONFIGURE_RUNTIME_COMMAND="$startup_test_dir/configure-runtime" \
     VM_NICO_DEPS_FIRST_BOOT_COMMAND="$startup_test_dir/deps-first-boot" \
+    VM_NICO_CONFIGURE_TOPOLOGY_COMMAND="$startup_test_dir/configure-topology" \
     VM_NICO_REFRESH_CERTIFICATES_COMMAND="$startup_test_dir/refresh-certificates" \
     VM_NICO_MICROK8S_COMMAND="$startup_test_dir/microk8s-startup" \
     VM_NICO_SYSTEMCTL_COMMAND="$startup_test_dir/systemctl" \
@@ -112,6 +115,8 @@ library_test_task 'validate deployed NICo control plane' vm shell nico -- sh -ce
   test -s /usr/share/nico/image-tag
   test -s /usr/share/nico/forge-scout
   test -x /usr/local/libexec/vm-nico-configure-runtime
+  test -x /usr/local/libexec/vm-nico-configure-topology
+  test -x /usr/local/libexec/vm-nico-prepare-core-values
   systemctl is-enabled --quiet vm-nico-configure-runtime.service
   systemctl is-active --quiet vm-nico-configure-runtime.service
   test -x /usr/local/libexec/vm-nico-prepare-certificate-refresh

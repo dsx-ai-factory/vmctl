@@ -75,8 +75,6 @@ if [[ "$reuse_images" == false ]]; then
   install -d -m 0700 "$input_dir"
   site_root=$(mktemp "$input_dir/.forge-root.XXXXXX.pem")
   scout_binary=$(mktemp "$input_dir/.forge-scout.XXXXXX")
-  dpu_export_dir=$(mktemp -d "$input_dir/.dpu-image.XXXXXX")
-  dpu_export=$dpu_export_dir/image.vmi
   bootstrap_up=false
   cleanup_build_inputs() {
     if [[ "$bootstrap_up" == true ]]; then
@@ -90,13 +88,6 @@ if [[ "$reuse_images" == false ]]; then
         *) echo "refusing unsafe NICo input cleanup: $path" >&2 ;;
       esac
     done
-    case "$dpu_export_dir" in
-      "$input_dir"/.dpu-image.*)
-        rm -f -- "$dpu_export"
-        rmdir -- "$dpu_export_dir"
-        ;;
-      *) echo "refusing unsafe DPU export cleanup: $dpu_export_dir" >&2 ;;
-    esac
   }
   cleanup_build_failure() {
     status=$?
@@ -134,12 +125,8 @@ if [[ "$reuse_images" == false ]]; then
   "$VM_BIN" --state-dir "$STATE_DIR" image build \
     -t nico-local/dpu-os "$example_dir/dpu"
   "$VM_BIN" --state-dir "$STATE_DIR" stack build -f "$example_dir/vm.yaml"
-
-  "$VM_BIN" --state-dir "$STATE_DIR" image export --flatten \
-    nico-local/dpu-os --output "$dpu_export" >/dev/null
-  PKR_VAR_nico_dpu_image=$dpu_export \
-    "$VM_BIN" --state-dir "$STATE_DIR" image build \
-      -t library/nico-lab:latest "$repo_root/library/nico/lab"
+  "$VM_BIN" --state-dir "$STATE_DIR" image build \
+    -t nico-local/control-plane:latest "$repo_root/library/nico/lab"
 
   trap - EXIT HUP INT TERM
   cleanup_build_inputs
@@ -147,6 +134,10 @@ fi
 
 "$VM_BIN" --state-dir "$STATE_DIR" stack up \
   -f "$example_dir/control-plane.vm.yaml"
+"$VM_BIN" --state-dir "$STATE_DIR" image export --flatten \
+  nico-local/dpu-os --output - |
+  "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+    sudo /usr/local/libexec/nico-local-publish-dpu-image -
 "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
   sudo /usr/share/nico-local/provision-lab.sh
 

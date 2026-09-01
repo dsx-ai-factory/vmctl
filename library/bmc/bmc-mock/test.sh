@@ -45,3 +45,5 @@ patch --batch --fuzz=0 --directory "$source_dir" -p1 \
 cd "$source_dir"
 cargo test -p bmc-mock --bin bmc-mock \
   reports_configured_dpu_firmware_versions
+cargo test -p bmc-mock --lib \
+  state_refresh_drives_the_configured_domain

@@ -4,8 +4,8 @@
 
 set -euo pipefail
 
-[[ "$#" -eq 1 && ( "$1" == - || -f "$1" ) ]] || {
-  echo "usage: nico-local-build-pxe-artifacts {-|DPU_IMAGE.vmi}" >&2
+[[ "$#" -eq 0 ]] || {
+  echo "usage: nico-local-build-pxe-artifacts" >&2
   exit 2
 }
 
@@ -13,7 +13,7 @@ source_root=/usr/share/nico-local/source
 asset_root=/usr/share/nico-local/boot-artifacts
 source_dir=$source_root
 vendor_source=$source_root
-artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}
+artifact_image=${NICO_LOCAL_PXE_STATIC_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-static}
 builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-ubuntu:26.04}
 builder_image=${NICO_LOCAL_PXE_BUILDER_IMAGE:-nico-local-pxe-builder:nico-local}
 artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local}
@@ -60,55 +60,18 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-if [[ "$1" == - ]]; then
-  cat >"$work_dir/dpu-image.vmi"
-else
-  install -m 0600 -- "$1" "$work_dir/dpu-image.vmi"
-fi
 install -d -m 0755 \
-  "$work_dir/dpu-image" \
   "$work_dir/qcow-extra/opt/forge" \
   "$work_dir/qcow-extra/etc/cloud/cloud.cfg.d" \
   "$work_dir/qcow-extra/etc/systemd/network" \
-  "$work_dir/qcow-extra/etc/systemd/system/disk-imaging.service.d" \
-  "$work_dir/qcow-extra/etc/systemd/system-preset" \
   "$work_dir/qcow-output" \
   "$mkosi_cache"
-tar -xzf "$work_dir/dpu-image.vmi" -C "$work_dir/dpu-image"
-dpu_hash=$(jq -er '.topHash' "$work_dir/dpu-image/manifest.json")
-dpu_digest=${dpu_hash#sha256:}
-case "$dpu_digest" in
-  *[!0-9a-f]*|'') echo "exported DPU image has an invalid top hash: $dpu_hash" >&2; exit 1 ;;
-esac
-[[ ${#dpu_digest} -eq 64 ]] || {
-  echo "exported DPU image has an invalid top hash: $dpu_hash" >&2
-  exit 1
-}
-dpu_layer="$work_dir/dpu-image/layers/$dpu_digest/disk.qcow2"
-[[ -s "$dpu_layer" ]] || {
-  echo "exported DPU image is missing its top layer: $dpu_layer" >&2
-  exit 1
-}
-printf '%s\n' "$dpu_hash" >"$work_dir/dpu-image/top-hash"
-dpu_sha=$(sha256sum "$dpu_layer" | awk '{print $1}')
-pxe_dpu_path=public/blobs/internal/dpu-image/layers/$dpu_digest/disk.qcow2
-awk -v image_path="$pxe_dpu_path" -v image_sha="$dpu_sha" '
-  $0 == "image_path=NICO_LOCAL_IMAGE_PATH" { print "image_path=" image_path; next }
-  $0 == "image_sha=NICO_LOCAL_IMAGE_SHA256" { print "image_sha=" image_sha; next }
-  { print }
-' "$asset_root/disk-imaging.sh" >"$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
-chmod 0755 "$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
+install -m 0755 "$asset_root/disk-imaging.sh" \
+  "$work_dir/qcow-extra/opt/forge/disk_imaging.sh"
 install -m 0644 "$asset_root/dhcp.network" \
   "$work_dir/qcow-extra/etc/systemd/network/dhcp.network"
 printf '%s\n' 'network: {config: disabled}' \
   >"$work_dir/qcow-extra/etc/cloud/cloud.cfg.d/99-disable-network-config.cfg"
-cat >"$work_dir/qcow-extra/etc/systemd/system/disk-imaging.service.d/10-cloud-init.conf" <<'EOF'
-[Unit]
-Wants=cloud-final.service
-After=cloud-final.service
-EOF
-printf '%s\n' 'enable disk-imaging.service' \
-  >"$work_dir/qcow-extra/etc/systemd/system-preset/00-nico-local-disk-imaging.preset"
 
 if ! docker image inspect "$builder_image" >/dev/null 2>&1; then
   if [[ -n ${NICO_LOCAL_PXE_BUILDER_IMAGE:-} ]] &&
@@ -169,7 +132,6 @@ for artifact in ipxe.efi scout.efi scout.squashfs; do
   install -m 0644 "$asset_root/x86_64/$artifact" \
     "$context_dir/x86_64/$artifact"
 done
-mv "$work_dir/dpu-image" "$context_dir/dpu-image"
 
 docker system prune --all --force --volumes
 rm -rf "$mkosi_cache"
@@ -180,10 +142,8 @@ fstrim --all --verbose
   --base-image "$artifact_base_image" \
   --target-image "$artifact_image" \
   --layer-dir "$context_dir" \
-  --label "org.opencontainers.image.title=NICo local host and DPU PXE artifacts" \
-  --label "org.opencontainers.image.description=The source-built x86 Scout bundle, ARM lab qcow imager, and behavioral DPU OS" \
-  --label "io.vm.nico-local.dpu-image-sha256=$dpu_sha" \
-  --label "io.vm.nico-local.dpu-image-hash=$dpu_hash"
+  --label "org.opencontainers.image.title=NICo local static PXE artifacts" \
+  --label "org.opencontainers.image.description=The source-built x86 Scout bundle and ARM lab qcow imager"
 
 rm -rf "$work_dir"
 work_dir=

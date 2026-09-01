@@ -53,7 +53,45 @@ sed \
     --set-string "global.image.tag=$image_tag" \
     --timeout 600s
 )
-# A site-config-only Helm change does not alter the pod template. Restart the
-# API so it reads the cloud-init topology before discovery begins.
-"$microk8s" kubectl rollout restart deployment/nico-api \
-  -n nico-system >/dev/null
+# A site-config-only Helm change does not alter the pod template. Replace the
+# API replicas without a surge so they read the cloud-init topology before
+# discovery begins. A rolling restart would require a second 8 GiB API pod,
+# which cannot be scheduled on the single-node control-plane image.
+api_replicas=$("$microk8s" kubectl get deployment/nico-api \
+  -n nico-system -o jsonpath='{.spec.replicas}')
+case "$api_replicas" in
+  ''|*[!0-9]*)
+    echo "nico-api returned an invalid replica count: $api_replicas" >&2
+    exit 1
+    ;;
+esac
+api_restore_required=true
+restore_api_replicas() {
+  if [ "$api_restore_required" = true ]; then
+    "$microk8s" kubectl scale deployment/nico-api \
+      -n nico-system --replicas="$api_replicas" >/dev/null
+  fi
+}
+restore_api_on_exit() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  if ! restore_api_replicas; then
+    echo "nico-api replica count could not be restored" >&2
+    echo "  desired replicas: $api_replicas" >&2
+    echo "  hint: scale deployment/nico-api to the desired replica count" >&2
+    exit 1
+  fi
+  exit "$status"
+}
+trap restore_api_on_exit EXIT HUP INT TERM
+"$microk8s" kubectl scale deployment/nico-api \
+  -n nico-system --replicas=0 >/dev/null
+"$microk8s" kubectl delete pod \
+  -n nico-system \
+  -l 'app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash' \
+  --grace-period=30 --wait=true --timeout=10m >/dev/null
+restore_api_replicas
+api_restore_required=false
+trap - EXIT HUP INT TERM
+"$microk8s" kubectl rollout status deployment/nico-api \
+  -n nico-system --timeout=10m >/dev/null

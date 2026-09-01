@@ -77,11 +77,13 @@ construction. The default NICo version matches the upstream revision used by
 the patched `bmc-mock`; alternate versions do not move that independently
 integrity-checked mock pin. Those three images are catalog-owned and can be
 published manually under their explicit `latest` tags. The fourth `lab/`
-recipe produces the local `library/nico-lab:latest` tag; it deliberately sits
-outside catalog discovery and is not offered by the manual publication
-workflow. It is the only NICo control-plane derivation that
-contains the behavioral DPU image, patched BMC mock, PXE payload, and lab
-integration.
+recipe produces the example-owned `nico-local/control-plane:latest` tag; it
+deliberately sits outside catalog discovery and is not offered by the manual
+publication workflow. It contains the patched BMC mock, static PXE payload,
+and lab integration.
+After that VM starts, the example streams the flattened behavioral DPU image
+into it and publishes the DPU disk as a separate runtime PXE layer. The
+site-specific DPU CA is therefore not captured in the control-plane image.
 
 Including the Ubuntu root, the reusable control plane has four qcow layers and
 the example lab has five. Cloud-init environment values select the final admin

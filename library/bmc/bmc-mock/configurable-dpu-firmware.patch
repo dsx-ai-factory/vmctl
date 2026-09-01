@@ -231,3 +231,140 @@ index 1b4b1fd..7fc98fc 100644
          // Populate the ordered pending_upgrades map so UpdateServiceState knows
          // what version to stage for each component when an upload arrives.
          // machine-a-tron sets desired_host_firmware from desired_firmware_versions
+diff --git a/crates/bmc-mock/src/lib.rs b/crates/bmc-mock/src/lib.rs
+--- a/crates/bmc-mock/src/lib.rs
++++ b/crates/bmc-mock/src/lib.rs
+@@ -225,6 +225,10 @@ pub trait Callbacks: std::fmt::Debug + Send + Sync {
+     }
+ 
+     fn state_refresh_indication(&self);
++
++    fn take_state_refresh_error(&self) -> Option<String> {
++        None
++    }
+ }
+ 
+ pub trait HostnameQuerying: std::fmt::Debug + Send + Sync {
+diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
+--- a/crates/bmc-mock/src/libvirt.rs
++++ b/crates/bmc-mock/src/libvirt.rs
+@@ -52,6 +52,7 @@ pub struct LibvirtCallbacks {
+     restore_boot_after_power_on: Mutex<bool>,
+     system_state: OnceLock<Weak<SystemState>>,
+     applied_state: Mutex<AppliedState>,
++    state_refresh_error: Mutex<Option<String>>,
+ }
+ 
+ #[derive(Clone, Debug, Default, Eq, PartialEq)]
+@@ -67,6 +68,7 @@ impl LibvirtCallbacks {
+             restore_boot_after_power_on: Mutex::new(false),
+             system_state: OnceLock::new(),
+             applied_state: Mutex::new(AppliedState::default()),
++            state_refresh_error: Mutex::new(None),
+         }
+     }
+ 
+@@ -361,6 +363,8 @@ impl Callbacks for LibvirtCallbacks {
+ 
+     fn state_refresh_indication(&self) {
+         let Some(system_state) = self.system_state.get().and_then(Weak::upgrade) else {
++            *self.state_refresh_error.lock().unwrap() =
++                Some("libvirt backend is not bound to BMC mock state".to_string());
+             tracing::error!(
+                 domain = %self.config.domain,
+                 "libvirt backend is not bound to BMC mock state",
+@@ -368,13 +372,17 @@ impl Callbacks for LibvirtCallbacks {
+             return;
+         };
+         let Some(controlled_system) = system_state.controlled_system() else {
++            *self.state_refresh_error.lock().unwrap() =
++                Some("BMC mock state has no controlled ComputerSystem".to_string());
+             tracing::error!(
+                 domain = %self.config.domain,
+                 "BMC mock state has no controlled ComputerSystem",
+             );
+             return;
+         };
+-        if let Err(error) = self.reconcile_state(AppliedState::from(controlled_system)) {
++        let result = self.reconcile_state(AppliedState::from(controlled_system));
++        *self.state_refresh_error.lock().unwrap() = result.as_ref().err().cloned();
++        if let Err(error) = result {
+             tracing::error!(
+                 domain = %self.config.domain,
+                 error = %error,
+@@ -382,6 +390,10 @@ impl Callbacks for LibvirtCallbacks {
+             );
+         }
+     }
++
++    fn take_state_refresh_error(&self) -> Option<String> {
++        self.state_refresh_error.lock().unwrap().take()
++    }
+ }
+ 
+ fn set_boot_order_xml(xml: &str, devices: &[&str]) -> Result<String, String> {
+@@ -616,6 +628,7 @@ mod tests {
+         let directory = tempfile::tempdir().unwrap();
+         let virsh_path = directory.path().join("virsh");
+         let log_path = directory.path().join("virsh.log");
++        let failure_path = directory.path().join("fail-define");
+         let defined_xml_path = directory.path().join("defined.xml");
+         let attached_xml_path = directory.path().join("attached.xml");
+         let script = format!(
+@@ -625,11 +638,15 @@ case "$3" in
+   domstate) printf 'shut off\n' ;;
+   dumpxml) printf '<domain><os><type>hvm</type><boot dev="hd"/></os><devices/></domain>\n' ;;
+   domblklist) printf 'Type Device Target Source\nnetwork cdrom sdb http://example/old.iso\n' ;;
+-  define) cp "$4" '{}' ;;
++  define)
++	[ ! -e '{}' ] || {{ echo 'injected define failure' >&2; exit 1; }}
++	cp "$4" '{}'
++	;;
+   attach-device) cp "$5" '{}' ;;
+ esac
+ "#,
+             log_path.display(),
++            failure_path.display(),
+             defined_xml_path.display(),
+             attached_xml_path.display(),
+         );
+@@ -727,5 +744,20 @@ esac
+         let defined_xml = fs::read_to_string(defined_xml_path).unwrap();
+         assert!(defined_xml.contains("<boot dev=\"hd\"/>"));
+         assert!(!defined_xml.contains("<boot dev=\"cdrom\"/>"));
++
++        fs::write(&failure_path, "fail").unwrap();
++        let status = request(
++            &router,
++            Method::PATCH,
++            system,
++            json!({
++                "Boot": {
++                    "BootSourceOverrideEnabled": "Once",
++                    "BootSourceOverrideTarget": "Pxe",
++                }
++            }),
++        )
++        .await;
++        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+     }
+ }
+diff --git a/crates/bmc-mock/src/middleware_router.rs b/crates/bmc-mock/src/middleware_router.rs
+--- a/crates/bmc-mock/src/middleware_router.rs
++++ b/crates/bmc-mock/src/middleware_router.rs
+@@ -87,6 +87,15 @@ async fn process(State(mut state): State<Middleware>, request: Request<Body>) -> Response {
+     }
+     if !is_safe && response.status().is_success() {
+         state.callbacks.state_refresh_indication();
++        if let Some(error) = state.callbacks.take_state_refresh_error() {
++            tracing::error!(
++                method = %method,
++                path,
++                error,
++                "BMC mock state change could not be applied",
++            );
++            return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
++        }
+     }
+     response
+ }

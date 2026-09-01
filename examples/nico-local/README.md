@@ -34,27 +34,27 @@ The expensive work belongs to the grouped NICo image chain under
    `infra-controller` revision used by the patched `bmc-mock`.
 3. `control-plane/` builds `library/nico` and deploys those retained images at
    build time with one Vault instance and one PostgreSQL instance.
-4. `lab/` builds the local `library/nico-lab` tag. This is the first layer
-   containing example-owned behavioral payloads: the patched `bmc-mock` image,
-   the exported DPU disk
-   containing the QEMU hardware boundaries, and the PXE artifact container.
-   It does not clone, build, or deploy upstream NICo.
+4. `lab/` builds the local `nico-local/control-plane` tag. This is the first
+   layer containing example-owned control-plane payloads: the patched
+   `bmc-mock` image, lab integration, and the static x86 and ARM PXE tooling.
+   It does not contain the site-specific DPU disk or its CA, and it does not
+   clone, build, or deploy upstream NICo.
 
 The first three images are catalog-owned reusable artifacts. On `main`, the
 library acceptance workflow resolves or publishes each one under its immutable
 `inputs-<input-hash>` tag and runs its focused acceptance test. The `lab/` recipe
 is deliberately outside a literal `build/` directory, so catalog discovery
-does not publish it; this example builds it explicitly from `library/nico` and
-the exported DPU image.
+does not publish it; this example builds it explicitly from `library/nico`.
 
 Including the Ubuntu root, `library/nico` has four qcow layers and
-`library/nico-lab` has five. OCI registry chunking is separate from that qcow
-backing chain and may create a different number of blobs.
+`nico-local/control-plane` has five. OCI registry chunking is separate from
+that qcow backing chain and may create a different number of blobs.
 
-The host transports the DPU image between guest image builds only through
-`vm image export` and the child-image build input. All mkosi, Docker, package,
-source, and container work runs inside a guest image build. The running lab
-never builds its PXE payload on demand.
+After the control-plane VM starts, `vm image export --flatten` streams the DPU
+image directly into a guest publisher. The publisher adds the DPU disk to the
+already-built static PXE artifact in the embedded registry; no host temporary
+VMI or second control-plane image build is involved. All mkosi, Docker,
+package, source, and container work remains inside a guest image build.
 
 ## Runtime portability
 
@@ -155,7 +155,7 @@ This is a disposable debug lab, not a production control plane. The captured
 control-plane image retains initialized single-node Vault state and the
 Kubernetes secret used to unseal it after a restart. The lab layer also installs
 known BMC, UEFI, factory, and Keycloak client credentials. Do not expose the
-guest networks or publish the example-only `library/nico-lab` artifact to an
+guest networks or publish the example-only `nico-local/control-plane` artifact to an
 untrusted registry. A dedicated user may replace Vault or rotate all lab
 credentials in a derived image, but that is outside this example's acceptance
 contract.

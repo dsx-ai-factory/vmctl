@@ -26,6 +26,7 @@ kube patch deployment nico-pxe -n nico-system --type strategic -p '
     "initContainers":[{"name":"nico-local-pxe-artifacts","$patch":"delete"}],
     "containers":[
       {"name":"nico-local-tftp","$patch":"delete"},
+      {"name":"nico-local-pxe-http-80","$patch":"delete"},
       {"name":"nico-pxe","volumeMounts":[{"mountPath":"/forge-boot-artifacts","$patch":"delete"}]}
     ],
     "volumes":[

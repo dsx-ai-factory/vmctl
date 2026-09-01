@@ -12,10 +12,7 @@ cloud-init status --wait
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-rest-api -n nico-rest --timeout=15m
 
-test -s /tmp/nico-local-dpu-image.vmi
-/usr/local/libexec/nico-local-build-pxe-artifacts \
-  /tmp/nico-local-dpu-image.vmi
-rm -f /tmp/nico-local-dpu-image.vmi
+/usr/local/libexec/nico-local-build-pxe-artifacts
 
 docker system prune --all --force --volumes
 rm -rf /var/cache/nico-local-mkosi
