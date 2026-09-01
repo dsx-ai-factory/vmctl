@@ -45,6 +45,13 @@ func (m qmpMonitor) Execute(ctx context.Context, socket, command string) error {
 	return err
 }
 
+func (m qmpMonitor) SetBootIndex(ctx context.Context, socket, deviceID string, bootIndex int) error {
+	_, err := m.execute(ctx, socket, "qom-set", map[string]any{
+		"path": "/machine/peripheral/" + deviceID, "property": "bootindex", "value": bootIndex,
+	})
+	return err
+}
+
 func (m qmpMonitor) HumanMonitorCommand(ctx context.Context, socket, command string) (string, error) {
 	result, err := m.execute(ctx, socket, "human-monitor-command", map[string]any{"command-line": command})
 	if err != nil {

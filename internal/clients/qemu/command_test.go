@@ -117,8 +117,9 @@ func TestCommandUsesStrictIndexedNetworkBootForARM(t *testing.T) {
 	for _, want := range []string{
 		"-drive file=/images/dpu.qcow2,if=none,id=vm-root-disk,format=qcow2",
 		"virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=2",
-		"virtio-net-pci,addr=0x3,netdev=l2,bootindex=1",
+		"virtio-net-pci,addr=0x3,netdev=l2,id=" + oneShotNetworkBootDeviceID + ",bootindex=1",
 		"-boot strict=on",
+		"-S",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("ARM QEMU args missing %q: %s", want, joined)
@@ -147,7 +148,7 @@ func TestCommandUsesStrictDiskOnlyBootForARM(t *testing.T) {
 			t.Fatalf("ARM QEMU args missing %q: %s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "bootindex=2") || strings.Contains(joined, "netdev=l2,bootindex=") {
+	if strings.Contains(joined, "bootindex=2") || strings.Contains(joined, "netdev=l2,bootindex=") || strings.Contains(joined, " -S") {
 		t.Fatalf("disk-only ARM QEMU args prioritize the network: %s", joined)
 	}
 }
@@ -162,8 +163,11 @@ func TestCommandUsesEgressForIndexedNetworkBootOnARM(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "virtio-net-pci,addr=0x3,netdev=egress,bootindex=1") {
+	if !strings.Contains(joined, "virtio-net-pci,addr=0x3,netdev=egress,id="+oneShotNetworkBootDeviceID+",bootindex=1") {
 		t.Fatalf("ARM QEMU args do not prioritize the only network device: %s", joined)
+	}
+	if !strings.Contains(joined, " -S") {
+		t.Fatalf("ARM QEMU does not start paused while one-shot network boot is configured: %s", joined)
 	}
 }
 

@@ -9,11 +9,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/nvidia-dev/vmctl/internal/architecture"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 )
@@ -50,6 +53,29 @@ func (m *recordingControlMonitor) Execute(_ context.Context, _, command string) 
 }
 
 func (*recordingControlMonitor) HumanMonitorCommand(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+type recordingBootIndexMonitor struct {
+	commands  []string
+	socket    string
+	deviceID  string
+	bootIndex int
+}
+
+func (m *recordingBootIndexMonitor) SetBootIndex(_ context.Context, socket, deviceID string, bootIndex int) error {
+	m.commands = append(m.commands, "set-boot-index")
+	m.socket, m.deviceID, m.bootIndex = socket, deviceID, bootIndex
+	return nil
+}
+
+func (m *recordingBootIndexMonitor) Execute(_ context.Context, socket, command string) error {
+	m.commands = append(m.commands, command)
+	m.socket = socket
+	return nil
+}
+
+func (*recordingBootIndexMonitor) HumanMonitorCommand(context.Context, string, string) (string, error) {
 	return "", nil
 }
 
@@ -272,6 +298,35 @@ func TestStartRecordsDurableProcessIdentity(t *testing.T) {
 	}
 	if runtime.PID != 4242 || runtime.ProcessStartTime != 77 || runtime.HostBootID != "host-boot" {
 		t.Fatalf("runtime identity = %#v", runtime)
+	}
+}
+
+func TestStartConfiguresNextAArch64RebootForDisk(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner := &argumentRunner{}
+	monitor := &recordingBootIndexMonitor{}
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: architecture.X86_64,
+		Runner: runner, Monitor: monitor,
+	}
+	runtime, err := client.Start(t.Context(), StartRequest{
+		ID: "machine-id", Name: "dpu", Architecture: architecture.AArch64, CPUs: 4, MemoryMiB: 4096,
+		DiskPath: "/images/dpu.qcow2", BootOnceNetwork: true, NICs: []NIC{{Tap: "vmtdpu"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(runner.arguments, "-S") {
+		t.Fatalf("QEMU arguments = %#v, want paused launch", runner.arguments)
+	}
+	if !reflect.DeepEqual(monitor.commands, []string{"set-boot-index", "cont"}) {
+		t.Fatalf("QMP commands = %#v, want boot-index change before resume", monitor.commands)
+	}
+	if monitor.socket != runtime.QMPPath || monitor.deviceID != oneShotNetworkBootDeviceID || monitor.bootIndex != -1 {
+		t.Fatalf("boot-index update = socket %q, device %q, index %d", monitor.socket, monitor.deviceID, monitor.bootIndex)
 	}
 }
 

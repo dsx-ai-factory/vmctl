@@ -13,6 +13,8 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/architecture"
 )
 
+const oneShotNetworkBootDeviceID = "vm-network-boot-device"
+
 func command(request StartRequest, qemuRuntime Runtime) (string, []string, error) {
 	return commandForHostKVM(request, qemuRuntime, runtime.GOARCH, true)
 }
@@ -31,15 +33,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		}
 		return "", nil, &ArchitectureError{Architecture: received, Cause: err}
 	}
-	guestArchitecture, err := architecture.GOARCH(guestISA)
-	if err != nil {
-		return "", nil, &ArchitectureError{Architecture: request.Architecture, Cause: err}
-	}
 	switch guestISA {
 	case architecture.X86_64:
-		executable, machineType, guestArchitecture = "qemu-system-x86_64", "q35", "amd64"
+		executable, machineType = "qemu-system-x86_64", "q35"
 	case architecture.AArch64:
-		executable, machineType, guestArchitecture = "qemu-system-aarch64", "virt", "arm64"
+		executable, machineType = "qemu-system-aarch64", "virt"
 	}
 	if request.MachineType != "" {
 		machineType = request.MachineType
@@ -131,7 +129,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		args = append(args, "-bios", request.Firmware)
 	}
 	if request.DiskPath != "" {
-		if guestArchitecture == "arm64" {
+		if guestISA == architecture.AArch64 {
 			bootIndex := 1
 			if request.BootOnceNetwork {
 				bootIndex = 2
@@ -146,9 +144,9 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ConfigDrivePath != "" {
 		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
 	}
-	if request.BootOnceNetwork && guestArchitecture == "amd64" {
+	if request.BootOnceNetwork && guestISA == architecture.X86_64 {
 		args = append(args, "-boot", "once=n,order=cn")
-	} else if guestArchitecture == "arm64" && request.DiskPath != "" {
+	} else if guestISA == architecture.AArch64 && request.DiskPath != "" {
 		// AAVMF consumes per-device boot indexes. Strict mode prevents an
 		// unbootable blank disk from falling through to an attached NIC before
 		// its BMC has explicitly armed a network boot.
@@ -205,8 +203,8 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		if nic.MAC != "" {
 			device += ",mac=" + nic.MAC
 		}
-		if request.BootOnceNetwork && guestArchitecture == "arm64" && !networkBootAssigned {
-			device += ",bootindex=1"
+		if request.BootOnceNetwork && guestISA == architecture.AArch64 && !networkBootAssigned {
+			device += ",id=" + oneShotNetworkBootDeviceID + ",bootindex=1"
 			networkBootAssigned = true
 		}
 		tapBackend := "tap,id=" + backendID + ",ifname=" + nic.Tap + ",script=no,downscript=no"
@@ -222,12 +220,36 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			usernet += fmt.Sprintf(",hostfwd=%s:%s:%d-:%d", publication.Protocol, publication.ListenAddress, publication.HostPort, publication.GuestPort)
 		}
 		device := nicModel + ",addr=" + pciAddress(len(request.NICs)) + ",netdev=egress"
-		if request.BootOnceNetwork && guestArchitecture == "arm64" && !networkBootAssigned {
-			device += ",bootindex=1"
+		if request.BootOnceNetwork && guestISA == architecture.AArch64 && !networkBootAssigned {
+			device += ",id=" + oneShotNetworkBootDeviceID + ",bootindex=1"
+			networkBootAssigned = true
 		}
 		args = append(args, "-netdev", usernet, "-device", device)
 	}
+	if request.BootOnceNetwork && guestISA == architecture.AArch64 && request.DiskPath != "" && networkBootAssigned {
+		// QEMU snapshots the indexed device list into fw_cfg during its
+		// initial reset. Keep the CPUs paused until Start removes the NIC's
+		// runtime index; the snapshot boots from network now, while the next
+		// reset regenerates a disk-only order.
+		args = append(args, "-S")
+	}
 	return executable, args, nil
+}
+
+func needsOneShotNetworkBootDisarm(request StartRequest, hostArchitecture string) bool {
+	if !request.BootOnceNetwork || request.DiskPath == "" {
+		return false
+	}
+	guestISA, err := architecture.Resolve(request.Architecture, hostArchitecture)
+	if err != nil || guestISA != architecture.AArch64 {
+		return false
+	}
+	for _, nic := range request.NICs {
+		if nic.Tap != "" {
+			return true
+		}
+	}
+	return request.AllowEgress
 }
 
 func kvmProbeForRequest(request StartRequest, hostArchitecture string) (probe, required bool, returnErr error) {
