@@ -396,7 +396,7 @@ fi
 grep -Fq 'library/bmc/bmc-mock/image-reference.sh' "$example_dir/run.sh"
 grep -Fq '192.168.49.250:32000/nico/forge-dpu-agent:nico-local' \
   "$example_dir/dpu/Image.pkr.hcl"
-grep -Fq '/api/v0/cloud-init/dpu/user-data' \
+grep -Fq '/api/v0/cloud-init/user-data' \
   "$example_dir/dpu/Image.pkr.hcl"
 grep -Fq 'f /dev/mst/mt41692_pciconf0 0600 root root -' \
   "$repo_root/library/dpu/vm-nico-agent-filesystem.conf"

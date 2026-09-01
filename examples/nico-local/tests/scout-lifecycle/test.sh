@@ -77,12 +77,30 @@ if SCOUT_EXIT_CODE=1 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null 2>&1; t
 fi
 test ! -e "$fixture/state/completed"
 
-grep -Fqx 'Before=vm-nico-dpu-agent.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
+readonly SCOUT_SERVICE="$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
+grep -Fqx 'Before=vm-nico-dhcp-server.service vm-nico-dpu-agent.service' "$SCOUT_SERVICE"
+if grep -Eq '^(After|Requires)=.*vm-nico-dhcp-server\.service' "$SCOUT_SERVICE"; then
+  printf 'Scout must prepare the Podman store before the DHCP service starts.\n' >&2
+  exit 1
+fi
+mapfile -t image_preparation < <(grep '^ExecStartPre=' "$SCOUT_SERVICE")
+expected_image_preparation=(
+  'ExecStartPre=/usr/bin/podman system check --repair --force'
+  'ExecStartPre=/usr/bin/podman pull ${NICO_DHCP_SERVER_IMAGE}'
+  'ExecStartPre=/usr/bin/podman pull ${NICO_DPU_AGENT_IMAGE}'
+  'ExecStartPre=/usr/bin/sync'
+)
+[[ "${image_preparation[*]}" == "${expected_image_preparation[*]}" ]] || {
+  printf 'Scout does not repair, pre-pull, and flush DPU images in order.\n' >&2
+  printf 'received: %s\n' "${image_preparation[*]}" >&2
+  exit 1
+}
 grep -Fqx 'Requires=vm-nico-dpu-scout.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-agent-scout.conf"
 grep -Fq -- '--bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
   "$REPO_ROOT/library/nico/images/build-arm64-nico.sh"
 grep -Fq 'source      = var.nico_scout_binary' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
   "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq "s/--pull=always/--pull=never/g" "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 
 printf 'NICo-local Scout lifecycle assets are valid.\n'
