@@ -11,15 +11,18 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/nvidia-dev/vmctl/internal/registryhost"
 )
 
-// VMDConfig contains the last-resort request and action ceilings and the
-// smaller budgets owned by individual daemon phases.
+// VMDConfig contains request-scoped daemon behavior, including logging, the
+// optional default image registry, last-resort request and action ceilings,
+// and the smaller budgets owned by individual daemon phases.
 //
 // The value is designed to be copied once per request. Callers must validate a
 // complete snapshot before using it; zero values never imply defaults.
 type VMDConfig struct {
 	LogLevel                     logging.Level `json:"log_level"`
+	DefaultImageRegistry         string        `json:"default_image_registry,omitempty"`
 	RequestTimeout               time.Duration `json:"request_timeout"`
 	ActionTimeout                time.Duration `json:"action_timeout"`
 	ReconciliationTimeout        time.Duration `json:"reconciliation_timeout"`
@@ -90,6 +93,19 @@ func (c VMDConfig) Validate() error {
 				{Label: "received value", Value: string(c.LogLevel)},
 				{Label: "expected", Value: "debug, info, warn, or error"},
 			},
+		}
+	}
+	if c.DefaultImageRegistry != "" {
+		if _, err := registryhost.Parse(c.DefaultImageRegistry); err != nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration is invalid",
+				Fields: []diagnostic.Field{
+					{Label: "setting", Value: "default_image_registry"},
+					{Label: "problem", Value: err.Error()},
+				},
+				Hint:  "use an explicit registry host such as registry.example.com, or remove the setting",
+				Cause: err,
+			}
 		}
 	}
 	values := []timeoutValue{

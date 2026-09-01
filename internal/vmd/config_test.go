@@ -16,6 +16,7 @@ import (
 
 func TestConfigurationSnapshotRoundTripsToWorker(t *testing.T) {
 	config := vmdconfig.Default()
+	config.DefaultImageRegistry = "registry.example.com"
 	config.ImageValidationTimeout = 47 * time.Minute
 	snapshot, err := newConfigurationSnapshot(config)
 	if err != nil {

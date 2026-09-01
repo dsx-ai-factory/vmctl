@@ -220,6 +220,7 @@ nearest `.vm.cfg` can provide the same default for every command in a project:
 ```yaml
 state-dir: .state
 log-level: info
+default-registry: registry.example.com
 timeouts:
   database-lock: 30s
   runtime-launch: 10m
@@ -228,8 +229,10 @@ timeouts:
 Relative paths are resolved from the config file's directory. The
 `VM_STATE_DIR` environment variable remains available as a process-wide
 fallback; repository-local development uses the ignored `.state/` directory.
-`log-level` selects `debug`, `info`, `warn`, or `error` for daemon workers, and
-the strict `timeouts` map controls named daemon phase ceilings; see
+`log-level` selects `debug`, `info`, `warn`, or `error` for daemon workers.
+`default-registry` lets image push and pull references omit that registry host;
+explicit hosts still win, and an omitted image tag uses `latest`. The strict
+`timeouts` map controls named daemon phase ceilings; see
 [`docs/project-config.md`](docs/project-config.md) for every setting, default,
 and snapshot rule.
 The directory contains the internal `state.db` SQLite database and other

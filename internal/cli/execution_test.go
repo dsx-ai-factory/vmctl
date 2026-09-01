@@ -76,6 +76,7 @@ func TestDaemonDispatchUsesProjectTimeoutSnapshot(t *testing.T) {
 	project := t.TempDir()
 	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte(
 		"state-dir: .state\n"+
+			"default-registry: registry.example.com\n"+
 			"timeouts:\n"+
 			"  image-validation: 47m\n"+
 			"  power-request: 11m\n",
@@ -93,7 +94,7 @@ func TestDaemonDispatchUsesProjectTimeoutSnapshot(t *testing.T) {
 	if code := command.Run(t.Context(), []string{"list"}); code != 0 {
 		t.Fatalf("list code = %d", code)
 	}
-	if received.ImageValidationTimeout != 47*time.Minute || received.PowerRequestTimeout != 11*time.Minute {
+	if received.DefaultImageRegistry != "registry.example.com" || received.ImageValidationTimeout != 47*time.Minute || received.PowerRequestTimeout != 11*time.Minute {
 		t.Fatalf("dispatched daemon configuration = %#v", received)
 	}
 }

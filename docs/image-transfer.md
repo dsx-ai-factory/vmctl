@@ -110,17 +110,27 @@ printf '%s' "$REGISTRY_TOKEN" |
 
 vm image push <name-or-hash> registry.example.com/team/image:<tag>
 vm image pull registry.example.com/team/image:<tag> [--tag <local-name>]
+vm image pull registry.example.com/team/image # uses :latest
 vm image pull registry.example.com/team/image@sha256:<manifest-digest> \
   [--tag <local-name>]
 vm image logout registry.example.com
 ```
 
-Registry hosts, push tags, and pull tags or digests are always explicit. The
-client does not infer Docker Hub or `latest`. Push refuses to move an existing
-remote tag to a different manifest unless `--replace` is supplied. Pull uses
-the final repository component as its local name unless `--tag` is supplied;
-an existing local name similarly requires `--replace` before it advances to a
-different artifact.
+The nearest project configuration can supply a default registry host:
+
+```yaml
+# .vm.cfg
+default-registry: registry.example.com
+```
+
+With that setting, `vm image pull team/image` resolves to
+`registry.example.com/team/image:latest`. An explicit registry always wins.
+Without the setting, registry hosts remain explicit and `vm` does not infer
+Docker Hub. A push or pull reference without a tag or digest uses the `latest`
+tag. Push refuses to move an existing remote tag to a different manifest unless
+`--replace` is supplied. Pull uses the final repository component as its local
+name unless `--tag` is supplied; an existing local name similarly requires
+`--replace` before it advances to a different artifact.
 
 Every new push emits the `vm.image/registry/v3` envelope in a standard OCI
 image manifest and config. The strict chain manifest in the neutral `io.vm.*`

@@ -44,10 +44,10 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 				return c.imageLogin(ctx, command.Args().Slice(), command.String("username"), command.Bool("password-stdin"))
 			}, stringOption("username", "", "registry username"), boolOption("password-stdin", "read the registry secret from standard input")),
 			leaf("logout", "remove registry credentials", "<registry>", c.imageLogout),
-			commandLeaf("push", "push an image to an OCI registry", "<name|hash> <registry/repository:tag>", func(ctx context.Context, command *urfavecli.Command) int {
+			commandLeaf("push", "push an image to an OCI registry", "<name|hash> <[registry/]repository[:tag]>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imagePush(ctx, command.Args().Slice(), command.Bool("replace"))
 			}, boolOption("replace", "replace an existing remote tag")),
-			commandLeaf("pull", "pull an image from an OCI registry", "<registry/repository:tag|@digest>", func(ctx context.Context, command *urfavecli.Command) int {
+			commandLeaf("pull", "pull an image from an OCI registry", "<[registry/]repository[:tag|@digest]>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imagePull(ctx, command.Args().Slice(), command.String("tag"), command.Bool("replace"))
 			}, stringOption("tag", "", "local image name"), boolOption("replace", "replace the current local tag")),
 			leaf("prune", "remove unreferenced image versions", "", c.imagesPrune),

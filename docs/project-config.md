@@ -18,6 +18,7 @@ ownership. See [lab-model.md](lab-model.md).
 ```yaml
 state-dir: .state
 log-level: info
+default-registry: registry.example.com
 timeouts:
   database-lock: 30s
   runtime-launch: 10m
@@ -44,6 +45,20 @@ An explicit `--state-dir` bypasses project-config loading, providing a recovery
 path if a project file is invalid. Unknown keys, empty values, malformed YAML,
 and multiple YAML documents fail closed. Paths are not subject to shell or
 environment-variable expansion.
+
+## Default image registry
+
+The optional `default-registry` setting is one explicit registry host, without
+a URL scheme, repository path, credentials, tag, or digest. When configured,
+an image push or pull reference such as `team/image` resolves to
+`registry.example.com/team/image:latest`. An explicit registry in the command
+always wins, and an explicit tag or digest is preserved. Without this setting,
+image references must continue to include their registry host; `vm` does not
+otherwise infer Docker Hub.
+
+The selected value is part of the immutable daemon configuration snapshot for
+the request and is retained with the state-directory registration used by
+daemon startup reconciliation and guest-originated BMC requests.
 
 ## Daemon logging
 
@@ -99,14 +114,14 @@ timeout cannot exceed `action`.
 Unspecified settings retain their compiled defaults. Setting a shorter phase
 budget does not extend its enclosing action or request.
 
-The CLI loads and validates one complete daemon configuration snapshot before dispatch. The
-daemon validates that same versioned snapshot and passes it unchanged to the
-worker, so edits to `.vm.cfg` cannot partially change an operation already in
-flight. Each daemon-accepted dispatch also associates the snapshot with its
-state directory. Guest BMC requests and daemon-startup reconciliation use the
-most recently registered snapshot because they do not originate from a normal
-CLI request.
+The CLI loads and validates one complete daemon configuration snapshot before
+dispatch. The daemon validates that same versioned snapshot and passes it
+unchanged to the worker, so edits to `.vm.cfg` cannot partially change an
+operation already in flight. Each daemon-accepted dispatch also associates the
+snapshot with its state directory. Guest BMC requests and daemon-startup
+reconciliation use the most recently registered snapshot because they do not
+originate from a normal CLI request.
 
 As with `state-dir`, an explicit `--state-dir` bypasses the entire project file,
-including `log-level` and `timeouts`. This provides a recovery path when a
-project setting is invalid or too restrictive.
+including `default-registry`, `log-level`, and `timeouts`. This provides a
+recovery path when a project setting is invalid or too restrictive.
