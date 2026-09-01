@@ -60,9 +60,11 @@ state.
   from the current boot's durable serial-console log. QEMU removes the prior
   boot's log before launch, so old markers cannot satisfy current readiness.
 
-QEMU creates a guest-agent socket only when an effective probe needs it and
-always records the guest serial console in the owner-only runtime directory.
-HTTP and SSH use the machine's stable AF_VSOCK CID.
+QEMU creates a guest-agent socket only when an effective probe needs it. Its
+bidirectional serial socket and current-boot serial log live in the validated
+owner-only runtime directory; `vm machine console` uses the socket while
+cloud-init readiness and `vm logs` use the log. HTTP and SSH use the machine's
+stable AF_VSOCK CID.
 
 ## Commands and observations
 
@@ -98,6 +100,13 @@ current or most recent runtime. `--follow` (or `-f`) continues reading appended
 bytes until the command context is canceled. The log is opened relative to the
 validated owner-only QEMU runtime directory with `O_NOFOLLOW`; a runtime made
 by a version that predates serial logging must be restarted once.
+
+`vm machine console <machine>` attaches to live serial input and output for a
+running machine. Interactive terminals get a centered, resizable emulated
+terminal with a fixed machine-and-escape metadata bar. At the beginning of a
+line, enter `~.` to disconnect, `~~` to send a literal tilde, or `~?` to show
+the escape help. Use `vm logs` when the output of interest was emitted before
+the console attached.
 
 `vm stack ps --check` applies the same one-shot health rules to every machine
 owned by the selected stack. It checks only running machines with registered

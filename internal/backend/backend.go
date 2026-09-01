@@ -69,3 +69,8 @@ type NetworkAttachmentCleaner interface {
 type ConsoleOpener interface {
 	OpenConsole(domain.Machine) (io.ReadCloser, error)
 }
+
+// ConsoleConnector opens a live, bidirectional machine serial console.
+type ConsoleConnector interface {
+	ConnectConsole(context.Context, domain.Machine) (io.ReadWriteCloser, error)
+}

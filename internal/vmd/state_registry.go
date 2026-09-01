@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	legacyStateRegistryVersion = 1
-	stateRegistryVersion       = 2
+	legacyStateRegistryVersion           = 1
+	legacyConfiguredStateRegistryVersion = 2
+	stateRegistryVersion                 = 3
 )
 
 type StateRegistry interface {
@@ -210,6 +211,17 @@ func (r *FileStateRegistry) registrations() ([]stateRegistration, error) {
 		}
 		for _, directory := range document.Directories {
 			registrations = append(registrations, stateRegistration{Directory: directory, Configuration: defaults})
+		}
+	case legacyConfiguredStateRegistryVersion:
+		registrations = document.Registrations
+		for index := range registrations {
+			if registrations[index].Configuration.Version != 1 {
+				return nil, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "daemon state registry version does not match", Fields: []diagnostic.Field{{Label: "source", Value: path}}, Hint: "restart vm-daemon.service with the current vm executable"}
+			}
+			if registrations[index].Configuration.Value.LogLevel == "" {
+				registrations[index].Configuration.Value.LogLevel = vmdconfig.Default().LogLevel
+			}
+			registrations[index].Configuration.Version = configurationSnapshotVersion
 		}
 	case stateRegistryVersion:
 		registrations = document.Registrations

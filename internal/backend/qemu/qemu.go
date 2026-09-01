@@ -17,6 +17,7 @@ import (
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
@@ -68,6 +69,10 @@ type serialClient interface {
 	OpenSerial(toolqemu.Target) (io.ReadCloser, error)
 }
 
+type consoleClient interface {
+	ConnectSerial(context.Context, toolqemu.Target) (io.ReadWriteCloser, error)
+}
+
 func (b *Backend) tool() toolqemu.Client {
 	if b.Client != nil {
 		return b.Client
@@ -98,6 +103,39 @@ func (b *Backend) OpenConsole(machine domain.Machine) (io.ReadCloser, error) {
 	return nil, &diagnostic.Error{
 		Code: code, Summary: "machine serial console is unavailable", Fields: fields,
 		Hint: "start or restart the machine to create a managed serial console log", Cause: err,
+	}
+}
+
+func (b *Backend) ConnectConsole(ctx context.Context, machine domain.Machine) (io.ReadWriteCloser, error) {
+	client, ok := b.tool().(consoleClient)
+	if !ok {
+		return nil, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine interactive console is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "start or restart the machine with a QEMU backend that exposes its serial console",
+		}
+	}
+	connection, err := client.ConnectSerial(ctx, toolqemu.Target{ID: machine.ID, Name: machine.Name})
+	if err == nil {
+		return connection, nil
+	}
+	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
+	var path *toolqemu.PathError
+	if errors.As(err, &path) {
+		fields = append(fields, diagnostic.Field{Label: "expected path", Value: path.Path})
+	}
+	code := diagnostic.CodeUnavailable
+	hint := fmt.Sprintf("run 'vm inspect %s' to check the machine runtime", machine.Name)
+	if errors.Is(err, os.ErrNotExist) {
+		code = diagnostic.CodeNotFound
+		hint = "start or restart the machine to create a managed interactive console"
+	} else if errors.Is(err, os.ErrPermission) || errors.Is(err, toolqemu.ErrUnsafeRuntimeDirectory) {
+		code = diagnostic.CodePermission
+		hint = "verify ownership and permissions for the machine runtime directory"
+	}
+	return nil, &diagnostic.Error{
+		Code: code, Summary: "machine interactive console is unavailable", Fields: fields,
+		Hint: hint, Cause: err,
 	}
 }
 
@@ -395,15 +433,20 @@ func (b *Backend) RuntimeIdentity(ctx context.Context, machine domain.Machine) (
 		}
 	}
 	identity := domain.ProcessIdentity{PID: observed.PID, StartTime: observed.StartTime, HostBootID: observed.HostBootID}
+	arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", target.Runtime.PIDFile, "alive", observed.Alive}
+	arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
 	if observed.Alive && machine.Runtime != nil {
 		saved := domain.ProcessIdentity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID}
+		arguments = append(arguments, logging.ProcessIdentity("saved", saved.PID, saved.StartTime, saved.HostBootID)...)
 		if saved.Complete() && saved != identity {
+			logging.Debug(ctx, "machine runtime identity mismatch detected", arguments...)
 			return domain.ProcessIdentity{}, false, processIdentityDiagnostic(machine, &toolqemu.ProcessIdentityError{
 				SavedPID: saved.PID, SavedStartTime: saved.StartTime, SavedHostBootID: saved.HostBootID,
 				ObservedPID: identity.PID, ObservedStartTime: identity.StartTime, ObservedHostBootID: identity.HostBootID,
 			})
 		}
 	}
+	logging.Debug(ctx, "machine runtime identity accepted", arguments...)
 	return identity, observed.Alive, nil
 }
 

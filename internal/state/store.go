@@ -15,6 +15,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/macaddr"
 )
 
@@ -210,6 +211,11 @@ WHERE machine_id = ? AND pid_file = ?
 		swapped = rows == 1
 		return nil
 	})
+	if err == nil {
+		arguments := []any{"machine_id", id, "pid_file", pidFile, "updated", swapped}
+		arguments = append(arguments, logging.ProcessIdentity("saved", identity.PID, identity.StartTime, identity.HostBootID)...)
+		logging.Debug(ctx, "machine runtime identity compare-and-swap committed", arguments...)
+	}
 	return swapped, err
 }
 
@@ -458,7 +464,7 @@ func (s *Store) List(ctx context.Context) ([]domain.Machine, error) {
 
 func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
 	domain.NormalizeMachineNICs(&machine)
-	return s.write(ctx, "add machine state", func(conn *sql.Conn) error {
+	err := s.write(ctx, "add machine state", func(conn *sql.Conn) error {
 		if machine.Image != "" && machine.BackingImageID == "" {
 			images, err := listImages(ctx, conn)
 			if err != nil {
@@ -484,6 +490,10 @@ func (s *Store) Add(ctx context.Context, machine domain.Machine) error {
 		}
 		return nil
 	})
+	if err == nil && machine.Runtime != nil {
+		logMachineRuntimeTransition(ctx, "machine runtime state added", machine, runtimeLogState{}, runtimeLogStateOf(machine.Runtime))
+	}
+	return err
 }
 
 // ValidateMachineRegistration checks every catalog constraint that is knowable
@@ -586,6 +596,7 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 
 func (s *Store) Update(ctx context.Context, target string, update func(*domain.Machine) error) (domain.Machine, error) {
 	var result domain.Machine
+	var before runtimeLogState
 	err := s.write(ctx, "update machine state", func(conn *sql.Conn) error {
 		machines, err := listMachines(ctx, conn)
 		if err != nil {
@@ -600,6 +611,7 @@ func (s *Store) Update(ctx context.Context, target string, update func(*domain.M
 				continue
 			}
 			oldID := machine.ID
+			before = runtimeLogStateOf(machine.Runtime)
 			if err := update(&machine); err != nil {
 				return err
 			}
@@ -615,6 +627,12 @@ func (s *Store) Update(ctx context.Context, target string, update func(*domain.M
 		}
 		return identifier.ErrNotFound
 	})
+	if err == nil {
+		after := runtimeLogStateOf(result.Runtime)
+		if before != after {
+			logMachineRuntimeTransition(ctx, "machine runtime state committed", result, before, after)
+		}
+	}
 	return result, err
 }
 
@@ -661,6 +679,9 @@ func (s *Store) Remove(ctx context.Context, target string) (domain.Machine, erro
 		}
 		return resourceLookupError("machine", target, "ID", "list", identifier.ErrNotFound)
 	})
+	if err == nil && removed.Runtime != nil {
+		logMachineRuntimeTransition(ctx, "machine runtime state removed", removed, runtimeLogStateOf(removed.Runtime), runtimeLogState{})
+	}
 	return removed, err
 }
 
@@ -743,7 +764,41 @@ WHERE id = ? AND state != 'stopped' AND EXISTS (
 		}
 		return nil
 	})
+	if err == nil {
+		for _, machine := range reconciled {
+			logMachineRuntimeTransition(ctx, "stale machine runtime state cleared", machine, runtimeLogStateOf(machine.Runtime), runtimeLogState{})
+		}
+	}
 	return reconciled, err
+}
+
+type runtimeLogState struct {
+	Present          bool
+	PIDFile          string
+	PID              int
+	ProcessStartTime uint64
+	HostBootID       string
+}
+
+func runtimeLogStateOf(runtime *domain.Runtime) runtimeLogState {
+	if runtime == nil {
+		return runtimeLogState{}
+	}
+	return runtimeLogState{
+		Present: true, PIDFile: runtime.PIDFile, PID: runtime.PID,
+		ProcessStartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID,
+	}
+}
+
+func logMachineRuntimeTransition(ctx context.Context, message string, machine domain.Machine, before, after runtimeLogState) {
+	arguments := []any{
+		"machine", machine.Name, "machine_id", machine.ID, "state", machine.State,
+		"previous_present", before.Present, "previous_pid_file", before.PIDFile,
+	}
+	arguments = append(arguments, logging.ProcessIdentity("previous", before.PID, before.ProcessStartTime, before.HostBootID)...)
+	arguments = append(arguments, "current_present", after.Present, "current_pid_file", after.PIDFile)
+	arguments = append(arguments, logging.ProcessIdentity("current", after.PID, after.ProcessStartTime, after.HostBootID)...)
+	logging.Debug(ctx, message, arguments...)
 }
 
 func candidates(machines []domain.Machine) []identifier.Candidate {

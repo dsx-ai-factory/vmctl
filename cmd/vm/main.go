@@ -14,6 +14,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/app"
 	"github.com/nvidia-dev/vmctl/internal/cli"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
@@ -23,6 +24,26 @@ func main() {
 	config, err := vmd.ConfigFromEnvironment(os.LookupEnv)
 	if err != nil {
 		if writeErr := writeMainDiagnostic(os.Stderr, err); writeErr != nil {
+			stop()
+			os.Exit(1)
+		}
+		stop()
+		os.Exit(2)
+	}
+	logOutput := io.Writer(os.Stderr)
+	if os.Getenv(vmd.ChildEnvironment) == "1" {
+		logOutput, err = logging.WorkerOutput(os.Stderr, os.LookupEnv)
+		if err != nil {
+			if writeErr := writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon logging configuration is invalid", Cause: err}); writeErr != nil {
+				stop()
+				os.Exit(1)
+			}
+			stop()
+			os.Exit(2)
+		}
+	}
+	if err := logging.Configure(logOutput, config.LogLevel); err != nil {
+		if writeErr := writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon logging configuration is invalid", Cause: err}); writeErr != nil {
 			stop()
 			os.Exit(1)
 		}

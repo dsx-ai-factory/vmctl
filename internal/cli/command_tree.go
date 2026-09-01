@@ -44,10 +44,10 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 				return c.imageLogin(ctx, command.Args().Slice(), command.String("username"), command.Bool("password-stdin"))
 			}, stringOption("username", "", "registry username"), boolOption("password-stdin", "read the registry secret from standard input")),
 			leaf("logout", "remove registry credentials", "<registry>", c.imageLogout),
-			commandLeaf("push", "push an image to an OCI registry", "<name|hash> <registry/repository:tag>", func(ctx context.Context, command *urfavecli.Command) int {
+			commandLeaf("push", "push an image to an OCI registry", "<name|hash> <[registry/]repository[:tag]>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imagePush(ctx, command.Args().Slice(), command.Bool("replace"))
 			}, boolOption("replace", "replace an existing remote tag")),
-			commandLeaf("pull", "pull an image from an OCI registry", "<registry/repository:tag|@digest>", func(ctx context.Context, command *urfavecli.Command) int {
+			commandLeaf("pull", "pull an image from an OCI registry", "<[registry/]repository[:tag|@digest]>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imagePull(ctx, command.Args().Slice(), command.String("tag"), command.Bool("replace"))
 			}, stringOption("tag", "", "local image name"), boolOption("replace", "replace the current local tag")),
 			leaf("prune", "remove unreferenced image versions", "", c.imagesPrune),
@@ -283,6 +283,15 @@ func (c *CLI) shellCommand() *urfavecli.Command {
 	}
 }
 
+func (c *CLI) machineCommand() *urfavecli.Command {
+	return &urfavecli.Command{
+		Name: "machine", Usage: "interact with machines", OnUsageError: frameworkUsageError,
+		Commands: []*urfavecli.Command{
+			leaf("console", "attach to a machine serial console", "<machine>", c.machineConsole),
+		},
+	}
+}
+
 func (c *CLI) healthCommand() *urfavecli.Command {
 	return commandLeaf("health", "actively check machine health", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
 		return c.health(ctx, command.Args().Slice(), healthOptions{
@@ -331,6 +340,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(c.lifecycleCommand("kill", "force-stop a running or frozen machine")),
 		c.daemonActions(c.lifecycleCommand("freeze", "freeze a running machine")),
 		c.daemonActions(c.lifecycleCommand("unfreeze", "resume a frozen machine")),
+		c.daemonActions(c.machineCommand()),
 		c.shellCommand(),
 		c.daemonActions(commandLeaf("logs", "show a machine serial console", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.logs(ctx, command.Args().Slice(), command.Bool("follow"))

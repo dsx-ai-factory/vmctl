@@ -1,4 +1,6 @@
 ---
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
 name: deploy-vmctl-vm
 description: Deploy and clean up the disposable Ubuntu 26.04 amd64 outer VM used to test this vmctl checkout with real nested KVM. Use for agent-run image builds, VM lifecycle tests, stack tests, library acceptance, or any other validation that must exercise build/bin/vm inside a VM launched by the host daemon. The workflow provisions at least 200 GiB of outer disk space and keeps host-daemon operations separate from the checkout-built inner vm CLI.
 ---

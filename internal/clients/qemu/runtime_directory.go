@@ -243,6 +243,8 @@ func runtimePathTypeAt(directoryFD int, name string) (string, bool, error) {
 		return "regular file", true, nil
 	case unix.S_IFLNK:
 		return "symbolic link", true, nil
+	case unix.S_IFSOCK:
+		return "socket", true, nil
 	default:
 		return "special file", true, nil
 	}

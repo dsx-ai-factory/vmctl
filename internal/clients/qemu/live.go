@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
@@ -90,7 +91,9 @@ func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, er
 	if err != nil {
 		return Runtime{}, err
 	}
-	return plannedRuntime(request, directoryPath), nil
+	runtime := plannedRuntime(request, directoryPath)
+	logging.Debug(ctx, "QEMU runtime PID path planned", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile)
+	return runtime, nil
 }
 
 func plannedRuntime(request StartRequest, directoryPath string) Runtime {
@@ -98,6 +101,7 @@ func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 		Accelerator: request.Accelerator,
 		PIDFile:     filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
 		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
+		ConsolePath: filepath.Join(directoryPath, serialSocketName),
 	}
 	if SupportsNetworkHotplug(request) {
 		runtime.NetworkTopologyVersion = NetworkTopologyVersion
@@ -142,6 +146,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	}
 	runtime := plannedRuntime(request, directoryPath)
 	runtime.BootID = strconv.FormatInt(now().UTC().UnixNano(), 36)
+	logging.Debug(ctx, "QEMU runtime start prepared", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile, "boot_id", runtime.BootID)
 	process := c.Process
 	if process == nil {
 		process = osProcess{}
@@ -150,8 +155,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	if err != nil {
 		return Runtime{}, err
 	}
+	logging.Debug(ctx, "QEMU PID liveness observed before start", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile, "alive", alive)
 	if alive {
-		if err := c.captureProcessIdentity(&runtime); err != nil {
+		if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
 			return runtime, err
 		}
 		return runtime, nil
@@ -202,6 +208,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		runner = execRunner{}
 	}
 	run := func() error {
+		logging.Debug(ctx, "QEMU process launch requested", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile)
 		return action.Do(ctx, DescribeOperation(OperationStart), func() error {
 			return runner.Run(ctx, executable, files, arguments...)
 		})
@@ -281,7 +288,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		if err := runWithFallback(); err != nil {
 			return Runtime{}, startError(err)
 		}
-		if err := c.captureProcessIdentity(&runtime); err != nil {
+		if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
 			return runtime, startError(err)
 		}
 		return runtime, nil
@@ -307,7 +314,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 			}
 		}
 		if serialReady && runnerDone {
-			if err := c.captureProcessIdentity(&runtime); err != nil {
+			if err := c.captureProcessIdentity(ctx, &runtime); err != nil {
 				return runtime, startError(err)
 			}
 			return runtime, nil
@@ -326,7 +333,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 	}
 }
 
-func (c *Live) captureProcessIdentity(runtime *Runtime) error {
+func (c *Live) captureProcessIdentity(ctx context.Context, runtime *Runtime) error {
 	if c.InspectProcess == nil {
 		return nil
 	}
@@ -335,11 +342,17 @@ func (c *Live) captureProcessIdentity(runtime *Runtime) error {
 		return fmt.Errorf("inspect started QEMU process identity: %w", err)
 	}
 	if !alive || !identity.Complete() {
+		arguments := []any{"pid_file", runtime.PIDFile, "alive", alive, "complete", identity.Complete()}
+		arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
+		logging.Debug(ctx, "started QEMU process identity is unavailable", arguments...)
 		return errors.New("started QEMU process identity is unavailable")
 	}
 	runtime.PID = identity.PID
 	runtime.ProcessStartTime = identity.StartTime
 	runtime.HostBootID = identity.HostBootID
+	arguments := []any{"pid_file", runtime.PIDFile}
+	arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
+	logging.Debug(ctx, "started QEMU process identity captured", arguments...)
 	return nil
 }
 
@@ -347,7 +360,7 @@ func removeStartArtifacts(ctx context.Context, directory *os.File, directoryPath
 	artifacts := []struct {
 		artifact string
 		name     string
-	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}}
+	}{{"PID file", "qemu.pid"}, {"QMP socket", "qmp.sock"}, {"QEMU log", "qemu.log"}, {"serial console log", "serial.log"}, {"serial console socket", serialSocketName}}
 	if guestAgent {
 		artifacts = append(artifacts, struct {
 			artifact string
@@ -359,6 +372,9 @@ func removeStartArtifacts(ctx context.Context, directory *os.File, directoryPath
 			return removeRuntimeArtifact(directory, directoryPath, stale.name, stale.artifact)
 		}); err != nil {
 			return err
+		}
+		if stale.name == "qemu.pid" {
+			logging.Debug(ctx, "stale QEMU PID file removed before start", "pid_file", filepath.Join(directoryPath, stale.name))
 		}
 	}
 	return nil
@@ -402,22 +418,30 @@ func warnKVMFallback(err error) {
 }
 
 func (c *Live) Stop(ctx context.Context, target Target) error {
+	arguments := []any{"machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile}
+	arguments = append(arguments, logging.ProcessIdentity("saved", target.Runtime.PID, target.Runtime.ProcessStartTime, target.Runtime.HostBootID)...)
+	logging.Debug(ctx, "graceful QEMU stop requested", arguments...)
 	if err := c.control(ctx, target, "request shutdown", "system_powerdown"); err != nil {
 		return err
 	}
 	if err := c.process().Wait(ctx, target.Runtime.PIDFile); err != nil {
 		return &WaitError{Mode: "graceful", PIDFile: target.Runtime.PIDFile, Cause: err}
 	}
+	logging.Debug(ctx, "graceful QEMU stop completed", "machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile)
 	return nil
 }
 
 func (c *Live) Kill(ctx context.Context, target Target) error {
+	arguments := []any{"machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile}
+	arguments = append(arguments, logging.ProcessIdentity("saved", target.Runtime.PID, target.Runtime.ProcessStartTime, target.Runtime.HostBootID)...)
+	logging.Debug(ctx, "forced QEMU stop requested", arguments...)
 	if err := c.control(ctx, target, "force stop", "quit"); err != nil {
 		return err
 	}
 	if err := c.process().Wait(ctx, target.Runtime.PIDFile); err != nil {
 		return &WaitError{Mode: "forced", PIDFile: target.Runtime.PIDFile, Cause: err}
 	}
+	logging.Debug(ctx, "forced QEMU stop completed", "machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile)
 	return nil
 }
 
@@ -430,7 +454,7 @@ func (c *Live) Resume(ctx context.Context, target Target) error {
 }
 
 func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
-	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return err
 	}
 	monitor, ok := c.monitor().(NICMonitor)
@@ -446,7 +470,7 @@ func (c *Live) AttachNIC(ctx context.Context, target Target, nic NIC) error {
 }
 
 func (c *Live) ObserveNIC(ctx context.Context, target Target, nic NIC) (NICObservation, error) {
-	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return NICObservation{}, err
 	}
 	monitor, ok := c.monitor().(NICObservationMonitor)
@@ -463,7 +487,7 @@ func (c *Live) ObserveNIC(ctx context.Context, target Target, nic NIC) (NICObser
 }
 
 func (c *Live) RemoveNICBackend(ctx context.Context, target Target, nic NIC) error {
-	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return err
 	}
 	monitor, ok := c.monitor().(NICBackendMonitor)
@@ -479,7 +503,7 @@ func (c *Live) RemoveNICBackend(ctx context.Context, target Target, nic NIC) err
 }
 
 func (c *Live) control(ctx context.Context, target Target, operation, command string) error {
-	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return err
 	}
 	description := "send QEMU control command"
@@ -502,7 +526,7 @@ func (c *Live) control(ctx context.Context, target Target, operation, command st
 }
 
 func (c *Live) PublishPort(ctx context.Context, target Target, forward PortForward) error {
-	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return err
 	}
 	command := fmt.Sprintf("hostfwd_add egress %s:%s:%d-:%d", forward.Protocol, forward.ListenAddress, forward.HostPort, forward.GuestPort)
@@ -519,7 +543,7 @@ func (c *Live) PublishPort(ctx context.Context, target Target, forward PortForwa
 }
 
 func (c *Live) UnpublishPort(ctx context.Context, target Target, forward PortForward) error {
-	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return err
 	}
 	command := fmt.Sprintf("hostfwd_remove egress %s:%s:%d", forward.Protocol, forward.ListenAddress, forward.HostPort)
@@ -541,8 +565,9 @@ func (c *Live) Observe(ctx context.Context, target Target) (Observation, error) 
 	if err != nil {
 		return Observation{}, err
 	}
+	logging.Debug(ctx, "QEMU PID liveness observed", "machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile, "alive", alive)
 	if alive {
-		if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+		if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 			return Observation{}, err
 		}
 		return Observation{State: RuntimeRunning}, nil
@@ -550,7 +575,7 @@ func (c *Live) Observe(ctx context.Context, target Target) (Observation, error) 
 	return Observation{State: RuntimeStopped}, nil
 }
 
-func (c *Live) ObserveProcess(_ context.Context, target Target) (ProcessObservation, error) {
+func (c *Live) ObserveProcess(ctx context.Context, target Target) (ProcessObservation, error) {
 	inspect := c.InspectProcess
 	if inspect == nil {
 		inspect = InspectProcess
@@ -559,6 +584,9 @@ func (c *Live) ObserveProcess(_ context.Context, target Target) (ProcessObservat
 	if err != nil {
 		return ProcessObservation{}, err
 	}
+	arguments := []any{"machine", target.Name, "machine_id", target.ID, "pid_file", target.Runtime.PIDFile, "alive", alive}
+	arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
+	logging.Debug(ctx, "QEMU process identity observed", arguments...)
 	return ProcessObservation{Alive: alive, PID: identity.PID, StartTime: identity.StartTime, HostBootID: identity.HostBootID}, nil
 }
 
@@ -567,20 +595,29 @@ func (c *Live) ObserveLaunch(ctx context.Context, target Target) (LaunchObservat
 	return LaunchObservation{Present: present}, err
 }
 
-func (c *Live) validateSavedProcessIdentity(runtime Runtime) error {
+func (c *Live) validateSavedProcessIdentity(ctx context.Context, runtime Runtime) error {
 	if c.InspectProcess == nil || runtime.PID < 1 || runtime.ProcessStartTime == 0 || runtime.HostBootID == "" {
+		arguments := []any{"pid_file", runtime.PIDFile, "complete", false}
+		arguments = append(arguments, logging.ProcessIdentity("saved", runtime.PID, runtime.ProcessStartTime, runtime.HostBootID)...)
+		logging.Debug(ctx, "saved QEMU process identity validation skipped", arguments...)
 		return nil
 	}
 	observed, alive, err := c.InspectProcess(runtime.PIDFile)
 	if err != nil {
 		return fmt.Errorf("inspect QEMU process identity: %w", err)
 	}
+	arguments := []any{"pid_file", runtime.PIDFile, "alive", alive}
+	arguments = append(arguments, logging.ProcessIdentity("saved", runtime.PID, runtime.ProcessStartTime, runtime.HostBootID)...)
+	arguments = append(arguments, logging.ProcessIdentity("observed", observed.PID, observed.StartTime, observed.HostBootID)...)
 	if !alive {
+		logging.Debug(ctx, "saved QEMU process identity validation observed stopped runtime", arguments...)
 		return nil
 	}
 	if observed.PID == runtime.PID && observed.StartTime == runtime.ProcessStartTime && observed.HostBootID == runtime.HostBootID {
+		logging.Debug(ctx, "saved QEMU process identity matched", arguments...)
 		return nil
 	}
+	logging.Debug(ctx, "saved QEMU process identity mismatched", arguments...)
 	return &ProcessIdentityError{
 		SavedPID: runtime.PID, SavedStartTime: runtime.ProcessStartTime, SavedHostBootID: runtime.HostBootID,
 		ObservedPID: observed.PID, ObservedStartTime: observed.StartTime, ObservedHostBootID: observed.HostBootID,
@@ -600,7 +637,7 @@ func (c *Live) RuntimeState(ctx context.Context, target Target) (RuntimeState, e
 }
 
 func (c *Live) PortForwardPresent(ctx context.Context, target Target, forward PortForward) (bool, error) {
-	if err := c.validateSavedProcessIdentity(target.Runtime); err != nil {
+	if err := c.validateSavedProcessIdentity(ctx, target.Runtime); err != nil {
 		return false, err
 	}
 	output, err := c.monitor().HumanMonitorCommand(ctx, target.Runtime.QMPPath, "info usernet")

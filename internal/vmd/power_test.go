@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -343,10 +345,12 @@ func TestPowerBrokerTargetLockAcquisitionObservesCancellation(t *testing.T) {
 
 type recordingCommandWorker struct {
 	environment []string
+	extraFiles  []*os.File
 }
 
-func (w *recordingCommandWorker) Output(_ context.Context, _, _ string, _, environment []string) ([]byte, error) {
+func (w *recordingCommandWorker) Output(_ context.Context, _, _ string, _, environment []string, extraFiles []*os.File) ([]byte, error) {
 	w.environment = append([]string(nil), environment...)
+	w.extraFiles = append([]*os.File(nil), extraFiles...)
 	return json.Marshal(domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning})
 }
 
@@ -357,6 +361,7 @@ func TestPowerCommandExecutorPassesConfigurationSnapshotToWorker(t *testing.T) {
 	executor := &PowerCommandExecutor{
 		Executable: func() (string, error) { return "/usr/bin/vm", nil },
 		Worker:     worker,
+		LogFile:    os.Stderr,
 	}
 	if _, err := executor.Inspect(t.Context(), t.TempDir(), "target-id", config); err != nil {
 		t.Fatal(err)
@@ -379,5 +384,11 @@ func TestPowerCommandExecutorPassesConfigurationSnapshotToWorker(t *testing.T) {
 	}
 	if decoded != config {
 		t.Fatalf("BMC worker configuration = %#v, want %#v", decoded, config)
+	}
+	if len(worker.extraFiles) != 1 || worker.extraFiles[0] != os.Stderr {
+		t.Fatalf("BMC worker log files = %#v", worker.extraFiles)
+	}
+	if value, exists := lookup(logging.DescriptorEnvironment); !exists || value != "3" {
+		t.Fatalf("BMC worker log descriptor = %q, %t", value, exists)
 	}
 }

@@ -4,10 +4,12 @@
 package vmdconfig
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 )
 
 func TestDefaultIsValidAndComplete(t *testing.T) {
@@ -17,6 +19,9 @@ func TestDefaultIsValidAndComplete(t *testing.T) {
 	}
 	if config.RequestTimeout != 24*time.Hour {
 		t.Fatalf("RequestTimeout = %s, want 24h", config.RequestTimeout)
+	}
+	if config.LogLevel != logging.LevelInfo {
+		t.Fatalf("LogLevel = %q, want info", config.LogLevel)
 	}
 	if config.ActionTimeout != 12*time.Hour {
 		t.Fatalf("ActionTimeout = %s, want 12h", config.ActionTimeout)
@@ -29,6 +34,31 @@ func TestDefaultIsValidAndComplete(t *testing.T) {
 	}
 	if config.PowerRequestTimeout != 5*time.Minute {
 		t.Fatalf("PowerRequestTimeout = %s, want 5m", config.PowerRequestTimeout)
+	}
+	if config.DefaultImageRegistry != "" {
+		t.Fatalf("DefaultImageRegistry = %q, want opt-in empty default", config.DefaultImageRegistry)
+	}
+}
+
+func TestValidateRejectsInvalidDefaultImageRegistry(t *testing.T) {
+	config := Default()
+	config.DefaultImageRegistry = "https://registry.example.com/team"
+	err := config.Validate()
+	want := "vm daemon configuration is invalid\n" +
+		"  setting: default_image_registry\n" +
+		"  problem: registry host is invalid\n" +
+		"  hint: use an explicit registry host such as registry.example.com, or remove the setting"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Validate() error = %q, want %q", err, want)
+	}
+}
+
+func TestValidateRejectsUnsupportedLogLevel(t *testing.T) {
+	config := Default()
+	config.LogLevel = "trace"
+	err := config.Validate()
+	if err == nil || !strings.Contains(err.Error(), "setting: log_level") || !strings.Contains(err.Error(), "received value: trace") {
+		t.Fatalf("Validate() error = %v", err)
 	}
 }
 

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	configurationSnapshotVersion = 1
+	configurationSnapshotVersion = 2
 	ConfigurationEnvironment     = "VM_DAEMON_CONFIG"
 )
 
@@ -39,7 +39,7 @@ func (s configurationSnapshot) validate() error {
 			Code: diagnostic.CodeConflict, Summary: "vm daemon configuration version does not match",
 			Fields: []diagnostic.Field{
 				{Label: "received version", Value: strconv.Itoa(s.Version)},
-				{Label: "expected version", Value: "1"},
+				{Label: "expected version", Value: strconv.Itoa(configurationSnapshotVersion)},
 			},
 			Hint: "restart vm-daemon.service so it uses the same vm executable",
 		}

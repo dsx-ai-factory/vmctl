@@ -391,7 +391,7 @@ func TestReconcileDoesNotForgetQEMUBeforePIDPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	injector := recoverymatrix.NewInjector(recoverymatrix.Injection{Occurrence: 7, Phase: recoverymatrix.Before})
+	injector := recoverymatrix.NewInjector(recoverymatrix.Injection{Occurrence: 8, Phase: recoverymatrix.Before})
 	_, err = client.Start(action.WithController(t.Context(), injector), request)
 	if !errors.Is(err, recoverymatrix.ErrInjected) {
 		t.Fatalf("Start() error = %v, want injected failure after the fake QEMU launcher starts", err)
@@ -402,6 +402,7 @@ func TestReconcileDoesNotForgetQEMUBeforePIDPublication(t *testing.T) {
 		"remove stale QEMU QMP socket",
 		"remove stale QEMU QEMU log",
 		"remove stale QEMU serial console log",
+		"remove stale QEMU serial console socket",
 		"start QEMU process",
 		"wait for fake QEMU PID publication",
 	}

@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	protocolVersion             = 3
+	protocolVersion             = 4
 	maximumPacketBytes          = 1 << 20
 	ChildEnvironment            = "VM_DAEMON_CHILD"
 	DaemonGenerationEnvironment = "VM_DAEMON_GENERATION"

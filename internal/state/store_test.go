@@ -4,6 +4,7 @@
 package state
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/pressly/goose/v3"
 )
 
@@ -400,6 +402,40 @@ func TestCompareAndSwapMachineRuntimeIdentityRequiresSamePIDFile(t *testing.T) {
 	stored, err := store.Resolve(t.Context(), machine.ID)
 	if err != nil || stored.Runtime == nil || stored.Runtime.PID != identity.PID || stored.Runtime.ProcessStartTime != identity.StartTime || stored.Runtime.HostBootID != identity.HostBootID {
 		t.Fatalf("stored runtime = %#v, %v", stored.Runtime, err)
+	}
+}
+
+func TestUpdateDebugLogsCommittedRuntimeIdentityReplacement(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := logging.New(&output, logging.LevelDebug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := logging.WithLogger(t.Context(), logger)
+	store := MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestResource(t, store) })
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{PIDFile: "/runtime/qemu.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"},
+	}
+	if err := store.Add(ctx, machine); err != nil {
+		t.Fatal(err)
+	}
+	output.Reset()
+	if _, err := store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		current.Runtime.PID = 42
+		current.Runtime.ProcessStartTime = 52
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"msg=\"machine runtime state committed\"", "machine_id=machine-id",
+		"previous_pid=41", "previous_process_start_time=51", "current_pid=42", "current_process_start_time=52",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("debug output missing %q: %s", want, output.String())
+		}
 	}
 }
 
