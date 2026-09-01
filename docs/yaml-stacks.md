@@ -178,8 +178,9 @@ lifecycle, and security contract.
 [health-probes.md](health-probes.md); an SSH readiness probe may set `reboots` to require a
 specific number of availability transitions before dependent VMs start.
 
-`power_target` authorizes a BMC VM to control exactly one other VM in the same
-stack through `vm daemon`'s host-vsock power listener:
+`power_target` authorizes a BMC VM to control the power state and one-shot boot
+device of exactly one other VM in the same stack through `vm daemon`'s
+host-vsock BMC listener:
 
 ```yaml
 vms:

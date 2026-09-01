@@ -419,7 +419,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 			{NetworkID: "network-id", NetworkName: "lab", MAC: "02:00:00:00:00:01", IP: "10.0.0.2/24"},
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:02", IP: "10.1.0.2/24"},
 		},
-		AllowEgress: true, BootOnceNetwork: true, VsockCID: 42, SSHUser: "vm",
+		AllowEgress: true, BootOnceNetwork: true, PendingBootOnceNetwork: true, VsockCID: 42, SSHUser: "vm",
 		ImageProbes: registration, ProbeOverride: override, Probes: registration,
 		ReadinessObservation: &domain.ProbeObservation{Kind: "readiness", Status: domain.ProbeHealthy, ObservedAt: now, BootID: "boot", ExitCode: &exitCode, Detail: "ready\nnow"},
 		HealthObservation:    &domain.ProbeObservation{Kind: "health", Status: domain.ProbeUnhealthy, ObservedAt: now, BootID: "boot", Detail: "not ready"},
@@ -494,8 +494,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 26\n" +
-		"  supported version: 25\n" +
+		"  database version: 27\n" +
+		"  supported version: 26\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -1446,7 +1446,7 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	store := MustNew(t.TempDir())
 	source := domain.Machine{
 		ID: "aa000000-0000-4000-8000-000000000000", Name: "source", Image: "ubuntu", CPUs: 4, State: domain.MachineStopped,
-		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"},
+		ConfigDrivePath: "/machines/source/config-drive.img", Env: map[string]string{"ROLE": "worker"}, PendingBootOnceNetwork: true,
 		NICs: []domain.MachineNIC{
 			{NetworkID: "admin-id", NetworkName: "admin", MAC: "02:00:00:00:00:11", IP: "10.0.0.2/24"},
 			{NetworkID: "data-id", NetworkName: "data", MAC: "02:00:00:00:00:12", IP: "10.1.0.2/24"},
@@ -1471,6 +1471,9 @@ func TestCloneCopiesDefinitionWithNewIdentity(t *testing.T) {
 	}
 	if clone.ConfigDrivePath != "/machines/copy/config-drive.img" || clone.Env["ROLE"] != "worker" {
 		t.Fatalf("clone guest environment = %#v, drive = %q", clone.Env, clone.ConfigDrivePath)
+	}
+	if clone.PendingBootOnceNetwork {
+		t.Fatal("clone inherited the source machine's pending BMC network boot")
 	}
 }
 

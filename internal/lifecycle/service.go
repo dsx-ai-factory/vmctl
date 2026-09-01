@@ -114,6 +114,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		}
 		current.Runtime = runtime
 		current.State = change.target.ResultState
+		current.PendingBootOnceNetwork = false
 		current.ReadinessObservation = nil
 		current.HealthObservation = nil
 		return nil

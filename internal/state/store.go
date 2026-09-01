@@ -566,6 +566,7 @@ func (s *Store) CloneIf(ctx context.Context, target string, clone domain.Machine
 			result.ConfigDrivePath = clone.ConfigDrivePath
 			result.State = domain.MachineStopped
 			result.Runtime = nil
+			result.PendingBootOnceNetwork = false
 			result.Publications = nil
 			result.ReadinessObservation = nil
 			result.HealthObservation = nil

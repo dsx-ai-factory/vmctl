@@ -131,16 +131,28 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		args = append(args, "-bios", request.Firmware)
 	}
 	if request.DiskPath != "" {
-		args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2")
+		if guestArchitecture == "arm64" {
+			bootIndex := 1
+			if request.BootOnceNetwork {
+				bootIndex = 2
+			}
+			args = append(args,
+				"-drive", "file="+request.DiskPath+",if=none,id=vm-root-disk,format=qcow2",
+				"-device", "virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex="+strconv.Itoa(bootIndex))
+		} else {
+			args = append(args, "-drive", "file="+request.DiskPath+",if=virtio,format=qcow2")
+		}
 	}
 	if request.ConfigDrivePath != "" {
 		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
 	}
-	// ARM virt firmware discovers the network after an empty target disk and
-	// the flashed EFI disk after reboot. QEMU does not implement the legacy
-	// boot-device list used by -boot once/order for this architecture.
 	if request.BootOnceNetwork && guestArchitecture == "amd64" {
 		args = append(args, "-boot", "once=n,order=cn")
+	} else if guestArchitecture == "arm64" && request.DiskPath != "" {
+		// AAVMF consumes per-device boot indexes. Strict mode prevents an
+		// unbootable blank disk from falling through to an attached NIC before
+		// its BMC has explicitly armed a network boot.
+		args = append(args, "-boot", "strict=on")
 	}
 	if request.VsockCID >= 3 {
 		args = append(args, "-device", "vhost-vsock-pci,addr=0x5,guest-cid="+strconv.FormatUint(uint64(request.VsockCID), 10))
@@ -170,6 +182,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		nicModel = "virtio-net-pci"
 	}
 	nextFD := 3
+	networkBootAssigned := false
 	for index, nic := range request.NICs {
 		if nic.Tap == "" {
 			continue
@@ -192,6 +205,10 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		if nic.MAC != "" {
 			device += ",mac=" + nic.MAC
 		}
+		if request.BootOnceNetwork && guestArchitecture == "arm64" && !networkBootAssigned {
+			device += ",bootindex=1"
+			networkBootAssigned = true
+		}
 		tapBackend := "tap,id=" + backendID + ",ifname=" + nic.Tap + ",script=no,downscript=no"
 		if nic.File != nil {
 			tapBackend = "tap,id=" + backendID + ",fd=" + strconv.Itoa(nextFD)
@@ -204,7 +221,11 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		for _, publication := range request.PortForwards {
 			usernet += fmt.Sprintf(",hostfwd=%s:%s:%d-:%d", publication.Protocol, publication.ListenAddress, publication.HostPort, publication.GuestPort)
 		}
-		args = append(args, "-netdev", usernet, "-device", nicModel+",addr="+pciAddress(len(request.NICs))+",netdev=egress")
+		device := nicModel + ",addr=" + pciAddress(len(request.NICs)) + ",netdev=egress"
+		if request.BootOnceNetwork && guestArchitecture == "arm64" && !networkBootAssigned {
+			device += ",bootindex=1"
+		}
+		args = append(args, "-netdev", usernet, "-device", device)
 	}
 	return executable, args, nil
 }

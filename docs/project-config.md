@@ -73,7 +73,7 @@ timeout cannot exceed `action`.
 | `network-namespace-stop` | `5s` | Confirming a network namespace anchor exited after `SIGTERM` |
 | `database-lock` | `5s` | Waiting for the state database lock |
 | `publication` | `30s` | Machine and image publication |
-| `power-request` | `5m` | One guest-originated BMC power operation |
+| `power-request` | `5m` | One guest-originated BMC power or boot-device operation |
 | `cleanup` | `2m` | Rollback and destructive cleanup |
 | `finalization` | `30s` | Durable final state updates |
 | `worker-termination` | `10s` | Confirming a recorded daemon worker exited after termination |

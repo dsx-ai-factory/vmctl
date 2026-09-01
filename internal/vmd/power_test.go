@@ -80,8 +80,82 @@ func TestPowerBrokerAuthenticatesPeerCIDAndAppliesForceRestart(t *testing.T) {
 	if len(executor.actions) != 1 || executor.actions[0] != "target-id:ForceRestart" {
 		t.Fatalf("actions = %#v", executor.actions)
 	}
+	bootDevice, err := broker.BootDevice(t.Context(), 88)
+	if err != nil || bootDevice != "disk" {
+		t.Fatalf("BootDevice = %q, %v", bootDevice, err)
+	}
+	bootDevice, err = broker.SetBootDevice(t.Context(), 88, "network")
+	if err != nil || bootDevice != "network" {
+		t.Fatalf("SetBootDevice = %q, %v", bootDevice, err)
+	}
+	bootDevice, err = broker.BootDevice(t.Context(), 88)
+	if err != nil || bootDevice != "network" {
+		t.Fatalf("BootDevice after set = %q, %v", bootDevice, err)
+	}
+	stored := state.MustNew(directory)
+	defer func() {
+		if closeErr := stored.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	armed, err := stored.Resolve(t.Context(), target.ID)
+	if err != nil || !armed.PendingBootOnceNetwork {
+		t.Fatalf("stored target = %#v, %v", armed, err)
+	}
+	bootDevice, err = broker.SetBootDevice(t.Context(), 88, "disk")
+	if err != nil || bootDevice != "disk" {
+		t.Fatalf("SetBootDevice disk = %q, %v", bootDevice, err)
+	}
+	disarmed, err := stored.Resolve(t.Context(), target.ID)
+	if err != nil || disarmed.PendingBootOnceNetwork {
+		t.Fatalf("disarmed target = %#v, %v", disarmed, err)
+	}
 	if _, err := broker.State(t.Context(), 89); err == nil {
 		t.Fatal("unauthorized peer CID was accepted")
+	}
+}
+
+func TestPowerBrokerBootDeviceWaitsForMachineOperationClaim(t *testing.T) {
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning}
+	target := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineStopped}
+	if err := store.Add(t.Context(), bmc); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	release, err := store.ClaimMachineOperation(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			t.Error(releaseErr)
+		}
+		if closeErr := store.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	}()
+	config := vmdconfig.Default()
+	config.PowerRequestTimeout = 20 * time.Millisecond
+	broker := &PowerBroker{
+		Registry: fixedStateRegistry{directories: []string{directory}, configuration: config},
+		Executor: &recordingPowerExecutor{machines: map[string]domain.Machine{bmc.ID: bmc, target.ID: target}},
+	}
+	if _, err := broker.SetBootDevice(t.Context(), bmc.VsockCID, "network"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("SetBootDevice() error = %v, want operation claim timeout", err)
+	}
+	saved, err := store.Resolve(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.PendingBootOnceNetwork {
+		t.Fatal("timed-out boot-device request changed target state")
 	}
 }
 
@@ -110,12 +184,39 @@ func (fixedPowerBroker) State(context.Context, uint32) (string, error) { return 
 func (fixedPowerBroker) Apply(context.Context, uint32, string) (string, error) {
 	return "on", nil
 }
+func (fixedPowerBroker) BootDevice(context.Context, uint32) (string, error) { return "disk", nil }
+func (fixedPowerBroker) SetBootDevice(_ context.Context, _ uint32, device string) (string, error) {
+	return device, nil
+}
 
 type failingPowerBroker struct{ err error }
 
 func (b failingPowerBroker) State(context.Context, uint32) (string, error) { return "", b.err }
 func (b failingPowerBroker) Apply(context.Context, uint32, string) (string, error) {
 	return "", b.err
+}
+func (b failingPowerBroker) BootDevice(context.Context, uint32) (string, error) { return "", b.err }
+func (b failingPowerBroker) SetBootDevice(context.Context, uint32, string) (string, error) {
+	return "", b.err
+}
+
+func TestPowerServiceRoutesAuthenticatedBootDeviceRequest(t *testing.T) {
+	request, err := json.Marshal(powerRequest{Operation: "set_boot_device", BootDevice: "network"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := &memoryPowerConnection{input: bytes.NewReader(request), cid: 71}
+	service := &PowerService{Broker: fixedPowerBroker{}, Deadline: time.Second}
+	if err := service.handle(t.Context(), connection); err != nil {
+		t.Fatal(err)
+	}
+	var response powerResponse
+	if err := json.Unmarshal(connection.output.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.BootDevice != "network" || response.Error != "" {
+		t.Fatalf("response = %#v", response)
+	}
 }
 
 func TestPowerServiceMatchesBMCMockJSONContract(t *testing.T) {

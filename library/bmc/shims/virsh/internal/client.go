@@ -6,10 +6,12 @@ package virsh
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -22,6 +24,7 @@ const (
 	PowerTargetDomain           = "power-target"
 	powerRequestTimeout         = 90 * time.Second
 	maximumPowerResponse        = 4 << 10
+	maximumDomainXML            = 64 << 10
 )
 
 type Dialer interface {
@@ -36,24 +39,35 @@ type Client struct {
 }
 
 type powerRequest struct {
-	Operation string `json:"operation"`
-	Action    string `json:"action,omitempty"`
+	Operation  string `json:"operation"`
+	Action     string `json:"action,omitempty"`
+	BootDevice string `json:"boot_device,omitempty"`
 }
 
 type powerResponse struct {
 	PowerState string `json:"power_state,omitempty"`
+	BootDevice string `json:"boot_device,omitempty"`
 	Error      string `json:"error,omitempty"`
 }
 
 type command struct {
 	request     powerRequest
 	renderState bool
+	renderXML   bool
+	domainXML   string
 }
 
 func (c Client) Run(ctx context.Context, arguments []string) (stdout string, returnErr error) {
 	command, err := parseCommand(arguments)
 	if err != nil {
 		return "", err
+	}
+	if command.domainXML != "" {
+		bootDevice, readErr := bootDeviceFromDomainXML(command.domainXML)
+		if readErr != nil {
+			return "", readErr
+		}
+		command.request.BootDevice = bootDevice
 	}
 	if c.Dialer == nil {
 		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC virsh shim is unavailable"}
@@ -104,6 +118,9 @@ func (c Client) Run(ctx context.Context, arguments []string) (stdout string, ret
 			Fields: []diagnostic.Field{{Label: "daemon response", Value: response.Error}},
 		}
 	}
+	if command.renderXML {
+		return renderDomainXML(response.BootDevice)
+	}
 	if !command.renderState {
 		return "", nil
 	}
@@ -127,6 +144,18 @@ func parseCommand(arguments []string) (command, error) {
 			return command{}, invalidArguments("connection URI must be vm:///system")
 		}
 		remaining = remaining[2:]
+	}
+	if len(remaining) == 3 && remaining[0] == "dumpxml" && remaining[1] == "--inactive" {
+		if remaining[2] != PowerTargetDomain {
+			return command{}, invalidArguments("domain must be " + PowerTargetDomain)
+		}
+		return command{request: powerRequest{Operation: "boot_device"}, renderXML: true}, nil
+	}
+	if len(remaining) == 2 && remaining[0] == "define" {
+		if strings.TrimSpace(remaining[1]) == "" {
+			return command{}, invalidArguments("domain XML path is required")
+		}
+		return command{request: powerRequest{Operation: "set_boot_device"}, domainXML: remaining[1]}, nil
 	}
 	if len(remaining) != 2 {
 		return command{}, invalidArguments("expected one power command and the bound domain")
@@ -153,6 +182,82 @@ func parseCommand(arguments []string) (command, error) {
 		return command{}, invalidArguments("unsupported command " + remaining[0])
 	}
 	return command{request: request}, nil
+}
+
+type domainDefinition struct {
+	XMLName xml.Name `xml:"domain"`
+	OS      struct {
+		Boot []struct {
+			Device string `xml:"dev,attr"`
+		} `xml:"boot"`
+	} `xml:"os"`
+}
+
+func bootDeviceFromDomainXML(path string) (bootDevice string, returnErr error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC domain XML cannot be read", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC domain XML cannot be closed", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: closeErr})
+		}
+	}()
+	info, err := file.Stat()
+	if err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC domain XML cannot be inspected", Fields: []diagnostic.Field{{Label: "expected path", Value: path}}, Cause: err}
+	}
+	if info.Size() > maximumDomainXML {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC domain XML is too large"}
+	}
+	decoder := xml.NewDecoder(io.LimitReader(file, maximumDomainXML+1))
+	var definition domainDefinition
+	if err := decoder.Decode(&definition); err != nil {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC domain XML is invalid", Cause: err}
+	}
+	for {
+		token, trailingErr := decoder.Token()
+		if trailingErr == io.EOF {
+			break
+		}
+		if trailingErr != nil {
+			return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC domain XML is invalid", Cause: trailingErr}
+		}
+		if characters, ok := token.(xml.CharData); ok && strings.TrimSpace(string(characters)) == "" {
+			continue
+		}
+		if _, ok := token.(xml.Comment); ok {
+			continue
+		}
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC domain XML is invalid", Cause: errors.New("domain XML contains trailing data")}
+	}
+	if len(definition.OS.Boot) == 0 {
+		return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC domain XML has no boot device"}
+	}
+	for _, boot := range definition.OS.Boot {
+		switch boot.Device {
+		case "network", "hd":
+		default:
+			return "", &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC domain XML boot device is not supported", Fields: []diagnostic.Field{{Label: "received boot device", Value: boot.Device}}}
+		}
+	}
+	if definition.OS.Boot[0].Device == "network" {
+		return "network", nil
+	}
+	return "disk", nil
+}
+
+func renderDomainXML(bootDevice string) (string, error) {
+	var boot string
+	switch bootDevice {
+	case "disk":
+		boot = "    <boot dev=\"hd\"/>\n"
+	case "network":
+		boot = "    <boot dev=\"network\"/>\n    <boot dev=\"hd\"/>\n"
+	default:
+		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC boot device response is invalid", Fields: []diagnostic.Field{{Label: "received boot device", Value: bootDevice}}}
+	}
+	return "<domain type=\"vm\">\n  <name>" + PowerTargetDomain + "</name>\n  <os>\n" + boot + "  </os>\n</domain>\n", nil
 }
 
 func invalidArguments(reason string) error {

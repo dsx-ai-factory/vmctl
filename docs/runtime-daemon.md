@@ -156,24 +156,36 @@ It also verifies the peer UID with `SO_PEERCRED`. Only the same local user can
 submit requests; the socket is not a cross-user privilege boundary and does
 not grant root capabilities.
 
-Guest-originated BMC power uses a separate host AF_VSOCK listener on port
-`4051`. It accepts the reusable BMC shim's bounded `state` and `apply` JSON
-requests. The kernel-reported peer CID must identify one running BMC with a
-durable UUID-to-UUID `power_target` binding. The request contains no target;
-the broker derives it from that binding and invokes only the allowlisted power
-operation. A guest is never given the Unix socket, a state path, an arbitrary
-target selector, QMP, or a general daemon command channel.
+Guest-originated BMC control uses a separate host AF_VSOCK listener on port
+`4051`. It accepts the reusable BMC shim's bounded power-state, power-action,
+boot-device read, and boot-device write requests. The kernel-reported peer CID
+must identify one running BMC with a durable UUID-to-UUID `power_target`
+binding. The request contains no target; the broker derives it from that
+binding and invokes only the allowlisted operation. A guest is never given the
+Unix socket, a state path, an arbitrary target selector, QMP, or a general
+daemon command channel.
 
-The power listener is independent of the foreground CLI request lane. Its
-worker enters the same per-machine claim as an ordinary CLI worker, so
-conflicting operations are serialized across both lanes rather than only
-inside the BMC broker. Supported reset actions are `On`, `ForceOn`, `ForceOff`,
-`GracefulShutdown`, `GracefulRestart`, `ForceRestart`, `PowerCycle`, and
-`ACPowerCycle`. Target state is returned as `on` or `off` after a successful
-semantic operation. Durable request IDs and crash-recoverable multi-phase
-restart are not part of the current contract. If a connection or daemon fails
-during a restart or power cycle, inspect the target and recover it explicitly;
-retrying the versionless request has no replay guarantee.
+The BMC listener is independent of the foreground CLI request lane. Its worker
+and boot-device operations enter the same per-machine claim as an ordinary CLI
+worker, so conflicting operations are serialized across both lanes rather
+than only inside the BMC broker. Supported reset actions are `On`, `ForceOn`,
+`ForceOff`, `GracefulShutdown`, `GracefulRestart`, `ForceRestart`, `PowerCycle`,
+and `ACPowerCycle`. Target state is returned as `on` or `off` after a successful
+semantic operation.
+
+The bounded virsh shim also implements the `dumpxml --inactive` and `define`
+sequence used by `bmc-mock` for Redfish `Pxe` and `UefiHttp` boot overrides. A
+network-first definition durably arms one network boot for the bound target; a
+disk-first definition disarms it. The pending override is retained when launch
+fails and consumed only after a successful launch. It is independent of the
+image's declarative `boot-once-network` setting and is not stack desired state.
+General libvirt definitions, persistent network boot, virtual media, and
+arbitrary boot devices remain outside this protocol.
+
+Durable request IDs and crash-recoverable multi-phase restart are not part of
+the current contract. If a connection or daemon fails during a restart or
+power cycle, inspect the target and recover it explicitly; retrying the
+versionless request has no replay guarantee.
 
 ## Recovery
 

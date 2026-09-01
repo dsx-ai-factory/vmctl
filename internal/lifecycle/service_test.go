@@ -18,15 +18,16 @@ import (
 )
 
 type fakeBackend struct {
-	commands     []string
-	startErr     error
-	attachErr    error
-	observeErr   error
-	cleanupErr   error
-	observations []backend.NetworkAttachmentObservation
-	publishErr   error
-	unpublishErr error
-	startOptions []backend.StartOptions
+	commands      []string
+	startErr      error
+	attachErr     error
+	observeErr    error
+	cleanupErr    error
+	observations  []backend.NetworkAttachmentObservation
+	publishErr    error
+	unpublishErr  error
+	startOptions  []backend.StartOptions
+	startMachines []domain.Machine
 }
 
 func (b *fakeBackend) ObserveNetworkAttachment(_ context.Context, _ domain.Machine, nic domain.RuntimeNIC) (backend.NetworkAttachmentObservation, error) {
@@ -59,10 +60,45 @@ func (n catalogNetwork) Release(ctx context.Context, _ domain.NetworkAttachment)
 }
 func (catalogNetwork) Destroy(context.Context, domain.Network) error { return nil }
 
-func (b *fakeBackend) Start(_ context.Context, _ domain.Machine, _ domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
+func (b *fakeBackend) Start(_ context.Context, machine domain.Machine, _ domain.NetworkAttachment, options backend.StartOptions) (*domain.Runtime, error) {
 	b.commands = append(b.commands, "start")
 	b.startOptions = append(b.startOptions, options)
+	b.startMachines = append(b.startMachines, machine)
 	return &domain.Runtime{QMPPath: "/qmp", Accelerator: options.Accelerator}, b.startErr
+}
+
+func TestStartConsumesPendingBMCNetworkBootOnlyAfterSuccessfulLaunch(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		startErr    error
+		wantPending bool
+	}{
+		{name: "successful launch"},
+		{name: "failed launch", startErr: errors.New("launch failed"), wantPending: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			store := state.MustNew(t.TempDir())
+			machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped, PendingBootOnceNetwork: true}
+			if err := store.Add(t.Context(), machine); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &fakeBackend{startErr: testCase.startErr}
+			_, err := (MachineService{transitions: transitionService{Store: store, Backend: runtime}}).Start(t.Context(), machine.ID)
+			if (err != nil) != (testCase.startErr != nil) {
+				t.Fatalf("Start() error = %v", err)
+			}
+			if len(runtime.startMachines) != 1 || !runtime.startMachines[0].PendingBootOnceNetwork {
+				t.Fatalf("backend start machine = %#v, want armed network boot", runtime.startMachines)
+			}
+			saved, resolveErr := store.Resolve(t.Context(), machine.ID)
+			if resolveErr != nil {
+				t.Fatal(resolveErr)
+			}
+			if saved.PendingBootOnceNetwork != testCase.wantPending {
+				t.Fatalf("saved pending boot = %t, want %t", saved.PendingBootOnceNetwork, testCase.wantPending)
+			}
+		})
+	}
 }
 func (b *fakeBackend) Stop(context.Context, domain.Machine) error {
 	b.commands = append(b.commands, "stop")
