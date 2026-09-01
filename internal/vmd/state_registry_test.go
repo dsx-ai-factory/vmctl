@@ -4,6 +4,7 @@
 package vmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
@@ -77,6 +79,35 @@ func TestFileStateRegistryReadsVersionOneWithDefaults(t *testing.T) {
 	}
 	if config != vmdconfig.Default() {
 		t.Fatalf("migrated configuration = %#v, want defaults", config)
+	}
+}
+
+func TestFileStateRegistryReadsVersionTwoWithDefaultLogLevel(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "daemon-state-dirs.json")
+	directory := filepath.Join(root, "state")
+	legacyConfig := vmdconfig.Default()
+	legacyConfig.LogLevel = ""
+	payload, err := json.Marshal(stateRegistryDocument{
+		Version: legacyConfiguredStateRegistryVersion,
+		Registrations: []stateRegistration{{
+			Directory:     directory,
+			Configuration: configurationSnapshot{Version: 1, Value: legacyConfig},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(payload, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	registry := &FileStateRegistry{Path: path}
+	config, err := registry.Configuration(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.LogLevel != logging.LevelInfo {
+		t.Fatalf("migrated log level = %q, want info", config.LogLevel)
 	}
 }
 

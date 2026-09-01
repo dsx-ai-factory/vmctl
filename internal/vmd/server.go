@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,6 +23,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"golang.org/x/sys/unix"
 )
@@ -32,6 +34,7 @@ type Server struct {
 	Executable   func() (string, error)
 	EffectiveUID func() int
 	Stderr       io.Writer
+	LogFile      *os.File
 	Registry     StateRegistry
 	Power        PowerServer
 	Startup      func(context.Context) ([]error, error)
@@ -48,7 +51,28 @@ func NewServer(stderr io.Writer, configs ...vmdconfig.VMDConfig) *Server {
 	registry := NewFileStateRegistry()
 	server := &Server{Config: config, Executable: os.Executable, EffectiveUID: os.Geteuid, Stderr: stderr, Registry: registry}
 	server.Power = NewPowerService(registry, server.Executable, config)
+	if file, ok := stderr.(*os.File); ok {
+		server.SetLogFile(file)
+	}
 	return server
+}
+
+// SetLogFile selects the daemon-owned descriptor inherited by command and BMC
+// workers. Worker logging therefore never shares the command's stderr stream.
+func (s *Server) SetLogFile(file *os.File) {
+	s.LogFile = file
+	power, ok := s.Power.(*PowerService)
+	if !ok {
+		return
+	}
+	broker, ok := power.Broker.(*PowerBroker)
+	if !ok {
+		return
+	}
+	executor, ok := broker.Executor.(*PowerCommandExecutor)
+	if ok {
+		executor.LogFile = file
+	}
 }
 
 // ServeCommands serves the local command socket without binding the host-wide
@@ -353,6 +377,7 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 	if err != nil {
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
 	}
+	attachWorkerLog(command, s.LogFile)
 	command.Stdin, command.Stdout, command.Stderr = files[0], files[1], files[2]
 	commandErr := command.Start()
 	var warningErr error
@@ -543,13 +568,23 @@ func childEnvironment(environment []string, generation string, snapshot configur
 	childPrefix := ChildEnvironment + "="
 	generationPrefix := DaemonGenerationEnvironment + "="
 	configurationPrefix := ConfigurationEnvironment + "="
+	loggingPrefix := logging.DescriptorEnvironment + "="
 	for _, entry := range environment {
-		if strings.HasPrefix(entry, childPrefix) || strings.HasPrefix(entry, generationPrefix) || strings.HasPrefix(entry, configurationPrefix) {
+		if strings.HasPrefix(entry, childPrefix) || strings.HasPrefix(entry, generationPrefix) || strings.HasPrefix(entry, configurationPrefix) || strings.HasPrefix(entry, loggingPrefix) {
 			continue
 		}
 		result = append(result, entry)
 	}
 	return append(result, ChildEnvironment+"=1", DaemonGenerationEnvironment+"="+generation, ConfigurationEnvironment+"="+encoded), nil
+}
+
+func attachWorkerLog(command *exec.Cmd, file *os.File) {
+	if command == nil || file == nil {
+		return
+	}
+	descriptor := 3 + len(command.ExtraFiles)
+	command.ExtraFiles = append(command.ExtraFiles, file)
+	command.Env = append(command.Env, logging.DescriptorEnvironment+"="+strconv.Itoa(descriptor))
 }
 
 func verifyPeerUID(connection *net.UnixConn, expected int) error {

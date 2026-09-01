@@ -4,6 +4,7 @@
 package qemu
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 )
 
@@ -285,6 +287,35 @@ func TestObserveRejectsReusedSavedPID(t *testing.T) {
 	}})
 	if !errors.Is(err, ErrProcessIdentityMismatch) {
 		t.Fatalf("Observe() error = %v, want process identity mismatch", err)
+	}
+}
+
+func TestObserveDebugLogsSavedAndObservedRuntimeIdentities(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := logging.New(&output, logging.LevelDebug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := logging.WithLogger(t.Context(), logger)
+	client := &Live{
+		Process: fixedProcess{alive: true},
+		InspectProcess: func(string) (runtimeprocess.Identity, bool, error) {
+			return runtimeprocess.Identity{PID: 4243, StartTime: 88, HostBootID: "host-boot"}, true, nil
+		},
+	}
+	_, err = client.Observe(ctx, Target{ID: "machine-id", Name: "node", Runtime: Runtime{
+		PIDFile: "/runtime/qemu.pid", PID: 4242, ProcessStartTime: 77, HostBootID: "host-boot",
+	}})
+	if !errors.Is(err, ErrProcessIdentityMismatch) {
+		t.Fatalf("Observe() error = %v, want process identity mismatch", err)
+	}
+	for _, want := range []string{
+		"msg=\"saved QEMU process identity mismatched\"", "pid_file=/runtime/qemu.pid",
+		"saved_pid=4242", "saved_process_start_time=77", "observed_pid=4243", "observed_process_start_time=88",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("debug output missing %q: %s", want, output.String())
+		}
 	}
 }
 

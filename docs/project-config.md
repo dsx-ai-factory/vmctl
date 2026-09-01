@@ -17,6 +17,7 @@ ownership. See [lab-model.md](lab-model.md).
 
 ```yaml
 state-dir: .state
+log-level: info
 timeouts:
   database-lock: 30s
   runtime-launch: 10m
@@ -43,6 +44,23 @@ An explicit `--state-dir` bypasses project-config loading, providing a recovery
 path if a project file is invalid. Unknown keys, empty values, malformed YAML,
 and multiple YAML documents fail closed. Paths are not subject to shell or
 environment-variable expansion.
+
+## Daemon logging
+
+`log-level` selects `debug`, `info`, `warn`, or `error`; the default is
+`info`. The setting is included in the immutable daemon configuration snapshot
+for each request. Re-executed workers write operational records through a
+dedicated inherited daemon-log descriptor, so debug logging does not alter
+normal command stdout or stderr. For a user service, inspect the records with:
+
+```sh
+journalctl --user -u vm-daemon.service
+```
+
+Debug logging includes machine runtime PID-file observations, complete saved
+and observed process identities, lifecycle publication and clearing, machine
+operation claim timing, and reconciliation retries. Host boot IDs and runtime
+paths are included; environment values and guest payload data are not logged.
 
 ## Daemon timeouts
 
@@ -81,7 +99,7 @@ timeout cannot exceed `action`.
 Unspecified settings retain their compiled defaults. Setting a shorter phase
 budget does not extend its enclosing action or request.
 
-The CLI loads and validates one complete timeout snapshot before dispatch. The
+The CLI loads and validates one complete daemon configuration snapshot before dispatch. The
 daemon validates that same versioned snapshot and passes it unchanged to the
 worker, so edits to `.vm.cfg` cannot partially change an operation already in
 flight. Each daemon-accepted dispatch also associates the snapshot with its
@@ -90,5 +108,5 @@ most recently registered snapshot because they do not originate from a normal
 CLI request.
 
 As with `state-dir`, an explicit `--state-dir` bypasses the entire project file,
-including `timeouts`. This provides a recovery path when a project timeout is
-invalid or too restrictive.
+including `log-level` and `timeouts`. This provides a recovery path when a
+project setting is invalid or too restrictive.

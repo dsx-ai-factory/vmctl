@@ -20,6 +20,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -394,6 +395,7 @@ func supportedPowerAction(action string) bool {
 type PowerCommandExecutor struct {
 	Executable func() (string, error)
 	Worker     clientvmworker.Client
+	LogFile    *os.File
 }
 
 func (e *PowerCommandExecutor) Inspect(ctx context.Context, directory, target string, config vmdconfig.VMDConfig) (domain.Machine, error) {
@@ -449,7 +451,13 @@ func (e *PowerCommandExecutor) run(ctx context.Context, stateDirectory string, c
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := worker.Output(ctx, path, stateDirectory, arguments, []string{ConfigurationEnvironment + "=" + encoded})
+	environment := []string{ConfigurationEnvironment + "=" + encoded}
+	var extraFiles []*os.File
+	if e.LogFile != nil {
+		extraFiles = append(extraFiles, e.LogFile)
+		environment = append(environment, logging.DescriptorEnvironment+"=3")
+	}
+	stdout, err := worker.Output(ctx, path, stateDirectory, arguments, environment, extraFiles)
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation could not be completed", Cause: err, CauseSensitive: true}
 	}

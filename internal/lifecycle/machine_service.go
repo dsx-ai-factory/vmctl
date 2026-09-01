@@ -9,6 +9,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -165,6 +166,7 @@ func (s MachineService) restart(ctx context.Context, target string, force bool) 
 	if err != nil {
 		return domain.Machine{}, err
 	}
+	logging.Debug(ctx, "machine runtime restart entered", append(runtimeLogArguments(machine), "forced", force)...)
 	var options []backend.StartOptions
 	if machine.Runtime != nil && machine.Runtime.Accelerator != "" {
 		options = []backend.StartOptions{{Accelerator: machine.Runtime.Accelerator}}
@@ -177,7 +179,11 @@ func (s MachineService) restart(ctx context.Context, target string, force bool) 
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	return s.start(ctx, target, options...)
+	restarted, err := s.start(ctx, target, options...)
+	if err == nil {
+		logging.Debug(ctx, "machine runtime restart completed", append(runtimeLogArguments(restarted), "forced", force)...)
+	}
+	return restarted, err
 }
 
 // Kill forcibly stops a machine through the machine-specific lifecycle

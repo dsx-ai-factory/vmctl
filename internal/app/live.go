@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/host"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
 	"github.com/nvidia-dev/vmctl/internal/reconcile"
@@ -67,6 +69,7 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
+			server.SetLogFile(os.Stderr)
 			server.Ready = toolsystemd.NotifyReady
 			startup := reconcile.StartupService{
 				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,
@@ -79,12 +82,17 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 					if err != nil {
 						return reconcile.StartupRuntime{}, err
 					}
+					logger, err := logging.New(os.Stderr, directoryConfig.LogLevel)
+					if err != nil {
+						return reconcile.StartupRuntime{}, errors.Join(err, store.Close())
+					}
 					ip := toolip.NewLive(directoryConfig)
 					networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
 					machines := reconcile.New(store, networks.Attachments, qemu)
 					anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
 					return reconcile.StartupRuntime{
 						Reconcile: func(ctx context.Context) error {
+							ctx = logging.WithLogger(ctx, logger)
 							if err := machines.Reconcile(ctx); err != nil {
 								return err
 							}

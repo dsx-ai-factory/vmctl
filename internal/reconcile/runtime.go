@@ -9,6 +9,7 @@ import (
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -87,6 +88,9 @@ func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID strin
 	if machine.State == domain.MachineStopped || machine.Runtime == nil {
 		return nil
 	}
+	arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", machine.Runtime.PIDFile, "saved_state", machine.State}
+	arguments = append(arguments, logging.ProcessIdentity("saved", machine.Runtime.PID, machine.Runtime.ProcessStartTime, machine.Runtime.HostBootID)...)
+	logging.Debug(ctx, "running machine runtime reconciliation started", arguments...)
 	alive := r.Alive
 	if alive == nil {
 		alive = QEMUAlive
@@ -101,6 +105,9 @@ func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID strin
 	if aliveErr != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime could not be inspected during reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: aliveErr}
 	}
+	observedArguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", machine.Runtime.PIDFile, "alive", isAlive}
+	observedArguments = append(observedArguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
+	logging.Debug(ctx, "running machine runtime reconciliation observed identity", observedArguments...)
 	if isAlive {
 		if r.Identity != nil && !identity.Complete() {
 			return &diagnostic.Error{
@@ -179,6 +186,9 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 	if machine.State != domain.MachineStopped || machine.Runtime == nil {
 		return nil
 	}
+	arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", machine.Runtime.PIDFile, "saved_state", machine.State}
+	arguments = append(arguments, logging.ProcessIdentity("saved", machine.Runtime.PID, machine.Runtime.ProcessStartTime, machine.Runtime.HostBootID)...)
+	logging.Debug(ctx, "pending machine runtime reconciliation started", arguments...)
 
 	savedIdentity := domain.ProcessIdentity{
 		PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
@@ -198,6 +208,9 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err,
 		}
 	}
+	observedArguments := []any{"machine", machine.Name, "machine_id", machine.ID, "pid_file", machine.Runtime.PIDFile, "alive", alive}
+	observedArguments = append(observedArguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
+	logging.Debug(ctx, "pending machine runtime reconciliation observed identity", observedArguments...)
 	if !alive && !savedIdentity.Complete() && r.Launch != nil {
 		present, launchErr := r.Launch.RuntimeLaunchPresent(ctx, machine)
 		if launchErr != nil {
