@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -143,7 +144,8 @@ func TestBuildImagesAndRun(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
-	c.Builder = fakeImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
+	builder := &argumentImageBuilder{image: domain.Image{DiskPath: "/images/base.qcow2", Format: "qcow2", Arch: "x86_64", CPUs: 2, MemoryMiB: 1024}}
+	c.Builder = builder
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
 	backend := &fakeVMBackend{}
 	c.Backend = backend
@@ -174,6 +176,16 @@ func TestBuildImagesAndRun(t *testing.T) {
 	}
 	if machine.State != domain.MachineRunning || machine.DiskPath != "/machines/node/disk.qcow2" || len(machine.NICs) != 1 || machine.NICs[0].NetworkName != "default" {
 		t.Fatalf("unexpected machine: %#v", machine)
+	}
+	publicKey, err := os.ReadFile(filepath.Join(c.Store.Dir(), "ssh", "identity.pub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.Env[guestenv.SSHAuthorizedKeyEnvironment] != strings.TrimSpace(string(publicKey)) || machine.ConfigDrivePath == "" {
+		t.Fatalf("managed SSH environment/config drive = %#v/%q", machine.Env, machine.ConfigDrivePath)
+	}
+	if builder.variables["vm_ssh_authorized_key"] != machine.Env[guestenv.SSHAuthorizedKeyEnvironment] {
+		t.Fatalf("build key = %q, machine key = %q", builder.variables["vm_ssh_authorized_key"], machine.Env[guestenv.SSHAuthorizedKeyEnvironment])
 	}
 }
 

@@ -16,7 +16,7 @@ vm() {
 }
 
 library_test_task 'validate NICo payload image layers' \
-  validate_library_image_layers library/nico-images 3 'NICo payload image'
+  validate_library_image_layers library/nico-images:latest 3 'NICo payload image'
 library_test_task 'validate embedded NICo payloads' vm shell nico-images -- sh -ceu '
   test -s /usr/share/nico/source-revision
   test -s /usr/share/nico/image-tag

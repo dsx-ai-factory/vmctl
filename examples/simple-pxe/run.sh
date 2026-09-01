@@ -4,7 +4,10 @@
 
 set -eu
 
-vm image build -t library/ubuntu-26.04-amd64 \
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+"$repo_root/scripts/require-library-kvm.sh"
+
+vm image build -t library/ubuntu-26.04-amd64:latest \
   library/roots/ubuntu-26.04-amd64/build &&
   vm stack up --build -f examples/simple-pxe/vm.yaml &&
   vm shell workload -- true &&

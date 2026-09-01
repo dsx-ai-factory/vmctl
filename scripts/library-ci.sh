@@ -98,8 +98,7 @@ test_fingerprint() {
   after_all=$("$CATALOG_TOOL" --repository-dir "$REPOSITORY_DIR" \
     test "$test" after-all) || return
   case "$after_all" in
-    true) workflow="$REPOSITORY_DIR/.github/workflows/library-acceptance.yml" ;;
-    false) workflow="$REPOSITORY_DIR/.github/workflows/library-image.yml" ;;
+    true | false) workflow="$REPOSITORY_DIR/.github/workflows/library-acceptance.yml" ;;
     *)
       printf 'Reusable-library test has an invalid after-all value: %s\n' \
         "$after_all" >&2

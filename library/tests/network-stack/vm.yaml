@@ -6,12 +6,9 @@ name: library-network-stack
 
 vms:
   nat:
-    image: library/nat
+    image: library/nat:latest
     env:
       NAT_CIDR: {value: 10.88.0.0/24}
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         mac: "02:00:00:88:00:01"
@@ -19,12 +16,9 @@ vms:
     wait_ready: true
 
   pxe:
-    image: library/pxe
+    image: library/pxe:latest
     env:
       PXE_CIDR: {value: 10.88.0.0/24}
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         ip: 10.88.0.2/24
@@ -33,12 +27,9 @@ vms:
     depends_on: [nat]
 
   dhcp:
-    image: library/dhcp
+    image: library/dhcp:latest
     env:
       DHCP_CIDR: {value: 10.88.0.0/24}
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         ip: 10.88.0.3/24
@@ -47,11 +38,7 @@ vms:
     depends_on: [pxe]
 
   client:
-    image: library/ubuntu-26.04-amd64
-    env:
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
+    image: library/ubuntu-26.04-amd64:latest
     nics:
       - network: default
         mac: "02:00:00:88:00:10"

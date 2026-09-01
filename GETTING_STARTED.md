@@ -92,7 +92,7 @@ networks:
 vms:
   nat:
     image:
-      tag: library/nat
+      tag: library/nat:latest
       build:
         path: ../../library/network/nat/build
     env:
@@ -107,7 +107,7 @@ vms:
 
   dhcp:
     image:
-      tag: library/dhcp
+      tag: library/dhcp:latest
       build:
         path: ../../library/network/dhcp/build
     env:
@@ -121,7 +121,7 @@ vms:
     depends_on: [nat]
 
   ubuntu:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     nics:
       - network: lab
     probes:
@@ -162,11 +162,12 @@ vm stack config -f examples/getting-started/stack.yaml
 ## 3. Build the library root and start the stack
 
 The DHCP and NAT recipes are child layers of the reusable Ubuntu root. Build
-that root explicitly first:
+that root explicitly first. Run this and every other library image build on a
+host with usable `/dev/kvm`:
 
 ```sh
 vm image build \
-  -t library/ubuntu-26.04-amd64 \
+  -t library/ubuntu-26.04-amd64:latest \
   library/roots/ubuntu-26.04-amd64/build
 ```
 
@@ -175,7 +176,7 @@ missing parent. This keeps image acquisition deliberate. Inspect the root's
 single-layer identity with:
 
 ```sh
-vm image layers library/ubuntu-26.04-amd64
+vm image layers library/ubuntu-26.04-amd64:latest
 ```
 
 Now authorize the build requests in the stack and bring up the lab:
@@ -322,7 +323,7 @@ stack:
 
 ```yaml
   ubuntu-2:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     nics:
       - network: lab
     probes:

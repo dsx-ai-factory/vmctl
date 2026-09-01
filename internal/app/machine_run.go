@@ -97,6 +97,17 @@ func (s machineApplication) run(ctx context.Context, request RunMachineRequest) 
 		cancelOperation()
 		return MachineResponse{}, err
 	}
+	managedKey, managed, err := managedSSHPublicKey(ctx, s.config.ManagedSSHPublicKey)
+	if err != nil {
+		cancelOperation()
+		return MachineResponse{}, err
+	}
+	if managed {
+		if err := applyManagedSSHPublicKey(&resolved, managedKey); err != nil {
+			cancelOperation()
+			return MachineResponse{}, err
+		}
+	}
 	if s.config.CreateResolved == nil {
 		cancelOperation()
 		return MachineResponse{}, unavailableMachineCreate("machine mutation service is unavailable")

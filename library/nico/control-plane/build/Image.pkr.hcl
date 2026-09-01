@@ -13,7 +13,7 @@ packer {
 
 locals {
   vm_name = "library/nico"
-  vm_from = "library/nico-images"
+  vm_from = "library/nico-images:latest"
 }
 
 variable "vm_ssh_authorized_key" {

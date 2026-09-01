@@ -25,6 +25,10 @@ type commandRunner interface {
 	Run(context.Context, string, string, ...string) error
 }
 
+type libraryKVMChecker interface {
+	RequireLibraryKVM() error
+}
+
 type artifactResolver interface {
 	ResolveArtifact(context.Context, string) (builderclient.Artifact, error)
 }
@@ -258,6 +262,9 @@ func runBuild(ctx context.Context, arguments []string, libraryDirectory string, 
 	if !found {
 		return missingPlanNode(plan, args[0])
 	}
+	if err := requireLibraryBuildKVM(runner); err != nil {
+		return err
+	}
 	absLibrary, err := filepath.Abs(libraryDirectory)
 	if err != nil {
 		return filesystemFailure("library directory cannot be resolved", libraryDirectory, err)
@@ -275,13 +282,45 @@ func runBuild(ctx context.Context, arguments []string, libraryDirectory string, 
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return filesystemFailure("library image build-input hook cannot be inspected", buildInputs, statErr)
 	}
-	if err := runner.Run(ctx, "library image build failed", *vmBinary, "--state-dir", *stateDirectory, "image", "build", "-t", node.Name, buildDirectory); err != nil {
+	localReference := node.Name + libraryLatestTag
+	if err := runner.Run(ctx, "library image build failed", *vmBinary, "--state-dir", *stateDirectory, "image", "build", "-t", localReference, buildDirectory); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintln(output, node.Name); err != nil {
+	if _, err := fmt.Fprintln(output, localReference); err != nil {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "built library image name could not be written", Cause: err}
 	}
 	return nil
+}
+
+func requireLibraryBuildKVM(runner commandRunner) error {
+	if checker, ok := runner.(libraryKVMChecker); ok {
+		return checker.RequireLibraryKVM()
+	}
+	return requireUsableKVM("/dev/kvm")
+}
+
+func requireUsableKVM(device string) error {
+	info, err := os.Stat(device)
+	if err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		var file *os.File
+		file, err = os.OpenFile(device, os.O_RDWR, 0) // #nosec G304 -- device is fixed to /dev/kvm at the only production call site
+		if err == nil {
+			if closeErr := file.Close(); closeErr == nil {
+				return nil
+			} else {
+				err = closeErr
+			}
+		}
+	} else if err == nil {
+		err = errors.New("device is not a character device")
+	}
+	return &diagnostic.Error{
+		Code:    diagnostic.CodeUnavailable,
+		Summary: "library image build requires usable KVM",
+		Fields:  []diagnostic.Field{{Label: "expected device", Value: device}},
+		Hint:    "run the build on a host where /dev/kvm is present and readable and writable by the current user",
+		Cause:   err,
+	}
 }
 
 func writeMatrix(output io.Writer, plan Plan, requestedLayer int) error {

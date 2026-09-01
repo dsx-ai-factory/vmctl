@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	builderclient "github.com/nvidia-dev/vmctl/internal/clients/librarybuilder"
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 )
 
 func TestBuildPlanAssignsSingleParentLayers(t *testing.T) {
@@ -38,6 +39,21 @@ func TestBuildPlanAssignsSingleParentLayers(t *testing.T) {
 	}
 	if len(plan.Layers) != 7 || !reflect.DeepEqual(plan.Layers[1].Nodes, []string{"library/dhcp", "library/nat"}) {
 		t.Fatalf("plan layers = %#v", plan.Layers)
+	}
+}
+
+func TestBuildPlanRequiresExplicitLatestParentReference(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "roots/base/build", "library/base", "")
+	recipe := writeRecipeWithRawParent(t, library, "child/build", "library/child", "library/base")
+
+	_, err := BuildPlan(library, 6)
+	want := "library image recipe declares an invalid parent name\n" +
+		"  recipe: " + recipe + "\n" +
+		"  field: local.vm_from\n" +
+		"  hint: use an explicit slash-separated library/<name>:latest tag with lowercase path segments"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
 	}
 }
 
@@ -230,12 +246,48 @@ func TestRunBuildInvokesRepositoryVMForExactNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/repo/build/bin/vm", "--state-dir", "/repo/.state", "image", "build", "-t", "library/base", filepath.Join(library, "roots/base/build")}
+	want := []string{"/repo/build/bin/vm", "--state-dir", "/repo/.state", "image", "build", "-t", "library/base:latest", filepath.Join(library, "roots/base/build")}
 	if !reflect.DeepEqual(runner.commands[0], want) {
 		t.Fatalf("command = %#v, want %#v", runner.commands[0], want)
 	}
-	if output.String() != "library/base\n" {
+	if output.String() != "library/base:latest\n" {
 		t.Fatalf("output = %q", output.String())
+	}
+}
+
+func TestRunBuildRequiresUsableKVM(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "roots/base/build", "library/base", "")
+	runner := &recordingRunner{kvmErr: &diagnostic.Error{
+		Code:    diagnostic.CodeUnavailable,
+		Summary: "library image build requires usable KVM",
+		Fields:  []diagnostic.Field{{Label: "expected device", Value: "/dev/kvm"}},
+		Hint:    "run the build on a host where /dev/kvm is present and readable and writable by the current user",
+	}}
+	var output bytes.Buffer
+	err := run(context.Background(), []string{"--library-dir", library, "build", "base"}, &output, runner)
+	want := "library image build requires usable KVM\n" +
+		"  expected device: /dev/kvm\n" +
+		"  hint: run the build on a host where /dev/kvm is present and readable and writable by the current user"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
+	}
+	if len(runner.commands) != 0 {
+		t.Fatalf("commands = %#v, want no build commands", runner.commands)
+	}
+}
+
+func TestRequireUsableKVMRejectsRegularFile(t *testing.T) {
+	device := filepath.Join(t.TempDir(), "kvm")
+	if err := os.WriteFile(device, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := requireUsableKVM(device)
+	want := "library image build requires usable KVM\n" +
+		"  expected device: " + device + "\n" +
+		"  hint: run the build on a host where /dev/kvm is present and readable and writable by the current user"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
 	}
 }
 
@@ -337,6 +389,7 @@ func (rejectingRunner) Run(context.Context, string, string, ...string) error {
 
 type recordingRunner struct {
 	commands [][]string
+	kvmErr   error
 }
 
 type planningRunner struct {
@@ -359,12 +412,27 @@ func (r *recordingRunner) Run(_ context.Context, _ string, executable string, ar
 	return nil
 }
 
+func (r *recordingRunner) RequireLibraryKVM() error {
+	return r.kvmErr
+}
+
 func writeRecipe(t *testing.T, library, relative, name, parent string) string {
 	t.Helper()
 	return writeRecipeWithInputs(t, library, relative, name, parent, nil)
 }
 
 func writeRecipeWithInputs(t *testing.T, library, relative, name, parent string, inputs []string) string {
+	if parent != "" {
+		parent += libraryLatestTag
+	}
+	return writeRecipeWithRawParentAndInputs(t, library, relative, name, parent, inputs)
+}
+
+func writeRecipeWithRawParent(t *testing.T, library, relative, name, parent string) string {
+	return writeRecipeWithRawParentAndInputs(t, library, relative, name, parent, nil)
+}
+
+func writeRecipeWithRawParentAndInputs(t *testing.T, library, relative, name, parent string, inputs []string) string {
 	t.Helper()
 	directory := filepath.Join(library, filepath.FromSlash(relative))
 	if err := os.MkdirAll(directory, 0o755); err != nil {

@@ -69,6 +69,10 @@ type serialClient interface {
 	OpenSerial(toolqemu.Target) (io.ReadCloser, error)
 }
 
+type consoleClient interface {
+	ConnectSerial(context.Context, toolqemu.Target) (io.ReadWriteCloser, error)
+}
+
 func (b *Backend) tool() toolqemu.Client {
 	if b.Client != nil {
 		return b.Client
@@ -99,6 +103,39 @@ func (b *Backend) OpenConsole(machine domain.Machine) (io.ReadCloser, error) {
 	return nil, &diagnostic.Error{
 		Code: code, Summary: "machine serial console is unavailable", Fields: fields,
 		Hint: "start or restart the machine to create a managed serial console log", Cause: err,
+	}
+}
+
+func (b *Backend) ConnectConsole(ctx context.Context, machine domain.Machine) (io.ReadWriteCloser, error) {
+	client, ok := b.tool().(consoleClient)
+	if !ok {
+		return nil, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine interactive console is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "start or restart the machine with a QEMU backend that exposes its serial console",
+		}
+	}
+	connection, err := client.ConnectSerial(ctx, toolqemu.Target{ID: machine.ID, Name: machine.Name})
+	if err == nil {
+		return connection, nil
+	}
+	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
+	var path *toolqemu.PathError
+	if errors.As(err, &path) {
+		fields = append(fields, diagnostic.Field{Label: "expected path", Value: path.Path})
+	}
+	code := diagnostic.CodeUnavailable
+	hint := fmt.Sprintf("run 'vm inspect %s' to check the machine runtime", machine.Name)
+	if errors.Is(err, os.ErrNotExist) {
+		code = diagnostic.CodeNotFound
+		hint = "start or restart the machine to create a managed interactive console"
+	} else if errors.Is(err, os.ErrPermission) || errors.Is(err, toolqemu.ErrUnsafeRuntimeDirectory) {
+		code = diagnostic.CodePermission
+		hint = "verify ownership and permissions for the machine runtime directory"
+	}
+	return nil, &diagnostic.Error{
+		Code: code, Summary: "machine interactive console is unavailable", Fields: fields,
+		Hint: hint, Cause: err,
 	}
 }
 

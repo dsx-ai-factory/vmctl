@@ -54,6 +54,7 @@ type MachineService struct {
 	ListPublications   ListMachinePublications
 	Health             HealthMachines
 	Logs               OpenMachineLogs
+	Console            OpenMachineConsole
 	Shell              OpenMachineShell
 	AttachNetwork      AttachMachineNetwork
 	CheckDetachNetwork CheckMachineNetworkDetach
@@ -110,6 +111,7 @@ type MachineServiceConfig struct {
 	WaitReady                WaitMachineReady
 	ObserveHealth            ObserveMachineHealth
 	OpenConsole              OpenResolvedMachineConsole
+	ConnectConsole           ConnectResolvedMachineConsole
 	PrepareShell             PrepareResolvedMachineShell
 	AttachNetworkResolved    AttachResolvedMachineNetwork
 	DetachNetworkResolved    DetachResolvedMachineNetwork
@@ -122,6 +124,7 @@ type MachineServiceConfig struct {
 	HostArchitecture           string
 	NewID                      func() (string, error)
 	Now                        func() time.Time
+	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
 }
 
 // NewMachineService constructs the typed machine application capabilities.
@@ -134,7 +137,7 @@ func NewMachineService(config MachineServiceConfig) MachineService {
 		Kill: service.kill, Freeze: service.freeze, Unfreeze: service.unfreeze,
 		Destroy: service.destroy, Publish: service.publish, Unpublish: service.unpublish,
 		ListPublications: service.listPublications, Health: service.health,
-		Logs: service.logs, Shell: service.shell,
+		Logs: service.logs, Console: service.console, Shell: service.shell,
 		AttachNetwork: service.attachNetwork, CheckDetachNetwork: service.checkDetachNetwork,
 		DetachNetwork: service.detachNetwork,
 	}
@@ -188,6 +191,15 @@ func (s machineApplication) create(ctx context.Context, request CreateMachineReq
 	})
 	if err != nil {
 		return CreateMachineResponse{}, err
+	}
+	managedKey, managed, err := managedSSHPublicKey(ctx, s.config.ManagedSSHPublicKey)
+	if err != nil {
+		return CreateMachineResponse{}, err
+	}
+	if managed {
+		if err := applyManagedSSHPublicKey(&resolved, managedKey); err != nil {
+			return CreateMachineResponse{}, err
+		}
 	}
 	if s.config.CreateResolved == nil {
 		return CreateMachineResponse{}, unavailableMachineCreate("machine mutation service is unavailable")

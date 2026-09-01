@@ -9,12 +9,14 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/backend"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identity"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/network"
@@ -120,21 +122,22 @@ type DaemonServiceFactory func(Scope) DaemonService
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
-	Backend           backend.VM
-	Console           backend.ConsoleOpener
-	Disk              lifecycle.MachineDisk
-	Network           NetworkRuntimeFactory
-	Reconciler        ReconcilerFactory
-	Readiness         ReadinessFactory
-	Health            HealthFactory
-	Shell             ShellFactory
-	ImageBuilder      vmimage.Builder
-	PairEndpoints     DiscoverPairEndpoints
-	PairEndpointCheck pairing.EndpointAvailabilityChecker
-	Host              HostServiceFactory
-	Daemon            DaemonServiceFactory
-	DialVsock         DialVsock
-	HostArchitecture  string
+	Backend            backend.VM
+	Console            backend.ConsoleOpener
+	InteractiveConsole backend.ConsoleConnector
+	Disk               lifecycle.MachineDisk
+	Network            NetworkRuntimeFactory
+	Reconciler         ReconcilerFactory
+	Readiness          ReadinessFactory
+	Health             HealthFactory
+	Shell              ShellFactory
+	ImageBuilder       vmimage.Builder
+	PairEndpoints      DiscoverPairEndpoints
+	PairEndpointCheck  pairing.EndpointAvailabilityChecker
+	Host               HostServiceFactory
+	Daemon             DaemonServiceFactory
+	DialVsock          DialVsock
+	HostArchitecture   string
 	// AllowReadinessWithoutProbe records that the injected readiness adapter
 	// can wait without a declarative guest probe.
 	AllowReadinessWithoutProbe bool
@@ -173,6 +176,13 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if err != nil {
 			return Runtime{}, err
 		}
+		resolveManagedSSHPublicKey := func(ctx context.Context) (string, error) {
+			managedIdentity, err := identity.Ensure(ctx, filepath.Join(store.Dir(), "ssh"))
+			if err != nil {
+				return "", err
+			}
+			return managedIdentity.PublicKey, nil
+		}
 		var networkRuntime NetworkRuntime
 		if dependencies.Network != nil {
 			networkRuntime = dependencies.Network(store)
@@ -206,6 +216,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		} else if console, ok := dependencies.Backend.(backend.ConsoleOpener); ok {
 			openConsole = console.OpenConsole
 		}
+		var connectConsole ConnectResolvedMachineConsole
+		if dependencies.InteractiveConsole != nil {
+			connectConsole = dependencies.InteractiveConsole.ConnectConsole
+		} else if console, ok := dependencies.Backend.(backend.ConsoleConnector); ok {
+			connectConsole = console.ConnectConsole
+		}
 		var prepareShell PrepareResolvedMachineShell
 		if dependencies.Shell != nil {
 			prepareShell = dependencies.Shell(store)
@@ -233,6 +249,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			WaitReady:                  waitReady,
 			ObserveHealth:              observeHealth,
 			OpenConsole:                openConsole,
+			ConnectConsole:             connectConsole,
 			PrepareShell:               prepareShell,
 			AttachNetworkResolved:      resourceService.AttachNetwork,
 			DetachNetworkResolved:      resourceService.DetachNetwork,
@@ -243,6 +260,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			NewID:                      dependencies.NewID,
 			Now:                        dependencies.Now,
+			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
 		images := NewImageService(ImageServiceConfig{
 			VMDConfig:      config,
@@ -338,6 +356,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			LookupEnv:                  os.LookupEnv,
 			HostArchitecture:           dependencies.HostArchitecture,
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
+			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
 		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: store.Close}, nil
 	}

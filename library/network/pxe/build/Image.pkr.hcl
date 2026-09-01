@@ -13,7 +13,7 @@ packer {
 
 locals {
   vm_name        = "library/pxe"
-  vm_from        = "library/ubuntu-26.04-amd64"
+  vm_from        = "library/ubuntu-26.04-amd64:latest"
   vm_input_paths = ["runtime"]
 }
 
@@ -109,7 +109,6 @@ build {
     environment_vars = [
       "VM_LIBRARY_IMAGE=pxe",
       "VM_LIBRARY_COMPONENT=network--pxe",
-      "VM_SSH_AUTHORIZED_KEY=${var.vm_ssh_authorized_key}",
       "UBUNTU_ISO_URL=${var.ubuntu_iso_url}",
       "UBUNTU_ISO_CHECKSUM=${var.ubuntu_iso_checksum}",
     ]

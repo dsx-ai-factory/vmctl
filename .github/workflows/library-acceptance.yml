@@ -1,252 +1,37 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-name: Library acceptance
+name: Build one library image
 
 on:
-  push:
-    branches:
-      - main
-  schedule:
-    - cron: "47 8 * * *"
   workflow_dispatch:
     inputs:
-      force_full:
-        description: Rebuild and retest the complete library matrix.
+      image:
+        description: Reusable-library image to build and publish as latest.
         required: true
-        default: true
-        type: boolean
+        type: choice
+        options:
+          - ubuntu-26.04-amd64
+          - ubuntu-26.04-arm64
+          - bmc
+          - dhcp
+          - dpu
+          - nat
+          - nico-deps
+          - nico-images
+          - nico
+          - pxe
 
 permissions:
   contents: read
 
 concurrency:
-  group: library-acceptance
+  group: library-image-${{ inputs.image }}
   cancel-in-progress: false
 
 jobs:
-  catalog:
-    name: Plan reusable library
-    runs-on: ubuntu-latest
-    outputs:
-      roots: ${{ steps.plan.outputs.roots }}
-      children: ${{ steps.plan.outputs.children }}
-      layer_0: ${{ steps.plan.outputs.layer_0 }}
-      layer_1: ${{ steps.plan.outputs.layer_1 }}
-      layer_2: ${{ steps.plan.outputs.layer_2 }}
-      layer_3: ${{ steps.plan.outputs.layer_3 }}
-      layer_4: ${{ steps.plan.outputs.layer_4 }}
-      layer_5: ${{ steps.plan.outputs.layer_5 }}
-      layer_6: ${{ steps.plan.outputs.layer_6 }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Install Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            tools/builder/go.sum
-
-      - name: Build library planning tools
-        run: |
-          mkdir -p build/bin
-          go build -o build/bin/vm-library ./cmd/vm-library
-          go -C tools/builder build -o ../../build/bin/library-builder .
-
-      - name: Validate and plan library
-        id: plan
-        shell: bash
-        run: |
-          set -euo pipefail
-          build/bin/library-builder --library-dir library --max-layer 6 plan \
-            > build/library-plan.json
-          build/bin/vm-library validate
-          bash scripts/check-library-plan.sh
-          {
-            printf 'roots=%s\n' "$(build/bin/vm-library matrix roots)"
-            printf 'children=%s\n' "$(build/bin/vm-library matrix children)"
-            for layer in {0..6}; do
-              printf 'layer_%s=%s\n' "$layer" \
-                "$(build/bin/vm-library matrix "$layer")"
-            done
-          } >> "$GITHUB_OUTPUT"
-
-  root-build:
-    name: Library root (${{ matrix.image }})
-    needs: catalog
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.catalog.outputs.roots) }}
-    uses: ./.github/workflows/library-image.yml
-    with:
-      image: ${{ matrix.image }}
-      image_slug: ${{ matrix.slug }}
-      test: ${{ matrix.test }}
-      test_slug: ${{ matrix.test_slug }}
-      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
-    secrets: inherit
-
-  root-digest:
-    name: Resolve published AMD64 root digest
-    needs: root-build
-    runs-on: ubuntu-latest
-    outputs:
-      manifest_digest: ${{ steps.read-digest.outputs.manifest_digest }}
-    steps:
-      - name: Download AMD64 root manifest receipt
-        uses: actions/download-artifact@v7
-        with:
-          name: library-manifest-ubuntu-26.04-amd64-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/library-root-digest
-
-      - name: Validate AMD64 root manifest receipt
-        id: read-digest
-        shell: bash
-        run: |
-          set -euo pipefail
-          digest_file="$RUNNER_TEMP/library-root-digest/ubuntu-26.04-amd64.manifest-digest"
-          [[ -f "$digest_file" ]] || { printf 'Published AMD64 root receipt is missing: %s\n' "$digest_file" >&2; exit 1; }
-          IFS=$'\t' read -r image digest built < "$digest_file"
-          [[ "$image" == library/ubuntu-26.04-amd64 ]] || { printf 'Published AMD64 root receipt names the wrong image: %s\n' "$image" >&2; exit 1; }
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { printf 'Published AMD64 root digest is invalid: %s\n' "$digest" >&2; exit 1; }
-          [[ "$built" == true || "$built" == false ]] || { printf 'Published AMD64 root receipt has an invalid build status: %s\n' "$built" >&2; exit 1; }
-          printf 'manifest_digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-
-  functional-acceptance:
-    name: L0 functional acceptance
-    needs: root-digest
-    uses: ./.github/workflows/functional-acceptance.yml
-    with:
-      source_revision: ${{ github.sha }}
-      library_manifest_digest: ${{ needs.root-digest.outputs.manifest_digest }}
-    secrets: inherit
-
-  image-build:
-    name: Library image (${{ matrix.image }})
-    needs: [catalog, root-build]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.catalog.outputs.children) }}
-    uses: ./.github/workflows/library-image.yml
-    with:
-      image: ${{ matrix.image }}
-      image_slug: ${{ matrix.slug }}
-      test: ${{ matrix.test }}
-      test_slug: ${{ matrix.test_slug }}
-      parent_image: ${{ matrix.parent_image }}
-      parent_image_slug: ${{ matrix.parent_slug }}
-      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
-    secrets: inherit
-
-  image-build-2:
-    name: Library layer 2 (${{ matrix.image }})
-    needs: [catalog, image-build]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.catalog.outputs.layer_2) }}
-    uses: ./.github/workflows/library-image.yml
-    with:
-      image: ${{ matrix.image }}
-      image_slug: ${{ matrix.slug }}
-      test: ${{ matrix.test }}
-      test_slug: ${{ matrix.test_slug }}
-      parent_image: ${{ matrix.parent_image }}
-      parent_image_slug: ${{ matrix.parent_slug }}
-      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
-    secrets: inherit
-
-  image-build-3:
-    name: Library layer 3 (${{ matrix.image }})
-    needs: [catalog, image-build-2]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.catalog.outputs.layer_3) }}
-    uses: ./.github/workflows/library-image.yml
-    with:
-      image: ${{ matrix.image }}
-      image_slug: ${{ matrix.slug }}
-      test: ${{ matrix.test }}
-      test_slug: ${{ matrix.test_slug }}
-      parent_image: ${{ matrix.parent_image }}
-      parent_image_slug: ${{ matrix.parent_slug }}
-      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
-    secrets: inherit
-
-  image-build-4:
-    name: Library layer 4 (${{ matrix.image }})
-    needs: [catalog, image-build-3]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.catalog.outputs.layer_4) }}
-    uses: ./.github/workflows/library-image.yml
-    with:
-      image: ${{ matrix.image }}
-      image_slug: ${{ matrix.slug }}
-      test: ${{ matrix.test }}
-      test_slug: ${{ matrix.test_slug }}
-      parent_image: ${{ matrix.parent_image }}
-      parent_image_slug: ${{ matrix.parent_slug }}
-      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
-    secrets: inherit
-
-  image-build-5:
-    name: Library layer 5 (${{ matrix.image }})
-    needs: [catalog, image-build-4]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.catalog.outputs.layer_5) }}
-    uses: ./.github/workflows/library-image.yml
-    with:
-      image: ${{ matrix.image }}
-      image_slug: ${{ matrix.slug }}
-      test: ${{ matrix.test }}
-      test_slug: ${{ matrix.test_slug }}
-      parent_image: ${{ matrix.parent_image }}
-      parent_image_slug: ${{ matrix.parent_slug }}
-      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
-    secrets: inherit
-
-  image-build-6:
-    name: Library layer 6 (${{ matrix.image }})
-    needs: [catalog, image-build-5]
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.catalog.outputs.layer_6) }}
-    uses: ./.github/workflows/library-image.yml
-    with:
-      image: ${{ matrix.image }}
-      image_slug: ${{ matrix.slug }}
-      test: ${{ matrix.test }}
-      test_slug: ${{ matrix.test_slug }}
-      parent_image: ${{ matrix.parent_image }}
-      parent_image_slug: ${{ matrix.parent_slug }}
-      force_full: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
-    secrets: inherit
-
-  composition:
-    name: Test library composition
-    needs:
-      - image-build
-      - image-build-2
-      - image-build-3
-      - image-build-4
-      - image-build-5
-      - image-build-6
-    if: >-
-      ${{
-        always() && !cancelled() &&
-        (needs.image-build.result == 'success' || needs.image-build.result == 'skipped') &&
-        (needs.image-build-2.result == 'success' || needs.image-build-2.result == 'skipped') &&
-        (needs.image-build-3.result == 'success' || needs.image-build-3.result == 'skipped') &&
-        (needs.image-build-4.result == 'success' || needs.image-build-4.result == 'skipped') &&
-        (needs.image-build-5.result == 'success' || needs.image-build-5.result == 'skipped') &&
-        (needs.image-build-6.result == 'success' || needs.image-build-6.result == 'skipped')
-      }}
+  build:
+    name: Build library/${{ inputs.image }}:latest
     runs-on:
       group: nv-cpu-general
       labels: linux-amd64-cpu16
@@ -254,10 +39,7 @@ jobs:
     env:
       NVCR_REPOSITORY: ${{ vars.NVCR_REPOSITORY }}
       NVCR_USERNAME: $oauthtoken
-      VM_LIBRARY_TEST_PULL: "1"
-      VM_LIBRARY_TEST_STATE_DIR: ${{ github.workspace }}/.state/library-test-network-stack
-      VM_LIBRARY_TEST_DIAGNOSTICS_DIR: ${{ github.workspace }}/.state/library-test-diagnostics-network-stack
-      VM_INTEGRATION_LIBRARY_DIGESTS_FILE: ${{ github.workspace }}/.state/library-composition-digests.tsv
+      VM_INTEGRATION_LIBRARY_TAG: latest
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -275,152 +57,43 @@ jobs:
             go.sum
             tools/builder/go.sum
 
-      - name: Build library planning tools
-        run: |
-          mkdir -p build/bin
-          go build -o build/bin/vm-library ./cmd/vm-library
-          go -C tools/builder build -o ../../build/bin/library-builder .
-
-      - name: Download library manifest receipts
-        uses: actions/download-artifact@v7
-        with:
-          pattern: library-manifest-*-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ github.workspace }}/.state/library-manifest-receipts
-          merge-multiple: true
-
-      - name: Calculate composition fingerprint
-        id: fingerprint
-        shell: bash
-        run: |
-          set -euo pipefail
-          tests_output=$(build/bin/vm-library after-all-tests)
-          tests=()
-          while IFS= read -r test_name; do
-            [[ -n "$test_name" ]] && tests+=("$test_name")
-          done <<< "$tests_output"
-          [[ ${#tests[@]} -eq 1 ]] || { printf 'Expected one after-all library test; found %s.\n' "${#tests[@]}" >&2; exit 1; }
-          test=${tests[0]}
-          test_slug=$(build/bin/vm-library test "$test" slug)
-          fingerprint=$(scripts/library-ci.sh test-fingerprint "$test")
-          {
-            printf 'test=%s\n' "$test"
-            printf 'test_slug=%s\n' "$test_slug"
-            printf 'value=%s\n' "$fingerprint"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Restore successful composition receipt
-        id: test-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ github.workspace }}/.state/library-test-receipts/${{ steps.fingerprint.outputs.test_slug }}
-          key: library-test-v2-${{ steps.fingerprint.outputs.value }}
-
-      - name: Prepare immutable image references
-        id: references
-        shell: bash
-        env:
-          FORCE_FULL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.force_full) }}
-          CACHE_HIT: ${{ steps.test-cache.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          receipt_directory="$GITHUB_WORKSPACE/.state/library-manifest-receipts"
-          install -d -m 0700 "$(dirname -- "$VM_INTEGRATION_LIBRARY_DIGESTS_FILE")"
-          : > "$VM_INTEGRATION_LIBRARY_DIGESTS_FILE"
-          rebuilt=false
-          images=$(build/bin/vm-library images)
-          while IFS= read -r image; do
-            [[ -n "$image" ]] || continue
-            slug=$(build/bin/vm-library image "$image" slug)
-            receipt="$receipt_directory/$slug.manifest-digest"
-            [[ -f "$receipt" ]] || { printf 'Library manifest receipt is missing: %s\n' "$receipt" >&2; exit 1; }
-            IFS=$'\t' read -r receipt_image digest built < "$receipt"
-            [[ "$receipt_image" == "library/$image" ]] || { printf 'Library manifest receipt names the wrong image: %s\n' "$receipt_image" >&2; exit 1; }
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { printf 'Library manifest receipt has an invalid digest: %s\n' "$digest" >&2; exit 1; }
-            [[ "$built" == true || "$built" == false ]] || { printf 'Library manifest receipt has an invalid build status: %s\n' "$built" >&2; exit 1; }
-            printf '%s\t%s\n' "$receipt_image" "$digest" >> "$VM_INTEGRATION_LIBRARY_DIGESTS_FILE"
-            if [[ "$built" == true ]]; then
-              rebuilt=true
-            fi
-          done <<< "$images"
-          run_test=false
-          if [[ "$FORCE_FULL" == true || "$CACHE_HIT" != true || "$rebuilt" == true ]]; then
-            run_test=true
-          else
-            printf 'Reusable images and composition inputs are unchanged; skipping composition test.\n'
-          fi
-          printf 'run_test=%s\n' "$run_test" >> "$GITHUB_OUTPUT"
-
       - name: Install just
-        if: steps.references.outputs.run_test == 'true'
         env:
           INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
         run: ./install_just.sh
 
       - name: Prepare VM environment
-        if: steps.references.outputs.run_test == 'true'
         uses: ./.github/actions/prep-environment
 
+      - name: Require KVM
+        run: scripts/require-library-kvm.sh
+
       - name: Validate registry configuration
-        if: steps.references.outputs.run_test == 'true'
         env:
           NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
         run: |
           set -euo pipefail
           [[ -n "$NVCR_REPOSITORY" ]] || { printf 'Missing GitHub Actions variable NVCR_REPOSITORY.\n' >&2; exit 1; }
           [[ -n "$NGC_CLI_API_KEY" ]] || { printf 'Missing GitHub Actions secret NGC_CLI_API_KEY.\n' >&2; exit 1; }
+          docker buildx version
 
       - name: Log in to NVCR
-        if: steps.references.outputs.run_test == 'true'
         env:
           NGC_CLI_API_KEY: ${{ secrets.NGC_CLI_API_KEY }}
         run: |
           install -d -m 0700 "$DOCKER_CONFIG"
           printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
 
-      - name: Test reusable network stack
-        id: test
-        if: steps.references.outputs.run_test == 'true'
-        run: just test-library "${{ steps.fingerprint.outputs.test }}"
-
-      - name: Retain failed composition diagnostics
-        if: failure() && steps.test.outcome == 'failure'
-        uses: actions/upload-artifact@v7
-        with:
-          name: library-test-diagnostics-${{ steps.fingerprint.outputs.test_slug }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ env.VM_LIBRARY_TEST_DIAGNOSTICS_DIR }}
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Record successful composition
-        if: steps.references.outputs.run_test == 'true'
-        run: |
-          receipt="$GITHUB_WORKSPACE/.state/library-test-receipts/${{ steps.fingerprint.outputs.test_slug }}"
-          install -d -m 0700 "$(dirname -- "$receipt")"
-          printf '%s\n' "${{ steps.fingerprint.outputs.value }}" > "$receipt"
-
-      - name: Retain successful composition receipt
-        if: steps.references.outputs.run_test == 'true' && steps.test-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ github.workspace }}/.state/library-test-receipts/${{ steps.fingerprint.outputs.test_slug }}
-          key: library-test-v2-${{ steps.fingerprint.outputs.value }}
+      - name: Build and publish library image
+        run: just library-build "${{ inputs.image }}" build-push
 
       - name: Log out of NVCR
-        if: always() && steps.references.outputs.run_test == 'true'
+        if: always()
         run: docker logout nvcr.io || true
 
-      - name: Remove state and credentials
+      - name: Remove isolated Docker credentials
         if: always()
         run: |
-          set -euo pipefail
-          case "$VM_LIBRARY_TEST_STATE_DIR" in
-            "$GITHUB_WORKSPACE"/.state/library-test-*) rm -rf -- "$VM_LIBRARY_TEST_STATE_DIR" ;;
-            *) printf 'Refusing unsafe library-test state cleanup: %s\n' "$VM_LIBRARY_TEST_STATE_DIR" >&2; exit 1 ;;
-          esac
-          case "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" in
-            "$GITHUB_WORKSPACE"/.state/library-test-diagnostics-*) rm -rf -- "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" ;;
-            *) printf 'Refusing unsafe library diagnostics cleanup: %s\n' "$VM_LIBRARY_TEST_DIAGNOSTICS_DIR" >&2; exit 1 ;;
-          esac
           case "${DOCKER_CONFIG:-}" in
             "$RUNNER_TEMP"/*) rm -rf -- "$DOCKER_CONFIG" ;;
             "") ;;

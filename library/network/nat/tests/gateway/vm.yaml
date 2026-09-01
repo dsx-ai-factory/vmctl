@@ -6,13 +6,10 @@ name: library-nat-gateway
 
 vms:
   nat:
-    image: library/nat
+    image: library/nat:latest
     env:
       NAT_CIDR: {value: 10.84.0.0/24}
       NAT_ADDRESS: {value: 10.84.0.9/24}
-      VM_SSH_AUTHORIZED_KEY:
-        valueFrom:
-          env: VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
     nics:
       - network: default
         mac: "02:00:00:84:00:01"

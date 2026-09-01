@@ -18,7 +18,7 @@ networks:
 
 vms:
   client-a:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     nics:
       - network: admin
         mac: "02:00:00:91:00:10"
@@ -28,7 +28,7 @@ vms:
         mac: "02:00:00:93:00:10"
     wait_ready: true
   client-b:
-    image: library/ubuntu-26.04-amd64
+    image: library/ubuntu-26.04-amd64:latest
     nics:
       - network: admin
         mac: "02:00:00:91:00:11"

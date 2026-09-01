@@ -75,12 +75,18 @@ func (r *kvmFallbackRunner) Run(_ context.Context, _ string, _ []*os.File, argum
 	}
 	serialArgument := ""
 	for _, argument := range arguments {
-		if strings.HasPrefix(argument, "file,id=serial-console,path=") {
+		if strings.HasPrefix(argument, "socket,id=serial-console,") {
 			serialArgument = argument
 			break
 		}
 	}
-	serialPath := strings.TrimPrefix(serialArgument, "file,id=serial-console,path=")
+	serialPath := ""
+	for _, option := range strings.Split(serialArgument, ",") {
+		if strings.HasPrefix(option, "logfile=") {
+			serialPath = strings.TrimPrefix(option, "logfile=")
+			break
+		}
+	}
 	if serialPath == "" {
 		return errors.New("serial console path is missing")
 	}

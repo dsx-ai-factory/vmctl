@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/machinespec"
 	"github.com/nvidia-dev/vmctl/internal/network"
@@ -60,6 +62,7 @@ type StackServiceConfig struct {
 	LookupEnv                  LookupEnvironment
 	HostArchitecture           string
 	AllowReadinessWithoutProbe bool
+	ManagedSSHPublicKey        ResolveManagedSSHPublicKey
 }
 
 type StackBuildRequest struct {
@@ -184,6 +187,10 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 	if err != nil {
 		return plan, err
 	}
+	managedKey, managed, err := managedSSHPublicKey(ctx, s.config.ManagedSSHPublicKey)
+	if err != nil {
+		return plan, err
+	}
 	resolvedImages := make(map[string]domain.Image)
 	if request.Config.Version == vmstack.FormatVersion {
 		if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
@@ -260,6 +267,11 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		if err != nil {
 			return plan, err
 		}
+		if managed {
+			if err := applyManagedSSHPublicKey(&spec, managedKey); err != nil {
+				return plan, err
+			}
+		}
 		accelerator, err := acceleratorPolicy(vm.Accelerator)
 		if err != nil {
 			return plan, err
@@ -285,7 +297,12 @@ func (s stackApplication) resolveEnvironments(config vmstack.Config) (map[string
 	}
 	result := make(map[string]map[string]string, len(config.VMs))
 	for _, name := range vmstack.SortedKeys(config.VMs) {
-		resolved, err := config.VMs[name].ResolveEnv(lookup)
+		configured := config.VMs[name]
+		if _, declared := configured.Env[guestenv.SSHAuthorizedKeyEnvironment]; declared {
+			configured.Env = maps.Clone(configured.Env)
+			delete(configured.Env, guestenv.SSHAuthorizedKeyEnvironment)
+		}
+		resolved, err := configured.ResolveEnv(lookup)
 		if err != nil {
 			var missing *vmstack.MissingEnvironmentError
 			if errors.As(err, &missing) {

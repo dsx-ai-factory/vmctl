@@ -13,9 +13,11 @@ import (
 )
 
 type OpenMachineLogs func(context.Context, MachineTargetRequest) (MachineLogsResponse, error)
+type OpenMachineConsole func(context.Context, MachineTargetRequest) (MachineConsoleResponse, error)
 type OpenMachineShell func(context.Context, MachineShellRequest) (MachineShellResponse, error)
 
 type OpenResolvedMachineConsole func(domain.Machine) (io.ReadCloser, error)
+type ConnectResolvedMachineConsole func(context.Context, domain.Machine) (io.ReadWriteCloser, error)
 type PrepareResolvedMachineShell func(context.Context, domain.Machine, []string) (MachineShellSession, error)
 
 type MachineShellSession func(context.Context, io.Reader, io.Writer, io.Writer) error
@@ -23,6 +25,11 @@ type MachineShellSession func(context.Context, io.Reader, io.Writer, io.Writer) 
 type MachineLogsResponse struct {
 	Machine domain.Machine
 	Console io.ReadCloser
+}
+
+type MachineConsoleResponse struct {
+	Machine    domain.Machine
+	Connection io.ReadWriteCloser
 }
 
 type MachineShellRequest struct {
@@ -55,6 +62,31 @@ func (s machineApplication) logs(ctx context.Context, request MachineTargetReque
 		return MachineLogsResponse{}, err
 	}
 	return MachineLogsResponse{Machine: machine, Console: console}, nil
+}
+
+func (s machineApplication) console(ctx context.Context, request MachineTargetRequest) (MachineConsoleResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+		return MachineConsoleResponse{}, err
+	}
+	if s.config.ResolveMachine == nil || s.config.ConnectConsole == nil {
+		return MachineConsoleResponse{}, unavailableMachineOperation("interactive console")
+	}
+	machine, err := s.config.ResolveMachine(ctx, request.Target)
+	if err != nil {
+		return MachineConsoleResponse{}, err
+	}
+	if machine.State != domain.MachineRunning {
+		return MachineConsoleResponse{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "machine interactive console is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "running"}},
+			Hint:   fmt.Sprintf("run 'vm start %s' first", machine.Name),
+		}
+	}
+	connection, err := s.config.ConnectConsole(ctx, machine)
+	if err != nil {
+		return MachineConsoleResponse{}, err
+	}
+	return MachineConsoleResponse{Machine: machine, Connection: connection}, nil
 }
 
 func (s machineApplication) shell(ctx context.Context, request MachineShellRequest) (MachineShellResponse, error) {

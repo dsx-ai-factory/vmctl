@@ -35,6 +35,26 @@ func TestAliveReturnsRuntimeObservationFailure(t *testing.T) {
 	}
 }
 
+func TestConnectConsoleExplainsHowToUpgradeAnExistingRuntime(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(parent, "vm")
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "machine-id"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	backend := New(runtimeDir)
+	_, err := backend.ConnectConsole(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning})
+	want := "machine interactive console is unavailable\n" +
+		"  machine: node\n" +
+		"  expected path: " + filepath.Join(runtimeDir, "machine-id", "console.sock") + "\n" +
+		"  hint: start or restart the machine to create a managed interactive console"
+	if err == nil || err.Error() != want || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ConnectConsole() error = %q, want %q", err, want)
+	}
+}
+
 func TestProcessIdentityDiagnosticReportsSavedAndObservedRuntime(t *testing.T) {
 	cause := &toolqemu.ProcessIdentityError{
 		SavedPID: 41, SavedStartTime: 51, SavedHostBootID: "saved-boot",
@@ -767,7 +787,7 @@ func TestCommandAppliesHardwareProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.SerialPath == "" || !strings.Contains(strings.Join(runner.args, " "), "chardev:serial-console") {
+	if runtime.SerialPath == "" || !strings.Contains(strings.Join(runner.args, " "), "chardev:serial-console") || !strings.Contains(strings.Join(runner.args, " "), "console.sock") {
 		t.Fatalf("ordinary runtime does not record its serial console: runtime=%#v args=%q", runtime, runner.args)
 	}
 	joined := strings.Join(runner.args, " ")
@@ -785,7 +805,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 	if err := os.MkdirAll(machineDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"guest-agent.sock", "serial.log"} {
+	for _, name := range []string{"guest-agent.sock", "serial.log", "console.sock"} {
 		if err := os.WriteFile(filepath.Join(machineDir, name), []byte("stale"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -802,7 +822,7 @@ func TestStartExposesOnlyRegisteredProbeTransports(t *testing.T) {
 		t.Fatalf("runtime = %#v", runtime)
 	}
 	joined := strings.Join(runner.args, " ")
-	for _, want := range []string{"org.qemu.guest_agent.0", runtime.GuestAgentPath, "chardev:serial-console", runtime.SerialPath} {
+	for _, want := range []string{"org.qemu.guest_agent.0", runtime.GuestAgentPath, "chardev:serial-console", runtime.SerialPath, "console.sock"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("QEMU args missing %q: %s", want, joined)
 		}

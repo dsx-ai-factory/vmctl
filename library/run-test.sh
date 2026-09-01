@@ -153,7 +153,6 @@ if [[ ${1:-} == --check ]]; then
     *) printf 'Refusing unsafe library test check path: %s\n' "$check_state" >&2; exit 1 ;;
   esac
   trap 'rm -rf -- "$check_state"' EXIT
-  export VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILibraryTestValidation000000000000000000 vm-managed'
   declare -A seen_keys=()
   while IFS=$'\t' read -r key case_dir; do
     [[ "$key" =~ ^[a-z0-9][a-z0-9./-]*$ && "$key" != *..* ]] \
@@ -246,21 +245,6 @@ case "$ambient_runtime_dir" in
   *) printf 'Ambient runtime directory must be absolute: %s\n' "$ambient_runtime_dir" >&2; exit 1 ;;
 esac
 readonly AMBIENT_DAEMON_SOCKET="$ambient_runtime_dir/vm/daemon.sock"
-
-identity_dir="$STATE_DIR/ssh"
-if [[ ! -f "$identity_dir/identity" || ! -f "$identity_dir/identity.pub" ]]; then
-  if [[ -e "$identity_dir/identity" || -e "$identity_dir/identity.pub" ]]; then
-    printf 'Managed SSH identity is incomplete: %s\n' "$identity_dir" >&2
-    exit 1
-  fi
-  command -v ssh-keygen >/dev/null || { printf 'ssh-keygen is required for library tests.\n' >&2; exit 1; }
-  install -d -m 0700 "$identity_dir"
-  ssh-keygen -q -t ed25519 -N '' -C vm-managed -f "$identity_dir/identity"
-  chmod 0600 "$identity_dir/identity"
-  chmod 0644 "$identity_dir/identity.pub"
-fi
-export VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY
-VM_LIBRARY_TEST_SSH_AUTHORIZED_KEY=$(tr -d '\n' <"$identity_dir/identity.pub")
 
 runtime_parent=$(library_runtime_parent)
 runtime_dir=$(mktemp -d "$runtime_parent/vm-library-test.XXXXXX")
@@ -498,9 +482,10 @@ resolve_library_test_images() {
 }
 
 prepare_library_test_image() {
-  local image=$1 reference status
+  local image=$1 local_image reference status
 
-  if "$VM_BINARY" --state-dir "$STATE_DIR" image layers "$image" >/dev/null 2>&1; then
+  local_image="$image:latest"
+  if "$VM_BINARY" --state-dir "$STATE_DIR" image layers "$local_image" >/dev/null 2>&1; then
     return 0
   fi
   if [[ "${VM_LIBRARY_TEST_PULL:-}" != 1 ]]; then
@@ -515,7 +500,34 @@ prepare_library_test_image() {
     status=$?
     return "$status"
   fi
-  "$VM_BINARY" --state-dir "$STATE_DIR" image pull --tag "$image" "$reference"
+  "$VM_BINARY" --state-dir "$STATE_DIR" image pull --tag "$local_image" "$reference"
+}
+
+validate_library_test_shell_access() {
+  local listing name state image networks status checked=0
+
+  if listing=$("$VM_BINARY" --state-dir "$STATE_DIR" stack ps -f "$STACK_FILE"); then
+    :
+  else
+    status=$?
+    return "$status"
+  fi
+  while read -r name state image networks; do
+    [[ -n "$name" && "$name" != NAME ]] || continue
+    if "$VM_BINARY" --state-dir "$STATE_DIR" shell "$name" -- true; then
+      :
+    else
+      status=$?
+      printf 'Library test machine does not accept the managed SSH identity.\n' >&2
+      printf '  machine: %s\n' "$name" >&2
+      return "$status"
+    fi
+    checked=$((checked + 1))
+  done <<<"$listing"
+  if (( checked == 0 )); then
+    printf 'Library test stack contains no machines for managed SSH validation.\n' >&2
+    return 1
+  fi
 }
 
 if [[ -f "$TEST_DIR/requires-power-daemon" && ! -S "$AMBIENT_DAEMON_SOCKET" ]]; then
@@ -548,6 +560,8 @@ library_test_task 'validate library test stack' \
 stack_touched=1
 library_test_task 'build and start library test stack' \
   "$VM_BINARY" --state-dir "$STATE_DIR" stack up --build -f "$STACK_FILE"
+library_test_task 'validate managed SSH access for every library test machine' \
+  validate_library_test_shell_access
 
 if bash "$TEST_SCRIPT" 2>&1 | tee "$RUNTIME_DIR/test.log"; then
   :

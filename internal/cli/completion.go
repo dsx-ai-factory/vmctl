@@ -114,6 +114,18 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 				}
 			}
 		}
+	case "machine":
+		if len(args) == 3 && args[1] == "console" {
+			response, err := service.Machines(ctx, app.CompletionRequest{})
+			if err != nil {
+				return c.fail(err)
+			}
+			for _, machine := range response.Machines {
+				if strings.HasPrefix(machine.Name, prefix) || strings.HasPrefix(strings.ToLower(machine.ID), strings.ToLower(prefix)) {
+					c.printStdout(machine.Name)
+				}
+			}
+		}
 	case "unpublish":
 		response, err := service.Machines(ctx, app.CompletionRequest{})
 		if err != nil {

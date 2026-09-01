@@ -98,7 +98,7 @@ if grep -Fq 'microk8s ' "$startup_log"; then
 fi
 
 library_test_task 'validate NICo image layers' \
-  validate_library_image_layers library/nico 4 'NICo image'
+  validate_library_image_layers library/nico:latest 4 'NICo image'
 library_test_task 'wait for MicroK8s readiness' library_test_vm_with_timeout 180 \
   shell nico -- /snap/bin/microk8s status --wait-ready
 library_test_task 'validate deployed NICo control plane' vm shell nico -- sh -ceu '

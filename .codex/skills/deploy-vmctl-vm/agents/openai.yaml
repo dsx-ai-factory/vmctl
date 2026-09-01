@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+interface:
+  display_name: "Deploy vmctl VM"
+  short_description: "Launch a nested-KVM vmctl test host"
+  default_prompt: "Use $deploy-vmctl-vm to launch a 200 GiB Ubuntu 26.04 nested-KVM test VM."
