@@ -42,7 +42,7 @@ source "qemu" "host" {
   disk_size            = "8G"
   output_directory     = "output/host"
   vm_name              = "host.qcow2"
-  memory               = 1024
+  memory               = 8192
   cpus                 = 1
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
@@ -79,13 +79,19 @@ build {
     destination = "/tmp/vm-interface-discovery"
   }
 
+  provisioner "file" {
+    source      = "stage-pxe-boot.sh"
+    destination = "/tmp/vm-nico-stage-host-pxe"
+  }
+
   provisioner "shell" {
     inline = [
       "sudo cloud-init status --wait",
       "sudo apt-get update",
-      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends iputils-ping",
+      "sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends efibootmgr iputils-ping",
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
+      "sudo install -m 0755 /tmp/vm-nico-stage-host-pxe /usr/local/libexec/vm-nico-stage-host-pxe",
       "sudo rm -rf /var/lib/apt/lists/*",
       "sudo cloud-init clean --logs",
       "sudo rm -f /var/lib/dbus/machine-id",
@@ -100,7 +106,7 @@ build {
       "vm.format"     = "qcow2"
       "vm.arch"       = "x86_64"
       "vm.cpus"       = "1"
-      "vm.memory_mib" = "1024"
+      "vm.memory_mib" = "8192"
       "vm.ssh_user"   = "vm"
       "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", user = "vm", command = ["sh", "-ceu", "test -f /run/vm-nico-local-host-ready; ip -4 -o address show dev host0 | grep -F 'inet 10.123.0.' >/dev/null"], attempts = 100, interval = "2s", timeout = "3s" } })
     }

@@ -71,7 +71,7 @@ without redeployment from the host.
 
 ## Production components and modeled hardware
 
-The lab runs NVIDIA's public `bmc-mock`, ARM64 `forge-scout`,
+The lab runs NVIDIA's public `bmc-mock`, x86_64 and ARM64 `forge-scout`,
 `forge-dpu-agent`, and `forge-dhcp-server` components. NICo remains
 authoritative for discovery, machine identity, lifecycle, allocation, and VNI
 selection. The example uses public NICo APIs and does not write its database
@@ -93,16 +93,25 @@ boundaries:
 - `nico-flint`, installed as `flint`, supplies the minimum BlueField-3 firmware
   VPD unavailable from generic QEMU.
 
-Each DPU runs the official Scout before its production agent starts. Scout must
-complete controller-selected discovery, after which the agent enrolls with a
-Core-issued certificate. The ordinary host VMs complete the BMC system model
-but do not claim production GPU, TPM, disk, PCIe, or host-Scout discovery
-coverage.
+Each host PXE-boots NICo's source-built x86_64 Scout bundle for inventory, and
+each DPU runs the official ARM64 Scout before its production agent starts.
+Scout must complete controller-selected discovery, after which the DPU agent
+enrolls with a Core-issued certificate. Generic QEMU intentionally reports the
+hardware it actually exposes; the example does not synthesize production GPU,
+TPM, disk, or PCIe inventory.
 
 The host image is a small example-owned child of `library/ubuntu-26.04-amd64`.
+It assigns 8 GiB of memory because Scout downloads its roughly 1.5 GiB root
+filesystem into `/run`, whose default tmpfs limit is 20 percent of guest RAM,
+before mounting it for discovery.
 Its first-boot script configures the fixed admin fallback and private host-link
-addresses used by the VPC dataplane test. It contains no external lifecycle
-adapter or synthetic host-discovery service.
+addresses used by the VPC dataplane test. Host discovery runs from NICo's
+ephemeral PXE image, so the installed host image contains no external lifecycle
+adapter or synthetic host-discovery service. The first disk boot also stages
+the admin NIC's UEFI HTTPv4 entry in `BootNext` without rebooting. NICo's DHCP
+service supplies its source-built x86_64 iPXE URL to that HTTP client. NICo
+consumes the one-shot entry when it restarts the host after the paired DPU
+becomes ready; the next reboot returns to the installed disk.
 
 The repository-built `vm daemon` owns local QEMU lifecycle. Each BMC may act
 only on its stack-declared `power_target`; the daemon derives that target from
@@ -115,7 +124,9 @@ The control-plane VM connects directly to the same managed `vm` networks as
 the other guests. Multus gives selected NICo pods secondary interfaces on the
 guest-local `nico-vm-admin` and `nico-vm-fabric` bridges. DHCP, PXE, BMC, API,
 and fabric traffic therefore reaches the modeled systems at L2; no host network
-export is required.
+export is required. The PXE pod serves its normal API and artifacts on port
+8080 and a second copy of the same source-built service on port 80 for the
+portless boot URL embedded in NICo's x86_64 iPXE binary.
 
 | Plane | CIDR | Reserved addresses |
 |---|---|---|
@@ -189,8 +200,8 @@ artifact already installed.
 The acceptance path verifies:
 
 - all 13 VMs and their guest-local network attachments;
-- the PXE artifact and complete exported qcow layer chain;
-- official Scout completion and DPU-agent enrollment on every DPU;
+- the x86 host Scout bundle, ARM PXE artifact, and complete exported qcow layer chain;
+- official Scout completion on every host and DPU, plus DPU-agent enrollment;
 - the pinned BMC, UEFI, CEC, and NIC firmware inventory from both BMC views;
 - a two-host FNN VPC, NICo-selected shared VNI, and isolation from host 3;
 - DPU restart through its real `bmc-mock` Redfish endpoint;

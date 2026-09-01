@@ -56,6 +56,7 @@ for script in \
   down.sh \
   host/first-boot.sh \
   host/interface-discovery.sh \
+  host/stage-pxe-boot.sh \
   "$lab_dir/attach-nico.sh" \
   "$lab_dir/detach-nico.sh" \
   "$lab_dir/seed-credentials.sh" \
@@ -70,6 +71,7 @@ for script in \
   "$deps_dir/provision.sh" \
   "$deps_dir/wait-registry.sh" \
   "$images_dir/build-arm64-nico.sh" \
+  "$images_dir/build-x86-pxe.sh" \
   "$images_dir/build-dhcp-server.sh" \
   "$images_dir/build-dpu-agent.sh" \
   "$images_dir/provision.sh" \
@@ -137,6 +139,17 @@ grep -Fq 'make -C "$source_dir/rest-api" docker-build' "$images_dir/provision.sh
 grep -Fq 'REST_IMAGES="$image"' "$images_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-build-arm64 "$source_dir"' \
   "$images_dir/provision.sh"
+grep -Fq 'source      = "../build-x86-pxe.sh"' "$images_recipe"
+grep -Fq '/usr/local/libexec/nico-build-x86-pxe "$source_dir"' \
+  "$images_dir/provision.sh"
+grep -Fq 'build-boot-artifacts-x86-host-sa' \
+  "$images_dir/build-x86-pxe.sh"
+grep -Fq 'dev/docker/Dockerfile.pxe-build-container' \
+  "$images_dir/build-x86-pxe.sh"
+grep -Fq 'output_root=/usr/share/nico/boot-artifacts/x86_64' \
+  "$images_dir/build-x86-pxe.sh"
+grep -Fq 'for artifact in ipxe.efi scout.efi scout.squashfs' \
+  "$images_dir/build-x86-pxe.sh"
 if rg_matches -n 'nico-bmc-mock|configurable-dpu-firmware|nico-flint|nico-hardware-shim|nico-local-pxe' \
     "$deps_dir" "$images_dir" "$nico_dir"; then
   printf 'NICo dependency, image, and control-plane layers contain lab-only code\n' >&2
@@ -173,6 +186,8 @@ grep -Fq 'test -s /usr/share/nico/forge-scout' \
   "$lab_dir/provision.sh"
 grep -Fq 'cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe' \
   "$lab_dir/provision.sh"
+grep -Fq '/usr/share/nico/boot-artifacts/x86_64/$artifact' \
+  "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico' \
   "$lab_dir/provision.sh"
@@ -191,6 +206,14 @@ grep -Fq 'artifact_base_image=${NICO_LOCAL_PXE_ARTIFACT_BASE_IMAGE:-localhost:32
 grep -Fq 'artifact_image=${NICO_LOCAL_PXE_ARTIFACT_BUILD_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}' \
   "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq 'PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}' \
+  "$lab_dir/attach-nico.sh"
+grep -Fq 'cp -a /x86_64/.' \
+  "$lab_dir/k8s/pxe-patch.json"
+grep -Fq '"name": "nico-local-pxe-http-80"' \
+  "$lab_dir/k8s/pxe-patch.json"
+grep -Fq '"name": "PXE_BIND_PORT"' \
+  "$lab_dir/k8s/pxe-patch.json"
+grep -Fq -- '--arg pxe_image "$pxe_image"' \
   "$lab_dir/attach-nico.sh"
 if grep -Fq 'builder_base_image=${NICO_LOCAL_PXE_BUILDER_BASE_IMAGE:-localhost:32000/nico/nvmetal-carbide' \
     "$lab_dir/build-pxe-artifacts.sh"; then
@@ -348,10 +371,31 @@ grep -Fq 'image: library/nico:latest' "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
 test "$(grep -Fc 'image: nico-local/host' "$example_dir/vm.yaml")" -eq 3
+test "$(grep -Fc 'nic_model: virtio-net-pci' "$example_dir/vm.yaml")" -eq 6
+if grep -Fq 'romfile=' "$example_dir/vm.yaml"; then
+  printf 'NICo-local overrides the native OVMF virtio network boot ROM\n' >&2
+  exit 1
+fi
 grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' \
   "$example_dir/host/Image.pkr.hcl"
+grep -Fq 'memory               = 8192' \
+  "$example_dir/host/Image.pkr.hcl"
+grep -Fq '"vm.memory_mib" = "8192"' \
+  "$example_dir/host/Image.pkr.hcl"
+if grep -Fq '"vm.boot_once"' "$example_dir/host/Image.pkr.hcl"; then
+  printf 'NICo-local host must stage its UEFI BootNext entry after OVMF discovers its NICs\n' >&2
+  exit 1
+fi
 grep -Fq 'set-name: host0' "$example_dir/host/first-boot.sh"
 grep -Fq 'addresses: [$ENDPOINT_ADDRESS]' "$example_dir/host/first-boot.sh"
+grep -Fq 'interface_for_pci_slot 01:00.0' "$example_dir/host/first-boot.sh"
+grep -Fq 'interface_for_pci_slot 02:00.0' "$example_dir/host/first-boot.sh"
+grep -Fq '/usr/local/libexec/vm-nico-stage-host-pxe "$admin_mac"' \
+  "$example_dir/host/first-boot.sh"
+grep -Fq 'UEFI HTTPv4 (MAC:${normalized_mac})' \
+  "$example_dir/host/stage-pxe-boot.sh"
+grep -Fq '"$efibootmgr_binary" --bootnext "$http_boot_options"' \
+  "$example_dir/host/stage-pxe-boot.sh"
 if rg -n -g '!**/tests/**' 'nico-host-discovery' "$example_dir"; then
   printf 'NICo-local still depends on the retired external host adapter\n' >&2
   exit 1
@@ -385,7 +429,7 @@ grep -Fq 'mktemp -d "$input_dir/.dpu-image.XXXXXX"' "$example_dir/run.sh"
 grep -Fq 'image export --flatten \' "$example_dir/run.sh"
 grep -Fq 'nico-local/dpu-os --output "$dpu_export"' "$example_dir/run.sh"
 grep -Fq 'PKR_VAR_nico_dpu_image=$dpu_export \' "$example_dir/run.sh"
-grep -Fq 'library/nico-lab "$repo_root/library/nico/lab"' \
+grep -Fq -- '-t library/nico-lab:latest "$repo_root/library/nico/lab"' \
   "$example_dir/run.sh"
 if grep -Fq 'nico-local-build-pxe-artifacts -' "$example_dir/run.sh"; then
   printf 'NICo-local must bake PXE artifacts into the control-plane image\n' >&2
@@ -411,6 +455,10 @@ grep -Fq '"$context_dir/usr/local/bin"' \
   "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq '"$context_dir/usr/local/bin/nico-local-tftpd"' \
   "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$context_dir/x86_64/$artifact"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '/forge-boot-artifacts/blobs/internal/x86_64/$artifact' \
+  "$example_dir/verify.sh"
 if grep -Fq '"$context_dir/nico-local-tftpd"' \
     "$lab_dir/build-pxe-artifacts.sh"; then
   printf 'NICo-local TFTP binary is not installed at its pod command path\n' >&2
