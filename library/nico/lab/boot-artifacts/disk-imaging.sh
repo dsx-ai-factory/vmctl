@@ -51,22 +51,6 @@ done
 sync
 sgdisk -epv "$image_disk"
 partprobe "$image_disk"
-
-root_partition=${image_disk}1
-echo "Repairing the installed root filesystem on $root_partition"
-fsck_status=0
-e2fsck -f -y "$root_partition" || fsck_status=$?
-if [ "$fsck_status" -ge 4 ]; then
-  echo "Installed root filesystem repair failed with status $fsck_status" >&2
-  exit 1
-fi
-echo "Verifying the repaired root filesystem on $root_partition"
-fsck_status=0
-e2fsck -f -n "$root_partition" || fsck_status=$?
-if [ "$fsck_status" -ne 0 ]; then
-  echo "Installed root filesystem verification failed with status $fsck_status" >&2
-  exit 1
-fi
 sync
 blockdev --flushbufs "$image_disk"
 

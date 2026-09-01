@@ -67,15 +67,8 @@ done
 
 cat >"$bin_dir/e2fsck" <<'EOF'
 #!/bin/sh
-set -eu
-count=$(cat "$TEST_STATE/e2fsck-count" 2>/dev/null || printf '0')
-count=$((count + 1))
-printf '%s\n' "$count" >"$TEST_STATE/e2fsck-count"
-printf '%s\n' "$*" >>"$TEST_STATE/e2fsck-args"
-if [ "$count" -eq 1 ]; then
-  exit "${TEST_E2FSCK_STATUS:-0}"
-fi
-exit "${TEST_E2FSCK_VERIFY_STATUS:-0}"
+printf '%s\n' 'e2fsck must not mutate a byte-verified installed image' >&2
+exit 99
 EOF
 chmod 0755 "$bin_dir/e2fsck"
 
@@ -86,39 +79,13 @@ printf '%s\n' "$*" >"$TEST_STATE/blockdev-args"
 EOF
 chmod 0755 "$bin_dir/blockdev"
 
-PATH="$bin_dir:$PATH" TEST_STATE="$state_dir" TEST_E2FSCK_STATUS=1 \
+PATH="$bin_dir:$PATH" TEST_STATE="$state_dir" \
   "$generated_script" >"$output" 2>&1
 
 test "$(cat "$state_dir/convert-count")" -eq 2
 test "$(cat "$state_dir/compare-count")" -eq 2
-test "$(cat "$state_dir/e2fsck-count")" -eq 2
-test "$(sed -n '1p' "$state_dir/e2fsck-args")" = "-f -y ${image_disk}1"
-test "$(sed -n '2p' "$state_dir/e2fsck-args")" = "-f -n ${image_disk}1"
 test "$(cat "$state_dir/blockdev-args")" = "--flushbufs $image_disk"
 grep -Fq 'Installed image verification failed; retrying the complete image' "$output"
-grep -Fq "Repairing the installed root filesystem on ${image_disk}1" "$output"
-grep -Fq "Verifying the repaired root filesystem on ${image_disk}1" "$output"
 grep -Fq 'Image installed; rebooting' "$output"
 
-fatal_state_dir=$fixture/fatal-state
-fatal_output=$fixture/fatal-output
-mkdir -p "$fatal_state_dir"
-if PATH="$bin_dir:$PATH" TEST_STATE="$fatal_state_dir" TEST_E2FSCK_STATUS=4 \
-    "$generated_script" >"$fatal_output" 2>&1; then
-  printf 'disk imaging unexpectedly accepted an uncorrected filesystem\n' >&2
-  exit 1
-fi
-grep -Fq 'Installed root filesystem repair failed with status 4' "$fatal_output"
-
-verify_state_dir=$fixture/verify-state
-verify_output=$fixture/verify-output
-mkdir -p "$verify_state_dir"
-if PATH="$bin_dir:$PATH" TEST_STATE="$verify_state_dir" \
-    TEST_E2FSCK_STATUS=1 TEST_E2FSCK_VERIFY_STATUS=4 \
-    "$generated_script" >"$verify_output" 2>&1; then
-  printf 'disk imaging unexpectedly accepted a filesystem that failed verification\n' >&2
-  exit 1
-fi
-grep -Fq 'Installed root filesystem verification failed with status 4' "$verify_output"
-
-printf 'NICo-local DPU disk imaging verifies the copy and repairs its offline root filesystem.\n'
+printf 'NICo-local DPU disk imaging verifies and flushes the exact copied image without mutating its filesystem.\n'
