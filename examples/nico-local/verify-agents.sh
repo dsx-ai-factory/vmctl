@@ -19,7 +19,7 @@ guest_status() {
     systemctl is-active --quiet vm-nico-dpu-scout.service
     systemctl is-active --quiet vm-nico-dpu-agent.service
     test ! -e /usr/local/bin/nico-dpu-bootstrap
-    test -x /opt/forge/forge-scout
+    sudo -n test -x /opt/forge/forge-scout
     test -f /var/lib/vm-nico-scout/completed
     ! systemctl cat nico-dpu-bootstrap.service >/dev/null 2>&1
     ! systemctl cat vm-nico-scout.service >/dev/null 2>&1

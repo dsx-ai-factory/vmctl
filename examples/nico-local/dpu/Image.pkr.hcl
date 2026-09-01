@@ -371,6 +371,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "prepare-containers.sh"
+    destination = "/tmp/prepare-nico-dpu-containers"
+  }
+
+  provisioner "file" {
     source      = "vm-nico-dpu-scout.service"
     destination = "/tmp/vm-nico-dpu-scout.service"
   }
@@ -394,6 +399,7 @@ build {
       "sudo install -m 0644 /tmp/forge_root.pem /opt/forge/forge_root.pem",
       "sudo install -m 0755 /tmp/forge-scout /opt/forge/forge-scout",
       "sudo install -m 0755 /tmp/run-nico-dpu-scout /usr/local/libexec/run-nico-dpu-scout",
+      "sudo install -m 0755 /tmp/prepare-nico-dpu-containers /usr/local/libexec/prepare-nico-dpu-containers",
       "sudo install -m 0644 /tmp/vm-nico-dpu-scout.service /etc/systemd/system/vm-nico-dpu-scout.service",
       "sudo install -m 0644 /tmp/vm-nico-dpu-agent-scout.conf /etc/systemd/system/vm-nico-dpu-agent.service.d/10-scout.conf",
       "sudo sed -i 's/--pull=always/--pull=never/g' /etc/systemd/system/vm-nico-dhcp-server.service /etc/systemd/system/vm-nico-dpu-agent.service",

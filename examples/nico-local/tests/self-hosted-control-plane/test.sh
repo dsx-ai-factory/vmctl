@@ -363,6 +363,10 @@ grep -Fq '10.120.0.176/24' "$lab_dir/attach-nico.sh"
 grep -Fq -- '--field-selector=status.phase=Failed' \
   "$lab_dir/attach-nico.sh"
 grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/run.sh"
+grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
+  "$example_dir/verify-agents.sh"
+grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
+  "$example_dir/refresh-dpu-shim.sh"
 grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/run.sh"
 grep -Fq 'library/nico-deps' "$example_dir/run.sh"
 grep -Fq 'library/nico-images' "$example_dir/run.sh"

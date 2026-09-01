@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -182,6 +183,17 @@ func (s *Service) nvue(writer http.ResponseWriter, request *http.Request, target
 func (s *Service) nvueGet(writer http.ResponseWriter, target string) {
 	if target == "/nvue_v1/system" {
 		s.writeJSON(writer, http.StatusOK, map[string]any{"build": "HBN 3.2.0"})
+		return
+	}
+	requestPath, _, _ := strings.Cut(target, "?")
+	if requestPath == "/nvue_v1/vrf/default/router/bgp/neighbor" {
+		// The behavioral dataplane represents both simulated fabric peers as
+		// established. The real DPU agent uses these HBN interface names to
+		// gate host state transitions after enrollment.
+		s.writeJSON(writer, http.StatusOK, map[string]any{
+			"p0_if": map[string]string{"state": "established"},
+			"p1_if": map[string]string{"state": "established"},
+		})
 		return
 	}
 	if target != revisionPath {

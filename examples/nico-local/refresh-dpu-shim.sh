@@ -40,7 +40,7 @@ for number in "$@"; do
   }
   if ! "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sh -ec '
     test ! -e /usr/local/bin/nico-dpu-bootstrap
-    test -x /opt/forge/forge-scout
+    sudo -n test -x /opt/forge/forge-scout
     test -f /var/lib/vm-nico-scout/completed
     ! systemctl cat nico-dpu-bootstrap.service >/dev/null 2>&1
     ! systemctl cat vm-nico-scout.service >/dev/null 2>&1

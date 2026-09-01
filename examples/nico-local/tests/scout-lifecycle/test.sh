@@ -8,6 +8,7 @@ readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
 readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
 readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
+readonly CONTAINER_PREPARER="$EXAMPLE_DIR/dpu/prepare-containers.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
 case "$fixture" in
@@ -77,28 +78,86 @@ if SCOUT_EXIT_CODE=1 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null 2>&1; t
 fi
 test ! -e "$fixture/state/completed"
 
+cat >"$fixture/bin/podman" <<'SCRIPT'
+#!/bin/sh
+printf 'podman %s\n' "$*" >>"$PODMAN_CALLS_FILE"
+if [ "$*" = "system check --repair --force" ]; then
+  exit "${PODMAN_CHECK_EXIT_CODE:-0}"
+fi
+if [ "$*" = "system reset --force" ]; then
+  exit "${PODMAN_RESET_EXIT_CODE:-0}"
+fi
+SCRIPT
+chmod 0755 "$fixture/bin/podman"
+
+cat >"$fixture/bin/sync" <<'SCRIPT'
+#!/bin/sh
+printf 'sync\n' >>"$PODMAN_CALLS_FILE"
+SCRIPT
+chmod 0755 "$fixture/bin/sync"
+
+export PODMAN_CALLS_FILE="$fixture/podman-calls"
+export VM_NICO_PODMAN_BINARY="$fixture/bin/podman"
+export VM_NICO_SYNC_BINARY="$fixture/bin/sync"
+export NICO_DHCP_SERVER_IMAGE=registry.example.test/nico/dhcp:test
+export NICO_DPU_AGENT_IMAGE=registry.example.test/nico/agent:test
+
+sh "$CONTAINER_PREPARER"
+mapfile -t podman_calls <"$PODMAN_CALLS_FILE"
+expected_podman_calls=(
+  'podman rm --force --ignore vm-nico-dhcp-server vm-nico-dpu-agent'
+  'podman system check --repair --force'
+  'podman pull registry.example.test/nico/dhcp:test'
+  'podman pull registry.example.test/nico/agent:test'
+  'sync'
+)
+[[ "${podman_calls[*]}" == "${expected_podman_calls[*]}" ]] || {
+  printf 'DPU container preparation does not repair and pull in order.\n' >&2
+  printf 'received: %s\n' "${podman_calls[*]}" >&2
+  exit 1
+}
+
+: >"$PODMAN_CALLS_FILE"
+PODMAN_CHECK_EXIT_CODE=1 sh "$CONTAINER_PREPARER" >/dev/null 2>&1
+mapfile -t podman_calls <"$PODMAN_CALLS_FILE"
+expected_podman_calls=(
+  'podman rm --force --ignore vm-nico-dhcp-server vm-nico-dpu-agent'
+  'podman system check --repair --force'
+  'podman system reset --force'
+  'podman pull registry.example.test/nico/dhcp:test'
+  'podman pull registry.example.test/nico/agent:test'
+  'sync'
+)
+[[ "${podman_calls[*]}" == "${expected_podman_calls[*]}" ]] || {
+  printf 'DPU container preparation did not reset a store that repair rejected.\n' >&2
+  printf 'received: %s\n' "${podman_calls[*]}" >&2
+  exit 1
+}
+
+: >"$PODMAN_CALLS_FILE"
+if PODMAN_CHECK_EXIT_CODE=1 PODMAN_RESET_EXIT_CODE=1 \
+  sh "$CONTAINER_PREPARER" >/dev/null 2>&1; then
+  printf 'DPU container preparation ignored a failed store reset.\n' >&2
+  exit 1
+fi
+if grep -Fq 'podman pull ' "$PODMAN_CALLS_FILE"; then
+  printf 'DPU container preparation pulled images after a failed store reset.\n' >&2
+  exit 1
+fi
+
 readonly SCOUT_SERVICE="$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
 grep -Fqx 'Before=vm-nico-dhcp-server.service vm-nico-dpu-agent.service' "$SCOUT_SERVICE"
 if grep -Eq '^(After|Requires)=.*vm-nico-dhcp-server\.service' "$SCOUT_SERVICE"; then
   printf 'Scout must prepare the Podman store before the DHCP service starts.\n' >&2
   exit 1
 fi
-mapfile -t image_preparation < <(grep '^ExecStartPre=' "$SCOUT_SERVICE")
-expected_image_preparation=(
-  'ExecStartPre=/usr/bin/podman system check --repair --force'
-  'ExecStartPre=/usr/bin/podman pull ${NICO_DHCP_SERVER_IMAGE}'
-  'ExecStartPre=/usr/bin/podman pull ${NICO_DPU_AGENT_IMAGE}'
-  'ExecStartPre=/usr/bin/sync'
-)
-[[ "${image_preparation[*]}" == "${expected_image_preparation[*]}" ]] || {
-  printf 'Scout does not repair, pre-pull, and flush DPU images in order.\n' >&2
-  printf 'received: %s\n' "${image_preparation[*]}" >&2
-  exit 1
-}
+grep -Fqx 'ExecStartPre=/usr/local/libexec/prepare-nico-dpu-containers' "$SCOUT_SERVICE"
 grep -Fqx 'Requires=vm-nico-dpu-scout.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-agent-scout.conf"
 grep -Fq -- '--bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
   "$REPO_ROOT/library/nico/images/build-arm64-nico.sh"
 grep -Fq 'source      = var.nico_scout_binary' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq 'source      = "prepare-containers.sh"' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq '/usr/local/libexec/prepare-nico-dpu-containers' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
   "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 grep -Fq "s/--pull=always/--pull=never/g" "$EXAMPLE_DIR/dpu/Image.pkr.hcl"

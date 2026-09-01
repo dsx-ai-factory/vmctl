@@ -51,6 +51,18 @@ func (s *Store) Save(projection *Projection) error {
 }
 
 func writeAtomic(path string, data []byte, mode os.FileMode) (result error) {
+	return writeAtomicWithSync(path, data, mode, func(file *os.File) error {
+		return file.Sync()
+	}, syncDirectory)
+}
+
+func writeAtomicWithSync(
+	path string,
+	data []byte,
+	mode os.FileMode,
+	syncTemporary func(*os.File) error,
+	syncParent func(string) error,
+) (result error) {
 	directory := filepath.Dir(path)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return fmt.Errorf("create directory %s: %w", directory, err)
@@ -77,12 +89,34 @@ func writeAtomic(path string, data []byte, mode os.FileMode) (result error) {
 	if _, err := temporary.Write(data); err != nil {
 		return fmt.Errorf("write temporary file for %s: %w", path, err)
 	}
+	if err := syncTemporary(temporary); err != nil {
+		return fmt.Errorf("sync temporary file for %s: %w", path, err)
+	}
 	closed = true
 	if err := temporary.Close(); err != nil {
 		return fmt.Errorf("close temporary file for %s: %w", path, err)
 	}
 	if err := os.Rename(temporaryName, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	if err := syncParent(directory); err != nil {
+		return fmt.Errorf("sync directory for %s: %w", path, err)
+	}
+	return nil
+}
+
+func syncDirectory(path string) error {
+	directory, err := os.Open(path) // #nosec G304 -- path is the parent of the managed projection file
+	if err != nil {
+		return fmt.Errorf("open directory %s: %w", path, err)
+	}
+	syncErr := directory.Sync()
+	closeErr := directory.Close()
+	if syncErr != nil {
+		return errors.Join(fmt.Errorf("sync directory %s: %w", path, syncErr), closeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close directory %s: %w", path, closeErr)
 	}
 	return nil
 }

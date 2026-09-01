@@ -10,10 +10,7 @@ Before=vm-nico-dhcp-server.service vm-nico-dpu-agent.service
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/vm/environment
-ExecStartPre=/usr/bin/podman system check --repair --force
-ExecStartPre=/usr/bin/podman pull ${NICO_DHCP_SERVER_IMAGE}
-ExecStartPre=/usr/bin/podman pull ${NICO_DPU_AGENT_IMAGE}
-ExecStartPre=/usr/bin/sync
+ExecStartPre=/usr/local/libexec/prepare-nico-dpu-containers
 ExecStart=/usr/local/libexec/run-nico-dpu-scout
 RemainAfterExit=yes
 
