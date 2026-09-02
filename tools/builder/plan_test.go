@@ -237,6 +237,29 @@ func TestRunMatrixEncodesLayerForCI(t *testing.T) {
 	}
 }
 
+func TestRunTreeIncludesBuildDirectoryHierarchy(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "roots/base/build", "library/base", "")
+	writeRecipe(t, library, "network/dhcp/build", "library/network/dhcp", "library/base")
+	writeRecipe(t, library, "nico/control-plane/build", "library/nico", "library/base")
+	writeRecipe(t, library, "nico/deps/build", "library/nico-deps", "library/base")
+	var output bytes.Buffer
+	if err := run(t.Context(), []string{"--library-dir", library, "tree"}, &output, rejectingRunner{}); err != nil {
+		t.Fatal(err)
+	}
+	want := "library\n" +
+		"├── network\n" +
+		"│   └── dhcp\n" +
+		"├── nico\n" +
+		"│   ├── control-plane (image: nico)\n" +
+		"│   └── deps (image: nico-deps)\n" +
+		"└── roots\n" +
+		"    └── base\n"
+	if output.String() != want {
+		t.Fatalf("tree = %q, want %q", output.String(), want)
+	}
+}
+
 func TestRunBuildInvokesRepositoryVMForExactNode(t *testing.T) {
 	library := t.TempDir()
 	writeRecipe(t, library, "roots/base/build", "library/base", "")

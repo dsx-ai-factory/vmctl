@@ -51,7 +51,7 @@ library-build image action="build-push":
 [group("build")]
 library-list: build
     @"{{ justfile_directory() }}/build/bin/library-builder" \
-        --library-dir "{{ justfile_directory() }}/library" names
+        --library-dir "{{ justfile_directory() }}/library" tree
 
 # Build one catalog image into the repository-local image state.
 [group("build")]
