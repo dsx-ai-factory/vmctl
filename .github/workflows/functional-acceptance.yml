@@ -47,6 +47,8 @@ jobs:
       max-parallel: 3
       matrix:
         include:
+          - test: project-config
+            require_kvm: false
           - test: simple-pxe
             require_kvm: false
           - test: command-pxe

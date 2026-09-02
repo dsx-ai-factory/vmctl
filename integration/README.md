@@ -22,6 +22,7 @@ The default cases are:
 
 | Key | Contract |
 | --- | --- |
+| `project-config` | Load a checked-in `.vm.cfg` by walking upward from an explicit state directory and deliver its log level to the daemon. |
 | `simple-pxe` | Build and provision a workload through the reusable PXE topology. |
 | `command-pxe` | Arm PXE once through an authenticated Redfish BMC, install a network image, and prove the next restart returns directly to disk. |
 | `oci-registry` | Run scaled legacy-layer and split-v3 round trips against an official Distribution server in a registry VM. |

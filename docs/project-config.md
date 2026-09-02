@@ -5,9 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Project configuration
 
-`vm` searches the current directory and each parent directory for the nearest
-`.vm.cfg` file. The file is strict YAML and supplies project-wide defaults for
-global CLI behavior.
+`vm` searches for the nearest `.vm.cfg` file, starting from the current
+directory normally or from an explicitly selected state directory. The file is
+strict YAML and supplies project-wide defaults for global CLI behavior.
 
 A project selects one host-local state directory; it is not a global lab
 identity. A cross-host lab uses independently managed project configuration or
@@ -41,10 +41,17 @@ The CLI resolves this precedence before constructing the state store, managed
 network runtimes, or state-bound probe providers. No state-dependent service is
 first constructed against a lower-precedence path and then rebound.
 
-An explicit `--state-dir` bypasses project-config loading, providing a recovery
-path if a project file is invalid. Unknown keys, empty values, malformed YAML,
-and multiple YAML documents fail closed. Paths are not subject to shell or
-environment-variable expansion.
+Without `--state-dir`, configuration discovery starts in the caller's current
+directory and walks upward. With `--state-dir`, discovery starts at the
+resolved state directory and walks upward instead. This lets a project check in
+`.vm.cfg` beside its ignored `.state/` directory while commands from any
+working directory still select the associated defaults. A `.vm.cfg` directly
+inside the state directory takes precedence over one in a parent directory.
+The explicit option controls the selected state directory even when the loaded
+file also declares `state-dir`.
+
+Unknown keys, empty values, malformed YAML, and multiple YAML documents fail
+closed. Paths are not subject to shell or environment-variable expansion.
 
 ## Default image registry
 
@@ -122,6 +129,6 @@ snapshot with its state directory. Guest BMC requests and daemon-startup
 reconciliation use the most recently registered snapshot because they do not
 originate from a normal CLI request.
 
-As with `state-dir`, an explicit `--state-dir` bypasses the entire project file,
-including `default-registry`, `log-level`, and `timeouts`. This provides a
-recovery path when a project setting is invalid or too restrictive.
+An explicit `--state-dir` overrides only the file's `state-dir` setting. The
+nearest configuration's `default-registry`, `log-level`, and `timeouts` remain
+part of the request snapshot sent to the daemon.

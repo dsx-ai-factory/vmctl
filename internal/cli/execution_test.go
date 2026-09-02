@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	urfavecli "github.com/urfave/cli/v3"
 )
@@ -96,6 +97,40 @@ func TestDaemonDispatchUsesProjectTimeoutSnapshot(t *testing.T) {
 	}
 	if received.DefaultImageRegistry != "registry.example.com" || received.ImageValidationTimeout != 47*time.Minute || received.PowerRequestTimeout != 11*time.Minute {
 		t.Fatalf("dispatched daemon configuration = %#v", received)
+	}
+}
+
+func TestDaemonDispatchLoadsConfigurationNearestExplicitStateDirectory(t *testing.T) {
+	project := t.TempDir()
+	stateDirectory := filepath.Join(project, ".state")
+	if err := os.Mkdir(stateDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte("log-level: warn\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stateDirectory, ".vm.cfg"), []byte("state-dir: ignored\nlog-level: debug\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+
+	var receivedConfig vmdconfig.VMDConfig
+	var receivedStateDirectory string
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	command.executionMode = executionClient
+	command.daemonDispatch = func(_ context.Context, _ []string, stateDirectory string, config vmdconfig.VMDConfig) (int, error) {
+		receivedStateDirectory = stateDirectory
+		receivedConfig = config
+		return 0, nil
+	}
+	if code := command.Run(t.Context(), []string{"--state-dir", stateDirectory, "list"}); code != 0 {
+		t.Fatalf("list code = %d", code)
+	}
+	if receivedStateDirectory != stateDirectory {
+		t.Fatalf("dispatched state directory = %q, want %q", receivedStateDirectory, stateDirectory)
+	}
+	if receivedConfig.LogLevel != logging.LevelDebug {
+		t.Fatalf("dispatched log level = %q, want nearest state configuration level debug", receivedConfig.LogLevel)
 	}
 }
 
@@ -201,6 +236,28 @@ func TestDaemonWorkerExecutesDaemonActionWithoutRedispatch(t *testing.T) {
 	}
 	if !executed {
 		t.Fatal("daemon-owned action did not execute in worker")
+	}
+}
+
+func TestDaemonWorkerKeepsSnapshotWithExplicitStateDirectory(t *testing.T) {
+	stateDirectory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stateDirectory, ".vm.cfg"), []byte("log-level: trace\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	command.executionMode = executionDaemonWorker
+	command.VMDConfig.LogLevel = logging.LevelDebug
+	command.requestedStateDirectory = stateDirectory
+
+	selected, err := command.selectedStateDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected != stateDirectory {
+		t.Fatalf("selected state directory = %q, want %q", selected, stateDirectory)
+	}
+	if command.VMDConfig.LogLevel != logging.LevelDebug {
+		t.Fatalf("worker log level = %q, want immutable snapshot level debug", command.VMDConfig.LogLevel)
 	}
 }
 
