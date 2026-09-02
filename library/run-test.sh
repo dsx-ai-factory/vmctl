@@ -100,7 +100,7 @@ library_runtime_parent() {
 
 validate_runtime_socket_length() {
   local runtime_dir=$1
-  local socket_path="$runtime_dir/vm/00000000-0000-0000-0000-000000000000/guest-agent.sock"
+  local socket_path="$runtime_dir/vm/00000000-0000-0000-0000-000000000000/AAAAAAAAAAAAAAAAAAAAAA/guest-agent.sock"
   if (( ${#socket_path} >= 108 )); then
     printf 'Library test runtime path is too long for a QEMU UNIX socket: %s\n' "$socket_path" >&2
     printf 'Set VM_LIBRARY_TEST_RUNTIME_PARENT to a shorter owner-writable directory.\n' >&2

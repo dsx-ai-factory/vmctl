@@ -53,7 +53,7 @@ func (b *Backend) PrepareStart(ctx context.Context, machine domain.Machine, atta
 			Hint:   "use a QEMU runtime that supports durable launch preparation",
 		}
 	}
-	generation, err := identifier.New()
+	generation, err := identifier.NewCompact()
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime generation cannot be created", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err}
 	}

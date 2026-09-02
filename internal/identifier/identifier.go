@@ -5,6 +5,7 @@ package identifier
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -40,6 +41,17 @@ func New() (string, error) {
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
+// NewCompact returns a path-safe 128-bit identifier without UUID punctuation
+// or base64 padding. It is intended for internal identities that appear in
+// length-constrained filesystem paths rather than as user-facing resource IDs.
+func NewCompact() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate compact identifier: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
 func Resolve(target string, candidates []Candidate) (Candidate, error) {
