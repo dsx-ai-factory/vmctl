@@ -209,11 +209,12 @@ example, logical payloads `[base, 4 GiB + 1 byte, 4 GiB]` have physical blob
 counts `[1, 2, 1]` but still import as three VM layers.
 
 The portable chain manifest is stored in the OCI config under neutral
-`io.vm.*` labels. Push and pull use one four-job physical-blob pool, so parts
-of a single large layer transfer concurrently while existing blobs remain
-de-duplicated. Pull validates descriptor digests, config DiffIDs, part order,
-chain order, artifact identities, and reconstructed disk content before local
-publication.
+`io.vm.*` labels. Push and pull use four-job physical-blob pools, so parts of a
+single large layer transfer concurrently while existing blobs remain
+de-duplicated. Push uses the same bound when it validates independent local
+layers and prepares blob archives. Pull validates descriptor digests, config
+DiffIDs, part order, chain order, artifact identities, and reconstructed disk
+content before local publication.
 
 New metadata never includes an author field, host username, state path, Packer
 cache path, or build checkout path. Older single-layer `.vmi` and registry

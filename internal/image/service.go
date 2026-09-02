@@ -22,12 +22,15 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/identity"
 	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"golang.org/x/sync/errgroup"
 )
 
 var (
 	ErrImageInUse   = errors.New("image is in use")
 	ErrImageChanged = errors.New("image catalog changed during operation")
 )
+
+const parallelImageValidationJobs = 4
 
 type Store interface {
 	Dir() string
@@ -73,6 +76,34 @@ type ImageService struct {
 	now            func() time.Time
 	remove         func(string) error
 	removeAll      func(string) error
+}
+
+func verifyImageChain(ctx context.Context, store Store, chain []domain.Image) error {
+	return verifyImageChainWithJobs(ctx, store, chain, parallelImageValidationJobs)
+}
+
+func verifyImageChainWithJobs(ctx context.Context, store Store, chain []domain.Image, jobs int) error {
+	if jobs < 1 {
+		return invalidOperation("image validation concurrency must be positive")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	group, groupContext := errgroup.WithContext(ctx)
+	group.SetLimit(jobs)
+	for index := range chain {
+		layer := chain[index]
+		group.Go(func() error {
+			if err := groupContext.Err(); err != nil {
+				return nil
+			}
+			return store.VerifyImageContext(groupContext, layer)
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 func NewImageService(store Store, machines MachineDestroyer, builder Builder, configs ...vmdconfig.VMDConfig) ImageService {

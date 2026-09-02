@@ -81,7 +81,7 @@ type Service struct {
 }
 
 func (s Service) Push(ctx context.Context, reference name.Reference, vmiPath, vmHash, architecture string, replace bool) (_ Metadata, returnErr error) {
-	image, cleanup, err := imageFromVMI(vmiPath, vmHash, architecture)
+	image, cleanup, err := imageFromVMI(ctx, vmiPath, vmHash, architecture)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -287,8 +287,15 @@ func pullRegistryImage(
 }
 
 func downloadPhysicalLayers(ctx context.Context, layers []v1.Layer, descriptors []v1.Descriptor, diffIDs []v1.Hash, root string) ([]string, error) {
+	return downloadPhysicalLayersWithJobs(ctx, layers, descriptors, diffIDs, root, parallelLayerJobs)
+}
+
+func downloadPhysicalLayersWithJobs(ctx context.Context, layers []v1.Layer, descriptors []v1.Descriptor, diffIDs []v1.Hash, root string, workers int) ([]string, error) {
 	if len(layers) < 1 || len(descriptors) != len(layers) || len(diffIDs) != len(layers) {
 		return nil, fmt.Errorf("vm image blob download plan is invalid")
+	}
+	if workers < 1 {
+		return nil, fmt.Errorf("vm image blob download concurrency must be positive")
 	}
 	archives := make([]string, len(layers))
 	jobs := make(chan int, len(layers))
@@ -298,7 +305,7 @@ func downloadPhysicalLayers(ctx context.Context, layers []v1.Layer, descriptors 
 	}
 	close(jobs)
 	group, groupContext := errgroup.WithContext(ctx)
-	workers := min(parallelLayerJobs, len(layers))
+	workers = min(workers, len(layers))
 	for range workers {
 		group.Go(func() error {
 			for {
@@ -422,11 +429,15 @@ func (s Service) pullLegacy(ctx context.Context, image v1.Image, manifest *v1.Ma
 	return metadataForPulledImage(image, vmHash, fromOCIArchitecture(config.Architecture), manifest, []int{1})
 }
 
-func imageFromVMI(path, vmHash, architecture string) (_ v1.Image, _ func() error, returnErr error) {
-	return imageFromVMIWithPolicy(path, vmHash, architecture, productionChunkPolicy())
+func imageFromVMI(ctx context.Context, path, vmHash, architecture string) (_ v1.Image, _ func() error, returnErr error) {
+	return imageFromVMIWithPolicyContext(ctx, path, vmHash, architecture, productionChunkPolicy())
 }
 
 func imageFromVMIWithPolicy(path, vmHash, architecture string, policy chunkPolicy) (_ v1.Image, _ func() error, returnErr error) {
+	return imageFromVMIWithPolicyContext(context.Background(), path, vmHash, architecture, policy)
+}
+
+func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architecture string, policy chunkPolicy) (_ v1.Image, _ func() error, returnErr error) {
 	temporary, err := os.MkdirTemp(filepath.Dir(path), ".vm-registry-push-")
 	if err != nil {
 		return nil, func() error { return nil }, fmt.Errorf("create temporary registry layer storage: %w", err)
@@ -483,41 +494,22 @@ func imageFromVMIWithPolicy(path, vmHash, architecture string, policy chunkPolic
 	if len(encodedChain) > maximumConfigSize/2 {
 		return nil, cleanup, fmt.Errorf("OCI vm image manifest exceeds the supported size")
 	}
-	ociLayers := make([]v1.Layer, 0, physicalCount)
+	plans := make([]physicalLayerPlan, 0, physicalCount)
 	physicalIndex := 0
 	for logicalIndex, artifact := range bundle.Layers {
 		offset := int64(0)
 		for part, size := range chunkSizes[logicalIndex] {
-			archive := filepath.Join(temporary, fmt.Sprintf("blob-%06d.tar.gz", physicalIndex))
-			output, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- archive is fixed beneath a newly created private temporary directory
-			if err != nil {
-				return nil, cleanup, fmt.Errorf("create registry image blob: %w", err)
-			}
-			var writeErr error
-			if len(chunkSizes[logicalIndex]) == 1 {
-				writeErr = imageartifact.WriteLayer(output, artifact)
-			} else {
-				writeErr = imageartifact.WriteLayerPart(output, artifact, part, offset, size)
-			}
-			if writeErr == nil {
-				writeErr = output.Sync()
-			}
-			if closeErr := output.Close(); writeErr == nil {
-				writeErr = closeErr
-			} else if closeErr != nil {
-				writeErr = errors.Join(writeErr, closeErr)
-			}
-			if writeErr != nil {
-				return nil, cleanup, fmt.Errorf("prepare registry image layer %q blob %d: %w", artifact.Hash, part, writeErr)
-			}
-			ociLayer, err := tarball.LayerFromFile(archive, tarball.WithMediaType(types.OCILayer))
-			if err != nil {
-				return nil, cleanup, fmt.Errorf("open registry image layer %q blob %d: %w", artifact.Hash, part, err)
-			}
-			ociLayers = append(ociLayers, ociLayer)
+			plans = append(plans, physicalLayerPlan{
+				artifact: artifact, archive: filepath.Join(temporary, fmt.Sprintf("blob-%06d.tar.gz", physicalIndex)),
+				part: part, offset: offset, size: size, whole: len(chunkSizes[logicalIndex]) == 1,
+			})
 			offset += size
 			physicalIndex++
 		}
+	}
+	ociLayers, err := preparePhysicalLayers(ctx, plans, preparePhysicalLayer)
+	if err != nil {
+		return nil, cleanup, err
 	}
 	image, err := mutate.AppendLayers(empty.Image, ociLayers...)
 	if err != nil {
@@ -542,6 +534,103 @@ func imageFromVMIWithPolicy(path, vmHash, architecture string, policy chunkPolic
 	image = mutate.ConfigMediaType(image, types.OCIConfigJSON)
 	prepared = true
 	return mutate.MediaType(image, types.OCIManifestSchema1), cleanup, nil
+}
+
+type physicalLayerPlan struct {
+	artifact     domain.Image
+	archive      string
+	part         int
+	offset, size int64
+	whole        bool
+}
+
+type preparePhysicalLayerFunc func(context.Context, physicalLayerPlan) (v1.Layer, error)
+
+func preparePhysicalLayers(ctx context.Context, plans []physicalLayerPlan, prepare preparePhysicalLayerFunc) ([]v1.Layer, error) {
+	return preparePhysicalLayersWithJobs(ctx, plans, prepare, parallelLayerJobs)
+}
+
+func preparePhysicalLayersWithJobs(ctx context.Context, plans []physicalLayerPlan, prepare preparePhysicalLayerFunc, workers int) ([]v1.Layer, error) {
+	if len(plans) < 1 || prepare == nil {
+		return nil, fmt.Errorf("registry image blob preparation plan is invalid")
+	}
+	if workers < 1 {
+		return nil, fmt.Errorf("registry image blob preparation concurrency must be positive")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	layers := make([]v1.Layer, len(plans))
+	jobs := make(chan int, len(plans))
+	for index := range plans {
+		jobs <- index
+	}
+	close(jobs)
+	group, groupContext := errgroup.WithContext(ctx)
+	workers = min(workers, len(plans))
+	for range workers {
+		group.Go(func() error {
+			for {
+				if err := groupContext.Err(); err != nil {
+					return nil
+				}
+				index, ok := <-jobs
+				if !ok {
+					return nil
+				}
+				layer, err := prepare(groupContext, plans[index])
+				if err != nil {
+					return err
+				}
+				layers[index] = layer
+			}
+		})
+	}
+	if err := group.Wait(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return layers, nil
+}
+
+func preparePhysicalLayer(ctx context.Context, plan physicalLayerPlan) (v1.Layer, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	output, err := os.OpenFile(plan.archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- archive is fixed beneath a newly created private temporary directory
+	if err != nil {
+		return nil, fmt.Errorf("create registry image blob: %w", err)
+	}
+	var writeErr error
+	if plan.whole {
+		writeErr = imageartifact.WriteLayer(output, plan.artifact)
+	} else {
+		writeErr = imageartifact.WriteLayerPart(output, plan.artifact, plan.part, plan.offset, plan.size)
+	}
+	if writeErr == nil {
+		writeErr = output.Sync()
+	}
+	if closeErr := output.Close(); writeErr == nil {
+		writeErr = closeErr
+	} else if closeErr != nil {
+		writeErr = errors.Join(writeErr, closeErr)
+	}
+	if writeErr != nil {
+		return nil, fmt.Errorf("prepare registry image layer %q blob %d: %w", plan.artifact.Hash, plan.part, writeErr)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	layer, err := tarball.LayerFromFile(plan.archive, tarball.WithMediaType(types.OCILayer))
+	if err != nil {
+		return nil, fmt.Errorf("open registry image layer %q blob %d: %w", plan.artifact.Hash, plan.part, err)
+	}
+	return layer, nil
 }
 
 func downloadLayer(ctx context.Context, layer v1.Layer, descriptor v1.Descriptor, diffID v1.Hash, destination string) (returnErr error) {
