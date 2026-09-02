@@ -345,8 +345,17 @@ grep -Fq '/usr/local/libexec/nico-local-check-published-services' \
   "$lab_dir/finalize.sh"
 grep -Fq 'nodePort: 30443' "$lab_dir/k8s/external-services.yaml"
 grep -Fq 'nodePort: 30082' "$lab_dir/k8s/external-services.yaml"
-grep -Fq 'nico-rest-api 30388' "$lab_dir/check-published-services.sh"
-grep -Fq 'temporal-web 30233' "$lab_dir/check-published-services.sh"
+grep -Fq 'check_node_ports nico-system 30443' \
+  "$lab_dir/check-published-services.sh"
+grep -Fq 'check_node_ports nico-rest 30388 30082' \
+  "$lab_dir/check-published-services.sh"
+grep -Fq 'check_node_ports temporal 30233' \
+  "$lab_dir/check-published-services.sh"
+if grep -Eq 'nico-rest-api-nodeport|temporal-web' \
+    "$lab_dir/check-published-services.sh"; then
+  printf 'published service readiness is coupled to upstream service names\n' >&2
+  exit 1
+fi
 
 published_service_test_dir=$(mktemp -d)
 cleanup_published_service_test() {
@@ -364,12 +373,12 @@ if [ "$1" = rollout ]; then
   exit 0
 fi
 test "$1" = get
-test "$2" = service
-case "$3" in
-  nico-local-nico-api-nodeport) printf 30443 ;;
-  nico-rest-api) printf 30388 ;;
-  keycloak-nodeport) printf 30082 ;;
-  temporal-web) printf 30233 ;;
+test "$2" = services
+test "$3" = -n
+case "$4" in
+  nico-system) printf '30443\n' ;;
+  nico-rest) printf '30388\n30082\n' ;;
+  temporal) printf '30233\n' ;;
   *) exit 2 ;;
 esac
 EOF

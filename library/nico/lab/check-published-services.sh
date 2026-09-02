@@ -12,16 +12,17 @@ kube() {
   "$kubectl" --kubeconfig "$kubeconfig" "$@"
 }
 
-check_node_port() {
+check_node_ports() {
   namespace=$1
-  service=$2
-  expected=$3
-  actual=$(kube get service "$service" -n "$namespace" \
-    -o jsonpath='{.spec.ports[0].nodePort}')
-  [ "$actual" = "$expected" ] || {
-    echo "$namespace/$service exposes NodePort $actual, expected $expected" >&2
-    exit 1
-  }
+  shift
+  actual=$(kube get services -n "$namespace" \
+    -o jsonpath='{range .items[*]}{range .spec.ports[*]}{.nodePort}{"\n"}{end}{end}')
+  for expected in "$@"; do
+    if ! printf '%s\n' "$actual" | grep -Fxq "$expected"; then
+      echo "$namespace has no service exposing NodePort $expected" >&2
+      exit 1
+    fi
+  done
 }
 
 probe_http() {
@@ -42,10 +43,9 @@ probe_http() {
 }
 
 kube rollout status deployment/keycloak -n nico-rest --timeout=10s >/dev/null
-check_node_port nico-system nico-local-nico-api-nodeport 30443
-check_node_port nico-rest nico-rest-api 30388
-check_node_port nico-rest keycloak-nodeport 30082
-check_node_port nico-rest temporal-web 30233
+check_node_ports nico-system 30443
+check_node_ports nico-rest 30388 30082
+check_node_ports temporal 30233
 
 probe_http "NICo Core UI" https://127.0.0.1:30443/admin/
 probe_http "NICo REST API" http://127.0.0.1:30388/v2/org/ncx/nico/site?pageSize=1
