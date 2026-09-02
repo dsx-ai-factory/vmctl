@@ -41,6 +41,8 @@ data:
     PXE_TFTP_SERVER_NAME = os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"].encode()
     PXE_HTTP_BOOT_URL = os.environ["NICO_LOCAL_PXE_BMC_BOOT_URL"].encode()
     PXE_TFTP_BOOT_FILE = b"scout.efi"
+    UEFI_HTTP_CLIENT_CLASS = b"HTTPClient:Arch:00016:UNDI:003000"
+    UEFI_HTTP_ARCHITECTURE = struct.pack("!H", 16)
 
     def option_end(message):
       offset = 240
@@ -114,6 +116,28 @@ data:
         return None
       return message[:end] + bytes((code, len(value))) + value + message[end:]
 
+    def synthesize_uefi_http_identity(message, client_mac):
+      # OVMF's native HTTP boot client omits the architecture and vendor-class
+      # options that NICo uses to select its x86 HTTP boot response. Limit the
+      # compatibility identity to the example's known host admin NICs and to
+      # firmware-shaped requests: no hostname, no existing identity, and a
+      # request for the root-path option used by UEFI HTTP boot.
+      parameter_request_list = option_value(message, 55)
+      if (
+        client_mac not in ADMIN_CLIENT_MACS
+        or option_value(message, 12) is not None
+        or option_value(message, 60) is not None
+        or option_value(message, 93) is not None
+        or parameter_request_list is None
+        or 17 not in parameter_request_list
+      ):
+        return message, False
+      message = append_option(message, 60, UEFI_HTTP_CLIENT_CLASS)
+      if message is None:
+        return None, False
+      message = append_option(message, 93, UEFI_HTTP_ARCHITECTURE)
+      return message, message is not None
+
     def proxy_registry(client, client_address):
       try:
         with client:
@@ -177,6 +201,19 @@ data:
         message_type = option_value(message, 53)
         metadata = metadata_by_client.setdefault(client_mac, {})
         if message_type == b"\x01":
+          # A new discovery replaces any identity cached for an earlier boot
+          # of the same NIC. This prevents the installed OS from inheriting
+          # synthetic firmware options after Scout returns to disk.
+          for code in (60, 93):
+            metadata.pop(code, None)
+          message, synthesized = synthesize_uefi_http_identity(message, client_mac)
+          if message is None:
+            continue
+          if synthesized:
+            print(
+              f"added OVMF UEFI HTTP identity for {client_mac.hex(':')}",
+              flush=True,
+            )
           for code in (60, 93):
             value = option_value(message, code)
             if value is not None:

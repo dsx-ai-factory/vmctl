@@ -41,6 +41,51 @@ fi
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
   -f "$example_dir/vm.yaml" >/dev/null
 
+dpu_pxe_urls=$(awk '
+  $1 == "NICO_PXE_URL:" {
+    getline
+    if ($1 == "value:" && $2 == "http://192.168.50.201:8080") count++
+  }
+  END { print count + 0 }
+' "$example_dir/vm.yaml")
+[[ "$dpu_pxe_urls" -eq 3 ]] || {
+  printf 'all three installed DPUs must use the BMC-side PXE HTTP address\n' >&2
+  exit 1
+}
+dpu_pxe_dns_addresses=$(awk '
+  $1 == "NICO_PXE_DNS_ADDRESS:" {
+    getline
+    if ($1 == "value:" && $2 == "192.168.50.201") count++
+  }
+  END { print count + 0 }
+' "$example_dir/vm.yaml")
+[[ "$dpu_pxe_dns_addresses" -eq 3 ]] || {
+  printf 'all three installed DPUs must resolve PXE on the BMC-side address\n' >&2
+  exit 1
+}
+dpu_agent_images=$(awk '
+  $1 == "NICO_DPU_AGENT_IMAGE:" {
+    getline
+    if ($1 == "value:" && $2 == "192.168.50.1:32000/nico/forge-dpu-agent:nico-local") count++
+  }
+  END { print count + 0 }
+' "$example_dir/vm.yaml")
+[[ "$dpu_agent_images" -eq 3 ]] || {
+  printf 'all three installed DPUs must pull dpu-agent through the BMC-side registry proxy\n' >&2
+  exit 1
+}
+dpu_dhcp_images=$(awk '
+  $1 == "NICO_DHCP_SERVER_IMAGE:" {
+    getline
+    if ($1 == "value:" && $2 == "192.168.50.1:32000/nico/forge-dhcp-server:nico-local") count++
+  }
+  END { print count + 0 }
+' "$example_dir/vm.yaml")
+[[ "$dpu_dhcp_images" -eq 3 ]] || {
+  printf 'all three installed DPUs must pull the DHCP server through the BMC-side registry proxy\n' >&2
+  exit 1
+}
+
 for script in \
   guest-kubectl.sh \
   configure-vpc.sh \
@@ -449,6 +494,11 @@ grep -Fq -- '--field-selector=status.phase=Failed' \
 grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/run.sh"
 grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
   "$example_dir/verify-agents.sh"
+grep -Fq 'inet 192.168.50.' "$example_dir/verify-agents.sh"
+if grep -Fq 'inet 192.168.49.' "$example_dir/verify-agents.sh"; then
+  printf 'installed DPU readiness must check the relay-selected BMC subnet\n' >&2
+  exit 1
+fi
 grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
   "$example_dir/refresh-dpu-shim.sh"
 grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/run.sh"
@@ -577,6 +627,75 @@ for number in 01 02 03; do
   fi
   printf '%s\n' "$blank_dpu_clients" | grep -Fq "020000${number}0003"
 done
+python3 - "$lab_dir/k8s/dhcp-relay.yaml" <<'PY'
+import ast
+import pathlib
+import sys
+
+manifest = pathlib.Path(sys.argv[1]).read_text()
+embedded = manifest.split("  relay.py: |\n", 1)[1].split("\n---\n", 1)[0]
+source = "\n".join(line[4:] if line.startswith("    ") else line for line in embedded.splitlines())
+tree = ast.parse(source)
+wanted_assignments = {
+    "ADMIN_CLIENT_MACS",
+    "UEFI_HTTP_CLIENT_CLASS",
+    "UEFI_HTTP_ARCHITECTURE",
+}
+wanted_functions = {
+    "option_end",
+    "option_bounds",
+    "option_value",
+    "append_option",
+    "synthesize_uefi_http_identity",
+}
+nodes = []
+for node in tree.body:
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        nodes.append(node)
+    elif isinstance(node, ast.Assign) and any(
+        isinstance(target, ast.Name) and target.id in wanted_assignments
+        for target in node.targets
+    ):
+        nodes.append(node)
+    elif isinstance(node, ast.FunctionDef) and node.name in wanted_functions:
+        nodes.append(node)
+namespace = {}
+exec(compile(ast.Module(body=nodes, type_ignores=[]), str(sys.argv[1]), "exec"), namespace)
+
+def discover(parameter_request_list, *, hostname=None, vendor_class=None):
+    message = bytearray(240)
+    message[236:240] = b"\x63\x82\x53\x63"
+    options = bytearray((53, 1, 1, 55, len(parameter_request_list)))
+    options.extend(parameter_request_list)
+    if hostname is not None:
+        options.extend((12, len(hostname)))
+        options.extend(hostname)
+    if vendor_class is not None:
+        options.extend((60, len(vendor_class)))
+        options.extend(vendor_class)
+    options.append(255)
+    return message + options
+
+synthesize = namespace["synthesize_uefi_http_identity"]
+option_value = namespace["option_value"]
+host_mac = bytes.fromhex("020000010002")
+firmware = discover(bytes((1, 3, 6, 15, 17, 80)))
+result, changed = synthesize(firmware, host_mac)
+assert changed
+assert option_value(result, 60) == b"HTTPClient:Arch:00016:UNDI:003000"
+assert option_value(result, 93) == b"\x00\x10"
+
+unchanged, changed = synthesize(result, host_mac)
+assert not changed and unchanged == result
+unchanged, changed = synthesize(firmware, bytes.fromhex("020000010003"))
+assert not changed and unchanged == firmware
+installed_os = discover(bytes((1, 3, 6, 15, 26, 119)), hostname=b"nico-local-host")
+unchanged, changed = synthesize(installed_os, host_mac)
+assert not changed and unchanged == installed_os
+identified = discover(bytes((1, 3, 6, 15, 17, 80)), vendor_class=b"PXEClient")
+unchanged, changed = synthesize(identified, host_mac)
+assert not changed and unchanged == identified
+PY
 grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
 grep -Fq 'verify-firmware.sh"' "$example_dir/test.sh"
 grep -Fq 'configure-vpc.sh"' "$example_dir/test.sh"

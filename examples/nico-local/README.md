@@ -79,9 +79,14 @@ directly.
 
 `bmc-mock` is built from the exact public `infra-controller` commit pinned by
 [`library/bmc/bmc-mock`](../../library/bmc/bmc-mock). A readable downstream
-patch makes its existing DPU firmware fields configurable. The BMC image
-defaults model BlueField BMC, UEFI, CEC, and NIC firmware versions and can be
-overridden through the corresponding Packer variables.
+patch makes its existing DPU firmware fields configurable and forwards initial
+and updated Redfish `BootOrder` state through its bounded libvirt adapter. In
+this lab that adapter can act only on the stack-declared power target and maps
+network-first order to the daemon's pending one-shot network boot. This is
+enough for NICo's discovery transition without giving a guest persistent or
+arbitrary VM control. The BMC image defaults model BlueField BMC, UEFI, CEC,
+and NIC firmware versions and can be overridden through the corresponding
+Packer variables.
 
 Generic QEMU does not emulate BlueField PFs, VFs, representors, firmware VPD,
 HBN, or an accelerated dataplane. The reusable
@@ -113,6 +118,14 @@ service supplies its source-built x86_64 iPXE URL to that HTTP client. NICo
 consumes the one-shot entry when it restarts the host after the paired DPU
 becomes ready; the next reboot returns to the installed disk.
 
+OVMF's native HTTP client does not send DHCP vendor-class or architecture
+options, although NICo uses both to choose its x86 HTTP-boot response. The
+example-local DHCP relay supplies the matching UEFI HTTP identity only for the
+three known host admin MACs when a request has the firmware root-path shape,
+has no hostname, and has no identity of its own. A later installed-OS discovery
+clears the cached firmware identity, so this compatibility rule cannot leak
+into ordinary host DHCP.
+
 The repository-built `vm daemon` owns local QEMU lifecycle. Each BMC may act
 only on its stack-declared `power_target`; the daemon derives that target from
 the calling guest's kernel-reported vsock CID. A BMC never receives a state
@@ -135,9 +148,9 @@ portless boot URL embedded in NICo's x86_64 iPXE binary.
 | Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
 | Private host links | `10.123.0.0/24` | one isolated network per DPU/host pair |
 
-The DPU image pulls from `192.168.49.250:32000`. BMCs use the relay's
-`192.168.50.1:32000` TCP endpoint, which forwards to that same image-owned
-registry without routing the two lab subnets on the host. NICo PXE serves the
+Installed DPUs and BMCs use the relay's `192.168.50.1:32000` TCP endpoint,
+which forwards to the control-plane registry at `192.168.49.250:32000`
+without routing the two lab subnets on the host. NICo PXE serves the
 behavioral disk chain and ARM64 qcow-imager from direct Multus addresses.
 
 This is the example's default address plan, not an image-level contract. The

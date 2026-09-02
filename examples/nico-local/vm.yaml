@@ -79,15 +79,15 @@ vms:
       NICO_NTP_DNS_ADDRESSES:
         value: 192.168.49.203,192.168.49.204,192.168.49.205
       NICO_PXE_URL:
-        value: http://192.168.49.201:8080
+        value: http://192.168.50.201:8080
       NICO_PXE_DNS_ADDRESS:
-        value: 192.168.49.201
+        value: 192.168.50.201
       NICO_DNS_ADDRESSES:
         value: 192.168.49.222
       NICO_DPU_AGENT_IMAGE:
-        value: 192.168.49.250:32000/nico/forge-dpu-agent:nico-local
+        value: 192.168.50.1:32000/nico/forge-dpu-agent:nico-local
       NICO_DHCP_SERVER_IMAGE:
-        value: 192.168.49.250:32000/nico/forge-dhcp-server:nico-local
+        value: 192.168.50.1:32000/nico/forge-dhcp-server:nico-local
       NICO_LOCAL_PXE_DPU_ORIGIN:
         value: http://192.168.50.201:8080
 
@@ -108,7 +108,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm3
+        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm5
 
   nico-local-dpu-bmc-1:
     image: nico-local/bmc
@@ -127,7 +127,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm3
+        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm5
 
   nico-local-host-2:
     image: nico-local/host
@@ -183,15 +183,15 @@ vms:
       NICO_NTP_DNS_ADDRESSES:
         value: 192.168.49.203,192.168.49.204,192.168.49.205
       NICO_PXE_URL:
-        value: http://192.168.49.201:8080
+        value: http://192.168.50.201:8080
       NICO_PXE_DNS_ADDRESS:
-        value: 192.168.49.201
+        value: 192.168.50.201
       NICO_DNS_ADDRESSES:
         value: 192.168.49.222
       NICO_DPU_AGENT_IMAGE:
-        value: 192.168.49.250:32000/nico/forge-dpu-agent:nico-local
+        value: 192.168.50.1:32000/nico/forge-dpu-agent:nico-local
       NICO_DHCP_SERVER_IMAGE:
-        value: 192.168.49.250:32000/nico/forge-dhcp-server:nico-local
+        value: 192.168.50.1:32000/nico/forge-dhcp-server:nico-local
       NICO_LOCAL_PXE_DPU_ORIGIN:
         value: http://192.168.50.201:8080
 
@@ -212,7 +212,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm3
+        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm5
 
   nico-local-dpu-bmc-2:
     image: nico-local/bmc
@@ -231,7 +231,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm3
+        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm5
 
   nico-local-host-3:
     image: nico-local/host
@@ -287,15 +287,15 @@ vms:
       NICO_NTP_DNS_ADDRESSES:
         value: 192.168.49.203,192.168.49.204,192.168.49.205
       NICO_PXE_URL:
-        value: http://192.168.49.201:8080
+        value: http://192.168.50.201:8080
       NICO_PXE_DNS_ADDRESS:
-        value: 192.168.49.201
+        value: 192.168.50.201
       NICO_DNS_ADDRESSES:
         value: 192.168.49.222
       NICO_DPU_AGENT_IMAGE:
-        value: 192.168.49.250:32000/nico/forge-dpu-agent:nico-local
+        value: 192.168.50.1:32000/nico/forge-dpu-agent:nico-local
       NICO_DHCP_SERVER_IMAGE:
-        value: 192.168.49.250:32000/nico/forge-dhcp-server:nico-local
+        value: 192.168.50.1:32000/nico/forge-dhcp-server:nico-local
       NICO_LOCAL_PXE_DPU_ORIGIN:
         value: http://192.168.50.201:8080
 
@@ -316,7 +316,7 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm3
+        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm5
 
   nico-local-dpu-bmc-3:
     image: nico-local/bmc
@@ -335,4 +335,4 @@ vms:
       BMC_DPU_COUNT:
         value: "1"
       BMC_MOCK_IMAGE:
-        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm3
+        value: 192.168.50.1:32000/nico/bmc-mock:nico-local-cefabca687c5-vm5

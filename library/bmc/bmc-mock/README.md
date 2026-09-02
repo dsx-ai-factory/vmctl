@@ -15,8 +15,9 @@ used by the reusable BMC image:
   revision used to invalidate patched image tags.
 - [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) is the
   complete readable source change. It adds four generated-machine CLI options,
-  keeps the generated host and DPU firmware views aligned, and includes focused
-  inventory regressions.
+  keeps the generated host and DPU firmware views aligned, synchronizes
+  persistent Redfish boot order with the bounded libvirt backend, and includes
+  focused regressions for both behaviors.
 - [`image-reference.sh`](image-reference.sh) derives the only default example
   tag from the upstream commit and downstream patch revision.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
@@ -25,8 +26,11 @@ used by the reusable BMC image:
 
 The pinned upstream source can be read directly at
 [`cefabca687c50384d52161eea744349b947fb7ba`](https://github.com/NVIDIA/infra-controller/tree/cefabca687c50384d52161eea744349b947fb7ba/crates/bmc-mock).
-The patch uses `DpuFirmwareVersions`, which already exists in upstream
-`bmc-mock`; it does not replace the simulator or alter its libvirt backend.
+The firmware portion uses `DpuFirmwareVersions`, which already exists in
+upstream `bmc-mock`. The boot-order portion closes a gap in the existing
+libvirt backend: initial and patched persistent `BootOrder` selections now
+reach the configured `virsh` adapter, and disabling a temporary boot override
+restores that persistent selection.
 
 The added options are:
 
