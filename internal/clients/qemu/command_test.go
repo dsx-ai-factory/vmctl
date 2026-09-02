@@ -130,6 +130,33 @@ func TestCommandUsesStrictIndexedNetworkBootForARM(t *testing.T) {
 	}
 }
 
+func TestCommandUsesStrictIndexedNetworkBootForX86(t *testing.T) {
+	request := StartRequest{
+		Name: "host", Architecture: "x86_64", CPUs: 4, MemoryMiB: 4096,
+		DiskPath: "/images/host.qcow2", BootOnceNetwork: true,
+		NICs: []NIC{{Slot: 0, DeviceID: "nic-device-0", NetdevID: "nic-netdev-0", Tap: "vmthost"}},
+	}
+	_, args, err := commandForHost(request, Runtime{}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"-drive file=/images/host.qcow2,if=none,id=vm-root-disk,format=qcow2",
+		"virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=2",
+		"virtio-net-pci,id=nic-device-0,bus=nic-slot-0,addr=0x0,netdev=nic-netdev-0,bootindex=1",
+		"-boot strict=on",
+		"-S",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("x86 QEMU args missing %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "once=n,order=cn") {
+		t.Fatalf("x86 QEMU args contain legacy boot device list: %s", joined)
+	}
+}
+
 func TestCommandUsesStrictDiskOnlyBootForARM(t *testing.T) {
 	request := StartRequest{
 		Name: "dpu", Architecture: "aarch64", CPUs: 4, MemoryMiB: 4096,
@@ -150,6 +177,30 @@ func TestCommandUsesStrictDiskOnlyBootForARM(t *testing.T) {
 	}
 	if strings.Contains(joined, "bootindex=2") || strings.Contains(joined, "netdev=l2,bootindex=") || strings.Contains(joined, " -S") {
 		t.Fatalf("disk-only ARM QEMU args prioritize the network: %s", joined)
+	}
+}
+
+func TestCommandUsesStrictDiskOnlyBootForX86(t *testing.T) {
+	request := StartRequest{
+		Name: "host", Architecture: "x86_64", CPUs: 4, MemoryMiB: 4096,
+		DiskPath: "/images/host.qcow2",
+		NICs:     []NIC{{Slot: 0, DeviceID: "nic-device-0", NetdevID: "nic-netdev-0", Tap: "vmthost"}},
+	}
+	_, args, err := commandForHost(request, Runtime{}, "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"virtio-blk-pci,id=vm-root-device,drive=vm-root-disk,bootindex=1",
+		"-boot strict=on",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("x86 QEMU args missing %q: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "bootindex=2") || strings.Contains(joined, "netdev=nic-netdev-0,bootindex=") || strings.Contains(joined, " -S") {
+		t.Fatalf("disk-only x86 QEMU args prioritize the network: %s", joined)
 	}
 }
 

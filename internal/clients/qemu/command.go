@@ -128,10 +128,13 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.Firmware != "" {
 		args = append(args, "-bios", request.Firmware)
 	}
+	networkBootDeviceID, networkBootAssigned := oneShotNetworkBootDevice(request, hostArchitecture)
+	indexedNetworkBoot := request.BootOnceNetwork && networkBootAssigned
+	indexedDiskBoot := request.DiskPath != "" && (guestISA == architecture.AArch64 || guestISA == architecture.X86_64)
 	if request.DiskPath != "" {
-		if guestISA == architecture.AArch64 {
+		if indexedDiskBoot {
 			bootIndex := 1
-			if request.BootOnceNetwork {
+			if indexedNetworkBoot {
 				bootIndex = 2
 			}
 			args = append(args,
@@ -144,12 +147,12 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 	if request.ConfigDrivePath != "" {
 		args = append(args, "-drive", "file="+request.ConfigDrivePath+",if=virtio,format=raw,readonly=on")
 	}
-	if request.BootOnceNetwork && guestISA == architecture.X86_64 {
-		args = append(args, "-boot", "once=n,order=cn")
-	} else if guestISA == architecture.AArch64 && request.DiskPath != "" {
+	if indexedDiskBoot {
 		// AAVMF consumes per-device boot indexes. Strict mode prevents an
 		// unbootable blank disk from falling through to an attached NIC before
-		// its BMC has explicitly armed a network boot.
+		// its BMC has explicitly armed a network boot. OVMF requires the same
+		// explicit disk priority after a one-shot network boot, and it also honors
+		// indexed PCI devices more reliably than QEMU's legacy -boot letters.
 		args = append(args, "-boot", "strict=on")
 	}
 	if request.VsockCID >= 3 {
@@ -180,7 +183,7 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		nicModel = "virtio-net-pci"
 	}
 	nextFD := 3
-	networkBootAssigned := false
+	indexedNetworkBootAssigned := false
 	for index, nic := range request.NICs {
 		if nic.Tap == "" {
 			continue
@@ -203,9 +206,12 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 		if nic.MAC != "" {
 			device += ",mac=" + nic.MAC
 		}
-		if request.BootOnceNetwork && guestISA == architecture.AArch64 && !networkBootAssigned {
-			device += ",id=" + oneShotNetworkBootDeviceID + ",bootindex=1"
-			networkBootAssigned = true
+		if indexedNetworkBoot && !indexedNetworkBootAssigned {
+			if !supportsNetworkHotplugForHost(request, hostArchitecture) {
+				device += ",id=" + networkBootDeviceID
+			}
+			device += ",bootindex=1"
+			indexedNetworkBootAssigned = true
 		}
 		tapBackend := "tap,id=" + backendID + ",ifname=" + nic.Tap + ",script=no,downscript=no"
 		if nic.File != nil {
@@ -220,13 +226,13 @@ func commandForHostKVM(request StartRequest, qemuRuntime Runtime, hostArchitectu
 			usernet += fmt.Sprintf(",hostfwd=%s:%s:%d-:%d", publication.Protocol, publication.ListenAddress, publication.HostPort, publication.GuestPort)
 		}
 		device := nicModel + ",addr=" + pciAddress(len(request.NICs)) + ",netdev=egress"
-		if request.BootOnceNetwork && guestISA == architecture.AArch64 && !networkBootAssigned {
-			device += ",id=" + oneShotNetworkBootDeviceID + ",bootindex=1"
-			networkBootAssigned = true
+		if indexedNetworkBoot && !indexedNetworkBootAssigned {
+			device += ",id=" + networkBootDeviceID + ",bootindex=1"
+			indexedNetworkBootAssigned = true
 		}
 		args = append(args, "-netdev", usernet, "-device", device)
 	}
-	if request.BootOnceNetwork && guestISA == architecture.AArch64 && request.DiskPath != "" && networkBootAssigned {
+	if indexedNetworkBoot && request.DiskPath != "" && indexedNetworkBootAssigned {
 		// QEMU snapshots the indexed device list into fw_cfg during its
 		// initial reset. Keep the CPUs paused until Start removes the NIC's
 		// runtime index; the snapshot boots from network now, while the next
@@ -240,16 +246,28 @@ func needsOneShotNetworkBootDisarm(request StartRequest, hostArchitecture string
 	if !request.BootOnceNetwork || request.DiskPath == "" {
 		return false
 	}
-	guestISA, err := architecture.Resolve(request.Architecture, hostArchitecture)
-	if err != nil || guestISA != architecture.AArch64 {
-		return false
-	}
+	_, assigned := oneShotNetworkBootDevice(request, hostArchitecture)
+	return assigned
+}
+
+func oneShotNetworkBootDevice(request StartRequest, hostArchitecture string) (string, bool) {
+	hotplug := supportsNetworkHotplugForHost(request, hostArchitecture)
 	for _, nic := range request.NICs {
-		if nic.Tap != "" {
-			return true
+		if nic.Tap == "" {
+			continue
 		}
+		if !hotplug {
+			return oneShotNetworkBootDeviceID, true
+		}
+		if nic.DeviceID != "" {
+			return nic.DeviceID, true
+		}
+		return "nic-device-" + strconv.Itoa(nic.Slot), true
 	}
-	return request.AllowEgress
+	if request.AllowEgress {
+		return oneShotNetworkBootDeviceID, true
+	}
+	return "", false
 }
 
 func kvmProbeForRequest(request StartRequest, hostArchitecture string) (probe, required bool, returnErr error) {
