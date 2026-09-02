@@ -8,7 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 This example builds and runs a self-contained NICo development lab with one
 control-plane VM and three modeled systems. Each system contains an x86_64
 host, an arm64 DPU, a host BMC, and a DPU BMC, for 13 VMs in total. Private
-host/DPU links prevent a host from bypassing its paired DPU.
+host/DPU links prevent a host from bypassing its paired DPU. One runtime stack
+file, [`vm.yaml`](vm.yaml), declares the control plane and all twelve target
+machines.
 
 The example is an end-to-end behavioral test of NICo orchestration, DPU
 discovery and enrollment, Redfish power control, and control-plane restart
@@ -166,8 +168,43 @@ control plane renders NICo's site values, updates the MetalLB pools, and then
 uses the same values for Multus, DHCP relay, DNS, PXE, and registry endpoints.
 The DPU, BMC, host, and ARM disk-imager images also require their addresses and
 origins from that runtime environment. To relocate the lab, update the values
-in `control-plane.vm.yaml`, `nico-bootstrap.vm.yaml`, and `vm.yaml` together;
-the image build does not need topology-specific edits.
+in `nico-bootstrap.vm.yaml` and `vm.yaml` together; the image build does not
+need topology-specific edits.
+
+## Preparation and enrollment
+
+The workflow has an explicit boundary between creating the lab and allowing
+NICo to discover it. This prevents Site Explorer from finding a machine before
+its Expected Machine record exists.
+
+```sh
+./examples/nico-local/prepare.sh
+```
+
+Preparation builds the images, starts the complete stack, waits for the
+control plane, and uses the host-published REST API to register all three
+Expected Machines. The target VMs are running at this point, but NICo has not
+yet been attached to their networks.
+
+```sh
+./examples/nico-local/enroll.sh
+```
+
+Enrollment publishes the DPU image, attaches NICo to the lab networks, seeds
+the disposable credentials, and starts discovery. The original full workflow
+remains available through `run.sh`, which performs both phases in order.
+
+The stack publishes these loopback-only host endpoints:
+
+| Host endpoint | Service |
+|---|---|
+| `https://nico-api.nico-local.test:18443/admin/` | NICo Core administration UI |
+| `http://127.0.0.1:18388/` | NICo REST API |
+| `http://127.0.0.1:18082/` | Keycloak |
+| `http://127.0.0.1:18088/` | Temporal UI |
+
+The Core certificate is issued for `nico-api.nico-local.test`. Resolve that
+name to `127.0.0.1` locally when opening the Core UI.
 
 ## Security boundary
 
@@ -230,8 +267,9 @@ The acceptance path verifies:
   SAN leakage; and
 - DPU-agent recovery after the control-plane restart.
 
-VPC API calls execute inside the control-plane VM against its ClusterIP; the
-host does not export or route the lab networks.
+VPC API calls execute inside the control-plane VM against its ClusterIP. The
+REST and UI publications are loopback listeners; the host still does not export
+or route the lab networks.
 
 Successful tests tear down the disposable lab. Set `NICO_LOCAL_KEEP=true` to
 retain it. Set `NICO_LOCAL_REUSE_IMAGES=true` while diagnosing an already-built

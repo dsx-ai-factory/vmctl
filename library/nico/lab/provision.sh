@@ -74,17 +74,20 @@ install -m 0755 /tmp/nico-local-detach \
   /usr/share/nico-local/detach-nico.sh
 install -m 0755 /tmp/nico-local-seed-credentials \
   /usr/share/nico-local/seed-credentials.sh
-install -m 0755 /tmp/nico-local-provision \
-  /usr/share/nico-local/provision.sh
 install -m 0755 /tmp/nico-local-provision-lab \
   /usr/share/nico-local/provision-lab.sh
 install -m 0755 /tmp/nico-local-publish-site-root \
   /usr/share/nico-local/publish-site-root.sh
-install -m 0755 /tmp/nico-local-wait-rest-api \
-  /usr/share/nico-local/wait-rest-api.sh
+install -m 0755 /tmp/nico-local-check-published-services \
+  /usr/local/libexec/nico-local-check-published-services
 install -m 0644 /tmp/nico-local-networks.yaml \
   /usr/share/nico-local/k8s/networks.yaml
 install -m 0644 /tmp/nico-local-dhcp-relay.yaml \
   /usr/share/nico-local/k8s/dhcp-relay.yaml
 install -m 0644 /tmp/nico-local-pxe-patch.json \
   /usr/share/nico-local/k8s/pxe-patch.json
+install -m 0644 /tmp/nico-local-external-services.yaml \
+  /usr/share/nico-local/k8s/external-services.yaml
+
+/snap/bin/microk8s kubectl apply \
+  -f /usr/share/nico-local/k8s/external-services.yaml >/dev/null

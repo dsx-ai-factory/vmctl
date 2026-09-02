@@ -11,6 +11,7 @@ cloud-init status --wait
   deployment/nico-api -n nico-system --timeout=15m
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-rest-api -n nico-rest --timeout=15m
+/usr/local/libexec/nico-local-check-published-services
 
 /usr/local/libexec/nico-local-build-pxe-artifacts
 

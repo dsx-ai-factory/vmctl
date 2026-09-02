@@ -127,11 +127,6 @@ build {
   }
 
   provisioner "file" {
-    source      = "configure-example.sh"
-    destination = "/tmp/nico-local-provision"
-  }
-
-  provisioner "file" {
     source      = "provision-lab.sh"
     destination = "/tmp/nico-local-provision-lab"
   }
@@ -139,11 +134,6 @@ build {
   provisioner "file" {
     source      = "publish-site-root.sh"
     destination = "/tmp/nico-local-publish-site-root"
-  }
-
-  provisioner "file" {
-    source      = "wait-rest-api.sh"
-    destination = "/tmp/nico-local-wait-rest-api"
   }
 
   provisioner "file" {
@@ -159,6 +149,16 @@ build {
   provisioner "file" {
     source      = "k8s/pxe-patch.json"
     destination = "/tmp/nico-local-pxe-patch.json"
+  }
+
+  provisioner "file" {
+    source      = "k8s/external-services.yaml"
+    destination = "/tmp/nico-local-external-services.yaml"
+  }
+
+  provisioner "file" {
+    source      = "check-published-services.sh"
+    destination = "/tmp/nico-local-check-published-services"
   }
 
   provisioner "file" {
@@ -200,7 +200,7 @@ build {
       "vm.cpus"       = "8"
       "vm.memory_mib" = "16384"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null"], attempts = 100, interval = "20s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null; sudo /usr/local/libexec/nico-local-check-published-services >/dev/null"], attempts = 100, interval = "20s" } })
     }
   }
 }

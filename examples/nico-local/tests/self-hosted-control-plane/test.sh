@@ -35,8 +35,6 @@ if ! vm_binary=$(command -v "$vm_binary"); then
 fi
 
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
-  -f "$example_dir/control-plane.vm.yaml" >/dev/null
-"$vm_binary" --state-dir "$repo_root/.state" stack validate \
   -f "$example_dir/nico-bootstrap.vm.yaml" >/dev/null
 "$vm_binary" --state-dir "$repo_root/.state" stack validate \
   -f "$example_dir/vm.yaml" >/dev/null
@@ -86,7 +84,7 @@ dpu_dhcp_images=$(awk '
   exit 1
 }
 
-for stack in control-plane.vm.yaml nico-bootstrap.vm.yaml; do
+for stack in vm.yaml nico-bootstrap.vm.yaml; do
   site_fabric_prefix=$(awk '
     $1 == "NICO_SITE_FABRIC_PREFIX:" {
       getline
@@ -105,6 +103,8 @@ grep -Fq 'SITE_IP_PREFIX=${NICO_LOCAL_SITE_IP_PREFIX:-10.123.0.8}' \
 for script in \
   guest-kubectl.sh \
   configure-vpc.sh \
+  prepare.sh \
+  enroll.sh \
   run.sh \
   test.sh \
   get-token.sh \
@@ -166,7 +166,7 @@ for script in \
   bash -n "$script"
 done
 
-for script in run.sh; do
+for script in prepare.sh enroll.sh run.sh; do
   [[ -x "$example_dir/$script" ]] || {
     printf 'NICo-local entrypoint is not executable: %s\n' "$example_dir/$script" >&2
     exit 1
@@ -332,13 +332,72 @@ grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
   "$lab_dir/finalize.sh"
 grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
   "$lab_dir/finalize.sh"
-grep -Fq 'rollout restart \' "$lab_dir/provision-lab.sh"
-grep -Fq 'deployment/nico-rest-api -n nico-rest >/dev/null' \
-  "$lab_dir/provision-lab.sh"
-grep -Fq 'deployment/nico-rest-api -n nico-rest --timeout=15m' \
-  "$lab_dir/provision-lab.sh"
-grep -Fq '"$assets/wait-rest-api.sh"' "$lab_dir/provision-lab.sh"
-grep -Fq '/usr/share/nico-local/wait-rest-api.sh' "$lab_dir/provision.sh"
+grep -Fq '"$assets/attach-nico.sh"' "$lab_dir/provision-lab.sh"
+grep -Fq '"$assets/publish-site-root.sh"' "$lab_dir/provision-lab.sh"
+grep -Fq '"$assets/seed-credentials.sh"' "$lab_dir/provision-lab.sh"
+if grep -Eq 'expected-machine|wait-rest-api|rollout restart' \
+    "$lab_dir/provision-lab.sh"; then
+  printf 'guest enrollment must not register Expected Machines or own REST readiness\n' >&2
+  exit 1
+fi
+grep -Fq '/tmp/nico-local-external-services.yaml' "$lab_dir/provision.sh"
+grep -Fq '/usr/local/libexec/nico-local-check-published-services' \
+  "$lab_dir/finalize.sh"
+grep -Fq 'nodePort: 30443' "$lab_dir/k8s/external-services.yaml"
+grep -Fq 'nodePort: 30082' "$lab_dir/k8s/external-services.yaml"
+grep -Fq 'nico-rest-api 30388' "$lab_dir/check-published-services.sh"
+grep -Fq 'temporal-web 30233' "$lab_dir/check-published-services.sh"
+
+published_service_test_dir=$(mktemp -d)
+cleanup_published_service_test() {
+  rm -rf -- "$published_service_test_dir"
+}
+trap cleanup_published_service_test EXIT
+cat >"$published_service_test_dir/kubectl" <<'EOF'
+#!/bin/sh
+set -eu
+test "$1" = --kubeconfig
+shift 2
+if [ "$1" = rollout ]; then
+  test "$2" = status
+  test "$3" = deployment/keycloak
+  exit 0
+fi
+test "$1" = get
+test "$2" = service
+case "$3" in
+  nico-local-nico-api-nodeport) printf 30443 ;;
+  nico-rest-api) printf 30388 ;;
+  keycloak-nodeport) printf 30082 ;;
+  temporal-web) printf 30233 ;;
+  *) exit 2 ;;
+esac
+EOF
+cat >"$published_service_test_dir/curl" <<'EOF'
+#!/bin/sh
+set -eu
+for argument in "$@"; do
+  url=$argument
+done
+case "$url" in
+  https://127.0.0.1:30443/admin/) printf 401 ;;
+  http://127.0.0.1:30388/*) printf 401 ;;
+  http://127.0.0.1:30082/*) printf 200 ;;
+  http://127.0.0.1:30233/) printf 200 ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$published_service_test_dir/kubectl" \
+  "$published_service_test_dir/curl"
+published_service_output=$(
+  KUBECTL_BIN="$published_service_test_dir/kubectl" \
+  KUBECONFIG="$published_service_test_dir/kubeconfig" \
+  CURL_BIN="$published_service_test_dir/curl" \
+    "$lab_dir/check-published-services.sh"
+)
+[[ "$published_service_output" == 'NICo-local published services are ready' ]]
+cleanup_published_service_test
+trap - EXIT
 
 readiness_test_dir=$(mktemp -d)
 cleanup_readiness_test() {
@@ -437,7 +496,7 @@ for assignment in \
   'NICO_SITE_ADMIN_PREFIX:' \
   'NICO_SITE_PXE_VIP:' \
   'NICO_LOCAL_PXE_BMC_BOOT_URL:'; do
-  grep -Fq "$assignment" "$example_dir/control-plane.vm.yaml"
+  grep -Fq "$assignment" "$example_dir/vm.yaml"
 done
 grep -Fq ': "${NICO_ADMIN_MAC:?NICO_ADMIN_MAC is required}"' \
   "$nico_dir/configure-runtime.sh"
@@ -468,12 +527,25 @@ for image_file in "$deps_recipe" "$images_recipe" "$nico_recipe" "$lab_recipe"; 
   grep -Fq 'cpu_model            = "max"' "$image_file"
 done
 
-grep -Fq 'image: nico-local/control-plane:latest' "$example_dir/control-plane.vm.yaml"
+grep -Fq 'image: nico-local/control-plane:latest' "$example_dir/vm.yaml"
 grep -Fq 'image: library/nico:latest' "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
 test "$(grep -Fc 'image: nico-local/host' "$example_dir/vm.yaml")" -eq 3
 test "$(grep -Fc 'nic_model: virtio-net-pci' "$example_dir/vm.yaml")" -eq 6
+test "$(grep -Fc 'depends_on: [nico-local-nico]' "$example_dir/vm.yaml")" -eq 6
+test ! -e "$example_dir/control-plane.vm.yaml"
+for publication in \
+  'host_port: 18443' \
+  'guest_port: 30443' \
+  'host_port: 18388' \
+  'guest_port: 30388' \
+  'host_port: 18082' \
+  'guest_port: 30082' \
+  'host_port: 18088' \
+  'guest_port: 30233'; do
+  grep -Fq "$publication" "$example_dir/vm.yaml"
+done
 if grep -Fq 'romfile=' "$example_dir/vm.yaml"; then
   printf 'NICo-local overrides the native OVMF virtio network boot ROM\n' >&2
   exit 1
@@ -509,7 +581,7 @@ grep -Fq -- '--arg fabric "$NICO_LOCAL_API_FABRIC_ADDRESS"' \
   "$lab_dir/attach-nico.sh"
 grep -Fq -- '--field-selector=status.phase=Failed' \
   "$lab_dir/attach-nico.sh"
-grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/run.sh"
+grep -Fq 'sudo cat /usr/share/nico/forge-scout' "$example_dir/prepare.sh"
 grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
   "$example_dir/verify-agents.sh"
 grep -Fq 'inet 192.168.50.' "$example_dir/verify-agents.sh"
@@ -519,30 +591,44 @@ if grep -Fq 'inet 192.168.49.' "$example_dir/verify-agents.sh"; then
 fi
 grep -Fq 'sudo -n test -x /opt/forge/forge-scout' \
   "$example_dir/refresh-dpu-shim.sh"
-grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/run.sh"
-grep -Fq 'library/nico-deps' "$example_dir/run.sh"
-grep -Fq 'library/nico-images' "$example_dir/run.sh"
-grep -Fq 'PKR_VAR_nico_version="$nico_version" \' "$example_dir/run.sh"
-grep -Fq 'default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT' "$example_dir/run.sh"
-grep -Fq 'library/nico' "$example_dir/run.sh"
-grep -Fq '"$VM_BIN" setup' "$example_dir/run.sh"
-if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/run.sh" ||
-   grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" list -q' "$example_dir/run.sh"; then
+grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/enroll.sh"
+grep -Fq 'library/nico-deps' "$example_dir/prepare.sh"
+grep -Fq 'library/nico-images' "$example_dir/prepare.sh"
+grep -Fq 'PKR_VAR_nico_version="$nico_version" \' "$example_dir/prepare.sh"
+grep -Fq 'default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT' "$example_dir/prepare.sh"
+grep -Fq 'library/nico' "$example_dir/prepare.sh"
+grep -Fq '"$VM_BIN" setup' "$example_dir/prepare.sh"
+if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/prepare.sh" ||
+   grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" list -q' "$example_dir/prepare.sh"; then
   printf 'NICo-local must rely on the vm setup daemon-readiness contract\n' >&2
   exit 1
 fi
-grep -Fq '"$repo_root/library/bmc/build-inputs.sh"' "$example_dir/run.sh"
-grep -Fq '"$repo_root/library/dpu/build-inputs.sh"' "$example_dir/run.sh"
-grep -Fq 'image export --flatten \' "$example_dir/run.sh"
-grep -Fq 'nico-local/dpu-os --output - |' "$example_dir/run.sh"
+grep -Fq '"$repo_root/library/bmc/build-inputs.sh"' "$example_dir/prepare.sh"
+grep -Fq '"$repo_root/library/dpu/build-inputs.sh"' "$example_dir/prepare.sh"
+grep -Fq 'image export --flatten \' "$example_dir/enroll.sh"
+grep -Fq 'nico-local/dpu-os --output - |' "$example_dir/enroll.sh"
 grep -Fq 'sudo /usr/local/libexec/nico-local-publish-dpu-image -' \
-  "$example_dir/run.sh"
+  "$example_dir/enroll.sh"
 grep -Fq -- '-t nico-local/control-plane:latest "$repo_root/library/nico/lab"' \
-  "$example_dir/run.sh"
-if rg_matches -n 'dpu_export|PKR_VAR_nico_dpu_image' "$example_dir/run.sh"; then
+  "$example_dir/prepare.sh"
+if rg_matches -n 'dpu_export|PKR_VAR_nico_dpu_image' \
+    "$example_dir/prepare.sh" "$example_dir/enroll.sh"; then
   printf 'NICo-local still stages the DPU payload through a host temporary file\n' >&2
   exit 1
 fi
+grep -Fq '"$example_dir/prepare.sh" "$@"' "$example_dir/run.sh"
+grep -Fq '"$example_dir/enroll.sh"' "$example_dir/run.sh"
+grep -Fq 'stack up -f "$example_dir/vm.yaml"' "$example_dir/prepare.sh"
+grep -Fq 'NICO_REST_URL=http://127.0.0.1:18388/v2/org/ncx/nico' \
+  "$example_dir/prepare.sh"
+test "$(grep -Fc '"$repo_root/library/nico/lab/configure-example.sh"' \
+  "$example_dir/prepare.sh")" -eq 1
+grep -Fq 'api POST /expected-machine' "$lab_dir/configure-example.sh"
+stack_up_line=$(grep -Fn 'stack up -f "$example_dir/vm.yaml"' \
+  "$example_dir/prepare.sh" | cut -d: -f1)
+expected_machine_line=$(grep -Fn '"$repo_root/library/nico/lab/configure-example.sh"' \
+  "$example_dir/prepare.sh" | cut -d: -f1)
+test "$stack_up_line" -lt "$expected_machine_line"
 
 if rg -n 'bmc-mock:nico-local(["[:space:]]|$)' \
     "$example_dir" "$lab_dir"; then
@@ -772,40 +858,43 @@ grep -Fq '"mountPath":"/forge-boot-artifacts","$patch":"delete"' \
   "$lab_dir/detach-nico.sh"
 grep -Fq '{"name":"nico-local-pxe-http-80","$patch":"delete"}' \
   "$lab_dir/detach-nico.sh"
-grep -Fq 'control-plane.vm.yaml' "$example_dir/down.sh"
+if grep -Fq 'control-plane.vm.yaml' "$example_dir/down.sh"; then
+  printf 'NICo-local teardown still references the retired split runtime stack\n' >&2
+  exit 1
+fi
+grep -Fq 'stack down --force --remove-orphans -f "$example_dir/vm.yaml"' \
+  "$example_dir/down.sh"
 grep -Fq 'nico-bootstrap.vm.yaml' "$example_dir/down.sh"
 grep -Fq 'shell "$machine" -- \' "$example_dir/get-token.sh"
-for script in "$lab_dir/provision-lab.sh" "$example_dir/get-token.sh"; do
-  grep -Fq -- '--resolve "$keycloak_hostname:8082:$keycloak_ip"' \
-    "$script"
-  grep -Fq 'http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token' \
-    "$script"
-done
+grep -Fq -- '--resolve "$keycloak_hostname:8082:$keycloak_ip"' \
+  "$example_dir/get-token.sh"
+grep -Fq 'http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token' \
+  "$example_dir/get-token.sh"
 
 if grep -Eq '(^|[[:space:]])helm([[:space:]]|$)|/snap/microk8s/current/kubectl' \
-    "$example_dir/run.sh"; then
+    "$example_dir/prepare.sh" "$example_dir/enroll.sh"; then
   printf 'NICo-local orchestration must not invoke host Helm or kubectl\n' >&2
   exit 1
 fi
-if grep -Fq '/path/to/infra-controller' "$example_dir/run.sh"; then
+if grep -Fq '/path/to/infra-controller' "$example_dir/prepare.sh"; then
   printf 'NICo-local orchestration must not accept host NICo source\n' >&2
   exit 1
 fi
 
-if invalid_version_output=$("$example_dir/run.sh" invalid/version 2>&1); then
+if invalid_version_output=$("$example_dir/prepare.sh" invalid/version 2>&1); then
   printf 'NICo-local accepted an invalid NICo version\n' >&2
   exit 1
 fi
 [[ "$invalid_version_output" == \
   'NICo version must be a tag name or full lowercase commit SHA' ]]
 if reuse_version_output=$(NICO_LOCAL_REUSE_IMAGES=true \
-    "$example_dir/run.sh" v2.0.2 2>&1); then
+    "$example_dir/prepare.sh" v2.0.2 2>&1); then
   printf 'NICo-local silently ignored a version while reusing images\n' >&2
   exit 1
 fi
 [[ "$reuse_version_output" == \
   'an explicit NICo version cannot be used with NICO_LOCAL_REUSE_IMAGES=true' ]]
-if grep -Fq 'docker ' "$example_dir/run.sh"; then
+if grep -Fq 'docker ' "$example_dir/prepare.sh"; then
   printf 'NICo-local orchestration must not invoke host Docker\n' >&2
   exit 1
 fi

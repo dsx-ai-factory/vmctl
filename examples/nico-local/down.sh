@@ -20,6 +20,4 @@ if "$VM_BIN" --state-dir "$STATE_DIR" shell nico-local-nico -- \
 fi
 "$VM_BIN" --state-dir "$STATE_DIR" stack down --force --remove-orphans -f "$example_dir/vm.yaml"
 "$VM_BIN" --state-dir "$STATE_DIR" stack down --force --remove-orphans \
-  -f "$example_dir/control-plane.vm.yaml"
-"$VM_BIN" --state-dir "$STATE_DIR" stack down --force --remove-orphans \
   -f "$example_dir/nico-bootstrap.vm.yaml"
