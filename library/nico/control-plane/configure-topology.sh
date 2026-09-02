@@ -12,6 +12,21 @@ source_dir=${VM_NICO_SOURCE_DIR:-/opt/nico}
 runtime_dir=${VM_NICO_TOPOLOGY_RUNTIME_DIR:-/run/vm-nico-topology}
 image_registry_file=${VM_NICO_IMAGE_REGISTRY_FILE:-/usr/share/nico/image-registry}
 image_tag_file=${VM_NICO_IMAGE_TAG_FILE:-/usr/share/nico/image-tag}
+helm_upgrade_attempts=${VM_NICO_HELM_UPGRADE_ATTEMPTS:-3}
+helm_upgrade_retry_seconds=${VM_NICO_HELM_UPGRADE_RETRY_SECONDS:-5}
+
+case "$helm_upgrade_attempts" in
+  ''|*[!0-9]*|0)
+    echo "VM_NICO_HELM_UPGRADE_ATTEMPTS must be a positive integer" >&2
+    exit 1
+    ;;
+esac
+case "$helm_upgrade_retry_seconds" in
+  ''|*[!0-9]*)
+    echo "VM_NICO_HELM_UPGRADE_RETRY_SECONDS must be a non-negative integer" >&2
+    exit 1
+    ;;
+esac
 
 set -a
 . "$environment_file"
@@ -44,15 +59,27 @@ sed \
 
 "$microk8s" status --wait-ready >/dev/null
 "$microk8s" kubectl apply -f "$metallb" >/dev/null
-(
-  cd "$source_dir"
-  "$microk8s" helm3 upgrade nico ./helm \
-    --namespace nico-system \
-    -f "$values" \
-    --set-string "global.image.repository=$image_registry/nvmetal-carbide" \
-    --set-string "global.image.tag=$image_tag" \
-    --timeout 600s
-)
+helm_upgrade_attempt=1
+while :; do
+  if (
+    cd "$source_dir"
+    "$microk8s" helm3 upgrade nico ./helm \
+      --namespace nico-system \
+      -f "$values" \
+      --set-string "global.image.repository=$image_registry/nvmetal-carbide" \
+      --set-string "global.image.tag=$image_tag" \
+      --timeout 600s
+  ); then
+    break
+  fi
+  if [ "$helm_upgrade_attempt" -ge "$helm_upgrade_attempts" ]; then
+    echo "NICo topology Helm upgrade failed after $helm_upgrade_attempt attempts" >&2
+    exit 1
+  fi
+  echo "warning: NICo topology Helm upgrade failed (attempt $helm_upgrade_attempt/$helm_upgrade_attempts); retrying in ${helm_upgrade_retry_seconds}s" >&2
+  sleep "$helm_upgrade_retry_seconds"
+  helm_upgrade_attempt=$((helm_upgrade_attempt + 1))
+done
 # A site-config-only Helm change does not alter the pod template. Replace the
 # API replicas without a surge so they read the cloud-init topology before
 # discovery begins. A rolling restart would require a second 8 GiB API pod,

@@ -1138,6 +1138,17 @@ cat >"$topology_test_dir/microk8s" <<'SCRIPT'
 set -eu
 printf '%s\n' "$*" >>"$VM_NICO_TOPOLOGY_TEST_LOG"
 case "$*" in
+  *"helm3 upgrade nico ./helm"*)
+    attempt=0
+    if [ -f "$VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE" ]; then
+      read -r attempt <"$VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE"
+    fi
+    attempt=$((attempt + 1))
+    printf '%s\n' "$attempt" >"$VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE"
+    if [ "$attempt" -lt "$VM_NICO_TOPOLOGY_HELM_SUCCEED_ON_ATTEMPT" ]; then
+      exit 1
+    fi
+    ;;
   *"kubectl get deployment/nico-api -n nico-system -o jsonpath="*)
     printf '1'
     ;;
@@ -1153,7 +1164,12 @@ VM_NICO_TOPOLOGY_RUNTIME_DIR="$topology_test_dir/runtime" \
 VM_NICO_IMAGE_REGISTRY_FILE="$topology_test_dir/image-registry" \
 VM_NICO_IMAGE_TAG_FILE="$topology_test_dir/image-tag" \
 VM_NICO_TOPOLOGY_TEST_LOG="$topology_test_dir/microk8s.log" \
-  "$nico_dir/configure-topology.sh"
+VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE="$topology_test_dir/helm-attempt" \
+VM_NICO_TOPOLOGY_HELM_SUCCEED_ON_ATTEMPT=2 \
+VM_NICO_HELM_UPGRADE_ATTEMPTS=3 \
+VM_NICO_HELM_UPGRADE_RETRY_SECONDS=0 \
+  "$nico_dir/configure-topology.sh" \
+  2>"$topology_test_dir/configure.stderr"
 grep -Fq 'prefix = "172.30.49.0/24"' \
   "$topology_test_dir/runtime/nico-core-values.yaml"
 grep -Fq 'gateway = "172.30.49.1"' \
@@ -1162,6 +1178,11 @@ grep -Fq '192.168.49.200-192.168.49.220' \
   "$topology_test_dir/runtime/metallb-config.yaml"
 grep -Fq 'helm3 upgrade nico ./helm --namespace nico-system' \
   "$topology_test_dir/microk8s.log"
+[[ $(grep -Fc 'helm3 upgrade nico ./helm --namespace nico-system' \
+  "$topology_test_dir/microk8s.log") -eq 2 ]]
+grep -Fq \
+  'warning: NICo topology Helm upgrade failed (attempt 1/3); retrying in 0s' \
+  "$topology_test_dir/configure.stderr"
 grep -Fq 'kubectl scale deployment/nico-api -n nico-system --replicas=0' \
   "$topology_test_dir/microk8s.log"
 grep -Fq \
