@@ -21,6 +21,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	_ "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const (
@@ -340,6 +341,13 @@ func normalizedFilesystemReason(err error) string {
 }
 
 func normalizedDatabaseReason(err error) string {
+	type sqliteErrorCoder interface {
+		Code() int
+	}
+	var sqliteError sqliteErrorCoder
+	if errors.As(err, &sqliteError) && sqliteError.Code() == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY {
+		return "foreign key constraint failed"
+	}
 	message := strings.ToLower(err.Error())
 	switch {
 	case errors.Is(err, os.ErrPermission):
@@ -667,7 +675,7 @@ func databaseRecoveryHint(err error) string {
 	case "filesystem is read-only":
 		return "make the state filesystem writable and retry"
 	default:
-		return "retry the operation"
+		return ""
 	}
 }
 
