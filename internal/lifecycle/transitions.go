@@ -178,7 +178,7 @@ func (s transitionService) resolveTransition(ctx context.Context, target string,
 		return domain.Machine{}, invalid(operationLabel(operation), &machine, "running or frozen, or a stopped machine with an unresolved runtime")
 	}
 	if machine.Runtime != nil && machine.Runtime.Phase != domain.RuntimeRunning {
-		if operation == operationKill {
+		if operation == operationKill || operation == operationStop && machine.Runtime.Phase == domain.RuntimeCleaning {
 			return machine, nil
 		}
 		return domain.Machine{}, &diagnostic.Error{
