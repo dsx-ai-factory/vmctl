@@ -30,7 +30,7 @@ var RuntimePackages = []string{
 	"acl", "util-linux", "wireguard-tools", "apparmor", "packer",
 }
 
-var BuildPackages = []string{"xorriso", "qemu-user-static", "gcc-aarch64-linux-gnu"}
+var BuildPackages = []string{"xorriso", "qemu-user-binfmt", "gcc-aarch64-linux-gnu"}
 
 const (
 	appArmorABI4Path        = "/etc/apparmor.d/abi/4.0"

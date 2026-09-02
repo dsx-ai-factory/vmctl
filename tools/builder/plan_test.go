@@ -94,6 +94,39 @@ func TestBuildPlanHashesOnlyEachImageDependencyClosure(t *testing.T) {
 	assertHashChanges(t, afterBase, afterUnrelated, nil)
 }
 
+func TestBuildPlanHashesDeclaredRepositoryInputs(t *testing.T) {
+	repository := t.TempDir()
+	library := filepath.Join(repository, "library")
+	writeRecipeWithAllInputs(t, library, "agents/vmctl/build", "library/vmctl-dev", "library/base", nil, []string{"cmd/vm", "go.mod"})
+	writeRecipe(t, library, "roots/base/build", "library/base", "")
+	writeRecipe(t, library, "network/nat/build", "library/nat", "library/base")
+	writeInput(t, repository, "cmd/vm/main.go", "package main")
+	writeInput(t, repository, "go.mod", "module example")
+
+	before := plannedInputHashes(t, library)
+	writeInput(t, repository, "cmd/vm/main.go", "package main\n// changed")
+	after := plannedInputHashes(t, library)
+	assertHashChanges(t, before, after, []string{"library/vmctl-dev"})
+
+	plan, err := BuildPlan(library, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, found := plan.Node("vmctl-dev")
+	if !found || !reflect.DeepEqual(node.RepositoryInputPaths, []string{"cmd/vm", "go.mod"}) {
+		t.Fatalf("repository input paths = %#v, found = %t", node.RepositoryInputPaths, found)
+	}
+	var foundSource bool
+	for _, input := range node.Inputs {
+		if input.Kind == "repository-file" && input.Path == "cmd/vm/main.go" {
+			foundSource = true
+		}
+	}
+	if !foundSource {
+		t.Fatalf("repository source input missing from %#v", node.Inputs)
+	}
+}
+
 func TestBuildPlanReportsFileAndParentInputHashes(t *testing.T) {
 	library := t.TempDir()
 	writeRecipe(t, library, "roots/base/build", "library/base", "")
@@ -134,6 +167,21 @@ func TestBuildPlanRejectsUnsafeDeclaredInputPath(t *testing.T) {
 		"  recipe: " + recipe + "\n" +
 		"  field: local.vm_input_paths\n" +
 		"  hint: use normalized paths beneath the library directory"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %q, want %q", err, want)
+	}
+}
+
+func TestBuildPlanRejectsUnsafeDeclaredRepositoryInputPath(t *testing.T) {
+	repository := t.TempDir()
+	library := filepath.Join(repository, "library")
+	recipe := writeRecipeWithAllInputs(t, library, "base/build", "library/base", "", nil, []string{"../outside"})
+
+	_, err := BuildPlan(library, 6)
+	want := "library image recipe declares an invalid repository input path\n" +
+		"  recipe: " + recipe + "\n" +
+		"  field: local.vm_repository_input_paths\n" +
+		"  hint: use normalized paths beneath the repository root"
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %q, want %q", err, want)
 	}
@@ -456,6 +504,17 @@ func writeRecipeWithRawParent(t *testing.T, library, relative, name, parent stri
 }
 
 func writeRecipeWithRawParentAndInputs(t *testing.T, library, relative, name, parent string, inputs []string) string {
+	return writeRecipeWithRawParentAndAllInputs(t, library, relative, name, parent, inputs, nil)
+}
+
+func writeRecipeWithAllInputs(t *testing.T, library, relative, name, parent string, inputs, repositoryInputs []string) string {
+	if parent != "" {
+		parent += libraryLatestTag
+	}
+	return writeRecipeWithRawParentAndAllInputs(t, library, relative, name, parent, inputs, repositoryInputs)
+}
+
+func writeRecipeWithRawParentAndAllInputs(t *testing.T, library, relative, name, parent string, inputs, repositoryInputs []string) string {
 	t.Helper()
 	directory := filepath.Join(library, filepath.FromSlash(relative))
 	if err := os.MkdirAll(directory, 0o755); err != nil {
@@ -471,6 +530,13 @@ func writeRecipeWithRawParentAndInputs(t *testing.T, library, relative, name, pa
 			quoted = append(quoted, `"`+input+`"`)
 		}
 		lines = append(lines, "  vm_input_paths = ["+strings.Join(quoted, ", ")+"]")
+	}
+	if len(repositoryInputs) != 0 {
+		quoted := make([]string, 0, len(repositoryInputs))
+		for _, input := range repositoryInputs {
+			quoted = append(quoted, `"`+input+`"`)
+		}
+		lines = append(lines, "  vm_repository_input_paths = ["+strings.Join(quoted, ", ")+"]")
 	}
 	lines = append(lines, "}", "")
 	path := filepath.Join(directory, recipeName)

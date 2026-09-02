@@ -40,21 +40,25 @@ SPDX-License-Identifier: Apache-2.0
 ## VM operations
 
 - Use the repository-local `$deploy-vmctl-vm` skill for agent-authored tests of
-  real `vm` behavior. It owns the disposable outer-VM workflow, defaults to
-  Ubuntu 26.04 amd64, and launches the outer VM with at least 200 GiB of root
-  filesystem space.
+  real `vm` behavior. It owns the disposable outer-VM workflow and launches
+  `library/vmctl-dev:latest`, a doctor-verified Ubuntu 26.04 amd64 development
+  image with the current published `vm` build, Go, `just`, `ripgrep`, complete
+  image-build dependencies, and at least 200 GiB of root filesystem space.
 - Use the client executable matching the host's already-running `vm` daemon to
   launch, inspect, enter, and remove the disposable outer VM. That host client
   is infrastructure only; never use a checkout-built client for these host-side
-  operations or run agent-authored VM workloads directly on the development
-  host.
+  operations, build a repository library recipe on the development host, or run
+  agent-authored VM workloads directly on the development host. If the library
+  image is absent from the host daemon's catalog, stop and report it rather than
+  rebuilding the image outside the disposable VM workflow.
 - Transfer the checkout into the outer VM, build it there with `just build`,
   and run every agent-authored image build, VM lifecycle test, stack test, and
   acceptance run inside that VM with its checkout-built `build/bin/vm`. Never
   use an installed guest copy of `vm` as the binary under test.
-- Use Ubuntu 26.04 amd64 as the default outer test OS unless the behavior under
-  test requires another OS or architecture. Always remove the disposable outer
-  VM through `$deploy-vmctl-vm` after testing, including after failures.
+- Use `library/vmctl-dev:latest` as the default outer test image unless the
+  behavior under test requires another OS or architecture. Always remove the
+  disposable outer VM through `$deploy-vmctl-vm` after testing, including after
+  failures.
 - Launch the outer test VM with KVM acceleration and host CPU passthrough so
   nested virtualization reaches the guest. Before running an inner VM test,
   verify that `/dev/kvm` exists and is readable and writable inside the outer

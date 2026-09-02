@@ -2,13 +2,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 name: deploy-vmctl-vm
-description: Deploy and clean up the disposable Ubuntu 26.04 amd64 outer VM used to test this vmctl checkout with real nested KVM. Use for agent-run image builds, VM lifecycle tests, stack tests, library acceptance, or any other validation that must exercise build/bin/vm inside a VM launched by the host daemon. The workflow provisions at least 200 GiB of outer disk space and keeps host-daemon operations separate from the checkout-built inner vm CLI.
+description: Deploy and clean up the disposable library/vmctl-dev outer VM used to test this vmctl checkout with real nested KVM. Use for agent-run image builds, VM lifecycle tests, stack tests, library acceptance, or any other validation that must exercise build/bin/vm inside a VM launched by the host daemon. The library image has a doctor-verified current vm build, Go, just, ripgrep, complete image-build dependencies, and at least 200 GiB of root space.
 ---
 
 # Deploy a vmctl test VM
 
-Use a disposable outer VM as the test host. The outer VM is infrastructure;
-the checkout-built `build/bin/vm` inside it is the product under test.
+Use `library/vmctl-dev:latest` for a disposable outer test host. Its installed
+`vm` is bootstrap infrastructure; after transferring the checkout, the
+checkout-built `build/bin/vm` inside it is the product under test.
 
 ## Resolve the host client
 
@@ -36,16 +37,20 @@ scripts/deploy.sh up \
   --name agent-vmctl-nested
 ```
 
-The launcher builds its dedicated Ubuntu 26.04 amd64 support image through the
-matching host client when the image is absent. The image uses a 220 GiB virtual
-disk so the root filesystem reliably has at least 200 GiB. It then starts the
-VM with KVM, host CPU passthrough, 8 vCPUs, 16 GiB RAM, egress, and readiness
-waiting enabled. Never change `wait_ready` to false to bypass a failure.
-Inspect the config drive, cloud-init datasource, and readiness service instead.
+The launcher requires `library/vmctl-dev:latest` in the host daemon's image
+catalog. If it is absent, stop and report that the image must be built or pulled;
+never build the repository recipe on the development host. The image uses a
+220 GiB virtual disk so the root filesystem reliably has at least 200 GiB. The
+launcher starts it with KVM, host CPU passthrough, 8 vCPUs, 16 GiB RAM, egress,
+and readiness waiting enabled. Never change `wait_ready` to false to bypass a
+failure. Inspect the config drive, cloud-init datasource, and readiness service
+instead.
 
 The launcher verifies Ubuntu 26.04, at least 200 GiB in the root filesystem,
-`/dev/kvm`, and nested-virtualization CPU flags. Stop if those checks fail; do
-not fall back to TCG.
+the installed Go, `just`, `ripgrep`, and `vm` tools, the baked doctor-success
+marker, a fresh successful `vm doctor`, `/dev/kvm`, `/dev/vhost-vsock`, and
+nested-virtualization CPU flags. Stop if those checks fail; do not fall back to
+TCG.
 
 ## Put the checkout inside the VM
 
@@ -71,19 +76,18 @@ operate on the checkout inside the outer VM:
 
 ```sh
 cd "$HOME/src/vmctl"
-sudo apt-get update
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go just
 just build
-sudo build/bin/vm host deps --install
 sudo build/bin/vm host setup --apply --development --skip-deps --user-id "$(id -u)"
 build/bin/vm --state-dir .state setup
 test -r /dev/kvm && test -w /dev/kvm
 build/bin/vm doctor
 ```
 
-Require the nested KVM and vsock checks in `doctor` to pass. Do not add
-`--build-tools` to `host deps` unless the test actually builds checked-in image
-recipes and the selected Ubuntu release provides that package set.
+The image's installed `vm` passed doctor when the image was built, but repeat
+host setup and doctor with the newly built checkout executable so uncommitted
+changes are the code under test. Require the nested KVM and vsock checks to
+pass. The image already contains the full runtime and image-build dependency
+set; do not reinstall host packages during ordinary deployment.
 
 ## Run real tests
 

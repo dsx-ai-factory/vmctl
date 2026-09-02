@@ -41,7 +41,7 @@ ASCII signing key under `/etc/apt/keyrings` and a deb822 source under
 trust the key for unrelated repositories. Setup removes the legacy
 `hashicorp.list` source previously created by the repository Justfile before
 installing the owned deb822 source. `--build-tools` additionally installs
-`xorriso`, `qemu-user-static`, and the AArch64 cross-compiler used by checked-in
+`xorriso`, `qemu-user-binfmt`, and the AArch64 cross-compiler used by checked-in
 cross-architecture image and iPXE builds.
 
 ## Setup commands
