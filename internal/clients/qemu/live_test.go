@@ -366,6 +366,36 @@ func TestStartConfiguresNextAArch64RebootForDisk(t *testing.T) {
 	}
 }
 
+func TestStartConfiguresNextX86RebootForDisk(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runner := &argumentRunner{}
+	monitor := &recordingBootIndexMonitor{}
+	client := &Live{
+		RuntimeDir: filepath.Join(parent, "vm"), HostArchitecture: architecture.X86_64,
+		Runner: runner, Monitor: monitor,
+	}
+	runtime, err := client.Start(t.Context(), StartRequest{
+		ID: "machine-id", Name: "host", Architecture: architecture.X86_64, CPUs: 4, MemoryMiB: 4096,
+		DiskPath: "/images/host.qcow2", BootOnceNetwork: true,
+		NICs: []NIC{{Slot: 0, DeviceID: "nic-device-0", NetdevID: "nic-netdev-0", Tap: "vmthost"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(runner.arguments, "-S") {
+		t.Fatalf("QEMU arguments = %#v, want paused launch", runner.arguments)
+	}
+	if !reflect.DeepEqual(monitor.commands, []string{"set-boot-index", "cont"}) {
+		t.Fatalf("QMP commands = %#v, want boot-index change before resume", monitor.commands)
+	}
+	if monitor.socket != runtime.QMPPath || monitor.deviceID != "nic-device-0" || monitor.bootIndex != -1 {
+		t.Fatalf("boot-index update = socket %q, device %q, index %d", monitor.socket, monitor.deviceID, monitor.bootIndex)
+	}
+}
+
 func TestObserveRejectsReusedSavedPID(t *testing.T) {
 	client := &Live{
 		Process: fixedProcess{alive: true},
