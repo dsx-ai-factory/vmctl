@@ -18,6 +18,8 @@ vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
+sh "$test_dir/test-refresh-certificates.sh"
+
 startup_test_dir=$(mktemp -d)
 trap 'rm -rf -- "$startup_test_dir"' EXIT
 

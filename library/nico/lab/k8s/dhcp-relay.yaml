@@ -37,10 +37,13 @@ data:
     CLIENT_BROADCAST = ("255.255.255.255", 68)
     REGISTRY_LISTEN = (os.environ["NICO_LOCAL_REGISTRY_LISTEN_IP"], 32000)
     REGISTRY_UPSTREAM = (os.environ["NICO_LOCAL_REGISTRY_UPSTREAM_IP"], 32000)
-    PXE_SERVER = ipaddress.IPv4Address(os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"]).packed
-    PXE_TFTP_SERVER_NAME = os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"].encode()
+    ADMIN_PXE_SERVER = ipaddress.IPv4Address(os.environ["NICO_LOCAL_PXE_ADMIN_TFTP_IP"]).packed
+    ADMIN_PXE_TFTP_SERVER_NAME = os.environ["NICO_LOCAL_PXE_ADMIN_TFTP_IP"].encode()
+    BMC_PXE_SERVER = ipaddress.IPv4Address(os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"]).packed
+    BMC_PXE_TFTP_SERVER_NAME = os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"].encode()
     PXE_HTTP_BOOT_URL = os.environ["NICO_LOCAL_PXE_BMC_BOOT_URL"].encode()
-    PXE_TFTP_BOOT_FILE = b"scout.efi"
+    PXE_TFTP_X86_BOOT_FILE = b"x86_64/ipxe.efi"
+    PXE_TFTP_ARM_BOOT_FILE = b"aarch64/scout.efi"
     UEFI_HTTP_CLIENT_CLASS = b"HTTPClient:Arch:00016:UNDI:003000"
     UEFI_HTTP_ARCHITECTURE = struct.pack("!H", 16)
 
@@ -137,6 +140,44 @@ data:
         return None, False
       message = append_option(message, 93, UEFI_HTTP_ARCHITECTURE)
       return message, message is not None
+
+    def add_missing_bootstrap(message, client_mac, client_class):
+      if (
+        option_value(message, 53) not in (b"\x02", b"\x05")
+        or option_value(message, 67) is not None
+      ):
+        return message, None
+      use_tftp = False
+      if client_mac in ADMIN_CLIENT_MACS:
+        # An indexed QEMU network boot enters OVMF's PXE entry before its HTTP
+        # entry. Chain that bounded fallback into NICo's source-built iPXE;
+        # the next DHCP exchange then follows NICo's normal x86 Scout policy.
+        if not client_class.startswith(b"PXEClient"):
+          return message, None
+        boot_file = PXE_TFTP_X86_BOOT_FILE
+        pxe_server = ADMIN_PXE_SERVER
+        tftp_server_name = ADMIN_PXE_TFTP_SERVER_NAME
+        use_tftp = True
+      elif client_mac in BLANK_DPU_CLIENT_MACS:
+        if client_class.startswith(b"HTTPClient"):
+          boot_file = PXE_HTTP_BOOT_URL
+        else:
+          boot_file = PXE_TFTP_ARM_BOOT_FILE
+          pxe_server = BMC_PXE_SERVER
+          tftp_server_name = BMC_PXE_TFTP_SERVER_NAME
+          use_tftp = True
+      else:
+        return message, None
+      if use_tftp:
+        for code in (43, 60):
+          message = remove_option(message, code)
+        message[20:24] = pxe_server
+        if option_value(message, 66) is None:
+          message = append_option(message, 66, tftp_server_name)
+          if message is None:
+            return None, None
+      message = append_option(message, 67, boot_file)
+      return message, boot_file if message is not None else None
 
     def proxy_registry(client, client_address):
       try:
@@ -249,29 +290,14 @@ data:
           replace_option(message, 54, link_selection)
         message = remove_option(message, 82)
         message[24:28] = b"\x00\x00\x00\x00"
-        if (
-          client_mac in BLANK_DPU_CLIENT_MACS
-          and option_value(message, 53) in (b"\x02", b"\x05")
-          and option_value(message, 67) is None
-        ):
-          client_class = metadata_by_client.get(client_mac, {}).get(60, b"")
-          if client_class.startswith(b"HTTPClient"):
-            boot_file = PXE_HTTP_BOOT_URL
-          else:
-            for code in (43, 60):
-              message = remove_option(message, code)
-            message[20:24] = PXE_SERVER
-            if option_value(message, 66) is None:
-              message = append_option(message, 66, PXE_TFTP_SERVER_NAME)
-              if message is None:
-                continue
-            boot_file = PXE_TFTP_BOOT_FILE
-          message = append_option(message, 67, boot_file)
-          if message is None:
-            continue
+        client_class = metadata_by_client.get(client_mac, {}).get(60, b"")
+        message, boot_file = add_missing_bootstrap(message, client_mac, client_class)
+        if message is None:
+          continue
+        if boot_file is not None:
           print(
-            f"added blank-DPU bootstrap for {client_mac.hex(':')}; "
-            f"class={option_value(message, 60)!r} "
+            f"added static bootstrap for {client_mac.hex(':')}; "
+            f"class={client_class!r} "
             f"vendor={option_value(message, 43)!r} "
             f"next-server={ipaddress.IPv4Address(bytes(message[20:24]))} "
             f"tftp-server={option_value(message, 66)!r} "
@@ -316,6 +342,8 @@ spec:
               value: "@NICO_LOCAL_REGISTRY_LISTEN_IP@"
             - name: NICO_LOCAL_REGISTRY_UPSTREAM_IP
               value: "@NICO_LOCAL_REGISTRY_UPSTREAM_IP@"
+            - name: NICO_LOCAL_PXE_ADMIN_TFTP_IP
+              value: "@NICO_LOCAL_PXE_ADMIN_TFTP_IP@"
             - name: NICO_LOCAL_PXE_BMC_TFTP_IP
               value: "@NICO_LOCAL_PXE_BMC_TFTP_IP@"
             - name: NICO_LOCAL_PXE_BMC_BOOT_URL

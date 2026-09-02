@@ -252,7 +252,7 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
      boot_source_override: serde_json::Value,
      virtual_media: BTreeMap<String, serde_json::Value>,
  }
-@@ -70,16 +73,15 @@ impl LibvirtCallbacks {
+@@ -70,16 +73,19 @@ impl LibvirtCallbacks {
          }
      }
  
@@ -269,7 +269,11 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
 -        *self.applied_state.lock().unwrap() = AppliedState::from(controlled_system);
 -        Ok(())
 +            .map_err(|_| "libvirt backend state is already bound".to_string())?;
-+        self.reconcile_state(AppliedState::from(controlled_system))
++        let applied = AppliedState::from(controlled_system);
++        self.set_persistent_boot_selection(applied.persistent_boot_selection)
++            .map_err(|error| error.to_string())?;
++        *self.applied_state.lock().unwrap() = applied;
++        Ok(())
      }
  
      fn virsh_output(&self, arguments: &[&str]) -> Result<Output, String> {
@@ -356,12 +360,14 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
  impl Callbacks for LibvirtCallbacks {
      fn get_power_state(&self) -> MockPowerState {
          match self.virsh(&["domstate", &self.config.domain]) {
-@@ -661,6 +706,32 @@ esac
+@@ -661,6 +710,34 @@ esac
          callbacks.bind_state(&state).unwrap();
          let system = "/redfish/v1/Systems/System.Embedded.1";
  
 +        let defined_xml = fs::read_to_string(&defined_xml_path).unwrap();
 +        assert!(defined_xml.contains("<boot dev=\"network\"/><boot dev=\"hd\"/>"));
++        let bind_log = fs::read_to_string(&log_path).unwrap();
++        assert!(!bind_log.contains("domblklist"));
 +
 +        let status = request(
 +            &router,
@@ -389,7 +395,7 @@ diff --git a/crates/bmc-mock/src/libvirt.rs b/crates/bmc-mock/src/libvirt.rs
          let status = request(
              &router,
              Method::PATCH,
-@@ -725,7 +796,7 @@ esac
+@@ -725,7 +802,7 @@ esac
          assert!(attached_xml.contains("protocol=\"http\""));
          assert!(attached_xml.contains("dev=\"sdb\""));
          let defined_xml = fs::read_to_string(defined_xml_path).unwrap();

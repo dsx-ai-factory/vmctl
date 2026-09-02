@@ -54,4 +54,6 @@ EOF
 
 netplan apply
 ip -4 -o address show dev host0 | grep -F "inet ${ENDPOINT_ADDRESS%/*}/" >/dev/null
-: >/run/vm-nico-local-host-ready
+install -d -m 0755 /var/lib/vm-nico-local-host
+install -m 0644 /dev/null /var/lib/vm-nico-local-host/configured
+install -m 0644 /dev/null /run/vm-nico-local-host-ready

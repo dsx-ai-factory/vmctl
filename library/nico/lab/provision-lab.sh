@@ -16,6 +16,10 @@ PXE_ARTIFACT_IMAGE=localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts
 
 KUBECTL_BIN=$kubectl \
 KUBECONFIG=$kubeconfig \
+  "$assets/publish-site-root.sh"
+
+KUBECTL_BIN=$kubectl \
+KUBECONFIG=$kubeconfig \
 NICO_LOCAL_REGISTRY_ENDPOINT=localhost:32000 \
   "$assets/seed-credentials.sh"
 

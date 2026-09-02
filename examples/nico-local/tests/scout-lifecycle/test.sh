@@ -9,6 +9,7 @@ readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
 readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
 readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
 readonly CONTAINER_PREPARER="$EXAMPLE_DIR/dpu/prepare-containers.sh"
+readonly SITE_ROOT_PUBLISHER="$REPO_ROOT/library/nico/lab/publish-site-root.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
 case "$fixture" in
@@ -20,14 +21,34 @@ trap 'rm -rf -- "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/state"
 printf '%s\n' \
   "NICO_CORE_API=https://nico.example.test:1079" \
+  "NICO_PXE_URL=http://nico-pxe.example.test:8080" \
   "DPU_MACHINE_INTERFACE_ID=11111111-2222-3333-4444-555555555555" \
   "DPU_FACTORY_MAC=02:00:00:01:00:02" \
   >"$fixture/environment"
-printf '%s\n' 'test root CA' >"$fixture/root.pem"
+printf '%s\n' 'stale root CA' >"$fixture/root.pem"
 
 cat >"$fixture/bin/curl" <<'SCRIPT'
 #!/bin/sh
-exit 0
+set -eu
+output=
+url=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output)
+      shift
+      output=$1
+      ;;
+    http://*|https://*) url=$1 ;;
+  esac
+  shift
+done
+case "$url" in
+  */public/blobs/internal/site-root.pem)
+    printf '%s\n' 'current root CA' >"$output"
+    ;;
+  https://nico.example.test:1079) ;;
+  *) printf 'unexpected curl URL: %s\n' "$url" >&2; exit 2 ;;
+esac
 SCRIPT
 chmod 0755 "$fixture/bin/curl"
 
@@ -50,6 +71,7 @@ export VM_NICO_SCOUT_STATE_DIRECTORY="$fixture/state"
 
 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null
 test -f "$fixture/state/completed"
+grep -Fqx 'current root CA' "$fixture/root.pem"
 mapfile -t arguments <"$fixture/args"
 expected=(
   "--api=https://nico.example.test:1079"
@@ -161,5 +183,39 @@ grep -Fq '/usr/local/libexec/prepare-nico-dpu-containers' "$EXAMPLE_DIR/dpu/Imag
 grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
   "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 grep -Fq "s/--pull=always/--pull=never/g" "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+if grep -Fq 'nico_forge_root_ca' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"; then
+  printf 'NICo-local DPU image still embeds a bootstrap control-plane CA.\n' >&2
+  exit 1
+fi
+
+cat >"$fixture/bin/kubectl" <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf '%s\n' "$*" >>"$KUBECTL_CALLS_FILE"
+case " $* " in
+  *' get secret site-root -n cert-manager '*)
+    printf '%s\n' 'current published root CA'
+    ;;
+  *' exec -i deployment/nico-pxe -n nico-system -c nico-pxe -- '*)
+    cat >"$PUBLISHED_ROOT_FILE"
+    ;;
+  *)
+    printf 'unexpected kubectl invocation: %s\n' "$*" >&2
+    exit 2
+    ;;
+esac
+SCRIPT
+chmod 0755 "$fixture/bin/kubectl"
+export KUBECTL_CALLS_FILE="$fixture/kubectl-calls"
+export PUBLISHED_ROOT_FILE="$fixture/published-root"
+KUBECTL_BIN="$fixture/bin/kubectl" KUBECONFIG="$fixture/kubeconfig" \
+  sh "$SITE_ROOT_PUBLISHER" >/dev/null
+grep -Fqx 'current published root CA' "$PUBLISHED_ROOT_FILE"
+grep -Fq -- '--kubeconfig' "$KUBECTL_CALLS_FILE"
+grep -Fq 'get secret site-root -n cert-manager' "$KUBECTL_CALLS_FILE"
+grep -Fq 'exec -i deployment/nico-pxe -n nico-system -c nico-pxe' \
+  "$KUBECTL_CALLS_FILE"
+grep -Fq '"$assets/publish-site-root.sh"' \
+  "$REPO_ROOT/library/nico/lab/provision-lab.sh"
 
 printf 'NICo-local Scout lifecycle assets are valid.\n'

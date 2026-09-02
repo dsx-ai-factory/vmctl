@@ -25,10 +25,6 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
-variable "nico_forge_root_ca" {
-  type = string
-}
-
 variable "nico_scout_binary" {
   type = string
 }
@@ -344,11 +340,6 @@ build {
   }
 
   provisioner "file" {
-    source      = var.nico_forge_root_ca
-    destination = "/tmp/forge_root.pem"
-  }
-
-  provisioner "file" {
     source      = var.nico_scout_binary
     destination = "/tmp/forge-scout"
   }
@@ -384,7 +375,6 @@ build {
       "sudo install -m 0755 /tmp/vm-first-boot /usr/local/libexec/vm-first-boot",
       "sudo install -m 0644 /tmp/vm-interface-discovery /usr/local/libexec/vm-interface-discovery",
       "sudo install -m 0644 /tmp/vm-machine-interface-id /usr/local/libexec/vm-machine-interface-id",
-      "sudo install -m 0644 /tmp/forge_root.pem /opt/forge/forge_root.pem",
       "sudo install -m 0755 /tmp/forge-scout /opt/forge/forge-scout",
       "sudo install -m 0755 /tmp/run-nico-dpu-scout /usr/local/libexec/run-nico-dpu-scout",
       "sudo install -m 0755 /tmp/prepare-nico-dpu-containers /usr/local/libexec/prepare-nico-dpu-containers",

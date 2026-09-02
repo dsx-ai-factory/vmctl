@@ -73,7 +73,6 @@ if [[ "$reuse_images" == false ]]; then
 
   input_dir=${NICO_LOCAL_INPUT_DIR:-$STATE_DIR/nico-local-inputs}
   install -d -m 0700 "$input_dir"
-  site_root=$(mktemp "$input_dir/.forge-root.XXXXXX.pem")
   scout_binary=$(mktemp "$input_dir/.forge-scout.XXXXXX")
   bootstrap_up=false
   cleanup_build_inputs() {
@@ -82,9 +81,9 @@ if [[ "$reuse_images" == false ]]; then
         -f "$bootstrap_stack" ||
         echo "warning: failed to remove NICo bootstrap control plane" >&2
     fi
-    for path in "$site_root" "$scout_binary"; do
+    for path in "$scout_binary"; do
       case "$path" in
-        "$input_dir"/.forge-root.*.pem|"$input_dir"/.forge-scout.*) rm -f -- "$path" ;;
+        "$input_dir"/.forge-scout.*) rm -f -- "$path" ;;
         *) echo "refusing unsafe NICo input cleanup: $path" >&2 ;;
       esac
     done
@@ -100,19 +99,13 @@ if [[ "$reuse_images" == false ]]; then
   "$VM_BIN" --state-dir "$STATE_DIR" stack up -f "$bootstrap_stack"
   bootstrap_up=true
   "$VM_BIN" --state-dir "$STATE_DIR" shell "$bootstrap_control_plane" -- \
-    sudo /snap/bin/microk8s kubectl -n cert-manager get secret site-root \
-      -o 'go-template={{index .data "tls.crt" | base64decode}}' >"$site_root"
-  "$VM_BIN" --state-dir "$STATE_DIR" shell "$bootstrap_control_plane" -- \
     sudo cat /usr/share/nico/forge-scout >"$scout_binary"
-  [[ -s "$site_root" ]] || { echo "NICo site root exported empty" >&2; exit 1; }
   [[ -s "$scout_binary" ]] || { echo "NICo Scout export is empty" >&2; exit 1; }
-  chmod 0600 "$site_root"
   chmod 0700 "$scout_binary"
   "$VM_BIN" --state-dir "$STATE_DIR" stack down --force --remove-orphans \
     -f "$bootstrap_stack"
   bootstrap_up=false
 
-  export PKR_VAR_nico_forge_root_ca=$site_root
   export PKR_VAR_nico_scout_binary=$scout_binary
   "$repo_root/library/bmc/build-inputs.sh"
   "$VM_BIN" --state-dir "$STATE_DIR" image build \

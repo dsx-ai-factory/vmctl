@@ -78,6 +78,8 @@ install -m 0755 /tmp/nico-local-provision \
   /usr/share/nico-local/provision.sh
 install -m 0755 /tmp/nico-local-provision-lab \
   /usr/share/nico-local/provision-lab.sh
+install -m 0755 /tmp/nico-local-publish-site-root \
+  /usr/share/nico-local/publish-site-root.sh
 install -m 0755 /tmp/nico-local-wait-rest-api \
   /usr/share/nico-local/wait-rest-api.sh
 install -m 0644 /tmp/nico-local-networks.yaml \

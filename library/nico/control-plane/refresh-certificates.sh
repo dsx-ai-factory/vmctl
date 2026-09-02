@@ -4,13 +4,20 @@
 
 set -eu
 
-microk8s=/snap/bin/microk8s
-certificate_dir=/var/snap/microk8s/current/certs
+microk8s=${VM_NICO_MICROK8S_COMMAND:-/snap/bin/microk8s}
+snap=${VM_NICO_SNAP_COMMAND:-snap}
+ip=${VM_NICO_IP_COMMAND:-ip}
+certificate_dir=${VM_NICO_CERTIFICATE_DIR:-/var/snap/microk8s/current/certs}
 certificate_template=$certificate_dir/csr.conf.template
-refresh_dir=/var/lib/vm/nico-cert-refresh
-last_refresh_dir=/var/lib/vm/nico-last-cert-refresh
+refresh_dir=${VM_NICO_CERTIFICATE_REFRESH_DIR:-/var/lib/vm/nico-cert-refresh}
+last_refresh_dir=${VM_NICO_LAST_CERTIFICATE_REFRESH_DIR:-/var/lib/vm/nico-last-cert-refresh}
 
 test -d "$refresh_dir" || exit 0
+
+wait_for_microk8s_service_control() {
+  timeout --foreground 900 "$snap" watch --last=service-control
+  timeout --foreground 900 "$microk8s" status --wait-ready
+}
 
 placeholder_count=$(awk '$0 == "#MOREIPS" { count++ } END { print count + 0 }' \
   "$certificate_template")
@@ -32,6 +39,7 @@ esac
 
 for certificate in server.crt front-proxy-client.crt; do
   "$microk8s" refresh-certs --cert "$certificate"
+  wait_for_microk8s_service_control
   current=$(openssl x509 -in "$certificate_dir/$certificate" -noout -fingerprint -sha256 |
     sed 's/^.*=//')
   previous=$(cat "$refresh_dir/$certificate.sha256")
@@ -41,12 +49,12 @@ for certificate in server.crt front-proxy-client.crt; do
   fi
 done
 
-snap restart microk8s
-timeout --foreground 900 "$microk8s" status --wait-ready
+"$snap" restart microk8s
+wait_for_microk8s_service_control
 
 current_addresses=$(mktemp)
 trap 'rm -f "$current_addresses"' EXIT HUP INT TERM
-ip -o address show scope global |
+"$ip" -o address show scope global |
   awk '{address=$4; sub(/\/.*/, "", address); print address}' |
   LC_ALL=C sort -u >"$current_addresses"
 while IFS= read -r build_address; do

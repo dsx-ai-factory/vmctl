@@ -86,6 +86,22 @@ dpu_dhcp_images=$(awk '
   exit 1
 }
 
+for stack in control-plane.vm.yaml nico-bootstrap.vm.yaml; do
+  site_fabric_prefix=$(awk '
+    $1 == "NICO_SITE_FABRIC_PREFIX:" {
+      getline
+      if ($1 == "value:") print $2
+    }
+  ' "$example_dir/$stack")
+  [[ "$site_fabric_prefix" == 10.123.0.0/24 ]] || {
+    printf '%s must use the private host-link range as NICo tenant fabric prefix\n' \
+      "$stack" >&2
+    exit 1
+  }
+done
+grep -Fq 'SITE_IP_PREFIX=${NICO_LOCAL_SITE_IP_PREFIX:-10.123.0.8}' \
+  "$example_dir/configure-vpc.sh"
+
 for script in \
   guest-kubectl.sh \
   configure-vpc.sh \
@@ -101,6 +117,7 @@ for script in \
   down.sh \
   host/first-boot.sh \
   host/interface-discovery.sh \
+  host/restore-ready.sh \
   host/stage-pxe-boot.sh \
   "$lab_dir/attach-nico.sh" \
   "$lab_dir/detach-nico.sh" \
@@ -109,6 +126,7 @@ for script in \
   "$lab_dir/provision.sh" \
   "$lab_dir/build-pxe-artifacts.sh" \
   "$lab_dir/publish-dpu-image.sh" \
+  "$lab_dir/publish-site-root.sh" \
   "$lab_dir/provision-lab.sh" \
   "$lab_dir/wait-rest-api.sh" \
   "$lab_dir/finalize.sh" \
@@ -604,7 +622,9 @@ grep -Fq 'REGISTRY_LISTEN = (os.environ["NICO_LOCAL_REGISTRY_LISTEN_IP"], 32000)
   "$lab_dir/k8s/dhcp-relay.yaml"
 grep -Fq 'REGISTRY_UPSTREAM = (os.environ["NICO_LOCAL_REGISTRY_UPSTREAM_IP"], 32000)' \
   "$lab_dir/k8s/dhcp-relay.yaml"
-grep -Fq 'PXE_SERVER = ipaddress.IPv4Address(os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"]).packed' \
+grep -Fq 'ADMIN_PXE_SERVER = ipaddress.IPv4Address(os.environ["NICO_LOCAL_PXE_ADMIN_TFTP_IP"]).packed' \
+  "$lab_dir/k8s/dhcp-relay.yaml"
+grep -Fq 'BMC_PXE_SERVER = ipaddress.IPv4Address(os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"]).packed' \
   "$lab_dir/k8s/dhcp-relay.yaml"
 grep -Fq 'PXE_HTTP_BOOT_URL = os.environ["NICO_LOCAL_PXE_BMC_BOOT_URL"].encode()' \
   "$lab_dir/k8s/dhcp-relay.yaml"
@@ -638,6 +658,9 @@ source = "\n".join(line[4:] if line.startswith("    ") else line for line in emb
 tree = ast.parse(source)
 wanted_assignments = {
     "ADMIN_CLIENT_MACS",
+    "BLANK_DPU_CLIENT_MACS",
+    "PXE_TFTP_X86_BOOT_FILE",
+    "PXE_TFTP_ARM_BOOT_FILE",
     "UEFI_HTTP_CLIENT_CLASS",
     "UEFI_HTTP_ARCHITECTURE",
 }
@@ -645,8 +668,11 @@ wanted_functions = {
     "option_end",
     "option_bounds",
     "option_value",
+    "replace_option",
+    "remove_option",
     "append_option",
     "synthesize_uefi_http_identity",
+    "add_missing_bootstrap",
 }
 nodes = []
 for node in tree.body:
@@ -661,6 +687,13 @@ for node in tree.body:
         nodes.append(node)
 namespace = {}
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(sys.argv[1]), "exec"), namespace)
+namespace.update({
+    "ADMIN_PXE_SERVER": bytes((192, 168, 49, 231)),
+    "ADMIN_PXE_TFTP_SERVER_NAME": b"192.168.49.231",
+    "BMC_PXE_SERVER": bytes((192, 168, 50, 231)),
+    "BMC_PXE_TFTP_SERVER_NAME": b"192.168.50.231",
+    "PXE_HTTP_BOOT_URL": b"http://192.168.50.201:8080/public/scout.efi",
+})
 
 def discover(parameter_request_list, *, hostname=None, vendor_class=None):
     message = bytearray(240)
@@ -695,6 +728,31 @@ assert not changed and unchanged == installed_os
 identified = discover(bytes((1, 3, 6, 15, 17, 80)), vendor_class=b"PXEClient")
 unchanged, changed = synthesize(identified, host_mac)
 assert not changed and unchanged == identified
+
+def reply():
+    message = bytearray(240)
+    message[236:240] = b"\x63\x82\x53\x63"
+    message.extend((53, 1, 2, 255))
+    return message
+
+add_bootstrap = namespace["add_missing_bootstrap"]
+host_reply, boot_file = add_bootstrap(reply(), host_mac, b"PXEClient:Arch:00007")
+assert boot_file == b"x86_64/ipxe.efi"
+assert bytes(host_reply[20:24]) == bytes((192, 168, 49, 231))
+assert option_value(host_reply, 66) == b"192.168.49.231"
+assert option_value(host_reply, 67) == b"x86_64/ipxe.efi"
+
+unchanged = reply()
+actual, boot_file = add_bootstrap(unchanged, host_mac, b"HTTPClient")
+assert actual == unchanged and boot_file is None
+
+dpu_reply, boot_file = add_bootstrap(
+    reply(), bytes.fromhex("020000010003"), b"PXEClient:Arch:00011"
+)
+assert boot_file == b"aarch64/scout.efi"
+assert bytes(dpu_reply[20:24]) == bytes((192, 168, 50, 231))
+assert option_value(dpu_reply, 66) == b"192.168.50.231"
+assert option_value(dpu_reply, 67) == b"aarch64/scout.efi"
 PY
 grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
 grep -Fq 'verify-firmware.sh"' "$example_dir/test.sh"

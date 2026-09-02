@@ -118,6 +118,13 @@ service supplies its source-built x86_64 iPXE URL to that HTTP client. NICo
 consumes the one-shot entry when it restarts the host after the paired DPU
 becomes ready; the next reboot returns to the installed disk.
 
+A hard QEMU power cycle does not retain the `BootNext` value held by the
+monolithic read-only OVMF image. In that case the daemon's indexed one-shot
+network boot enters OVMF's PXE entry. The example relay recognizes only the
+three declared host admin MACs and supplies the same source-built x86_64 iPXE
+binary over TFTP, which returns the host to NICo's normal Scout boot flow. No
+option ROM or NICo payload is embedded in the host image.
+
 OVMF's native HTTP client does not send DHCP vendor-class or architecture
 options, although NICo uses both to choose its x86 HTTP-boot response. The
 example-local DHCP relay supplies the matching UEFI HTTP identity only for the
@@ -146,7 +153,7 @@ portless boot URL embedded in NICo's x86_64 iPXE binary.
 | Admin | `192.168.49.0/24` | relay `.1`, DHCP/internal MetalLB `.200`-`.220`, external MetalLB `.221`-`.230`, PXE TFTP `.231`, control-plane registry `.250` |
 | BMC underlay | `192.168.50.0/24` | relay `.1`, API `.176`, DHCP `.200`, proxy `.210` |
 | Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
-| Private host links | `10.123.0.0/24` | one isolated network per DPU/host pair |
+| Private host links / tenant fabric prefix | `10.123.0.0/24` | one isolated network per DPU/host pair |
 
 Installed DPUs and BMCs use the relay's `192.168.50.1:32000` TCP endpoint,
 which forwards to the control-plane registry at `192.168.49.250:32000`

@@ -137,6 +137,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "publish-site-root.sh"
+    destination = "/tmp/nico-local-publish-site-root"
+  }
+
+  provisioner "file" {
     source      = "wait-rest-api.sh"
     destination = "/tmp/nico-local-wait-rest-api"
   }

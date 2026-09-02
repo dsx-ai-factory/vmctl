@@ -28,7 +28,7 @@
             "command": [
               "/usr/local/bin/nico-local-tftpd",
               "-root",
-              "/aarch64"
+              "/"
             ],
             "ports": [
               {

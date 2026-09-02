@@ -39,7 +39,7 @@ vms:
       NICO_SITE_BMC_GATEWAY:
         value: 192.168.50.1
       NICO_SITE_FABRIC_PREFIX:
-        value: 10.120.0.0/24
+        value: 10.123.0.0/24
       NICO_SITE_LOOPBACK_START:
         value: 10.120.0.240
       NICO_SITE_LOOPBACK_END:
