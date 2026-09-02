@@ -21,12 +21,26 @@ esac
 cleanup() {
   status=$?
   trap - EXIT
-  "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" delete \
-    job/nico-local-seed-credentials \
-    secret/nico-local-admin-client \
-    secret/nico-local-credential-values \
-    -n "$namespace" --ignore-not-found >/dev/null 2>&1 || true
-  rm -rf -- "$work_dir"
+  cleanup_status=0
+  if ! cleanup_error=$("$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" delete \
+      job/nico-local-seed-credentials \
+      secret/nico-local-admin-client \
+      secret/nico-local-credential-values \
+      -n "$namespace" --ignore-not-found 2>&1); then
+    echo "warning: could not remove temporary NICo credential resources" >&2
+    printf '  namespace: %s\n' "$namespace" >&2
+    printf '  system error: %s\n' "$cleanup_error" >&2
+    cleanup_status=1
+  fi
+  if ! cleanup_error=$(rm -rf -- "$work_dir" 2>&1); then
+    echo "warning: could not remove the temporary NICo credential workspace" >&2
+    printf '  expected path: %s\n' "$work_dir" >&2
+    printf '  system error: %s\n' "$cleanup_error" >&2
+    cleanup_status=1
+  fi
+  if [ "$status" -eq 0 ] && [ "$cleanup_status" -ne 0 ]; then
+    status=$cleanup_status
+  fi
   exit "$status"
 }
 trap cleanup EXIT

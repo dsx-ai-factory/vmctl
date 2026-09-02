@@ -4,10 +4,14 @@
 
 set -eu
 
+environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}
+. "$environment_file"
+
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
-STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-http://192.168.49.201:8080}
+: "${NICO_LOCAL_PXE_ADMIN_ORIGIN:?NICO_LOCAL_PXE_ADMIN_ORIGIN is required}"
+STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-$NICO_LOCAL_PXE_ADMIN_ORIGIN}
 
 kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
@@ -22,6 +26,7 @@ kube patch deployment nico-pxe -n nico-system --type strategic -p '
     "initContainers":[{"name":"nico-local-pxe-artifacts","$patch":"delete"}],
     "containers":[
       {"name":"nico-local-tftp","$patch":"delete"},
+      {"name":"nico-local-pxe-http-80","$patch":"delete"},
       {"name":"nico-pxe","volumeMounts":[{"mountPath":"/forge-boot-artifacts","$patch":"delete"}]}
     ],
     "volumes":[

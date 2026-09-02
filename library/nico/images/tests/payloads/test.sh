@@ -22,6 +22,9 @@ library_test_task 'validate embedded NICo payloads' vm shell nico-images -- sh -
   test -s /usr/share/nico/image-tag
   test -s /usr/share/nico/forge-scout
   test -x /usr/share/nico/forge-scout
+  for artifact in ipxe.efi scout.efi scout.squashfs; do
+    test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
+  done
   microk8s status --wait-ready >/dev/null
   curl --fail --silent http://localhost:32000/v2/ >/dev/null
 '

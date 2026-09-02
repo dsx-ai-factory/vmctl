@@ -35,7 +35,7 @@ install that shared runtime payload.
 The NICo graph publishes `library/nico-deps:latest`,
 `library/nico-images:latest`, and `library/nico:latest` as separate artifacts,
 so consumers may select a build-stage or fully deployed layer without
-rebuilding it. `library/nico-lab:latest` is an example-owned derivation, not a
+rebuilding it. `nico-local/control-plane:latest` is an example-owned derivation, not a
 catalog image: its recipe intentionally does not live beneath a literal
 `build/` directory, and the manual publication workflow does not offer it.
 
@@ -114,7 +114,7 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/nico-deps` | None; build-stage image | Installs and initializes MicroK8s, its registry and required addons, and the NICo build/runtime toolchain. |
 | `library/nico-images` | None; build-stage image | Clones NICo, builds the upstream Core, REST, Scout, DPU, DHCP, DNS, and Keycloak payloads, and retains them in the embedded registry. |
 | `library/nico` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploys the complete single-node NICo stack from `library/nico-images`. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
-| `library/nico-lab` (example-only) | Same as `library/nico` | Adds the behavioral DPU disk, patched BMC mock, PXE payload, and NICo-local integration on top of the clean control plane. It is built explicitly by the example and is not offered by the manual publication workflow. |
+| `nico-local/control-plane` (example-only) | Same as `library/nico` | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of the clean control plane. The running example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the example and is not offered by the manual publication workflow. |
 | `library/pxe` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
 
 The network images render their checked-in `netplan.yaml.tmpl` during the
@@ -178,15 +178,18 @@ toolchain.
 Its `microk8s_channel` image-build variable selects the versioned MicroK8s
 channel; this is intentionally not a runtime cloud-init setting because the
 snap and cluster are created in that layer.
-`images/` produces `library/nico-images`, performs the expensive upstream
-source clone and image builds once, stores every required payload in the
-embedded registry, and retains the ARM64 Scout binary and exact resolved source
+`images/` produces `library/nico-images`, fetches one exact upstream commit and
+performs the expensive image builds once, stores every required payload in the
+embedded registry, and retains the ARM64 Scout binary and pinned source
 revision. `control-plane/` produces `library/nico`, applies the single-node
 prerequisite configuration, and deploys the complete stack during image
 construction. These first three derivations contain no behavioral DPU or
-patched BMC payload. `lab/` produces the local `library/nico-lab` tag and adds
-those example artifacts, including the PXE-served DPU disk. The example does
-not clone NICo or build its upstream containers.
+patched BMC payload. `lab/` produces the local `nico-local/control-plane` tag
+and adds the static example artifacts. The example streams its flattened DPU
+image into the running control plane, where it is published as the final PXE
+artifact layer. The control-plane image therefore does not capture the
+site-specific DPU disk or its CA. The example does not clone NICo or build its
+upstream containers.
 
 The final image assigns 8 vCPUs, 16 GiB of memory, and a sparse 220 GiB disk.
 On first runtime boot it reads the admin and fabric MACs, admin address, and
@@ -228,7 +231,7 @@ Multus gives selected NICo pods secondary interfaces on the guest-local
 BMC, API, and fabric traffic directly on the same guest-visible L2 networks as
 the modeled systems; no host-side network export is part of this topology.
 
-`library/nico` and `library/nico-lab` are debug/development images, not
+`library/nico` and `nico-local/control-plane` are debug/development images, not
 production control planes. They retain initialized single-node Vault state and
 its Kubernetes-managed unseal material. The lab also installs known disposable
 BMC, UEFI, factory, and Keycloak client credentials. Keep the images and their

@@ -23,10 +23,11 @@ this example's accepted boundary.
 The lab runs NVIDIA's public `bmc-mock`, ARM64 `forge-scout`,
 `forge-dpu-agent`, and `forge-dhcp-server` components. `bmc-mock` is built from
 one exact public `infra-controller` commit with a readable library-owned patch
-that makes its existing DPU firmware fields configurable. Its QEMU hosts
-currently use the narrower disk-based lifecycle adapter documented by the
-example rather than booting NICo's production host Scout artifact. NICo
-remains authoritative for discovery, machine identity, lifecycle, VPC
+that makes its existing DPU firmware fields configurable. Its QEMU hosts use
+an example-owned child of the ordinary Ubuntu library image that configures
+only the fixed admin and private host-link addresses. They do not run a
+synthetic discovery agent or boot NICo's production host Scout artifact. NICo
+remains authoritative for BMC discovery, machine identity, lifecycle, VPC
 allocation, and VNI selection. The example uses the public NICo APIs, does not
 patch the controller or agents, and does not write its database directly.
 The ordinary QEMU hosts complete the BMC system model but do not claim
@@ -69,15 +70,20 @@ snapshot and bootstrap CA; it is not a substitute for Scout's
 
 The NICo images are grouped under `library/nico/`. The first three recipes are
 `deps/`, `images/`, and `control-plane/`, producing `library/nico-deps`,
-`library/nico-images`, and `library/nico`. They initialize MicroK8s, clone and
-build upstream NICo, and deploy the retained payload into MicroK8s during image
-construction. Those three images are catalog-owned and can be published
-manually under their explicit `latest` tags. The fourth `lab/` recipe produces
-the local `library/nico-lab:latest` tag; it deliberately sits outside catalog
-discovery and is not offered by the manual publication workflow. It is the
-only NICo control-plane derivation that
-contains the behavioral DPU image, patched BMC mock, PXE payload, and lab
-integration.
+`library/nico-images`, and `library/nico`. They initialize MicroK8s, fetch one
+selected upstream NICo tag or full commit, resolve and record its exact commit,
+build it, and deploy the retained payload into MicroK8s during image
+construction. The default NICo version matches the upstream revision used by
+the patched `bmc-mock`; alternate versions do not move that independently
+integrity-checked mock pin. Those three images are catalog-owned and can be
+published manually under their explicit `latest` tags. The fourth `lab/`
+recipe produces the example-owned `nico-local/control-plane:latest` tag; it
+deliberately sits outside catalog discovery and is not offered by the manual
+publication workflow. It contains the patched BMC mock, static PXE payload,
+and lab integration.
+After that VM starts, the example streams the flattened behavioral DPU image
+into it and publishes the DPU disk as a separate runtime PXE layer. The
+site-specific DPU CA is therefore not captured in the control-plane image.
 
 Including the Ubuntu root, the reusable control plane has four qcow layers and
 the example lab has five. Cloud-init environment values select the final admin
@@ -109,10 +115,12 @@ production security baselines. Replacing Vault or rotating every credential in
 a derived deployment is permitted but outside this acceptance boundary.
 
 The independent reusable `library/bmc` guest layer installs `bmc-mock` service
-packaging, owns its full upstream commit/archive pin and downstream firmware
-patch, and installs the image-only `vm-bmc-virsh` Go shim. The patch adds only
-four generated-machine firmware options and retains `bmc-mock`'s existing
-Redfish and libvirt implementation. The shim implements the bounded
+packaging, owns its full upstream commit/archive pin and downstream patch, and
+installs the image-only `vm-bmc-virsh` Go shim. The patch adds four
+generated-machine firmware options, reconciles initial and updated persistent
+Redfish boot order through the existing bounded libvirt callback, and makes a
+failed reconciliation visible to the originating Redfish mutation. The shim
+implements the bounded
 power verbs plus the `dumpxml --inactive` and `define` boot-order sequence used
 for `Pxe` and `UefiHttp` one-shot overrides. It never sends a target identity.
 The `vm daemon` process derives the only authorized target from the caller's
@@ -124,10 +132,11 @@ simulated.
 
 The recorded checks prove that all 13 VMs and their network attachments exist,
 the real DPU Scouts complete discovery, the agents enroll, authenticated
-Redfish restarts reach paired DPU processes, and NICo plus the agents recover
-after a control-plane restart without leaking transient IP addresses into the
-MicroK8s serving certificate. Detailed build, provisioning, verification, and
-cleanup commands stay with the
+Redfish restarts reach paired DPU processes, hosts 1 and 2 communicate through
+the NICo-selected VNI while host 3 remains isolated, and NICo plus the agents
+recover after a control-plane restart without leaking transient IP addresses
+into the MicroK8s serving certificate. Detailed build, provisioning,
+verification, and cleanup commands stay with the
 [example README](../examples/nico-local/README.md).
 
 That behavioral result and the BMC power boundary are reproducible from a

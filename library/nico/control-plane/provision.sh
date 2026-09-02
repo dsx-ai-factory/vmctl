@@ -8,6 +8,9 @@ export KUBECONFIG=/home/vm/.kube/config
 source_dir=/opt/nico
 registry=$(cat /usr/share/nico/image-registry)
 image_tag=$(cat /usr/share/nico/image-tag)
+set -a
+. /tmp/nico-topology.env
+set +a
 
 cloud-init status --wait
 /snap/bin/microk8s status --wait-ready
@@ -36,9 +39,13 @@ python3 /tmp/nico-prepare-core-values \
   /tmp/nico-core-values.yaml \
   "$registry" \
   "$image_tag"
+sed \
+  -e "s|NICO_SITE_METALLB_INTERNAL_RANGE|$NICO_SITE_METALLB_INTERNAL_RANGE|g" \
+  -e "s|NICO_SITE_METALLB_EXTERNAL_RANGE|$NICO_SITE_METALLB_EXTERNAL_RANGE|g" \
+  /tmp/nico-metallb-config >/tmp/nico-metallb-rendered.yaml
 "$source_dir/helm-prereqs/setup.sh" -y --skip-dpf \
   --core-values /tmp/nico-core-values.yaml \
-  --metallb-config /tmp/nico-metallb-config </dev/null
+  --metallb-config /tmp/nico-metallb-rendered.yaml </dev/null
 
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=15m
@@ -49,6 +56,13 @@ install -m 0755 /tmp/vm-nico-configure-runtime \
   /usr/local/libexec/vm-nico-configure-runtime
 install -m 0644 /tmp/vm-nico-configure-runtime.service \
   /etc/systemd/system/vm-nico-configure-runtime.service
+install -m 0755 /tmp/vm-nico-configure-topology \
+  /usr/local/libexec/vm-nico-configure-topology
+install -m 0755 /tmp/nico-prepare-core-values \
+  /usr/local/libexec/vm-nico-prepare-core-values
+install -d -m 0755 /usr/share/nico
+install -m 0644 /tmp/nico-metallb-config \
+  /usr/share/nico/metallb-config.yaml
 install -m 0755 /tmp/vm-nico-prepare-certificate-refresh \
   /usr/local/libexec/vm-nico-prepare-certificate-refresh
 install -m 0755 /tmp/vm-nico-refresh-certificates \
@@ -68,6 +82,10 @@ install -m 0755 /tmp/vm-nico-first-boot /usr/local/libexec/vm-first-boot
 docker system prune --all --force --volumes
 apt-get clean
 rm -rf /var/lib/apt/lists/*
+rm -f \
+  /tmp/nico-core-values.yaml \
+  /tmp/nico-metallb-rendered.yaml \
+  /tmp/nico-topology.env
 sync
 fstrim --all --verbose
 

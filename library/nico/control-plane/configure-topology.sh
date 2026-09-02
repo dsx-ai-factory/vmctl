@@ -1,0 +1,97 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -eu
+
+environment_file=${VM_NICO_ENVIRONMENT_FILE:-/etc/vm/environment}
+prepare_values=${VM_NICO_PREPARE_CORE_VALUES_COMMAND:-/usr/local/libexec/vm-nico-prepare-core-values}
+metallb_template=${VM_NICO_METALLB_TEMPLATE:-/usr/share/nico/metallb-config.yaml}
+microk8s=${VM_NICO_MICROK8S_COMMAND:-/snap/bin/microk8s}
+source_dir=${VM_NICO_SOURCE_DIR:-/opt/nico}
+runtime_dir=${VM_NICO_TOPOLOGY_RUNTIME_DIR:-/run/vm-nico-topology}
+image_registry_file=${VM_NICO_IMAGE_REGISTRY_FILE:-/usr/share/nico/image-registry}
+image_tag_file=${VM_NICO_IMAGE_TAG_FILE:-/usr/share/nico/image-tag}
+
+set -a
+. "$environment_file"
+set +a
+
+case "${NICO_CONFIGURE_TOPOLOGY:-false}" in
+  true) ;;
+  false) exit 0 ;;
+  *) echo "NICO_CONFIGURE_TOPOLOGY must be true or false" >&2; exit 1 ;;
+esac
+
+: "${NICO_SITE_METALLB_INTERNAL_RANGE:?NICO_SITE_METALLB_INTERNAL_RANGE is required}"
+: "${NICO_SITE_METALLB_EXTERNAL_RANGE:?NICO_SITE_METALLB_EXTERNAL_RANGE is required}"
+
+image_registry=$(cat "$image_registry_file")
+image_tag=$(cat "$image_tag_file")
+values=$runtime_dir/nico-core-values.yaml
+metallb=$runtime_dir/metallb-config.yaml
+
+install -d -m 0700 "$runtime_dir"
+python3 "$prepare_values" \
+  "$source_dir/helm-prereqs/values/nico-core.yaml" \
+  "$values" \
+  "$image_registry" \
+  "$image_tag"
+sed \
+  -e "s|NICO_SITE_METALLB_INTERNAL_RANGE|$NICO_SITE_METALLB_INTERNAL_RANGE|g" \
+  -e "s|NICO_SITE_METALLB_EXTERNAL_RANGE|$NICO_SITE_METALLB_EXTERNAL_RANGE|g" \
+  "$metallb_template" >"$metallb"
+
+"$microk8s" status --wait-ready >/dev/null
+"$microk8s" kubectl apply -f "$metallb" >/dev/null
+(
+  cd "$source_dir"
+  "$microk8s" helm3 upgrade nico ./helm \
+    --namespace nico-system \
+    -f "$values" \
+    --set-string "global.image.repository=$image_registry/nvmetal-carbide" \
+    --set-string "global.image.tag=$image_tag" \
+    --timeout 600s
+)
+# A site-config-only Helm change does not alter the pod template. Replace the
+# API replicas without a surge so they read the cloud-init topology before
+# discovery begins. A rolling restart would require a second 8 GiB API pod,
+# which cannot be scheduled on the single-node control-plane image.
+api_replicas=$("$microk8s" kubectl get deployment/nico-api \
+  -n nico-system -o jsonpath='{.spec.replicas}')
+case "$api_replicas" in
+  ''|*[!0-9]*)
+    echo "nico-api returned an invalid replica count: $api_replicas" >&2
+    exit 1
+    ;;
+esac
+api_restore_required=true
+restore_api_replicas() {
+  if [ "$api_restore_required" = true ]; then
+    "$microk8s" kubectl scale deployment/nico-api \
+      -n nico-system --replicas="$api_replicas" >/dev/null
+  fi
+}
+restore_api_on_exit() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  if ! restore_api_replicas; then
+    echo "nico-api replica count could not be restored" >&2
+    echo "  desired replicas: $api_replicas" >&2
+    echo "  hint: scale deployment/nico-api to the desired replica count" >&2
+    exit 1
+  fi
+  exit "$status"
+}
+trap restore_api_on_exit EXIT HUP INT TERM
+"$microk8s" kubectl scale deployment/nico-api \
+  -n nico-system --replicas=0 >/dev/null
+"$microk8s" kubectl delete pod \
+  -n nico-system \
+  -l 'app.kubernetes.io/component=api,app.kubernetes.io/name=nico-api,pod-template-hash' \
+  --grace-period=30 --wait=true --timeout=10m >/dev/null
+restore_api_replicas
+api_restore_required=false
+trap - EXIT HUP INT TERM
+"$microk8s" kubectl rollout status deployment/nico-api \
+  -n nico-system --timeout=10m >/dev/null

@@ -69,6 +69,10 @@ proxy_pod=$(check_attachment nico-bmc-proxy bmcadmin 192.168.49.210)
 check_attachment nico-bmc-proxy bmcadmin 192.168.50.210 >/dev/null
 pxe_pod=$(check_attachment nico-pxe bmcadmin 192.168.49.231)
 check_attachment nico-pxe bmcadmin 192.168.49.201 >/dev/null
+check_attachment nico-pxe bmcadmin 192.168.50.231 >/dev/null
+check_attachment nico-pxe bmcadmin 192.168.50.201 >/dev/null
+test "$(kube get pod "$pxe_pod" -n nico-system \
+  -o jsonpath='{.spec.containers[?(@.name=="nico-local-pxe-http-80")].env[?(@.name=="PXE_BIND_PORT")].value}')" = 80
 api_pod=$(check_attachment nico-api fabric 10.120.0.176)
 check_attachment nico-api bmcadmin 192.168.50.176 >/dev/null
 check_attachment nico-api bmcadmin 192.168.49.176 >/dev/null
@@ -77,6 +81,9 @@ check_attachment nico-local-dhcp-relay bmcadmin 192.168.49.1 >/dev/null
 
 for artifact in qcow-imager.efi scout.efi; do
   kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/aarch64/$artifact"
+done
+for artifact in ipxe.efi scout.efi scout.squashfs; do
+  kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/x86_64/$artifact"
 done
 kube exec -n nico-system "$pxe_pod" -- sh -ceu '
   dpu_root=/forge-boot-artifacts/blobs/internal/dpu-image
@@ -95,4 +102,4 @@ kube exec -n nico-system "$pxe_pod" -- sh -ceu '
 : "$proxy_pod"
 : "$api_pod"
 : "$relay_pod"
-echo "13 VMs, guest-local Multus attachments, and fake-DPU PXE artifacts are healthy"
+echo "13 VMs, guest-local Multus attachments, host Scout, and fake-DPU PXE artifacts are healthy"

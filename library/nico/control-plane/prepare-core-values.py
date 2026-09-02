@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import ipaddress
+import os
 import pathlib
 import re
 import sys
@@ -21,6 +23,50 @@ def replace_line(
     return replace_once(contents, f"{old}\n", f"{new}\n", description)
 
 
+def required_ip(name: str) -> str:
+    value = os.environ.get(name, "")
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError as error:
+        raise ValueError(f"{name} must be an IP address: {value}") from error
+
+
+def required_network(name: str) -> str:
+    value = os.environ.get(name, "")
+    try:
+        network = ipaddress.ip_network(value, strict=True)
+    except ValueError as error:
+        raise ValueError(f"{name} must be a canonical IP prefix: {value}") from error
+    return str(network)
+
+
+def required_ip_list(name: str, count: int) -> list[str]:
+    raw = os.environ.get(name, "")
+    values = raw.split(",") if raw else []
+    if len(values) != count:
+        raise ValueError(f"{name} must contain exactly {count} comma-separated IP addresses")
+    return [required_ip_value(name, value) for value in values]
+
+
+def required_ip_value(name: str, value: str) -> str:
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError as error:
+        raise ValueError(f"{name} contains an invalid IP address: {value}") from error
+
+
+def required_ip_range(name: str) -> tuple[str, str]:
+    raw = os.environ.get(name, "")
+    values = raw.split("-") if raw else []
+    if len(values) != 2:
+        raise ValueError(f"{name} must be an inclusive START-END IP range")
+    start = required_ip_value(name, values[0])
+    end = required_ip_value(name, values[1])
+    if ipaddress.ip_address(start) > ipaddress.ip_address(end):
+        raise ValueError(f"{name} starts after it ends: {raw}")
+    return start, end
+
+
 def main() -> None:
     if len(sys.argv) != 5:
         raise ValueError(
@@ -35,6 +81,23 @@ def main() -> None:
         raise ValueError(f"invalid NICo image registry: {image_registry}")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", image_tag):
         raise ValueError(f"invalid NICo image tag: {image_tag}")
+    admin_prefix = required_network("NICO_SITE_ADMIN_PREFIX")
+    admin_gateway = required_ip("NICO_SITE_ADMIN_GATEWAY")
+    bmc_prefix = required_network("NICO_SITE_BMC_PREFIX")
+    bmc_gateway = required_ip("NICO_SITE_BMC_GATEWAY")
+    fabric_prefix = required_network("NICO_SITE_FABRIC_PREFIX")
+    loopback_start = required_ip("NICO_SITE_LOOPBACK_START")
+    loopback_end = required_ip("NICO_SITE_LOOPBACK_END")
+    dhcp_vip = required_ip("NICO_SITE_DHCP_VIP")
+    api_vip = required_ip("NICO_SITE_API_VIP")
+    dns_vips = required_ip_list("NICO_SITE_DNS_VIPS", 2)
+    pxe_vip = required_ip("NICO_SITE_PXE_VIP")
+    ssh_vip = required_ip("NICO_SITE_SSH_VIP")
+    ntp_vips = required_ip_list("NICO_SITE_NTP_VIPS", 3)
+    unbound_vip = required_ip("NICO_SITE_UNBOUND_VIP")
+    upstream_dns = required_ip("NICO_SITE_UPSTREAM_DNS")
+    required_ip_range("NICO_SITE_METALLB_INTERNAL_RANGE")
+    required_ip_range("NICO_SITE_METALLB_EXTERNAL_RANGE")
     contents = source.read_text(encoding="utf-8")
 
     contents = replace_once(
@@ -87,25 +150,25 @@ def main() -> None:
     contents = replace_line(
         contents,
         '      dhcp_servers = []                          # REQUIRED: e.g. ["<dhcp-vip>"]',
-        '      dhcp_servers = ["192.168.49.200"]',
+        f'      dhcp_servers = ["{dhcp_vip}"]',
         "DHCP servers",
     )
     contents = replace_line(
         contents,
         '      site_fabric_prefixes = []                  # REQUIRED: your fabric CIDR(s)',
-        '      site_fabric_prefixes = ["10.120.0.0/24"]',
+        f'      site_fabric_prefixes = ["{fabric_prefix}"]',
         "site fabric prefixes",
     )
     contents = replace_line(
         contents,
         '      deny_prefixes = []                         # your OOB / control-plane / underlay CIDRs',
-        '      deny_prefixes = ["192.168.49.0/24", "192.168.50.0/24"]',
+        f'      deny_prefixes = ["{admin_prefix}", "{bmc_prefix}"]',
         "denied prefixes",
     )
     contents = replace_line(
         contents,
         '      ranges = []                                # REQUIRED: e.g. [{ start = "...", end = "..." }]',
-        '      ranges = [{ start = "10.120.0.240", end = "10.120.0.249" }]',
+        f'      ranges = [{{ start = "{loopback_start}", end = "{loopback_end}" }}]',
         "loopback pool",
     )
     contents = replace_line(
@@ -132,15 +195,15 @@ def main() -> None:
         '      # InfiniBand (disabled unless your site has an IB fabric)',
         '      [networks.admin]\n'
         '      type = "admin"\n'
-        '      prefix = "192.168.49.0/24"\n'
-        '      gateway = "192.168.49.1"\n'
+        f'      prefix = "{admin_prefix}"\n'
+        f'      gateway = "{admin_gateway}"\n'
         '      mtu = 1500\n'
         '      reserve_first = 5\n'
         '\n'
         '      [networks.nico-local-bmc-underlay]\n'
         '      type = "underlay"\n'
-        '      prefix = "192.168.50.0/24"\n'
-        '      gateway = "192.168.50.1"\n'
+        f'      prefix = "{bmc_prefix}"\n'
+        f'      gateway = "{bmc_gateway}"\n'
         '      mtu = 1500\n'
         '      reserve_first = 5\n'
         '\n'
@@ -152,52 +215,52 @@ def main() -> None:
     vip_lines = (
         (
             '      metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: nico-api external VIP',
-            '      metallb.universe.tf/loadBalancerIPs: "192.168.49.221"',
+            f'      metallb.universe.tf/loadBalancerIPs: "{api_vip}"',
             "nico-api VIP",
         ),
         (
             '      metallb.universe.tf/loadBalancerIPs: ""',
-            '      metallb.universe.tf/loadBalancerIPs: "192.168.49.200"',
+            f'      metallb.universe.tf/loadBalancerIPs: "{dhcp_vip}"',
             "DHCP VIP",
         ),
         (
             '      - metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: DNS instance-0 VIP (external pool)',
-            '      - metallb.universe.tf/loadBalancerIPs: "192.168.49.222"',
+            f'      - metallb.universe.tf/loadBalancerIPs: "{dns_vips[0]}"',
             "first DNS VIP",
         ),
         (
             '      - metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: DNS instance-1 VIP (external pool)',
-            '      - metallb.universe.tf/loadBalancerIPs: "192.168.49.223"',
+            f'      - metallb.universe.tf/loadBalancerIPs: "{dns_vips[1]}"',
             "second DNS VIP",
         ),
         (
             '      metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: PXE VIP (internal pool)',
-            '      metallb.universe.tf/loadBalancerIPs: "192.168.49.201"',
+            f'      metallb.universe.tf/loadBalancerIPs: "{pxe_vip}"',
             "PXE VIP",
         ),
         (
             '      metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: SSH console VIP (internal pool)',
-            '      metallb.universe.tf/loadBalancerIPs: "192.168.49.202"',
+            f'      metallb.universe.tf/loadBalancerIPs: "{ssh_vip}"',
             "SSH console VIP",
         ),
         (
             '      - metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: NTP instance-0 VIP (internal pool)',
-            '      - metallb.universe.tf/loadBalancerIPs: "192.168.49.203"',
+            f'      - metallb.universe.tf/loadBalancerIPs: "{ntp_vips[0]}"',
             "first NTP VIP",
         ),
         (
             '      - metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: NTP instance-1 VIP (internal pool)',
-            '      - metallb.universe.tf/loadBalancerIPs: "192.168.49.204"',
+            f'      - metallb.universe.tf/loadBalancerIPs: "{ntp_vips[1]}"',
             "second NTP VIP",
         ),
         (
             '      - metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: NTP instance-2 VIP (internal pool)',
-            '      - metallb.universe.tf/loadBalancerIPs: "192.168.49.205"',
+            f'      - metallb.universe.tf/loadBalancerIPs: "{ntp_vips[2]}"',
             "third NTP VIP",
         ),
         (
             '      metallb.universe.tf/loadBalancerIPs: ""  # REQUIRED: unbound VIP (internal pool)',
-            '      metallb.universe.tf/loadBalancerIPs: "192.168.49.206"',
+            f'      metallb.universe.tf/loadBalancerIPs: "{unbound_vip}"',
             "Unbound VIP",
         ),
     )
@@ -217,19 +280,19 @@ def main() -> None:
     contents = replace_line(
         contents,
         '        nameservers: ""           # REQUIRED: unbound VIP (must serve .forge)',
-        '        nameservers: "192.168.49.206"',
+        f'        nameservers: "{unbound_vip}"',
         "DHCP nameserver",
     )
     contents = replace_line(
         contents,
         '        ntpServer: ""             # REQUIRED: nico-ntp per-pod VIPs, comma-separated',
-        '        ntpServer: "192.168.49.203,192.168.49.204,192.168.49.205"',
+        f'        ntpServer: "{",".join(ntp_vips)}"',
         "DHCP NTP servers",
     )
     contents = replace_line(
         contents,
         '        provisioningServer: ""    # REQUIRED: nico-pxe VIP',
-        '        provisioningServer: "192.168.49.201"',
+        f'        provisioningServer: "{pxe_vip}"',
         "DHCP provisioning server",
     )
 
@@ -255,19 +318,19 @@ def main() -> None:
     contents = replace_line(
         contents,
         '          forward-addr:       # REQUIRED: your upstream DNS resolver IP',
-        '          forward-addr: 1.1.1.1',
+        f'          forward-addr: {upstream_dns}',
         "upstream DNS resolver",
     )
 
     local_addresses = {
-        "carbide-api.forge": '["192.168.49.221"]',
-        "nico-api.forge": '["192.168.49.221"]',
-        "carbide-pxe.forge": '["192.168.49.201"]',
-        "nico-pxe.forge": '["192.168.49.201"]',
-        "carbide-static-pxe.forge": '["192.168.49.201"]',
-        "carbide-ntp.forge": '["192.168.49.203", "192.168.49.204", "192.168.49.205"]',
-        "nico-ntp.forge": '["192.168.49.203", "192.168.49.204", "192.168.49.205"]',
-        "unbound.forge": '["192.168.49.206"]',
+        "carbide-api.forge": f'["{api_vip}"]',
+        "nico-api.forge": f'["{api_vip}"]',
+        "carbide-pxe.forge": f'["{pxe_vip}"]',
+        "nico-pxe.forge": f'["{pxe_vip}"]',
+        "carbide-static-pxe.forge": f'["{pxe_vip}"]',
+        "carbide-ntp.forge": "[" + ", ".join(f'\"{value}\"' for value in ntp_vips) + "]",
+        "nico-ntp.forge": "[" + ", ".join(f'\"{value}\"' for value in ntp_vips) + "]",
+        "unbound.forge": f'["{unbound_vip}"]',
     }
     for name, addresses in local_addresses.items():
         contents = replace_once(

@@ -19,11 +19,11 @@ guest_status() {
     systemctl is-active --quiet vm-nico-dpu-scout.service
     systemctl is-active --quiet vm-nico-dpu-agent.service
     test ! -e /usr/local/bin/nico-dpu-bootstrap
-    test -x /opt/forge/forge-scout
+    sudo -n test -x /opt/forge/forge-scout
     test -f /var/lib/vm-nico-scout/completed
     ! systemctl cat nico-dpu-bootstrap.service >/dev/null 2>&1
     ! systemctl cat vm-nico-scout.service >/dev/null 2>&1
-    ip -4 -o address show dev admin0 | grep -F "inet 192.168.49." >/dev/null
+    ip -4 -o address show dev admin0 | grep -F "inet 192.168.50." >/dev/null
     machine_id=$(sudo -n openssl x509 \
       -in /opt/forge/machine_cert.pem \
       -noout -ext subjectAltName |

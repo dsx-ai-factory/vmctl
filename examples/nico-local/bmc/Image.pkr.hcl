@@ -25,11 +25,6 @@ variable "vm_ssh_private_key_file" {
   sensitive = true
 }
 
-variable "nico_bmc_image" {
-  type    = string
-  default = "192.168.50.1:32000/nico/bmc-mock:nico-local"
-}
-
 variable "nico_dpu_bmc_firmware" {
   type    = string
   default = "BF-25.10-20"
@@ -111,7 +106,6 @@ build {
   provisioner "file" {
     destination = "/tmp/nico-local-defaults"
     content     = <<-ENVIRONMENT
-      BMC_MOCK_IMAGE='${var.nico_bmc_image}'
       BMC_HARDWARE_PROFILE='hpe_proliant_dl380a_gen11'
       BMC_DPU_COUNT='1'
       BMC_DPU_BMC_FIRMWARE='${var.nico_dpu_bmc_firmware}'

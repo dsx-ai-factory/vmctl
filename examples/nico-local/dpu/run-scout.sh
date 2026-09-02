@@ -12,6 +12,7 @@ root_ca=${VM_NICO_SCOUT_ROOT_CA:-/opt/forge/forge_root.pem}
 . "$environment_file"
 
 : "${NICO_CORE_API:?NICO_CORE_API is required}"
+: "${NICO_PXE_URL:?NICO_PXE_URL is required}"
 : "${DPU_MACHINE_INTERFACE_ID:?DPU_MACHINE_INTERFACE_ID is required}"
 : "${DPU_FACTORY_MAC:?DPU_FACTORY_MAC is required}"
 export DPU_FACTORY_MAC
@@ -22,9 +23,24 @@ if [ -f "$completion_marker" ]; then
   exit 0
 fi
 
+install -d -m 0755 "$state_directory"
+root_ca_url=${NICO_PXE_URL%/}/public/blobs/internal/site-root.pem
+root_ca_download=$(mktemp "$state_directory/site-root.XXXXXX")
+cleanup_root_ca_download() {
+  rm -f -- "$root_ca_download"
+}
+trap cleanup_root_ca_download EXIT HUP INT TERM
+curl --fail --silent --show-error \
+  --retry 12 --retry-all-errors --retry-delay 2 \
+  --connect-timeout 2 --max-time 10 \
+  --output "$root_ca_download" "$root_ca_url"
+test -s "$root_ca_download"
+install -m 0644 "$root_ca_download" "$root_ca"
+rm -f -- "$root_ca_download"
+trap - EXIT HUP INT TERM
+
 test -x "$scout_binary"
 test -s "$root_ca"
-install -d -m 0755 "$state_directory"
 
 attempt=1
 while [ "$attempt" -le 120 ]; do

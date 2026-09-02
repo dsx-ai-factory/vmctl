@@ -29,10 +29,6 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
-variable "nico_dpu_image" {
-  type = string
-}
-
 source "qemu" "nico_lab" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
@@ -81,13 +77,13 @@ build {
   sources = ["source.qemu.nico_lab"]
 
   provisioner "file" {
-    source      = var.nico_dpu_image
-    destination = "/tmp/nico-local-dpu-image.vmi"
+    source      = "build-pxe-artifacts.sh"
+    destination = "/tmp/nico-local-build-pxe-artifacts"
   }
 
   provisioner "file" {
-    source      = "build-pxe-artifacts.sh"
-    destination = "/tmp/nico-local-build-pxe-artifacts"
+    source      = "publish-dpu-image.sh"
+    destination = "/tmp/nico-local-publish-dpu-image"
   }
 
   provisioner "file" {
@@ -116,6 +112,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "render-template.py"
+    destination = "/tmp/nico-local-render-template"
+  }
+
+  provisioner "file" {
     source      = "detach-nico.sh"
     destination = "/tmp/nico-local-detach"
   }
@@ -126,13 +127,13 @@ build {
   }
 
   provisioner "file" {
-    source      = "configure-example.sh"
-    destination = "/tmp/nico-local-provision"
+    source      = "provision-lab.sh"
+    destination = "/tmp/nico-local-provision-lab"
   }
 
   provisioner "file" {
-    source      = "provision-lab.sh"
-    destination = "/tmp/nico-local-provision-lab"
+    source      = "publish-site-root.sh"
+    destination = "/tmp/nico-local-publish-site-root"
   }
 
   provisioner "file" {
@@ -151,6 +152,16 @@ build {
   }
 
   provisioner "file" {
+    source      = "k8s/external-services.yaml"
+    destination = "/tmp/nico-local-external-services.yaml"
+  }
+
+  provisioner "file" {
+    source      = "check-published-services.sh"
+    destination = "/tmp/nico-local-check-published-services"
+  }
+
+  provisioner "file" {
     source      = "../../bmc/bmc-mock/build.sh"
     destination = "/tmp/nico-bmc-mock-build"
   }
@@ -158,6 +169,11 @@ build {
   provisioner "file" {
     source      = "../../bmc/bmc-mock/source.env"
     destination = "/tmp/nico-bmc-mock-source.env"
+  }
+
+  provisioner "file" {
+    source      = "../../bmc/bmc-mock/image-reference.sh"
+    destination = "/tmp/nico-bmc-mock-image-reference"
   }
 
   provisioner "file" {
@@ -184,7 +200,7 @@ build {
       "vm.cpus"       = "8"
       "vm.memory_mib" = "16384"
       "vm.ssh_user"   = "vm"
-      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null"], attempts = 100, interval = "20s" } })
+      "vm.probes"     = jsonencode({ version = 1, readiness = { provider = "ssh", timeout = "30s", user = "vm", command = ["sh", "-ceu", "ip -d link show dev nico-vm-admin | grep -q ' bridge '; ip -d link show dev nico-vm-fabric | grep -q ' bridge '; test -d /var/lib/vm/nico-last-cert-refresh; test ! -d /var/lib/vm/nico-cert-refresh; /snap/bin/microk8s status --wait-ready >/dev/null; test \"$(/snap/bin/microk8s kubectl get nodes -o name)\" = node/nico-control-plane; /snap/bin/microk8s kubectl rollout status deployment/nico-api -n nico-system --timeout=10s >/dev/null; /snap/bin/microk8s kubectl rollout status deployment/nico-rest-api -n nico-rest --timeout=10s >/dev/null; sudo /usr/local/libexec/nico-local-check-published-services >/dev/null"], attempts = 100, interval = "20s" } })
     }
   }
 }

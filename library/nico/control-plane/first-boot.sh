@@ -5,6 +5,7 @@
 set -eu
 
 configure_runtime=${VM_NICO_CONFIGURE_RUNTIME_COMMAND:-/usr/local/libexec/vm-nico-configure-runtime}
+configure_topology=${VM_NICO_CONFIGURE_TOPOLOGY_COMMAND:-/usr/local/libexec/vm-nico-configure-topology}
 deps_first_boot=${VM_NICO_DEPS_FIRST_BOOT_COMMAND:-/usr/local/libexec/vm-nico-deps-first-boot}
 refresh_certificates=${VM_NICO_REFRESH_CERTIFICATES_COMMAND:-/usr/local/libexec/vm-nico-refresh-certificates}
 microk8s=${VM_NICO_MICROK8S_COMMAND:-/snap/bin/microk8s}
@@ -20,6 +21,7 @@ trap startup_error EXIT
 
 "$configure_runtime"
 "$deps_first_boot"
+"$configure_topology"
 "$refresh_certificates"
 
 timeout --foreground 970 "$systemctl_command" restart \
