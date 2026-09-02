@@ -272,12 +272,16 @@ SPDX-License-Identifier: Apache-2.0
 - QEMU runs in the host network namespace. One private L2 TAP descriptor per
   managed NIC is opened in that NIC's network namespace and passed directly to
   QEMU; QEMU does not retain or select a shared network namespace.
-- QEMU control files live under
-  `$XDG_RUNTIME_DIR/vm/<machine-id>`. The XDG parent, shared `vm` directory,
-  and per-machine directory must be owned by the effective user with mode
+- QEMU control files for new launches live under
+  `$XDG_RUNTIME_DIR/vm/<machine-id>/<runtime-generation>`. Runtime generations
+  are path-safe 22-character encodings of 128 random bits so the console and
+  guest-agent sockets remain within Linux UNIX-socket path limits even though
+  machine IDs remain UUIDs. The XDG parent, shared `vm`, per-machine, and
+  per-generation directories must be owned by the effective user with mode
   `0700`; starts reject missing, permissive, wrong-owner, non-directory, or
   symlinked paths. Directory creation and stale PID, QMP, guest-agent, serial,
-  and log cleanup are descriptor-relative and do not follow symlinks.
+  and log cleanup are descriptor-relative and do not follow symlinks. Legacy
+  runtimes directly under the machine directory remain discoverable.
 - Durable SQLite state describes networks and machines that should exist.
   SQLite WAL transactions allow concurrent readers while serializing focused
   mutations; no system SQLite installation is required. Kernel namespaces,

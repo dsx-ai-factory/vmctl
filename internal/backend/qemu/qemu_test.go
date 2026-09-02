@@ -168,6 +168,57 @@ func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *tes
 	}
 }
 
+func TestPrepareStartKeepsUUIDConsoleSocketWithinLinuxPathLimit(t *testing.T) {
+	base, err := os.MkdirTemp("/tmp", "v-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(base); err != nil {
+			t.Error(err)
+		}
+	})
+	const runtimeRootLength = len("/tmp/vm-library-test.XXXXXX")
+	componentLength := runtimeRootLength - len(base) - 1
+	if componentLength < 1 {
+		t.Fatalf("temporary base is too long for runtime path fixture: %s", base)
+	}
+	runtimeRoot := filepath.Join(base, strings.Repeat("r", componentLength))
+	if err := os.Mkdir(runtimeRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(runtimeRoot, "vm")
+	const machineID = "00000000-0000-4000-8000-000000000000"
+	backend := New(runtimeDir)
+	prepared, err := backend.PrepareStart(t.Context(), domain.Machine{
+		ID: machineID, Name: "node", Arch: "x86_64", CPUs: 1, MemoryMiB: 512,
+	}, domain.NetworkAttachment{}, vmbackend.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	consolePath := filepath.Join(filepath.Dir(prepared.PIDFile), "console.sock")
+	if len(consolePath) > 107 {
+		t.Fatalf("console socket path length = %d, want at most 107: %s", len(consolePath), consolePath)
+	}
+	if len(prepared.Generation) != 22 {
+		t.Fatalf("runtime generation length = %d, want 22: %q", len(prepared.Generation), prepared.Generation)
+	}
+	legacyPath := filepath.Join(runtimeDir, machineID, "00000000-0000-4000-8000-000000000000", "console.sock")
+	if len(legacyPath) <= 107 {
+		t.Fatalf("legacy UUID fixture path length = %d, want more than 107: %s", len(legacyPath), legacyPath)
+	}
+	if err := os.MkdirAll(filepath.Dir(consolePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: consolePath, Net: "unix"})
+	if err != nil {
+		t.Fatalf("open compact-generation console socket: %v", err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStartRequestCarriesAcceleratorPolicy(t *testing.T) {
 	request := startRequest(domain.Machine{ID: "id", Name: "node"}, domain.NetworkAttachment{}, vmbackend.StartOptions{
 		Accelerator: acceleration.TCG,
