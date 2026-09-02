@@ -29,10 +29,6 @@ reuse_images=${NICO_LOCAL_REUSE_IMAGES:-false}
 bootstrap_control_plane=nico-local-bootstrap
 bootstrap_stack=$example_dir/nico-bootstrap.vm.yaml
 
-[[ -x "$VM_BIN" ]] || {
-  echo "repository-built vm is missing: $VM_BIN" >&2
-  exit 1
-}
 case "$reuse_images" in
   true|false) ;;
   *) echo "NICO_LOCAL_REUSE_IMAGES must be true or false" >&2; exit 2 ;;
@@ -55,6 +51,10 @@ if [[ "$reuse_images" == true && "$nico_version_explicit" == true ]]; then
   echo "an explicit NICo version cannot be used with NICO_LOCAL_REUSE_IMAGES=true" >&2
   exit 2
 fi
+[[ -x "$VM_BIN" ]] || {
+  echo "repository-built vm is missing: $VM_BIN" >&2
+  exit 1
+}
 
 "$VM_BIN" setup
 
