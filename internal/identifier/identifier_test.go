@@ -4,6 +4,7 @@
 package identifier
 
 import (
+	"encoding/base64"
 	"errors"
 	"testing"
 )
@@ -53,5 +54,25 @@ func TestNewProducesDistinctUUIDs(t *testing.T) {
 	}
 	if a == b || len(a) != 36 || len(b) != 36 {
 		t.Fatalf("unexpected UUIDs %q and %q", a, b)
+	}
+}
+
+func TestNewCompactProducesDistinctPathSafeIdentifiers(t *testing.T) {
+	a, err := NewCompact()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewCompact()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b || len(a) != 22 || len(b) != 22 {
+		t.Fatalf("unexpected compact identifiers %q and %q", a, b)
+	}
+	for _, value := range []string{a, b} {
+		decoded, err := base64.RawURLEncoding.DecodeString(value)
+		if err != nil || len(decoded) != 16 {
+			t.Fatalf("compact identifier %q decoded to %d bytes with error %v", value, len(decoded), err)
+		}
 	}
 }

@@ -148,16 +148,33 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 		return c.resolvedStateDirectory, nil
 	}
 	directory := c.requestedStateDirectory
-	if directory == "" {
-		config, err := projectconfig.Discover("")
+	if directory != "" {
+		absolute, err := absoluteStateDirectory(directory)
 		if err != nil {
 			return "", err
 		}
-		if c.executionMode != executionDaemonWorker && config.Path != "" {
-			c.VMDConfig = config.VMDConfig
+		directory = absolute
+		if c.executionMode != executionDaemonWorker {
+			config, err := projectconfig.Discover(directory)
+			if err != nil {
+				return "", err
+			}
+			if config.Path != "" {
+				c.VMDConfig = config.VMDConfig
+			}
 		}
-		directory = config.StateDir
+		c.resolvedStateDirectory = absolute
+		c.stateDirectoryResolved = true
+		return c.resolvedStateDirectory, nil
 	}
+	config, err := projectconfig.Discover("")
+	if err != nil {
+		return "", err
+	}
+	if c.executionMode != executionDaemonWorker && config.Path != "" {
+		c.VMDConfig = config.VMDConfig
+	}
+	directory = config.StateDir
 	if directory == "" {
 		var err error
 		directory, err = state.DefaultDir()
@@ -165,6 +182,16 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 			return "", err
 		}
 	}
+	absolute, err := absoluteStateDirectory(directory)
+	if err != nil {
+		return "", err
+	}
+	c.resolvedStateDirectory = absolute
+	c.stateDirectoryResolved = true
+	return c.resolvedStateDirectory, nil
+}
+
+func absoluteStateDirectory(directory string) (string, error) {
 	absolute, err := filepath.Abs(directory)
 	if err != nil {
 		return "", &diagnostic.Error{
@@ -172,9 +199,7 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 			Fields: []diagnostic.Field{{Label: "received path", Value: directory}}, Cause: err,
 		}
 	}
-	c.resolvedStateDirectory = filepath.Clean(absolute)
-	c.stateDirectoryResolved = true
-	return c.resolvedStateDirectory, nil
+	return filepath.Clean(absolute), nil
 }
 
 func (c *CLI) wrapCommandActions(command *urfavecli.Command, wrap func(urfavecli.ActionFunc) urfavecli.ActionFunc) *urfavecli.Command {

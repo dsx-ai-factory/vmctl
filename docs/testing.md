@@ -29,7 +29,7 @@ policy, or ambient VM state.
 | Static | Gosec, vet, Staticcheck, and compilation of every command | Host-safe analysis and build output | `just gosec`, `just vet`, `just staticcheck`, `just build` | Every pull request and `main` push |
 | Example contracts | Definition validation and host-safe behavioral contracts owned by repository examples | Temporary files and controlled child processes documented by each test | `just check-examples [name]`, `just test-examples [name]` | Definitions on every pull request and `main` push; tests after every `main` push and by manual dispatch |
 | Opt-in host integration | One explicitly selected real host or remote boundary | Only the named test's documented host mutation or remote access | Test-specific environment variable or Just target | Manual |
-| L0 functional acceptance | Real QEMU, Packer, Distribution compatibility, registry transfer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | Manual with an explicitly supplied library-root digest |
+| L0 functional acceptance | Real client/daemon configuration, QEMU, Packer, Distribution compatibility, registry transfer, namespaces, AppArmor, WireGuard/VXLAN, PXE, guest boot, networking, and power control | Dedicated amd64 host with required vhost-vsock and TUN devices; KVM when available and TCG otherwise | `just test-acceptance <key>` | Manual with an explicitly supplied library-root digest |
 | L1 host compatibility | Clean operating-system setup, repeated doctor and daemon setup, user-service activation, and one read-only daemon command | One L1 VM per supported or qualified OS, using KVM when available and TCG otherwise; no L2 guest or image build | `just test-compat <base>` | Every `main` push, daily from `main`, and manual dispatch |
 | Full aggregate | Every host-safe test followed by direct-host L0 functional acceptance | Host-safe effects followed by the L0 boundary above | `just test-full` | Manual on a prepared amd64 host |
 | Reusable-library acceptance | Per-image boot and functional contracts plus explicit multi-image composition | Direct VM stacks on a KVM host | `just test-library <key>` | Manual |
@@ -95,7 +95,9 @@ and `vm doctor` twice, verifies the user daemon, and sends `vm network list`.
 It does not execute functional tests or start an L2 guest.
 
 The reusable L0 workflow accepts an exact AMD64 Ubuntu root OCI manifest
-digest from its caller and creates one job per complex acceptance case.
+digest from its caller and creates one job per functional acceptance case. The
+`project-config` case verifies checked-in configuration discovery and daemon
+snapshot delivery without booting a guest.
 Bootable image-building cases layer on that pulled local root. OCI registry compatibility boots that root, runs the pinned
 official Distribution binary in the guest, and exercises scaled legacy and v3
 round trips. Registry transfer uses a separate registry VM and a CLI-built
