@@ -42,12 +42,17 @@ not part of the core compatibility promise.
   after an interrupted worker.
 - Layer-inherited image CPU-model defaults from Packer `vm.cpu_model` metadata,
   with `vms.<name>.cpu_model` as the final stack override.
+- Docker-aligned top-level `ps`, `rm`, `pause`, `unpause`, `pull`, `push`,
+  `login`, `logout`, and `rmi` commands, with Docker-valid grouped image forms.
 
 ### Upgrade and compatibility
 
 - This is the first supported release, so no earlier stable version requires a
   migration. State created by unreleased development revisions is not a
   supported upgrade source.
+- Unreleased CLI users must replace `vm list`/`ls` with `vm ps`, `vm destroy`
+  with `vm rm`, `vm freeze`/`unfreeze` with `vm pause`/`unpause`, and
+  `vm image delete` with `vm image rm` or `vm rmi`.
 - Later 1.x state upgrades are forward-only and create a verified owner-only
   SQLite rollback point before migration. Whole-state-directory recovery
   remains operator managed.

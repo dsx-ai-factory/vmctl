@@ -627,7 +627,7 @@ grep -Fq 'default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT' "$example_dir/prepare.
 grep -Fq 'library/nico' "$example_dir/prepare.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/prepare.sh"
 if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/prepare.sh" ||
-   grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" list -q' "$example_dir/prepare.sh"; then
+   grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" ps -q' "$example_dir/prepare.sh"; then
   printf 'NICo-local must rely on the vm setup daemon-readiness contract\n' >&2
   exit 1
 fi

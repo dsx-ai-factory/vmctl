@@ -50,7 +50,7 @@ Priorities:
 
 | Plan | Status | Priority | Dependencies or overlap | Next decision |
 | --- | --- | --- | --- | --- |
-| [Docker-aligned CLI command tree](docker-aligned-cli-command-tree.md) | proposed | HIGH | Releases and compatibility policy; foreground stack serving; mutation/recovery scenario paths; future storage command groups | Approve the canonical resource/verb mapping, Compose-aligned stack subset, and exact top-level shortcut set. |
+| [Docker-aligned CLI command tree](docker-aligned-cli-command-tree.md) | in progress | HIGH | Releases and compatibility policy; foreground stack serving; mutation/recovery scenario paths; future storage command groups | Complete the remaining grouped machine/network verbs and approve the Compose-aligned stack subset. |
 | [Focused acceptance case disposition](focused-acceptance-migrations.md) | planned | MEDIUM | L0 functional acceptance; L1 host compatibility; release qualification; disposable and multi-host runner capacity | Decide whether direct MicroK8s installation and genuine multi-host orchestration are available on assigned L0 runners. |
 | [Redacted diagnostic bundles](diagnostic-bundles.md) | planned | MEDIUM | Runtime daemon and direct-process contract; L0 acceptance harness | Choose the archive format and privileged-collector boundary. |
 | [Pinned NICo bmc-mock DPU firmware reporting](pinned-nico-bmc-mock-firmware.md) | in progress | HIGH | Published reusable BMC image; NICo-local example; existing vmd BMC power protocol | Complete focused tests and a clean NICo-local run, then decide whether to upstream the CLI extension or retain the pinned downstream patch. |

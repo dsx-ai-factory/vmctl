@@ -100,12 +100,12 @@ clean_catalog() {
 
   printf 'Resetting integration VM state in %s\n' "$state_directory"
 
-  output=$("$VM_BINARY" --state-dir "$state_directory" list -q)
+  output=$("$VM_BINARY" --state-dir "$state_directory" ps -q)
   while IFS= read -r value; do
     [[ -z "$value" ]] || values+=("$value")
   done <<<"$output"
   for id in "${values[@]}"; do
-    "$VM_BINARY" --state-dir "$state_directory" destroy --force "$id"
+    "$VM_BINARY" --state-dir "$state_directory" rm --force "$id"
   done
 
   values=()
@@ -117,7 +117,7 @@ clean_catalog() {
     fi
   done <<<"$output"
   for id in "${values[@]}"; do
-    "$VM_BINARY" --state-dir "$state_directory" image delete --force "$id"
+    "$VM_BINARY" --state-dir "$state_directory" image rm --force "$id"
   done
 
   output=$("$VM_BINARY" --state-dir "$state_directory" network pair list)

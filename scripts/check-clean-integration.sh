@@ -90,8 +90,8 @@ CLEAN_INTEGRATION_VM_LOG="$FAKE_VM_LOG" \
   || fail 'integration stack source was removed'
 
 for expected_command in \
-  'destroy --force machine-id' \
-  'image delete --force image-id' \
+  'rm --force machine-id' \
+  'image rm --force image-id' \
   'network pair cancel pair-pending' \
   'network pair remove pair-configured' \
   'network link remove link-id' \
@@ -108,8 +108,8 @@ stack_down_count=$(grep -F -c -- '| stack down --force --remove-orphans -f ' \
 [[ "$stack_down_count" == 3 ]] \
   || fail "expected three forceful stack-down invocations, found $stack_down_count"
 
-image_delete_count=$(grep -F -c -- '| image delete --force image-id' "$FAKE_VM_LOG")
-[[ "$image_delete_count" == 3 ]] \
+image_rm_count=$(grep -F -c -- '| image rm --force image-id' "$FAKE_VM_LOG")
+[[ "$image_rm_count" == 3 ]] \
   || fail 'duplicate image identities were not deleted exactly once per catalog'
 
 printf 'Integration cleanup force-resets managed state and removes generated artifacts.\n'

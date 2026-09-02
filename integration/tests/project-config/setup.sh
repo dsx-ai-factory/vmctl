@@ -13,4 +13,4 @@ readonly STATE_DIR="$PROJECT_DIR/.state"
 install -d -m 0700 "$PROJECT_DIR" "$STATE_DIR"
 install -m 0600 "$TEST_DIR/project/.vm.cfg" "$PROJECT_DIR/.vm.cfg"
 
-"$VM_BINARY" --state-dir "$STATE_DIR" list >/dev/null
+"$VM_BINARY" --state-dir "$STATE_DIR" ps >/dev/null

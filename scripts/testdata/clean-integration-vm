@@ -16,10 +16,10 @@ shift 2
 printf '%s | %s\n' "$state_directory" "$*" >>"$CLEAN_INTEGRATION_VM_LOG"
 
 case "$*" in
-  'list -q')
+  'ps -q')
     printf 'machine-id\n'
     ;;
-  'destroy --force machine-id')
+  'rm --force machine-id')
     if [[ "${CLEAN_INTEGRATION_VM_FAIL_DESTROY:-}" == 1 ]]; then
       printf 'injected machine cleanup failure\n' >&2
       exit 17
@@ -28,7 +28,7 @@ case "$*" in
   'image list -q')
     printf 'image-id\nimage-id\n'
     ;;
-  'image delete --force image-id')
+  'image rm --force image-id')
     ;;
   'network pair list')
     printf 'PAIR LOCAL-NETWORK REMOTE-NETWORK EXCHANGE RUNTIME LAST-HANDSHAKE ENDPOINT\n'

@@ -471,7 +471,7 @@ vms:
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run(t.Context(), []string{"destroy", "first"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"rm", "first"}); code != 1 {
 		t.Fatalf("imperative destroy of stack VM code = %d, want 1", code)
 	}
 	if code := c.Run(t.Context(), []string{"network", "destroy", "lab"}); code != 1 {

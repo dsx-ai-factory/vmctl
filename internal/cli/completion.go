@@ -92,7 +92,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 		return 0
 	}
 	switch args[0] {
-	case "start", "stop", "kill", "freeze", "unfreeze", "destroy", "clone", "shell", "health", "inspect", "logs":
+	case "start", "stop", "restart", "kill", "pause", "unpause", "rm", "clone", "shell", "health", "inspect", "logs":
 		response, err := service.Machines(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)
@@ -150,7 +150,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "image":
-		if args[1] == "delete" || args[1] == "export" || args[1] == "push" {
+		if args[1] == "rm" || args[1] == "export" || args[1] == "push" {
 			response, err := service.Images(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
@@ -162,6 +162,19 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 				if strings.HasPrefix(image.Tag, prefix) {
 					c.printStdout(image.Tag)
 				}
+			}
+		}
+	case "rmi", "push":
+		response, err := service.Images(ctx, app.CompletionRequest{})
+		if err != nil {
+			return c.fail(err)
+		}
+		for _, image := range response.Images {
+			if strings.HasPrefix(strings.ToLower(image.Hash), strings.ToLower(prefix)) {
+				c.printStdout(image.Hash)
+			}
+			if strings.HasPrefix(image.Tag, prefix) {
+				c.printStdout(image.Tag)
 			}
 		}
 	case "network":

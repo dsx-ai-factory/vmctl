@@ -454,10 +454,10 @@ func completedTransitionContextError(ctx context.Context, change transitionChang
 		hint = fmt.Sprintf("run 'vm start %s' if the machine should be running", machine.Name)
 	case operationFreeze:
 		summary = "machine froze after the operation " + timing
-		hint = fmt.Sprintf("run 'vm unfreeze %s' if the machine should be running", machine.Name)
+		hint = fmt.Sprintf("run 'vm unpause %s' if the machine should be running", machine.Name)
 	case operationUnfreeze:
 		summary = "machine resumed after the operation " + timing
-		hint = fmt.Sprintf("run 'vm freeze %s' if the machine should remain frozen", machine.Name)
+		hint = fmt.Sprintf("run 'vm pause %s' if the machine should remain paused", machine.Name)
 	}
 
 	return &diagnostic.Error{
@@ -692,7 +692,7 @@ func invalid(operation string, machine *domain.Machine, want string) error {
 	case "start":
 		summaryOperation = "started"
 		if machine.State == domain.MachineFrozen {
-			hint = fmt.Sprintf("run 'vm unfreeze %s' instead", machine.Name)
+			hint = fmt.Sprintf("run 'vm unpause %s' instead", machine.Name)
 		}
 	case "stop":
 		summaryOperation = "stopped"
