@@ -28,6 +28,35 @@ validate_image_checksums() {
   fi
 }
 
+validate_state_directory_defaults() {
+  local file line pattern status
+  local -a forbidden=(
+    '$repo_root/.state'
+    '$repository_directory/.state'
+    '--state-dir .state'
+    'repository-local `.state'
+    'repository-local state'
+  )
+
+  for pattern in "${forbidden[@]}"; do
+    while IFS= read -r -d '' file; do
+      [[ "$file" != "$EXAMPLES_DIR/run-test.sh" ]] || continue
+      status=0
+      line=$(grep -Fn -m1 -- "$pattern" "$file") || status=$?
+      case "$status" in
+        0) ;;
+        1) continue ;;
+        *) return "$status" ;;
+      esac
+      printf 'Example selects checkout-local VM state: %s\n' "$file" >&2
+      printf '  declaration: %s\n' "${line#*:}" >&2
+      printf '  hint: use the default user state directory or VM_STATE_DIR\n' >&2
+      return 1
+    done < <(find "$EXAMPLES_DIR" -type f \
+      \( -name '*.sh' -o -name '*.md' -o -name '.Just' \) -print0)
+  done
+}
+
 example_test_cases() {
   local script case_dir relative key
   while IFS= read -r script; do
@@ -71,6 +100,7 @@ validate_catalog() {
     return 1
   fi
   validate_image_checksums
+  validate_state_directory_defaults
 }
 
 resolve_test() {

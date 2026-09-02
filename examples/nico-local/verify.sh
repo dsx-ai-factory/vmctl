@@ -7,7 +7,6 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
 
@@ -16,12 +15,12 @@ kube() {
 }
 
 for network in bmc-admin fabric host-link-1 host-link-2 host-link-3; do
-  "$VM_BIN" --state-dir "$STATE_DIR" network inspect --format json "$network" |
+  "$VM_BIN" network inspect --format json "$network" |
     jq -e --arg network "$network" \
       '.network.name == $network and .network.namespace_pid > 0' >/dev/null
 done
 
-stack_ps=$("$VM_BIN" --state-dir "$STATE_DIR" stack -f "$example_dir/vm.yaml" ps)
+stack_ps=$("$VM_BIN" stack -f "$example_dir/vm.yaml" ps)
 running_count=$(printf '%s\n' "$stack_ps" | awk 'NR > 1 && $1 ~ /^nico-local-/ && $2 == "running" { count++ } END { print count + 0 }')
 [ "$running_count" -eq 13 ] || {
   echo "NICo local stack has $running_count running VMs, expected 13" >&2

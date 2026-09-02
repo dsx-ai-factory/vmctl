@@ -7,11 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 
 This image-only stack groups four reusable lab-service build directories:
 `dhcp-server`, `pxe-server`, `endpoint`, and `dpu`. Build all four into the
-ordinary versioned image catalog with repository-local state:
+ordinary versioned image catalog in the default user state directory:
 
 ```sh
 just build
-vm --state-dir .state stack build \
+vm stack build \
   -f examples/network-services/vm.yaml
 ```
 

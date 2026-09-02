@@ -18,6 +18,8 @@ deps_recipe=$deps_dir/build/Image.pkr.hcl
 images_recipe=$images_dir/build/Image.pkr.hcl
 nico_recipe=$nico_dir/build/Image.pkr.hcl
 lab_recipe=$lab_dir/Image.pkr.hcl
+values_test_dir=$(mktemp -d)
+trap 'rm -rf -- "$values_test_dir"' EXIT
 
 rg_matches() {
   local status=0
@@ -36,9 +38,9 @@ if ! vm_binary=$(command -v "$vm_binary"); then
   exit 1
 fi
 
-"$vm_binary" --state-dir "$repo_root/.state" stack validate \
+VM_STATE_DIR="$values_test_dir/validation-state" "$vm_binary" stack validate \
   -f "$example_dir/nico-bootstrap.vm.yaml" >/dev/null
-"$vm_binary" --state-dir "$repo_root/.state" stack validate \
+VM_STATE_DIR="$values_test_dir/validation-state" "$vm_binary" stack validate \
   -f "$example_dir/vm.yaml" >/dev/null
 
 dpu_pxe_urls=$(awk '
@@ -626,8 +628,7 @@ grep -Fq 'PKR_VAR_nico_version="$nico_version" \' "$example_dir/prepare.sh"
 grep -Fq 'default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT' "$example_dir/prepare.sh"
 grep -Fq 'library/nico' "$example_dir/prepare.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/prepare.sh"
-if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/prepare.sh" ||
-   grep -Fq '"$VM_BIN" --state-dir "$STATE_DIR" ps -q' "$example_dir/prepare.sh"; then
+if grep -Fq 'vm daemon did not become ready after setup' "$example_dir/prepare.sh"; then
   printf 'NICo-local must rely on the vm setup daemon-readiness contract\n' >&2
   exit 1
 fi
@@ -946,15 +947,12 @@ grep -Fq 'install -d -m 0755 /var/lib/vm' \
 grep -Fq 'vm-nico-vault-unseal.service' \
   "$example_dir/verify-control-plane-restart.sh"
 
-values_test_dir=$(mktemp -d)
-trap 'rm -rf -- "$values_test_dir"' EXIT
-
 cat >"$values_test_dir/firmware-vm" <<'SCRIPT'
 #!/bin/sh
 set -eu
-test "$1" = --state-dir
-test "$3" = shell
-test "$5" = --
+test -n "$VM_STATE_DIR"
+test "$1" = shell
+test "$3" = --
 count=0
 test ! -f "$VM_NICO_FIRMWARE_TEST_COUNT" ||
   count=$(cat "$VM_NICO_FIRMWARE_TEST_COUNT")

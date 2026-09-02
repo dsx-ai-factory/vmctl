@@ -7,7 +7,6 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 shim_source=$repo_root/library/dpu/shims
 agent_service_source=$repo_root/library/dpu
 shim_build_dir=$repo_root/build/linux-arm64
@@ -32,14 +31,14 @@ for number in "$@"; do
   esac
   machine="nico-local-dpu-$number"
   guest_arch=$(
-    "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- uname -m
+    "$VM_BIN" shell "$machine" -- uname -m
   )
   [ "$guest_arch" = "aarch64" ] || {
     echo "$machine is $guest_arch; refusing to install the aarch64 DPU boundary" >&2
     echo "recreate the DPU from the current nico-local stack before refreshing it" >&2
     exit 1
   }
-  if ! "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sh -ec '
+  if ! "$VM_BIN" shell "$machine" -- sh -ec '
     test ! -e /usr/local/bin/nico-dpu-bootstrap
     sudo -n test -x /opt/forge/forge-scout
     test -f /var/lib/vm-nico-scout/completed
@@ -58,7 +57,7 @@ for number in "$@"; do
       -C "$(dirname "$pull_policy")" "$(basename "$pull_policy")" \
       -C "$agent_service_source" \
       vm-nico-dpu-agent.service vm-nico-dhcp-server.service |
-    "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sudo sh -ceu '
+    "$VM_BIN" shell "$machine" -- sudo sh -ceu '
     staged=$(mktemp -d /tmp/nico-dpu-refresh.XXXXXX)
     trap '\''rm -rf "$staged"'\'' 0 HUP INT TERM
     tar -C "$staged" -xf -
