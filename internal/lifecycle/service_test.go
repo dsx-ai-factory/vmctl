@@ -217,10 +217,28 @@ func TestMachineRestartUsesGracefulOrForcedShutdownPolicy(t *testing.T) {
 	}
 }
 
-type deadlineStopBackend struct{ *fakeBackend }
+type manualDeadlineContext struct{ context.Context }
+
+func (c manualDeadlineContext) Err() error {
+	if c.Context.Err() == nil {
+		return nil
+	}
+	return context.DeadlineExceeded
+}
+
+func newManualDeadlineContext(parent context.Context) (manualDeadlineContext, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	return manualDeadlineContext{Context: ctx}, cancel
+}
+
+type deadlineStopBackend struct {
+	*fakeBackend
+	expire func()
+}
 
 func (b deadlineStopBackend) Stop(ctx context.Context, _ domain.Machine) error {
 	b.commands = append(b.commands, "stop")
+	b.expire()
 	<-ctx.Done()
 	return nil
 }
@@ -234,13 +252,13 @@ func TestStopFinalizesStateWithFreshContextAfterDeadline(t *testing.T) {
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
-	runtime := deadlineStopBackend{fakeBackend: &fakeBackend{}}
+	stopCtx, expireStop := newManualDeadlineContext(t.Context())
+	defer expireStop()
+	runtime := deadlineStopBackend{fakeBackend: &fakeBackend{}, expire: expireStop}
 	service := MachineService{transitions: transitionService{
 		Store: store, Backend: runtime, Network: catalogNetwork{store: store},
 	}}
-	stopCtx, cancelStop := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	stopped, err := service.Stop(stopCtx, machine.ID)
-	cancelStop()
 	want := "machine stopped after the operation timed out\n" +
 		"  machine: node\n" +
 		"  saved state: stopped\n" +
