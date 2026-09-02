@@ -131,11 +131,97 @@ func (s MachineService) Start(ctx context.Context, target string, options ...bac
 }
 
 func (s MachineService) start(ctx context.Context, target string, options ...backend.StartOptions) (domain.Machine, error) {
+	if err := s.recoverInterruptedStart(ctx, target); err != nil {
+		return domain.Machine{}, err
+	}
 	change, err := s.transitions.prepareStart(ctx, target, options...)
 	if err != nil {
 		return domain.Machine{}, err
 	}
 	return s.transitions.execute(ctx, change)
+}
+
+func (s MachineService) recoverInterruptedStart(ctx context.Context, target string) error {
+	machine, err := s.transitions.Store.Resolve(ctx, target)
+	if err != nil {
+		return err
+	}
+	if machine.State != domain.MachineStopped || machine.Runtime == nil {
+		return nil
+	}
+	originalPhase := machine.Runtime.Phase
+	if originalPhase != domain.RuntimePrepared && originalPhase != domain.RuntimeLaunching && originalPhase != domain.RuntimeCleaning {
+		return nil
+	}
+
+	identityObserver, ok := s.transitions.Backend.(interface {
+		RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
+	})
+	if !ok {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "interrupted machine start cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}},
+			Hint:   "retry with a runtime provider that supports process identity inspection",
+		}
+	}
+	identity, alive, err := identityObserver.RuntimeIdentity(ctx, machine)
+	if err != nil {
+		return err
+	}
+	if alive && !identity.Complete() {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "interrupted machine start has an incomplete process identity",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}},
+			Hint:   "inspect the pending machine runtime before retrying",
+		}
+	}
+	savedIdentity := domain.ProcessIdentity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID}
+	if alive && !savedIdentity.Complete() {
+		generation := machine.Runtime.Generation
+		phase := machine.Runtime.Phase
+		machine, err = s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+			if current.State != domain.MachineStopped || current.Runtime == nil ||
+				current.Runtime.Generation != generation || current.Runtime.Phase != phase {
+				return stateRace("recover start", current, "the interrupted runtime generation")
+			}
+			current.Runtime = cloneRuntime(current.Runtime)
+			current.Runtime.PID = identity.PID
+			current.Runtime.ProcessStartTime = identity.StartTime
+			current.Runtime.HostBootID = identity.HostBootID
+			return nil
+		})
+		if err != nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "interrupted machine start process identity could not be saved",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: generation}}, Cause: err,
+			}
+		}
+	}
+	if !alive && !savedIdentity.Complete() && originalPhase != domain.RuntimePrepared {
+		launchObserver, ok := s.transitions.Backend.(interface {
+			RuntimeLaunchPresent(context.Context, domain.Machine) (bool, error)
+		})
+		if !ok {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "interrupted machine launch cannot be inspected",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}},
+				Hint:   "retry with a runtime provider that supports launch inspection",
+			}
+		}
+		present, observeErr := launchObserver.RuntimeLaunchPresent(ctx, machine)
+		if observeErr != nil {
+			return observeErr
+		}
+		if present {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeConflict, Summary: "interrupted machine launch is still active",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}},
+				Hint:   "wait for runtime reconciliation before retrying the start",
+			}
+		}
+	}
+	_, err = s.kill(ctx, machine.ID)
+	return err
 }
 
 func (s MachineService) Stop(ctx context.Context, target string) (domain.Machine, error) {

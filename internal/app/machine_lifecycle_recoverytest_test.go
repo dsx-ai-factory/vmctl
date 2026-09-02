@@ -79,7 +79,8 @@ func TestMachineStartRecoversInterruptedRestart(t *testing.T) {
 			}
 		},
 		WantPlan: []string{
-			"request QEMU shutdown", "update machine state", "update machine state",
+			"update machine state", "request QEMU shutdown", "update machine state",
+			"update machine state", "update machine state",
 			"launch machine runtime", "start QEMU process", "update machine state",
 		},
 	})

@@ -133,7 +133,10 @@ func TestMachineStartRecoversAfterEveryDiscoveredAction(t *testing.T) {
 				t.Fatalf("saved machine = %#v; QEMU runtime = %#v, present = %t", machine, runtime, exists)
 			}
 		},
-		WantPlan: []string{"update machine state", "launch machine runtime", "start QEMU process", "update machine state"},
+		WantPlan: []string{
+			"update machine state", "update machine state",
+			"launch machine runtime", "start QEMU process", "update machine state",
+		},
 	})
 }
 
@@ -211,7 +214,7 @@ func TestMachineTransitionsRecoverAfterEveryDiscoveredAction(t *testing.T) {
 				return err
 			},
 			wantState: domain.MachineStopped, wantRuntime: toolqemu.RuntimeStopped,
-			wantPlan: []string{"request QEMU shutdown", "update machine state"},
+			wantPlan: []string{"update machine state", "request QEMU shutdown", "update machine state"},
 		},
 		{
 			name: "kill",
@@ -223,7 +226,7 @@ func TestMachineTransitionsRecoverAfterEveryDiscoveredAction(t *testing.T) {
 				return err
 			},
 			wantState: domain.MachineStopped, wantRuntime: toolqemu.RuntimeStopped,
-			wantPlan: []string{"force QEMU stop", "update machine state"},
+			wantPlan: []string{"update machine state", "force QEMU stop", "update machine state"},
 		},
 		{
 			name: "freeze",
