@@ -700,14 +700,14 @@ func (*Store) ValidateMachineRemoval(machine domain.Machine) error {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed while ports are published",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "published ports", Value: strconv.Itoa(len(machine.Publications))}},
-			Hint:   fmt.Sprintf("use 'vm destroy --force %s' to unpublish its ports and destroy it", machine.Name),
+			Hint:   fmt.Sprintf("use 'vm rm --force %s' to unpublish its ports and remove it", machine.Name),
 		}
 	}
 	if machine.State != domain.MachineStopped {
 		return &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}, {Label: "required state", Value: "stopped"}},
-			Hint:   fmt.Sprintf("run 'vm stop %s' first, or use 'vm destroy --force %s'", machine.Name, machine.Name), Cause: ErrMachineRunning,
+			Hint:   fmt.Sprintf("run 'vm stop %s' first, or use 'vm rm --force %s'", machine.Name, machine.Name), Cause: ErrMachineRunning,
 		}
 	}
 	if machine.Runtime != nil {

@@ -62,9 +62,9 @@ func parseImageBuildArguments(raw []string) (map[string]string, error) {
 	return arguments, nil
 }
 
-func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool) int {
+func (c *CLI) imagesList(ctx context.Context, args []string, quiet bool, commandName string) int {
 	if len(args) != 0 {
-		return c.usageFail(unexpectedArguments("vm images list", args, "vm images list [-q]"))
+		return c.usageFail(unexpectedArguments(commandName, args, commandName+" [-q]"))
 	}
 	service := c.imageApplicationService()
 	if service.List == nil {
@@ -142,9 +142,9 @@ func formatIECBytes(size int64) string {
 	return ""
 }
 
-func (c *CLI) imagesDelete(ctx context.Context, args []string, force bool) int {
+func (c *CLI) imagesDelete(ctx context.Context, args []string, force bool, commandName string) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("image", "vm images delete", "vm images delete [--force] <name|hash> [name|hash...]"))
+		return c.usageFail(requiredInput("image", commandName, commandName+" [--force] <name|hash> [name|hash...]"))
 	}
 	service := c.imageApplicationService()
 	if service.Delete == nil {

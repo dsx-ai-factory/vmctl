@@ -44,7 +44,7 @@ func (s attachmentService) Reconcile(ctx context.Context, target string) (domain
 		return domain.Machine{}, &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "frozen machine network attachments cannot be reconciled",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}},
-			Hint:   fmt.Sprintf("run 'vm unfreeze %s' first", machine.Name),
+			Hint:   fmt.Sprintf("run 'vm unpause %s' first", machine.Name),
 		}
 	}
 	if machine.State != domain.MachineRunning || machine.Runtime == nil {
@@ -566,7 +566,7 @@ func (s attachmentService) prepare(ctx context.Context, target string) (domain.M
 		return domain.Machine{}, &diagnostic.Error{
 			Code: diagnostic.CodeConflict, Summary: "frozen machine network attachments cannot be changed",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "current state", Value: string(machine.State)}},
-			Hint:   fmt.Sprintf("run 'vm unfreeze %s' first", machine.Name),
+			Hint:   fmt.Sprintf("run 'vm unpause %s' first", machine.Name),
 		}
 	}
 	if machine.State != domain.MachineStopped && machine.State != domain.MachineRunning {

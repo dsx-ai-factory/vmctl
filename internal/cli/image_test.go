@@ -264,7 +264,7 @@ func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 	c := newTestCLI(&stdout, &stderr)
 	c.Reconciler = nil
 	c.Stdin = strings.NewReader("sensitive-token\n")
-	if code := c.Run(t.Context(), []string{"image", "login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"login", "registry.example.com", "--username", "alice", "--password-stdin"}); code != 0 {
 		t.Fatalf("login code = %d, stderr = %q", code, stderr.String())
 	}
 	if strings.Contains(stdout.String()+stderr.String(), "sensitive-token") {
@@ -280,7 +280,7 @@ func TestImageRegistryLoginAndLogoutKeepSecretOutOfOutput(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"image", "logout", "registry.example.com"}); code != 0 {
+	if code := c.Run(t.Context(), []string{"logout", "registry.example.com"}); code != 0 {
 		t.Fatalf("logout code = %d, stderr = %q", code, stderr.String())
 	}
 	data, err := os.ReadFile(credentialPath)
@@ -365,7 +365,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	pusher := newTestCLI(&pushOut, &pushErr)
 	pusher.Reconciler = nil
 	pusher.VMDConfig.DefaultImageRegistry = registryHost
-	if code := pusher.Run(t.Context(), []string{"--state-dir", sourceDirectory, "image", "push", want.Tag, rawReference}); code != 0 {
+	if code := pusher.Run(t.Context(), []string{"--state-dir", sourceDirectory, "push", want.Tag, rawReference}); code != 0 {
 		t.Fatalf("push code = %d, stderr = %q", code, pushErr.String())
 	}
 	if !strings.HasPrefix(strings.TrimSpace(pushOut.String()), "sha256:") {
@@ -380,7 +380,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	puller := newTestCLI(&pullOut, &pullErr)
 	puller.Reconciler = nil
 	puller.VMDConfig.DefaultImageRegistry = registryHost
-	if code := puller.Run(t.Context(), []string{"--state-dir", destinationDirectory, "image", "pull", rawReference, "--tag", "copied/worker"}); code != 0 {
+	if code := puller.Run(t.Context(), []string{"--state-dir", destinationDirectory, "pull", rawReference, "--tag", "copied/worker"}); code != 0 {
 		t.Fatalf("pull code = %d, stderr = %q", code, pullErr.String())
 	}
 	if strings.TrimSpace(pullOut.String()) != want.Hash {
@@ -400,7 +400,7 @@ func TestImagePushPullRoundTripThroughRegistry(t *testing.T) {
 	}
 }
 
-func TestImageCatalogListDeleteAndPrune(t *testing.T) {
+func TestImageCatalogListRemoveAndPrune(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
@@ -441,11 +441,11 @@ func TestImageCatalogListDeleteAndPrune(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run(t.Context(), []string{"image", "delete", images[2].Tag}); code != 0 {
-		t.Fatalf("images delete code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"image", "rm", images[2].Tag}); code != 0 {
+		t.Fatalf("image rm code = %d, stderr = %q", code, stderr.String())
 	}
 	if got := strings.TrimSpace(stdout.String()); got != deleteImage.Hash {
-		t.Fatalf("images delete output = %q, want %q", got, deleteImage.Hash)
+		t.Fatalf("image rm output = %q, want %q", got, deleteImage.Hash)
 	}
 	if _, err := os.Stat(images[2].DiskPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("deleted image artifact stat error = %v, want not exist", err)
@@ -547,7 +547,7 @@ func TestImageListDisplaysArtifactSizes(t *testing.T) {
 	}
 }
 
-func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
+func TestImageRMRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
@@ -563,22 +563,22 @@ func TestImageDeleteRetainsSharedArtifactUntilLastRegistration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run(t.Context(), []string{"image", "delete", "one"}); code != 0 {
-		t.Fatalf("delete first shared image code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"rmi", "one"}); code != 0 {
+		t.Fatalf("rm first shared image code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := os.Stat(artifact); err != nil {
 		t.Fatalf("shared artifact removed with a registration remaining: %v", err)
 	}
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"image", "delete", "two"}); code != 0 {
-		t.Fatalf("delete last shared image code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"image", "rm", "two"}); code != 0 {
+		t.Fatalf("rm last shared image code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := os.Stat(artifact); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("shared artifact stat error = %v, want not exist", err)
 	}
 }
 
-func TestImageQuietListFeedsBulkDelete(t *testing.T) {
+func TestImageQuietListFeedsBulkRM(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
@@ -594,21 +594,21 @@ func TestImageQuietListFeedsBulkDelete(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"image", "list", "-q"}); code != 0 {
 		t.Fatalf("images list -q code = %d, stderr = %q", code, stderr.String())
 	}
-	deleteArgs := append([]string{"image", "delete"}, strings.Fields(stdout.String())...)
+	rmArgs := append([]string{"image", "rm"}, strings.Fields(stdout.String())...)
 	stdout.Reset()
-	if code := c.Run(t.Context(), deleteArgs); code != 0 {
-		t.Fatalf("images rm $(images list -q) code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), rmArgs); code != 0 {
+		t.Fatalf("image rm $(vm image list -q) code = %d, stderr = %q", code, stderr.String())
 	}
 	remaining, err := c.Store.ListImages(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(remaining) != 0 {
-		t.Fatalf("images remain after bulk delete: %#v", remaining)
+		t.Fatalf("images remain after bulk rm: %#v", remaining)
 	}
 }
 
-func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *testing.T) {
+func TestImageRMRefusesDependentsAndForceRemovesMachinesAndOverlays(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
@@ -641,8 +641,8 @@ func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *test
 		t.Fatal(err)
 	}
 
-	if code := c.Run(t.Context(), []string{"image", "delete", "base"}); code != 1 {
-		t.Fatalf("non-force delete code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"image", "rm", "base"}); code != 1 {
+		t.Fatalf("non-force rm code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := c.Store.Resolve(t.Context(), "node"); err != nil {
 		t.Fatalf("non-force delete removed machine: %v", err)
@@ -653,8 +653,8 @@ func TestImageDeleteRefusesDependentsAndForceDestroysMachinesAndOverlays(t *test
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"image", "delete", "--force", "base"}); code != 0 {
-		t.Fatalf("force delete code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"image", "rm", "--force", "base"}); code != 0 {
+		t.Fatalf("force rm code = %d, stderr = %q", code, stderr.String())
 	}
 	if len(backend.killed) != 1 || backend.killed[0] != machineID {
 		t.Fatalf("force delete killed = %#v", backend.killed)

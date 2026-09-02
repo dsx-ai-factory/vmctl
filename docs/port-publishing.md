@@ -48,7 +48,7 @@ The listen address, host port, target machine, guest port, and protocol are
 shown by `publish list`; machine inspection includes the same records as JSON.
 Host listen address, port, and protocol are unique across stored machines.
 
-Normal `vm destroy` refuses a machine with publications. `vm destroy -f`
+Normal `vm rm` refuses a machine with publications. `vm rm -f`
 removes live forwarding rules and their stored intent before terminating and
 destroying the machine. Stack teardown removes its machine publications as
 part of deleting the stack.

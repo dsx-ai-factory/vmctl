@@ -56,7 +56,7 @@ SPDX-License-Identifier: Apache-2.0
   filesystem blocks. Unmanaged legacy artifacts show `-` because their size was
   not recorded. Listing does not inspect artifact files. Passing `-q` prints
   full version hashes only.
-- `vm image delete <name>` deletes every version of a name. Deleting by hash
+- `vm image rm <name>` deletes every version of a name. Deleting by hash
   deletes every name version backed by that content-addressed artifact and
   moves affected names back to their newest remaining versions when possible.
   A referenced version cannot be deleted normally;
@@ -66,8 +66,8 @@ SPDX-License-Identifier: Apache-2.0
 - `vm image prune` removes only non-current versions that are not pinned by a
   machine. Image deletion and pruning reclaim their exact artifacts;
   already-missing artifacts do not prevent catalog cleanup.
-- `vm list -q` prints canonical machine UUIDs only. `vm destroy` accepts one or
-  more targets, allowing `vm destroy $(vm list -q)` for bulk cleanup. Passing
+- `vm ps -q` prints canonical machine UUIDs only. `vm rm` accepts one or
+  more targets, allowing `vm rm $(vm ps -q)` for bulk cleanup. Passing
   `-f` immediately terminates running or frozen targets before removing them.
 - `vm run` is detached. The parser recognizes `--attach`, but the current
   runtime rejects it with an unsupported diagnostic before mutation; there is

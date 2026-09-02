@@ -77,7 +77,7 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 		Getwd:          func() (string, error) { return workingDirectory, nil },
 		Environ:        func() []string { return []string{"PATH=" + os.Getenv("PATH"), ChildEnvironment + "=untrusted"} },
 	}
-	code, err := client.Execute(t.Context(), []string{"list"}, stdin, stdout, stderr)
+	code, err := client.Execute(t.Context(), []string{"ps"}, stdin, stdout, stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestDaemonDispatchesAcceptedCommandsConcurrently(t *testing.T) {
 					return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_CONCURRENCY_MARKERS=" + markers}
 				},
 			}
-			code, err := client.Execute(ctx, []string{"list", name}, input, output, errorOutput)
+			code, err := client.Execute(ctx, []string{"ps", name}, input, output, errorOutput)
 			results <- commandResult{name: name, code: code, err: err}
 		}(name)
 	}
@@ -448,7 +448,7 @@ func TestClientReportsMissingDaemonWithSetupHint(t *testing.T) {
 	input := openTestStream(t, filepath.Join(root, "input"), os.O_CREATE|os.O_RDWR)
 	output := openTestStream(t, filepath.Join(root, "output"), os.O_CREATE|os.O_RDWR)
 	errorOutput := openTestStream(t, filepath.Join(root, "error"), os.O_CREATE|os.O_RDWR)
-	_, err := client.Execute(t.Context(), []string{"list"}, input, output, errorOutput)
+	_, err := client.Execute(t.Context(), []string{"ps"}, input, output, errorOutput)
 	if err == nil || !strings.Contains(err.Error(), "run 'vm setup'") {
 		t.Fatalf("error = %v", err)
 	}
