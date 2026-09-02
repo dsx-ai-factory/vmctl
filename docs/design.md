@@ -259,8 +259,11 @@ SPDX-License-Identifier: Apache-2.0
   and no runtime has an automatic restart policy.
 - The daemon records command-worker process groups in an owner-only generation
   ledger. Orderly shutdown cancels them; after abrupt daemon death the next
-  generation prunes only workers whose process identity, executable, process
-  group, private environment markers, and preceding generation all match.
+  generation brackets worker inspection with durable identity checks and
+  classifies records as stale, owned, foreign, or indeterminate. It prunes
+  stale records and terminates only owned workers through an identity-bound
+  pidfd and verified process group. Foreign, indeterminate, invalid, or
+  unsuccessfully stopped records block the new daemon from accepting commands.
 - Per-machine network release is idempotent and best-effort. Every managed NIC
   has an independent TAP; TAPs and bridges are disposable kernel state, and
   their namespace may vanish concurrently with VM termination.

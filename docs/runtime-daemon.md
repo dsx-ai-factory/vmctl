@@ -87,10 +87,18 @@ Orderly daemon shutdown cancels active requests and waits for their workers.
 The service uses `KillMode=process`, so systemd never owns worker cleanup and
 never kills a successfully detached runtime as a daemon descendant. An
 owner-only ledger records each worker's PID, process group, procfs start time,
-host boot ID, executable, and daemon generation. If the daemon itself is
-killed, the next generation prunes a recorded process group only after all of
-those ownership signals and its private environment markers still match.
-Ambiguous records produce a warning and are never signaled.
+host boot ID, executable, and daemon generation. Before publishing a record,
+the daemon validates its authored launch environment and brackets the captured
+process-group and executable metadata with identity checks. If the daemon
+itself is killed, the next generation brackets its ownership inspection with
+process identity checks. A missing or replaced process makes the record stale;
+a live process whose executable, process group, or private environment markers
+repeatedly differ is foreign; and a repeated observation failure is
+indeterminate. Only a stably owned worker is stopped, first through an
+identity-bound pidfd and then as its verified process group. Foreign,
+indeterminate, invalid, and unsuccessfully stopped records are never ignored:
+they prevent the new daemon from accepting commands until the worker inventory
+can be reconciled safely.
 
 QEMU processes and network namespace anchors are detached direct processes;
 they do not run in per-resource systemd units. SQLite records each runtime's
