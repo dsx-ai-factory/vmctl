@@ -22,7 +22,7 @@ const serialSocketName = "console.sock"
 // owner-only runtime directory. O_NOFOLLOW prevents replacement with a
 // symbolic link between validation and open.
 func (c *Live) OpenSerial(target Target) (io.ReadCloser, error) {
-	directory, directoryPath, err := c.openExistingMachineRuntimeDirectory(target.ID)
+	directory, directoryPath, err := c.openExistingMachineRuntimeDirectory(target.ID, target.Runtime.Generation)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (c *Live) OpenSerial(target Target) (io.ReadCloser, error) {
 // ConnectSerial opens the managed two-way guest serial console after
 // validating its owner-only runtime directory and socket type.
 func (c *Live) ConnectSerial(ctx context.Context, target Target) (io.ReadWriteCloser, error) {
-	directory, directoryPath, err := c.openExistingMachineRuntimeDirectory(target.ID)
+	directory, directoryPath, err := c.openExistingMachineRuntimeDirectory(target.ID, target.Runtime.Generation)
 	if err != nil {
 		return nil, err
 	}

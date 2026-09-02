@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 )
@@ -45,6 +46,9 @@ func (s StackService) Stop(ctx context.Context, config Config, selected []string
 		}
 		if machine.Stack != config.Name {
 			return Result{}, machineOwnershipError(name, config.Name, machine.Stack)
+		}
+		if machine.State == domain.MachineStopped && machine.Runtime != nil {
+			return Result{}, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack machine runtime recovery is required", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}}, Hint: "inspect the machine runtime or use stack down with force"}
 		}
 		if machine.State != domain.MachineStopped {
 			machines = append(machines, machine)

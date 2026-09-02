@@ -117,6 +117,14 @@ func TestPowerBrokerAuthenticatesPeerCIDAndAppliesForceRestart(t *testing.T) {
 	}
 }
 
+func TestMachinePowerStateDoesNotReportUnresolvedRuntimeAsOff(t *testing.T) {
+	machine := domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineStopped, Runtime: &domain.Runtime{Generation: "runtime-generation", Phase: domain.RuntimeLaunching}}
+	state, err := machinePowerState(machine)
+	if state != "" || err == nil || !strings.Contains(err.Error(), "runtime is being recovered") {
+		t.Fatalf("machinePowerState() = %q, %v; want unavailable recovery state", state, err)
+	}
+}
+
 func TestPowerBrokerBootDeviceWaitsForMachineOperationClaim(t *testing.T) {
 	directory := t.TempDir()
 	store := state.MustNew(directory)

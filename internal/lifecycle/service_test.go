@@ -67,6 +67,26 @@ func (b *fakeBackend) Start(_ context.Context, machine domain.Machine, _ domain.
 	return &domain.Runtime{QMPPath: "/qmp", Accelerator: options.Accelerator}, b.startErr
 }
 
+func TestStartStateAppliedRequiresMatchingRuntimeGeneration(t *testing.T) {
+	change := transitionChange{target: transitionTarget{ResultState: domain.MachineRunning}}
+	started := &domain.Runtime{Generation: "new-generation", BootID: "guest-boot", QMPPath: "/runtime/qmp.sock"}
+	machine := domain.Machine{
+		State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			Generation: "old-generation",
+			BootID:     started.BootID,
+			QMPPath:    started.QMPPath,
+		},
+	}
+	if startStateApplied(machine, change, started) {
+		t.Fatal("start from a different runtime generation was treated as committed")
+	}
+	machine.Runtime.Generation = started.Generation
+	if !startStateApplied(machine, change, started) {
+		t.Fatal("matching runtime generation was not treated as committed")
+	}
+}
+
 func TestStartConsumesPendingBMCNetworkBootOnlyAfterSuccessfulLaunch(t *testing.T) {
 	for _, testCase := range []struct {
 		name        string

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -70,6 +71,37 @@ func TestMachineServiceForceDestructionClearsPublicationsThenKills(t *testing.T)
 	}
 	if _, err := store.Resolve(t.Context(), machine.ID); !errors.Is(err, identifier.ErrNotFound) {
 		t.Fatalf("force-destroyed machine resolve error = %v", err)
+	}
+}
+
+func TestMachineServiceDoesNotDestroyStoppedMachineWithUnresolvedRuntime(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := stoppedDestructionMachine()
+	machine.Runtime = &domain.Runtime{
+		Generation: "runtime-generation", Phase: domain.RuntimeLaunching,
+		PIDFile: "/runtime/machine/runtime-generation/qemu.pid", QMPPath: "/runtime/machine/runtime-generation/qmp.sock",
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakeBackend{}
+	service := NewMachineService(store, nil, runtime, nil)
+	_, err := service.Destroy(t.Context(), DestructionRequest{Target: machine.ID})
+	if err == nil || !strings.Contains(err.Error(), "runtime recovery is required") {
+		t.Fatalf("Destroy() error = %v, want recovery conflict", err)
+	}
+	if _, resolveErr := store.Resolve(t.Context(), machine.ID); resolveErr != nil {
+		t.Fatalf("unresolved machine was removed: %v", resolveErr)
+	}
+	if len(runtime.commands) != 0 {
+		t.Fatalf("runtime commands = %#v, want none", runtime.commands)
+	}
+
+	if _, err := service.Destroy(t.Context(), DestructionRequest{Target: machine.ID, Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := join(runtime.commands); got != "kill" {
+		t.Fatalf("runtime commands = %q, want forced termination", got)
 	}
 }
 

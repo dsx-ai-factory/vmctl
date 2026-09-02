@@ -61,9 +61,11 @@ type pendingRuntimeBackend struct {
 
 func (b *pendingRuntimeBackend) PrepareStart(_ context.Context, _ domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
 	return &domain.Runtime{
-		PIDFile: "/runtime/pending/qemu.pid",
-		QMPPath: "/runtime/pending/qmp.sock",
-		LogPath: "/runtime/pending/qemu.log",
+		Generation: "runtime-generation",
+		Phase:      domain.RuntimePrepared,
+		PIDFile:    "/runtime/pending/qemu.pid",
+		QMPPath:    "/runtime/pending/qmp.sock",
+		LogPath:    "/runtime/pending/qemu.log",
 	}, nil
 }
 
@@ -71,6 +73,8 @@ func (b *pendingRuntimeBackend) Start(_ context.Context, _ domain.Machine, _ dom
 	close(b.startEntered)
 	<-b.releaseStart
 	return &domain.Runtime{
+		Generation:       "runtime-generation",
+		Phase:            domain.RuntimeRunning,
 		PIDFile:          "/runtime/pending/qemu.pid",
 		PID:              4242,
 		ProcessStartTime: 73,

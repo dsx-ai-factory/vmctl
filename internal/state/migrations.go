@@ -11,7 +11,7 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-const latestSchemaVersion = 26
+const latestSchemaVersion = 27
 
 func SchemaVersion() int { return latestSchemaVersion }
 

@@ -15,7 +15,7 @@ import (
 
 const runtimeDirectoryMode = 0o700
 
-func (c *Live) machineRuntimePath(machineID string) (string, error) {
+func (c *Live) machineRuntimeRootPath(machineID string) (string, error) {
 	if c.RuntimeDir == "" {
 		return "", runtimeValidationError("$XDG_RUNTIME_DIR/vm", "XDG_RUNTIME_DIR is not set", ErrUnsafeRuntimeDirectory)
 	}
@@ -29,12 +29,30 @@ func (c *Live) machineRuntimePath(machineID string) (string, error) {
 	return filepath.Join(runtimePath, machineID), nil
 }
 
-func (c *Live) plannedMachineRuntimePath(machineID string) (string, error) {
-	machinePath, err := c.machineRuntimePath(machineID)
+func (c *Live) machineRuntimePath(machineID, generation string) (string, error) {
+	machinePath, err := c.machineRuntimeRootPath(machineID)
 	if err != nil {
 		return "", err
 	}
-	runtimePath := filepath.Dir(machinePath)
+	if generation == "" || generation == "legacy" {
+		return machinePath, nil
+	}
+	if !singlePathComponent(generation) {
+		return "", runtimeValidationError(filepath.Join(machinePath, generation), "runtime generation is not a single path component", ErrUnsafeRuntimeDirectory)
+	}
+	return filepath.Join(machinePath, generation), nil
+}
+
+func (c *Live) plannedMachineRuntimePath(machineID, generation string) (string, error) {
+	machinePath, err := c.machineRuntimePath(machineID, generation)
+	if err != nil {
+		return "", err
+	}
+	machineRootPath, err := c.machineRuntimeRootPath(machineID)
+	if err != nil {
+		return "", err
+	}
+	runtimePath := filepath.Dir(machineRootPath)
 	parentPath := filepath.Dir(runtimePath)
 	parent, err := openRuntimeDirectoryPath(parentPath)
 	if err != nil {
@@ -67,20 +85,24 @@ func closePlannedRuntimeDirectory(directory *os.File, path string) error {
 // QEMU runtime path one component at a time. Holding each parent descriptor
 // while opening or creating its child prevents path replacement, and
 // O_NOFOLLOW rejects symlinks at every component.
-func (c *Live) openMachineRuntimeDirectory(machineID string) (*os.File, string, error) {
-	return c.openMachineRuntimeDirectoryMode(machineID, true)
+func (c *Live) openMachineRuntimeDirectory(machineID, generation string) (*os.File, string, error) {
+	return c.openMachineRuntimeDirectoryMode(machineID, generation, true)
 }
 
-func (c *Live) openExistingMachineRuntimeDirectory(machineID string) (*os.File, string, error) {
-	return c.openMachineRuntimeDirectoryMode(machineID, false)
+func (c *Live) openExistingMachineRuntimeDirectory(machineID, generation string) (*os.File, string, error) {
+	return c.openMachineRuntimeDirectoryMode(machineID, generation, false)
 }
 
-func (c *Live) openMachineRuntimeDirectoryMode(machineID string, create bool) (*os.File, string, error) {
-	machinePath, err := c.machineRuntimePath(machineID)
+func (c *Live) openMachineRuntimeDirectoryMode(machineID, generation string, create bool) (*os.File, string, error) {
+	machinePath, err := c.machineRuntimePath(machineID, generation)
 	if err != nil {
 		return nil, "", err
 	}
-	runtimePath := filepath.Dir(machinePath)
+	machineRootPath, err := c.machineRuntimeRootPath(machineID)
+	if err != nil {
+		return nil, "", err
+	}
+	runtimePath := filepath.Dir(machineRootPath)
 
 	parentPath := filepath.Dir(runtimePath)
 	parent, err := openRuntimeDirectoryPath(parentPath)
@@ -99,12 +121,22 @@ func (c *Live) openMachineRuntimeDirectoryMode(machineID string, create bool) (*
 		return nil, "", errors.Join(runtimeValidationError(parentPath, "runtime directory cannot be closed", err), runtimeDirectory.Close())
 	}
 
-	machineDirectory, err := openRuntimeDirectoryAt(runtimeDirectory, machineID, machinePath, create)
+	machineDirectory, err := openRuntimeDirectoryAt(runtimeDirectory, machineID, machineRootPath, create)
 	if err != nil {
 		return nil, "", errors.Join(err, runtimeDirectory.Close())
 	}
 	if err := runtimeDirectory.Close(); err != nil {
 		return nil, "", errors.Join(runtimeValidationError(runtimePath, "runtime directory cannot be closed", err), machineDirectory.Close())
+	}
+	if generation != "" && generation != "legacy" {
+		generationDirectory, generationErr := openRuntimeDirectoryAt(machineDirectory, generation, machinePath, create)
+		if generationErr != nil {
+			return nil, "", errors.Join(generationErr, machineDirectory.Close())
+		}
+		if err := machineDirectory.Close(); err != nil {
+			return nil, "", errors.Join(runtimeValidationError(machineRootPath, "machine runtime directory cannot be closed", err), generationDirectory.Close())
+		}
+		machineDirectory = generationDirectory
 	}
 	return machineDirectory, machinePath, nil
 }

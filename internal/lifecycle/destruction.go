@@ -86,7 +86,7 @@ func (s destructionService) prepare(ctx context.Context, request DestructionRequ
 		(machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen) && s.Publications.Runtime == nil {
 		return destructionChange{}, publicationUnsupported()
 	}
-	if request.Force && (machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen) && s.Transitions.Backend == nil {
+	if request.Force && machine.Runtime != nil && s.Transitions.Backend == nil {
 		return destructionChange{}, invalidDestructionOperation("machine runtime is unavailable")
 	}
 
@@ -100,7 +100,7 @@ func (s destructionService) prepare(ctx context.Context, request DestructionRequ
 		allowStackManaged: request.AllowStackManaged,
 		clearPublications: request.RemovePublications && len(machine.Publications) != 0,
 	}
-	if request.Force && (machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen) {
+	if request.Force && machine.Runtime != nil {
 		killChange, err := s.Transitions.prepareKill(ctx, machine.ID)
 		if err != nil {
 			return destructionChange{}, err

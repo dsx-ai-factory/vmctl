@@ -387,15 +387,15 @@ func TestCompareAndSwapMachineRuntimeIdentityRequiresSamePIDFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity := domain.ProcessIdentity{PID: 4242, StartTime: 88, HostBootID: "host-boot"}
-	swapped, err := store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, "/runtime/other.pid", identity)
+	swapped, err := store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, machine.Runtime.Generation, "/runtime/other.pid", identity)
 	if err != nil || swapped {
 		t.Fatalf("stale identity update = %t, %v", swapped, err)
 	}
-	swapped, err = store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, machine.Runtime.PIDFile, identity)
+	swapped, err = store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, machine.Runtime.Generation, machine.Runtime.PIDFile, identity)
 	if err != nil || !swapped {
 		t.Fatalf("matching identity update = %t, %v", swapped, err)
 	}
-	swapped, err = store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, machine.Runtime.PIDFile, domain.ProcessIdentity{PID: 4343, StartTime: 99, HostBootID: "new-host-boot"})
+	swapped, err = store.CompareAndSwapMachineRuntimeIdentity(t.Context(), machine.ID, machine.Runtime.Generation, machine.Runtime.PIDFile, domain.ProcessIdentity{PID: 4343, StartTime: 99, HostBootID: "new-host-boot"})
 	if err != nil || swapped {
 		t.Fatalf("complete identity overwrite = %t, %v", swapped, err)
 	}
@@ -530,8 +530,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 27\n" +
-		"  supported version: 26\n" +
+		"  database version: 28\n" +
+		"  supported version: 27\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -1260,7 +1260,7 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	if networkID != "network-id" || mac != "02:00:00:00:00:01" || attachmentID != "network-id" || slot != 0 {
 		t.Fatalf("migrated NIC = network %q MAC %q attachment %q slot %d", networkID, mac, attachmentID, slot)
 	}
-	var tap, accelerator string
+	var tap, accelerator, generation, runtimePhase string
 	var runtimeNamespacePID int
 	if err := db.QueryRow(`SELECT tap, namespace_pid FROM machine_runtime_nics WHERE machine_id = 'machine-id'`).Scan(&tap, &runtimeNamespacePID); err != nil {
 		t.Fatal(err)
@@ -1272,11 +1272,11 @@ func TestGooseAdoptsLegacyVersionOneState(t *testing.T) {
 	if err := db.QueryRow(`SELECT max_nic_slots FROM machines WHERE id = 'machine-id'`).Scan(&maxNICSlots); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow(`SELECT network_topology_version, max_nic_slots, accelerator FROM machine_runtimes WHERE machine_id = 'machine-id'`).Scan(&topologyVersion, &runtimeMaxNICSlots, &accelerator); err != nil {
+	if err := db.QueryRow(`SELECT network_topology_version, max_nic_slots, accelerator, generation, phase FROM machine_runtimes WHERE machine_id = 'machine-id'`).Scan(&topologyVersion, &runtimeMaxNICSlots, &accelerator, &generation, &runtimePhase); err != nil {
 		t.Fatal(err)
 	}
-	if maxNICSlots != 8 || topologyVersion != 0 || runtimeMaxNICSlots != 0 || accelerator != "auto" {
-		t.Fatalf("migrated NIC capacity/topology/accelerator = %d/%d/%d/%q", maxNICSlots, topologyVersion, runtimeMaxNICSlots, accelerator)
+	if maxNICSlots != 8 || topologyVersion != 0 || runtimeMaxNICSlots != 0 || accelerator != "auto" || generation != domain.LegacyRuntimeGeneration || runtimePhase != string(domain.RuntimeLaunching) {
+		t.Fatalf("migrated NIC capacity/topology/accelerator/runtime = %d/%d/%d/%q/%q/%q", maxNICSlots, topologyVersion, runtimeMaxNICSlots, accelerator, generation, runtimePhase)
 	}
 	var defaultNetworkID string
 	if err := db.QueryRow(`SELECT network_id FROM machine_nics WHERE machine_id = 'default-machine'`).Scan(&defaultNetworkID); err != nil {
@@ -1577,9 +1577,9 @@ func TestReconcileRuntimesOnlyClearsMatchingSnapshot(t *testing.T) {
 		}
 	}
 	reconciled, err := store.ReconcileRuntimes(t.Context(), map[string]RuntimeSnapshot{
-		"stale":     {PIDFile: "/run/stale.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"},
-		"restarted": {PIDFile: "/run/old.pid", PID: 42, ProcessStartTime: 52, HostBootID: "host-boot"},
-		"reused":    {PIDFile: "/run/reused.pid", PID: 43, ProcessStartTime: 52, HostBootID: "host-boot"},
+		"stale":     {Generation: domain.LegacyRuntimeGeneration, PIDFile: "/run/stale.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"},
+		"restarted": {Generation: domain.LegacyRuntimeGeneration, PIDFile: "/run/old.pid", PID: 42, ProcessStartTime: 52, HostBootID: "host-boot"},
+		"reused":    {Generation: domain.LegacyRuntimeGeneration, PIDFile: "/run/reused.pid", PID: 43, ProcessStartTime: 52, HostBootID: "host-boot"},
 	})
 
 	if err != nil {
@@ -1612,7 +1612,7 @@ func TestReconcileRuntimesClearsMatchingPendingRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	reconciled, err := store.ReconcileRuntimes(t.Context(), map[string]RuntimeSnapshot{
-		machine.ID: {PIDFile: machine.Runtime.PIDFile},
+		machine.ID: {Generation: domain.LegacyRuntimeGeneration, PIDFile: machine.Runtime.PIDFile},
 	})
 	if err != nil {
 		t.Fatal(err)
