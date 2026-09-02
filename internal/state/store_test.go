@@ -236,7 +236,7 @@ func TestPortPublicationsPersistAndReserveHostPort(t *testing.T) {
 	if err := store.Add(t.Context(), second); err == nil || !strings.Contains(err.Error(), "already published") {
 		t.Fatalf("duplicate host port error = %v", err)
 	}
-	if _, err := store.Remove(t.Context(), "web"); err == nil || !strings.Contains(err.Error(), "destroy --force web") {
+	if _, err := store.Remove(t.Context(), "web"); err == nil || !strings.Contains(err.Error(), "vm rm --force web") {
 		t.Fatalf("remove published machine error = %v", err)
 	}
 }

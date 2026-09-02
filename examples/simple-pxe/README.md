@@ -40,7 +40,7 @@ processes remain unprivileged inside a per-user network namespace.
 
 ```sh
 ./examples/simple-pxe/run.sh
-vm --state-dir .state shell workload
+vm shell workload
 ```
 
 Ubuntu cloud-image builds resolve the digest from Canonical's `SHA256SUMS`

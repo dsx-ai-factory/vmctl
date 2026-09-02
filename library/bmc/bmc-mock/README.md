@@ -14,16 +14,23 @@ used by the reusable BMC image:
   immutable GitHub archive URL, the archive SHA-256 digest, and a downstream
   revision used to invalidate patched image tags.
 - [`configurable-dpu-firmware.patch`](configurable-dpu-firmware.patch) is the
-  complete readable source change. It adds four generated-machine CLI options
-  and a regression test for the Redfish firmware inventory.
+  complete readable source change. It adds four generated-machine CLI options,
+  keeps the generated host and DPU firmware views aligned, synchronizes
+  persistent Redfish boot order with the bounded libvirt backend, and includes
+  focused regressions for both behaviors.
+- [`image-reference.sh`](image-reference.sh) derives the only default example
+  tag from the upstream commit and downstream patch revision.
 - [`build.sh`](build.sh) downloads only the pinned archive, verifies its digest,
   applies the patch with fuzz disabled, and builds the OCI image from that
   exact workspace.
 
 The pinned upstream source can be read directly at
 [`cefabca687c50384d52161eea744349b947fb7ba`](https://github.com/NVIDIA/infra-controller/tree/cefabca687c50384d52161eea744349b947fb7ba/crates/bmc-mock).
-The patch uses `DpuFirmwareVersions`, which already exists in upstream
-`bmc-mock`; it does not replace the simulator or alter its libvirt backend.
+The firmware portion uses `DpuFirmwareVersions`, which already exists in
+upstream `bmc-mock`. The boot-order portion closes a gap in the existing
+libvirt backend: initial and patched persistent `BootOrder` selections now
+reach the configured `virsh` adapter, and disabling a temporary boot override
+restores that persistent selection.
 
 The added options are:
 
@@ -34,12 +41,15 @@ The added options are:
 --dpu-nic-firmware VERSION
 ```
 
-To build and push an image, pass its complete reference:
+The NICo lab invokes the builder inside its `vm image build`; the derived image
+reference for its embedded registry is:
 
 ```sh
-./library/bmc/bmc-mock/build.sh \
-  localhost:5000/nico/bmc-mock:nico-local-cefabca687c5-vm1
+./library/bmc/bmc-mock/image-reference.sh localhost:32000/nico
 ```
+
+Run the source-level regression without building a VM or OCI image with
+`./library/bmc/bmc-mock/test.sh`.
 
 Updating the pin requires an intentional change to the commit, URL, and digest
 in `source.env`, rebasing the patch onto that snapshot, and running the patched

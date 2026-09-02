@@ -785,7 +785,7 @@ func imageInUseDiagnostic(target string, blockers []identifier.Candidate) error 
 	for _, blocker := range blockers {
 		lines = append(lines, fmt.Sprintf("%s  %s", shortReference(blocker.ID), blocker.Name))
 	}
-	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "image cannot be deleted while machines use it", Fields: []diagnostic.Field{{Label: "requested image", Value: target}, {Label: "dependent machines", Lines: lines}}, Hint: fmt.Sprintf("destroy the machines first, or use 'vm image delete --force %s'", target), Cause: cause}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "image cannot be removed while machines use it", Fields: []diagnostic.Field{{Label: "requested image", Value: target}, {Label: "dependent machines", Lines: lines}}, Hint: fmt.Sprintf("remove the machines first, or use 'vm rmi --force %s'", target), Cause: cause}
 }
 
 func prunableImages(images []domain.Image, machines []domain.Machine) []domain.Image {

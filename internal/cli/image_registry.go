@@ -12,26 +12,26 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 )
 
-func (c *CLI) imageLogin(ctx context.Context, args []string, username string, passwordStdin bool) int {
+func (c *CLI) imageLogin(ctx context.Context, args []string, username string, passwordStdin bool, commandName string) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("registry host", "vm image login", "vm image login <registry> --username <user> --password-stdin"))
+		return c.usageFail(requiredInput("registry host", commandName, commandName+" <registry> --username <user> --password-stdin"))
 	}
 	if len(args) > 1 {
-		return c.usageFail(unexpectedArguments("vm image login", []string{args[1]}, "vm image login <registry> --username <user> --password-stdin"))
+		return c.usageFail(unexpectedArguments(commandName, []string{args[1]}, commandName+" <registry> --username <user> --password-stdin"))
 	}
 	registryHost := args[0]
 	if username == "" {
-		return c.usageFail(requiredInput("registry username", "vm image login", "vm image login <registry> --username <user> --password-stdin"))
+		return c.usageFail(requiredInput("registry username", commandName, commandName+" <registry> --username <user> --password-stdin"))
 	}
 	if strings.ContainsAny(username, "\x00\r\n") {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry username is invalid", Fields: []diagnostic.Field{{Label: "command", Value: "vm image login"}, {Label: "expected", Value: "one non-empty line"}}})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry username is invalid", Fields: []diagnostic.Field{{Label: "command", Value: commandName}, {Label: "expected", Value: "one non-empty line"}}})
 	}
 	registry, err := ociregistry.ParseRegistry(registryHost)
 	if err != nil {
-		return c.usageFail(registryInputError("vm image login", registryHost, err))
+		return c.usageFail(registryInputError(commandName, registryHost, err))
 	}
 	if !passwordStdin {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry secret source is required", Fields: []diagnostic.Field{{Label: "command", Value: "vm image login"}, {Label: "expected option", Value: "--password-stdin"}}, Hint: "pipe the registry token or password through standard input"})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "registry secret source is required", Fields: []diagnostic.Field{{Label: "command", Value: commandName}, {Label: "expected option", Value: "--password-stdin"}}, Hint: "pipe the registry token or password through standard input"})
 	}
 	service := c.imageApplicationService()
 	if service.Login == nil {
@@ -45,13 +45,13 @@ func (c *CLI) imageLogin(ctx context.Context, args []string, username string, pa
 	return 0
 }
 
-func (c *CLI) imageLogout(ctx context.Context, args []string) int {
+func (c *CLI) imageLogout(ctx context.Context, args []string, commandName string) int {
 	if len(args) != 1 {
-		return c.usageFail(requiredInput("registry host", "vm image logout", "vm image logout <registry>"))
+		return c.usageFail(requiredInput("registry host", commandName, commandName+" <registry>"))
 	}
 	registry, err := ociregistry.ParseRegistry(args[0])
 	if err != nil {
-		return c.usageFail(registryInputError("vm image logout", args[0], err))
+		return c.usageFail(registryInputError(commandName, args[0], err))
 	}
 	service := c.imageApplicationService()
 	if service.Logout == nil {
@@ -65,17 +65,17 @@ func (c *CLI) imageLogout(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) imagePush(ctx context.Context, args []string, replace bool) int {
+func (c *CLI) imagePush(ctx context.Context, args []string, replace bool, commandName string) int {
 	if len(args) < 2 {
-		return c.usageFail(requiredInput("image and remote reference", "vm image push", "vm image push <name|hash> <[registry/]repository[:tag]> [--replace]"))
+		return c.usageFail(requiredInput("image and remote reference", commandName, commandName+" <name|hash> <[registry/]repository[:tag]> [--replace]"))
 	}
 	if len(args) > 2 {
-		return c.usageFail(unexpectedArguments("vm image push", []string{args[2]}, "vm image push <name|hash> <[registry/]repository[:tag]> [--replace]"))
+		return c.usageFail(unexpectedArguments(commandName, []string{args[2]}, commandName+" <name|hash> <[registry/]repository[:tag]> [--replace]"))
 	}
 	target, rawReference := args[0], args[1]
 	reference, err := ociregistry.ParseReferenceWithDefaultRegistry(rawReference, true, c.VMDConfig.DefaultImageRegistry)
 	if err != nil {
-		return c.usageFail(registryInputError("vm image push", rawReference, err))
+		return c.usageFail(registryInputError(commandName, rawReference, err))
 	}
 	service := c.imageApplicationService()
 	if service.Push == nil {
@@ -89,17 +89,17 @@ func (c *CLI) imagePush(ctx context.Context, args []string, replace bool) int {
 	return 0
 }
 
-func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace bool) int {
+func (c *CLI) imagePull(ctx context.Context, args []string, tag string, replace bool, commandName string) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("remote image reference", "vm image pull", "vm image pull <[registry/]repository[:tag|@digest]> [--tag <name>] [--replace]"))
+		return c.usageFail(requiredInput("remote image reference", commandName, commandName+" <[registry/]repository[:tag|@digest]> [--tag <name>] [--replace]"))
 	}
 	if len(args) > 1 {
-		return c.usageFail(unexpectedArguments("vm image pull", []string{args[1]}, "vm image pull <[registry/]repository[:tag|@digest]> [--tag <name>] [--replace]"))
+		return c.usageFail(unexpectedArguments(commandName, []string{args[1]}, commandName+" <[registry/]repository[:tag|@digest]> [--tag <name>] [--replace]"))
 	}
 	rawReference := args[0]
 	reference, err := ociregistry.ParseReferenceWithDefaultRegistry(rawReference, false, c.VMDConfig.DefaultImageRegistry)
 	if err != nil {
-		return c.usageFail(registryInputError("vm image pull", rawReference, err))
+		return c.usageFail(registryInputError(commandName, rawReference, err))
 	}
 	service := c.imageApplicationService()
 	if service.Pull == nil {

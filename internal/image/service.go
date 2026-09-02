@@ -302,7 +302,7 @@ func imageInUseError(target string, blockers []identifier.Candidate) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeConflict, Summary: "image cannot be deleted while machines use it",
 		Fields: []diagnostic.Field{{Label: "requested image", Value: target}, {Label: "dependent machines", Lines: lines}},
-		Hint:   fmt.Sprintf("destroy the machines first, or use 'vm image delete --force %s'", target),
+		Hint:   fmt.Sprintf("remove the machines first, or use 'vm rmi --force %s'", target),
 		Cause:  &ImageInUseError{Target: target, Machines: append([]identifier.Candidate(nil), blockers...)},
 	}
 }

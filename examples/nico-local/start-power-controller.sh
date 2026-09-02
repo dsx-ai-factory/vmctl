@@ -7,7 +7,6 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 POWER_CONTROLLER_PORT=${NICO_REDFISH_POWER_VSOCK_PORT:-4051}
 legacy_unit=nico-local-vm-power-controller.service
 
@@ -18,12 +17,11 @@ absolute_path() {
 }
 
 VM_BIN=$(absolute_path "$VM_BIN")
-STATE_DIR=$(absolute_path "$STATE_DIR")
 
 [ -x "$VM_BIN" ] || { echo "repository-built vm binary is missing: $VM_BIN" >&2; exit 1; }
 
 if systemctl --user is-active --quiet vm-daemon.service &&
-  "$VM_BIN" --state-dir "$STATE_DIR" list -q >/dev/null 2>&1; then
+  "$VM_BIN" ps -q >/dev/null 2>&1; then
   echo "vm-daemon.service owns BMC power control on host vsock port $POWER_CONTROLLER_PORT"
   exit 0
 fi
@@ -36,15 +34,14 @@ fi
 systemctl --user reset-failed "$legacy_unit" >/dev/null 2>&1 || true
 
 # Register this exact executable as the long-lived runtime owner. The harmless
-# list also durably registers this state directory for BMC CID resolution;
+# ps also durably registers this state directory for BMC CID resolution;
 # successful setup now guarantees that the daemon can serve the request.
 "$VM_BIN" setup
 if systemctl --user is-active --quiet vm-daemon.service &&
-  "$VM_BIN" --state-dir "$STATE_DIR" list -q >/dev/null; then
+  "$VM_BIN" ps -q >/dev/null; then
   echo "vm-daemon.service owns BMC power control on host vsock port $POWER_CONTROLLER_PORT"
   exit 0
 fi
-echo "vm-daemon.service did not accept the state-directory registration:" >&2
-echo "  state directory: $STATE_DIR" >&2
+echo "vm-daemon.service did not accept the selected state-directory registration" >&2
 echo "hint: inspect vm-daemon.service logs for registration failures" >&2
 exit 1

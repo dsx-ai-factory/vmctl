@@ -8,7 +8,7 @@ metadata:
   namespace: metallb-system
 spec:
   addresses:
-    - 192.168.49.200-192.168.49.220
+    - NICO_SITE_METALLB_INTERNAL_RANGE
 ---
 apiVersion: metallb.io/v1beta1
 kind: IPAddressPool
@@ -17,7 +17,7 @@ metadata:
   namespace: metallb-system
 spec:
   addresses:
-    - 192.168.49.221-192.168.49.230
+    - NICO_SITE_METALLB_EXTERNAL_RANGE
 ---
 apiVersion: metallb.io/v1beta1
 kind: L2Advertisement

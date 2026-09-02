@@ -14,16 +14,23 @@ cloud-init status --wait
   deployment/nico-rest-api -n nico-rest --timeout=15m
 test -d "$source_dir/pxe"
 test -s /usr/share/nico/forge-scout
+for artifact in ipxe.efi scout.efi scout.squashfs; do
+  test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
+done
 
 install -d -m 0755 /usr/local/libexec/nico-bmc-mock
 install -m 0755 /tmp/nico-bmc-mock-build \
   /usr/local/libexec/nico-bmc-mock/build.sh
 install -m 0644 /tmp/nico-bmc-mock-source.env \
   /usr/local/libexec/nico-bmc-mock/source.env
+install -m 0755 /tmp/nico-bmc-mock-image-reference \
+  /usr/local/libexec/nico-bmc-mock/image-reference.sh
 install -m 0644 /tmp/nico-bmc-mock-configurable-dpu-firmware.patch \
   /usr/local/libexec/nico-bmc-mock/configurable-dpu-firmware.patch
-/usr/local/libexec/nico-bmc-mock/build.sh \
-  localhost:32000/nico/bmc-mock:nico-local
+bmc_image=$(
+  /usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico
+)
+/usr/local/libexec/nico-bmc-mock/build.sh "$bmc_image"
 docker system prune --all --force --volumes
 sync
 fstrim --all --verbose
@@ -38,15 +45,22 @@ rm -rf /var/lib/apt/lists/*
 
 install -d -m 0755 \
   /usr/share/nico-local/boot-artifacts \
+  /usr/share/nico-local/boot-artifacts/x86_64 \
   /usr/share/nico-local/k8s \
   /usr/share/nico-local/source \
   /usr/local/libexec
 install -m 0755 /tmp/nico-local-build-pxe-artifacts \
   /usr/local/libexec/nico-local-build-pxe-artifacts
+install -m 0755 /tmp/nico-local-publish-dpu-image \
+  /usr/local/libexec/nico-local-publish-dpu-image
 install -m 0644 /tmp/nico-local-pxe-dhcp.network \
   /usr/share/nico-local/boot-artifacts/dhcp.network
 install -m 0755 /tmp/nico-local-pxe-disk-imaging \
   /usr/share/nico-local/boot-artifacts/disk-imaging.sh
+for artifact in ipxe.efi scout.efi scout.squashfs; do
+  install -m 0644 "/usr/share/nico/boot-artifacts/x86_64/$artifact" \
+    "/usr/share/nico-local/boot-artifacts/x86_64/$artifact"
+done
 go build -trimpath -o /usr/share/nico-local/boot-artifacts/nico-local-tftpd \
   /tmp/nico-local-tftpd.go
 go build -trimpath -o /usr/local/libexec/nico-local-oci-append \
@@ -54,17 +68,26 @@ go build -trimpath -o /usr/local/libexec/nico-local-oci-append \
 cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe
 install -m 0755 /tmp/nico-local-attach \
   /usr/share/nico-local/attach-nico.sh
+install -m 0755 /tmp/nico-local-render-template \
+  /usr/local/libexec/nico-local-render-template
 install -m 0755 /tmp/nico-local-detach \
   /usr/share/nico-local/detach-nico.sh
 install -m 0755 /tmp/nico-local-seed-credentials \
   /usr/share/nico-local/seed-credentials.sh
-install -m 0755 /tmp/nico-local-provision \
-  /usr/share/nico-local/provision.sh
 install -m 0755 /tmp/nico-local-provision-lab \
   /usr/share/nico-local/provision-lab.sh
+install -m 0755 /tmp/nico-local-publish-site-root \
+  /usr/share/nico-local/publish-site-root.sh
+install -m 0755 /tmp/nico-local-check-published-services \
+  /usr/local/libexec/nico-local-check-published-services
 install -m 0644 /tmp/nico-local-networks.yaml \
   /usr/share/nico-local/k8s/networks.yaml
 install -m 0644 /tmp/nico-local-dhcp-relay.yaml \
   /usr/share/nico-local/k8s/dhcp-relay.yaml
 install -m 0644 /tmp/nico-local-pxe-patch.json \
   /usr/share/nico-local/k8s/pxe-patch.json
+install -m 0644 /tmp/nico-local-external-services.yaml \
+  /usr/share/nico-local/k8s/external-services.yaml
+
+/snap/bin/microk8s kubectl apply \
+  -f /usr/share/nico-local/k8s/external-services.yaml >/dev/null

@@ -20,7 +20,10 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 		UsageText: "vm image [--quiet] | vm image <command> [options]",
 		Flags:     listOptions,
 		Action: commandActionFor(func(ctx context.Context, command *urfavecli.Command) int {
-			return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"))
+			if command.Args().Present() {
+				return c.usageFail(unknownSubcommand("image", command.Args().First(), "build, list, layers, rm, export, import, login, logout, push, pull, or prune"))
+			}
+			return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"), command.FullName())
 		}),
 		OnUsageError: frameworkUsageError,
 		Commands: []*urfavecli.Command{
@@ -28,31 +31,53 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 				return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), "vm image build")
 			}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE")),
 			commandLeaf("list", "list images", "", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"))
+				return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"), command.FullName())
 			}, listOptions...),
 			leaf("layers", "list an image's layers from root to top", "<name|hash>", c.imageLayers),
-			commandLeaf("delete", "delete images", "<name|hash> [name|hash...]", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.imagesDelete(ctx, command.Args().Slice(), command.Bool("force"))
-			}, boolOption("force", "destroy dependent machines and their storage", "f")),
+			c.imageRemoveCommand("rm"),
 			commandLeaf("export", "export an image artifact", "<name|hash>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imageExport(ctx, command.Args().Slice(), command.String("output"), command.Bool("flatten"))
 			}, fileOption("output", "", "artifact output path or '-'"), boolOption("flatten", "export one standalone sparse QCOW2 layer")),
 			commandLeaf("import", "import an image artifact", "<path|->", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imageImport(ctx, command.Args().Slice(), command.String("tag"), command.Bool("replace"))
 			}, stringOption("tag", "", "local image name"), boolOption("replace", "replace the current local tag")),
-			commandLeaf("login", "store registry credentials", "<registry>", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.imageLogin(ctx, command.Args().Slice(), command.String("username"), command.Bool("password-stdin"))
-			}, stringOption("username", "", "registry username"), boolOption("password-stdin", "read the registry secret from standard input")),
-			leaf("logout", "remove registry credentials", "<registry>", c.imageLogout),
-			commandLeaf("push", "push an image to an OCI registry", "<name|hash> <[registry/]repository[:tag]>", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.imagePush(ctx, command.Args().Slice(), command.Bool("replace"))
-			}, boolOption("replace", "replace an existing remote tag")),
-			commandLeaf("pull", "pull an image from an OCI registry", "<[registry/]repository[:tag|@digest]>", func(ctx context.Context, command *urfavecli.Command) int {
-				return c.imagePull(ctx, command.Args().Slice(), command.String("tag"), command.Bool("replace"))
-			}, stringOption("tag", "", "local image name"), boolOption("replace", "replace the current local tag")),
+			c.imageLoginCommand(),
+			c.imageLogoutCommand(),
+			c.imagePushCommand(),
+			c.imagePullCommand(),
 			leaf("prune", "remove unreferenced image versions", "", c.imagesPrune),
 		},
 	}
+}
+
+func (c *CLI) imageRemoveCommand(name string) *urfavecli.Command {
+	return commandLeaf(name, "remove images", "<name|hash> [name|hash...]", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.imagesDelete(ctx, command.Args().Slice(), command.Bool("force"), command.FullName())
+	}, boolOption("force", "destroy dependent machines and their storage", "f"))
+}
+
+func (c *CLI) imageLoginCommand() *urfavecli.Command {
+	return commandLeaf("login", "store registry credentials", "<registry>", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.imageLogin(ctx, command.Args().Slice(), command.String("username"), command.Bool("password-stdin"), command.FullName())
+	}, stringOption("username", "", "registry username"), boolOption("password-stdin", "read the registry secret from standard input"))
+}
+
+func (c *CLI) imageLogoutCommand() *urfavecli.Command {
+	return commandLeaf("logout", "remove registry credentials", "<registry>", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.imageLogout(ctx, command.Args().Slice(), command.FullName())
+	})
+}
+
+func (c *CLI) imagePushCommand() *urfavecli.Command {
+	return commandLeaf("push", "push an image to an OCI registry", "<name|hash> <[registry/]repository[:tag]>", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.imagePush(ctx, command.Args().Slice(), command.Bool("replace"), command.FullName())
+	}, boolOption("replace", "replace an existing remote tag"))
+}
+
+func (c *CLI) imagePullCommand() *urfavecli.Command {
+	return commandLeaf("pull", "pull an image from an OCI registry", "<[registry/]repository[:tag|@digest]>", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.imagePull(ctx, command.Args().Slice(), command.String("tag"), command.Bool("replace"), command.FullName())
+	}, stringOption("tag", "", "local image name"), boolOption("replace", "replace the current local tag"))
 }
 
 func (c *CLI) networkPairCommand() *urfavecli.Command {
@@ -320,14 +345,14 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 			return c.daemon(ctx, command.Args().Slice(), command.Bool("command-only"))
 		}, boolOption("command-only", "serve local vm commands without the guest BMC power listener"))),
 		c.daemonActions(c.createCommand()),
-		c.daemonActions(commandLeaf("list", "list machines", "", func(ctx context.Context, command *urfavecli.Command) int {
-			return c.list(ctx, command.Args().Slice(), command.Bool("quiet"))
+		c.daemonActions(commandLeaf("ps", "list machines", "", func(ctx context.Context, command *urfavecli.Command) int {
+			return c.list(ctx, command.Args().Slice(), command.Bool("quiet"), command.FullName())
 		}, boolOption("quiet", "print only machine IDs", "q"))),
 		c.daemonActions(commandLeaf("clone", "clone a stopped machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.clone(ctx, command.Args().Slice(), command.String("name"))
 		}, stringOption("name", "", "new machine name"))),
-		c.daemonActions(commandLeaf("destroy", "destroy machines", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
-			return c.destroy(ctx, command.Args().Slice(), command.Bool("force"))
+		c.daemonActions(commandLeaf("rm", "remove machines", "<machine> [machine...]", func(ctx context.Context, command *urfavecli.Command) int {
+			return c.destroy(ctx, command.Args().Slice(), command.Bool("force"), command.FullName())
 		}, boolOption("force", "force immediate termination of running machines", "f"))),
 		c.daemonActions(c.publishCommand()),
 		c.daemonActions(leaf("unpublish", "remove a host-loopback TCP publication", "<host-port>[/tcp]", c.unpublish)),
@@ -338,8 +363,8 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 			return c.restart(ctx, command.Args().Slice(), command.Bool("force"))
 		}, boolOption("force", "force immediate termination before restarting", "f"))),
 		c.daemonActions(c.lifecycleCommand("kill", "force-stop a running or frozen machine")),
-		c.daemonActions(c.lifecycleCommand("freeze", "freeze a running machine")),
-		c.daemonActions(c.lifecycleCommand("unfreeze", "resume a frozen machine")),
+		c.daemonActions(c.lifecycleCommand("pause", "pause a running machine")),
+		c.daemonActions(c.lifecycleCommand("unpause", "resume a paused machine")),
 		c.daemonActions(c.machineCommand()),
 		c.shellCommand(),
 		c.daemonActions(commandLeaf("logs", "show a machine serial console", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
@@ -350,6 +375,11 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), "vm build")
 		}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE"))),
+		c.daemonActions(c.imagePullCommand()),
+		c.daemonActions(c.imagePushCommand()),
+		c.daemonActions(c.imageLoginCommand()),
+		c.daemonActions(c.imageLogoutCommand()),
+		c.daemonActions(c.imageRemoveCommand("rmi")),
 		c.daemonActions(c.imageCommand()),
 		c.daemonActions(c.networkCommand()),
 		c.stackCommand(),

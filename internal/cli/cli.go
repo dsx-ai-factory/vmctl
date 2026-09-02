@@ -316,9 +316,9 @@ func (c *CLI) networkDestroy(ctx context.Context, args []string) int {
 	return 0
 }
 
-func (c *CLI) list(ctx context.Context, args []string, quiet bool) int {
+func (c *CLI) list(ctx context.Context, args []string, quiet bool, commandName string) int {
 	if len(args) != 0 {
-		return c.usageFail(unexpectedArguments("vm list", args, "vm list [-q]"))
+		return c.usageFail(unexpectedArguments(commandName, args, commandName+" [-q]"))
 	}
 	service := c.machineApplicationService()
 	if service.List == nil {
@@ -444,9 +444,9 @@ func (c *CLI) clone(ctx context.Context, args []string, name string) int {
 	return 0
 }
 
-func (c *CLI) destroy(ctx context.Context, args []string, force bool) int {
+func (c *CLI) destroy(ctx context.Context, args []string, force bool, commandName string) int {
 	if len(args) == 0 {
-		return c.usageFail(requiredInput("machine", "vm destroy", "vm destroy [-f] <machine> [machine...]"))
+		return c.usageFail(requiredInput("machine", commandName, commandName+" [-f] <machine> [machine...]"))
 	}
 	service := c.machineApplicationService()
 	if service.Destroy == nil {

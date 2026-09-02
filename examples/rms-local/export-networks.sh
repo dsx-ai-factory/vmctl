@@ -4,15 +4,20 @@
 
 set -eu
 
-example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
+
+sudo_vm() {
+  if [ -n "${VM_STATE_DIR:-}" ]; then
+    sudo "$VM_BIN" --state-dir "$VM_STATE_DIR" "$@"
+  else
+    sudo "$VM_BIN" "$@"
+  fi
+}
 
 export_network() {
   network=$1
   bridge=$2
-  result=$(sudo "$VM_BIN" --state-dir "$STATE_DIR" network export --format json "$network")
+  result=$(sudo_vm network export --format json "$network")
   host_interface=$(printf '%s' "$result" | jq -er .host_interface)
   if ! ip link show "$bridge" >/dev/null 2>&1; then
     sudo ip link add name "$bridge" type bridge

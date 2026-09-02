@@ -92,7 +92,7 @@ func TestDaemonDispatchUsesProjectTimeoutSnapshot(t *testing.T) {
 		received = config
 		return 0, nil
 	}
-	if code := command.Run(t.Context(), []string{"list"}); code != 0 {
+	if code := command.Run(t.Context(), []string{"ps"}); code != 0 {
 		t.Fatalf("list code = %d", code)
 	}
 	if received.DefaultImageRegistry != "registry.example.com" || received.ImageValidationTimeout != 47*time.Minute || received.PowerRequestTimeout != 11*time.Minute {
@@ -123,7 +123,7 @@ func TestDaemonDispatchLoadsConfigurationNearestExplicitStateDirectory(t *testin
 		receivedConfig = config
 		return 0, nil
 	}
-	if code := command.Run(t.Context(), []string{"--state-dir", stateDirectory, "list"}); code != 0 {
+	if code := command.Run(t.Context(), []string{"--state-dir", stateDirectory, "ps"}); code != 0 {
 		t.Fatalf("list code = %d", code)
 	}
 	if receivedStateDirectory != stateDirectory {
@@ -156,7 +156,7 @@ func TestLocalDaemonActionLoadsProjectTimeoutBeforeCreatingActionContext(t *test
 		}
 		return nil
 	})
-	if err := action(t.Context(), &urfavecli.Command{Name: "list"}); err != nil {
+	if err := action(t.Context(), &urfavecli.Command{Name: "ps"}); err != nil {
 		t.Fatal(err)
 	}
 }

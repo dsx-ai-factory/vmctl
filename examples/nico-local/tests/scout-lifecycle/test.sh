@@ -8,6 +8,9 @@ readonly TEST_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
 readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
 readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
+readonly CONTAINER_PREPARER="$EXAMPLE_DIR/dpu/prepare-containers.sh"
+readonly PULL_POLICY="$EXAMPLE_DIR/dpu/configure-container-pull-policy.sh"
+readonly SITE_ROOT_PUBLISHER="$REPO_ROOT/library/nico/lab/publish-site-root.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
 case "$fixture" in
@@ -19,14 +22,34 @@ trap 'rm -rf -- "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/state"
 printf '%s\n' \
   "NICO_CORE_API=https://nico.example.test:1079" \
+  "NICO_PXE_URL=http://nico-pxe.example.test:8080" \
   "DPU_MACHINE_INTERFACE_ID=11111111-2222-3333-4444-555555555555" \
   "DPU_FACTORY_MAC=02:00:00:01:00:02" \
   >"$fixture/environment"
-printf '%s\n' 'test root CA' >"$fixture/root.pem"
+printf '%s\n' 'stale root CA' >"$fixture/root.pem"
 
 cat >"$fixture/bin/curl" <<'SCRIPT'
 #!/bin/sh
-exit 0
+set -eu
+output=
+url=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output)
+      shift
+      output=$1
+      ;;
+    http://*|https://*) url=$1 ;;
+  esac
+  shift
+done
+case "$url" in
+  */public/blobs/internal/site-root.pem)
+    printf '%s\n' 'current root CA' >"$output"
+    ;;
+  https://nico.example.test:1079) ;;
+  *) printf 'unexpected curl URL: %s\n' "$url" >&2; exit 2 ;;
+esac
 SCRIPT
 chmod 0755 "$fixture/bin/curl"
 
@@ -49,6 +72,7 @@ export VM_NICO_SCOUT_STATE_DIRECTORY="$fixture/state"
 
 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null
 test -f "$fixture/state/completed"
+grep -Fqx 'current root CA' "$fixture/root.pem"
 mapfile -t arguments <"$fixture/args"
 expected=(
   "--api=https://nico.example.test:1079"
@@ -77,12 +101,134 @@ if SCOUT_EXIT_CODE=1 PATH="$fixture/bin:$PATH" sh "$LAUNCHER" >/dev/null 2>&1; t
 fi
 test ! -e "$fixture/state/completed"
 
-grep -Fqx 'Before=vm-nico-dpu-agent.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
+cat >"$fixture/bin/podman" <<'SCRIPT'
+#!/bin/sh
+printf 'podman %s\n' "$*" >>"$PODMAN_CALLS_FILE"
+if [ "$*" = "system check --repair --force" ]; then
+  exit "${PODMAN_CHECK_EXIT_CODE:-0}"
+fi
+if [ "$*" = "system reset --force" ]; then
+  exit "${PODMAN_RESET_EXIT_CODE:-0}"
+fi
+SCRIPT
+chmod 0755 "$fixture/bin/podman"
+
+cat >"$fixture/bin/sync" <<'SCRIPT'
+#!/bin/sh
+printf 'sync\n' >>"$PODMAN_CALLS_FILE"
+SCRIPT
+chmod 0755 "$fixture/bin/sync"
+
+export PODMAN_CALLS_FILE="$fixture/podman-calls"
+export VM_NICO_PODMAN_BINARY="$fixture/bin/podman"
+export VM_NICO_SYNC_BINARY="$fixture/bin/sync"
+export NICO_DHCP_SERVER_IMAGE=registry.example.test/nico/dhcp:test
+export NICO_DPU_AGENT_IMAGE=registry.example.test/nico/agent:test
+
+sh "$CONTAINER_PREPARER"
+mapfile -t podman_calls <"$PODMAN_CALLS_FILE"
+expected_podman_calls=(
+  'podman rm --force --ignore vm-nico-dhcp-server vm-nico-dpu-agent'
+  'podman system check --repair --force'
+  'podman pull registry.example.test/nico/dhcp:test'
+  'podman pull registry.example.test/nico/agent:test'
+  'sync'
+)
+[[ "${podman_calls[*]}" == "${expected_podman_calls[*]}" ]] || {
+  printf 'DPU container preparation does not repair and pull in order.\n' >&2
+  printf 'received: %s\n' "${podman_calls[*]}" >&2
+  exit 1
+}
+
+: >"$PODMAN_CALLS_FILE"
+PODMAN_CHECK_EXIT_CODE=1 sh "$CONTAINER_PREPARER" >/dev/null 2>&1
+mapfile -t podman_calls <"$PODMAN_CALLS_FILE"
+expected_podman_calls=(
+  'podman rm --force --ignore vm-nico-dhcp-server vm-nico-dpu-agent'
+  'podman system check --repair --force'
+  'podman system reset --force'
+  'podman pull registry.example.test/nico/dhcp:test'
+  'podman pull registry.example.test/nico/agent:test'
+  'sync'
+)
+[[ "${podman_calls[*]}" == "${expected_podman_calls[*]}" ]] || {
+  printf 'DPU container preparation did not reset a store that repair rejected.\n' >&2
+  printf 'received: %s\n' "${podman_calls[*]}" >&2
+  exit 1
+}
+
+: >"$PODMAN_CALLS_FILE"
+if PODMAN_CHECK_EXIT_CODE=1 PODMAN_RESET_EXIT_CODE=1 \
+  sh "$CONTAINER_PREPARER" >/dev/null 2>&1; then
+  printf 'DPU container preparation ignored a failed store reset.\n' >&2
+  exit 1
+fi
+if grep -Fq 'podman pull ' "$PODMAN_CALLS_FILE"; then
+  printf 'DPU container preparation pulled images after a failed store reset.\n' >&2
+  exit 1
+fi
+
+readonly SCOUT_SERVICE="$EXAMPLE_DIR/dpu/vm-nico-dpu-scout.service"
+grep -Fqx 'Before=vm-nico-dhcp-server.service vm-nico-dpu-agent.service' "$SCOUT_SERVICE"
+if grep -Eq '^(After|Requires)=.*vm-nico-dhcp-server\.service' "$SCOUT_SERVICE"; then
+  printf 'Scout must prepare the Podman store before the DHCP service starts.\n' >&2
+  exit 1
+fi
+grep -Fqx 'ExecStartPre=/usr/local/libexec/prepare-nico-dpu-containers' "$SCOUT_SERVICE"
 grep -Fqx 'Requires=vm-nico-dpu-scout.service' "$EXAMPLE_DIR/dpu/vm-nico-dpu-agent-scout.conf"
 grep -Fq -- '--bin forge-dpu-agent --bin forge-dhcp-server --bin forge-scout' \
   "$REPO_ROOT/library/nico/images/build-arm64-nico.sh"
 grep -Fq 'source      = var.nico_scout_binary' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq 'source      = "prepare-containers.sh"' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq '/usr/local/libexec/prepare-nico-dpu-containers' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
   "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq 'source      = "configure-container-pull-policy.sh"' \
+  "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq 'configure-nico-dpu-container-pull-policy /etc/systemd/system/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dhcp-server.service' \
+  "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+cp "$REPO_ROOT/library/dpu/vm-nico-dpu-agent.service" "$fixture/agent.service"
+cp "$REPO_ROOT/library/dpu/vm-nico-dhcp-server.service" "$fixture/dhcp.service"
+sh "$PULL_POLICY" "$fixture/agent.service" "$fixture/dhcp.service"
+if grep -Fq -- '--pull=always' "$fixture/agent.service" "$fixture/dhcp.service"; then
+  printf 'NICo-local DPU pull-policy helper retained concurrent pulls.\n' >&2
+  exit 1
+fi
+[[ $(grep -F -- '--pull=never' "$fixture/agent.service" "$fixture/dhcp.service" | wc -l) -eq 3 ]]
+grep -Fq 'configure-container-pull-policy.sh' "$EXAMPLE_DIR/refresh-dpu-shim.sh"
+if grep -Fq 'nico_forge_root_ca' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"; then
+  printf 'NICo-local DPU image still embeds a bootstrap control-plane CA.\n' >&2
+  exit 1
+fi
+
+cat >"$fixture/bin/kubectl" <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf '%s\n' "$*" >>"$KUBECTL_CALLS_FILE"
+case " $* " in
+  *' get secret site-root -n cert-manager '*)
+    printf '%s\n' 'current published root CA'
+    ;;
+  *' exec -i deployment/nico-pxe -n nico-system -c nico-pxe -- '*)
+    cat >"$PUBLISHED_ROOT_FILE"
+    ;;
+  *)
+    printf 'unexpected kubectl invocation: %s\n' "$*" >&2
+    exit 2
+    ;;
+esac
+SCRIPT
+chmod 0755 "$fixture/bin/kubectl"
+export KUBECTL_CALLS_FILE="$fixture/kubectl-calls"
+export PUBLISHED_ROOT_FILE="$fixture/published-root"
+KUBECTL_BIN="$fixture/bin/kubectl" KUBECONFIG="$fixture/kubeconfig" \
+  sh "$SITE_ROOT_PUBLISHER" >/dev/null
+grep -Fqx 'current published root CA' "$PUBLISHED_ROOT_FILE"
+grep -Fq -- '--kubeconfig' "$KUBECTL_CALLS_FILE"
+grep -Fq 'get secret site-root -n cert-manager' "$KUBECTL_CALLS_FILE"
+grep -Fq 'exec -i deployment/nico-pxe -n nico-system -c nico-pxe' \
+  "$KUBECTL_CALLS_FILE"
+grep -Fq '"$assets/publish-site-root.sh"' \
+  "$REPO_ROOT/library/nico/lab/provision-lab.sh"
 
 printf 'NICo-local Scout lifecycle assets are valid.\n'

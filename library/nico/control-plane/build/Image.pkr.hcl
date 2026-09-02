@@ -87,6 +87,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "../configure-topology.sh"
+    destination = "/tmp/vm-nico-configure-topology"
+  }
+
+  provisioner "file" {
     source      = "../prepare-certificate-refresh.sh"
     destination = "/tmp/vm-nico-prepare-certificate-refresh"
   }
@@ -109,6 +114,11 @@ build {
   provisioner "file" {
     source      = "../metallb-config.yaml"
     destination = "/tmp/nico-metallb-config"
+  }
+
+  provisioner "file" {
+    source      = "../topology.env"
+    destination = "/tmp/nico-topology.env"
   }
 
   provisioner "file" {

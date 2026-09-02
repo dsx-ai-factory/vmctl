@@ -280,9 +280,9 @@ func (c *CLI) lifecycle(ctx context.Context, command string, args []string, acce
 		response, err = callMachineStateCapability(ctx, service.Stop, command, args[0])
 	case "kill":
 		response, err = callMachineStateCapability(ctx, service.Kill, command, args[0])
-	case "freeze":
+	case "pause":
 		response, err = callMachineStateCapability(ctx, service.Freeze, command, args[0])
-	case "unfreeze":
+	case "unpause":
 		response, err = callMachineStateCapability(ctx, service.Unfreeze, command, args[0])
 	}
 	if err != nil {

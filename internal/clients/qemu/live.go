@@ -423,7 +423,8 @@ func (c *Live) configureOneShotNetworkBoot(ctx context.Context, request StartReq
 		}
 	}
 	if err := action.Do(ctx, "configure QEMU one-shot network boot", func() error {
-		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, oneShotNetworkBootDeviceID, -1)
+		deviceID, _ := oneShotNetworkBootDevice(request, hostArchitecture)
+		return bootIndexMonitor.SetBootIndex(ctx, runtime.QMPPath, deviceID, -1)
 	}); err != nil {
 		return &ControlError{Operation: "configure one-shot network boot", Socket: runtime.QMPPath, Cause: err}
 	}

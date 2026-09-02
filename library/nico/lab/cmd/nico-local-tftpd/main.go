@@ -12,7 +12,6 @@ import (
 	"log"
 	"net"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -53,7 +52,15 @@ func main() {
 	log.Fatal(serve(connection, *root))
 }
 
-func serve(connection *net.UDPConn, root string) error {
+func serve(connection *net.UDPConn, rootPath string) (resultErr error) {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return fmt.Errorf("open TFTP root: %w", err)
+	}
+	defer func() {
+		resultErr = errors.Join(resultErr, root.Close())
+	}()
+
 	for {
 		packet := make([]byte, 65535)
 		count, client, err := connection.ReadFromUDP(packet)
@@ -65,17 +72,12 @@ func serve(connection *net.UDPConn, root string) error {
 	}
 }
 
-func serveRequest(client *net.UDPAddr, packet []byte, root string) {
+func serveRequest(client *net.UDPAddr, packet []byte, root *os.Root) {
 	request, err := parseReadRequest(packet)
 	if err != nil {
 		return
 	}
-	path, err := safePath(root, request.filename)
-	if err != nil {
-		sendError(client, 2, "access denied")
-		return
-	}
-	contents, err := os.ReadFile(path) // #nosec G304 -- safePath proved that the requested file remains beneath the configured TFTP root
+	contents, err := root.ReadFile(request.filename)
 	if err != nil {
 		sendError(client, 1, "file not found")
 		return
@@ -136,19 +138,6 @@ func parseReadRequest(packet []byte) (readRequest, error) {
 		}
 	}
 	return request, nil
-}
-
-func safePath(root, filename string) (string, error) {
-	clean := filepath.Clean(strings.ReplaceAll(filename, "\\", "/"))
-	if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", errors.New("unsafe path")
-	}
-	path := filepath.Join(root, clean)
-	relative, err := filepath.Rel(root, path)
-	if err != nil || relative == ".." || strings.HasPrefix(relative, "../") {
-		return "", errors.New("unsafe path")
-	}
-	return path, nil
 }
 
 func optionAcknowledgment(request readRequest, size int) []byte {

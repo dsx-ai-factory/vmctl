@@ -204,13 +204,13 @@ func TestRunPropagatesCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	if code := c.Run(ctx, []string{"--state-dir", t.TempDir(), "list"}); code != 1 {
+	if code := c.Run(ctx, []string{"--state-dir", t.TempDir(), "ps"}); code != 1 {
 		t.Fatalf("Run() code = %d, want 1; stderr = %q", code, stderr.String())
 	}
 	if !errors.Is(observed, context.Canceled) {
 		t.Fatalf("reconciler context error = %v, want context cancellation", observed)
 	}
-	if got, want := stderr.String(), "vm: operation was canceled\n  command: vm list\n  system error: context canceled\n"; got != want {
+	if got, want := stderr.String(), "vm: operation was canceled\n  command: vm ps\n  system error: context canceled\n"; got != want {
 		t.Fatalf("stderr = %q, want %q", got, want)
 	}
 }
@@ -222,10 +222,10 @@ func TestRunClassifiesReconciliationDeadline(t *testing.T) {
 		return fmt.Errorf("reconcile deadline: %w", context.DeadlineExceeded)
 	})
 
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "list"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 1 {
 		t.Fatalf("Run() code = %d, want 1", code)
 	}
-	want := "vm: operation timed out\n  command: vm list\n  hint: retry the command or increase its timeout\n"
+	want := "vm: operation timed out\n  command: vm ps\n  hint: retry the command or increase its timeout\n"
 	if stderr.String() != want {
 		t.Fatalf("stderr = %q, want %q", stderr.String(), want)
 	}
@@ -242,7 +242,7 @@ func TestRuntimeReconciliationPreservesStructuredDiagnostic(t *testing.T) {
 		}
 	})
 
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "list"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 1 {
 		t.Fatalf("Run() code = %d, want 1", code)
 	}
 	want := "vm: stale machine runtime could not be reconciled\n" +
@@ -278,7 +278,7 @@ func TestStructuredFailureStillHidesSensitiveCause(t *testing.T) {
 		}
 	})
 
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "list"}); code != 1 {
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 1 {
 		t.Fatalf("Run() code = %d, want 1", code)
 	}
 	want := "vm: custom backend is unavailable\n"
@@ -342,6 +342,88 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+func TestDockerAlignedCommandTree(t *testing.T) {
+	root := newTestCLI(io.Discard, io.Discard).harness()
+	names := make(map[string]bool)
+	for _, command := range root.Commands {
+		for _, name := range command.Names() {
+			names[name] = true
+		}
+	}
+	for _, name := range []string{"ps", "rm", "pause", "unpause", "pull", "push", "login", "logout", "rmi"} {
+		if !names[name] {
+			t.Errorf("root command %q is missing", name)
+		}
+	}
+	for _, name := range []string{"list", "ls", "destroy", "freeze", "unfreeze"} {
+		if names[name] {
+			t.Errorf("removed root command %q is still registered", name)
+		}
+	}
+
+	image := commandAtPath(root, []string{"image"})
+	if image == nil {
+		t.Fatal("image command is missing")
+	}
+	if commandAtPath(image, []string{"rm"}) == nil {
+		t.Error("image rm command is missing")
+	}
+	if commandAtPath(image, []string{"delete"}) != nil {
+		t.Error("removed image delete command is still registered")
+	}
+}
+
+func TestImageShortcutDiagnosticsUseInvokedPath(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "pull shortcut", args: []string{"pull"}, want: "command: vm pull"},
+		{name: "grouped pull", args: []string{"image", "pull"}, want: "command: vm image pull"},
+		{name: "push shortcut", args: []string{"push"}, want: "command: vm push"},
+		{name: "grouped push", args: []string{"image", "push"}, want: "command: vm image push"},
+		{name: "login shortcut", args: []string{"login"}, want: "command: vm login"},
+		{name: "grouped login", args: []string{"image", "login"}, want: "command: vm image login"},
+		{name: "logout shortcut", args: []string{"logout"}, want: "command: vm logout"},
+		{name: "grouped logout", args: []string{"image", "logout"}, want: "command: vm image logout"},
+		{name: "rmi shortcut", args: []string{"rmi"}, want: "command: vm rmi"},
+		{name: "grouped rm", args: []string{"image", "rm"}, want: "command: vm image rm"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := newTestCLI(&stdout, &stderr).Run(t.Context(), test.args); code != 2 {
+				t.Fatalf("code = %d, want 2; stderr = %q", code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), test.want) {
+				t.Fatalf("stderr missing %q: %q", test.want, stderr.String())
+			}
+		})
+	}
+}
+
+func TestRemovedDockerSupersededSpellingsFail(t *testing.T) {
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"list"}, want: "unknown command"},
+		{args: []string{"ls"}, want: "unknown command"},
+		{args: []string{"destroy", "node"}, want: "unknown command"},
+		{args: []string{"freeze", "node"}, want: "unknown command"},
+		{args: []string{"unfreeze", "node"}, want: "unknown command"},
+		{args: []string{"image", "delete", "base"}, want: "unknown image command"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := newTestCLI(&stdout, &stderr).Run(t.Context(), test.args); code != 2 {
+			t.Errorf("Run(%q) code = %d, want 2", test.args, code)
+		}
+		if !strings.Contains(stderr.String(), test.want) {
+			t.Errorf("Run(%q) stderr = %q, want %q", test.args, stderr.String(), test.want)
+		}
+	}
+}
+
 func TestEveryListCommandHasLSAlias(t *testing.T) {
 	root := newTestCLI(io.Discard, io.Discard).harness()
 	found := 0
@@ -397,8 +479,8 @@ func TestNewDefersApplicationRuntimeUntilEffectivePathIsResolved(t *testing.T) {
 		t.Fatal("New opened the application runtime before command options were parsed")
 	}
 	dir := filepath.Join(t.TempDir(), "selected-state")
-	if code := c.Run(t.Context(), []string{"--state-dir", dir, "list"}); code != 0 {
-		t.Fatalf("list code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"--state-dir", dir, "ps"}); code != 0 {
+		t.Fatalf("ps code = %d, stderr = %q", code, stderr.String())
 	}
 	if !called || received.StateDir != dir {
 		t.Fatalf("runtime called = %t, scope state dir = %q, want %q", called, received.StateDir, dir)
@@ -781,20 +863,20 @@ func TestMachineCatalogCommands(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"list"}); code != 0 {
-		t.Fatalf("list code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"ps"}); code != 0 {
+		t.Fatalf("ps code = %d, stderr = %q", code, stderr.String())
 	}
 	if output := stdout.String(); !strings.Contains(output, "node") || !strings.Contains(output, "copy") {
-		t.Fatalf("list output missing machines: %q", output)
+		t.Fatalf("ps output missing machines: %q", output)
 	}
 
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"destroy", "copy"}); code != 0 {
-		t.Fatalf("destroy code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"rm", "copy"}); code != 0 {
+		t.Fatalf("rm code = %d, stderr = %q", code, stderr.String())
 	}
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"destroy", "node"}); code != 0 {
-		t.Fatalf("destroy source code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"rm", "node"}); code != 0 {
+		t.Fatalf("rm source code = %d, stderr = %q", code, stderr.String())
 	}
 	if _, err := os.Stat(machineDir); !os.IsNotExist(err) {
 		t.Fatalf("machine directory still exists: %v", err)
@@ -821,13 +903,13 @@ func TestMachineListDisplaysCreatedTimeAndRuntimeStatus(t *testing.T) {
 		}, nil
 	})
 	c.Now = func() time.Time { return now }
-	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "list"}); code != 0 {
-		t.Fatalf("list code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "ps"}); code != 0 {
+		t.Fatalf("ps code = %d, stderr = %q", code, stderr.String())
 	}
 	output := stdout.String()
 	for _, want := range []string{"CREATED", "STATUS", "2026-09-01T15:30:00Z", "Up 2h15m", "Up 2h15m (Frozen)", "Stopped"} {
 		if !strings.Contains(output, want) {
-			t.Fatalf("list output missing %q:\n%s", want, output)
+			t.Fatalf("ps output missing %q:\n%s", want, output)
 		}
 	}
 }
@@ -867,7 +949,7 @@ func TestCreateFromRegisteredImageClonesWritableDisk(t *testing.T) {
 	}
 }
 
-func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
+func TestQuietPSFeedsMultiMachineRM(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
 	c.Store = state.MustNew(t.TempDir())
@@ -878,8 +960,8 @@ func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 	}
 
 	stdout.Reset()
-	if code := c.Run(t.Context(), []string{"ls", "-q"}); code != 0 {
-		t.Fatalf("ls -q code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"ps", "-q"}); code != 0 {
+		t.Fatalf("ps -q code = %d, stderr = %q", code, stderr.String())
 	}
 	ids := strings.Fields(stdout.String())
 	if len(ids) != 3 {
@@ -892,20 +974,20 @@ func TestQuietListFeedsMultiMachineDestroy(t *testing.T) {
 	}
 
 	stdout.Reset()
-	destroyArgs := append([]string{"destroy"}, ids...)
-	if code := c.Run(t.Context(), destroyArgs); code != 0 {
-		t.Fatalf("destroy $(vm ls -q) code = %d, stderr = %q", code, stderr.String())
+	rmArgs := append([]string{"rm"}, ids...)
+	if code := c.Run(t.Context(), rmArgs); code != 0 {
+		t.Fatalf("rm $(vm ps -q) code = %d, stderr = %q", code, stderr.String())
 	}
 	machines, err := c.Store.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(machines) != 0 {
-		t.Fatalf("machines remain after destroy: %#v", machines)
+		t.Fatalf("machines remain after rm: %#v", machines)
 	}
 }
 
-func TestForceDestroyKillsRunningAndFrozenMachines(t *testing.T) {
+func TestForceRMKillsRunningAndFrozenMachines(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	backend := &fakeVMBackend{}
 	c := newTestCLI(&stdout, &stderr)
@@ -922,8 +1004,8 @@ func TestForceDestroyKillsRunningAndFrozenMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run(t.Context(), []string{"destroy", "-f", "running", "frozen", "stopped"}); code != 0 {
-		t.Fatalf("destroy -f code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"rm", "-f", "running", "frozen", "stopped"}); code != 0 {
+		t.Fatalf("rm -f code = %d, stderr = %q", code, stderr.String())
 	}
 	if got, want := strings.Join(backend.killed, ","), "aa000000-0000-4000-8000-000000000000,bb000000-0000-4000-8000-000000000000"; got != want {
 		t.Fatalf("killed IDs = %q, want %q", got, want)
@@ -933,7 +1015,7 @@ func TestForceDestroyKillsRunningAndFrozenMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(machines) != 0 {
-		t.Fatalf("machines remain after destroy -f: %#v", machines)
+		t.Fatalf("machines remain after rm -f: %#v", machines)
 	}
 }
 
@@ -983,7 +1065,47 @@ func TestKillForceStopsMachineWithoutDestroyingIt(t *testing.T) {
 	}
 }
 
-func TestDestroyWithoutForceRefusesRunningMachine(t *testing.T) {
+func TestPauseAndUnpauseUseFreezeLifecycle(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	c.Backend = &fakeVMBackend{}
+	c.Network = nil
+	c.Reconciler = nil
+	machine := domain.Machine{
+		ID: "aa000000-0000-4000-8000-000000000000", Name: "node",
+		State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"},
+	}
+	if err := c.Store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+
+	if code := c.Run(t.Context(), []string{"pause", "node"}); code != 0 {
+		t.Fatalf("pause code = %d, stderr = %q", code, stderr.String())
+	}
+	paused, err := c.Store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paused.State != domain.MachineFrozen {
+		t.Fatalf("state after pause = %q, want %q", paused.State, domain.MachineFrozen)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"unpause", "node"}); code != 0 {
+		t.Fatalf("unpause code = %d, stderr = %q", code, stderr.String())
+	}
+	unpaused, err := c.Store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unpaused.State != domain.MachineRunning {
+		t.Fatalf("state after unpause = %q, want %q", unpaused.State, domain.MachineRunning)
+	}
+}
+
+func TestRMWithoutForceRefusesRunningMachine(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	backend := &fakeVMBackend{}
 	c := newTestCLI(&stdout, &stderr)
@@ -994,15 +1116,15 @@ func TestDestroyWithoutForceRefusesRunningMachine(t *testing.T) {
 	if err := c.Store.Add(t.Context(), domain.Machine{ID: "id", Name: "running", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
 		t.Fatal(err)
 	}
-	if code := c.Run(t.Context(), []string{"destroy", "running"}); code != 1 {
-		t.Fatalf("destroy code = %d, want 1", code)
+	if code := c.Run(t.Context(), []string{"rm", "running"}); code != 1 {
+		t.Fatalf("rm code = %d, want 1", code)
 	}
 	if len(backend.killed) != 0 {
-		t.Fatalf("destroy without -f killed machine: %#v", backend.killed)
+		t.Fatalf("rm without -f killed machine: %#v", backend.killed)
 	}
 }
 
-func TestPublishListUnpublishAndForceDestroy(t *testing.T) {
+func TestPublishListUnpublishAndForceRM(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	vmBackend := &fakeVMBackend{}
 	c := newTestCLI(&stdout, &stderr)
@@ -1028,11 +1150,11 @@ func TestPublishListUnpublishAndForceDestroy(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"publish", "ls", "web"}); code != 0 || !strings.Contains(stdout.String(), "127.0.0.1:8888") {
 		t.Fatalf("publish list code/output = %d %q", code, stdout.String())
 	}
-	if code := c.Run(t.Context(), []string{"destroy", "web"}); code != 1 || !strings.Contains(stderr.String(), "published ports") {
-		t.Fatalf("ordinary destroy code/stderr = %d %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"rm", "web"}); code != 1 || !strings.Contains(stderr.String(), "published ports") {
+		t.Fatalf("ordinary rm code/stderr = %d %q", code, stderr.String())
 	}
-	if code := c.Run(t.Context(), []string{"destroy", "-f", "web"}); code != 0 {
-		t.Fatalf("destroy -f code = %d, stderr = %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"rm", "-f", "web"}); code != 0 {
+		t.Fatalf("rm -f code = %d, stderr = %q", code, stderr.String())
 	}
 	if len(vmBackend.published) != 1 || len(vmBackend.unpublished) != 1 || len(vmBackend.killed) != 1 {
 		t.Fatalf("backend calls = publish %#v unpublish %#v kill %#v", vmBackend.published, vmBackend.unpublished, vmBackend.killed)
@@ -1051,8 +1173,8 @@ func TestAmbiguousTargetListsMatches(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if code := c.Run(t.Context(), []string{"destroy", "a"}); code != 2 {
-		t.Fatalf("destroy code = %d, want 2", code)
+	if code := c.Run(t.Context(), []string{"rm", "a"}); code != 2 {
+		t.Fatalf("rm code = %d, want 2", code)
 	}
 	for _, want := range []string{"aa000000", "one", "ab000000", "two"} {
 		if !strings.Contains(stderr.String(), want) {
@@ -1399,6 +1521,42 @@ func TestCompletionReturnsMatchingUUIDs(t *testing.T) {
 	output := stdout.String()
 	if !strings.Contains(output, "aa000000") || !strings.Contains(output, "ab000000") || strings.Contains(output, "bb000000") {
 		t.Fatalf("unexpected completions: %q", output)
+	}
+}
+
+func TestCompletionFollowsDockerAlignedMachineAndImageCommands(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestStore(t, c.Store) })
+	if err := c.Store.Add(t.Context(), domain.Machine{ID: "aa000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	image := domain.Image{
+		ID: "bb000000-0000-4000-8000-000000000000", Hash: "sha256:" + strings.Repeat("b", 64),
+		Tag: "base", CreatedAt: time.Now().UTC(),
+	}
+	if err := c.Store.AddImage(t.Context(), image); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, command := range []string{"pause", "unpause", "rm", "restart"} {
+		stdout.Reset()
+		if code := c.complete(t.Context(), []string{command, "aa"}); code != 0 {
+			t.Fatalf("%s completion code = %d, stderr = %q", command, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "aa000000") {
+			t.Fatalf("%s completion = %q, want machine ID", command, stdout.String())
+		}
+	}
+	for _, command := range []string{"rmi", "push"} {
+		stdout.Reset()
+		if code := c.complete(t.Context(), []string{command, "ba"}); code != 0 {
+			t.Fatalf("%s completion code = %d, stderr = %q", command, code, stderr.String())
+		}
+		if stdout.String() != "base\n" {
+			t.Fatalf("%s completion = %q, want base", command, stdout.String())
+		}
 	}
 }
 

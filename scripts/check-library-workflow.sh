@@ -247,7 +247,7 @@ done
 for source in \
     "$LOCAL_LIBRARY_BUILD_SCRIPT" \
     "$LIBRARY_BUILD_SCRIPT" \
-    "$REPOSITORY_DIR/examples/nico-local/run.sh" \
+    "$REPOSITORY_DIR/examples/nico-local/prepare.sh" \
     "$REPOSITORY_DIR/examples/simple-pxe/run.sh"; do
   if grep -Fq -- 'require-library-kvm.sh' "$source"; then
     continue

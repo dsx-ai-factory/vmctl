@@ -196,7 +196,7 @@ Inspect the result:
 ```sh
 vm stack ps -f examples/getting-started/stack.yaml
 vm network inspect lab
-vm list
+vm ps
 ```
 
 Open an interactive shell:
@@ -272,7 +272,7 @@ only the Ubuntu VM, inspect its state, and start it again:
 
 ```sh
 vm stop ubuntu
-vm list
+vm ps
 vm start ubuntu
 vm stack up -f examples/getting-started/stack.yaml
 vm shell ubuntu -- uptime

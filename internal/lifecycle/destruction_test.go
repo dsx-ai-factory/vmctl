@@ -121,7 +121,7 @@ func TestMachineServiceDestructionPreservesRemovalDiagnostics(t *testing.T) {
 			want: "machine cannot be destroyed while ports are published\n" +
 				"  machine: node\n" +
 				"  published ports: 1\n" +
-				"  hint: use 'vm destroy --force node' to unpublish its ports and destroy it",
+				"  hint: use 'vm rm --force node' to unpublish its ports and remove it",
 		},
 		{
 			name: "running", machine: domain.Machine{
@@ -132,7 +132,7 @@ func TestMachineServiceDestructionPreservesRemovalDiagnostics(t *testing.T) {
 				"  machine: node\n" +
 				"  current state: running\n" +
 				"  required state: stopped\n" +
-				"  hint: run 'vm stop node' first, or use 'vm destroy --force node'",
+				"  hint: run 'vm stop node' first, or use 'vm rm --force node'",
 			cause: state.ErrMachineRunning,
 		},
 	}
