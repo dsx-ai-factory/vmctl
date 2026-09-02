@@ -413,7 +413,7 @@ func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3\nstate schema: 27\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3\nstate schema: 28\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -431,7 +431,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\"],\"stateSchema\":27,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\"],\"stateSchema\":28,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -449,7 +449,7 @@ func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3\nstate schema: 27\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3\nstate schema: 28\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -798,6 +798,37 @@ func TestMachineCatalogCommands(t *testing.T) {
 	}
 	if _, err := os.Stat(machineDir); !os.IsNotExist(err) {
 		t.Fatalf("machine directory still exists: %v", err)
+	}
+}
+
+func TestMachineListDisplaysCreatedTimeAndRuntimeStatus(t *testing.T) {
+	now := time.Date(2026, time.September, 2, 20, 45, 0, 0, time.UTC)
+	createdAt := time.Date(2026, time.September, 1, 15, 30, 0, 0, time.UTC)
+	startedAt := now.Add(-2*time.Hour - 15*time.Minute - 42*time.Second)
+	machines := []domain.Machine{
+		{ID: "aaaaaaaa-0000-4000-8000-000000000000", Name: "running", Image: "ubuntu", State: domain.MachineRunning, Runtime: &domain.Runtime{StartedAt: startedAt}, CreatedAt: createdAt},
+		{ID: "bbbbbbbb-0000-4000-8000-000000000000", Name: "frozen", Image: "ubuntu", State: domain.MachineFrozen, Runtime: &domain.Runtime{StartedAt: startedAt}, CreatedAt: createdAt},
+		{ID: "cccccccc-0000-4000-8000-000000000000", Name: "stopped", Image: "ubuntu", State: domain.MachineStopped, CreatedAt: createdAt},
+	}
+	var stdout, stderr bytes.Buffer
+	c := NewWithRuntimeFactory(&stdout, &stderr, func(_ context.Context, scope app.Scope) (app.Runtime, error) {
+		return app.Runtime{
+			StateDir: scope.StateDir,
+			Machines: app.MachineService{List: func(context.Context, app.ListMachinesRequest) (app.ListMachinesResponse, error) {
+				return app.ListMachinesResponse{Machines: machines}, nil
+			}},
+			Close: func() error { return nil },
+		}, nil
+	})
+	c.Now = func() time.Time { return now }
+	if code := c.Run(t.Context(), []string{"--state-dir", t.TempDir(), "list"}); code != 0 {
+		t.Fatalf("list code = %d, stderr = %q", code, stderr.String())
+	}
+	output := stdout.String()
+	for _, want := range []string{"CREATED", "STATUS", "2026-09-01T15:30:00Z", "Up 2h15m", "Up 2h15m (Frozen)", "Stopped"} {
+		if !strings.Contains(output, want) {
+			t.Fatalf("list output missing %q:\n%s", want, output)
+		}
 	}
 }
 

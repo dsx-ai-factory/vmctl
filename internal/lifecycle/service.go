@@ -49,6 +49,7 @@ type transitionService struct {
 	Backend backend.VM
 	Network network.Manager
 	Config  vmdconfig.VMDConfig
+	Now     func() time.Time
 }
 
 func (s transitionService) config() vmdconfig.VMDConfig {
@@ -56,6 +57,13 @@ func (s transitionService) config() vmdconfig.VMDConfig {
 		return vmdconfig.Default()
 	}
 	return s.Config
+}
+
+func (s transitionService) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 func (s transitionService) executeStart(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
@@ -118,6 +126,7 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		mismatch := invalidMachineOperation(transitionChange{operation: operationStart, target: transitionTarget{MachineID: machine.ID}})
 		return domain.Machine{}, s.cleanupFailedPendingStart(ctx, machine, attachment, change.prepareNetwork, pendingRuntime, runtime, mismatch)
 	}
+	runtime.StartedAt = s.now().UTC()
 
 	running, err := s.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.State != change.target.CurrentState {
