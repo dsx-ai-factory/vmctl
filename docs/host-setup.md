@@ -108,8 +108,11 @@ Reapplying setup reconciles those exact paths and operations. The AppArmor
 profile path is absent on AppArmor 3 hosts. There is no host teardown command;
 removing or customizing administrator-owned policy remains a manual operation.
 
-The `vm host` commands are the executable-owned interface for inspecting and
-applying production or development host setup.
+The repository's `just install-host` recipe is the one-command production
+installation entrypoint. It builds `vm`, then delegates dependency installation
+and production policy setup to the executable-owned `vm host` commands. Those
+commands remain the direct interface for inspecting and applying production or
+development host setup.
 
 Per-user runtime service registration is deliberately separate. After host or
 development setup, run `vm setup` without `sudo` to install and start

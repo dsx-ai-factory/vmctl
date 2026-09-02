@@ -34,8 +34,7 @@ data. The workload image is only a blank 12 GiB qcow2 and requests network boot
 once. Autoinstall selects `ubuntu-server-minimal`, installs the managed SSH key
 and guest vsock bridge, reboots to disk, and becomes visible to `--wait-ready`.
 
-On Debian or Ubuntu, install host packages with `sudo vm host deps --install
---build-tools`, then apply policy with `sudo vm host setup --apply --skip-deps`.
+On Debian or Ubuntu, `just install-host` installs the host packages and `vm`.
 Prerequisites are reported by `vm doctor`. Bridges, TAPs, QEMU, and egress
 processes remain unprivileged inside a per-user network namespace.
 

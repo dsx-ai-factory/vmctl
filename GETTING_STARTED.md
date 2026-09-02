@@ -54,9 +54,7 @@ to retain it in future shells.
 From the repository root, install the host dependencies and build `vm`:
 
 ```sh
-go install ./cmd/vm
-sudo vm host deps --install --build-tools
-sudo vm host setup --apply --skip-deps
+just install-host
 ```
 
 Complete the per-user runtime setup, then check the host:

@@ -322,6 +322,13 @@ release-check version revision:
     VERSION="{{ version }}" REVISION="{{ revision }}" \
         "{{ justfile_directory() }}/scripts/check-release.sh"
 
+# Install host dependencies and the root-owned production vm binary through vm.
+[group("install")]
+install-host: build
+    sudo "{{ justfile_directory() }}/build/bin/vm" host deps --install --build-tools
+    sudo "{{ justfile_directory() }}/build/bin/vm" host setup --apply --skip-deps --user-id "$(id -u)"
+    @echo "Host installation complete. Run 'vm doctor' to verify device access."
+
 # Verify that a compatible Go toolchain is available.
 [group("internal")]
 _require-go:
