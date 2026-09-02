@@ -10,12 +10,16 @@
             "command": [
               "/bin/sh",
               "-c",
-              "set -eu; artifact_root=/forge-boot-artifacts/blobs/internal; aarch64_destination=$artifact_root/aarch64; x86_destination=$artifact_root/x86_64; dpu_destination=$artifact_root/dpu-image; mkdir -p \"$aarch64_destination\" \"$x86_destination\" \"$dpu_destination\"; cp -a /aarch64/. \"$aarch64_destination/\"; cp -a /x86_64/. \"$x86_destination/\"; cp -a /dpu-image/. \"$dpu_destination/\"; for artifact in qcow-imager.efi scout.efi; do test -s \"$aarch64_destination/$artifact\"; done; for artifact in ipxe.efi scout.efi scout.squashfs; do test -s \"$x86_destination/$artifact\"; done; top_hash=$(cat \"$dpu_destination/top-hash\"); top_digest=${top_hash#sha256:}; case \"$top_digest\" in *[!0-9a-f]*|'') exit 1;; esac; test \"${#top_digest}\" -eq 64; layer_sha=$(cat \"$dpu_destination/layer-sha256\"); case \"$layer_sha\" in *[!0-9a-f]*|'') exit 1;; esac; test \"${#layer_sha}\" -eq 64; test -s \"$dpu_destination/layers/$top_digest/disk.qcow2\""
+              "set -eu; artifact_root=/forge-boot-artifacts/blobs/internal; aarch64_destination=$artifact_root/aarch64; x86_destination=$artifact_root/x86_64; dpu_destination=$artifact_root/dpu-image; mkdir -p \"$aarch64_destination\" \"$x86_destination\" \"$dpu_destination\" /tftp/aarch64 /tftp/x86_64; cp -a /aarch64/. \"$aarch64_destination/\"; cp -a /aarch64/. /tftp/aarch64/; cp -a /x86_64/. \"$x86_destination/\"; cp -a /x86_64/. /tftp/x86_64/; cp -a /dpu-image/. \"$dpu_destination/\"; for artifact in qcow-imager.efi scout.efi; do test -s \"$aarch64_destination/$artifact\"; test -s \"/tftp/aarch64/$artifact\"; done; for artifact in ipxe.efi scout.efi scout.squashfs; do test -s \"$x86_destination/$artifact\"; test -s \"/tftp/x86_64/$artifact\"; done; top_hash=$(cat \"$dpu_destination/top-hash\"); top_digest=${top_hash#sha256:}; case \"$top_digest\" in *[!0-9a-f]*|'') exit 1;; esac; test \"${#top_digest}\" -eq 64; layer_sha=$(cat \"$dpu_destination/layer-sha256\"); case \"$layer_sha\" in *[!0-9a-f]*|'') exit 1;; esac; test \"${#layer_sha}\" -eq 64; test -s \"$dpu_destination/layers/$top_digest/disk.qcow2\""
             ],
             "volumeMounts": [
               {
                 "name": "nico-local-boot-artifacts",
                 "mountPath": "/forge-boot-artifacts"
+              },
+              {
+                "name": "nico-local-tftp-root",
+                "mountPath": "/tftp"
               }
             ]
           }
@@ -28,7 +32,7 @@
             "command": [
               "/usr/local/bin/nico-local-tftpd",
               "-root",
-              "/"
+              "/tftp"
             ],
             "ports": [
               {
@@ -43,7 +47,19 @@
                 "add": ["NET_BIND_SERVICE"],
                 "drop": ["ALL"]
               }
-            }
+            },
+            "volumeMounts": [
+              {
+                "name": "nico-local-tftp-root",
+                "mountPath": "/tftp",
+                "readOnly": true
+              },
+              {
+                "name": "nico-local-tftp-no-service-account",
+                "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+                "readOnly": true
+              }
+            ]
           },
           {
             "name": "nico-pxe",
@@ -117,6 +133,14 @@
         "volumes": [
           {
             "name": "nico-local-boot-artifacts",
+            "emptyDir": {}
+          },
+          {
+            "name": "nico-local-tftp-root",
+            "emptyDir": {}
+          },
+          {
+            "name": "nico-local-tftp-no-service-account",
             "emptyDir": {}
           }
         ]

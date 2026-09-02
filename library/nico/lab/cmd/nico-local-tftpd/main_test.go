@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestParseReadRequestNegotiatesBoundedOptions(t *testing.T) {
@@ -39,9 +40,18 @@ func TestServeRequestTransfersFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
+	rootHandle, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := rootHandle.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
 	request := append([]byte{0, opReadRequest}, []byte("ipxe.efi\x00octet\x00blksize\x00512\x00tsize\x000\x00")...)
-	go serveRequest(client.LocalAddr().(*net.UDPAddr), request, root)
+	go serveRequest(client.LocalAddr().(*net.UDPAddr), request, rootHandle)
 
 	packet := make([]byte, 2048)
 	count, transfer, err := client.ReadFromUDP(packet)
@@ -70,6 +80,49 @@ func TestServeRequestTransfersFile(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatalf("received %d bytes, want %d", len(got), len(want))
+	}
+}
+
+func TestServeRequestRejectsSymlinkOutsideRoot(t *testing.T) {
+	parent := t.TempDir()
+	rootPath := filepath.Join(parent, "root")
+	if err := os.Mkdir(rootPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(parent, "secret")
+	if err := os.WriteFile(secretPath, []byte("must not be served"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secretPath, filepath.Join(rootPath, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	client, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	request := append([]byte{0, opReadRequest}, []byte("escape\x00octet\x00")...)
+	go serveRequest(client.LocalAddr().(*net.UDPAddr), request, root)
+	packet := make([]byte, 64)
+	count, _, err := client.ReadFromUDP(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count < 4 || binary.BigEndian.Uint16(packet[:count]) != opError {
+		t.Fatalf("response = %v, want TFTP error", packet[:count])
 	}
 }
 

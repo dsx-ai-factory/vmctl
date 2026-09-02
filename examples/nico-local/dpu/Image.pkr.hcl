@@ -355,6 +355,11 @@ build {
   }
 
   provisioner "file" {
+    source      = "configure-container-pull-policy.sh"
+    destination = "/tmp/configure-nico-dpu-container-pull-policy"
+  }
+
+  provisioner "file" {
     source      = "vm-nico-dpu-scout.service"
     destination = "/tmp/vm-nico-dpu-scout.service"
   }
@@ -380,9 +385,8 @@ build {
       "sudo install -m 0755 /tmp/prepare-nico-dpu-containers /usr/local/libexec/prepare-nico-dpu-containers",
       "sudo install -m 0644 /tmp/vm-nico-dpu-scout.service /etc/systemd/system/vm-nico-dpu-scout.service",
       "sudo install -m 0644 /tmp/vm-nico-dpu-agent-scout.conf /etc/systemd/system/vm-nico-dpu-agent.service.d/10-scout.conf",
-      "sudo sed -i 's/--pull=always/--pull=never/g' /etc/systemd/system/vm-nico-dhcp-server.service /etc/systemd/system/vm-nico-dpu-agent.service",
-      "if grep -Fq -- '--pull=always' /etc/systemd/system/vm-nico-dhcp-server.service /etc/systemd/system/vm-nico-dpu-agent.service; then echo 'NICo DPU services still pull images during startup' >&2; exit 1; fi",
-      "test \"$(grep -F -- '--pull=never' /etc/systemd/system/vm-nico-dhcp-server.service /etc/systemd/system/vm-nico-dpu-agent.service | wc -l)\" -eq 3",
+      "sudo chmod 0755 /tmp/configure-nico-dpu-container-pull-policy",
+      "sudo /tmp/configure-nico-dpu-container-pull-policy /etc/systemd/system/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dhcp-server.service",
       "sudo install -d -m 0700 /opt/forge",
       "sudo install -d -m 0700 /etc/nico-hardware-shim",
       "sudo openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=nico-hardware-shim -keyout /etc/nico-hardware-shim/tls.key -out /etc/nico-hardware-shim/tls.crt",

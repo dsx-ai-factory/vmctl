@@ -119,6 +119,7 @@ for script in \
   host/interface-discovery.sh \
   host/restore-ready.sh \
   host/stage-pxe-boot.sh \
+  dpu/configure-container-pull-policy.sh \
   "$lab_dir/attach-nico.sh" \
   "$lab_dir/detach-nico.sh" \
   "$lab_dir/seed-credentials.sh" \
@@ -302,6 +303,22 @@ grep -Fq 'PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/ni
   "$lab_dir/attach-nico.sh"
 grep -Fq 'cp -a /x86_64/.' \
   "$lab_dir/k8s/pxe-patch.json"
+jq -e '
+  .spec.template.spec as $pod |
+  ($pod.initContainers[] | select(.name == "nico-local-pxe-artifacts")) as $init |
+  ($pod.containers[] | select(.name == "nico-local-tftp")) as $tftp |
+  ($tftp.command == ["/usr/local/bin/nico-local-tftpd", "-root", "/tftp"]) and
+  any($init.volumeMounts[]; .name == "nico-local-tftp-root" and .mountPath == "/tftp") and
+  any($tftp.volumeMounts[]; .name == "nico-local-tftp-root" and .mountPath == "/tftp" and .readOnly == true) and
+  any($tftp.volumeMounts[]; .name == "nico-local-tftp-no-service-account" and .mountPath == "/var/run/secrets/kubernetes.io/serviceaccount" and .readOnly == true) and
+  any($pod.volumes[]; .name == "nico-local-tftp-root" and has("emptyDir")) and
+  any($pod.volumes[]; .name == "nico-local-tftp-no-service-account" and has("emptyDir"))
+' "$lab_dir/k8s/pxe-patch.json" >/dev/null
+if grep -Fq '"-root",' "$lab_dir/k8s/pxe-patch.json" &&
+    grep -Fq '"/"' "$lab_dir/k8s/pxe-patch.json"; then
+  printf 'NICo-local TFTP still exposes its container filesystem.\n' >&2
+  exit 1
+fi
 grep -Fq '"name": "nico-local-pxe-http-80"' \
   "$lab_dir/k8s/pxe-patch.json"
 grep -Fq '"name": "PXE_BIND_PORT"' \
@@ -852,6 +869,7 @@ PY
 grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
 grep -Fq 'verify-firmware.sh"' "$example_dir/test.sh"
 grep -Fq 'configure-vpc.sh"' "$example_dir/test.sh"
+grep -Fq '"$example_dir"/tests/*/test.sh' "$example_dir/test.sh"
 test "$(grep -Fc 'verify-vpc.sh"' "$example_dir/test.sh")" -eq 3
 grep -Fq 'shell "$control_plane" -- \' "$example_dir/configure-vpc.sh"
 grep -Fq 'service nico-rest-api' "$example_dir/configure-vpc.sh"

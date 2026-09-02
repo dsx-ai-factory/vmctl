@@ -9,10 +9,14 @@ repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 WAIT_SECONDS=${NICO_LOCAL_VPC_WAIT_SECONDS:-600}
+HOST_1_ADDRESS=${NICO_LOCAL_HOST_1_ADDRESS:-10.123.0.11}
+HOST_2_ADDRESS=${NICO_LOCAL_HOST_2_ADDRESS:-10.123.0.12}
+HOST_3_ADDRESS=${NICO_LOCAL_HOST_3_ADDRESS:-10.123.0.13}
 
 dpu_vni() {
   number=$1
   "$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-dpu-$number" -- sh -ec '
+    sudo -n ovs-vsctl show >/dev/null
     if ! sudo -n ovs-vsctl br-exists br-vpc >/dev/null 2>&1; then
       printf "null\n"
       exit 0
@@ -21,29 +25,70 @@ dpu_vni() {
   '
 }
 
-host_ping() {
+require_host_address() {
+	number=$1
+	expected=$2
+	if ! addresses=$("$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-host-$number" -- \
+		ip -4 -o address show dev host0); then
+		echo "could not inspect NICo-local host $number" >&2
+		exit 1
+	fi
+	if ! printf '%s\n' "$addresses" | grep -Fq " inet $expected/"; then
+		echo "NICo-local host $number does not own expected address $expected" >&2
+		exit 1
+	fi
+}
+
+host_ping_state() {
   source=$1
   destination=$2
-  "$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-host-$source" -- \
-    ping -c 3 -W 1 "$destination" >/dev/null 2>&1
+	if ! state=$("$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-host-$source" -- \
+		sh -ec 'command -v ping >/dev/null; if ping -c 3 -W 1 "$1" >/dev/null 2>&1; then printf "reachable\n"; else printf "unreachable\n"; fi' \
+		_ "$destination"); then
+		echo "could not test connectivity from NICo-local host $source" >&2
+		return 1
+	fi
+	case "$state" in
+		reachable|unreachable) printf '%s\n' "$state" ;;
+		*) echo "NICo-local host $source returned an invalid connectivity result: $state" >&2; return 1 ;;
+	esac
 }
+
+require_host_address 1 "$HOST_1_ADDRESS"
+require_host_address 2 "$HOST_2_ADDRESS"
+require_host_address 3 "$HOST_3_ADDRESS"
 
 deadline=$(( $(date +%s) + WAIT_SECONDS ))
 while :; do
-  vni1=$(dpu_vni 1 2>/dev/null || printf 'null')
-  vni2=$(dpu_vni 2 2>/dev/null || printf 'null')
-  vni3=$(dpu_vni 3 2>/dev/null || printf 'null')
+	if ! vni1=$(dpu_vni 1); then
+		echo "could not inspect NICo-local DPU 1" >&2
+		exit 1
+	fi
+	if ! vni2=$(dpu_vni 2); then
+		echo "could not inspect NICo-local DPU 2" >&2
+		exit 1
+	fi
+	if ! vni3=$(dpu_vni 3); then
+		echo "could not inspect NICo-local DPU 3" >&2
+		exit 1
+	fi
 
-  if [ "$vni1" != null ] && [ "$vni1" = "$vni2" ] && [ "$vni3" != "$vni1" ]; then
-    "$VM_BIN" --state-dir "$STATE_DIR" shell nico-local-host-1 -- \
-      sudo -n ip neigh flush dev host0 >/dev/null 2>&1 || true
-    "$VM_BIN" --state-dir "$STATE_DIR" shell nico-local-host-3 -- \
-      sudo -n ip neigh flush dev host0 >/dev/null 2>&1 || true
-    if host_ping 1 10.123.0.12 && \
-      ! host_ping 1 10.123.0.13 && \
-      ! host_ping 3 10.123.0.11; then
-      break
-    fi
+	if [ "$vni1" != null ] && [ "$vni1" = "$vni2" ] && [ "$vni3" != "$vni1" ]; then
+		for number in 1 3; do
+			if ! "$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-host-$number" -- \
+				sudo -n ip neigh flush dev host0 >/dev/null; then
+				echo "could not flush neighbors on NICo-local host $number" >&2
+				exit 1
+			fi
+		done
+		ping_1_to_2=$(host_ping_state 1 "$HOST_2_ADDRESS") || exit 1
+		ping_1_to_3=$(host_ping_state 1 "$HOST_3_ADDRESS") || exit 1
+		ping_3_to_1=$(host_ping_state 3 "$HOST_1_ADDRESS") || exit 1
+		if [ "$ping_1_to_2" = reachable ] && \
+			[ "$ping_1_to_3" = unreachable ] && \
+			[ "$ping_3_to_1" = unreachable ]; then
+			break
+		fi
   fi
 
   [ "$(date +%s)" -lt "$deadline" ] || {
@@ -58,18 +103,16 @@ for number in 1 2 3; do
   case $number in
     1) vni=$vni1 ;;
     2) vni=$vni2 ;;
-    3) vni=$vni3 ;;
-  esac
-  if [ "$vni" = null ]; then
-    if "$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-dpu-$number" -- \
-      sudo -n ovs-vsctl br-exists br-vpc >/dev/null 2>&1; then
-      echo "DPU $number has no NICo dataplane but still owns br-vpc" >&2
-      exit 1
-    fi
-    continue
+		3) vni=$vni3 ;;
+	esac
+	if [ "$vni" = null ]; then
+		continue
+	fi
+  if ! flows=$("$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-dpu-$number" -- \
+      sudo -n ovs-ofctl -O OpenFlow13 dump-flows br-vpc); then
+    echo "could not inspect NICo-local DPU $number flows" >&2
+    exit 1
   fi
-  flows=$("$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-dpu-$number" -- \
-    sudo -n ovs-ofctl -O OpenFlow13 dump-flows br-vpc)
   if printf '%s\n' "$flows" | grep -Eq 'dl_vlan|mod_vlan_vid|strip_vlan|push_vlan|pop_vlan'; then
     echo "DPU $number unexpectedly programs host-side VLAN actions" >&2
     printf '%s\n' "$flows" >&2

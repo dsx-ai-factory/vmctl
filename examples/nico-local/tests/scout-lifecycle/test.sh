@@ -9,6 +9,7 @@ readonly EXAMPLE_DIR="$(cd -- "$TEST_DIR/../.." && pwd)"
 readonly REPO_ROOT="$(cd -- "$EXAMPLE_DIR/../.." && pwd)"
 readonly LAUNCHER="$EXAMPLE_DIR/dpu/run-scout.sh"
 readonly CONTAINER_PREPARER="$EXAMPLE_DIR/dpu/prepare-containers.sh"
+readonly PULL_POLICY="$EXAMPLE_DIR/dpu/configure-container-pull-policy.sh"
 readonly SITE_ROOT_PUBLISHER="$REPO_ROOT/library/nico/lab/publish-site-root.sh"
 
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/vm-nico-scout-test.XXXXXX")
@@ -182,7 +183,19 @@ grep -Fq 'source      = "prepare-containers.sh"' "$EXAMPLE_DIR/dpu/Image.pkr.hcl
 grep -Fq '/usr/local/libexec/prepare-nico-dpu-containers' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
 grep -Fq 'vm-nico-dpu-scout.service vm-nico-dpu-agent.service' \
   "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
-grep -Fq "s/--pull=always/--pull=never/g" "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq 'source      = "configure-container-pull-policy.sh"' \
+  "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+grep -Fq 'configure-nico-dpu-container-pull-policy /etc/systemd/system/vm-nico-dpu-agent.service /etc/systemd/system/vm-nico-dhcp-server.service' \
+  "$EXAMPLE_DIR/dpu/Image.pkr.hcl"
+cp "$REPO_ROOT/library/dpu/vm-nico-dpu-agent.service" "$fixture/agent.service"
+cp "$REPO_ROOT/library/dpu/vm-nico-dhcp-server.service" "$fixture/dhcp.service"
+sh "$PULL_POLICY" "$fixture/agent.service" "$fixture/dhcp.service"
+if grep -Fq -- '--pull=always' "$fixture/agent.service" "$fixture/dhcp.service"; then
+  printf 'NICo-local DPU pull-policy helper retained concurrent pulls.\n' >&2
+  exit 1
+fi
+[[ $(grep -F -- '--pull=never' "$fixture/agent.service" "$fixture/dhcp.service" | wc -l) -eq 3 ]]
+grep -Fq 'configure-container-pull-policy.sh' "$EXAMPLE_DIR/refresh-dpu-shim.sh"
 if grep -Fq 'nico_forge_root_ca' "$EXAMPLE_DIR/dpu/Image.pkr.hcl"; then
   printf 'NICo-local DPU image still embeds a bootstrap control-plane CA.\n' >&2
   exit 1
