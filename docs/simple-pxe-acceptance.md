@@ -11,10 +11,10 @@ declarative stack can build and start four detached VMs on the implicit
 
 ```sh
 vm stack validate -f examples/simple-pxe/vm.yaml
-just library-local-build ubuntu-26.04-amd64
-just library-local-build nat
-just library-local-build pxe
-just library-local-build dhcp
+just library-build ubuntu-26.04-amd64
+just library-build nat
+just library-build pxe
+just library-build dhcp
 vm stack up --build -f examples/simple-pxe/vm.yaml
 ```
 

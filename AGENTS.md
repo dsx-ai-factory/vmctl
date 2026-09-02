@@ -7,11 +7,10 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Local development
 
-- Store repository-local `vm` state in `.state/` by passing
-  `--state-dir .state` to the CLI.
 - Build local binaries with `just build`. The recipe writes executables to
-  `build/bin/`; agents must use those binaries for agent-run local tests instead
-  of installed copies.
+  `build/bin/`. Host-side agent work is limited to source changes, builds, and
+  host-safe tests; do not use checkout-built binaries for real VM operations on
+  the development host.
 - Treat `build/bin/` as an agent-local testing detail. Do not reference it from
   CI workflows or CI-owned scripts. CI must install any repository commands it
   needs into its tool `PATH` during setup and invoke them by command name, such
@@ -44,26 +43,23 @@ SPDX-License-Identifier: Apache-2.0
   real `vm` behavior. It owns the disposable outer-VM workflow, defaults to
   Ubuntu 26.04 amd64, and launches the outer VM with at least 200 GiB of root
   filesystem space.
-- Run agent-authored tests of real `vm` behavior inside a disposable outer VM
-  launched and managed by the host's already-running `vm` daemon. Use Ubuntu
-  26.04 amd64 as the default outer test OS unless the behavior under test
-  requires another OS or architecture.
+- Use the client executable matching the host's already-running `vm` daemon to
+  launch, inspect, enter, and remove the disposable outer VM. That host client
+  is infrastructure only; never use a checkout-built client for these host-side
+  operations or run agent-authored VM workloads directly on the development
+  host.
+- Transfer the checkout into the outer VM, build it there with `just build`,
+  and run every agent-authored image build, VM lifecycle test, stack test, and
+  acceptance run inside that VM with its checkout-built `build/bin/vm`. Never
+  use an installed guest copy of `vm` as the binary under test.
+- Use Ubuntu 26.04 amd64 as the default outer test OS unless the behavior under
+  test requires another OS or architecture. Always remove the disposable outer
+  VM through `$deploy-vmctl-vm` after testing, including after failures.
 - Launch the outer test VM with KVM acceleration and host CPU passthrough so
   nested virtualization reaches the guest. Before running an inner VM test,
   verify that `/dev/kvm` exists and is readable and writable inside the outer
   VM. Do not silently fall back to TCG for these nested tests; stop and report
   unavailable nested KVM instead.
-- The client executable matching the host daemon may be used only for the
-  host-side operations prescribed by `$deploy-vmctl-vm`: build or resolve its
-  dedicated outer support image and create, inspect, enter, or remove the
-  disposable outer test VM through that daemon.
-  Inside the outer VM, build the checked-out source with `just build` and use
-  its `build/bin/vm` for every inner image build, lifecycle operation, stack
-  operation, and acceptance run. Never use an installed guest copy of `vm` as
-  the binary under test.
-- For agent-run local tests, perform all image builds, VM lifecycle operations,
-  stack operations, and acceptance runs through the repository-built `vm` CLI
-  in `build/bin/`. CI must follow the `PATH`-based installation rule above.
 - Never invoke Packer, QEMU, `qemu-img`, or another underlying image-builder or
   hypervisor tool directly. Do not create manual disks, overlays, config drives,
   or one-off VM launches to bypass the `vm` CLI, including for debugging or

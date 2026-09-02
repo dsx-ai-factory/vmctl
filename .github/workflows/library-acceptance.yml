@@ -85,7 +85,7 @@ jobs:
           printf '%s' "$NGC_CLI_API_KEY" | docker login nvcr.io --username "$NVCR_USERNAME" --password-stdin
 
       - name: Build and publish library image
-        run: just library-build "${{ inputs.image }}" build-push
+        run: just library-publish "${{ inputs.image }}" build-push
 
       - name: Log out of NVCR
         if: always()

@@ -260,16 +260,16 @@ func TestRunTreeIncludesBuildDirectoryHierarchy(t *testing.T) {
 	}
 }
 
-func TestRunBuildInvokesRepositoryVMForExactNode(t *testing.T) {
+func TestRunBuildInvokesVMFromPATHForExactNode(t *testing.T) {
 	library := t.TempDir()
 	writeRecipe(t, library, "roots/base/build", "library/base", "")
 	runner := &recordingRunner{}
 	var output bytes.Buffer
-	err := run(context.Background(), []string{"--library-dir", library, "build", "--vm", "/repo/build/bin/vm", "--state-dir", "/repo/.state", "base"}, &output, runner)
+	err := run(context.Background(), []string{"--library-dir", library, "build", "base"}, &output, runner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/repo/build/bin/vm", "--state-dir", "/repo/.state", "image", "build", "-t", "library/base:latest", filepath.Join(library, "roots/base/build")}
+	want := []string{"vm", "image", "build", "-t", "library/base:latest", filepath.Join(library, "roots/base/build")}
 	if !reflect.DeepEqual(runner.commands[0], want) {
 		t.Fatalf("command = %#v, want %#v", runner.commands[0], want)
 	}

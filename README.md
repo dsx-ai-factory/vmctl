@@ -179,12 +179,14 @@ On Debian or Ubuntu, install the x86_64 host dependencies and production CLI
 with:
 
 ```sh
-just install-host
+go install ./cmd/vm
+sudo vm host deps --install --build-tools
+sudo vm host setup --apply --skip-deps
 vm setup
 vm doctor
 ```
 
-The host recipe installs QEMU, its PXE ROMs and image tools, required Packer,
+These commands install QEMU, its PXE ROMs and image tools, required Packer,
 the ISO authoring support used by the build templates, a root-owned
 `/usr/local/bin/vm`, x86_64 and aarch64 QEMU support, and the Ubuntu
 AppArmor/device-access policy needed for rootless namespaces and vsock. The
@@ -196,7 +198,7 @@ newer to already be installed.
 For development without changing host packages:
 
 ```sh
-just install
+go install ./cmd/vm
 just check-ci
 vm setup
 vm --state-dir .state doctor

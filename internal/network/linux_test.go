@@ -93,6 +93,21 @@ func TestMACForIDIsStableAndLocallyAdministered(t *testing.T) {
 	}
 }
 
+func TestNamespaceStartPolicyErrorPointsToVMHostSetup(t *testing.T) {
+	cause := errors.New("user namespace denied")
+	err := namespaceStartError(&toolip.StartError{Executable: "unshare", Policy: true, Cause: cause})
+	want := "rootless network namespace could not start\n" +
+		"  executable: unshare\n" +
+		"  reason: blocked by host security policy\n" +
+		"  hint: run 'sudo vm host setup --apply --development --skip-deps' to authorize the vm executable"
+	if err == nil || err.Error() != want {
+		t.Fatalf("namespace start error = %q, want %q", err, want)
+	}
+	if !errors.Is(err, cause) {
+		t.Fatalf("namespace start error = %v, want original cause", err)
+	}
+}
+
 func TestAllowEgressUsesHostRoutedBackend(t *testing.T) {
 	services, _ := dryServices(state.MustNew(t.TempDir()))
 	manager := services.Attachments

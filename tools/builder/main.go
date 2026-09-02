@@ -256,20 +256,12 @@ func missingPlanNode(plan Plan, requested string) error {
 }
 
 func runBuild(ctx context.Context, arguments []string, libraryDirectory string, plan Plan, output io.Writer, runner commandRunner) error {
-	flags := flag.NewFlagSet("build", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	vmBinary := flags.String("vm", "build/bin/vm", "repository-built vm executable")
-	stateDirectory := flags.String("state-dir", ".state", "vm state directory")
-	if err := flags.Parse(arguments); err != nil {
-		return usageError(err)
-	}
-	args := flags.Args()
-	if len(args) != 1 {
+	if len(arguments) != 1 {
 		return usageError(errors.New("build requires one image name"))
 	}
-	node, found := plan.Node(args[0])
+	node, found := plan.Node(arguments[0])
 	if !found {
-		return missingPlanNode(plan, args[0])
+		return missingPlanNode(plan, arguments[0])
 	}
 	if err := requireLibraryBuildKVM(runner); err != nil {
 		return err
@@ -292,7 +284,7 @@ func runBuild(ctx context.Context, arguments []string, libraryDirectory string, 
 		return filesystemFailure("library image build-input hook cannot be inspected", buildInputs, statErr)
 	}
 	localReference := node.Name + libraryLatestTag
-	if err := runner.Run(ctx, "library image build failed", *vmBinary, "--state-dir", *stateDirectory, "image", "build", "-t", localReference, buildDirectory); err != nil {
+	if err := runner.Run(ctx, "library image build failed", "vm", "image", "build", "-t", localReference, buildDirectory); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(output, localReference); err != nil {
@@ -429,7 +421,7 @@ func writeLibraryTreeChildren(output io.Writer, parent *libraryTreeNode, prefix,
 func usageError(cause error) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInvalidInput, Summary: "library builder command is invalid",
-		Fields: []diagnostic.Field{{Label: "usage", Value: "library-builder [--library-dir <path>] [--max-layer <number>] plan|images|names|tree|inputs <image>|node <image> <field>|matrix <layer>|build [options] <image>|resolve [options] <image>"}},
+		Fields: []diagnostic.Field{{Label: "usage", Value: "library-builder [--library-dir <path>] [--max-layer <number>] plan|images|names|tree|inputs <image>|node <image> <field>|matrix <layer>|build <image>|resolve [options] <image>"}},
 		Hint:   "correct the command arguments and retry", Cause: cause,
 	}
 }

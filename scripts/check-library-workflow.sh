@@ -175,7 +175,7 @@ check_action_contract
 check_job \
   "$LIBRARY_WORKFLOW" \
   build \
-  'run: just library-build "${{ inputs.image }}" build-push'
+  'run: just library-publish "${{ inputs.image }}" build-push'
 check_job_contract \
   "$LIBRARY_WORKFLOW" \
   build \

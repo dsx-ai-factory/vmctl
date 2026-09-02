@@ -666,7 +666,7 @@ func namespaceStartError(err error) error {
 		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "a required networking tool is not installed", Fields: []diagnostic.Field{{Label: "required executable", Value: start.Executable}, {Label: "provided by", Value: "util-linux"}}, Hint: "install util-linux and retry", Cause: err}
 	}
 	if start.Policy {
-		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "rootless network namespace could not start", Fields: []diagnostic.Field{{Label: "executable", Value: start.Executable}, {Label: "reason", Value: "blocked by host security policy"}}, Hint: "run 'just setup-dev' to authorize the repository-built vm executable", Cause: err}
+		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "rootless network namespace could not start", Fields: []diagnostic.Field{{Label: "executable", Value: start.Executable}, {Label: "reason", Value: "blocked by host security policy"}}, Hint: "run 'sudo vm host setup --apply --development --skip-deps' to authorize the vm executable", Cause: err}
 	}
 	code := diagnostic.CodeUnavailable
 	fields := []diagnostic.Field{{Label: "executable", Value: start.Executable}}
