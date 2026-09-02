@@ -54,6 +54,7 @@ Reusable images have a separate discoverable suite:
 
 ```sh
 just test-library-list
+just test-library agents/vmctl/host-ready
 just test-library bmc/redfish-power
 just test-library network/pxe/services
 just test-library network-stack

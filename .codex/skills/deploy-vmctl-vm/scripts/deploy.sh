@@ -4,17 +4,14 @@
 
 set -euo pipefail
 
-readonly SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-readonly SKILL_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd)
-readonly RECIPE="$SKILL_DIR/assets/Image.pkr.hcl"
-readonly DEFAULT_IMAGE_TAG='agent/vmctl-ubuntu-26.04-200g:latest'
+readonly DEFAULT_IMAGE_TAG='library/vmctl-dev:latest'
 readonly MINIMUM_ROOT_BYTES=214748364800
 
 usage() {
   printf '%s\n' \
     'usage: deploy.sh <up|down> --client PATH --state-dir PATH [--name NAME] [--image-tag TAG]' \
     '' \
-    'Launch or remove the Ubuntu 26.04 vmctl test host with at least 200 GiB of root space.'
+    'Launch or remove the preprovisioned vmctl development host with at least 200 GiB of root space.'
 }
 
 fail() {
@@ -75,7 +72,6 @@ done
 [[ -x $client ]] || fail "client is not executable: $client"
 [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || fail 'name contains unsupported characters'
 [[ $image_tag =~ ^[a-zA-Z0-9][a-zA-Z0-9_./:+-]*$ ]] || fail 'image tag contains unsupported characters'
-[[ -f $RECIPE ]] || fail "support image recipe is missing: $RECIPE"
 
 deploy_dir="$state_dir/deploy-vmctl-vm"
 stack_file="$deploy_dir/$name.yaml"
@@ -112,15 +108,7 @@ fi
 # This also verifies that the selected client can communicate with the daemon.
 image_list=$("$client" --state-dir "$state_dir" image list)
 if ! awk -v tag="$image_tag" 'NR > 1 && $2 == tag { found = 1 } END { exit !found }' <<<"$image_list"; then
-  build_dir=$(mktemp -d)
-  cleanup_build_dir() {
-    [[ -n ${build_dir:-} && -d $build_dir ]] || return 0
-    find "$build_dir" -depth -delete
-  }
-  trap cleanup_build_dir EXIT
-  install -m 0644 -- "$RECIPE" "$build_dir/Image.pkr.hcl"
-  install -m 0755 -- "$SKILL_DIR/assets/provision.sh" "$build_dir/provision.sh"
-  "$client" --state-dir "$state_dir" image build -t "$image_tag" "$build_dir"
+  fail "required image is unavailable: $image_tag; build or pull it into the host daemon catalog, then retry"
 fi
 
 write_stack
@@ -133,10 +121,19 @@ write_stack
     test "$ID" = ubuntu
     test "$VERSION_ID" = 26.04
     test -c /dev/kvm
+    test -r /dev/kvm && test -w /dev/kvm
+    test -c /dev/vhost-vsock
+    test -r /dev/vhost-vsock && test -w /dev/vhost-vsock
     grep -Eq "(^|[[:space:]])(vmx|svm)([[:space:]]|$)" /proc/cpuinfo
+    command -v go
+    command -v just
+    command -v rg
+    command -v vm
+    test -f /var/lib/vmctl-dev/doctor-passed
+    vm doctor >/dev/null
     set -- $(df -B1 --output=size /)
     root_bytes=$2
     test "$root_bytes" -ge "$MINIMUM_ROOT_BYTES"
   '
 
-printf 'outer VM ready: %s\nstack file: %s\n' "$name" "$stack_file"
+printf 'outer VM ready from %s: %s\nstack file: %s\n' "$image_tag" "$name" "$stack_file"

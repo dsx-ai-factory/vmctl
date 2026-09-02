@@ -3,5 +3,5 @@
 
 interface:
   display_name: "Deploy vmctl VM"
-  short_description: "Launch a nested-KVM vmctl test host"
-  default_prompt: "Use $deploy-vmctl-vm to launch a 200 GiB Ubuntu 26.04 nested-KVM test VM."
+  short_description: "Launch the ready vmctl development image"
+  default_prompt: "Use $deploy-vmctl-vm to launch library/vmctl-dev as a 200 GiB nested-KVM test host."

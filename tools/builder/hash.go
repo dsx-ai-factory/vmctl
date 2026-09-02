@@ -68,6 +68,26 @@ func imageFileInputs(libraryDirectory string, node Node) ([]Input, error) {
 			return nil, imageInputFailure(node.Name, err)
 		}
 	}
+	repositoryFiles := map[string]string{}
+	repositoryDirectory := filepath.Dir(filepath.Clean(libraryDirectory))
+	for _, relative := range node.RepositoryInputPaths {
+		path := filepath.Join(repositoryDirectory, filepath.FromSlash(relative))
+		if err := collectInputFiles(repositoryDirectory, path, false, repositoryFiles); err != nil {
+			return nil, imageInputFailure(node.Name, err)
+		}
+	}
+	inputs, err := hashedFileInputs(node.Name, files, "file")
+	if err != nil {
+		return nil, err
+	}
+	repositoryInputs, err := hashedFileInputs(node.Name, repositoryFiles, "repository-file")
+	if err != nil {
+		return nil, err
+	}
+	return append(inputs, repositoryInputs...), nil
+}
+
+func hashedFileInputs(image string, files map[string]string, kind string) ([]Input, error) {
 	paths := make([]string, 0, len(files))
 	for relative := range files {
 		paths = append(paths, relative)
@@ -78,20 +98,20 @@ func imageFileInputs(libraryDirectory string, node Node) ([]Input, error) {
 		path := files[relative]
 		info, err := os.Lstat(path)
 		if err != nil {
-			return nil, imageInputFailure(node.Name, err)
+			return nil, imageInputFailure(image, err)
 		}
 		if !info.Mode().IsRegular() {
 			return nil, &diagnostic.Error{
 				Code: diagnostic.CodeInvalidInput, Summary: "library image input is not a regular file",
-				Fields: []diagnostic.Field{{Label: "image", Value: node.Name}, {Label: "expected path", Value: path}},
+				Fields: []diagnostic.Field{{Label: "image", Value: image}, {Label: "expected path", Value: path}},
 				Hint:   "replace the input with a regular repository-owned file",
 			}
 		}
 		digest, err := inputFileHash(path)
 		if err != nil {
-			return nil, imageInputFailure(node.Name, err)
+			return nil, imageInputFailure(image, err)
 		}
-		inputs = append(inputs, Input{Kind: "file", Path: filepath.ToSlash(relative), Mode: fmt.Sprintf("%04o", info.Mode().Perm()), Hash: digest})
+		inputs = append(inputs, Input{Kind: kind, Path: filepath.ToSlash(relative), Mode: fmt.Sprintf("%04o", info.Mode().Perm()), Hash: digest})
 	}
 	return inputs, nil
 }

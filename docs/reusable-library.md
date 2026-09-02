@@ -27,7 +27,11 @@ omits `local.vm_from`; every non-root names exactly one discovered parent.
 `local.vm_input_paths` is optional and lists normalized paths beneath
 `library/` for shared inputs outside the image's owning directory. Paths must
 be literal strings; absolute paths, parent traversal, duplicates, symbolic
-links, and non-regular files are rejected.
+links, and non-regular files are rejected. An image that compiles a repository
+tool may additionally declare `local.vm_repository_input_paths`. Those paths
+are normalized relative to the repository root and follow the same safety
+rules. `library/vmctl-dev` uses this metadata so a change to the `vm` command,
+its internal packages, or its Go module inputs changes the image fingerprint.
 Library VM images therefore form a rooted forest: a node has zero or one
 parent, while one parent may have any number of children. Multiple child image
 artifacts are never merged.
@@ -60,8 +64,11 @@ identical source trees produce stable matrices.
 The planner owns the image input hash. For each image it records the content
 digest, library-relative path, and permission mode of every regular file in the
 directory that owns `build/`. It excludes `tests/` and generated `output/`
-subtrees from that implicit input. Declared `local.vm_input_paths` are included
-in full, and a child includes its parent's composite input hash.
+subtrees from that implicit input. Declared `local.vm_input_paths` and
+`local.vm_repository_input_paths` are included in full, and a child includes
+its parent's composite input hash. Repository inputs are reported as
+`repository-file` rows so their paths cannot collide with library-relative
+inputs.
 
 This makes invalidation follow the build graph: an image-owned change affects
 that image and its descendants; a declared shared-input change affects only
@@ -119,6 +126,22 @@ builder nodes.
 The planner's layers and input hashes remain useful for local ordering,
 diagnosis, and future automation, but they do not select current registry tags.
 
+## Agent development image
+
+`library/vmctl-dev` is a direct child of the amd64 Ubuntu root. Its image-owned
+build-input hook compiles the current repository source into a reproducible
+`vm` binary, which the recipe installs at `/usr/local/bin/vm`. The image has a
+sparse 220 GiB disk, installs the complete runtime and image-build dependencies
+plus Go, `just`, and `ripgrep`, applies production host setup for the `vm`
+account, and requires `vm doctor` to pass during construction. Its focused
+acceptance test checks the baked binary against the current checkout build and
+repeats `vm doctor` after boot with nested KVM and vhost-vsock available.
+
+This image is infrastructure for the repository's agent workflow. Code under
+test is still rebuilt from the transferred checkout and invoked from
+`build/bin/vm`; the installed binary only supplies a known-ready bootstrap
+host.
+
 ## Network images
 
 DHCP, NAT, and PXE live beneath `library/network/` as three independent VM
@@ -129,7 +152,8 @@ combined Router image or multi-parent composition:
 library/ubuntu-26.04-amd64
 ├── library/dhcp
 ├── library/nat
-└── library/pxe
+├── library/pxe
+└── library/vmctl-dev
 ```
 
 NAT uses subnet offset 1, PXE offset 2, and DHCP offset 3. Each image installs

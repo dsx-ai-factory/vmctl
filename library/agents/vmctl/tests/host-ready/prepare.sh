@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+
+: "${REPOSITORY_DIR:?REPOSITORY_DIR is required}"
+
+expected_binary="$REPOSITORY_DIR/build/bin/vm-library-vmctl-dev-expected"
+install -d -m 0755 "$(dirname -- "$expected_binary")"
+(
+  cd -- "$REPOSITORY_DIR"
+  CGO_ENABLED=0 go build -buildvcs=false -trimpath \
+    -o "$expected_binary" ./cmd/vm
+)
+export VM_LIBRARY_VMCTL_DEV_SHA256
+VM_LIBRARY_VMCTL_DEV_SHA256=$(sha256sum "$expected_binary" | awk '{ print $1 }')

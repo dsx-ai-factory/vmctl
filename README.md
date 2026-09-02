@@ -166,7 +166,7 @@ vm doctor
 Checked-in image builds additionally need the build-tool package set:
 
 ```sh
-sudo apt-get install -y xorriso qemu-user-static gcc-aarch64-linux-gnu
+sudo apt-get install -y xorriso qemu-user-binfmt gcc-aarch64-linux-gnu
 ```
 
 The HashiCorp key is scoped to that one deb822 source through `Signed-By`; it is
