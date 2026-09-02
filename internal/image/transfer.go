@@ -153,10 +153,8 @@ func (s ImageService) resolveExportChain(ctx context.Context, target string) (do
 	if err != nil {
 		return domain.Image{}, nil, err
 	}
-	for _, layer := range chain {
-		if err := s.Store.VerifyImageContext(ctx, layer); err != nil {
-			return domain.Image{}, nil, err
-		}
+	if err := verifyImageChain(ctx, s.Store, chain); err != nil {
+		return domain.Image{}, nil, err
 	}
 	return image, chain, nil
 }

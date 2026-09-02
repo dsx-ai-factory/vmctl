@@ -163,11 +163,13 @@ functional metadata, QCOW backing resolution, and `vm` identity before
 publishing any local image.
 
 Push and pull use one transfer-wide limit of four physical blob jobs. Parts of
-one logical layer may occupy all four download slots. The first failure cancels
-queued siblings, closes active response bodies, removes incomplete files, and
-prevents local publication. Transfers do not retain partial progress between
-commands. Push verifies the complete local chain before preparing and
-uploading blobs; registries skip payloads already present by digest.
+one logical layer may occupy all four slots. Push also verifies independent
+local layers and prepares physical blob archives with four bounded workers.
+The first failure cancels queued siblings, closes active response bodies,
+removes incomplete files, and prevents local publication. Transfers do not
+retain partial progress between commands. Push verifies the complete local
+chain before preparing and uploading blobs; registries skip payloads already
+present by digest.
 
 Routine Go tests inject a smaller chunk policy and keep their fixtures below
 1 MiB. The `oci-registry` L0 case boots a VM running the pinned official

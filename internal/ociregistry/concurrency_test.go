@@ -6,6 +6,7 @@ package ociregistry
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 )
 
@@ -106,6 +108,231 @@ func TestDownloadPhysicalLayersCancelsQueuedSiblingsAndRetainsCause(t *testing.T
 	}
 }
 
+func TestPreparePhysicalLayersUsesOneFourJobPoolAndPreservesOrder(t *testing.T) {
+	base, _, _ := writeConcurrencyTestLayer(t)
+	gate := make(chan struct{})
+	started := make(chan struct{}, 100)
+	var active, maximum, total atomic.Int32
+	plans := make([]physicalLayerPlan, 100)
+	for index := range plans {
+		plans[index].part = index
+	}
+	result := make(chan struct {
+		layers []v1.Layer
+		err    error
+	}, 1)
+	go func() {
+		layers, err := preparePhysicalLayers(t.Context(), plans, func(ctx context.Context, plan physicalLayerPlan) (v1.Layer, error) {
+			current := active.Add(1)
+			total.Add(1)
+			defer active.Add(-1)
+			for {
+				observed := maximum.Load()
+				if current <= observed || maximum.CompareAndSwap(observed, current) {
+					break
+				}
+			}
+			started <- struct{}{}
+			select {
+			case <-gate:
+				return indexedPreparedLayer{Layer: base, index: plan.part}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+		result <- struct {
+			layers []v1.Layer
+			err    error
+		}{layers: layers, err: err}
+	}()
+	for range parallelLayerJobs {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("four registry blob preparations did not overlap")
+		}
+	}
+	select {
+	case <-started:
+		t.Fatal("more than four registry blob preparations became active")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if got := active.Load(); got != parallelLayerJobs {
+		t.Fatalf("active blob preparations = %d, want %d", got, parallelLayerJobs)
+	}
+	close(gate)
+	prepared := <-result
+	if prepared.err != nil {
+		t.Fatal(prepared.err)
+	}
+	for index, layer := range prepared.layers {
+		if got := layer.(indexedPreparedLayer).index; got != index {
+			t.Fatalf("prepared layer %d contains result %d", index, got)
+		}
+	}
+	if got := maximum.Load(); got != parallelLayerJobs {
+		t.Fatalf("maximum blob preparations = %d, want %d", got, parallelLayerJobs)
+	}
+	if got := total.Load(); got != int32(len(plans)) {
+		t.Fatalf("completed blob preparations = %d, want %d", got, len(plans))
+	}
+	if got := active.Load(); got != 0 {
+		t.Fatalf("active blob preparations after completion = %d", got)
+	}
+}
+
+func TestPreparePhysicalLayersCancelsQueuedSiblingsAndRetainsCause(t *testing.T) {
+	base, _, _ := writeConcurrencyTestLayer(t)
+	sentinel := errors.New("originating blob preparation failure")
+	var started, active atomic.Int32
+	plans := make([]physicalLayerPlan, 100)
+	for index := range plans {
+		plans[index].part = index
+	}
+	_, err := preparePhysicalLayers(t.Context(), plans, func(ctx context.Context, plan physicalLayerPlan) (v1.Layer, error) {
+		started.Add(1)
+		if plan.part == 0 {
+			return nil, sentinel
+		}
+		active.Add(1)
+		defer active.Add(-1)
+		<-ctx.Done()
+		return base, ctx.Err()
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("blob preparation error = %v, want originating failure", err)
+	}
+	if got := started.Load(); got > parallelLayerJobs {
+		t.Fatalf("started blob preparations after failure = %d, want at most %d", got, parallelLayerJobs)
+	}
+	if got := active.Load(); got != 0 {
+		t.Fatalf("active blob preparations after cancellation = %d", got)
+	}
+}
+
+func BenchmarkDownloadPhysicalLayers(b *testing.B) {
+	const layerCount = 8
+	payload := make([]byte, 4<<20)
+	fillBenchmarkPayload(payload)
+	directory := b.TempDir()
+	diskPath := filepath.Join(directory, "source.raw")
+	if err := os.WriteFile(diskPath, payload, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	image := imageartifactTestImage(diskPath, int64(len(payload)))
+	archive := filepath.Join(directory, "source.tar.gz")
+	output, err := os.OpenFile(archive, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		b.Fatal(err)
+	}
+	writeErr := imageartifact.WriteLayer(output, image)
+	writeErr = errors.Join(writeErr, output.Close())
+	if writeErr != nil {
+		b.Fatal(writeErr)
+	}
+	layer, err := tarball.LayerFromFile(archive, tarball.WithMediaType(types.OCILayer))
+	if err != nil {
+		b.Fatal(err)
+	}
+	digest, err := layer.Digest()
+	if err != nil {
+		b.Fatal(err)
+	}
+	size, err := layer.Size()
+	if err != nil {
+		b.Fatal(err)
+	}
+	diffID, err := layer.DiffID()
+	if err != nil {
+		b.Fatal(err)
+	}
+	layers := make([]v1.Layer, layerCount)
+	descriptors := make([]v1.Descriptor, layerCount)
+	diffIDs := make([]v1.Hash, layerCount)
+	for index := range layers {
+		layers[index] = layer
+		descriptors[index] = v1.Descriptor{MediaType: types.OCILayer, Digest: digest, Size: size}
+		diffIDs[index] = diffID
+	}
+	downloadRoot := filepath.Join(directory, "downloads")
+	if err := os.Mkdir(downloadRoot, 0o700); err != nil {
+		b.Fatal(err)
+	}
+	cleanup := func(b *testing.B) {
+		b.Helper()
+		for index := range layers {
+			path := filepath.Join(downloadRoot, fmt.Sprintf("blob-%06d.tar.gz", index))
+			if err := os.Remove(path); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	for _, jobs := range []int{1, 2, 4, 8} {
+		b.Run(fmt.Sprintf("jobs-%d", jobs), func(b *testing.B) {
+			b.SetBytes(size * layerCount)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := downloadPhysicalLayersWithJobs(b.Context(), layers, descriptors, diffIDs, downloadRoot, jobs); err != nil {
+					b.Fatal(err)
+				}
+				cleanup(b)
+			}
+		})
+	}
+}
+
+func BenchmarkPreparePhysicalLayers(b *testing.B) {
+	const (
+		partCount = 8
+		partSize  = int64(4 << 20)
+	)
+	directory := b.TempDir()
+	diskPath := filepath.Join(directory, "disk.raw")
+	payload := make([]byte, partCount*partSize)
+	fillBenchmarkPayload(payload)
+	if err := os.WriteFile(diskPath, payload, 0o600); err != nil {
+		b.Fatal(err)
+	}
+	image := imageartifactTestImage(diskPath, int64(len(payload)))
+	plans := make([]physicalLayerPlan, partCount)
+	for index := range plans {
+		plans[index] = physicalLayerPlan{
+			artifact: image, archive: filepath.Join(directory, fmt.Sprintf("blob-%06d.tar.gz", index)),
+			part: index, offset: int64(index) * partSize, size: partSize,
+		}
+	}
+	cleanup := func(b *testing.B) {
+		b.Helper()
+		for _, plan := range plans {
+			if err := os.Remove(plan.archive); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	for _, jobs := range []int{1, 2, 4, 8} {
+		b.Run(fmt.Sprintf("jobs-%d", jobs), func(b *testing.B) {
+			b.SetBytes(int64(len(payload)))
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := preparePhysicalLayersWithJobs(b.Context(), plans, preparePhysicalLayer, jobs); err != nil {
+					b.Fatal(err)
+				}
+				cleanup(b)
+			}
+		})
+	}
+}
+
+func fillBenchmarkPayload(payload []byte) {
+	value := uint64(0x9e3779b97f4a7c15)
+	for index := range payload {
+		value ^= value << 7
+		value ^= value >> 9
+		value ^= value << 8
+		payload[index] = byte(value)
+	}
+}
+
 func TestRemoteWriteLimitsParallelBlobUploadsAndSkipsExistingBlobs(t *testing.T) {
 	const chunkSize = int64(64)
 	payload := make([]byte, 8*chunkSize)
@@ -181,6 +408,11 @@ type observedLayer struct {
 	gate                   <-chan struct{}
 	started                chan<- struct{}
 	active, maximum, total *atomic.Int32
+}
+
+type indexedPreparedLayer struct {
+	v1.Layer
+	index int
 }
 
 func (l observedLayer) Compressed() (io.ReadCloser, error) {
@@ -313,4 +545,10 @@ func writeConcurrencyTestLayer(t *testing.T) (v1.Layer, v1.Descriptor, v1.Hash) 
 		t.Fatal(err)
 	}
 	return layer, v1.Descriptor{MediaType: types.OCILayer, Digest: digest, Size: size}, diffID
+}
+
+func imageartifactTestImage(path string, size int64) domain.Image {
+	return domain.Image{
+		Hash: "sha256:" + strings.Repeat("a", 64), DiskPath: path, Format: "raw", SizeBytes: size,
+	}
 }

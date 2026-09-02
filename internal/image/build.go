@@ -91,10 +91,8 @@ func (s ImageService) Build(ctx context.Context, request BuildRequest) (domain.I
 		if err != nil {
 			return domain.Image{}, err
 		}
-		for _, layer := range chain {
-			if err := s.Store.VerifyImageContext(ctx, layer); err != nil {
-				return domain.Image{}, err
-			}
+		if err := verifyImageChain(ctx, s.Store, chain); err != nil {
+			return domain.Image{}, err
 		}
 		parent = &resolved
 	}
