@@ -323,8 +323,9 @@ host network or mutate unrelated host state.
 
 Guest boot, DHCP/PXE, SSH/vsock, Kubernetes, Redfish, port publication,
 cross-host lab networking, and transferred-image boot require live acceptance.
-These flows use `vm --state-dir .state`; they never invoke Packer, QEMU,
-`qemu-img`, namespace tools, or hypervisor helpers directly to bypass the CLI.
+These flows use the selected user state directory; they never invoke Packer,
+QEMU, `qemu-img`, namespace tools, or hypervisor helpers directly to bypass the
+CLI.
 Live evidence complements unit tests and does not excuse missing tests for
 deterministic logic.
 

@@ -5,7 +5,6 @@
 set -euo pipefail
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-/var/snap/microk8s/current/credentials/client.config}
 
@@ -26,9 +25,7 @@ rms_exec() {
   kube -n lab-system exec "$pod" -- "$@"
 }
 
-VM_BIN=${VM_BIN:-vm} \
-  VM_STATE_DIR=${VM_STATE_DIR:-$repo_root/.state} \
-  "$example_dir/verify-vms.sh"
+VM_BIN=${VM_BIN:-vm} "$example_dir/verify-vms.sh"
 if ! kube -n lab-system get pod rms-api-server-rms-local -o jsonpath='{.status.phase}' \
   2>/dev/null | grep -qx Running; then
   kube -n lab-system rollout status deployment/rms-api-server --timeout=2m

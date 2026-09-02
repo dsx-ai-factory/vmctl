@@ -7,7 +7,6 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 REST_API=${NICO_LOCAL_REST_API:-}
 TOKEN_FILE=${NICO_REST_TOKEN_FILE:--}
 control_plane=nico-local-nico
@@ -68,7 +67,7 @@ fi
 
 if [ -z "$REST_API" ]; then
   rest_ip=$(
-    "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+    "$VM_BIN" shell "$control_plane" -- \
       sudo /snap/bin/microk8s kubectl get service nico-rest-api \
         -n nico-rest -o jsonpath='{.spec.clusterIP}'
   )
@@ -89,7 +88,7 @@ rest() {
   payload=${3:-}
   if [ -n "$payload" ]; then
     if response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-      "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+      "$VM_BIN" shell "$control_plane" -- \
       curl --config - --fail-with-body --silent --show-error \
         --request "$method" \
         --header 'Content-Type: application/json' \
@@ -102,7 +101,7 @@ rest() {
     fi
   else
     if response=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
-      "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+      "$VM_BIN" shell "$control_plane" -- \
       curl --config - --fail-with-body --silent --show-error \
         --request "$method" \
         "$REST_API$path"); then
@@ -514,10 +513,10 @@ printf '%s\n' "$host3_instances" | jq -e 'length == 0' >/dev/null &&
 
 if [ "$REBOOT_HOSTS" = true ]; then
   for number in 1 2; do
-    "$VM_BIN" --state-dir "$STATE_DIR" stop "nico-local-host-$number" >/dev/null
+    "$VM_BIN" stop "nico-local-host-$number" >/dev/null
   done
   for number in 1 2; do
-    "$VM_BIN" --state-dir "$STATE_DIR" start "nico-local-host-$number" >/dev/null
+    "$VM_BIN" start "nico-local-host-$number" >/dev/null
   done
   echo "power-cycled hosts 1 and 2 for NICo reboot acknowledgement"
 fi

@@ -12,7 +12,6 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 control_plane=nico-local-nico
 
 [[ -x "$VM_BIN" ]] || {
@@ -20,15 +19,13 @@ control_plane=nico-local-nico
   exit 1
 }
 
-"$VM_BIN" --state-dir "$STATE_DIR" image export --flatten \
+"$VM_BIN" image export --flatten \
   nico-local/dpu-os --output - |
-  "$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+  "$VM_BIN" shell "$control_plane" -- \
     sudo /usr/local/libexec/nico-local-publish-dpu-image -
-"$VM_BIN" --state-dir "$STATE_DIR" shell "$control_plane" -- \
+"$VM_BIN" shell "$control_plane" -- \
   sudo /usr/share/nico-local/provision-lab.sh
 
-VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" \
-  "$example_dir/start-power-controller.sh"
-VM_BIN="$VM_BIN" VM_STATE_DIR="$STATE_DIR" \
-KUBECTL_BIN="$example_dir/guest-kubectl.sh" KUBECONFIG=/dev/null \
+VM_BIN="$VM_BIN" "$example_dir/start-power-controller.sh"
+VM_BIN="$VM_BIN" KUBECTL_BIN="$example_dir/guest-kubectl.sh" KUBECONFIG=/dev/null \
   "$example_dir/verify.sh"

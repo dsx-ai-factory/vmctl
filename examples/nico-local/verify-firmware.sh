@@ -7,7 +7,6 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 BMC_USERNAME=${NICO_LOCAL_BMC_USERNAME:-root}
 BMC_PASSWORD=${NICO_LOCAL_BMC_PASSWORD:-nico-local-rotated}
 BMC_WAIT_SECONDS=${NICO_LOCAL_BMC_WAIT_SECONDS:-300}
@@ -26,7 +25,7 @@ check_inventory() {
   deadline=$(( $(date +%s) + BMC_WAIT_SECONDS ))
   while :; do
     if document=$(
-      "$VM_BIN" --state-dir "$STATE_DIR" shell "$bmc" -- \
+      "$VM_BIN" shell "$bmc" -- \
         curl --fail --silent --show-error --insecure \
           --user "$BMC_USERNAME:$BMC_PASSWORD" "$url" 2>/dev/null
     ); then
