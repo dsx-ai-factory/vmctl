@@ -8,6 +8,7 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPOSITORY_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 readonly EXAMPLE_WORKFLOW="$REPOSITORY_DIR/.github/workflows/example-tests.yml"
 readonly REQUIRED_CI="$REPOSITORY_DIR/.github/workflows/ci.yml"
+readonly JUSTFILE="$REPOSITORY_DIR/Justfile"
 
 fail() {
   local summary=$1
@@ -79,6 +80,43 @@ if ! grep -Fq -- './scripts/check-example-workflow.sh' "$REQUIRED_CI"; then
     'Required CI does not validate the example workflow build contract' \
     "workflow: $REQUIRED_CI" \
     'run scripts/check-example-workflow.sh with the repository checks'
+fi
+
+if ! check_ci_recipe="$(awk '
+  /^check-ci:/ {
+    in_recipe = 1
+    found_recipe = 1
+    next
+  }
+  in_recipe && /^[[:alnum:]_-]+([^:]*)?:/ {
+    exit
+  }
+  in_recipe {
+    print
+  }
+  END {
+    exit(found_recipe ? 0 : 1)
+  }
+' "$JUSTFILE")"; then
+  fail \
+    'Local pull-request gate recipe is missing' \
+    'recipe: check-ci' \
+    'restore the check-ci recipe before validating example test coverage'
+fi
+
+if ! grep -Fq -- 'just test-examples all' <<<"$check_ci_recipe"; then
+  fail \
+    'Local pull-request gate does not run every focused example test' \
+    'recipe: check-ci' \
+    'invoke the generic test-examples all recipe from check-ci'
+fi
+
+if grep -Eq 'examples/[^[:space:]]+/tests/[^[:space:]]+/test\.sh' \
+    <<<"$check_ci_recipe"; then
+  fail \
+    'Local pull-request gate names an example-specific focused test' \
+    'recipe: check-ci' \
+    'use test-examples all so each example owns its focused test inventory'
 fi
 
 printf 'Example tests validate and run every example with the current vm CLI on PATH.\n'

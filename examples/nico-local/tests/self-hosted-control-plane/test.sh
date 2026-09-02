@@ -870,7 +870,18 @@ grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
 grep -Fq 'verify-firmware.sh"' "$example_dir/test.sh"
 grep -Fq 'configure-vpc.sh"' "$example_dir/test.sh"
 grep -Fq '"$example_dir"/tests/*/test.sh' "$example_dir/test.sh"
+grep -Fq 'bash "$focused_test"' "$example_dir/test.sh"
 test "$(grep -Fc 'verify-vpc.sh"' "$example_dir/test.sh")" -eq 3
+for retired_helper in pxe-boot-dpus.sh refresh-bmcs.sh; do
+  if [ -e "$example_dir/$retired_helper" ]; then
+    printf 'NICo-local retains obsolete partial-stack helper %s\n' \
+      "$retired_helper" >&2
+    exit 1
+  fi
+done
+grep -Fq 'Usable KVM is required for the default source-building workflow.' \
+  "$example_dir/README.md"
+grep -Fq 'the runtime uses KVM when available' "$example_dir/README.md"
 grep -Fq 'shell "$control_plane" -- \' "$example_dir/configure-vpc.sh"
 grep -Fq 'service nico-rest-api' "$example_dir/configure-vpc.sh"
 if grep -Fq '127.0.0.1:30388' "$example_dir/configure-vpc.sh"; then

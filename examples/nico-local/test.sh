@@ -16,7 +16,7 @@ VM_STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 
 for focused_test in "$example_dir"/tests/*/test.sh; do
   [ -f "$focused_test" ] || continue
-  "$focused_test"
+  bash "$focused_test"
 done
 
 cleanup() {

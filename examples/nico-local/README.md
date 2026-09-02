@@ -247,12 +247,15 @@ NICo version must remain compatible with that mock and the modeled firmware
 policy. An explicit version is rejected with `NICO_LOCAL_REUSE_IMAGES=true`
 because reuse would bypass the requested source build.
 
-KVM is optional. The runtime uses it when available and falls back to QEMU
-software emulation when it is not. ARM64 DPUs use TCG on an x86_64 host in
-either case. The first run is intentionally substantial because it builds the
-Ubuntu roots, reusable NICo/BMC/DPU layers, a bootstrap control plane, the
-behavioral DPU image, and then the final control-plane image with its PXE
-artifact already installed.
+Usable KVM is required for the default source-building workflow. The first run
+is intentionally substantial because it builds the Ubuntu roots, reusable
+NICo/BMC/DPU layers, a bootstrap control plane, the behavioral DPU image, and
+then the final control-plane image with its PXE artifact already installed.
+
+Running already-built images is separate: the runtime uses KVM when available
+and falls back to QEMU software emulation when it is not. ARM64 DPUs use TCG on
+an x86_64 host in either case. Set `NICO_LOCAL_REUSE_IMAGES=true` only when the
+complete image set is already present in the selected state directory.
 
 The acceptance path verifies:
 
