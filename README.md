@@ -229,6 +229,9 @@ timeouts:
 Relative paths are resolved from the config file's directory. The
 `VM_STATE_DIR` environment variable remains available as a process-wide
 fallback; repository-local development uses the ignored `.state/` directory.
+When `--state-dir` is explicit, `vm` searches for `.vm.cfg` from that directory
+upward instead of from the current working directory. The option overrides the
+file's state path while retaining its other request defaults.
 `log-level` selects `debug`, `info`, `warn`, or `error` for daemon workers.
 `default-registry` lets image push and pull references omit that registry host;
 explicit hosts still win, and an omitted image tag uses `latest`. The strict
