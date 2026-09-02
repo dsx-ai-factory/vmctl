@@ -7,7 +7,6 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 WAIT_SECONDS=${NICO_LOCAL_VPC_WAIT_SECONDS:-600}
 HOST_1_ADDRESS=${NICO_LOCAL_HOST_1_ADDRESS:-10.123.0.11}
 HOST_2_ADDRESS=${NICO_LOCAL_HOST_2_ADDRESS:-10.123.0.12}
@@ -15,7 +14,7 @@ HOST_3_ADDRESS=${NICO_LOCAL_HOST_3_ADDRESS:-10.123.0.13}
 
 dpu_vni() {
   number=$1
-  "$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-dpu-$number" -- sh -ec '
+  "$VM_BIN" shell "nico-local-dpu-$number" -- sh -ec '
     sudo -n ovs-vsctl show >/dev/null
     if ! sudo -n ovs-vsctl br-exists br-vpc >/dev/null 2>&1; then
       printf "null\n"
@@ -28,7 +27,7 @@ dpu_vni() {
 require_host_address() {
 	number=$1
 	expected=$2
-	if ! addresses=$("$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-host-$number" -- \
+	if ! addresses=$("$VM_BIN" shell "nico-local-host-$number" -- \
 		ip -4 -o address show dev host0); then
 		echo "could not inspect NICo-local host $number" >&2
 		exit 1
@@ -42,7 +41,7 @@ require_host_address() {
 host_ping_state() {
   source=$1
   destination=$2
-	if ! state=$("$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-host-$source" -- \
+	if ! state=$("$VM_BIN" shell "nico-local-host-$source" -- \
 		sh -ec 'command -v ping >/dev/null; if ping -c 3 -W 1 "$1" >/dev/null 2>&1; then printf "reachable\n"; else printf "unreachable\n"; fi' \
 		_ "$destination"); then
 		echo "could not test connectivity from NICo-local host $source" >&2
@@ -75,7 +74,7 @@ while :; do
 
 	if [ "$vni1" != null ] && [ "$vni1" = "$vni2" ] && [ "$vni3" != "$vni1" ]; then
 		for number in 1 3; do
-			if ! "$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-host-$number" -- \
+			if ! "$VM_BIN" shell "nico-local-host-$number" -- \
 				sudo -n ip neigh flush dev host0 >/dev/null; then
 				echo "could not flush neighbors on NICo-local host $number" >&2
 				exit 1
@@ -108,7 +107,7 @@ for number in 1 2 3; do
 	if [ "$vni" = null ]; then
 		continue
 	fi
-  if ! flows=$("$VM_BIN" --state-dir "$STATE_DIR" shell "nico-local-dpu-$number" -- \
+  if ! flows=$("$VM_BIN" shell "nico-local-dpu-$number" -- \
       sudo -n ovs-ofctl -O OpenFlow13 dump-flows br-vpc); then
     echo "could not inspect NICo-local DPU $number flows" >&2
     exit 1

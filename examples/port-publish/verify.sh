@@ -7,10 +7,9 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 expected='vm port publishing reached nginx'
 
-"$VM_BIN" --state-dir "$STATE_DIR" publish list publish-nginx
+"$VM_BIN" publish list publish-nginx
 
 attempt=0
 while [ "$attempt" -lt 30 ]; do

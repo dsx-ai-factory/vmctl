@@ -7,21 +7,20 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 machine=nico-local-nico
 
 fingerprint() {
-  "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- \
+  "$VM_BIN" shell "$machine" -- \
     sudo openssl x509 -in /var/snap/microk8s/current/certs/server.crt \
       -noout -fingerprint -sha256
 }
 
 before=$(fingerprint)
-"$VM_BIN" --state-dir "$STATE_DIR" stop "$machine"
-"$VM_BIN" --state-dir "$STATE_DIR" start "$machine"
+"$VM_BIN" stop "$machine"
+"$VM_BIN" start "$machine"
 
 for attempt in $(seq 1 180); do
-  if "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sudo sh -ceu '
+  if "$VM_BIN" shell "$machine" -- sudo sh -ceu '
       test -d /var/lib/vm/nico-last-cert-refresh
       test ! -d /var/lib/vm/nico-cert-refresh
       /snap/bin/microk8s status --wait-ready >/dev/null
@@ -47,7 +46,7 @@ after=$(fingerprint)
   exit 1
 }
 
-"$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sudo sh -ceu '
+"$VM_BIN" shell "$machine" -- sudo sh -ceu '
   openssl x509 -in /var/snap/microk8s/current/certs/server.crt \
     -noout -checkhost nico-control-plane >/dev/null
   while IFS= read -r address; do

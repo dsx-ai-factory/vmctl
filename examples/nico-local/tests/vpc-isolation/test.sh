@@ -12,8 +12,7 @@ trap 'rm -rf -- "$fixture"' EXIT HUP INT TERM
 cat >"$fixture/vm" <<'SCRIPT'
 #!/bin/sh
 set -eu
-test "$1" = --state-dir
-shift 2
+test -n "$VM_STATE_DIR"
 test "$1" = shell
 machine=$2
 shift 3

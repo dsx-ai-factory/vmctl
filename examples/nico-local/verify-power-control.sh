@@ -7,7 +7,6 @@ set -eu
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 number=${1:-1}
 role=${2:-dpu}
 BMC_USERNAME=${NICO_LOCAL_BMC_USERNAME:-root}
@@ -21,8 +20,8 @@ esac
 target="nico-local-$role-$number"
 bmc="nico-local-$role-bmc-$number"
 
-before=$($VM_BIN --state-dir "$STATE_DIR" shell "$target" -- cat /proc/sys/kernel/random/boot_id)
-$VM_BIN --state-dir "$STATE_DIR" shell "$bmc" -- \
+before=$("$VM_BIN" shell "$target" -- cat /proc/sys/kernel/random/boot_id)
+"$VM_BIN" shell "$bmc" -- \
   curl --fail --silent --show-error --insecure \
     --user "$BMC_USERNAME:$BMC_PASSWORD" \
     --header 'Content-Type: application/json' \
@@ -31,11 +30,11 @@ $VM_BIN --state-dir "$STATE_DIR" shell "$bmc" -- \
     "https://127.0.0.1/redfish/v1/Systems/$system_id/Actions/ComputerSystem.Reset" >/dev/null
 
 for attempt in $(seq 1 120); do
-  if after=$($VM_BIN --state-dir "$STATE_DIR" shell "$target" -- cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
+  if after=$("$VM_BIN" shell "$target" -- cat /proc/sys/kernel/random/boot_id 2>/dev/null) &&
     [ "$after" != "$before" ]; then
     for report_attempt in $(seq 1 60); do
       marker=/run/nico-hardware-shim-ready
-      if $VM_BIN --state-dir "$STATE_DIR" shell "$target" -- test -f "$marker" 2>/dev/null; then
+      if "$VM_BIN" shell "$target" -- test -f "$marker" 2>/dev/null; then
         echo "$target rebooted through its NICo-facing Redfish BMC and restored the DPU hardware shim"
         exit 0
       fi

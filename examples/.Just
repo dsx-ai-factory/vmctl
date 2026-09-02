@@ -19,7 +19,7 @@ check-examples name="all":
 test-examples name="all":
     bash examples/run-test.sh --test "{{ name }}"
 
-# Prune unused image versions from every example VM state catalog.
+# Prune unused image versions from the selected example VM state catalog.
 [group("cleanup")]
 [working-directory: "."]
 prune-examples: build
@@ -27,6 +27,4 @@ prune-examples: build
     set -euo pipefail
 
     repository_directory="{{ source_directory() }}/.."
-    state_root="${VM_STATE_DIR:-$repository_directory/.state}"
-    bash "$repository_directory/scripts/prune-state-images.sh" \
-        "$repository_directory/build/bin/vm" "$state_root"
+    "$repository_directory/build/bin/vm" image prune

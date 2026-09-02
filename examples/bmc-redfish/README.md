@@ -47,8 +47,9 @@ Run it from the repository root:
 ./examples/bmc-redfish/verify.sh
 ```
 
-The wrappers use repository-local `.state/` by default. Set `VM_BIN=vm` to use
-the executable from `PATH` explicitly.
+The wrappers use the default user state directory. Set `VM_STATE_DIR` to select
+another catalog, or set `VM_BIN=vm` to use the executable from `PATH`
+explicitly.
 
 The builds, two networks, deterministic service/target MAC addresses,
 dependencies, and six VMs are declared in `vm.yaml`. The wrapper retains only
