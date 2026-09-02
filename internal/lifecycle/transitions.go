@@ -164,6 +164,29 @@ func (s transitionService) resolveTransition(ctx context.Context, target string,
 		return domain.Machine{}, err
 	}
 	want := requiredState(operation)
+	if machine.State == domain.MachineStopped && machine.Runtime != nil {
+		if operation == operationKill {
+			return machine, nil
+		}
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "machine runtime recovery is required",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "requested operation", Value: operationLabel(operation)}, {Label: "runtime generation", Value: machine.Runtime.Generation}, {Label: "runtime phase", Value: string(machine.Runtime.Phase)}},
+			Hint:   "inspect the machine runtime before retrying",
+		}
+	}
+	if operation == operationKill && machine.State == domain.MachineStopped {
+		return domain.Machine{}, invalid(operationLabel(operation), &machine, "running or frozen, or a stopped machine with an unresolved runtime")
+	}
+	if machine.Runtime != nil && machine.Runtime.Phase != domain.RuntimeRunning {
+		if operation == operationKill {
+			return machine, nil
+		}
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "machine runtime recovery is required",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "requested operation", Value: operationLabel(operation)}, {Label: "runtime generation", Value: machine.Runtime.Generation}, {Label: "runtime phase", Value: string(machine.Runtime.Phase)}},
+			Hint:   "inspect the machine runtime before retrying",
+		}
+	}
 	if !stateAllowed(operation, machine.State) {
 		return domain.Machine{}, invalid(operationLabel(operation), &machine, want)
 	}
@@ -174,8 +197,10 @@ func stateAllowed(operation operation, current domain.MachineState) bool {
 	switch operation {
 	case operationStart:
 		return current == domain.MachineStopped
-	case operationStop, operationKill:
+	case operationStop:
 		return current == domain.MachineRunning || current == domain.MachineFrozen
+	case operationKill:
+		return current == domain.MachineStopped || current == domain.MachineRunning || current == domain.MachineFrozen
 	case operationFreeze:
 		return current == domain.MachineRunning
 	case operationUnfreeze:

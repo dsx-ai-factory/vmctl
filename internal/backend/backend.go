@@ -27,6 +27,16 @@ type StartPreparer interface {
 	PrepareStart(context.Context, domain.Machine, domain.NetworkAttachment, StartOptions) (*domain.Runtime, error)
 }
 
+type RuntimeDiscovery struct {
+	Runtime       domain.Runtime
+	Alive         bool
+	LaunchPresent bool
+}
+
+type RuntimeDiscoverer interface {
+	DiscoverRuntimes(context.Context, domain.Machine) ([]RuntimeDiscovery, error)
+}
+
 type StartOptions struct {
 	WaitForCloudInit bool
 	Accelerator      acceleration.Policy

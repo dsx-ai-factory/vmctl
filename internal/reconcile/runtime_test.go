@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -24,6 +25,16 @@ type identityObserver struct {
 	err           error
 	launchPresent bool
 	launchErr     error
+}
+
+type discoveryObserver struct {
+	identityObserver
+	discovered []backend.RuntimeDiscovery
+	err        error
+}
+
+func (o discoveryObserver) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	return append([]backend.RuntimeDiscovery(nil), o.discovered...), o.err
 }
 
 type runtimeReplacementClient struct {
@@ -80,6 +91,46 @@ func TestReconcileReturnsRuntimeObservationFailure(t *testing.T) {
 	}
 	if current.State != domain.MachineRunning || current.Runtime == nil {
 		t.Fatalf("machine changed after inspection failure: %#v", current)
+	}
+}
+
+func TestReconcileRefusesToTreatDiscoveredOrphanAsStopped(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "machine", Name: "node", State: domain.MachineStopped}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	discovered := backend.RuntimeDiscovery{Alive: true, LaunchPresent: true, Runtime: domain.Runtime{
+		Generation: "runtime-generation", Phase: domain.RuntimeOrphaned,
+		PIDFile: "/runtime/machine/runtime-generation/qemu.pid", PID: 4242,
+		ProcessStartTime: 73, HostBootID: "host-boot", QMPPath: "/runtime/machine/runtime-generation/qmp.sock",
+	}}
+	err := New(store, nil, discoveryObserver{discovered: []backend.RuntimeDiscovery{discovered}}).Reconcile(t.Context())
+	want := "machine has an orphaned runtime\n" +
+		"  machine: node\n" +
+		"  saved state: stopped\n" +
+		"  discovered runtimes: 1\n" +
+		"  runtime generation: runtime-generation\n" +
+		"  PID file: /runtime/machine/runtime-generation/qemu.pid\n" +
+		"  observed PID: 4242\n" +
+		"  hint: terminate or adopt the discovered runtime before retrying"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Reconcile() error = %q, want %q", err, want)
+	}
+	current, resolveErr := store.Resolve(t.Context(), machine.ID)
+	if resolveErr != nil || current.State != domain.MachineStopped || current.Runtime != nil {
+		t.Fatalf("machine after orphan discovery = %#v, %v", current, resolveErr)
+	}
+}
+
+func TestReconcileConfirmsStoppedMachineWhenDiscoveryFindsNothing(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "machine", Name: "node", State: domain.MachineStopped}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	if err := New(store, nil, discoveryObserver{}).Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 func (n *recordingNetwork) Release(_ context.Context, attachment domain.NetworkAttachment) error {

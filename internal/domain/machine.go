@@ -67,6 +67,8 @@ type PortPublication struct {
 }
 
 type Runtime struct {
+	Generation             string              `json:"generation"`
+	Phase                  RuntimePhase        `json:"phase"`
 	Accelerator            acceleration.Policy `json:"accelerator,omitempty"`
 	PIDFile                string              `json:"pid_file"`
 	PID                    int                 `json:"pid,omitempty"`
@@ -82,6 +84,18 @@ type Runtime struct {
 	NetworkTopologyVersion int                 `json:"network_topology_version,omitempty"`
 	MaxNICSlots            int                 `json:"max_nic_slots,omitempty"`
 }
+
+type RuntimePhase string
+
+const (
+	RuntimePrepared  RuntimePhase = "prepared"
+	RuntimeLaunching RuntimePhase = "launching"
+	RuntimeRunning   RuntimePhase = "running"
+	RuntimeCleaning  RuntimePhase = "cleaning"
+	RuntimeOrphaned  RuntimePhase = "orphaned"
+
+	LegacyRuntimeGeneration = "legacy"
+)
 
 type MachineNIC struct {
 	AttachmentID string `json:"attachment_id"`
@@ -131,6 +145,16 @@ func NormalizeMachineNICs(machine *Machine) {
 	}
 	if machine.Runtime == nil {
 		return
+	}
+	if machine.Runtime.Generation == "" {
+		machine.Runtime.Generation = LegacyRuntimeGeneration
+	}
+	if machine.Runtime.Phase == "" {
+		if machine.State == MachineStopped {
+			machine.Runtime.Phase = RuntimeLaunching
+		} else {
+			machine.Runtime.Phase = RuntimeRunning
+		}
 	}
 	byNetwork := make(map[string]MachineNIC, len(machine.NICs))
 	for _, nic := range machine.NICs {

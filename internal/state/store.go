@@ -191,13 +191,13 @@ WHERE id = ? AND namespace_pid = ? AND namespace_process_start_time = ? AND name
 
 // CompareAndSwapMachineRuntimeIdentity backfills process identity only while
 // the same incomplete acknowledged PID-file runtime remains saved.
-func (s *Store) CompareAndSwapMachineRuntimeIdentity(ctx context.Context, id, pidFile string, identity domain.ProcessIdentity) (bool, error) {
+func (s *Store) CompareAndSwapMachineRuntimeIdentity(ctx context.Context, id, generation, pidFile string, identity domain.ProcessIdentity) (bool, error) {
 	swapped := false
 	err := s.write(ctx, "compare and swap machine runtime process identity", func(conn *sql.Conn) error {
 		result, err := conn.ExecContext(ctx, `UPDATE machine_runtimes
 SET pid = ?, process_start_time = ?, host_boot_id = ?
-WHERE machine_id = ? AND pid_file = ?
-  AND (pid = 0 OR process_start_time = 0 OR host_boot_id = '')`, identity.PID, identity.StartTime, identity.HostBootID, id, pidFile)
+WHERE machine_id = ? AND generation = ? AND pid_file = ?
+  AND (pid = 0 OR process_start_time = 0 OR host_boot_id = '')`, identity.PID, identity.StartTime, identity.HostBootID, id, generation, pidFile)
 		if err != nil {
 			return fmt.Errorf("compare and swap machine runtime process identity: %w", err)
 		}
@@ -212,7 +212,7 @@ WHERE machine_id = ? AND pid_file = ?
 		return nil
 	})
 	if err == nil {
-		arguments := []any{"machine_id", id, "pid_file", pidFile, "updated", swapped}
+		arguments := []any{"machine_id", id, "runtime_generation", generation, "pid_file", pidFile, "updated", swapped}
 		arguments = append(arguments, logging.ProcessIdentity("saved", identity.PID, identity.StartTime, identity.HostBootID)...)
 		logging.Debug(ctx, "machine runtime identity compare-and-swap committed", arguments...)
 	}
@@ -513,7 +513,14 @@ func (s *Store) ValidateMachineRegistration(ctx context.Context, machine domain.
 // adapter use the same catalog contract.
 func (*Store) ValidateMachineClone(machine domain.Machine) error {
 	if machine.State == domain.MachineStopped {
-		return nil
+		if machine.Runtime == nil {
+			return nil
+		}
+		return &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "machine cannot be cloned while runtime recovery is required",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}, {Label: "runtime phase", Value: string(machine.Runtime.Phase)}},
+			Hint:   "inspect and reconcile the machine runtime before cloning", Cause: ErrMachineRunning,
+		}
 	}
 	return &diagnostic.Error{
 		Code: diagnostic.CodeConflict, Summary: "machine cannot be cloned",
@@ -703,12 +710,20 @@ func (*Store) ValidateMachineRemoval(machine domain.Machine) error {
 			Hint:   fmt.Sprintf("run 'vm stop %s' first, or use 'vm destroy --force %s'", machine.Name, machine.Name), Cause: ErrMachineRunning,
 		}
 	}
+	if machine.Runtime != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "machine cannot be destroyed while runtime recovery is required",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}, {Label: "runtime phase", Value: string(machine.Runtime.Phase)}},
+			Hint:   "inspect the machine runtime or use force destruction to terminate it first", Cause: ErrMachineRunning,
+		}
+	}
 	return nil
 }
 
 // RuntimeSnapshot identifies the exact saved runtime generation inspected by a
 // reconciliation pass.
 type RuntimeSnapshot struct {
+	Generation       string
 	PIDFile          string
 	PID              int
 	ProcessStartTime uint64
@@ -730,7 +745,7 @@ func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]RuntimeS
 		for _, machine := range machines {
 			snapshot, ok := stale[machine.ID]
 			if !ok || machine.Runtime == nil ||
-				machine.Runtime.PIDFile != snapshot.PIDFile || machine.Runtime.PID != snapshot.PID ||
+				machine.Runtime.Generation != snapshot.Generation || machine.Runtime.PIDFile != snapshot.PIDFile || machine.Runtime.PID != snapshot.PID ||
 				machine.Runtime.ProcessStartTime != snapshot.ProcessStartTime || machine.Runtime.HostBootID != snapshot.HostBootID {
 				continue
 			}
@@ -740,9 +755,9 @@ func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]RuntimeS
 				result, err := conn.ExecContext(ctx, `UPDATE machines SET state = 'stopped'
 WHERE id = ? AND state != 'stopped' AND EXISTS (
     SELECT 1 FROM machine_runtimes
-    WHERE machine_id = machines.id AND pid_file = ? AND pid = ?
+	WHERE machine_id = machines.id AND generation = ? AND pid_file = ? AND pid = ?
       AND process_start_time = ? AND host_boot_id = ?
-				)`, machine.ID, snapshot.PIDFile, snapshot.PID, snapshot.ProcessStartTime, snapshot.HostBootID)
+				)`, machine.ID, snapshot.Generation, snapshot.PIDFile, snapshot.PID, snapshot.ProcessStartTime, snapshot.HostBootID)
 				if err != nil {
 					return fmt.Errorf("reconcile machine %q: %w", machine.Name, err)
 				}
@@ -774,6 +789,8 @@ WHERE id = ? AND state != 'stopped' AND EXISTS (
 
 type runtimeLogState struct {
 	Present          bool
+	Generation       string
+	Phase            domain.RuntimePhase
 	PIDFile          string
 	PID              int
 	ProcessStartTime uint64
@@ -785,7 +802,7 @@ func runtimeLogStateOf(runtime *domain.Runtime) runtimeLogState {
 		return runtimeLogState{}
 	}
 	return runtimeLogState{
-		Present: true, PIDFile: runtime.PIDFile, PID: runtime.PID,
+		Present: true, Generation: runtime.Generation, Phase: runtime.Phase, PIDFile: runtime.PIDFile, PID: runtime.PID,
 		ProcessStartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID,
 	}
 }
@@ -793,10 +810,10 @@ func runtimeLogStateOf(runtime *domain.Runtime) runtimeLogState {
 func logMachineRuntimeTransition(ctx context.Context, message string, machine domain.Machine, before, after runtimeLogState) {
 	arguments := []any{
 		"machine", machine.Name, "machine_id", machine.ID, "state", machine.State,
-		"previous_present", before.Present, "previous_pid_file", before.PIDFile,
+		"previous_present", before.Present, "previous_generation", before.Generation, "previous_phase", before.Phase, "previous_pid_file", before.PIDFile,
 	}
 	arguments = append(arguments, logging.ProcessIdentity("previous", before.PID, before.ProcessStartTime, before.HostBootID)...)
-	arguments = append(arguments, "current_present", after.Present, "current_pid_file", after.PIDFile)
+	arguments = append(arguments, "current_present", after.Present, "current_generation", after.Generation, "current_phase", after.Phase, "current_pid_file", after.PIDFile)
 	arguments = append(arguments, logging.ProcessIdentity("current", after.PID, after.ProcessStartTime, after.HostBootID)...)
 	logging.Debug(ctx, message, arguments...)
 }

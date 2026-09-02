@@ -58,6 +58,19 @@ type Client struct {
 var _ qemu.Client = (*Client)(nil)
 var _ qemu.StartPlanner = (*Client)(nil)
 
+func (c *Client) DiscoverRuntimes(ctx context.Context, machineID string) ([]qemu.RuntimeDiscovery, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	machine, ok := c.machines[machineID]
+	if !ok || machine.State == qemu.RuntimeStopped {
+		return nil, nil
+	}
+	return []qemu.RuntimeDiscovery{{Runtime: machine.Runtime, Alive: true, LaunchPresent: true}}, nil
+}
+
 func New(runtimeDir string) *Client {
 	return &Client{
 		runtimeDir: runtimeDir,
@@ -114,8 +127,9 @@ func (c *Client) PlanStart(ctx context.Context, request qemu.StartRequest) (qemu
 	if err := ctx.Err(); err != nil {
 		return qemu.Runtime{}, err
 	}
-	directory := filepath.Join(c.runtimeDir, request.ID)
+	directory := runtimeDirectory(c.runtimeDir, request.ID, request.Generation)
 	runtime := qemu.Runtime{
+		Generation:  request.Generation,
 		Accelerator: request.Accelerator,
 		PIDFile:     filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
 		LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
@@ -187,8 +201,9 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		}
 		c.nextBoot++
 		c.nextStart++
-		directory := filepath.Join(c.runtimeDir, request.ID)
+		directory := runtimeDirectory(c.runtimeDir, request.ID, request.Generation)
 		runtime := qemu.Runtime{
+			Generation:  request.Generation,
 			Accelerator: request.Accelerator,
 			PIDFile:     filepath.Join(directory, "qemu.pid"), PID: 5000 + c.nextBoot,
 			ProcessStartTime: c.nextStart, HostBootID: "dry-run-host-boot",
@@ -218,6 +233,14 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 		}
 		return runtime, fault.at(AfterEffect)
 	})
+}
+
+func runtimeDirectory(root, machineID, generation string) string {
+	directory := filepath.Join(root, machineID)
+	if generation != "" && generation != "legacy" {
+		directory = filepath.Join(directory, generation)
+	}
+	return directory
 }
 
 func (c *Client) Stop(ctx context.Context, target qemu.Target) error {

@@ -481,6 +481,9 @@ func machinePowerState(machine domain.Machine) (string, error) {
 	case domain.MachineRunning, domain.MachineFrozen:
 		return "on", nil
 	case domain.MachineStopped:
+		if machine.Runtime != nil {
+			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "target machine runtime is being recovered", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}, {Label: "runtime phase", Value: string(machine.Runtime.Phase)}}}
+		}
 		return "off", nil
 	default:
 		return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "target machine has an unsupported power state"}

@@ -117,8 +117,11 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 	}
 	result := Result{OrphanMachines: orphanMachines, OrphanNetworks: orphanNetworks}
 	for _, machine := range orderedMachines {
-		if machine.State == domain.MachineStopped {
+		if machine.State == domain.MachineStopped && machine.Runtime == nil {
 			continue
+		}
+		if machine.State == domain.MachineStopped && !options.Force {
+			return result, &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack machine runtime recovery is required", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}}, Hint: "retry stack down with force to terminate the unresolved runtime"}
 		}
 		var stopped domain.Machine
 		if options.Force {

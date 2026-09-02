@@ -130,6 +130,7 @@ type orderedBackend struct {
 	events   *[]string
 	startErr error
 	stopErr  error
+	killErr  error
 }
 
 func (b orderedBackend) record(event string) { *b.events = append(*b.events, event) }
@@ -143,7 +144,7 @@ func (b orderedBackend) Stop(context.Context, domain.Machine) error {
 }
 func (b orderedBackend) Kill(context.Context, domain.Machine) error {
 	b.record("kill-runtime")
-	return nil
+	return b.killErr
 }
 func (b orderedBackend) Freeze(context.Context, domain.Machine) error {
 	b.record("freeze-runtime")
@@ -186,7 +187,7 @@ func TestStartCompensatesStateFailureInExecutionOrder(t *testing.T) {
 	if !errors.Is(err, stateErr) {
 		t.Fatalf("Start error = %v, want state failure", err)
 	}
-	wantEvents := []string{"prepare-network", "start-runtime", "stop-runtime", "release-network"}
+	wantEvents := []string{"prepare-network", "start-runtime", "kill-runtime", "release-network"}
 	if !reflect.DeepEqual(events, wantEvents) {
 		t.Fatalf("events = %#v, want %#v", events, wantEvents)
 	}
@@ -199,19 +200,21 @@ func TestStartRetainsCompensationFailuresAsRelatedCauses(t *testing.T) {
 	}
 	stateErr := errors.New("save failed")
 	stopErr := errors.New("stop failed")
-	releaseErr := errors.New("release failed")
 	var events []string
 	transitions := transitionService{
 		Store:   failingUpdateStore{MachineStore: store, err: stateErr},
-		Backend: orderedBackend{events: &events, stopErr: stopErr},
-		Network: orderedNetwork{events: &events, releaseErr: releaseErr},
+		Backend: orderedBackend{events: &events, killErr: stopErr},
+		Network: orderedNetwork{events: &events, releaseErr: errors.New("release must not be attempted")},
 	}
 	service := MachineService{transitions: transitions}
 	_, err := service.Start(t.Context(), "node")
-	for _, want := range []error{stateErr, stopErr, releaseErr} {
+	for _, want := range []error{stateErr, stopErr} {
 		if !errors.Is(err, want) {
 			t.Fatalf("Start error does not retain %q: %v", want, err)
 		}
+	}
+	if !reflect.DeepEqual(events, []string{"prepare-network", "start-runtime", "kill-runtime"}) {
+		t.Fatalf("events = %#v, want no network release while QEMU may still be alive", events)
 	}
 }
 
@@ -253,7 +256,7 @@ func (b stopFailureBackend) Stop(context.Context, domain.Machine) error {
 
 func TestStopFailureAfterResumingFrozenMachineReportsDisagreement(t *testing.T) {
 	store := state.MustNew(t.TempDir())
-	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineFrozen}); err != nil {
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineFrozen, Runtime: &domain.Runtime{QMPPath: "/qmp"}}); err != nil {
 		t.Fatal(err)
 	}
 	stopErr := errors.New("stop failed")

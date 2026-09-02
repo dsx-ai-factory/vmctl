@@ -5,7 +5,9 @@ package reconcile
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -40,6 +42,7 @@ type Reconciler struct {
 	Identity RuntimeIdentityObserver
 	Launch   RuntimeLaunchObserver
 	Cleaner  RuntimeCleaner
+	Discover backend.RuntimeDiscoverer
 }
 
 func New(store *state.Store, manager network.Manager, observers ...RuntimeObserver) Reconciler {
@@ -55,11 +58,17 @@ func New(store *state.Store, manager network.Manager, observers ...RuntimeObserv
 		if cleaner, ok := observers[0].(RuntimeCleaner); ok {
 			reconciler.Cleaner = cleaner
 		}
+		if discoverer, ok := observers[0].(backend.RuntimeDiscoverer); ok {
+			reconciler.Discover = discoverer
+		}
 	}
 	return reconciler
 }
 
 func (r Reconciler) Reconcile(ctx context.Context) error {
+	if err := r.reconcileMissingRuntimes(ctx); err != nil {
+		return err
+	}
 	if err := r.reconcilePendingRuntimes(ctx); err != nil {
 		return err
 	}
@@ -78,6 +87,59 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (r Reconciler) reconcileMissingRuntimes(ctx context.Context) error {
+	machines, err := r.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, machine := range machines {
+		if machine.Runtime != nil {
+			continue
+		}
+		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
+			return r.reconcileMissingRuntime(ctx, machine.ID)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r Reconciler) reconcileMissingRuntime(ctx context.Context, machineID string) error {
+	machine, err := r.Store.Resolve(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	if machine.Runtime != nil {
+		return nil
+	}
+	if r.Discover == nil {
+		if machine.State == domain.MachineStopped {
+			return nil
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime state is unknown", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "reason", Value: "runtime discovery is unavailable"}}, Hint: "retry with the QEMU runtime discovery provider available"}
+	}
+	discovered, err := r.Discover.DiscoverRuntimes(ctx, machine)
+	if err != nil {
+		return err
+	}
+	if len(discovered) == 0 {
+		if machine.State == domain.MachineStopped {
+			return nil
+		}
+		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "saved machine state has no discoverable runtime", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "absent"}}, Hint: "inspect the state database and machine runtime directory before retrying"}
+	}
+	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "discovered runtimes", Value: fmt.Sprint(len(discovered))}}
+	if len(discovered) == 1 {
+		fields = append(fields,
+			diagnostic.Field{Label: "runtime generation", Value: discovered[0].Runtime.Generation},
+			diagnostic.Field{Label: "PID file", Value: discovered[0].Runtime.PIDFile},
+			diagnostic.Field{Label: "observed PID", Value: fmt.Sprint(discovered[0].Runtime.PID)},
+		)
+	}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine has an orphaned runtime", Fields: fields, Hint: "terminate or adopt the discovered runtime before retrying"}
 }
 
 func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID string) error {
@@ -118,18 +180,32 @@ func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID strin
 		}
 		saved := domain.ProcessIdentity{PID: machine.Runtime.PID, StartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID}
 		if !saved.Complete() && identity.Complete() {
-			_, updateErr := r.Store.CompareAndSwapMachineRuntimeIdentity(ctx, machine.ID, machine.Runtime.PIDFile, identity)
+			_, updateErr := r.Store.CompareAndSwapMachineRuntimeIdentity(ctx, machine.ID, machine.Runtime.Generation, machine.Runtime.PIDFile, identity)
 			if updateErr != nil {
 				return &diagnostic.Error{
 					Code: diagnostic.CodeUnavailable, Summary: "machine runtime process identity could not be saved during reconciliation",
 					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: updateErr,
 				}
 			}
+			machine.Runtime.PID = identity.PID
+			machine.Runtime.ProcessStartTime = identity.StartTime
+			machine.Runtime.HostBootID = identity.HostBootID
 		}
-		return nil
+		if machine.Runtime.Phase == domain.RuntimeRunning {
+			return nil
+		}
+		if machine.Runtime.Phase != domain.RuntimeCleaning {
+			return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "saved machine state and runtime phase disagree", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "runtime phase", Value: string(machine.Runtime.Phase)}}, Hint: "inspect the machine runtime before retrying"}
+		}
+		if r.Cleaner == nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cleaning machine runtime cannot be terminated during reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}}, Hint: "retry with the QEMU runtime cleanup provider available"}
+		}
+		if err := r.Cleaner.Kill(ctx, machine); err != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "cleaning machine runtime could not be stopped during reconciliation", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}}, Cause: err}
+		}
 	}
 	snapshot := state.RuntimeSnapshot{
-		PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
+		Generation: machine.Runtime.Generation, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
 		ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 	}
 	if r.Network != nil {
@@ -232,7 +308,7 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 			}
 		}
 		if !savedIdentity.Complete() {
-			swapped, updateErr := r.Store.CompareAndSwapMachineRuntimeIdentity(ctx, machine.ID, machine.Runtime.PIDFile, identity)
+			swapped, updateErr := r.Store.CompareAndSwapMachineRuntimeIdentity(ctx, machine.ID, machine.Runtime.Generation, machine.Runtime.PIDFile, identity)
 			if updateErr != nil {
 				return &diagnostic.Error{
 					Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime process identity could not be saved during reconciliation",
@@ -274,7 +350,7 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 		}
 	}
 	snapshot := state.RuntimeSnapshot{
-		PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
+		Generation: machine.Runtime.Generation, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
 		ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 	}
 	reconciled, err := r.Store.ReconcileRuntimes(ctx, map[string]state.RuntimeSnapshot{machine.ID: snapshot})

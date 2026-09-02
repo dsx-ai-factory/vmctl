@@ -94,7 +94,7 @@ func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, er
 	if err := ctx.Err(); err != nil {
 		return Runtime{}, err
 	}
-	directoryPath, err := c.plannedMachineRuntimePath(request.ID)
+	directoryPath, err := c.plannedMachineRuntimePath(request.ID, request.Generation)
 	if err != nil {
 		return Runtime{}, err
 	}
@@ -103,8 +103,69 @@ func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, er
 	return runtime, nil
 }
 
+func (c *Live) DiscoverRuntimes(ctx context.Context, machineID string) (_ []RuntimeDiscovery, returnErr error) {
+	directory, directoryPath, err := c.openExistingMachineRuntimeDirectory(machineID, "")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() {
+		if closeErr := directory.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, runtimeValidationError(directoryPath, "machine runtime directory cannot be closed", closeErr))
+		}
+	}()
+	type candidate struct {
+		generation string
+		path       string
+	}
+	candidates := []candidate{{generation: "legacy", path: directoryPath}}
+	entries, err := directory.ReadDir(-1)
+	if err != nil {
+		return nil, runtimeValidationError(directoryPath, "machine runtime directory cannot be read", err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(directoryPath, entry.Name())
+		generationDirectory, openErr := openRuntimeDirectoryAt(directory, entry.Name(), path, false)
+		if openErr != nil {
+			return nil, openErr
+		}
+		if closeErr := generationDirectory.Close(); closeErr != nil {
+			return nil, runtimeValidationError(path, "runtime generation directory cannot be closed", closeErr)
+		}
+		candidates = append(candidates, candidate{generation: entry.Name(), path: path})
+	}
+	var discovered []RuntimeDiscovery
+	for _, candidate := range candidates {
+		runtime := plannedRuntime(StartRequest{ID: machineID, Generation: candidate.generation}, candidate.path)
+		identity, alive, inspectErr := c.observeRuntimeProcess(runtime)
+		if inspectErr != nil {
+			return nil, inspectErr
+		}
+		runtime.PID = identity.PID
+		runtime.ProcessStartTime = identity.StartTime
+		runtime.HostBootID = identity.HostBootID
+		launchPresent := false
+		if !alive {
+			launchPresent, inspectErr = FindLaunchProcess(ctx, Target{ID: machineID, Runtime: runtime})
+			if inspectErr != nil {
+				return nil, inspectErr
+			}
+		}
+		if alive || launchPresent {
+			discovered = append(discovered, RuntimeDiscovery{Runtime: runtime, Alive: alive, LaunchPresent: launchPresent})
+		}
+	}
+	return discovered, nil
+}
+
 func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 	runtime := Runtime{
+		Generation:  request.Generation,
 		Accelerator: request.Accelerator,
 		PIDFile:     filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
 		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
@@ -129,7 +190,7 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		path      string
 	}
 	opened, err := action.DoValue(ctx, "create QEMU runtime directory", func() (openedRuntimeDirectory, error) {
-		directory, path, openErr := c.openMachineRuntimeDirectory(request.ID)
+		directory, path, openErr := c.openMachineRuntimeDirectory(request.ID, request.Generation)
 		return openedRuntimeDirectory{directory: directory, path: path}, openErr
 	})
 	if err != nil {

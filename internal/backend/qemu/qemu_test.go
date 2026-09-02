@@ -45,7 +45,7 @@ func TestConnectConsoleExplainsHowToUpgradeAnExistingRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := New(runtimeDir)
-	_, err := backend.ConnectConsole(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning})
+	_, err := backend.ConnectConsole(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: domain.LegacyRuntimeGeneration, QMPPath: filepath.Join(runtimeDir, "machine-id", "qmp.sock")}})
 	want := "machine interactive console is unavailable\n" +
 		"  machine: node\n" +
 		"  expected path: " + filepath.Join(runtimeDir, "machine-id", "console.sock") + "\n" +
@@ -136,7 +136,7 @@ func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prepared == nil || prepared.PIDFile == "" || prepared.QMPPath == "" || prepared.PID != 0 || prepared.ProcessStartTime != 0 || prepared.HostBootID != "" || prepared.BootID != "" {
+	if prepared == nil || prepared.Generation == "" || prepared.Phase != domain.RuntimePrepared || prepared.PIDFile == "" || prepared.QMPPath == "" || prepared.PID != 0 || prepared.ProcessStartTime != 0 || prepared.HostBootID != "" || prepared.BootID != "" {
 		t.Fatalf("prepared runtime = %#v, want durable locators without process or boot identity", prepared)
 	}
 	if len(prepared.NICs) != 1 || prepared.NICs[0].Phase != domain.RuntimeNICPrepared {
@@ -145,6 +145,14 @@ func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *tes
 	if prepared.Accelerator != acceleration.TCG {
 		t.Fatalf("prepared runtime accelerator = %q, want %q", prepared.Accelerator, acceleration.TCG)
 	}
+	next, err := backend.PrepareStart(t.Context(), machine, attachment, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Generation == prepared.Generation || filepath.Dir(next.PIDFile) == filepath.Dir(prepared.PIDFile) {
+		t.Fatalf("prepared generations share a runtime directory: first = %#v, next = %#v", prepared, next)
+	}
+	machine.Runtime = prepared
 	started, err := backend.Start(t.Context(), machine, attachment, options)
 	if err != nil {
 		t.Fatal(err)

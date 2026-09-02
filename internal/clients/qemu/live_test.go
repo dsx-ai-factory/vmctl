@@ -147,6 +147,42 @@ func TestPlanStartValidatesWithoutCreatingRuntimeDirectory(t *testing.T) {
 	}
 }
 
+func TestDiscoverRuntimesFindsLiveGeneratedRuntime(t *testing.T) {
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(parent, "vm")
+	generation := "runtime-generation"
+	generationDir := filepath.Join(runtimeDir, "machine-id", generation)
+	if err := os.MkdirAll(generationDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantPIDFile := filepath.Join(generationDir, "qemu.pid")
+	client := &Live{
+		RuntimeDir: runtimeDir,
+		InspectProcess: func(pidFile string) (runtimeprocess.Identity, bool, error) {
+			if pidFile != wantPIDFile {
+				return runtimeprocess.Identity{}, false, nil
+			}
+			return runtimeprocess.Identity{PID: 4242, StartTime: 73, HostBootID: "host-boot"}, true, nil
+		},
+	}
+	discovered, err := client.DiscoverRuntimes(t.Context(), "machine-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(discovered) != 1 {
+		t.Fatalf("discovered runtimes = %#v, want one generated runtime", discovered)
+	}
+	runtime := discovered[0].Runtime
+	if !discovered[0].Alive || discovered[0].LaunchPresent || runtime.Generation != generation ||
+		runtime.PIDFile != wantPIDFile || runtime.QMPPath != filepath.Join(generationDir, "qmp.sock") ||
+		runtime.PID != 4242 || runtime.ProcessStartTime != 73 || runtime.HostBootID != "host-boot" {
+		t.Fatalf("discovered runtime = %#v", discovered[0])
+	}
+}
+
 func TestPlanStartRejectsUnsafeRuntimeParent(t *testing.T) {
 	parent := t.TempDir()
 	if err := os.Chmod(parent, 0o755); err != nil {

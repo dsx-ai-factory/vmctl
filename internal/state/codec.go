@@ -160,8 +160,9 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	}
 	var runtime domain.Runtime
 	var runtimeAccelerator sql.NullString
-	err = r.QueryRowContext(ctx, `SELECT pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
+	err = r.QueryRowContext(ctx, `SELECT generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
 	guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots, accelerator FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+		&runtime.Generation, &runtime.Phase,
 		&runtime.PIDFile, &runtime.PID, &runtime.ProcessStartTime, &runtime.HostBootID,
 		&runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
@@ -375,10 +376,11 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 		return stateDecodeError(fmt.Errorf("encode runtime accelerator for machine %q: %w", machine.Name, err))
 	}
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
-	machine_id, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
+	machine_id, generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
 	network_topology_version, max_nic_slots, accelerator
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(machine_id) DO UPDATE SET
+	generation = excluded.generation, phase = excluded.phase,
 	pid_file = excluded.pid_file, pid = excluded.pid,
 	process_start_time = excluded.process_start_time, host_boot_id = excluded.host_boot_id,
 	qmp_path = excluded.qmp_path,
@@ -387,7 +389,7 @@ log_path = excluded.log_path, boot_id = excluded.boot_id,
 namespace_pid = excluded.namespace_pid,
 network_topology_version = excluded.network_topology_version,
 		max_nic_slots = excluded.max_nic_slots,
-		accelerator = excluded.accelerator`, machine.ID, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
+		accelerator = excluded.accelerator`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
 		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
 		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots, accelerator); err != nil {
 		return err

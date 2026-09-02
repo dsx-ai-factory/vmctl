@@ -17,6 +17,7 @@ import (
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -52,12 +53,19 @@ func (b *Backend) PrepareStart(ctx context.Context, machine domain.Machine, atta
 			Hint:   "use a QEMU runtime that supports durable launch preparation",
 		}
 	}
-	runtime, err := planner.PlanStart(ctx, startRequest(machine, attachment, options))
+	generation, err := identifier.New()
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime generation cannot be created", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err}
+	}
+	request := startRequest(machine, attachment, options)
+	request.Generation = generation
+	runtime, err := planner.PlanStart(ctx, request)
 	if err != nil {
 		return nil, startDiagnostic(machine, err)
 	}
 	prepared := runtimeResult(runtime, attachment)
 	if prepared != nil {
+		prepared.Phase = domain.RuntimePrepared
 		for index := range prepared.NICs {
 			prepared.NICs[index].Phase = domain.RuntimeNICPrepared
 		}
@@ -85,7 +93,11 @@ func (b *Backend) OpenConsole(machine domain.Machine) (io.ReadCloser, error) {
 	if !ok {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine serial console is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Hint: "start or restart the machine with a QEMU backend that records its serial console"}
 	}
-	reader, err := client.OpenSerial(toolqemu.Target{ID: machine.ID, Name: machine.Name})
+	target, targetErr := runtimeTarget(machine)
+	if targetErr != nil {
+		return nil, targetErr
+	}
+	reader, err := client.OpenSerial(target)
 	if err == nil {
 		return reader, nil
 	}
@@ -115,7 +127,11 @@ func (b *Backend) ConnectConsole(ctx context.Context, machine domain.Machine) (i
 			Hint:   "start or restart the machine with a QEMU backend that exposes its serial console",
 		}
 	}
-	connection, err := client.ConnectSerial(ctx, toolqemu.Target{ID: machine.ID, Name: machine.Name})
+	target, targetErr := runtimeTarget(machine)
+	if targetErr != nil {
+		return nil, targetErr
+	}
+	connection, err := client.ConnectSerial(ctx, target)
 	if err == nil {
 		return connection, nil
 	}
@@ -180,6 +196,8 @@ func runtimeResult(runtime toolqemu.Runtime, attachment domain.NetworkAttachment
 		return nil
 	}
 	result := &domain.Runtime{
+		Generation:  runtime.Generation,
+		Phase:       domain.RuntimeRunning,
 		Accelerator: runtime.Accelerator,
 		PIDFile:     runtime.PIDFile, PID: runtime.PID, ProcessStartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID,
 		QMPPath: runtime.QMPPath, LogPath: runtime.LogPath, BootID: runtime.BootID,
@@ -212,6 +230,9 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 		GuestAgent: registeredProvider(machine, "guest-agent"), WaitForCloudInit: options.WaitForCloudInit,
 		Accelerator: options.Accelerator,
 		AllowEgress: attachment.AllowEgress,
+	}
+	if machine.Runtime != nil {
+		request.Generation = machine.Runtime.Generation
 	}
 	desiredByNetwork := make(map[string]domain.MachineNIC, len(machine.NICs))
 	for _, nic := range machine.NICs {
@@ -472,6 +493,27 @@ func (b *Backend) RuntimeLaunchPresent(ctx context.Context, machine domain.Machi
 	return observed.Present, nil
 }
 
+func (b *Backend) DiscoverRuntimes(ctx context.Context, machine domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	discoverer, ok := b.tool().(toolqemu.RuntimeDiscoverer)
+	if !ok {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime discovery is unavailable", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}}
+	}
+	discovered, err := discoverer.DiscoverRuntimes(ctx, machine.ID)
+	if err != nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine runtime discovery failed", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: err}
+	}
+	result := make([]backend.RuntimeDiscovery, 0, len(discovered))
+	for _, candidate := range discovered {
+		runtime := runtimeResult(candidate.Runtime, domain.NetworkAttachment{})
+		if runtime == nil {
+			continue
+		}
+		runtime.Phase = domain.RuntimeOrphaned
+		result = append(result, backend.RuntimeDiscovery{Runtime: *runtime, Alive: candidate.Alive, LaunchPresent: candidate.LaunchPresent})
+	}
+	return result, nil
+}
+
 func processIdentityDiagnostic(machine domain.Machine, cause error) error {
 	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}}
 	if machine.Runtime != nil {
@@ -502,7 +544,8 @@ func runtimeTarget(machine domain.Machine) (toolqemu.Target, error) {
 		return toolqemu.Target{}, &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "machine runtime information is incomplete", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "missing field", Value: "QMP endpoint"}}, Hint: "inspect the machine and recreate it if its runtime state is corrupt"}
 	}
 	return toolqemu.Target{ID: machine.ID, Name: machine.Name, Runtime: toolqemu.Runtime{
-		PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID, ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
+		Generation: machine.Runtime.Generation,
+		PIDFile:    machine.Runtime.PIDFile, PID: machine.Runtime.PID, ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 		QMPPath: machine.Runtime.QMPPath, LogPath: machine.Runtime.LogPath,
 		BootID: machine.Runtime.BootID, GuestAgentPath: machine.Runtime.GuestAgentPath, SerialPath: machine.Runtime.SerialPath,
 	}}, nil

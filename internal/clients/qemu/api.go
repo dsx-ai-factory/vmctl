@@ -61,6 +61,16 @@ type LaunchObserver interface {
 	ObserveLaunch(context.Context, Target) (LaunchObservation, error)
 }
 
+type RuntimeDiscoverer interface {
+	DiscoverRuntimes(context.Context, string) ([]RuntimeDiscovery, error)
+}
+
+type RuntimeDiscovery struct {
+	Runtime       Runtime
+	Alive         bool
+	LaunchPresent bool
+}
+
 type ProcessObservation struct {
 	Alive      bool
 	PID        int
@@ -86,6 +96,7 @@ type NICBackendCleaner interface {
 
 type StartRequest struct {
 	ID                 string
+	Generation         string
 	Name               string
 	Architecture       string
 	MachineType        string
@@ -135,6 +146,7 @@ type PortForward struct {
 }
 
 type Runtime struct {
+	Generation             string
 	Accelerator            acceleration.Policy
 	PIDFile                string
 	PID                    int
