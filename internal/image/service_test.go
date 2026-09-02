@@ -320,7 +320,7 @@ func TestImageServiceRejectsDeletionWithDependents(t *testing.T) {
 	if !errors.Is(err, ErrImageInUse) {
 		t.Fatalf("Delete() error = %v", err)
 	}
-	const want = "image cannot be removed while machines use it\n  requested image: base\n  dependent machines:\n    bb000000  node\n  hint: remove the machines first, or use 'vm rmi --force base'"
+	const want = "image cannot be deleted while machines use it\n  requested image: base\n  dependent machines:\n    bb000000  node\n  hint: remove the machines first, or use 'vm rmi --force base'"
 	if got := err.Error(); got != want {
 		t.Fatalf("error = %q, want %q", got, want)
 	}

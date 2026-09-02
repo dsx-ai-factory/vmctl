@@ -91,7 +91,7 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"cwd=" + workingDirectory, "marker=1", "input=request body", "argument=list"} {
+	for _, expected := range []string{"cwd=" + workingDirectory, "marker=1", "input=request body", "argument=ps"} {
 		if !strings.Contains(string(output), expected) {
 			t.Fatalf("stdout %q missing %q", output, expected)
 		}
