@@ -7,6 +7,8 @@ set -euo pipefail
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 example_dir=$(cd -- "$test_dir/../.." && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
+. "$repo_root/examples/test-support/error-reporting.sh"
+enable_example_test_error_reporting
 vm_binary=${VM_BIN:-vm}
 deps_dir=$repo_root/library/nico/deps
 images_dir=$repo_root/library/nico/images
