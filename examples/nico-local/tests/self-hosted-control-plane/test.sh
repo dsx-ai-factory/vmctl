@@ -576,7 +576,7 @@ if grep -Fq 'romfile=' "$example_dir/vm.yaml"; then
   printf 'NICo-local overrides the native OVMF virtio network boot ROM\n' >&2
   exit 1
 fi
-grep -Fq 'vm_from = "library/ubuntu-26.04-amd64"' \
+grep -Fq 'vm_from = "library/ubuntu-26.04-amd64:latest"' \
   "$example_dir/host/Image.pkr.hcl"
 grep -Fq 'memory               = 8192' \
   "$example_dir/host/Image.pkr.hcl"
