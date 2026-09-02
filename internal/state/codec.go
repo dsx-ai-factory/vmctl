@@ -160,18 +160,25 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	}
 	var runtime domain.Runtime
 	var runtimeAccelerator sql.NullString
+	var runtimeStartedAt string
 	err = r.QueryRowContext(ctx, `SELECT generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id,
-	guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots, accelerator FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
+	guest_agent_path, serial_path, namespace_pid, network_topology_version, max_nic_slots, accelerator, started_at FROM machine_runtimes WHERE machine_id = ?`, machine.ID).Scan(
 		&runtime.Generation, &runtime.Phase,
 		&runtime.PIDFile, &runtime.PID, &runtime.ProcessStartTime, &runtime.HostBootID,
 		&runtime.QMPPath, &runtime.LogPath, &runtime.BootID,
 		&runtime.GuestAgentPath, &runtime.SerialPath, &runtime.NamespacePID,
-		&runtime.NetworkTopologyVersion, &runtime.MaxNICSlots, &runtimeAccelerator,
+		&runtime.NetworkTopologyVersion, &runtime.MaxNICSlots, &runtimeAccelerator, &runtimeStartedAt,
 	)
 	if err == nil {
 		runtime.Accelerator, err = decodeAccelerator(runtimeAccelerator)
 		if err != nil {
 			return stateDecodeError(fmt.Errorf("decode runtime accelerator for machine %q: %w", machine.Name, err))
+		}
+		if runtimeStartedAt != "" {
+			runtime.StartedAt, err = parseTime(runtimeStartedAt)
+			if err != nil {
+				return stateDecodeError(fmt.Errorf("decode runtime start time for machine %q: %w", machine.Name, err))
+			}
 		}
 		runtimeRows, rowsErr := r.QueryContext(ctx, `SELECT attachment_id, slot, network_id, tap, namespace_pid, device_id, netdev_id, phase
 FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
@@ -377,8 +384,8 @@ func syncMachineRuntime(ctx context.Context, r sqlRunner, machine domain.Machine
 	}
 	if _, err := r.ExecContext(ctx, `INSERT INTO machine_runtimes (
 	machine_id, generation, phase, pid_file, pid, process_start_time, host_boot_id, qmp_path, log_path, boot_id, guest_agent_path, serial_path, namespace_pid,
-	network_topology_version, max_nic_slots, accelerator
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	network_topology_version, max_nic_slots, accelerator, started_at
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT(machine_id) DO UPDATE SET
 	generation = excluded.generation, phase = excluded.phase,
 	pid_file = excluded.pid_file, pid = excluded.pid,
@@ -389,9 +396,10 @@ log_path = excluded.log_path, boot_id = excluded.boot_id,
 namespace_pid = excluded.namespace_pid,
 network_topology_version = excluded.network_topology_version,
 		max_nic_slots = excluded.max_nic_slots,
-		accelerator = excluded.accelerator`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
+		accelerator = excluded.accelerator,
+		started_at = excluded.started_at`, machine.ID, runtime.Generation, runtime.Phase, runtime.PIDFile, runtime.PID, runtime.ProcessStartTime, runtime.HostBootID, runtime.QMPPath,
 		runtime.LogPath, runtime.BootID, runtime.GuestAgentPath, runtime.SerialPath,
-		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots, accelerator); err != nil {
+		runtime.NamespacePID, runtime.NetworkTopologyVersion, runtime.MaxNICSlots, accelerator, formatOptionalTime(runtime.StartedAt)); err != nil {
 		return err
 	}
 	if _, err := r.ExecContext(ctx, `DELETE FROM machine_runtime_nics WHERE machine_id = ?`, machine.ID); err != nil {
@@ -738,5 +746,12 @@ func boolInt(value bool) int {
 }
 
 func formatTime(value time.Time) string { return value.UTC().Format(time.RFC3339Nano) }
+
+func formatOptionalTime(value time.Time) string {
+	if value.IsZero() {
+		return ""
+	}
+	return formatTime(value)
+}
 
 func parseTime(value string) (time.Time, error) { return time.Parse(time.RFC3339Nano, value) }

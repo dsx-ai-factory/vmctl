@@ -237,16 +237,39 @@ func TestRunMatrixEncodesLayerForCI(t *testing.T) {
 	}
 }
 
-func TestRunBuildInvokesRepositoryVMForExactNode(t *testing.T) {
+func TestRunTreeIncludesBuildDirectoryHierarchy(t *testing.T) {
+	library := t.TempDir()
+	writeRecipe(t, library, "roots/base/build", "library/base", "")
+	writeRecipe(t, library, "network/dhcp/build", "library/network/dhcp", "library/base")
+	writeRecipe(t, library, "nico/control-plane/build", "library/nico", "library/base")
+	writeRecipe(t, library, "nico/deps/build", "library/nico-deps", "library/base")
+	var output bytes.Buffer
+	if err := run(t.Context(), []string{"--library-dir", library, "tree"}, &output, rejectingRunner{}); err != nil {
+		t.Fatal(err)
+	}
+	want := "library\n" +
+		"├── network\n" +
+		"│   └── dhcp\n" +
+		"├── nico\n" +
+		"│   ├── control-plane (image: nico)\n" +
+		"│   └── deps (image: nico-deps)\n" +
+		"└── roots\n" +
+		"    └── base\n"
+	if output.String() != want {
+		t.Fatalf("tree = %q, want %q", output.String(), want)
+	}
+}
+
+func TestRunBuildInvokesVMFromPATHForExactNode(t *testing.T) {
 	library := t.TempDir()
 	writeRecipe(t, library, "roots/base/build", "library/base", "")
 	runner := &recordingRunner{}
 	var output bytes.Buffer
-	err := run(context.Background(), []string{"--library-dir", library, "build", "--vm", "/repo/build/bin/vm", "--state-dir", "/repo/.state", "base"}, &output, runner)
+	err := run(context.Background(), []string{"--library-dir", library, "build", "base"}, &output, runner)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"/repo/build/bin/vm", "--state-dir", "/repo/.state", "image", "build", "-t", "library/base:latest", filepath.Join(library, "roots/base/build")}
+	want := []string{"vm", "image", "build", "-t", "library/base:latest", filepath.Join(library, "roots/base/build")}
 	if !reflect.DeepEqual(runner.commands[0], want) {
 		t.Fatalf("command = %#v, want %#v", runner.commands[0], want)
 	}

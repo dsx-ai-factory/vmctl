@@ -83,6 +83,7 @@ type Runtime struct {
 	NamespacePID           int                 `json:"namespace_pid,omitempty"`
 	NetworkTopologyVersion int                 `json:"network_topology_version,omitempty"`
 	MaxNICSlots            int                 `json:"max_nic_slots,omitempty"`
+	StartedAt              time.Time           `json:"started_at,omitempty"`
 }
 
 type RuntimePhase string

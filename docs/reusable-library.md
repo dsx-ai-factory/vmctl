@@ -89,12 +89,12 @@ build/bin/library-builder --library-dir library --max-layer 6 plan
 build/bin/library-builder --library-dir library matrix 1
 ```
 
-The tool can build exactly one planned node through the repository-built `vm`
-CLI:
+The tool can build exactly one planned node through `vm` from `PATH`, without
+passing explicit configuration or state options:
 
 ```sh
 build/bin/library-builder --library-dir library \
-  build --vm vm --state-dir .state library/dhcp
+  build library/dhcp
 ```
 
 It runs an optional image-owned `build-inputs.sh` adjacent to `build/`, then

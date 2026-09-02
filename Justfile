@@ -42,30 +42,22 @@ fmt: _require-go
         -o -type f -name '*.go' -print0 \
         | xargs -0 gofmt -w
 
-# Build, publish, or build and publish one reusable-library image.
+# Build one reusable-library image with vm from PATH and its default configuration.
 [group("build")]
-library-build image action="build-push":
+library-build image: build
+    @"{{ justfile_directory() }}/build/bin/library-builder" \
+        --library-dir "{{ justfile_directory() }}/library" build "{{ image }}"
+
+# Build, publish, or build and publish one reusable-library image through the integration workflow.
+[group("build")]
+library-publish image action="build-push":
     just --justfile "{{ justfile_directory() }}/integration/Justfile" library-build "{{ image }}" "{{ action }}"
 
 # List reusable-library images from the validated build graph.
 [group("build")]
 library-list: build
     @"{{ justfile_directory() }}/build/bin/library-builder" \
-        --library-dir "{{ justfile_directory() }}/library" names
-
-# Build one catalog image into the repository-local image state.
-[group("build")]
-library-local-build image: build
-    bash "{{ justfile_directory() }}/scripts/build-local-library.sh" \
-        "{{ justfile_directory() }}/build/bin/vm" \
-        "{{ justfile_directory() }}/.state" \
-        "{{ image }}"
-
-# Install vm into Go's binary directory for development.
-[group("install")]
-install: _require-go
-    go install ./cmd/vm
-    @install_dir="$(go env GOBIN)"; if [[ -z "$install_dir" ]]; then install_dir="$(go env GOPATH)/bin"; fi; echo "Installed vm to $install_dir."
+        --library-dir "{{ justfile_directory() }}/library" tree
 
 # Install a versioned Go toolchain under the current user's ~/.local directory.
 [group("install")]
@@ -131,12 +123,12 @@ test-short: _require-go
 test: test-short _require-go
     go test -tags recoverytest ./...
 
-# List the available direct-host functional acceptance test keys.
+# List the available functional acceptance test keys.
 [group("test")]
 test-acceptance-list:
     @just --justfile "{{ justfile_directory() }}/integration/Justfile" list-tests
 
-# Run one complex acceptance test, or all default tests, directly on this host.
+# Run one complex acceptance test, or all default tests, on a prepared VM test host.
 [group("test")]
 test-acceptance key:
     @if [[ "{{ key }}" == all ]]; then \
@@ -169,12 +161,12 @@ test-race: _require-go
 test-library-list:
     @bash "{{ justfile_directory() }}/library/run-test.sh" --list
 
-# Run one reusable-library stack test against the selected local image state.
+# Run one reusable-library stack test against the selected VM test-host image catalog.
 [group("test")]
 test-library key: build
     bash "{{ justfile_directory() }}/library/run-test.sh" "{{ key }}"
 
-# Run every reusable-library stack test against the selected local image state.
+# Run every reusable-library stack test against the selected VM test-host image catalog.
 [group("test")]
 test-library-all: build
     bash "{{ justfile_directory() }}/library/run-test.sh" --all
@@ -312,7 +304,7 @@ check-nico-local:
     bash "{{ justfile_directory() }}/examples/nico-local/tests/scout-lifecycle/test.sh"
     bash "{{ justfile_directory() }}/examples/nico-local/tests/self-hosted-control-plane/test.sh"
 
-# Run every host-safe test, then direct-host functional acceptance.
+# Run every host-safe test, then functional acceptance on a prepared VM test host.
 [group("test")]
 test-full: test
     just test-acceptance all
@@ -333,72 +325,9 @@ release-check version revision:
 # Install host dependencies and the root-owned production vm binary through vm.
 [group("install")]
 install-host: build
-    sudo build/bin/vm host deps --install --build-tools
-    sudo build/bin/vm host setup --apply --skip-deps --user-id "$(id -u)"
+    sudo "{{ justfile_directory() }}/build/bin/vm" host deps --install --build-tools
+    sudo "{{ justfile_directory() }}/build/bin/vm" host setup --apply --skip-deps --user-id "$(id -u)"
     @echo "Host installation complete. Run 'vm doctor' to verify device access."
-
-# Build vm and authorize this checkout for rootless networking on Ubuntu.
-[group("install")]
-setup-dev: build
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    command -v sudo >/dev/null || { echo "sudo is required to install the development AppArmor profile." >&2; exit 1; }
-    if [[ -r /etc/apparmor.d/abi/4.0 ]]; then
-        command -v apparmor_parser >/dev/null || { echo "apparmor_parser is required to install the development AppArmor profile." >&2; exit 1; }
-
-        repo_root="{{ justfile_directory() }}"
-        dev_binary="$repo_root/build/bin/vm"
-        template="$repo_root/packaging/apparmor/vm-dev.in"
-        profile_file="$(mktemp)"
-        trap 'rm -f "$profile_file"' EXIT
-
-        [[ "$dev_binary" != *$'\n'* ]] || { echo "The repository path cannot contain a newline." >&2; exit 1; }
-        escaped_binary="$(printf '%s' "$dev_binary" | sed -e 's/[\\&|\"]/\\&/g')"
-        sed "s|@VM_DEV_BINARY@|$escaped_binary|g" "$template" >"$profile_file"
-
-        apparmor_parser -Q -K "$profile_file"
-        sudo install -o root -g root -m 0644 "$profile_file" /etc/apparmor.d/vm-dev
-        sudo apparmor_parser -r /etc/apparmor.d/vm-dev
-        echo "Authorized development vm binary: $dev_binary"
-    else
-        restriction=0
-        restriction_path=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-        if [[ -e "$restriction_path" ]]; then
-            if [[ ! -r "$restriction_path" ]]; then
-                echo "AppArmor user namespace restriction could not be inspected" >&2
-                echo "  expected path: $restriction_path" >&2
-                echo "  reason: not readable" >&2
-                echo "  hint: inspect the path permissions, then retry development setup" >&2
-                exit 1
-            fi
-            if ! IFS= read -r restriction <"$restriction_path"; then
-                echo "AppArmor user namespace restriction could not be inspected" >&2
-                echo "  expected path: $restriction_path" >&2
-                echo "  reason: read failed" >&2
-                echo "  hint: inspect the host AppArmor configuration, then retry development setup" >&2
-                exit 1
-            fi
-        fi
-        if [[ "$restriction" == 1 ]]; then
-            echo "AppArmor user namespace policy is unavailable" >&2
-            echo "  expected path: /etc/apparmor.d/abi/4.0" >&2
-            echo "  user namespace restriction: enabled" >&2
-            echo "  hint: reinstall the apparmor package, then retry development setup" >&2
-            exit 1
-        elif [[ "$restriction" != 0 ]]; then
-            echo "AppArmor user namespace restriction is invalid" >&2
-            echo "  expected path: $restriction_path" >&2
-            echo "  expected value: 0 or 1" >&2
-            echo "  observed value: $restriction" >&2
-            echo "  hint: inspect the host AppArmor configuration, then retry development setup" >&2
-            exit 1
-        fi
-        if [[ -e /etc/apparmor.d/vm-dev || -L /etc/apparmor.d/vm-dev ]]; then
-            sudo rm -- /etc/apparmor.d/vm-dev
-        fi
-        echo "AppArmor ABI 4.0 is unavailable; no development user namespace profile is required."
-    fi
 
 # Verify that a compatible Go toolchain is available.
 [group("internal")]

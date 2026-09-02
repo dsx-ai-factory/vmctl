@@ -72,22 +72,22 @@ To build and publish one image locally or through equivalent runner setup:
 ```sh
 NVCR_REPOSITORY=nvcr.io/<organization>/<team> \
 VM_INTEGRATION_LIBRARY_TAG=latest \
-just library-build dhcp build-push
+just library-publish dhcp build-push
 ```
 
 Build catalog images explicitly in parent-first order:
 
 ```sh
 just library-list
-just library-local-build ubuntu-26.04-amd64
-just library-local-build dhcp
-just library-local-build nat
-just library-local-build pxe
+just library-build ubuntu-26.04-amd64
+just library-build dhcp
+just library-build nat
+just library-build pxe
 ```
 
-The local helper uses `.state/` and the repository-built `vm` binary. It never
-recursively builds or pulls a missing parent. Every image runs its checked-in
-recipe, and `vm` resolves the recipe's `local.vm_from` from local image state.
+Run these commands on the prepared VM test host. Image builds never recursively
+build or pull a missing parent; every image runs its checked-in recipe, and
+`vm` resolves the recipe's `local.vm_from` from the selected image catalog.
 
 Stacks consume the resulting library tags without attaching repository paths:
 

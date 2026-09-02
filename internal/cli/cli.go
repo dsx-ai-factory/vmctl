@@ -34,6 +34,7 @@ type CLI struct {
 	Stdin                   io.Reader
 	BuildInfo               buildinfo.Info
 	VMDConfig               vmdconfig.VMDConfig
+	Now                     func() time.Time
 	RuntimeFactory          app.RuntimeFactory
 	application             app.Runtime
 	applicationDir          string
@@ -52,7 +53,7 @@ func New(stdout, stderr io.Writer) *CLI {
 	return &CLI{
 		Stdin: os.Stdin, Stdout: trackedStdout, Stderr: trackedStderr,
 		stdout: trackedStdout, stderr: trackedStderr,
-		BuildInfo: buildinfo.Current(), VMDConfig: vmdconfig.Default(),
+		BuildInfo: buildinfo.Current(), VMDConfig: vmdconfig.Default(), Now: time.Now,
 	}
 }
 
@@ -335,20 +336,78 @@ func (c *CLI) list(ctx context.Context, args []string, quiet bool) int {
 		return 0
 	}
 	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTable(w, "ID\tNAME\tSTATE\tHEALTH\tIMAGE\tCPUS\tMEMORY\tNETWORKS\tIPS")
+	c.printTable(w, "ID\tNAME\tIMAGE\tCREATED\tSTATUS\tHEALTH\tCPUS\tMEMORY\tNETWORKS\tIPS")
+	now := c.now()
 	for _, machine := range machines {
 		health := "unknown"
 		if machine.HealthObservation != nil {
-			health = fmt.Sprintf("%s (%s ago)", machine.HealthObservation.Status, time.Since(machine.HealthObservation.ObservedAt).Round(time.Second))
+			health = fmt.Sprintf("%s (%s ago)", machine.HealthObservation.Status, now.Sub(machine.HealthObservation.ObservedAt).Round(time.Second))
 		}
-		c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
-			shortID(machine.ID), machine.Name, machine.State, health, valueOrDash(machine.Image),
+		created := "-"
+		if !machine.CreatedAt.IsZero() {
+			created = machine.CreatedAt.UTC().Format(time.RFC3339)
+		}
+		c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
+			shortID(machine.ID), machine.Name, valueOrDash(machine.Image), created, machineStatus(machine, now), health,
 			machine.CPUs, machine.MemoryMiB, machineNetworks(machine), machineIPs(machine))
 	}
 	if err := w.Flush(); err != nil {
 		return c.fail(err)
 	}
 	return 0
+}
+
+func (c *CLI) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+func machineStatus(machine domain.Machine, now time.Time) string {
+	suffix := ""
+	if machine.Runtime != nil && !machine.Runtime.StartedAt.IsZero() {
+		suffix = " " + conciseDuration(now.Sub(machine.Runtime.StartedAt))
+	}
+	switch machine.State {
+	case domain.MachineRunning:
+		return "Up" + suffix
+	case domain.MachineFrozen:
+		return "Up" + suffix + " (Frozen)"
+	case domain.MachineStopped:
+		return "Stopped"
+	default:
+		return string(machine.State)
+	}
+}
+
+func conciseDuration(duration time.Duration) string {
+	if duration < 0 {
+		duration = 0
+	}
+	if duration < time.Second {
+		return "<1s"
+	}
+	if duration < time.Minute {
+		return duration.Truncate(time.Second).String()
+	}
+	if duration < 24*time.Hour {
+		hours := duration / time.Hour
+		minutes := duration % time.Hour / time.Minute
+		if hours == 0 {
+			return fmt.Sprintf("%dm", minutes)
+		}
+		if minutes == 0 {
+			return fmt.Sprintf("%dh", hours)
+		}
+		return fmt.Sprintf("%dh%dm", hours, minutes)
+	}
+	days := duration / (24 * time.Hour)
+	hours := duration % (24 * time.Hour) / time.Hour
+	if hours == 0 {
+		return fmt.Sprintf("%dd", days)
+	}
+	return fmt.Sprintf("%dd%dh", days, hours)
 }
 
 func machineNetworks(machine domain.Machine) string {

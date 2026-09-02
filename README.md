@@ -196,7 +196,7 @@ newer to already be installed.
 For development without changing host packages:
 
 ```sh
-just install
+go install ./cmd/vm
 just check-ci
 vm setup
 vm --state-dir .state doctor

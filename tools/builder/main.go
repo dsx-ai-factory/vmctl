@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -91,6 +92,14 @@ func run(ctx context.Context, arguments []string, output io.Writer, runner comma
 			if _, err := fmt.Fprintln(output, strings.TrimPrefix(name, "library/")); err != nil {
 				return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "library image name could not be written", Cause: err}
 			}
+		}
+		return nil
+	case "tree":
+		if len(args) != 1 {
+			return usageError(errors.New("tree accepts no arguments"))
+		}
+		if err := writeLibraryTree(output, plan); err != nil {
+			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "library image tree could not be written", Cause: err}
 		}
 		return nil
 	case "inputs":
@@ -247,20 +256,12 @@ func missingPlanNode(plan Plan, requested string) error {
 }
 
 func runBuild(ctx context.Context, arguments []string, libraryDirectory string, plan Plan, output io.Writer, runner commandRunner) error {
-	flags := flag.NewFlagSet("build", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	vmBinary := flags.String("vm", "build/bin/vm", "repository-built vm executable")
-	stateDirectory := flags.String("state-dir", ".state", "vm state directory")
-	if err := flags.Parse(arguments); err != nil {
-		return usageError(err)
-	}
-	args := flags.Args()
-	if len(args) != 1 {
+	if len(arguments) != 1 {
 		return usageError(errors.New("build requires one image name"))
 	}
-	node, found := plan.Node(args[0])
+	node, found := plan.Node(arguments[0])
 	if !found {
-		return missingPlanNode(plan, args[0])
+		return missingPlanNode(plan, arguments[0])
 	}
 	if err := requireLibraryBuildKVM(runner); err != nil {
 		return err
@@ -283,7 +284,7 @@ func runBuild(ctx context.Context, arguments []string, libraryDirectory string, 
 		return filesystemFailure("library image build-input hook cannot be inspected", buildInputs, statErr)
 	}
 	localReference := node.Name + libraryLatestTag
-	if err := runner.Run(ctx, "library image build failed", *vmBinary, "--state-dir", *stateDirectory, "image", "build", "-t", localReference, buildDirectory); err != nil {
+	if err := runner.Run(ctx, "library image build failed", "vm", "image", "build", "-t", localReference, buildDirectory); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(output, localReference); err != nil {
@@ -360,10 +361,67 @@ func slug(name string) string {
 	return strings.ReplaceAll(strings.TrimPrefix(name, "library/"), "/", "--")
 }
 
+type libraryTreeNode struct {
+	children map[string]*libraryTreeNode
+	image    string
+}
+
+func writeLibraryTree(output io.Writer, plan Plan) error {
+	root := &libraryTreeNode{children: make(map[string]*libraryTreeNode)}
+	for _, image := range plan.Nodes {
+		directory := filepath.ToSlash(filepath.Dir(image.BuildDirectory))
+		current := root
+		for _, component := range strings.Split(directory, "/") {
+			child := current.children[component]
+			if child == nil {
+				child = &libraryTreeNode{children: make(map[string]*libraryTreeNode)}
+				current.children[component] = child
+			}
+			current = child
+		}
+		current.image = strings.TrimPrefix(image.Name, "library/")
+	}
+	if _, err := fmt.Fprintln(output, "library"); err != nil {
+		return err
+	}
+	return writeLibraryTreeChildren(output, root, "", "")
+}
+
+func writeLibraryTreeChildren(output io.Writer, parent *libraryTreeNode, prefix, path string) error {
+	names := make([]string, 0, len(parent.children))
+	for name := range parent.children {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for index, name := range names {
+		last := index == len(names)-1
+		connector, childPrefix := "├── ", prefix+"│   "
+		if last {
+			connector, childPrefix = "└── ", prefix+"    "
+		}
+		child := parent.children[name]
+		childPath := name
+		if path != "" {
+			childPath = path + "/" + name
+		}
+		label := name
+		if child.image != "" && child.image != name && child.image != childPath {
+			label += " (image: " + child.image + ")"
+		}
+		if _, err := fmt.Fprintln(output, prefix+connector+label); err != nil {
+			return err
+		}
+		if err := writeLibraryTreeChildren(output, child, childPrefix, childPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func usageError(cause error) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeInvalidInput, Summary: "library builder command is invalid",
-		Fields: []diagnostic.Field{{Label: "usage", Value: "library-builder [--library-dir <path>] [--max-layer <number>] plan|images|names|inputs <image>|node <image> <field>|matrix <layer>|build [options] <image>|resolve [options] <image>"}},
+		Fields: []diagnostic.Field{{Label: "usage", Value: "library-builder [--library-dir <path>] [--max-layer <number>] plan|images|names|tree|inputs <image>|node <image> <field>|matrix <layer>|build <image>|resolve [options] <image>"}},
 		Hint:   "correct the command arguments and retry", Cause: cause,
 	}
 }

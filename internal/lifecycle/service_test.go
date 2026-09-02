@@ -162,11 +162,12 @@ func TestLifecycleTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	backend := &fakeBackend{}
-	service := MachineService{transitions: transitionService{Store: store, Backend: backend}}
+	startedAt := time.Date(2026, time.September, 2, 18, 30, 0, 0, time.UTC)
+	service := MachineService{transitions: transitionService{Store: store, Backend: backend, Now: func() time.Time { return startedAt }}}
 	ctx := t.Context()
 
 	running, err := service.Start(ctx, "b")
-	if err != nil || running.State != domain.MachineRunning || running.Runtime == nil {
+	if err != nil || running.State != domain.MachineRunning || running.Runtime == nil || !running.Runtime.StartedAt.Equal(startedAt) {
 		t.Fatalf("Start = %#v, %v", running, err)
 	}
 	frozen, err := service.Freeze(ctx, "node")
