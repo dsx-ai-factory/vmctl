@@ -78,10 +78,10 @@ type NetworkLinkConfig struct {
 	Interface string `yaml:"interface"`
 }
 
-// stackdiff records the effect that changing a normalized VM field has on an
-// existing guest: none is orchestration-only, reconcile has field-specific
-// behavior, restart preserves the machine but recycles an active guest, and
-// recreate requires stack teardown.
+// VMConfig describes a VM declared by a stack. Its stackdiff tags record the
+// effect that changing each normalized field has on an existing guest: none is
+// orchestration-only, reconcile has field-specific behavior, restart preserves
+// the machine but recycles an active guest, and recreate requires stack teardown.
 type VMConfig struct {
 	Image        string                  `yaml:"-" stackdiff:"recreate"`
 	ImageBuild   *VMImageBuildConfig     `yaml:"-" stackdiff:"recreate"`
