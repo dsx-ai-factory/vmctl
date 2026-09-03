@@ -20,6 +20,12 @@ type Client interface {
 	Rebase(context.Context, RebaseRequest) error
 }
 
+// SharedInspector reads metadata from a disk that may be open by a running VM.
+// Implementations must not obtain write access or mutate the disk.
+type SharedInspector interface {
+	InspectShared(context.Context, string) (Info, error)
+}
+
 type OverlayRequest struct {
 	BackingPath   string
 	BackingFormat string

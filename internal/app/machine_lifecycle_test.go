@@ -38,6 +38,39 @@ func TestMachineStopAllowsSoftwareEmulatedShutdown(t *testing.T) {
 	}
 }
 
+func TestMachineListObservesDisksOnlyWhenRequested(t *testing.T) {
+	machine := domain.Machine{ID: "machine-id", Name: "node", DiskPath: "/machines/node/disk.qcow2"}
+	diskless := domain.Machine{ID: "diskless-id", Name: "pxe-node"}
+	observations := 0
+	service := NewMachineService(MachineServiceConfig{
+		ListResolved: func(context.Context) ([]domain.Machine, error) {
+			return []domain.Machine{machine, diskless}, nil
+		},
+		ObserveDisk: func(_ context.Context, received domain.Machine) (domain.MachineDisk, error) {
+			observations++
+			if received.ID != machine.ID {
+				t.Fatalf("observed machine = %#v, want %#v", received, machine)
+			}
+			return domain.MachineDisk{AllocatedSizeBytes: 3 << 30, VirtualSizeBytes: 220 << 30}, nil
+		},
+	})
+
+	withoutDisk, err := service.List(t.Context(), ListMachinesRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observations != 0 || withoutDisk.Machines[0].Disk != nil {
+		t.Fatalf("default list observed disks: calls=%d response=%#v", observations, withoutDisk)
+	}
+	withDisk, err := service.List(t.Context(), ListMachinesRequest{ObserveDisks: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if observations != 1 || withDisk.Machines[0].Disk == nil || withDisk.Machines[0].Disk.AllocatedSizeBytes != 3<<30 || withDisk.Machines[0].Disk.VirtualSizeBytes != 220<<30 || withDisk.Machines[1].Disk != nil {
+		t.Fatalf("disk list observation: calls=%d response=%#v", observations, withDisk)
+	}
+}
+
 func TestMachineStartOwnsReconciliationAndStartOptions(t *testing.T) {
 	var actions []string
 	service := NewMachineService(MachineServiceConfig{

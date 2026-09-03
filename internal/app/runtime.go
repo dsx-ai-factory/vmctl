@@ -126,6 +126,7 @@ type RuntimeDependencies struct {
 	Console            backend.ConsoleOpener
 	InteractiveConsole backend.ConsoleConnector
 	Disk               lifecycle.MachineDisk
+	ObserveDisk        ObserveMachineDisk
 	Network            NetworkRuntimeFactory
 	Reconciler         ReconcilerFactory
 	Readiness          ReadinessFactory
@@ -235,6 +236,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			},
 			CreateResolved:             resourceService.Create,
 			ListResolved:               store.List,
+			ObserveDisk:                dependencies.ObserveDisk,
 			CloneResolved:              resourceService.Clone,
 			StartResolved:              resourceService.Start,
 			StopResolved:               resourceService.Stop,
