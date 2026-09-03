@@ -61,6 +61,7 @@ write_stack() {
 
 host_capacity() {
   local machine_list=$1
+  local header=${machine_list%%$'\n'*}
   local host_cpus mem_total_mib mem_available_mib disk_available_mib
   local capacity active_cpus active_memory_mib target_active target_cpus target_memory_mib
   local prospective_cpus prospective_memory_mib memory_limit_mib reserve_mib
@@ -82,10 +83,13 @@ host_capacity() {
   positive_integer "$mem_total_mib" || fail 'host memory capacity could not be determined'
   nonnegative_integer "$mem_available_mib" || fail 'host available memory could not be determined'
   nonnegative_integer "$disk_available_mib" || fail 'host disk capacity could not be determined'
+  [[ $header == *CPUS*MEMORY* ]] || fail 'machine list resource columns could not be determined'
 
   if ! capacity=$(awk -v target="$name" '
       NR == 1 { next }
       {
+        # Status text has variable width; resources and network data have
+        # stable positions when counted from the right edge of the row.
         memory = $(NF - 2)
         sub(/MiB$/, "", memory)
         cpu = $(NF - 3)
