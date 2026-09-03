@@ -26,6 +26,10 @@ type Store interface {
 	ResolveNetwork(context.Context, string) (domain.Network, error)
 	List(context.Context) ([]domain.Machine, error)
 	ListNetworks(context.Context) ([]domain.Network, error)
+	ListStackRegistrations(context.Context) ([]domain.StackRegistration, error)
+	StackRegistration(context.Context, string) (domain.StackRegistration, error)
+	UpsertStackRegistration(context.Context, domain.StackRegistration) error
+	RemoveStackRegistration(context.Context, string) error
 	ListNetworkLinks(context.Context) ([]domain.NetworkLink, error)
 	NetworkLink(context.Context, string) (domain.NetworkLink, error)
 	ListNetworkPairs(context.Context) ([]domain.NetworkPair, error)
@@ -127,9 +131,11 @@ func (e *GuestRestartRequiredError) Error() string {
 }
 
 type DownOptions struct {
-	Force         bool
-	RemoveOrphans bool
-	Source        string
+	Force           bool
+	RemoveOrphans   bool
+	Source          string
+	RegisteredStack string
+	machineOrder    []string
 }
 
 type Result struct {
@@ -348,10 +354,14 @@ func (s StackService) validateNetworkDependencies(ctx context.Context, ownedMach
 	return nil
 }
 
-func orderedOwnedMachines(config Config, owned map[string]domain.Machine) ([]domain.Machine, error) {
-	order, err := config.VMOrder()
-	if err != nil {
-		return nil, err
+func orderedOwnedMachines(config Config, owned map[string]domain.Machine, savedOrder []string) ([]domain.Machine, error) {
+	order := append([]string(nil), savedOrder...)
+	if len(order) == 0 {
+		var err error
+		order, err = config.VMOrder()
+		if err != nil {
+			return nil, err
+		}
 	}
 	result := make([]domain.Machine, 0, len(owned))
 	used := make(map[string]bool, len(owned))
@@ -421,7 +431,7 @@ func adoptionError(resource, name, owner, requestedStack string) error {
 	if owner == "" {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot adopt an existing " + resource, Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "existing owner", Value: "unmanaged"}, {Label: "requested stack", Value: requestedStack}}, Hint: "rename or destroy the existing " + resource}
 	}
-	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot adopt a resource owned by another stack", Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "existing stack", Value: owner}, {Label: "requested stack", Value: requestedStack}}, Hint: "use the owning stack file to remove or rename the existing resource"}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "stack cannot adopt a resource owned by another stack", Fields: []diagnostic.Field{{Label: resource, Value: name}, {Label: "existing stack", Value: owner}, {Label: "requested stack", Value: requestedStack}}, Hint: fmt.Sprintf("use 'vm stack inspect %q' to find and manage the owning stack", owner)}
 }
 
 func networkChanged(existing domain.Network, requestedMTU int) error {
@@ -482,7 +492,7 @@ func stackMachineNotFound(stackName, machine string) error {
 }
 
 func machineOwnershipError(machine, requested, existing string) error {
-	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine is owned by another stack", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "requested stack", Value: requested}, {Label: "existing stack", Value: existing}}, Hint: "use the owning stack file to manage the machine"}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine is owned by another stack", Fields: []diagnostic.Field{{Label: "machine", Value: machine}, {Label: "requested stack", Value: requested}, {Label: "existing stack", Value: existing}}, Hint: fmt.Sprintf("use 'vm stack inspect %q' to find and manage the owning stack", existing)}
 }
 
 func networkPairDependency(stateDir, network, pairID string) error {

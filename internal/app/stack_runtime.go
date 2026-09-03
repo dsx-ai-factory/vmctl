@@ -115,11 +115,13 @@ func (r *stackRuntime) stackNetworkLinkError(err error, value domain.Network, ex
 		if options.Force {
 			arguments = append(arguments, "--force")
 		}
-		if options.RemoveOrphans {
+		if options.RemoveOrphans && options.RegisteredStack == "" {
 			arguments = append(arguments, "--remove-orphans")
 		}
 	}
-	if options.Source != "" {
+	if options.RegisteredStack != "" {
+		arguments = append(arguments, options.RegisteredStack)
+	} else if options.Source != "" {
 		arguments = append(arguments, "-f", options.Source)
 	}
 	retry, executableErr := privilegedStackCommand(r.config.Store.Dir(), arguments...)
@@ -293,10 +295,14 @@ func (r *stackRuntime) DestroyNetwork(ctx context.Context, value domain.Network,
 		if options.Force {
 			arguments = append(arguments, "--force")
 		}
-		if options.RemoveOrphans {
+		if options.RemoveOrphans && options.RegisteredStack == "" {
 			arguments = append(arguments, "--remove-orphans")
 		}
-		arguments = append(arguments, "-f", options.Source)
+		if options.RegisteredStack != "" {
+			arguments = append(arguments, options.RegisteredStack)
+		} else if options.Source != "" {
+			arguments = append(arguments, "-f", options.Source)
+		}
 		retry, executableErr := privilegedStackCommand(r.config.Store.Dir(), arguments...)
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "host privileges are required to delete the stack network", Fields: []diagnostic.Field{{Label: "network", Value: cleanup.Network.Name}, {Label: "required capability", Value: privilege.RequiredCapability()}, {Label: "recovery", Value: "the network record was restored"}}, Hint: fmt.Sprintf("retry stack destruction with '%s'", retry), Cause: err, Related: []error{executableErr}}
 	}

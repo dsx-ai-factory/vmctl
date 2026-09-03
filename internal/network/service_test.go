@@ -78,7 +78,7 @@ func TestNetworkServiceRejectsDirectDestructionOfStackNetwork(t *testing.T) {
 	if err == nil {
 		t.Fatal("Destroy() unexpectedly succeeded")
 	}
-	const want = "network is managed by a stack\n  network: private\n  stack: examples/demo/vm.yaml\n  hint: use 'vm stack down -f <path>' with the owning stack file"
+	const want = "network is managed by a stack\n  network: private\n  stack: examples/demo/vm.yaml\n  hint: use 'vm stack rm \"examples/demo/vm.yaml\"' to destroy the owning stack"
 	if got := err.Error(); got != want {
 		t.Fatalf("error = %q, want %q", got, want)
 	}

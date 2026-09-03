@@ -530,8 +530,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 29\n" +
-		"  supported version: 28\n" +
+		"  database version: 30\n" +
+		"  supported version: 29\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -551,7 +551,7 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if version != latestSchemaVersion {
 		t.Fatalf("migration version = %d, want %d", version, latestSchemaVersion)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings", "stack_registrations"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)

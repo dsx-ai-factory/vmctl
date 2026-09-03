@@ -5,6 +5,7 @@ package stack
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -29,12 +30,13 @@ import (
 )
 
 type Config struct {
-	Version  string                   `yaml:"version"`
-	Name     string                   `yaml:"name,omitempty"`
-	Images   map[string]ImageConfig   `yaml:"images,omitempty"`
-	Networks map[string]NetworkConfig `yaml:"networks,omitempty"`
-	VMs      map[string]VMConfig      `yaml:"vms,omitempty"`
-	Source   string                   `yaml:"-"`
+	Version      string                   `yaml:"version"`
+	Name         string                   `yaml:"name,omitempty"`
+	Images       map[string]ImageConfig   `yaml:"images,omitempty"`
+	Networks     map[string]NetworkConfig `yaml:"networks,omitempty"`
+	VMs          map[string]VMConfig      `yaml:"vms,omitempty"`
+	Source       string                   `yaml:"-"`
+	SourceDigest string                   `yaml:"-"`
 }
 
 const (
@@ -360,6 +362,7 @@ func decode(abs string, data []byte) (Config, error) {
 		return Config{}, err
 	}
 	config.Source = abs
+	config.SourceDigest = ManifestDigest(data)
 	base := filepath.Dir(abs)
 	if config.Name == "" {
 		config.Name = filepath.Base(base)
@@ -441,6 +444,12 @@ func decode(abs string, data []byte) (Config, error) {
 		return Config{}, err
 	}
 	return config, nil
+}
+
+// ManifestDigest returns the stable content identity recorded for an accepted
+// stack manifest.
+func ManifestDigest(data []byte) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(data))
 }
 
 func declaredStackVersion(document *yaml.Node) (string, bool, error) {

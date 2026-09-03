@@ -193,7 +193,7 @@ func TestNetworkLinkOwnedLifecyclePreservesStackOwnership(t *testing.T) {
 	if _, err := service.Create(t.Context(), network, "admin0"); err == nil || err.Error() != "network link is owned by another workflow\n  network: provisioning\n  saved owner: demo\n  requested owner: imperative\n  hint: remove the existing link with its owning workflow before retrying" {
 		t.Fatalf("imperative adoption error = %q", err)
 	}
-	if _, err := service.Remove(t.Context(), network.ID); err == nil || err.Error() != "network link is managed by a stack\n  network: provisioning\n  stack: demo\n  hint: use 'vm stack down -f <path>' with the owning stack file" {
+	if _, err := service.Remove(t.Context(), network.ID); err == nil || err.Error() != "network link is managed by a stack\n  network: provisioning\n  stack: demo\n  hint: use 'vm stack rm \"demo\"' to destroy the owning stack" {
 		t.Fatalf("imperative removal error = %q", err)
 	}
 	if _, err := service.RemoveOwned(t.Context(), network.ID, "other"); err == nil || err.Error() != "network link is owned by another workflow\n  network: provisioning\n  saved owner: demo\n  requested owner: other\n  hint: remove the existing link with its owning workflow before retrying" {

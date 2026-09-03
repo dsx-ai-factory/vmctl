@@ -167,7 +167,7 @@ func TestMachineServiceDestructionRequiresExplicitStackPolicy(t *testing.T) {
 	want := "machine is managed by a stack\n" +
 		"  machine: node\n" +
 		"  stack: lab\n" +
-		"  hint: use 'vm stack down -f <path>' with the owning stack file"
+		"  hint: use 'vm stack rm \"lab\"' to destroy the owning stack"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Destroy error = %q, want %q", err, want)
 	}

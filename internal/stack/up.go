@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
@@ -166,6 +167,17 @@ func (s StackService) Up(ctx context.Context, config Config, targets UpTargets, 
 		if err := s.Runtime.PreflightNetworkLink(ctx, link.Network, link.Interface, config.Name, config.Source); err != nil {
 			return Result{}, err
 		}
+	}
+	registeredAt := s.Now
+	if registeredAt == nil {
+		registeredAt = time.Now
+	}
+	registrationTime := registeredAt().UTC()
+	if err := s.Store.UpsertStackRegistration(ctx, domain.StackRegistration{
+		Name: config.Name, Source: config.Source, SourceDigest: config.SourceDigest,
+		MachineOrder: append([]string(nil), order...), CreatedAt: registrationTime, UpdatedAt: registrationTime,
+	}); err != nil {
+		return Result{}, err
 	}
 
 	result := Result{}

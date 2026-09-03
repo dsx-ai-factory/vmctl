@@ -378,6 +378,13 @@ Omitting a previously owned resource from a later file does not prune it.
 owned resources as orphans, and retains external resources and images.
 `stack down --remove-orphans` also removes omitted owned machines and networks.
 
+An accepted `stack up` records the absolute manifest path, its content digest,
+and VM dependency order in the selected state directory without changing the
+YAML schema. `stack list` and `stack inspect <name>` expose that registration.
+`stack down <name>` and its equivalent `stack rm <name>` destroy the complete
+owned resource set without reopening the manifest, so teardown still works
+after the file moves or is deleted.
+
 This ownership behavior is shared by formats 0.1, 0.2, and 0.3 because the meaning of a stack
 file includes both its desired resources and the deliberate absence of
 implicit pruning.

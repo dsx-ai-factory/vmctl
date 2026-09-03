@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -20,6 +21,7 @@ import (
 
 type stackOptions struct {
 	file          string
+	fileSet       bool
 	buildImages   bool
 	force         bool
 	removeOrphans bool
@@ -30,31 +32,66 @@ type stackOptions struct {
 
 func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) int {
 	if len(args) == 0 {
-		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|up|ps|stop|down> [-f vm.yaml]"}}, Hint: "run 'vm help' to see available commands"})
+		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "stack command is required", Fields: []diagnostic.Field{{Label: "usage", Value: "vm stack <validate|config|build|up|list|inspect|ps|stop|down|rm>"}}, Hint: "run 'vm help' to see available commands"})
 	}
 	command := args[0]
 	switch command {
-	case "validate", "config", "build", "up", "ps", "stop", "down":
+	case "validate", "config", "build", "up", "list", "inspect", "ps", "stop", "down", "rm":
 	default:
 		return c.usageFail(&diagnostic.Error{
 			Code:    diagnostic.CodeInvalidInput,
 			Summary: fmt.Sprintf("unknown stack command %q", command),
 			Fields: []diagnostic.Field{{
 				Label: "expected",
-				Value: "validate, config, build, up, ps, stop, or down",
+				Value: "validate, config, build, up, list, inspect, ps, stop, down, or rm",
 			}},
 			Hint: "run 'vm help'",
 		})
 	}
 	positionals := args[1:]
-	if command != "build" && command != "stop" && len(positionals) != 0 {
-		return c.usageFail(unexpectedArguments("vm stack "+command, positionals, "vm stack "+command+" [-f vm.yaml]"))
+	switch command {
+	case "build", "stop":
+	case "inspect", "rm":
+		if len(positionals) == 0 {
+			return c.usageFail(requiredInput("stack", "vm stack "+command, "vm stack "+command+" <stack>"))
+		}
+		if len(positionals) > 1 {
+			return c.usageFail(unexpectedArguments("vm stack "+command, positionals[1:], "vm stack "+command+" <stack>"))
+		}
+	case "down":
+		if len(positionals) > 1 {
+			return c.usageFail(unexpectedArguments("vm stack down", positionals[1:], "vm stack down [-f vm.yaml] [stack]"))
+		}
+	default:
+		if len(positionals) != 0 {
+			return c.usageFail(unexpectedArguments("vm stack "+command, positionals, "vm stack "+command+" [-f vm.yaml]"))
+		}
+	}
+	manifestIndependent := command == "list" || command == "inspect" || command == "rm" || command == "down" && len(positionals) == 1
+	if manifestIndependent && options.fileSet {
+		return c.usageFail(&diagnostic.Error{
+			Code: diagnostic.CodeInvalidInput, Summary: "stack manifest option is not accepted with a stack name",
+			Fields: []diagnostic.Field{{Label: "command", Value: "vm stack " + command}, {Label: "option", Value: "--file"}},
+			Hint:   "remove '-f'; use the stack name recorded in the selected state directory",
+		})
 	}
 	if command == "ps" && options.quiet && !options.checkHealth {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "option requires another option", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "option", Value: "--quiet"}, {Label: "required option", Value: "--check"}}})
 	}
 	if command == "ps" && options.checkTimeout <= 0 {
 		return c.usageFail(&diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "timeout must be greater than zero", Fields: []diagnostic.Field{{Label: "command", Value: "vm stack ps"}, {Label: "received timeout", Value: options.checkTimeout.String()}}})
+	}
+	switch command {
+	case "list":
+		return c.stackList(ctx)
+	case "inspect":
+		return c.stackInspect(ctx, positionals[0])
+	case "rm":
+		return c.stackDownRegistered(ctx, positionals[0], options.force)
+	case "down":
+		if len(positionals) == 1 {
+			return c.stackDownRegistered(ctx, positionals[0], options.force)
+		}
 	}
 	config, err := vmstack.Load(options.file)
 	if err != nil {
@@ -86,6 +123,123 @@ func (c *CLI) stack(ctx context.Context, args []string, options stackOptions) in
 		return c.stackDown(ctx, config, options.force, options.removeOrphans)
 	}
 	return 2
+}
+
+func (c *CLI) stackList(ctx context.Context) int {
+	service := c.stackApplicationService()
+	if service.ListDeployments == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack list capability is unavailable"})
+	}
+	response, err := service.ListDeployments(ctx, app.StackCatalogRequest{})
+	if err != nil {
+		return c.fail(err)
+	}
+	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+	c.printTable(w, "NAME\tMANIFEST\tSTATUS\tVMS\tNETWORKS")
+	for _, deployment := range response.Stacks {
+		source := deployment.Registration.Source
+		if source == "" {
+			source = "-"
+		}
+		c.printTablef(w, "%s\t%s\t%s\t%d\t%d\n", oneLine(deployment.Registration.Name), oneLine(source),
+			c.stackManifestStatus(deployment), len(deployment.Machines), len(deployment.Networks))
+	}
+	if err := w.Flush(); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) stackInspect(ctx context.Context, name string) int {
+	service := c.stackApplicationService()
+	if service.Inspect == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "stack inspect capability is unavailable"})
+	}
+	response, err := service.Inspect(ctx, app.StackTargetRequest{Name: name})
+	if err != nil {
+		return c.fail(err)
+	}
+	deployment := response.Stack
+	source := deployment.Registration.Source
+	if source == "" {
+		source = "-"
+	}
+	machines := make([]string, 0, len(deployment.Machines))
+	for _, machine := range deployment.Machines {
+		machines = append(machines, oneLine(machine.Name))
+	}
+	networks := make([]string, 0, len(deployment.Networks))
+	for _, network := range deployment.Networks {
+		networks = append(networks, oneLine(network.Name))
+	}
+	if len(machines) == 0 {
+		machines = append(machines, "-")
+	}
+	if len(networks) == 0 {
+		networks = append(networks, "-")
+	}
+	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
+	c.printTablef(w, "NAME\t%s\nMANIFEST\t%s\nSTATUS\t%s\nMACHINES\t%s\nNETWORKS\t%s\n",
+		oneLine(deployment.Registration.Name), oneLine(source), c.stackManifestStatus(deployment), strings.Join(machines, ", "), strings.Join(networks, ", "))
+	if err := w.Flush(); err != nil {
+		return c.fail(err)
+	}
+	return 0
+}
+
+func (c *CLI) stackManifestStatus(deployment vmstack.Deployment) string {
+	status, err := inspectStackManifestStatus(deployment)
+	if err != nil {
+		detail := strings.ReplaceAll(err.Error(), "\n", "\n  ")
+		c.printStderrf("warning: %s\n", detail)
+	}
+	return status
+}
+
+func inspectStackManifestStatus(deployment vmstack.Deployment) (string, error) {
+	if !deployment.Registered {
+		return "unregistered", nil
+	}
+	registration := deployment.Registration
+	if registration.Source == "" || registration.SourceDigest == "" {
+		return "unknown", nil
+	}
+	data, err := os.ReadFile(registration.Source) // #nosec G304 -- inspecting the recorded user-selected manifest is intentional
+	if err != nil {
+		status := "unavailable"
+		code := diagnostic.CodeUnavailable
+		summary := "recorded stack manifest cannot be read"
+		if errors.Is(err, os.ErrNotExist) {
+			status = "missing"
+			code = diagnostic.CodeNotFound
+			summary = "recorded stack manifest is missing"
+		}
+		return status, &diagnostic.Error{
+			Code: code, Summary: summary,
+			Fields: []diagnostic.Field{{Label: "stack", Value: registration.Name}, {Label: "recorded path", Value: registration.Source}},
+			Hint:   fmt.Sprintf("restore access to the manifest or remove the stack with 'vm stack rm %q'", registration.Name),
+			Cause:  err,
+		}
+	}
+	if vmstack.ManifestDigest(data) != registration.SourceDigest {
+		return "changed", nil
+	}
+	return "current", nil
+}
+
+func (c *CLI) stackDownRegistered(ctx context.Context, name string, force bool) int {
+	service := c.stackApplicationService()
+	if service.DownRegistered == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "named stack destruction capability is unavailable"})
+	}
+	response, err := service.DownRegistered(ctx, app.StackTargetRequest{Name: name, Force: force})
+	if err != nil {
+		return c.fail(err)
+	}
+	for _, id := range response.Result.ResourceIDs {
+		c.printStdout(id)
+	}
+	return 0
 }
 
 func (c *CLI) stackBuild(ctx context.Context, config vmstack.Config, selected []string) int {

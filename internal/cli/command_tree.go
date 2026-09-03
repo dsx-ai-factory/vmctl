@@ -180,7 +180,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 		return commandLeaf(name, usage, argsUsage, func(ctx context.Context, command *urfavecli.Command) int {
 			args := append([]string{name}, command.Args().Slice()...)
 			return c.stack(ctx, args, stackOptions{
-				file: command.String("f"), buildImages: command.Bool("build"), force: command.Bool("force"),
+				file: command.String("f"), fileSet: command.IsSet("f"), buildImages: command.Bool("build"), force: command.Bool("force"),
 				removeOrphans: command.Bool("remove-orphans"),
 				checkHealth:   command.Bool("check"), quiet: command.Bool("quiet"), checkTimeout: command.Duration("timeout"),
 			})
@@ -201,13 +201,17 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			c.daemonActions(stackLeaf("up", "create and start a stack", "",
 				boolOption("build", "rebuild all stack images"),
 				boolOption("force", "skip confirmation and force-stop guests requiring network reconciliation"))),
+			c.daemonActions(stackLeaf("list", "list known stacks", "")),
+			c.daemonActions(stackLeaf("inspect", "inspect a known stack", "<stack>")),
 			c.daemonActions(stackLeaf("ps", "list stack machines", "",
 				boolOption("check", "actively check VM health probes"), boolOption("quiet", "print stable name and health fields only", "q"),
 				durationOption("timeout", 2*time.Minute, "overall health-check deadline"))),
 			c.daemonActions(stackLeaf("stop", "stop stack machines", "[machine...]")),
-			c.daemonActions(stackLeaf("down", "destroy a stack", "",
+			c.daemonActions(stackLeaf("down", "destroy a stack", "[stack]",
 				boolOption("force", "force immediate termination of running VMs"),
 				boolOption("remove-orphans", "also destroy stack-owned resources absent from the file"))),
+			c.daemonActions(stackLeaf("rm", "destroy a stack by name", "<stack>",
+				boolOption("force", "force immediate termination of running VMs"))),
 		},
 	}
 }
