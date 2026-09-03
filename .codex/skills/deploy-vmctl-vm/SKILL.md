@@ -34,23 +34,61 @@ Run from this skill directory, or use absolute paths:
 scripts/deploy.sh up \
   --client /absolute/path/to/matching/vm \
   --state-dir /absolute/path/to/host-daemon-state \
-  --name agent-vmctl-nested
+  --name agent-vmctl-nested \
+  --cpus 8 \
+  --memory-mib 16384
 ```
 
 The launcher requires `library/vmctl-dev:latest` in the host daemon's image
 catalog. If it is absent, stop and report that the image must be built or pulled;
 never build the repository recipe on the development host. The image uses a
-220 GiB virtual disk so the root filesystem reliably has at least 200 GiB. The
-launcher starts it with KVM, host CPU passthrough, 8 vCPUs, 16 GiB RAM, egress,
-and readiness waiting enabled. Never change `wait_ready` to false to bypass a
-failure. Inspect the config drive, cloud-init datasource, and readiness service
-instead.
+220 GiB virtual disk so the root filesystem reliably has at least 200 GiB.
+Image construction uses 4 vCPUs and 8 GiB RAM; those builder resources are
+independent of the outer VM's runtime resources. The launcher defaults the
+outer VM to 8 vCPUs and 16 GiB RAM, but agents must select explicit `--cpus`
+and `--memory-mib` values for the intended nested workload. It starts the VM
+with KVM, host CPU passthrough, egress, and readiness waiting enabled. Never
+change `wait_ready` to false to bypass a failure. Inspect the config drive,
+cloud-init datasource, and readiness service instead.
 
 The launcher verifies Ubuntu 26.04, at least 200 GiB in the root filesystem,
 the installed Go, `just`, `ripgrep`, and `vm` tools, the baked doctor-success
 marker, a fresh successful `vm doctor`, `/dev/kvm`, `/dev/vhost-vsock`, and
 nested-virtualization CPU flags. Stop if those checks fail; do not fall back to
 TCG.
+
+### Size the outer VM
+
+Count every inner VM that may run concurrently. Set outer memory to the sum of
+their `memory_mib` values plus the larger of 8 GiB or 25 percent of that sum.
+The margin belongs to the outer OS, Codex, builds, QEMU overhead, and filesystem
+cache. Do not count swap as workload capacity; sustained swap use means that the
+outer VM is undersized.
+
+Set outer CPUs to the concurrent inner-vCPU demand plus at least two CPUs for
+Codex and build work. CPU oversubscription can be reasonable for mostly idle
+guests, but reduce parallelism or run the heavy sessions sequentially when the
+inner VMs are continuously busy.
+
+Across all running VMs in the selected host daemon, keep configured memory
+below 70 percent of host physical memory and configured vCPUs below about 75
+percent of host logical CPUs. Stop unused outer VMs before a memory-heavy
+acceptance run. The launcher serializes concurrent admission checks, prints the
+resulting resource plan, and refuses a new start when any of these conditions
+is true:
+
+- configured running-VM memory plus the request exceeds 70 percent of host
+  physical memory;
+- available host memory cannot fit the request and the host reserve;
+- the host filesystem containing the state directory has less than 50 GiB
+  available.
+
+CPU oversubscription emits a warning because it affects latency rather than
+making allocation intrinsically unsafe. `--allow-resource-pressure` bypasses
+the memory and disk refusal only when a deliberate exceptional test requires
+it; it does not add capacity. If a running VM with the requested name has
+different CPU or memory values, run `deploy.sh down` before recreating it with
+the new allocation.
 
 ## Put the checkout inside the VM
 
@@ -115,6 +153,44 @@ through the supported CLIs. Do not access either catalog's QCOW files directly:
 
 Never invoke Packer, QEMU, `qemu-img`, or another underlying tool directly.
 If `vm` cannot perform the operation, report that limitation.
+
+## Diagnose an unresponsive or frozen VM
+
+An unresponsive guest is not necessarily a CPU deadlock. Check host pressure
+first with read-only commands:
+
+```sh
+free -h
+df -hT /absolute/path/to/host-daemon-state
+/absolute/path/to/matching/vm \
+  --state-dir /absolute/path/to/host-daemon-state ps
+/absolute/path/to/matching/vm \
+  --state-dir /absolute/path/to/host-daemon-state inspect agent-vmctl-nested
+```
+
+Then inspect the outer VM without bypassing the supported CLI:
+
+```sh
+/absolute/path/to/matching/vm \
+  --state-dir /absolute/path/to/host-daemon-state \
+  shell agent-vmctl-nested -- free -h
+/absolute/path/to/matching/vm \
+  --state-dir /absolute/path/to/host-daemon-state \
+  shell agent-vmctl-nested -- df -hT /
+```
+
+High swap use with little available memory indicates outer-VM thrashing; stop
+other workloads or recreate the outer VM with enough headroom. A full host
+filesystem is a separate pause cause: QEMU's default `werror=enospc` policy
+pauses a guest when its writable disk cannot grow. The 220 GiB QCOW disk is
+sparse, so its virtual size does not reserve 220 GiB of physical host space.
+
+Do not repeatedly unpause or restart a VM while the backing filesystem remains
+full, and never remove an active machine disk to make space. Free unrelated,
+recoverable host space first. If the supported lifecycle still reports the VM
+as running but it remains unresponsive after an ENOSPC event, report the
+runtime-observation limitation instead of connecting to QMP or invoking QEMU
+directly. Use only supported `vm` lifecycle commands for recovery.
 
 ## Clean up
 

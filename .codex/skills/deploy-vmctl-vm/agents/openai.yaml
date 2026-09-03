@@ -4,4 +4,4 @@
 interface:
   display_name: "Deploy vmctl VM"
   short_description: "Launch the ready vmctl development image"
-  default_prompt: "Use $deploy-vmctl-vm to launch library/vmctl-dev as a 200 GiB nested-KVM test host."
+  default_prompt: "Use $deploy-vmctl-vm to size and launch library/vmctl-dev as a 200 GiB nested-KVM test host without exhausting host resources."
