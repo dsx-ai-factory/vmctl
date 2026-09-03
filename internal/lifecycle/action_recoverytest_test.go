@@ -10,10 +10,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/backend"
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
 	qemudry "github.com/nvidia-dev/vmctl/internal/clients/qemu/dryrun"
@@ -21,6 +24,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/recoverymatrix"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
@@ -296,6 +300,160 @@ func startRecoveryMachine(t *testing.T, fixture startRecoveryFixture) {
 	t.Helper()
 	if _, err := fixture.service.Start(t.Context(), recoveryMachineID); err != nil {
 		t.Fatal(err)
+	}
+}
+
+type restartReconcileBackend struct {
+	startEntered chan struct{}
+	releaseStart chan struct{}
+	releaseOnce  sync.Once
+	kills        atomic.Int32
+}
+
+func (b *restartReconcileBackend) PrepareStart(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
+	return &domain.Runtime{
+		Generation: "replacement-generation", Phase: domain.RuntimePrepared,
+		PIDFile: "/runtime/replacement/qemu.pid", QMPPath: "/runtime/replacement/qmp.sock",
+	}, nil
+}
+
+func (b *restartReconcileBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
+	close(b.startEntered)
+	<-b.releaseStart
+	return &domain.Runtime{
+		Generation: "replacement-generation", Phase: domain.RuntimeRunning,
+		PIDFile: "/runtime/replacement/qemu.pid", QMPPath: "/runtime/replacement/qmp.sock",
+		PID: 4242, ProcessStartTime: 73, HostBootID: "host-boot",
+	}, nil
+}
+
+func (*restartReconcileBackend) Stop(context.Context, domain.Machine) error { return nil }
+
+func (b *restartReconcileBackend) Kill(context.Context, domain.Machine) error {
+	b.kills.Add(1)
+	return nil
+}
+
+func (*restartReconcileBackend) Freeze(context.Context, domain.Machine) error { return nil }
+
+func (*restartReconcileBackend) Unfreeze(context.Context, domain.Machine) error { return nil }
+
+func (b *restartReconcileBackend) release() {
+	b.releaseOnce.Do(func() { close(b.releaseStart) })
+}
+
+type replacementRuntimeObserver struct{ kills atomic.Int32 }
+
+func (o *replacementRuntimeObserver) Alive(context.Context, domain.Machine) (bool, error) {
+	return true, nil
+}
+
+func (o *replacementRuntimeObserver) RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error) {
+	return domain.ProcessIdentity{PID: 4242, StartTime: 73, HostBootID: "host-boot"}, true, nil
+}
+
+func (o *replacementRuntimeObserver) Kill(context.Context, domain.Machine) error {
+	o.kills.Add(1)
+	return nil
+}
+
+func TestForcedRestartSurvivesQueuedRuntimeReconciliationAcrossStores(t *testing.T) {
+	directory := t.TempDir()
+	restartStore := state.MustNew(directory)
+	const concurrentReconciliations = 8
+	reconcileStores := make([]*state.Store, concurrentReconciliations)
+	for index := range reconcileStores {
+		reconcileStores[index] = state.MustNew(directory)
+	}
+	t.Cleanup(func() {
+		closeErrors := []error{restartStore.Close()}
+		for _, store := range reconcileStores {
+			closeErrors = append(closeErrors, store.Close())
+		}
+		if err := errors.Join(closeErrors...); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{
+		ID: recoveryMachineID, Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			Generation: "original-generation", Phase: domain.RuntimeRunning,
+			PIDFile: "/runtime/original/qemu.pid", QMPPath: "/runtime/original/qmp.sock",
+			PID: 4141, ProcessStartTime: 72, HostBootID: "host-boot",
+		},
+	}
+	if err := restartStore.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &restartReconcileBackend{startEntered: make(chan struct{}), releaseStart: make(chan struct{})}
+	defer runtime.release()
+	service := NewMachineService(restartStore, nil, runtime, nil)
+	restartDone := make(chan error, 1)
+	go func() {
+		_, err := service.Restart(t.Context(), machine.ID, true)
+		restartDone <- err
+	}()
+	select {
+	case <-runtime.startEntered:
+	case <-time.After(time.Second):
+		t.Fatal("forced restart did not reach the replacement runtime launch")
+	}
+
+	pending, err := reconcileStores[0].Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.State != domain.MachineStopped || pending.Runtime == nil || pending.Runtime.Phase != domain.RuntimeLaunching {
+		t.Fatalf("machine while replacement launch is blocked = %#v, want stopped with launching runtime", pending)
+	}
+
+	observer := &replacementRuntimeObserver{}
+	reconcileDone := make(chan error, concurrentReconciliations)
+	for _, store := range reconcileStores {
+		go func() {
+			reconcileDone <- reconcile.New(store, nil, observer).Reconcile(t.Context())
+		}()
+	}
+	for range concurrentReconciliations {
+		select {
+		case err := <-reconcileDone:
+			t.Fatalf("reconciliation completed before the forced restart released its machine claim: %v", err)
+		case <-time.After(75 * time.Millisecond):
+		}
+	}
+
+	runtime.release()
+	select {
+	case err := <-restartDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("forced restart did not finish")
+	}
+	for range concurrentReconciliations {
+		select {
+		case err := <-reconcileDone:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("queued reconciliation did not finish")
+		}
+	}
+
+	stored, err := restartStore.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.MachineRunning || stored.Runtime == nil || stored.Runtime.Generation != "replacement-generation" {
+		t.Fatalf("machine after forced restart and queued reconciliation = %#v, want running replacement runtime", stored)
+	}
+	if got := runtime.kills.Load(); got != 1 {
+		t.Fatalf("lifecycle runtime kills = %d, want only the forced stop of the original runtime", got)
+	}
+	if got := observer.kills.Load(); got != 0 {
+		t.Fatalf("reconciliation killed the replacement runtime %d times", got)
 	}
 }
 
