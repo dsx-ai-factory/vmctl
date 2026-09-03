@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 name: deploy-vmctl-vm
-description: Deploy and clean up the disposable library/vmctl-dev outer VM used to test this vmctl checkout with real nested KVM. Use for agent-run image builds, VM lifecycle tests, stack tests, library acceptance, or any other validation that must exercise build/bin/vm inside a VM launched by the host daemon. The library image has a doctor-verified current vm build, Go, just, ripgrep, complete image-build dependencies, and at least 200 GiB of root space.
+description: Deploy and clean up the disposable library/vmctl-dev outer VM used to test checkout-built vmctl itself with real nested KVM. Use when a feature test may restart or replace the daemon under test, changes setup or state migration, requires build/bin/vm, or cannot run with the installed development-host vm. Ordinary library and example development should use the matching vm from the host PATH instead. The library image has a doctor-verified current vm build, Go, just, ripgrep, complete image-build dependencies, and at least 200 GiB of root space.
 ---
 
 # Deploy a vmctl test VM
@@ -10,6 +10,21 @@ description: Deploy and clean up the disposable library/vmctl-dev outer VM used 
 Use `library/vmctl-dev:latest` for a disposable outer test host. Its installed
 `vm` is bootstrap infrastructure; after transferring the checkout, the
 checkout-built `build/bin/vm` inside it is the product under test.
+
+## Choose the host or nested workflow
+
+Do not launch an outer VM for ordinary library or example development that uses
+behavior already supported by the development host's installed `vm`. Confirm
+that `vm` from the host `PATH` matches the already-running daemon, then use the
+repository's normal library or example build and test workflows directly. Clean
+up every VM those workflows create, including after failures.
+
+Use this skill when testing vmctl itself with the checkout-built binary,
+especially when the work may restart or replace the daemon under test, changes
+host setup or dependencies, exercises state/schema migration, or implements
+behavior absent from the installed host `vm`. Use it for library or example
+work only when that work depends on such an unmerged vmctl change. The outer VM
+keeps daemon and host mutations away from the development host.
 
 ## Resolve the host client
 
