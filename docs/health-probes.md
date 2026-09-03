@@ -119,7 +119,9 @@ snapshot. Plain `vm stack ps` performs no probe I/O.
 The last readiness and health observations are diagnostic caches. Each is
 timestamped, tied to a runtime boot identifier, bounded to 4096 bytes, cleared
 on lifecycle transitions, and discarded when its boot identifier is stale.
-`vm ps` shows cached health with its age and performs no probe I/O.
+`vm ps` shows cached health with its age and performs no guest probe I/O.
+Selecting a disk column, or JSON output, performs only a fresh host-side
+inspection of each machine's writable disk.
 `vm inspect` emits the persisted image defaults, override, effective
 registration, runtime transport paths, and current observations as JSON.
 Health observations, including stack-wide checks, are informational only and

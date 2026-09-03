@@ -35,10 +35,12 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 		config = configs[0]
 	}
 	qemu := qemubackend.New(defaultQEMURuntimeDir(), config)
+	disks := disk.NewCloner(toolqemuimg.NewLive())
 	vsockDialer := vsock.Dialer{}
 	return NewRuntimeFactory(RuntimeDependencies{
-		Backend: qemu,
-		Disk:    disk.NewCloner(toolqemuimg.NewLive()),
+		Backend:     qemu,
+		Disk:        disks,
+		ObserveDisk: disks.Observe,
 		Network: func(store *state.Store) NetworkRuntime {
 			services := network.NewRuntimeServices(store, config)
 			return NetworkRuntime{Attachments: services.Attachments, Exports: services.Exports, Links: services.Links, Pairs: services.Pairs}

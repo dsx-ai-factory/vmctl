@@ -62,6 +62,7 @@ write_stack() {
 host_capacity() {
   local machine_list=$1
   local header=${machine_list%%$'\n'*}
+  local inventory_layout
   local host_cpus mem_total_mib mem_available_mib disk_available_mib
   local capacity active_cpus active_memory_mib target_active target_cpus target_memory_mib
   local prospective_cpus prospective_memory_mib memory_limit_mib reserve_mib
@@ -83,20 +84,33 @@ host_capacity() {
   positive_integer "$mem_total_mib" || fail 'host memory capacity could not be determined'
   nonnegative_integer "$mem_available_mib" || fail 'host available memory could not be determined'
   nonnegative_integer "$disk_available_mib" || fail 'host disk capacity could not be determined'
-  [[ $header == *CPUS*MEMORY* ]] || fail 'machine list resource columns could not be determined'
+  if [[ $header == NAME* && $header == *STATUS*CPUS*MEMORY* ]]; then
+    inventory_layout=selected
+  elif [[ $header == ID* && $header == *NAME*STATUS*CPUS*MEMORY*NETWORKS*IPS* ]]; then
+    inventory_layout=legacy
+  else
+    fail 'machine list resource columns could not be determined'
+  fi
 
-  if ! capacity=$(awk -v target="$name" '
+  if ! capacity=$(awk -v target="$name" -v layout="$inventory_layout" '
       NR == 1 { next }
       {
-        # Status text has variable width; resources and network data have
-        # stable positions when counted from the right edge of the row.
-        memory = $(NF - 2)
+        # Status text has variable width, so numeric resources are counted
+        # from the right in either the selected or pre-columns layout.
+        if (layout == "selected") {
+          name = $1
+          memory = $NF
+          cpu = $(NF - 1)
+        } else {
+          name = $2
+          memory = $(NF - 2)
+          cpu = $(NF - 3)
+        }
         sub(/MiB$/, "", memory)
-        cpu = $(NF - 3)
         if ($0 !~ /[[:space:]]Up[[:space:]]/ || cpu !~ /^[0-9]+$/ || memory !~ /^[0-9]+$/) {
           next
         }
-        if ($2 == target) {
+        if (name == target) {
           target_active = 1
           target_cpu = cpu
           target_memory = memory
@@ -257,7 +271,14 @@ main() {
   [[ -r /dev/kvm && -w /dev/kvm ]] || fail '/dev/kvm is not readable and writable on the host'
 
   # This also verifies that the selected client can communicate with the daemon.
-  machine_list=$("$client" --state-dir "$state_dir" ps)
+  if ! ps_help=$("$client" ps --help); then
+    fail 'machine list capabilities could not be determined'
+  fi
+  if grep -Fq -- '--columns' <<<"$ps_help"; then
+    machine_list=$("$client" --state-dir "$state_dir" ps --columns name,status,cpus,memory)
+  else
+    machine_list=$("$client" --state-dir "$state_dir" ps)
+  fi
   host_capacity "$machine_list"
   image_list=$("$client" --state-dir "$state_dir" image list)
   if ! awk -v tag="$image_tag" 'NR > 1 && $2 == tag { found = 1 } END { exit !found }' <<<"$image_list"; then

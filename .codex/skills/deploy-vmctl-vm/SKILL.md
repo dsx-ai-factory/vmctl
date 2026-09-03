@@ -88,9 +88,12 @@ inner VMs are continuously busy.
 Across all running VMs in the selected host daemon, keep configured memory
 below 70 percent of host physical memory and configured vCPUs below about 75
 percent of host logical CPUs. Stop unused outer VMs before a memory-heavy
-acceptance run. The launcher serializes concurrent admission checks, prints the
-resulting resource plan, and refuses a new start when any of these conditions
-is true:
+acceptance run. The launcher requests `name`, `status`, `cpus`, and `memory`
+explicitly from `vm ps`, so a project's display-column preference cannot hide
+resource inventory. With an older matching host client that predates selectable
+columns, it recognizes that client's fixed legacy table instead. It serializes
+concurrent admission checks, prints the resulting resource plan, and refuses a
+new start when any of these conditions is true:
 
 - configured running-VM memory plus the request exceeds 70 percent of host
   physical memory;

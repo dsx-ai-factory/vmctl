@@ -32,6 +32,7 @@ type Live struct {
 }
 
 var _ Client = (*Live)(nil)
+var _ SharedInspector = (*Live)(nil)
 
 func NewLive() *Live { return &Live{runner: liveRunner{}} }
 
@@ -52,8 +53,21 @@ func (c *Live) Convert(ctx context.Context, request ConvertRequest) error {
 }
 
 func (c *Live) Inspect(ctx context.Context, path string) (Info, error) {
+	return c.inspect(ctx, path, false)
+}
+
+func (c *Live) InspectShared(ctx context.Context, path string) (Info, error) {
+	return c.inspect(ctx, path, true)
+}
+
+func (c *Live) inspect(ctx context.Context, path string, shared bool) (Info, error) {
 	var stdout bytes.Buffer
-	err := c.runWithOutput(ctx, OperationInspect, []string{"info", "--output=json", path}, &stdout)
+	arguments := []string{"info", "--output=json"}
+	if shared {
+		arguments = append(arguments, "--force-share")
+	}
+	arguments = append(arguments, path)
+	err := c.runWithOutput(ctx, OperationInspect, arguments, &stdout)
 	if err != nil {
 		return Info{}, err
 	}

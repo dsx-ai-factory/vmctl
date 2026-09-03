@@ -15,6 +15,8 @@ grep -Fq -- '--memory-mib MIB' <<<"$help_output"
 grep -Fq -- '--allow-resource-pressure' <<<"$help_output"
 grep -Fq -- "DEFAULT_IMAGE_TAG='library/vmctl-dev:latest'" "$DEPLOY"
 grep -Fq -- 'required image is unavailable:' "$DEPLOY"
+grep -Fq -- 'ps --columns name,status,cpus,memory' "$DEPLOY"
+grep -Fq -- "machine_list=\$(\"\$client\" --state-dir \"\$state_dir\" ps)" "$DEPLOY"
 if grep -Fq -- 'image build' "$DEPLOY"; then
   printf '%s\n' 'deploy.sh builds a repository image on the development host' >&2
   exit 1
@@ -51,8 +53,8 @@ grep -Fq -- '    cpus: 12' "$temporary_directory/vm.yaml"
 grep -Fq -- '    memory_mib: 24576' "$temporary_directory/vm.yaml"
 
 machine_list=$(printf '%s\n' \
-  'ID NAME IMAGE CREATED STATUS HEALTH CPUS MEMORY NETWORKS IPS' \
-  'abc123 sized-test-host library/vmctl-dev:latest 2026-09-03T00:00:00Z Up 1h unknown 12 24576MiB default -')
+  'NAME STATUS CPUS MEMORY' \
+  'sized-test-host Up 1h 12 24576MiB')
 capacity_output=$(
   source "$DEPLOY"
   name='sized-test-host'
@@ -64,6 +66,19 @@ capacity_output=$(
 )
 grep -Fq -- 'sized-test-host is already running with 12 CPUs and 24576 MiB memory' <<<"$capacity_output"
 
+legacy_capacity_output=$(
+  source "$DEPLOY"
+  name='sized-test-host'
+  cpus=12
+  memory_mib=24576
+  state_dir="$temporary_directory"
+  allow_resource_pressure=false
+  host_capacity "$(printf '%s\n' \
+    'ID NAME IMAGE CREATED STATUS HEALTH CPUS MEMORY NETWORKS IPS' \
+    'abc123 sized-test-host library/vmctl-dev:latest 2026-09-03T00:00:00Z Up 1h unknown 12 24576MiB default -')"
+)
+grep -Fq -- 'sized-test-host is already running with 12 CPUs and 24576 MiB memory' <<<"$legacy_capacity_output"
+
 pressure_output=''
 if pressure_output=$(
   {
@@ -73,7 +88,7 @@ if pressure_output=$(
     memory_mib=999999999
     state_dir="$temporary_directory"
     allow_resource_pressure=false
-    host_capacity 'ID NAME IMAGE CREATED STATUS HEALTH CPUS MEMORY NETWORKS IPS'
+    host_capacity 'NAME STATUS CPUS MEMORY'
   } 2>&1
 ); then
   printf '%s\n' 'resource guard accepted an unsafe memory request' >&2
@@ -89,7 +104,7 @@ override_output=$(
     memory_mib=999999999
     state_dir="$temporary_directory"
     allow_resource_pressure=true
-    host_capacity 'ID NAME IMAGE CREATED STATUS HEALTH CPUS MEMORY NETWORKS IPS'
+    host_capacity 'NAME STATUS CPUS MEMORY'
   } 2>&1
 )
 grep -Fq -- 'warning: active VM memory would exceed 70% of host memory' <<<"$override_output"

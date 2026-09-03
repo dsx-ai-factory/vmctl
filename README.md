@@ -221,6 +221,9 @@ nearest `.vm.cfg` can provide the same default for every command in a project:
 state-dir: .state
 log-level: info
 default-registry: registry.example.com
+output:
+  ps:
+    columns: [name, status, cpus, memory, disk-used, disk-capacity, ips]
 timeouts:
   database-lock: 30s
   runtime-launch: 10m
@@ -238,6 +241,12 @@ explicit hosts still win, and an omitted image tag uses `latest`. The strict
 `timeouts` map controls named daemon phase ceilings; see
 [`docs/project-config.md`](docs/project-config.md) for every setting, default,
 and snapshot rule.
+
+`output.ps.columns` selects and orders the human-readable `vm ps` table;
+`--columns` overrides it for one invocation, while `vm ps --format json`
+returns complete machine snapshots with fresh writable-disk allocation and
+virtual-capacity observations.
+
 The directory contains the internal `state.db` SQLite database and other
 owned runtime assets; callers should not edit the database directly. Before an
 existing database schema is migrated, `vm` creates a consistent owner-only

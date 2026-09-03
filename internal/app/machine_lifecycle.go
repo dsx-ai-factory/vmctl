@@ -20,13 +20,16 @@ type RestartMachine func(context.Context, RestartMachineRequest) (MachineRespons
 type DestroyMachines func(context.Context, DestroyMachinesRequest) (DestroyMachinesResponse, error)
 
 type ListResolvedMachines func(context.Context) ([]domain.Machine, error)
+type ObserveMachineDisk func(context.Context, domain.Machine) (domain.MachineDisk, error)
 type CloneResolvedMachine func(context.Context, lifecycle.CloneRequest) (domain.Machine, error)
 type StartResolvedMachine func(context.Context, string, ...backend.StartOptions) (domain.Machine, error)
 type ChangeResolvedMachineState func(context.Context, string) (domain.Machine, error)
 type RestartResolvedMachine func(context.Context, string, bool) (domain.Machine, error)
 type DestroyResolvedMachine func(context.Context, lifecycle.DestructionRequest) (domain.Machine, error)
 
-type ListMachinesRequest struct{}
+type ListMachinesRequest struct {
+	ObserveDisks bool
+}
 
 type ListMachinesResponse struct {
 	Machines []domain.Machine
@@ -65,7 +68,7 @@ type DestroyMachinesResponse struct {
 	Machines []domain.Machine
 }
 
-func (s machineApplication) list(ctx context.Context, _ ListMachinesRequest) (ListMachinesResponse, error) {
+func (s machineApplication) list(ctx context.Context, request ListMachinesRequest) (ListMachinesResponse, error) {
 	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return ListMachinesResponse{}, err
 	}
@@ -75,6 +78,23 @@ func (s machineApplication) list(ctx context.Context, _ ListMachinesRequest) (Li
 	machines, err := s.config.ListResolved(ctx)
 	if err != nil {
 		return ListMachinesResponse{}, err
+	}
+	if request.ObserveDisks && len(machines) != 0 {
+		if s.config.ObserveDisk == nil {
+			return ListMachinesResponse{}, unavailableMachineOperation("observe disks while listing")
+		}
+		observationCtx, cancel := context.WithTimeout(ctx, s.config.VMDConfig.RuntimeObservationTimeout)
+		defer cancel()
+		for index := range machines {
+			if machines[index].DiskPath == "" {
+				continue
+			}
+			observation, err := s.config.ObserveDisk(observationCtx, machines[index])
+			if err != nil {
+				return ListMachinesResponse{}, err
+			}
+			machines[index].Disk = &observation
+		}
 	}
 	return ListMachinesResponse{Machines: machines}, nil
 }

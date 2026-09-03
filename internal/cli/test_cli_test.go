@@ -46,6 +46,7 @@ type testCLI struct {
 	NetworkLinks       vmnetwork.LinkManager
 	Builder            vmimage.Builder
 	Disk               lifecycle.MachineDisk
+	DiskObserver       app.ObserveMachineDisk
 	Dialer             readiness.Dialer
 	Ready              ReadyWaiter
 	Probes             ProbeRunner
@@ -114,11 +115,12 @@ var defaultTestNetworkManager vmnetwork.Manager = testDefaultNetworkManager{}
 func newTestCLI(stdout, stderr io.Writer) *testCLI {
 	runtimeDir := defaultQEMURuntimeDir()
 	qemu := qemubackend.New(runtimeDir)
+	disks := disk.NewCloner(toolqemuimg.NewLive())
 	tracked := New(stdout, stderr)
 	c := &testCLI{
 		CLI: tracked, Backend: qemu, Console: qemu,
 		Network: defaultTestNetworkManager,
-		Builder: vmbuild.NewPacker(), Disk: disk.NewCloner(toolqemuimg.NewLive()),
+		Builder: vmbuild.NewPacker(), Disk: disks, DiskObserver: disks.Observe,
 		Dialer: vsock.Dialer{}, ShellSSH: toolssh.NewLive(os.Stdin, tracked.Stdout, tracked.Stderr),
 		PairEndpoints: pairing.HostEndpointDiscoverer{}, PairEndpointCheck: pairing.HostEndpointAvailabilityChecker{},
 		HostSetup: host.NewSetupManager(tracked.Stdout, tracked.Stderr), HostReadiness: host.NewReadinessService(),
@@ -182,7 +184,7 @@ func hasStateDirectoryArgument(arguments []string) bool {
 
 func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 	return app.NewRuntimeFactory(app.RuntimeDependencies{
-		Backend: c.Backend, Console: c.Console, InteractiveConsole: c.InteractiveConsole, Disk: c.Disk, ImageBuilder: c.Builder,
+		Backend: c.Backend, Console: c.Console, InteractiveConsole: c.InteractiveConsole, Disk: c.Disk, ObserveDisk: c.DiskObserver, ImageBuilder: c.Builder,
 		Network: func(store *state.Store) app.NetworkRuntime {
 			services := vmnetwork.NewRuntimeServices(store)
 			attachments := c.Network

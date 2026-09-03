@@ -6,8 +6,10 @@ package cli
 import (
 	"context"
 	"path/filepath"
+	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/machineview"
 	"github.com/nvidia-dev/vmctl/internal/projectconfig"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -76,7 +78,7 @@ func (c *CLI) ownedAction(policy actionPolicy, action urfavecli.ActionFunc) urfa
 			}}
 		}
 		if policy.dispatch && c.executionMode == executionClient {
-			return c.dispatchAction(ctx)
+			return c.dispatchAction(ctx, command)
 		}
 		if policy.dispatch && c.executionMode == executionLocal {
 			if _, err := c.selectedStateDirectory(); err != nil {
@@ -122,7 +124,7 @@ func (c *CLI) initializeActionApplication(ctx context.Context, application actio
 	}
 }
 
-func (c *CLI) dispatchAction(ctx context.Context) error {
+func (c *CLI) dispatchAction(ctx context.Context, command *urfavecli.Command) error {
 	if c.daemonDispatch == nil {
 		return &commandExit{code: 1, cause: &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon dispatch is unavailable"}}
 	}
@@ -130,7 +132,12 @@ func (c *CLI) dispatchAction(ctx context.Context) error {
 	if err != nil {
 		return &commandExit{code: 1, cause: err}
 	}
-	code, err := c.daemonDispatch(ctx, c.arguments, directory, c.VMDConfig)
+	arguments := c.arguments
+	if command.FullName() == "vm ps" && !command.IsSet("columns") && !command.Bool("quiet") && command.String("format") == "text" && len(c.psColumns) != 0 {
+		arguments = append([]string(nil), c.arguments...)
+		arguments = append(arguments, "--columns", strings.Join(machineview.Names(c.psColumns), ","))
+	}
+	code, err := c.daemonDispatch(ctx, arguments, directory, c.VMDConfig)
 	if err != nil {
 		if code == 0 {
 			code = 1
@@ -161,6 +168,9 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 			}
 			if config.Path != "" {
 				c.VMDConfig = config.VMDConfig
+				if config.Output != nil {
+					c.psColumns = append([]machineview.Column(nil), config.Output.PSColumns...)
+				}
 			}
 		}
 		c.resolvedStateDirectory = absolute
@@ -173,6 +183,9 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 	}
 	if c.executionMode != executionDaemonWorker && config.Path != "" {
 		c.VMDConfig = config.VMDConfig
+		if config.Output != nil {
+			c.psColumns = append([]machineview.Column(nil), config.Output.PSColumns...)
+		}
 	}
 	directory = config.StateDir
 	if directory == "" {

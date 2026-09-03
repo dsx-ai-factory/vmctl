@@ -19,6 +19,7 @@ import (
 	toolip "github.com/nvidia-dev/vmctl/internal/clients/ip"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/machineview"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -45,6 +46,7 @@ type CLI struct {
 	resolvedStateDirectory  string
 	stateDirectoryResolved  bool
 	stateDirectorySelected  func(string) error
+	psColumns               []machineview.Column
 }
 
 func New(stdout, stderr io.Writer) *CLI {
@@ -74,6 +76,7 @@ func (c *CLI) Run(ctx context.Context, args []string) (exitCode int) {
 	c.requestedStateDirectory = ""
 	c.resolvedStateDirectory = ""
 	c.stateDirectoryResolved = false
+	c.psColumns = nil
 	ctx = context.WithValue(ctx, commandNameSinkKey{}, func(command string) { c.command = command })
 	defer func() {
 		if c.applicationOpen {
@@ -313,47 +316,6 @@ func (c *CLI) networkDestroy(ctx context.Context, args []string) int {
 		return c.fail(err)
 	}
 	c.printStdout(response.Network.ID)
-	return 0
-}
-
-func (c *CLI) list(ctx context.Context, args []string, quiet bool, commandName string) int {
-	if len(args) != 0 {
-		return c.usageFail(unexpectedArguments(commandName, args, commandName+" [-q]"))
-	}
-	service := c.machineApplicationService()
-	if service.List == nil {
-		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "machine list capability is unavailable"})
-	}
-	response, err := service.List(ctx, app.ListMachinesRequest{})
-	if err != nil {
-		return c.fail(err)
-	}
-	machines := response.Machines
-	if quiet {
-		for _, machine := range machines {
-			c.printStdout(machine.ID)
-		}
-		return 0
-	}
-	w := tabwriter.NewWriter(c.Stdout, 0, 4, 2, ' ', 0)
-	c.printTable(w, "ID\tNAME\tIMAGE\tCREATED\tSTATUS\tHEALTH\tCPUS\tMEMORY\tNETWORKS\tIPS")
-	now := c.now()
-	for _, machine := range machines {
-		health := "unknown"
-		if machine.HealthObservation != nil {
-			health = fmt.Sprintf("%s (%s ago)", machine.HealthObservation.Status, now.Sub(machine.HealthObservation.ObservedAt).Round(time.Second))
-		}
-		created := "-"
-		if !machine.CreatedAt.IsZero() {
-			created = machine.CreatedAt.UTC().Format(time.RFC3339)
-		}
-		c.printTablef(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%dMiB\t%s\t%s\n",
-			shortID(machine.ID), machine.Name, valueOrDash(machine.Image), created, machineStatus(machine, now), health,
-			machine.CPUs, machine.MemoryMiB, machineNetworks(machine), machineIPs(machine))
-	}
-	if err := w.Flush(); err != nil {
-		return c.fail(err)
-	}
 	return 0
 }
 
