@@ -12,6 +12,8 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 source "$repo_root/library/bmc/bmc-mock/source.env"
+source "$example_dir/host-platform.sh"
+nico_local_select_host_platform
 default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT
 nico_version_explicit=false
 if [[ "$#" -eq 1 ]]; then
@@ -130,11 +132,20 @@ if [[ "$reuse_images" == false ]]; then
     -t nico-local/dpu-os "$example_dir/dpu"
   "$VM_BIN" image build \
     -t nico-local/control-plane:latest "$repo_root/library/nico/lab"
-  "$VM_BIN" stack build -f "$example_dir/vm.yaml"
+  PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
+    "$VM_BIN" stack build -f "$example_dir/vm.yaml"
 
   trap - EXIT HUP INT TERM
   cleanup_build_inputs
 fi
+
+[[ -r "$NICO_LOCAL_HOST_FIRMWARE" ]] || {
+  echo "NICo-local host firmware is unavailable: $NICO_LOCAL_HOST_FIRMWARE" >&2
+  exit 1
+}
+install -d -m 0755 "$example_dir/host/output"
+ln -sfn -- "$NICO_LOCAL_HOST_FIRMWARE" \
+  "$example_dir/host/output/host-firmware.fd"
 
 "$VM_BIN" stack up -f "$example_dir/vm.yaml"
 

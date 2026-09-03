@@ -133,18 +133,22 @@ vms:
         value: 192.168.50.231
       NICO_LOCAL_PXE_BMC_BOOT_URL:
         value: http://192.168.50.201:8080/public/blobs/internal/aarch64/scout.efi
+      NICO_LOCAL_HOST_ARCH:
+        valueFrom:
+          env: NICO_LOCAL_HOST_ARCH
     wait_ready: true
     ready_timeout: 45m
 
   nico-local-host-1:
     image: nico-local/host
     depends_on: [nico-local-nico]
+    arch: host
     smbios:
       manufacturer: NICo Local
       product: Tenant Host
       serial: "020000010004"
     nic_model: virtio-net-pci
-    firmware: /usr/share/ovmf/OVMF.fd
+    firmware: host/output/host-firmware.fd
     nics:
       - network: bmc-admin
         mac: "02:00:00:01:00:02"
@@ -245,12 +249,13 @@ vms:
   nico-local-host-2:
     image: nico-local/host
     depends_on: [nico-local-nico]
+    arch: host
     smbios:
       manufacturer: NICo Local
       product: Tenant Host
       serial: "020000020004"
     nic_model: virtio-net-pci
-    firmware: /usr/share/ovmf/OVMF.fd
+    firmware: host/output/host-firmware.fd
     nics:
       - network: bmc-admin
         mac: "02:00:00:02:00:02"
@@ -351,12 +356,13 @@ vms:
   nico-local-host-3:
     image: nico-local/host
     depends_on: [nico-local-nico]
+    arch: host
     smbios:
       manufacturer: NICo Local
       product: Tenant Host
       serial: "020000030004"
     nic_model: virtio-net-pci
-    firmware: /usr/share/ovmf/OVMF.fd
+    firmware: host/output/host-firmware.fd
     nics:
       - network: bmc-admin
         mac: "02:00:00:03:00:02"

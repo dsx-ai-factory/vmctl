@@ -6,11 +6,12 @@ SPDX-License-Identifier: Apache-2.0
 # NICo, DPU, and BMC local acceptance lab
 
 This example builds and runs a self-contained NICo development lab with one
-control-plane VM and three modeled systems. Each system contains an x86_64
-host, an arm64 DPU, a host BMC, and a DPU BMC, for 13 VMs in total. Private
-host/DPU links prevent a host from bypassing its paired DPU. One runtime stack
-file, [`vm.yaml`](vm.yaml), declares the control plane and all twelve target
-machines.
+control-plane VM and three modeled systems. Each system contains an
+architecture-native host, an arm64 DPU, a host BMC, and a DPU BMC, for 13 VMs
+in total. The tenant hosts are aarch64 on arm64 lab hosts and x86_64 on amd64
+lab hosts. Private host/DPU links prevent a host from bypassing its paired DPU.
+One runtime stack file, [`vm.yaml`](vm.yaml), declares the control plane and all
+twelve target machines.
 
 The example is an end-to-end behavioral test of NICo orchestration, DPU
 discovery and enrollment, Redfish power control, and control-plane restart
@@ -100,14 +101,15 @@ boundaries:
 - `nico-flint`, installed as `flint`, supplies the minimum BlueField-3 firmware
   VPD unavailable from generic QEMU.
 
-Each host PXE-boots NICo's source-built x86_64 Scout bundle for inventory, and
-each DPU runs the official ARM64 Scout before its production agent starts.
+Each host PXE-boots NICo's architecture-matched Scout bundle for inventory,
+and each DPU runs the official ARM64 Scout before its production agent starts.
 Scout must complete controller-selected discovery, after which the DPU agent
 enrolls with a Core-issued certificate. Generic QEMU intentionally reports the
 hardware it actually exposes; the example does not synthesize production GPU,
 TPM, disk, or PCIe inventory.
 
-The host image is a small example-owned child of `library/ubuntu-26.04-amd64`.
+The host image is a small example-owned child of the native
+`library/ubuntu-26.04-amd64` or `library/ubuntu-26.04-arm64` root.
 It assigns 8 GiB of memory because Scout downloads its roughly 1.5 GiB root
 filesystem into `/run`, whose default tmpfs limit is 20 percent of guest RAM,
 before mounting it for discovery.
@@ -116,24 +118,25 @@ addresses used by the VPC dataplane test. Host discovery runs from NICo's
 ephemeral PXE image, so the installed host image contains no external lifecycle
 adapter or synthetic host-discovery service. The first disk boot also stages
 the admin NIC's UEFI HTTPv4 entry in `BootNext` without rebooting. NICo's DHCP
-service supplies its source-built x86_64 iPXE URL to that HTTP client. NICo
+service supplies its architecture-matched PXE URL to that HTTP client. NICo
 consumes the one-shot entry when it restarts the host after the paired DPU
 becomes ready; the next reboot returns to the installed disk.
 
 A hard QEMU power cycle does not retain the `BootNext` value held by the
-monolithic read-only OVMF image. In that case the daemon's indexed one-shot
-network boot enters OVMF's PXE entry. The example relay recognizes only the
-three declared host admin MACs and supplies the same source-built x86_64 iPXE
-binary over TFTP, which returns the host to NICo's normal Scout boot flow. No
-option ROM or NICo payload is embedded in the host image.
+monolithic read-only OVMF or AAVMF image. In that case the daemon's indexed
+one-shot network boot enters the firmware's PXE entry. The example relay
+recognizes only the three declared host admin MACs and supplies the
+architecture-matched bootstrap over TFTP, which returns the host to NICo's
+normal Scout boot flow. No option ROM or NICo payload is embedded in the host
+image.
 
-OVMF's native HTTP client does not send DHCP vendor-class or architecture
-options, although NICo uses both to choose its x86 HTTP-boot response. The
-example-local DHCP relay supplies the matching UEFI HTTP identity only for the
-three known host admin MACs when a request has the firmware root-path shape,
-has no hostname, and has no identity of its own. A later installed-OS discovery
-clears the cached firmware identity, so this compatibility rule cannot leak
-into ordinary host DHCP.
+OVMF and AAVMF native HTTP clients may omit DHCP vendor-class or architecture
+options, although NICo uses both to choose its HTTP-boot response. The
+example-local DHCP relay supplies the host-architecture-matched UEFI HTTP
+identity only for the three known host admin MACs when a request has the
+firmware root-path shape, has no hostname, and has no identity of its own. A
+later installed-OS discovery clears the cached firmware identity, so this
+compatibility rule cannot leak into ordinary host DHCP.
 
 The repository-built `vm daemon` owns local QEMU lifecycle. Each BMC may act
 only on its stack-declared `power_target`; the daemon derives that target from
@@ -253,14 +256,15 @@ NICo/BMC/DPU layers, a bootstrap control plane, the behavioral DPU image, and
 then the final control-plane image with its PXE artifact already installed.
 
 Running already-built images is separate: the runtime uses KVM when available
-and falls back to QEMU software emulation when it is not. ARM64 DPUs use TCG on
-an x86_64 host in either case. Set `NICO_LOCAL_REUSE_IMAGES=true` only when the
-complete image set is already present in the selected state directory.
+and falls back to QEMU software emulation when it is not. Tenant hosts use the
+lab host's native architecture; ARM64 DPUs use TCG on an x86_64 host. Set
+`NICO_LOCAL_REUSE_IMAGES=true` only when the complete image set is already
+present in the selected state directory.
 
 The acceptance path verifies:
 
 - all 13 VMs and their guest-local network attachments;
-- the x86 host Scout bundle, ARM PXE artifact, and complete exported qcow layer chain;
+- the native host Scout bundle, ARM PXE artifact, and complete exported qcow layer chain;
 - official Scout completion on every host and DPU, plus DPU-agent enrollment;
 - the pinned BMC, UEFI, CEC, and NIC firmware inventory from both BMC views;
 - a two-host FNN VPC, NICo-selected shared VNI, and isolation from host 3;

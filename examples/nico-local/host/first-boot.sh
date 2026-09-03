@@ -12,12 +12,27 @@ set -eu
 
 /usr/local/libexec/vm-library-authorize-key
 
-admin_interface=$(interface_for_pci_slot 01:00.0) || {
-  echo "NICo host admin interface was not found in PCI slot 1" >&2
+case "$(uname -m)" in
+  x86_64|amd64)
+    admin_pci_slot=01:00.0
+    host_pci_slot=02:00.0
+    ;;
+  aarch64|arm64)
+    admin_pci_slot=00:03.0
+    host_pci_slot=00:04.0
+    ;;
+  *)
+    echo "NICo host architecture is not supported: $(uname -m)" >&2
+    exit 1
+    ;;
+esac
+
+admin_interface=$(interface_for_pci_slot "$admin_pci_slot") || {
+  echo "NICo host admin interface was not found in PCI slot $admin_pci_slot" >&2
   exit 1
 }
-host_interface=$(interface_for_pci_slot 02:00.0) || {
-  echo "NICo host-link interface was not found in PCI slot 2" >&2
+host_interface=$(interface_for_pci_slot "$host_pci_slot") || {
+  echo "NICo host-link interface was not found in PCI slot $host_pci_slot" >&2
   exit 1
 }
 admin_mac=$(cat "/sys/class/net/$admin_interface/address")

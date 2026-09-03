@@ -108,6 +108,7 @@ for script in \
   guest-kubectl.sh \
   configure-vpc.sh \
   prepare.sh \
+  host-platform.sh \
   enroll.sh \
   run.sh \
   test.sh \
@@ -580,7 +581,11 @@ if grep -Fq 'romfile=' "$example_dir/vm.yaml"; then
   printf 'NICo-local overrides the native OVMF virtio network boot ROM\n' >&2
   exit 1
 fi
-grep -Fq 'vm_from = "library/ubuntu-26.04-amd64:latest"' \
+grep -Fq 'library/ubuntu-26.04-amd64:latest' \
+  "$example_dir/host/Image.pkr.hcl"
+grep -Fq 'library/ubuntu-26.04-arm64:latest' \
+  "$example_dir/host/Image.pkr.hcl"
+grep -Fq '"vm.arch"       = var.nico_host_arch' \
   "$example_dir/host/Image.pkr.hcl"
 grep -Fq 'memory               = 8192' \
   "$example_dir/host/Image.pkr.hcl"
@@ -592,8 +597,10 @@ if grep -Fq '"vm.boot_once"' "$example_dir/host/Image.pkr.hcl"; then
 fi
 grep -Fq 'set-name: host0' "$example_dir/host/first-boot.sh"
 grep -Fq 'addresses: [$ENDPOINT_ADDRESS]' "$example_dir/host/first-boot.sh"
-grep -Fq 'interface_for_pci_slot 01:00.0' "$example_dir/host/first-boot.sh"
-grep -Fq 'interface_for_pci_slot 02:00.0' "$example_dir/host/first-boot.sh"
+grep -Fq 'admin_pci_slot=01:00.0' "$example_dir/host/first-boot.sh"
+grep -Fq 'host_pci_slot=02:00.0' "$example_dir/host/first-boot.sh"
+grep -Fq 'admin_pci_slot=00:03.0' "$example_dir/host/first-boot.sh"
+grep -Fq 'host_pci_slot=00:04.0' "$example_dir/host/first-boot.sh"
 grep -Fq '/usr/local/libexec/vm-nico-stage-host-pxe "$admin_mac"' \
   "$example_dir/host/first-boot.sh"
 grep -Fq 'UEFI HTTPv4 (MAC:${normalized_mac})' \
@@ -625,6 +632,8 @@ grep -Fq 'sudo /usr/share/nico-local/provision-lab.sh' "$example_dir/enroll.sh"
 grep -Fq 'library/nico-deps' "$example_dir/prepare.sh"
 grep -Fq 'library/nico-images' "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_nico_version="$nico_version" \' "$example_dir/prepare.sh"
+grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \' \
+  "$example_dir/prepare.sh"
 grep -Fq 'default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT' "$example_dir/prepare.sh"
 grep -Fq 'library/nico' "$example_dir/prepare.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/prepare.sh"
@@ -764,6 +773,7 @@ for number in 01 02 03; do
 done
 python3 - "$lab_dir/k8s/dhcp-relay.yaml" <<'PY'
 import ast
+import os
 import pathlib
 import sys
 
@@ -778,8 +788,10 @@ wanted_assignments = {
     "PXE_TFTP_ARM_BOOT_FILE",
     "UEFI_HTTP_CLIENT_CLASS",
     "UEFI_HTTP_ARCHITECTURE",
+    "HOST_ARCH",
 }
 wanted_functions = {
+    "host_http_identity",
     "option_end",
     "option_bounds",
     "option_value",
@@ -801,6 +813,7 @@ for node in tree.body:
     elif isinstance(node, ast.FunctionDef) and node.name in wanted_functions:
         nodes.append(node)
 namespace = {}
+os.environ["NICO_LOCAL_HOST_ARCH"] = "x86_64"
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(sys.argv[1]), "exec"), namespace)
 namespace.update({
     "ADMIN_PXE_SERVER": bytes((192, 168, 49, 231)),
@@ -809,6 +822,20 @@ namespace.update({
     "BMC_PXE_TFTP_SERVER_NAME": b"192.168.50.231",
     "PXE_HTTP_BOOT_URL": b"http://192.168.50.201:8080/public/scout.efi",
 })
+
+host_http_identity = namespace["host_http_identity"]
+client_class, client_architecture = host_http_identity("x86_64")
+assert client_class == b"HTTPClient:Arch:00016:UNDI:003000"
+assert client_architecture == b"\x00\x10"
+client_class, client_architecture = host_http_identity("aarch64")
+assert client_class == b"HTTPClient:Arch:00019:UNDI:003000"
+assert client_architecture == b"\x00\x13"
+try:
+    host_http_identity("riscv64")
+except ValueError:
+    pass
+else:
+    raise AssertionError("unsupported host architecture was accepted")
 
 def discover(parameter_request_list, *, hostname=None, vendor_class=None):
     message = bytearray(240)
@@ -856,6 +883,13 @@ assert boot_file == b"x86_64/ipxe.efi"
 assert bytes(host_reply[20:24]) == bytes((192, 168, 49, 231))
 assert option_value(host_reply, 66) == b"192.168.49.231"
 assert option_value(host_reply, 67) == b"x86_64/ipxe.efi"
+
+arm_host_reply, boot_file = add_bootstrap(
+    reply(), host_mac, b"PXEClient:Arch:00011", b"\x00\x0b"
+)
+assert boot_file == b"aarch64/scout.efi"
+assert bytes(arm_host_reply[20:24]) == bytes((192, 168, 49, 231))
+assert option_value(arm_host_reply, 67) == b"aarch64/scout.efi"
 
 unchanged = reply()
 actual, boot_file = add_bootstrap(unchanged, host_mac, b"HTTPClient")
