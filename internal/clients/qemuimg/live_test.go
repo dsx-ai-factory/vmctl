@@ -93,6 +93,22 @@ func TestLiveInspectsQcowMetadata(t *testing.T) {
 	}
 }
 
+func TestLiveInspectsActiveQcowMetadataWithoutTakingExclusiveAccess(t *testing.T) {
+	runner := &recordingRunner{stdout: `{"filename":"/machines/node/disk.qcow2","format":"qcow2","virtual-size":236223201280,"actual-size":3221225472}`}
+	client := &Live{runner: runner}
+	info, err := client.InspectShared(t.Context(), "/machines/node/disk.qcow2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.VirtualSizeBytes != 220<<30 || info.ActualSizeBytes != 3<<30 {
+		t.Fatalf("info = %#v, want 220 GiB virtual and 3 GiB allocated", info)
+	}
+	wantSpec := subprocess.Spec{Operation: "qemu-img info", Executable: "qemu-img", Arguments: []string{"info", "--output=json", "--force-share", "/machines/node/disk.qcow2"}, Stdout: runner.specs[0].Stdout}
+	if len(runner.specs) != 1 || !reflect.DeepEqual(runner.specs[0], wantSpec) {
+		t.Fatalf("specs = %#v, want %#v", runner.specs, wantSpec)
+	}
+}
+
 func TestLiveBuildsUnsafeRebaseCommand(t *testing.T) {
 	runner := &recordingRunner{}
 	client := &Live{runner: runner}

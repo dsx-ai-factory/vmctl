@@ -98,6 +98,7 @@ type MachineServiceConfig struct {
 	ListResolved             ListResolvedMachines
 	ResolveMachine           ResolveMachine
 	CloneResolved            CloneResolvedMachine
+	ObserveDisk              ObserveMachineDisk
 	StartResolved            StartResolvedMachine
 	StopResolved             ChangeResolvedMachineState
 	RestartResolved          RestartResolvedMachine

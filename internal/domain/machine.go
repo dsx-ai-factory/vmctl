@@ -28,6 +28,7 @@ type Machine struct {
 	BackingImageID         string             `json:"-"`
 	BackingImageHash       string             `json:"image_hash,omitempty"`
 	DiskPath               string             `json:"disk_path,omitempty"`
+	Disk                   *MachineDisk       `json:"disk,omitempty"`
 	ConfigDrivePath        string             `json:"config_drive_path,omitempty"`
 	Arch                   string             `json:"arch"`
 	MachineType            string             `json:"machine_type,omitempty"`
@@ -57,6 +58,13 @@ type Machine struct {
 	Runtime                *Runtime           `json:"runtime,omitempty"`
 	CreatedAt              time.Time          `json:"created_at"`
 	Stack                  string             `json:"stack,omitempty"`
+}
+
+// MachineDisk is a fresh observation of one machine's writable disk. Allocated
+// bytes cover only the machine-owned overlay, not shared backing-image layers.
+type MachineDisk struct {
+	AllocatedSizeBytes int64 `json:"allocated_size_bytes"`
+	VirtualSizeBytes   int64 `json:"virtual_size_bytes"`
 }
 
 type PortPublication struct {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/nvidia-dev/vmctl/internal/machineview"
 	"github.com/nvidia-dev/vmctl/internal/registryhost"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"gopkg.in/yaml.v3"
@@ -24,14 +25,28 @@ const Filename = ".vm.cfg"
 type Config struct {
 	Path      string
 	StateDir  string
+	Output    *OutputConfig
 	VMDConfig vmdconfig.VMDConfig
+}
+
+type OutputConfig struct {
+	PSColumns []machineview.Column
 }
 
 type fileConfig struct {
 	StateDir        *string           `yaml:"state-dir,omitempty"`
 	LogLevel        *string           `yaml:"log-level,omitempty"`
 	DefaultRegistry *string           `yaml:"default-registry,omitempty"`
+	Output          *fileOutputConfig `yaml:"output,omitempty"`
 	Timeouts        map[string]string `yaml:"timeouts,omitempty"`
+}
+
+type fileOutputConfig struct {
+	PS *filePSOutputConfig `yaml:"ps,omitempty"`
+}
+
+type filePSOutputConfig struct {
+	Columns []string `yaml:"columns,omitempty"`
 }
 
 func Discover(startDir string) (Config, error) {
@@ -122,6 +137,13 @@ func Load(path string) (_ Config, returnErr error) {
 			return Config{}, invalidConfig(path, "default-registry must be an explicit registry host without a scheme or path", err)
 		}
 		config.VMDConfig.DefaultImageRegistry = *raw.DefaultRegistry
+	}
+	if raw.Output != nil && raw.Output.PS != nil && raw.Output.PS.Columns != nil {
+		columns, err := machineview.Parse(raw.Output.PS.Columns)
+		if err != nil {
+			return Config{}, invalidConfig(path, "output.ps.columns "+err.Error(), err)
+		}
+		config.Output = &OutputConfig{PSColumns: columns}
 	}
 	keys := make([]string, 0, len(raw.Timeouts))
 	for key := range raw.Timeouts {

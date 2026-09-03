@@ -4,6 +4,7 @@
 package disk
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -36,6 +37,31 @@ func TestCloneMapsMissingToolDiagnostic(t *testing.T) {
 	}
 }
 
+func TestObserveReportsMachineOverlayAllocationAndCapacity(t *testing.T) {
+	client := &sharedInspectionClient{Client: qemuimgdry.New()}
+	client.SetInfo("/machines/node/disk.qcow2", qemuimg.Info{ActualSizeBytes: 3 << 30, VirtualSizeBytes: 220 << 30})
+	observation, err := NewCloner(client).Observe(t.Context(), domain.Machine{Name: "node", DiskPath: "/machines/node/disk.qcow2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.MachineDisk{AllocatedSizeBytes: 3 << 30, VirtualSizeBytes: 220 << 30}
+	if observation != want {
+		t.Fatalf("observation = %#v, want %#v", observation, want)
+	}
+	if !client.shared {
+		t.Fatal("machine disk observation did not request shared inspection")
+	}
+}
+
+func TestObserveMapsInspectionFailureDiagnostic(t *testing.T) {
+	client := qemuimgdry.New()
+	_, err := NewCloner(client).Observe(t.Context(), domain.Machine{Name: "node", DiskPath: "/machines/node/disk.qcow2"})
+	const want = "machine disk could not be inspected\n  machine: node\n  expected path: /machines/node/disk.qcow2\n  disk tool: qemu-img\n  system error: no dry-run qemu-img info for /machines/node/disk.qcow2"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Observe() error = %v, want %q", err, want)
+	}
+}
+
 func TestCopyCreatesIndependentQCOW2(t *testing.T) {
 	client := qemuimgdry.New()
 	cloner := NewCloner(client)
@@ -48,4 +74,14 @@ func TestCopyCreatesIndependentQCOW2(t *testing.T) {
 	if len(actions) != 1 || actions[0].Convert == nil || *actions[0].Convert != want {
 		t.Fatalf("actions = %#v, want conversion %#v", actions, want)
 	}
+}
+
+type sharedInspectionClient struct {
+	*qemuimgdry.Client
+	shared bool
+}
+
+func (c *sharedInspectionClient) InspectShared(ctx context.Context, path string) (qemuimg.Info, error) {
+	c.shared = true
+	return c.Inspect(ctx, path)
 }

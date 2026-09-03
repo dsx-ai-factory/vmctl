@@ -19,6 +19,9 @@ ownership. See [lab-model.md](lab-model.md).
 state-dir: .state
 log-level: info
 default-registry: registry.example.com
+output:
+  ps:
+    columns: [name, status, cpus, memory, disk-used, disk-capacity, ips]
 timeouts:
   database-lock: 30s
   runtime-launch: 10m
@@ -52,6 +55,43 @@ file also declares `state-dir`.
 
 Unknown keys, empty values, malformed YAML, and multiple YAML documents fail
 closed. Paths are not subject to shell or environment-variable expansion.
+
+## Machine list output
+
+The optional `output.ps.columns` list selects and orders the human-readable
+columns printed by `vm ps`. Supported names are `id`, `name`, `image`,
+`created`, `status`, `health`, `cpus`, `memory`, `disk-used`, `disk-capacity`,
+`networks`, and `ips`. The setting must contain at least one unique supported
+name. Without it, `vm ps` retains its compiled default columns.
+
+An explicit command option overrides the project setting:
+
+```sh
+vm ps --columns name,status,cpus,memory,disk-used,disk-capacity
+```
+
+`disk-used` is the host storage currently allocated to the machine-owned QCOW
+overlay. It deliberately excludes immutable backing-image layers shared with
+other machines, so adding the column across machines does not repeatedly count
+the same library storage. `disk-capacity` is the virtual block-device capacity
+visible to the guest. Neither value reports usage inside guest filesystems;
+obtaining that would require guest access and interpretation of its partition,
+filesystem, or volume layout.
+
+Selecting either disk column performs a fresh host-side disk inspection. Other
+text views retain the inexpensive list path. `vm ps --format json` always
+requests the fresh disk observation and emits an object with a `machines`
+array containing the complete machine snapshots; configured text columns do
+not filter JSON.
+
+`vm ps -q` remains the stable machine-readable stream of canonical machine IDs
+and ignores the configured text columns. `--quiet` cannot be combined with
+`--columns` or `--format json`, and explicit `--columns` cannot be combined with
+`--format json`.
+
+The foreground CLI resolves this display preference and forwards it as command
+intent. It is not daemon behavior and is not retained in the daemon's
+state-directory configuration registry.
 
 ## Default image registry
 

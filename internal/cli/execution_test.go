@@ -100,6 +100,64 @@ func TestDaemonDispatchUsesProjectTimeoutSnapshot(t *testing.T) {
 	}
 }
 
+func TestDaemonDispatchPassesProjectMachineListColumnsAsCommandIntent(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte(
+		"state-dir: .state\n"+
+			"output:\n"+
+			"  ps:\n"+
+			"    columns: [name, status, cpus, memory]\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	var received []string
+	command := New(&bytes.Buffer{}, &bytes.Buffer{})
+	command.executionMode = executionClient
+	command.daemonDispatch = func(_ context.Context, arguments []string, _ string, _ vmdconfig.VMDConfig) (int, error) {
+		received = append([]string(nil), arguments...)
+		return 0, nil
+	}
+	if code := command.Run(t.Context(), []string{"ps"}); code != 0 {
+		t.Fatalf("list code = %d", code)
+	}
+	want := []string{"ps", "--columns", "name,status,cpus,memory"}
+	if !reflect.DeepEqual(received, want) {
+		t.Fatalf("dispatched arguments = %q, want %q", received, want)
+	}
+}
+
+func TestDaemonDispatchDoesNotApplyProjectColumnsToExplicitMachineListOutput(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, ".vm.cfg"), []byte(
+		"output:\n  ps:\n    columns: [name, disk-used]\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	for name, arguments := range map[string][]string{
+		"columns": {"ps", "--columns", "name,status"},
+		"json":    {"ps", "--format", "json"},
+		"quiet":   {"ps", "--quiet"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var received []string
+			command := New(&bytes.Buffer{}, &bytes.Buffer{})
+			command.executionMode = executionClient
+			command.daemonDispatch = func(_ context.Context, dispatched []string, _ string, _ vmdconfig.VMDConfig) (int, error) {
+				received = append([]string(nil), dispatched...)
+				return 0, nil
+			}
+			if code := command.Run(t.Context(), arguments); code != 0 {
+				t.Fatalf("list code = %d", code)
+			}
+			if !reflect.DeepEqual(received, arguments) {
+				t.Fatalf("dispatched arguments = %q, want original %q", received, arguments)
+			}
+		})
+	}
+}
+
 func TestDaemonDispatchLoadsConfigurationNearestExplicitStateDirectory(t *testing.T) {
 	project := t.TempDir()
 	stateDirectory := filepath.Join(project, ".state")

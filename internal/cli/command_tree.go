@@ -346,8 +346,10 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		}, boolOption("command-only", "serve local vm commands without the guest BMC power listener"))),
 		c.daemonActions(c.createCommand()),
 		c.daemonActions(commandLeaf("ps", "list machines", "", func(ctx context.Context, command *urfavecli.Command) int {
-			return c.list(ctx, command.Args().Slice(), command.Bool("quiet"), command.FullName())
-		}, boolOption("quiet", "print only machine IDs", "q"))),
+			return c.list(ctx, command)
+		}, boolOption("quiet", "print only machine IDs", "q"),
+			stringOption("columns", "", "comma-separated table columns"),
+			stringOption("format", "text", "output format: text or json"))),
 		c.daemonActions(commandLeaf("clone", "clone a stopped machine", "<machine>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.clone(ctx, command.Args().Slice(), command.String("name"))
 		}, stringOption("name", "", "new machine name"))),
