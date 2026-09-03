@@ -289,6 +289,71 @@ func cleanupUnresolvedPIDQEMU(pidFile string) error {
 	return errors.Join(killErr, removeErr)
 }
 
+type pendingRuntimePromotionObserver struct {
+	store    *state.Store
+	identity domain.ProcessIdentity
+	kills    int
+}
+
+func (o *pendingRuntimePromotionObserver) Alive(context.Context, domain.Machine) (bool, error) {
+	return true, nil
+}
+
+func (o *pendingRuntimePromotionObserver) RuntimeIdentity(ctx context.Context, machine domain.Machine) (domain.ProcessIdentity, bool, error) {
+	_, err := o.store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		current.State = domain.MachineRunning
+		current.Runtime.Phase = domain.RuntimeRunning
+		return nil
+	})
+	return o.identity, true, err
+}
+
+func (o *pendingRuntimePromotionObserver) Kill(context.Context, domain.Machine) error {
+	o.kills++
+	return nil
+}
+
+func TestReconcileDoesNotKillPendingRuntimePromotedWhileItWasObserved(t *testing.T) {
+	directory := t.TempDir()
+	reconcileStore := state.MustNew(directory)
+	promotionStore := state.MustNew(directory)
+	t.Cleanup(func() {
+		if err := errors.Join(promotionStore.Close(), reconcileStore.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{
+		ID: "promoted-pending-machine", Name: "node", State: domain.MachineStopped,
+		Runtime: &domain.Runtime{
+			Generation: "runtime-generation", Phase: domain.RuntimeLaunching,
+			PIDFile: "/runtime/pending/qemu.pid", QMPPath: "/runtime/pending/qmp.sock",
+		},
+	}
+	if err := reconcileStore.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	observer := &pendingRuntimePromotionObserver{
+		store: promotionStore,
+		identity: domain.ProcessIdentity{
+			PID: 4242, StartTime: 73, HostBootID: "host-boot",
+		},
+	}
+
+	if err := New(reconcileStore, nil, observer).Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := reconcileStore.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.MachineRunning || stored.Runtime == nil || stored.Runtime.Phase != domain.RuntimeRunning {
+		t.Fatalf("promoted runtime after reconciliation = %#v, want running runtime", stored)
+	}
+	if observer.kills != 0 {
+		t.Fatalf("reconciliation killed a runtime promoted while it was observed %d times", observer.kills)
+	}
+}
+
 func TestReconcileCleansPendingRuntimeAfterWorkerCrash(t *testing.T) {
 	const machineID = "pending-machine"
 	runtimeDir := t.TempDir()
