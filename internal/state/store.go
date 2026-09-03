@@ -724,10 +724,61 @@ func (*Store) ValidateMachineRemoval(machine domain.Machine) error {
 // reconciliation pass.
 type RuntimeSnapshot struct {
 	Generation       string
+	Phase            domain.RuntimePhase
 	PIDFile          string
 	PID              int
 	ProcessStartTime uint64
 	HostBootID       string
+}
+
+// PreparePendingRuntimeCleanup atomically claims an exact pending runtime for
+// cleanup and records the observed process identity. The machine must still be
+// stopped and the complete saved runtime snapshot must still match, so a
+// runtime promoted by a concurrent lifecycle operation cannot be terminated
+// from an older reconciliation observation.
+func (s *Store) PreparePendingRuntimeCleanup(ctx context.Context, id string, expected RuntimeSnapshot, identity domain.ProcessIdentity) (bool, error) {
+	prepared := false
+	err := s.write(ctx, "prepare pending machine runtime cleanup", func(conn *sql.Conn) error {
+		result, err := conn.ExecContext(ctx, `UPDATE machine_runtimes
+SET phase = 'cleaning', pid = ?, process_start_time = ?, host_boot_id = ?
+WHERE machine_id = ? AND generation = ? AND phase = ? AND pid_file = ?
+  AND pid = ? AND process_start_time = ? AND host_boot_id = ?
+  AND EXISTS (SELECT 1 FROM machines WHERE id = machine_runtimes.machine_id AND state = 'stopped')`,
+			identity.PID, identity.StartTime, identity.HostBootID,
+			id, expected.Generation, string(expected.Phase), expected.PIDFile,
+			expected.PID, expected.ProcessStartTime, expected.HostBootID)
+		if err != nil {
+			return fmt.Errorf("prepare pending machine runtime cleanup: %w", err)
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("inspect pending machine runtime cleanup comparison: %w", err)
+		}
+		if rows > 1 {
+			return fmt.Errorf("prepare pending machine runtime cleanup: updated %d rows", rows)
+		}
+		prepared = rows == 1
+		if prepared {
+			return nil
+		}
+		var exists int
+		if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machines WHERE id = ?)`, id).Scan(&exists); err != nil {
+			return fmt.Errorf("inspect pending machine runtime cleanup target: %w", err)
+		}
+		if exists == 0 {
+			return identifier.ErrNotFound
+		}
+		return nil
+	})
+	if err == nil {
+		arguments := []any{
+			"machine_id", id, "runtime_generation", expected.Generation,
+			"runtime_phase", expected.Phase, "pid_file", expected.PIDFile, "updated", prepared,
+		}
+		arguments = append(arguments, logging.ProcessIdentity("observed", identity.PID, identity.StartTime, identity.HostBootID)...)
+		logging.Debug(ctx, "pending machine runtime cleanup compare-and-swap committed", arguments...)
+	}
+	return prepared, err
 }
 
 // ReconcileRuntimes atomically clears active or pending runtime records that
@@ -745,7 +796,8 @@ func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]RuntimeS
 		for _, machine := range machines {
 			snapshot, ok := stale[machine.ID]
 			if !ok || machine.Runtime == nil ||
-				machine.Runtime.Generation != snapshot.Generation || machine.Runtime.PIDFile != snapshot.PIDFile || machine.Runtime.PID != snapshot.PID ||
+				machine.Runtime.Generation != snapshot.Generation || machine.Runtime.Phase != snapshot.Phase ||
+				machine.Runtime.PIDFile != snapshot.PIDFile || machine.Runtime.PID != snapshot.PID ||
 				machine.Runtime.ProcessStartTime != snapshot.ProcessStartTime || machine.Runtime.HostBootID != snapshot.HostBootID {
 				continue
 			}
@@ -755,9 +807,9 @@ func (s *Store) ReconcileRuntimes(ctx context.Context, stale map[string]RuntimeS
 				result, err := conn.ExecContext(ctx, `UPDATE machines SET state = 'stopped'
 WHERE id = ? AND state != 'stopped' AND EXISTS (
     SELECT 1 FROM machine_runtimes
-	WHERE machine_id = machines.id AND generation = ? AND pid_file = ? AND pid = ?
+	WHERE machine_id = machines.id AND generation = ? AND phase = ? AND pid_file = ? AND pid = ?
       AND process_start_time = ? AND host_boot_id = ?
-				)`, machine.ID, snapshot.Generation, snapshot.PIDFile, snapshot.PID, snapshot.ProcessStartTime, snapshot.HostBootID)
+				)`, machine.ID, snapshot.Generation, string(snapshot.Phase), snapshot.PIDFile, snapshot.PID, snapshot.ProcessStartTime, snapshot.HostBootID)
 				if err != nil {
 					return fmt.Errorf("reconcile machine %q: %w", machine.Name, err)
 				}

@@ -405,6 +405,41 @@ func TestCompareAndSwapMachineRuntimeIdentityRequiresSamePIDFile(t *testing.T) {
 	}
 }
 
+func TestPreparePendingRuntimeCleanupAtomicallyClaimsExactStoppedRuntime(t *testing.T) {
+	store := MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineStopped,
+		Runtime: &domain.Runtime{
+			Generation: "runtime-generation", Phase: domain.RuntimeLaunching,
+			PIDFile: "/runtime/qemu.pid", QMPPath: "/runtime/qmp.sock",
+		},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	expected := RuntimeSnapshot{
+		Generation: machine.Runtime.Generation, Phase: machine.Runtime.Phase,
+		PIDFile: machine.Runtime.PIDFile,
+	}
+	identity := domain.ProcessIdentity{PID: 4242, StartTime: 88, HostBootID: "host-boot"}
+	prepared, err := store.PreparePendingRuntimeCleanup(t.Context(), machine.ID, expected, identity)
+	if err != nil || !prepared {
+		t.Fatalf("prepare pending runtime cleanup = %t, %v", prepared, err)
+	}
+	stored, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.State != domain.MachineStopped || stored.Runtime == nil || stored.Runtime.Phase != domain.RuntimeCleaning ||
+		stored.Runtime.PID != identity.PID || stored.Runtime.ProcessStartTime != identity.StartTime || stored.Runtime.HostBootID != identity.HostBootID {
+		t.Fatalf("prepared pending runtime = %#v", stored)
+	}
+	prepared, err = store.PreparePendingRuntimeCleanup(t.Context(), machine.ID, expected, identity)
+	if err != nil || prepared {
+		t.Fatalf("stale pending runtime cleanup = %t, %v", prepared, err)
+	}
+}
+
 func TestUpdateDebugLogsCommittedRuntimeIdentityReplacement(t *testing.T) {
 	var output bytes.Buffer
 	logger, err := logging.New(&output, logging.LevelDebug)
@@ -1568,18 +1603,18 @@ func TestNetworkCannotBeRemovedWhileOnlyRuntimeAttachmentReferencesIt(t *testing
 func TestReconcileRuntimesOnlyClearsMatchingSnapshot(t *testing.T) {
 	store := MustNew(t.TempDir())
 	for _, machine := range []domain.Machine{
-		{ID: "stale", Name: "stale", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/stale.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"}},
-		{ID: "restarted", Name: "restarted", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/new.pid", PID: 42, ProcessStartTime: 52, HostBootID: "host-boot"}},
-		{ID: "reused", Name: "reused", State: domain.MachineRunning, Runtime: &domain.Runtime{PIDFile: "/run/reused.pid", PID: 43, ProcessStartTime: 53, HostBootID: "host-boot"}},
+		{ID: "stale", Name: "stale", State: domain.MachineRunning, Runtime: &domain.Runtime{Phase: domain.RuntimeRunning, PIDFile: "/run/stale.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"}},
+		{ID: "restarted", Name: "restarted", State: domain.MachineRunning, Runtime: &domain.Runtime{Phase: domain.RuntimeRunning, PIDFile: "/run/new.pid", PID: 42, ProcessStartTime: 52, HostBootID: "host-boot"}},
+		{ID: "reused", Name: "reused", State: domain.MachineRunning, Runtime: &domain.Runtime{Phase: domain.RuntimeRunning, PIDFile: "/run/reused.pid", PID: 43, ProcessStartTime: 53, HostBootID: "host-boot"}},
 	} {
 		if err := store.Add(t.Context(), machine); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reconciled, err := store.ReconcileRuntimes(t.Context(), map[string]RuntimeSnapshot{
-		"stale":     {Generation: domain.LegacyRuntimeGeneration, PIDFile: "/run/stale.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"},
-		"restarted": {Generation: domain.LegacyRuntimeGeneration, PIDFile: "/run/old.pid", PID: 42, ProcessStartTime: 52, HostBootID: "host-boot"},
-		"reused":    {Generation: domain.LegacyRuntimeGeneration, PIDFile: "/run/reused.pid", PID: 43, ProcessStartTime: 52, HostBootID: "host-boot"},
+		"stale":     {Generation: domain.LegacyRuntimeGeneration, Phase: domain.RuntimeRunning, PIDFile: "/run/stale.pid", PID: 41, ProcessStartTime: 51, HostBootID: "host-boot"},
+		"restarted": {Generation: domain.LegacyRuntimeGeneration, Phase: domain.RuntimeRunning, PIDFile: "/run/old.pid", PID: 42, ProcessStartTime: 52, HostBootID: "host-boot"},
+		"reused":    {Generation: domain.LegacyRuntimeGeneration, Phase: domain.RuntimeRunning, PIDFile: "/run/reused.pid", PID: 43, ProcessStartTime: 52, HostBootID: "host-boot"},
 	})
 
 	if err != nil {
@@ -1606,13 +1641,13 @@ func TestReconcileRuntimesClearsMatchingPendingRuntime(t *testing.T) {
 	store := MustNew(t.TempDir())
 	machine := domain.Machine{
 		ID: "pending", Name: "node", State: domain.MachineStopped,
-		Runtime: &domain.Runtime{PIDFile: "/run/pending.pid", QMPPath: "/run/pending.qmp"},
+		Runtime: &domain.Runtime{Phase: domain.RuntimeCleaning, PIDFile: "/run/pending.pid", QMPPath: "/run/pending.qmp"},
 	}
 	if err := store.Add(t.Context(), machine); err != nil {
 		t.Fatal(err)
 	}
 	reconciled, err := store.ReconcileRuntimes(t.Context(), map[string]RuntimeSnapshot{
-		machine.ID: {Generation: domain.LegacyRuntimeGeneration, PIDFile: machine.Runtime.PIDFile},
+		machine.ID: {Generation: domain.LegacyRuntimeGeneration, Phase: domain.RuntimeCleaning, PIDFile: machine.Runtime.PIDFile},
 	})
 	if err != nil {
 		t.Fatal(err)

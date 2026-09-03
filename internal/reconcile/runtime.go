@@ -205,7 +205,7 @@ func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID strin
 		}
 	}
 	snapshot := state.RuntimeSnapshot{
-		Generation: machine.Runtime.Generation, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
+		Generation: machine.Runtime.Generation, Phase: machine.Runtime.Phase, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
 		ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 	}
 	if r.Network != nil {
@@ -316,15 +316,20 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 				}
 			}
 			if !swapped {
+				current, resolveErr := r.Store.Resolve(ctx, machine.ID)
+				if resolveErr == nil && (current.State != domain.MachineStopped || current.Runtime == nil || current.Runtime.Generation != machine.Runtime.Generation) {
+					return nil
+				}
 				return &diagnostic.Error{
 					Code: diagnostic.CodeConflict, Summary: "pending machine runtime changed during reconciliation",
 					Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
-					Hint:   "retry machine runtime reconciliation",
+					Hint:   "retry machine runtime reconciliation", Cause: resolveErr,
 				}
 			}
 			machine.Runtime.PID = identity.PID
 			machine.Runtime.ProcessStartTime = identity.StartTime
 			machine.Runtime.HostBootID = identity.HostBootID
+			savedIdentity = identity
 		}
 		if r.Cleaner == nil {
 			return &diagnostic.Error{
@@ -333,6 +338,39 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 				Hint:   "retry with the QEMU runtime cleanup provider available",
 			}
 		}
+	}
+
+	cleanupIdentity := savedIdentity
+	if alive {
+		cleanupIdentity = identity
+	}
+	expected := state.RuntimeSnapshot{
+		Generation: machine.Runtime.Generation, Phase: machine.Runtime.Phase, PIDFile: machine.Runtime.PIDFile,
+		PID: savedIdentity.PID, ProcessStartTime: savedIdentity.StartTime, HostBootID: savedIdentity.HostBootID,
+	}
+	prepared, prepareErr := r.Store.PreparePendingRuntimeCleanup(ctx, machine.ID, expected, cleanupIdentity)
+	if prepareErr != nil {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime cleanup could not be prepared during reconciliation",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}}, Cause: prepareErr,
+		}
+	}
+	if !prepared {
+		current, resolveErr := r.Store.Resolve(ctx, machine.ID)
+		if resolveErr == nil && (current.State != domain.MachineStopped || current.Runtime == nil || current.Runtime.Generation != machine.Runtime.Generation) {
+			return nil
+		}
+		return &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "pending machine runtime changed during reconciliation",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "retry machine runtime reconciliation", Cause: resolveErr,
+		}
+	}
+	machine.Runtime.Phase = domain.RuntimeCleaning
+	machine.Runtime.PID = cleanupIdentity.PID
+	machine.Runtime.ProcessStartTime = cleanupIdentity.StartTime
+	machine.Runtime.HostBootID = cleanupIdentity.HostBootID
+	if alive {
 		if err := r.Cleaner.Kill(ctx, machine); err != nil {
 			return &diagnostic.Error{
 				Code: diagnostic.CodeUnavailable, Summary: "pending machine runtime could not be stopped during reconciliation",
@@ -350,7 +388,7 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 		}
 	}
 	snapshot := state.RuntimeSnapshot{
-		Generation: machine.Runtime.Generation, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
+		Generation: machine.Runtime.Generation, Phase: machine.Runtime.Phase, PIDFile: machine.Runtime.PIDFile, PID: machine.Runtime.PID,
 		ProcessStartTime: machine.Runtime.ProcessStartTime, HostBootID: machine.Runtime.HostBootID,
 	}
 	reconciled, err := r.Store.ReconcileRuntimes(ctx, map[string]state.RuntimeSnapshot{machine.ID: snapshot})
