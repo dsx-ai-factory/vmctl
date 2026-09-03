@@ -237,8 +237,8 @@ Each `vms` key is the stack-local VM name.
 | `smbios` | mapping | no | empty platform identity | SMBIOS system and baseboard identity override. |
 | `nic_model` | string | no | runtime platform default | QEMU NIC model and optional device properties. |
 | `firmware` | string path | no | runtime platform default | QEMU firmware file. |
-| `cpus` | integer | no | image or runtime defaults | Positive virtual CPU override; zero means unset. |
-| `memory_mib` | integer | no | image or runtime defaults | Positive memory override in MiB; zero means unset. |
+| `cpus` | integer | no | image or runtime defaults | Restart-mutable positive virtual CPU override; zero means unset. |
+| `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
 | `nics` | ordered list of NICs | no | one NIC on `default` | Guest network attachments in PCI/device order. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
@@ -267,6 +267,12 @@ CPU and memory values cannot be negative. Their effective values after image
 defaults and stack overrides must be positive. Effective machine properties
 are resolved through the [canonical machine specification](machine-specification.md)
 and reconciled as described in the [lifecycle guide](yaml-stacks.md).
+Changing either effective value updates the existing machine rather than
+recreating it. A stopped machine saves the new values before starting. A
+running or frozen machine requires the stack guest-restart confirmation and is
+restarted once after both values are saved; its identity, disk, and other
+configuration are retained. This is restart reconciliation, not live CPU or
+memory hotplug.
 
 ## SMBIOS
 
@@ -371,7 +377,8 @@ peers whose dependencies are satisfied.
 An unchanged plain `stack up` is idempotent. It does not rebuild existing
 images or replace existing disks. `stack up --build` is an explicit request to
 rebuild declared images. Conflicting ownership or immutable drift fails
-instead of silently replacing resources.
+instead of silently replacing resources. Effective `cpus` and `memory_mib`
+changes are restart-mutable and preserve the existing machine and disk.
 
 Omitting a previously owned resource from a later file does not prune it.
 `stack down` removes declared owned machines and networks, reports omitted

@@ -6,6 +6,7 @@ package stack
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 type recordingRuntime struct {
 	events           []string
 	accelerators     []acceleration.Policy
+	resources        []MachineResources
 	createStopped    bool
 	createNetworkErr error
 	stopErr          error
@@ -63,6 +65,11 @@ func (r *recordingRuntime) ConfigurePowerBinding(_ context.Context, bmcMachineID
 func (r *recordingRuntime) AttachMachineNetwork(_ context.Context, target, _ string, nic domain.MachineNIC) (domain.Machine, error) {
 	r.events = append(r.events, "attach-network:"+target+":"+nic.NetworkName)
 	return domain.Machine{ID: target, State: domain.MachineRunning}, nil
+}
+func (r *recordingRuntime) UpdateMachineResources(_ context.Context, target, _ string, _, desired MachineResources) (domain.Machine, error) {
+	r.events = append(r.events, fmt.Sprintf("update-resources:%s:%d:%d", target, desired.CPUs, desired.MemoryMiB))
+	r.resources = append(r.resources, desired)
+	return domain.Machine{ID: target, State: domain.MachineStopped, CPUs: desired.CPUs, MemoryMiB: desired.MemoryMiB}, nil
 }
 func (r *recordingRuntime) UpdateMachineNetworks(_ context.Context, target, _ string, _, desired []domain.MachineNIC) (domain.Machine, error) {
 	names := make([]string, 0, len(desired))
@@ -458,6 +465,109 @@ func TestStackUpAcceleratorChangeRequiresAuthorizationThenRecycles(t *testing.T)
 	}
 }
 
+func TestStackUpRunningResourceChangeRequiresAuthorizationThenRecyclesOnce(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := matchingStackMachine(domain.MachineRunning, nil)
+	machine.CPUs = 2
+	machine.MemoryMiB = 2048
+	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot"}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {CPUs: 8, MemoryMiB: 16384}}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := matchingResolvedStackMachine(machine, nil)
+	resolved.Spec.CPUs = 8
+	resolved.Spec.MemoryMiB = 16384
+	request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}
+	_, err = service.Up(t.Context(), config, targets, request)
+	var restart *GuestRestartRequiredError
+	if !errors.As(err, &restart) || !reflect.DeepEqual(restart.Machines, []string{"node"}) {
+		t.Fatalf("authorization error = %#v, want node restart", err)
+	}
+	if len(runtime.events) != 0 {
+		t.Fatalf("authorization failure caused effects: %#v", runtime.events)
+	}
+
+	request.RestartAuthorized = true
+	if _, err := service.Up(t.Context(), config, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []string{"stop:machine-id", "update-resources:machine-id:8:16384", "start:machine-id", "inspect-exports:demo"}
+	if !reflect.DeepEqual(runtime.events, wantEvents) {
+		t.Fatalf("events = %#v, want one recycle %#v", runtime.events, wantEvents)
+	}
+	if want := []MachineResources{{CPUs: 8, MemoryMiB: 16384}}; !reflect.DeepEqual(runtime.resources, want) {
+		t.Fatalf("resource updates = %#v, want %#v", runtime.resources, want)
+	}
+}
+
+func TestStackUpStoppedResourceChangeUpdatesBeforeStartWithoutAuthorization(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := matchingStackMachine(domain.MachineStopped, nil)
+	machine.CPUs = 2
+	machine.MemoryMiB = 2048
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {CPUs: 4, MemoryMiB: 4096}}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := matchingResolvedStackMachine(machine, nil)
+	resolved.Spec.CPUs = 4
+	resolved.Spec.MemoryMiB = 4096
+	request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}
+	if _, err := service.Up(t.Context(), config, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	wantEvents := []string{"update-resources:machine-id:4:4096", "start:machine-id", "inspect-exports:demo"}
+	if !reflect.DeepEqual(runtime.events, wantEvents) {
+		t.Fatalf("events = %#v, want %#v", runtime.events, wantEvents)
+	}
+}
+
+func TestStackUpImmutableDriftStillRejectsRestartMutableChangesBeforeMutation(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := matchingStackMachine(domain.MachineRunning, nil)
+	machine.CPUs = 2
+	machine.MemoryMiB = 2048
+	machine.Firmware = "/old/firmware"
+	machine.Runtime = &domain.Runtime{QMPPath: "/qmp", BootID: "boot"}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {CPUs: 4, Firmware: "/new/firmware"}}}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved := matchingResolvedStackMachine(machine, nil)
+	resolved.Spec.CPUs = 4
+	resolved.Spec.Firmware = "/new/firmware"
+	_, err = service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}})
+	if err == nil || !strings.Contains(err.Error(), "changed field: firmware") {
+		t.Fatalf("Up() error = %v, want immutable firmware drift", err)
+	}
+	var restart *GuestRestartRequiredError
+	if errors.As(err, &restart) {
+		t.Fatalf("immutable drift returned restart authorization: %#v", restart)
+	}
+	if len(runtime.events) != 0 {
+		t.Fatalf("immutable drift caused effects: %#v", runtime.events)
+	}
+}
+
 func TestStackUpRejectsInvalidResolvedAcceleratorBeforeMutation(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	runtime := &recordingRuntime{}
@@ -508,9 +618,9 @@ func TestStackUpNICPlannerKeepsMembershipRulesNarrow(t *testing.T) {
 	machine.Runtime = &domain.Runtime{NetworkTopologyVersion: 1, MaxNICSlots: 8}
 
 	appendNIC := domain.MachineNIC{NetworkID: "storage-id", NetworkName: "storage", MAC: "02:00:00:00:00:03"}
-	plan, _, different, err := planStackMachineNICs(matchingResolvedStackMachine(machine, []domain.MachineNIC{admin, data, appendNIC}).Spec, machine)
-	if err != nil || different || !plan.membershipChanged || plan.recycle || len(plan.additions) != 1 || plan.additions[0].Slot != 1 {
-		t.Fatalf("append plan = %#v, different=%v, err=%v", plan, different, err)
+	plan, err := planStackMachineNICs(matchingResolvedStackMachine(machine, []domain.MachineNIC{admin, data, appendNIC}).Spec, machine)
+	if err != nil || !plan.membershipChanged || plan.recycle || len(plan.additions) != 1 || plan.additions[0].Slot != 1 {
+		t.Fatalf("append plan = %#v, err=%v", plan, err)
 	}
 
 	for _, test := range []struct {
@@ -523,7 +633,7 @@ func TestStackUpNICPlannerKeepsMembershipRulesNarrow(t *testing.T) {
 		{name: "change MAC", desired: []domain.MachineNIC{admin, {NetworkID: data.NetworkID, NetworkName: data.NetworkName, MAC: "02:00:00:00:00:ff"}}, want: "MAC, or IP"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			_, _, _, err := planStackMachineNICs(matchingResolvedStackMachine(machine, test.desired).Spec, machine)
+			_, err := planStackMachineNICs(matchingResolvedStackMachine(machine, test.desired).Spec, machine)
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("plan error = %v, want %q", err, test.want)
 			}

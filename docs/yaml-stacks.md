@@ -271,8 +271,13 @@ Formats 0.2 and 0.3 `stack up` verify images, create missing owned networks, and
 create or start machines. Repeating an unchanged `up` does not rebuild or replace
 resources. A conflicting resource or a changed immutable definition fails
 with instructions to run `down`; convergence never silently replaces a disk.
-When network reconciliation requires one or more running guests to restart,
-interactive `stack up` prompts once before network or machine mutation.
+In every accepted stack format, changing a VM's effective `cpus` or
+`memory_mib` value preserves its identity, disk, and other configuration. A
+stopped VM saves the new resources before it starts. A running or frozen VM is
+stopped, updated, and restarted once; live CPU and memory hotplug are not
+performed. When resource or network
+reconciliation requires one or more running guests to restart, interactive
+`stack up` prompts once before network or machine mutation.
 Non-interactive use requires `stack up --force`, which skips confirmation and
 force-stops the affected guests before restarting them. Appended NICs hot-plug
 without a restart when the saved runtime supports live attachment.

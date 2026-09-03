@@ -24,31 +24,33 @@ import (
 
 type ConfigureStackPowerBinding func(context.Context, string, string, time.Time) error
 type AttachStackMachineNetwork func(context.Context, string, string, domain.MachineNIC) (domain.Machine, error)
+type UpdateStackMachineResources func(context.Context, string, string, lifecycle.StackMachineResources, lifecycle.StackMachineResources) (domain.Machine, error)
 type UpdateStackMachineNetworks func(context.Context, string, string, []domain.MachineNIC, []domain.MachineNIC) (domain.Machine, error)
 type PreflightStackNetworkLink func(context.Context, domain.Network, string, string) error
 type CreateStackNetworkLink func(context.Context, domain.Network, string, string) (network.LinkResult, error)
 type RemoveStackNetworkLink func(context.Context, string, string) (network.LinkResult, error)
 
 type StackRuntimeConfig struct {
-	VMDConfig             vmdconfig.VMDConfig
-	Store                 *state.Store
-	CreateNetwork         CreateResolvedNetwork
-	DestroyNetwork        DestroyResolvedNetwork
-	PreflightNetworkLink  PreflightStackNetworkLink
-	CreateNetworkLink     CreateStackNetworkLink
-	RemoveNetworkLink     RemoveStackNetworkLink
-	CreateMachine         CreateResolvedMachine
-	ConfigurePowerBinding ConfigureStackPowerBinding
-	AttachMachineNetwork  AttachStackMachineNetwork
-	UpdateMachineNetworks UpdateStackMachineNetworks
-	StartMachine          StartResolvedMachine
-	StopMachine           ChangeResolvedMachineState
-	KillMachine           ChangeResolvedMachineState
-	DestroyMachine        DestroyResolvedMachine
-	WaitReady             WaitMachineReady
-	ExportObserver        network.ExportObserver
-	Emit                  EmitEvent
-	Now                   func() time.Time
+	VMDConfig              vmdconfig.VMDConfig
+	Store                  *state.Store
+	CreateNetwork          CreateResolvedNetwork
+	DestroyNetwork         DestroyResolvedNetwork
+	PreflightNetworkLink   PreflightStackNetworkLink
+	CreateNetworkLink      CreateStackNetworkLink
+	RemoveNetworkLink      RemoveStackNetworkLink
+	CreateMachine          CreateResolvedMachine
+	ConfigurePowerBinding  ConfigureStackPowerBinding
+	AttachMachineNetwork   AttachStackMachineNetwork
+	UpdateMachineResources UpdateStackMachineResources
+	UpdateMachineNetworks  UpdateStackMachineNetworks
+	StartMachine           StartResolvedMachine
+	StopMachine            ChangeResolvedMachineState
+	KillMachine            ChangeResolvedMachineState
+	DestroyMachine         DestroyResolvedMachine
+	WaitReady              WaitMachineReady
+	ExportObserver         network.ExportObserver
+	Emit                   EmitEvent
+	Now                    func() time.Time
 }
 
 type stackRuntime struct {
@@ -169,6 +171,18 @@ func (r *stackRuntime) AttachMachineNetwork(ctx context.Context, target, stack s
 	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.NetworkOperationTimeout)
 	defer cancel()
 	return r.config.AttachMachineNetwork(opCtx, target, stack, nic)
+}
+
+func (r *stackRuntime) UpdateMachineResources(ctx context.Context, target, stack string, expected, desired vmstack.MachineResources) (domain.Machine, error) {
+	if r.config.UpdateMachineResources == nil {
+		return domain.Machine{}, unavailableMachineOperation("update stack machine resources")
+	}
+	opCtx, cancel := context.WithTimeout(ctx, r.config.VMDConfig.ActionTimeout)
+	defer cancel()
+	return r.config.UpdateMachineResources(opCtx, target, stack,
+		lifecycle.StackMachineResources{CPUs: expected.CPUs, MemoryMiB: expected.MemoryMiB},
+		lifecycle.StackMachineResources{CPUs: desired.CPUs, MemoryMiB: desired.MemoryMiB},
+	)
 }
 
 func (r *stackRuntime) UpdateMachineNetworks(ctx context.Context, target, stack string, expected, desired []domain.MachineNIC) (domain.Machine, error) {

@@ -8,9 +8,71 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/nvidia-dev/vmctl/internal/machinespec"
 )
+
+func TestVMConfigFieldsDeclareStackDiffEffect(t *testing.T) {
+	typeOfConfig := reflect.TypeFor[VMConfig]()
+	for index := 0; index < typeOfConfig.NumField(); index++ {
+		field := typeOfConfig.Field(index)
+		if !field.IsExported() {
+			continue
+		}
+		effect := stackDiffEffect(field.Tag.Get("stackdiff"))
+		switch effect {
+		case stackDiffNone, stackDiffReconcile, stackDiffRestart, stackDiffRecreate:
+		default:
+			t.Errorf("VMConfig.%s stackdiff effect = %q, want a supported effect", field.Name, effect)
+		}
+	}
+
+	for field, want := range map[string]stackDiffEffect{
+		"CPUs":      stackDiffRestart,
+		"MemoryMiB": stackDiffRestart,
+		"NICs":      stackDiffReconcile,
+		"Firmware":  stackDiffRecreate,
+		"WaitReady": stackDiffNone,
+	} {
+		definition, ok := typeOfConfig.FieldByName(field)
+		if !ok {
+			t.Fatalf("VMConfig.%s is absent", field)
+		}
+		if got := stackDiffEffect(definition.Tag.Get("stackdiff")); got != want {
+			t.Errorf("VMConfig.%s stackdiff effect = %q, want %q", field, got, want)
+		}
+	}
+}
+
+func TestMachineSpecStackDiffEffectsComeFromVMConfigTags(t *testing.T) {
+	typeOfConfig := reflect.TypeFor[VMConfig]()
+	for field, stackField := range machineSpecStackFields {
+		definition, ok := typeOfConfig.FieldByName(stackField)
+		if !ok {
+			t.Errorf("machine field %q maps to missing VMConfig.%s", field, stackField)
+			continue
+		}
+		want := stackDiffEffect(definition.Tag.Get("stackdiff"))
+		if got := stackDiffEffectForMachineField(field); got != want {
+			t.Errorf("stack diff effect for %q = %q, want VMConfig.%s effect %q", field, got, stackField, want)
+		}
+	}
+
+	for field, want := range map[machinespec.Field]stackDiffEffect{
+		machinespec.FieldCPUs:     stackDiffRestart,
+		machinespec.FieldMemory:   stackDiffRestart,
+		machinespec.FieldNICs:     stackDiffReconcile,
+		machinespec.FieldFirmware: stackDiffRecreate,
+		machinespec.FieldIdentity: stackDiffRecreate,
+	} {
+		if got := stackDiffEffectForMachineField(field); got != want {
+			t.Errorf("stack diff effect for %q = %q, want %q", field, got, want)
+		}
+	}
+}
 
 func TestLoadReportsStructuredStackFileErrors(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
