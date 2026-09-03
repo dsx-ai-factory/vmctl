@@ -107,6 +107,7 @@ fi
 
 "$INTEGRATION_DIR/scripts/check-runtime-directory.sh"
 "$INTEGRATION_DIR/scripts/check-l1-result-state.sh"
+"$INTEGRATION_DIR/scripts/check-l1-shell-retry.sh"
 "$INTEGRATION_DIR/scripts/check-daemon-process-cleanup.sh"
 
 while IFS= read -r script; do
@@ -265,6 +266,7 @@ fi
 
 for contract in \
     'host setup --apply --user-id 1000' \
+    'retry_vm_shell_on_disconnect' \
     'readonly ACCELERATION="$(host_acceleration)"' \
     '--acceleration "$ACCELERATION"' \
     'if [[ "$base" == rocky-* ]]' \
