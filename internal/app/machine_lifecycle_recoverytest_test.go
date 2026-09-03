@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	qemubackend "github.com/nvidia-dev/vmctl/internal/backend/qemu"
 	toolqemu "github.com/nvidia-dev/vmctl/internal/clients/qemu"
@@ -57,7 +58,8 @@ func newRestartRecoveryFixture(t *testing.T) restartRecoveryFixture {
 
 func TestMachineStartRecoversInterruptedRestart(t *testing.T) {
 	recoverymatrix.Exercise(t, recoverymatrix.Scenario[restartRecoveryFixture]{
-		New: newRestartRecoveryFixture,
+		New:            newRestartRecoveryFixture,
+		AttemptTimeout: 5 * time.Second,
 		Run: func(ctx context.Context, fixture restartRecoveryFixture) error {
 			_, err := fixture.service.Restart(ctx, RestartMachineRequest{Target: restartRecoveryMachineID})
 			return err

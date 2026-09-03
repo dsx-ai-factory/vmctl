@@ -74,7 +74,8 @@ func (f linkRecoveryFixture) assertPresent(t *testing.T) {
 
 func TestNetworkLinkCreateRecoversAfterEveryDiscoveredAction(t *testing.T) {
 	recoverymatrix.Exercise(t, recoverymatrix.Scenario[linkRecoveryFixture]{
-		New: newLinkRecoveryFixture,
+		New:            newLinkRecoveryFixture,
+		AttemptTimeout: 5 * time.Second,
 		Run: func(ctx context.Context, fixture linkRecoveryFixture) error {
 			_, err := fixture.service.Create(ctx, fixture.network, "admin0")
 			return err
@@ -94,6 +95,7 @@ func TestNetworkLinkCreateRecoversAfterEveryDiscoveredAction(t *testing.T) {
 
 func TestNetworkLinkRemoveRecoversAfterEveryDiscoveredAction(t *testing.T) {
 	recoverymatrix.Exercise(t, recoverymatrix.Scenario[linkRecoveryFixture]{
+		AttemptTimeout: 5 * time.Second,
 		New: func(t *testing.T) linkRecoveryFixture {
 			fixture := newLinkRecoveryFixture(t)
 			if _, err := fixture.service.Create(t.Context(), fixture.network, "admin0"); err != nil {

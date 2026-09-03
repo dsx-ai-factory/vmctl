@@ -277,8 +277,12 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 	if err := databaseFile.Chmod(0o600); err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "state database permissions cannot be secured", Fields: []diagnostic.Field{{Label: "expected path", Value: databasePath}, {Label: "expected permissions", Value: "0600"}, {Label: "reason", Value: normalizedFilesystemReason(err)}}, Cause: err}
 	}
+	databaseInfo, err := databaseFile.Stat()
+	if err != nil {
+		return nil, statePathError("state database cannot be accessed", databasePath, err)
+	}
 
-	db, err := openDatabaseAt(ctx, stateDatabaseAccessPath(directory), databasePath)
+	db, err := openDatabaseAt(ctx, stateDatabaseAccessPath(directory), databasePath, databaseInfo.Size() != 0)
 	if err != nil {
 		return nil, err
 	}
@@ -472,10 +476,10 @@ func combineStateCleanupErrors(cleanup []error) error {
 }
 
 func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
-	return openDatabaseAt(ctx, path, path)
+	return openDatabaseAt(ctx, path, path, true)
 }
 
-func openDatabaseAt(ctx context.Context, accessPath, displayPath string) (*sql.DB, error) {
+func openDatabaseAt(ctx context.Context, accessPath, displayPath string, checkIntegrity bool) (*sql.DB, error) {
 	dsn := "file:" + filepath.ToSlash(accessPath) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -486,19 +490,89 @@ func openDatabaseAt(ctx context.Context, accessPath, displayPath string) (*sql.D
 	if err := db.PingContext(ctx); err != nil {
 		return nil, diagnostic.WithRelated(databaseOpenError(displayPath, err), db.Close())
 	}
+	if checkIntegrity {
+		if err := verifyDatabaseIntegrity(ctx, db, displayPath); err != nil {
+			return nil, diagnostic.WithRelated(err, db.Close())
+		}
+	}
 	return db, nil
 }
 
 func databaseOpenError(path string, cause error) error {
 	reason := normalizedDatabaseReason(cause)
 	if reason == "database is corrupt" {
-		return &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "state database is invalid", Fields: []diagnostic.Field{{Label: "source", Value: path}, {Label: "problem", Value: "file is not a SQLite database"}}, Hint: "restore a valid state database or move this file aside to create new state", Cause: cause}
+		return stateDatabaseCorruptionError(path, "open database", cause, nil)
 	}
 	code := diagnostic.CodeUnavailable
 	if reason == "permission denied" {
 		code = diagnostic.CodePermission
 	}
 	return &diagnostic.Error{Code: code, Summary: "state database cannot be opened", Fields: []diagnostic.Field{{Label: "expected path", Value: path}, {Label: "reason", Value: reason}}, Hint: "verify ownership and permissions for the state directory", Cause: cause}
+}
+
+func verifyDatabaseIntegrity(ctx context.Context, db *sql.DB, path string) error {
+	rows, err := db.QueryContext(ctx, `PRAGMA quick_check(10)`)
+	if err != nil {
+		return databaseIntegrityCheckFailure(path, "run SQLite quick check", err)
+	}
+	var problems []string
+	for rows.Next() {
+		var problem string
+		if err := rows.Scan(&problem); err != nil {
+			readErr := databaseIntegrityCheckFailure(path, "read SQLite quick check result", err)
+			return diagnostic.WithRelated(readErr, rows.Close())
+		}
+		problems = append(problems, problem)
+	}
+	if err := rows.Err(); err != nil {
+		readErr := databaseIntegrityCheckFailure(path, "read SQLite quick check results", err)
+		return diagnostic.WithRelated(readErr, rows.Close())
+	}
+	if err := rows.Close(); err != nil {
+		return databaseIntegrityCheckFailure(path, "close SQLite quick check results", err)
+	}
+	if len(problems) == 1 && problems[0] == "ok" {
+		return nil
+	}
+	if len(problems) == 0 {
+		problems = []string{"SQLite quick check returned no result"}
+	}
+	return stateDatabaseCorruptionError(path, "check integrity",
+		fmt.Errorf("SQLite quick check reported inconsistent database state: %s", strings.Join(problems, "; ")), problems)
+}
+
+func databaseIntegrityCheckFailure(path, stage string, cause error) error {
+	if isSQLiteCorruption(cause) {
+		return stateDatabaseCorruptionError(path, "check integrity", cause, nil)
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeUnavailable, Summary: "state database integrity could not be checked",
+		Fields: []diagnostic.Field{{Label: "state database", Value: path}, {Label: "stage", Value: stage}},
+		Hint:   "retry after the current vm operation finishes", Cause: cause,
+	}
+}
+
+func stateDatabaseCorruptionError(path, operation string, cause error, problems []string) error {
+	fields := []diagnostic.Field{{Label: "operation", Value: operation}, {Label: "state database", Value: path}}
+	if len(problems) != 0 {
+		fields = append(fields, diagnostic.Field{Label: "integrity check", Value: "failed"})
+	}
+	return &diagnostic.Error{
+		Code: diagnostic.CodeCorrupt, Summary: "saved state is corrupt", Fields: fields,
+		Hint: "stop vm operations, preserve the database, and restore a verified backup before retrying", Cause: cause,
+	}
+}
+
+func isSQLiteCorruption(err error) bool {
+	type sqliteErrorCoder interface {
+		Code() int
+	}
+	var sqliteError sqliteErrorCoder
+	if !errors.As(err, &sqliteError) {
+		return false
+	}
+	code := sqliteError.Code() & 0xff
+	return code == sqlite3.SQLITE_CORRUPT || code == sqlite3.SQLITE_NOTADB
 }
 
 func initializeSchema(ctx context.Context, db *sql.DB) error {
@@ -685,26 +759,50 @@ func (s *Store) write(ctx context.Context, description string, fn func(*sql.Conn
 		return err
 	}
 	return action.Do(ctx, description, func() error {
-		return s.withDatabaseLock(ctx, func() error { return withImmediate(ctx, db, fn) })
+		return s.withDatabaseLock(ctx, db, func(current *sql.DB) error { return withImmediate(ctx, current, fn) })
 	})
 }
 
 func readStore[T any](ctx context.Context, store *Store, fn func(sqlRunner) (T, error)) (result T, err error) {
-	db, err := store.database(ctx)
-	if err != nil {
+	read := func() (T, error) {
+		var current T
+		db, err := store.database(ctx)
+		if err != nil {
+			return current, err
+		}
+		err = store.withDatabaseLock(ctx, db, func(currentDB *sql.DB) error {
+			var readErr error
+			current, readErr = withRead(ctx, currentDB, fn)
+			return readErr
+		})
+		return current, err
+	}
+	return readWithCorruptionRecovery(filepath.Join(store.dir, databaseName), read, store.Close)
+}
+
+func readWithCorruptionRecovery[T any](databasePath string, read func() (T, error), reset func() error) (result T, err error) {
+	result, err = read()
+	if err == nil || !isSQLiteCorruption(err) {
 		return result, err
 	}
-	err = store.withDatabaseLock(ctx, func() error {
-		var readErr error
-		result, readErr = withRead(ctx, db, fn)
-		return readErr
-	})
+	if resetErr := reset(); resetErr != nil {
+		return result, diagnostic.WithRelated(
+			stateDatabaseCorruptionError(databasePath, "read records", err, nil), resetErr)
+	}
+	result, err = read()
+	if err != nil && isSQLiteCorruption(err) {
+		return result, stateDatabaseCorruptionError(databasePath, "read records", err, nil)
+	}
 	return result, err
 }
 
-func (s *Store) withDatabaseLock(ctx context.Context, operation func() error) (returnErr error) {
+func (s *Store) withDatabaseLock(ctx context.Context, expected *sql.DB, operation func(*sql.DB) error) (returnErr error) {
 	s.accessMu.Lock()
 	defer s.accessMu.Unlock()
+	db, err := s.databaseForAccess(ctx, expected)
+	if err != nil {
+		return err
+	}
 	if s.lock == nil {
 		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "state database lock is unavailable", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(s.dir, lockName)}}}
 	}
@@ -741,5 +839,15 @@ func (s *Store) withDatabaseLock(ctx context.Context, operation func() error) (r
 			}
 		}
 	}()
-	return operation()
+	return operation(db)
+}
+
+func (s *Store) databaseForAccess(ctx context.Context, expected *sql.DB) (*sql.DB, error) {
+	s.mu.Lock()
+	current := s.db
+	s.mu.Unlock()
+	if current == expected {
+		return current, nil
+	}
+	return s.database(ctx)
 }
