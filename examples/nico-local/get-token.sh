@@ -7,7 +7,6 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 KUBECTL_BIN=${KUBECTL_BIN:-$example_dir/guest-kubectl.sh}
 KUBECONFIG=${KUBECONFIG:-/dev/null}
 machine=nico-local-nico
@@ -23,7 +22,7 @@ keycloak_ip=$(
 }
 
 response=$(
-  "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- \
+  "$VM_BIN" shell "$machine" -- \
     curl \
     --fail --silent --show-error \
     --request POST \
@@ -33,4 +32,4 @@ response=$(
     "http://$keycloak_hostname:8082/realms/nico/protocol/openid-connect/token"
 )
 printf '%s' "$response" |
-  "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- jq -er '.access_token'
+  "$VM_BIN" shell "$machine" -- jq -er '.access_token'

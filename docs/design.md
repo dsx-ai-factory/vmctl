@@ -69,6 +69,11 @@ SPDX-License-Identifier: Apache-2.0
 - `vm ps -q` prints canonical machine UUIDs only. `vm rm` accepts one or
   more targets, allowing `vm rm $(vm ps -q)` for bulk cleanup. Passing
   `-f` immediately terminates running or frozen targets before removing them.
+- `vm ps --columns <names>` selects and orders text fields, overriding the
+  nearest `.vm.cfg` `output.ps.columns` preference. `disk-used` is fresh host
+  allocation for the machine-owned writable overlay only; `disk-capacity` is
+  its guest-visible virtual capacity. `vm ps --format json` ignores text-column
+  preferences and returns complete machine snapshots with both observations.
 - `vm run` is detached. The parser recognizes `--attach`, but the current
   runtime rejects it with an unsupported diagnostic before mutation; there is
   no run-time foreground attachment contract. A running machine has the
@@ -259,8 +264,11 @@ SPDX-License-Identifier: Apache-2.0
   and no runtime has an automatic restart policy.
 - The daemon records command-worker process groups in an owner-only generation
   ledger. Orderly shutdown cancels them; after abrupt daemon death the next
-  generation prunes only workers whose process identity, executable, process
-  group, private environment markers, and preceding generation all match.
+  generation brackets worker inspection with durable identity checks and
+  classifies records as stale, owned, foreign, or indeterminate. It prunes
+  stale records and terminates only owned workers through an identity-bound
+  pidfd and verified process group. Foreign, indeterminate, invalid, or
+  unsuccessfully stopped records block the new daemon from accepting commands.
 - Per-machine network release is idempotent and best-effort. Every managed NIC
   has an independent TAP; TAPs and bridges are disposable kernel state, and
   their namespace may vanish concurrently with VM termination.

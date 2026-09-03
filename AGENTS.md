@@ -8,9 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 ## Local development
 
 - Build local binaries with `just build`. The recipe writes executables to
-  `build/bin/`. Host-side agent work is limited to source changes, builds, and
-  host-safe tests; do not use checkout-built binaries for real VM operations on
-  the development host.
+  `build/bin/`. Never use checkout-built binaries for real VM operations on the
+  development host. Agent-authored library and example workflows may use the
+  installed `vm` from the host `PATH` as described under VM operations.
 - Treat `build/bin/` as an agent-local testing detail. Do not reference it from
   CI workflows or CI-owned scripts. CI must install any repository commands it
   needs into its tool `PATH` during setup and invoke them by command name, such
@@ -39,22 +39,34 @@ SPDX-License-Identifier: Apache-2.0
 
 ## VM operations
 
-- Use the repository-local `$deploy-vmctl-vm` skill for agent-authored tests of
-  real `vm` behavior. It owns the disposable outer-VM workflow, defaults to
-  Ubuntu 26.04 amd64, and launches the outer VM with at least 200 GiB of root
-  filesystem space.
-- Use the client executable matching the host's already-running `vm` daemon to
-  launch, inspect, enter, and remove the disposable outer VM. That host client
-  is infrastructure only; never use a checkout-built client for these host-side
-  operations or run agent-authored VM workloads directly on the development
-  host.
-- Transfer the checkout into the outer VM, build it there with `just build`,
-  and run every agent-authored image build, VM lifecycle test, stack test, and
-  acceptance run inside that VM with its checkout-built `build/bin/vm`. Never
-  use an installed guest copy of `vm` as the binary under test.
-- Use Ubuntu 26.04 amd64 as the default outer test OS unless the behavior under
-  test requires another OS or architecture. Always remove the disposable outer
-  VM through `$deploy-vmctl-vm` after testing, including after failures.
+- For library and example development that exercises already-supported `vm`
+  behavior, use the installed `vm` from the development host's `PATH`. First
+  inspect `systemctl --user show vm-daemon.service -p MainPID -p ExecStart` and
+  confirm that `command -v vm` resolves to the client matching that daemon.
+  Stop and report a mismatch; never substitute a checkout-built client for
+  real host VM operations. Use the repository's normal library and example
+  workflows and clean up every VM they create, including after failures.
+- Use the repository-local `$deploy-vmctl-vm` skill only when testing vmctl
+  itself or a feature that requires the checkout-built `build/bin/vm`, may
+  restart or replace the daemon under test, changes setup or host dependencies,
+  exercises state/schema migration, or is not supported by the installed host
+  `vm`. A library or example that depends on such an unmerged vmctl change also
+  belongs in the disposable outer VM.
+- The skill owns the disposable outer-VM workflow and launches
+  `library/vmctl-dev:latest`, a doctor-verified Ubuntu 26.04 amd64 development
+  image with the current published `vm` build, Go, `just`, `ripgrep`, complete
+  image-build dependencies, and at least 200 GiB of root filesystem space. Use
+  the client matching the development host's daemon only to launch, inspect,
+  enter, and remove that outer VM; it remains infrastructure rather than the
+  binary under test.
+- For nested vmctl development, transfer the checkout into the outer VM, build
+  it there with `just build`, and use only its checkout-built `build/bin/vm` for
+  inner image builds and VM operations. Never use the installed guest copy of
+  `vm` as the binary under test.
+- Use `library/vmctl-dev:latest` as the default outer test image unless the
+  behavior under test requires another OS or architecture. Always remove the
+  disposable outer VM through `$deploy-vmctl-vm` after testing, including after
+  failures.
 - Launch the outer test VM with KVM acceleration and host CPU passthrough so
   nested virtualization reaches the guest. Before running an inner VM test,
   verify that `/dev/kvm` exists and is readable and writable inside the outer

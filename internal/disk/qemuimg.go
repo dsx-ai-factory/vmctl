@@ -28,6 +28,46 @@ func NewCloner(client toolqemuimg.Client) ClonerService {
 	return ClonerService{Client: client}
 }
 
+func (q ClonerService) Observe(ctx context.Context, machine domain.Machine) (domain.MachineDisk, error) {
+	client := q.client()
+	var info toolqemuimg.Info
+	var err error
+	if shared, ok := client.(toolqemuimg.SharedInspector); ok {
+		info, err = shared.InspectShared(ctx, machine.DiskPath)
+	} else {
+		info, err = client.Inspect(ctx, machine.DiskPath)
+	}
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return domain.MachineDisk{}, &diagnostic.Error{
+				Code: diagnostic.CodeTimeout, Summary: "machine disk inspection timed out",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "expected path", Value: machine.DiskPath}},
+				Hint:   "retry the command or increase timeouts.runtime-observation in .vm.cfg", Cause: err,
+			}
+		}
+		if errors.Is(err, context.Canceled) {
+			return domain.MachineDisk{}, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "machine disk inspection was canceled",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "expected path", Value: machine.DiskPath}},
+				Cause:  err,
+			}
+		}
+		if errors.Is(err, toolqemuimg.ErrNotInstalled) {
+			return domain.MachineDisk{}, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "machine disk tool is not installed",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "required executable", Value: "qemu-img"}},
+				Hint:   "install qemu-img and retry", Cause: err,
+			}
+		}
+		return domain.MachineDisk{}, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "machine disk could not be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "expected path", Value: machine.DiskPath}, {Label: "disk tool", Value: "qemu-img"}},
+			Cause:  err,
+		}
+	}
+	return domain.MachineDisk{AllocatedSizeBytes: info.ActualSizeBytes, VirtualSizeBytes: info.VirtualSizeBytes}, nil
+}
+
 func (q ClonerService) Copy(ctx context.Context, source, machineDir string) (string, error) {
 	if err := action.Do(ctx, "create machine storage directory", func() error {
 		return os.MkdirAll(machineDir, 0o700)

@@ -5,11 +5,9 @@
 set -euo pipefail
 
 example_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-vm}
-STATE_DIR=${VM_STATE_DIR:-$repo_root/.state}
 
-stack_ps=$("$VM_BIN" --state-dir "$STATE_DIR" stack -f "$example_dir/vm.yaml" ps)
+stack_ps=$("$VM_BIN" stack -f "$example_dir/vm.yaml" ps)
 running_count=$(printf '%s\n' "$stack_ps" | awk 'NR > 1 && $1 ~ /^rms-local-/ && $2 == "running" { count++ } END { print count + 0 }')
 [[ "$running_count" == 3 ]] || {
   echo "RMS local stack has $running_count running VMs, expected 3" >&2
@@ -24,7 +22,7 @@ verify_guest() {
   local expected_shelf_type=$4
   local expected_busbar_type=$5
 
-  "$VM_BIN" --state-dir "$STATE_DIR" shell "$machine" -- sudo bash -lc '
+  "$VM_BIN" shell "$machine" -- sudo bash -lc '
     set -euo pipefail
     source /etc/vm/environment
     test -f /run/rms-local/ready

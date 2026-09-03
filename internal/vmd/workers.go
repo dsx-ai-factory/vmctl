@@ -18,9 +18,28 @@ import (
 
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
+	"golang.org/x/sys/unix"
 )
 
-const workerRecordVersion = 1
+const (
+	workerRecordVersion            = 1
+	workerObservationAttempts      = 3
+	workerObservationRetryInterval = 10 * time.Millisecond
+)
+
+type workerObservationState uint8
+
+const (
+	workerObservationIndeterminate workerObservationState = iota
+	workerObservationStale
+	workerObservationOwned
+	workerObservationForeign
+)
+
+type workerObservation struct {
+	state  workerObservationState
+	detail string
+}
 
 type workerRecord struct {
 	Version            int           `json:"version"`
@@ -81,32 +100,32 @@ func (l *WorkerLedger) Prepare(ctx context.Context) ([]error, error) {
 		path := filepath.Join(l.Directory, entry.Name())
 		record, readErr := l.read(path)
 		if readErr != nil {
-			warnings = append(warnings, readErr)
-			continue
+			return warnings, readErr
 		}
-		matched, _, matchErr := l.inspector().Match(runtimeprocess.Identity{PID: record.PID, StartTime: record.StartTime, HostBootID: record.HostBootID})
-		if matchErr != nil {
-			warnings = append(warnings, fmt.Errorf("inspect dangling command worker %d: %w", record.PID, matchErr))
-			continue
+		observation, observationErr := l.observeStable(ctx, record)
+		if observationErr != nil && observation.state != workerObservationIndeterminate {
+			return warnings, fmt.Errorf("inspect dangling command worker %d: %w", record.PID, observationErr)
 		}
-		if !matched {
+		switch observation.state {
+		case workerObservationStale:
 			if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				warnings = append(warnings, fmt.Errorf("remove stale command worker record %s: %w", path, removeErr))
 			}
 			continue
-		}
-		owned, ownedErr := l.owned(record)
-		if ownedErr != nil {
-			warnings = append(warnings, ownedErr)
-			continue
-		}
-		if !owned {
-			warnings = append(warnings, fmt.Errorf("dangling command worker %d does not match its saved daemon identity", record.PID))
-			continue
+		case workerObservationForeign:
+			return warnings, fmt.Errorf("dangling command worker %d ownership cannot be confirmed: %s", record.PID, observation.detail)
+		case workerObservationIndeterminate:
+			if observationErr == nil {
+				observationErr = errors.New("ownership observation is indeterminate")
+			}
+			return warnings, fmt.Errorf("inspect dangling command worker %d: %w", record.PID, observationErr)
+		case workerObservationOwned:
+			// Continue below and stop the exact owned process group.
+		default:
+			return warnings, fmt.Errorf("inspect dangling command worker %d: unknown observation state", record.PID)
 		}
 		if err := l.stop(ctx, record); err != nil {
-			warnings = append(warnings, err)
-			continue
+			return warnings, err
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			warnings = append(warnings, fmt.Errorf("remove pruned command worker record %s: %w", path, err))
@@ -150,6 +169,39 @@ func (l *WorkerLedger) Register(command *exec.Cmd, configs ...vmdconfig.VMDConfi
 			return workerRecord{}, err
 		}
 		record.TerminationTimeout = configs[0].WorkerTerminationTimeout
+	}
+	if pgid != pid {
+		return workerRecord{}, fmt.Errorf("command worker %d ownership cannot be recorded: process group %d does not identify the worker as its leader", pid, pgid)
+	}
+	if conflict := workerOwnershipMarkerConflict(command.Env, record.Generation); conflict != "" {
+		return workerRecord{}, fmt.Errorf("command worker %d ownership cannot be recorded: %s", pid, conflict)
+	}
+	confirmedPGID, err := l.getpgid()(pid)
+	if err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return workerRecord{}, nil
+		}
+		return workerRecord{}, fmt.Errorf("recheck command worker process group: %w", err)
+	}
+	if confirmedPGID != record.ProcessGroup {
+		return workerRecord{}, fmt.Errorf("command worker %d ownership cannot be recorded: process group changed from %d to %d", pid, record.ProcessGroup, confirmedPGID)
+	}
+	confirmedExecutable, err := l.readlink()(fmt.Sprintf("/proc/%d/exe", pid))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return workerRecord{}, nil
+		}
+		return workerRecord{}, fmt.Errorf("recheck command worker executable: %w", err)
+	}
+	if confirmedExecutable != record.Executable {
+		return workerRecord{}, fmt.Errorf("command worker %d ownership cannot be recorded: executable changed from %s to %s", pid, record.Executable, confirmedExecutable)
+	}
+	matched, _, err := l.inspector().Match(identity)
+	if err != nil {
+		return workerRecord{}, fmt.Errorf("recheck command worker identity: %w", err)
+	}
+	if !matched {
+		return workerRecord{}, nil
 	}
 	payload, err := json.Marshal(record)
 	if err != nil {
@@ -222,51 +274,168 @@ func (l *WorkerLedger) read(path string) (workerRecord, error) {
 	return record, nil
 }
 
-func (l *WorkerLedger) owned(record workerRecord) (bool, error) {
+func (l *WorkerLedger) observe(record workerRecord) (workerObservation, error) {
+	identity := runtimeprocess.Identity{PID: record.PID, StartTime: record.StartTime, HostBootID: record.HostBootID}
+	matched, _, err := l.inspector().Match(identity)
+	if err != nil {
+		return workerObservation{state: workerObservationIndeterminate}, err
+	}
+	if !matched {
+		return workerObservation{state: workerObservationStale}, nil
+	}
+
+	var conflict string
 	if record.ProcessGroup != record.PID {
-		return false, nil
+		conflict = fmt.Sprintf("saved process group %d does not identify leader PID %d", record.ProcessGroup, record.PID)
 	}
-	pgid, err := l.getpgid()(record.PID)
-	if err != nil {
-		if errors.Is(err, syscall.ESRCH) {
-			return false, nil
+	if conflict == "" {
+		pgid, pgidErr := l.getpgid()(record.PID)
+		if pgidErr != nil {
+			if errors.Is(pgidErr, syscall.ESRCH) {
+				return workerObservation{state: workerObservationStale}, nil
+			}
+			return workerObservation{state: workerObservationIndeterminate}, fmt.Errorf("inspect process group: %w", pgidErr)
 		}
-		return false, fmt.Errorf("inspect dangling command worker process group: %w", err)
-	}
-	if pgid != record.ProcessGroup {
-		return false, nil
-	}
-	executable, err := l.readlink()(fmt.Sprintf("/proc/%d/exe", record.PID))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+		if pgid != record.ProcessGroup {
+			conflict = fmt.Sprintf("observed process group %d does not match saved process group %d", pgid, record.ProcessGroup)
 		}
-		return false, fmt.Errorf("inspect dangling command worker executable: %w", err)
 	}
-	if executable != record.Executable {
-		return false, nil
-	}
-	environment, err := l.readFile()(fmt.Sprintf("/proc/%d/environ", record.PID))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+	if conflict == "" {
+		executable, executableErr := l.readlink()(fmt.Sprintf("/proc/%d/exe", record.PID))
+		if executableErr != nil {
+			if errors.Is(executableErr, os.ErrNotExist) {
+				return workerObservation{state: workerObservationStale}, nil
+			}
+			return workerObservation{state: workerObservationIndeterminate}, fmt.Errorf("inspect executable: %w", executableErr)
 		}
-		return false, fmt.Errorf("inspect dangling command worker environment: %w", err)
+		if executable != record.Executable {
+			conflict = fmt.Sprintf("observed executable %s does not match saved executable %s", executable, record.Executable)
+		}
 	}
-	wantChild := ChildEnvironment + "=1"
-	wantGeneration := DaemonGenerationEnvironment + "=" + record.Generation
-	child, generation := false, false
-	for _, entry := range strings.Split(string(environment), "\x00") {
-		child = child || entry == wantChild
-		generation = generation || entry == wantGeneration
+	if conflict == "" {
+		environment, environmentErr := l.readFile()(fmt.Sprintf("/proc/%d/environ", record.PID))
+		if environmentErr != nil {
+			if errors.Is(environmentErr, os.ErrNotExist) {
+				return workerObservation{state: workerObservationStale}, nil
+			}
+			return workerObservation{state: workerObservationIndeterminate}, fmt.Errorf("inspect environment: %w", environmentErr)
+		}
+		conflict = workerOwnershipMarkerConflict(strings.Split(string(environment), "\x00"), record.Generation)
 	}
-	return child && generation, nil
+
+	// Re-read the durable identity after inspecting the mutable procfs metadata.
+	// A disappearance or PID reuse during inspection makes this record stale,
+	// rather than making an incomplete observation look like a foreign process.
+	matched, _, err = l.inspector().Match(identity)
+	if err != nil {
+		return workerObservation{state: workerObservationIndeterminate}, fmt.Errorf("recheck process identity: %w", err)
+	}
+	if !matched {
+		return workerObservation{state: workerObservationStale}, nil
+	}
+	if conflict != "" {
+		return workerObservation{state: workerObservationForeign, detail: conflict}, nil
+	}
+	return workerObservation{state: workerObservationOwned}, nil
 }
 
-func (l *WorkerLedger) stop(ctx context.Context, record workerRecord) error {
-	if err := l.kill()(-record.ProcessGroup, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return fmt.Errorf("stop dangling command worker process group %d: %w", record.ProcessGroup, err)
+func (l *WorkerLedger) observeStable(ctx context.Context, record workerRecord) (workerObservation, error) {
+	var previous workerObservation
+	var previousErr error
+	for attempt := range workerObservationAttempts {
+		observation, observationErr := l.observe(record)
+		if observation.state == workerObservationStale || observation.state == workerObservationOwned {
+			return observation, observationErr
+		}
+		if attempt > 0 && observationsAgree(previous, previousErr, observation, observationErr) {
+			return observation, observationErr
+		}
+		previous = observation
+		previousErr = observationErr
+		if attempt+1 == workerObservationAttempts {
+			break
+		}
+		timer := time.NewTimer(workerObservationRetryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return workerObservation{state: workerObservationIndeterminate}, ctx.Err()
+		case <-timer.C:
+		}
 	}
+	return workerObservation{state: workerObservationIndeterminate}, errors.New("ownership evidence did not stabilize")
+}
+
+func observationsAgree(left workerObservation, leftErr error, right workerObservation, rightErr error) bool {
+	if left.state != right.state {
+		return false
+	}
+	switch left.state {
+	case workerObservationForeign:
+		return left.detail == right.detail
+	case workerObservationIndeterminate:
+		return fmt.Sprint(leftErr) == fmt.Sprint(rightErr)
+	default:
+		return true
+	}
+}
+
+func workerOwnershipMarkerConflict(environment []string, generation string) string {
+	wantChild := ChildEnvironment + "=1"
+	wantGeneration := DaemonGenerationEnvironment + "=" + generation
+	child, generationMatched := false, false
+	for _, entry := range environment {
+		child = child || entry == wantChild
+		generationMatched = generationMatched || entry == wantGeneration
+	}
+	switch {
+	case !child:
+		return "daemon child ownership marker does not match"
+	case !generationMatched:
+		return "daemon generation ownership marker does not match"
+	default:
+		return ""
+	}
+}
+
+func (l *WorkerLedger) stop(ctx context.Context, record workerRecord) (returnErr error) {
+	pidfd, err := unix.PidfdOpen(record.PID, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return fmt.Errorf("open dangling command worker %d identity handle: %w", record.PID, err)
+	}
+	defer func() {
+		if closeErr := unix.Close(pidfd); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close dangling command worker %d identity handle: %w", record.PID, closeErr))
+		}
+	}()
+
+	identity := runtimeprocess.Identity{PID: record.PID, StartTime: record.StartTime, HostBootID: record.HostBootID}
+	matched, _, err := l.inspector().Match(identity)
+	if err != nil {
+		return fmt.Errorf("recheck dangling command worker %d before stopping it: %w", record.PID, err)
+	}
+	if !matched {
+		return nil
+	}
+	if err := unix.PidfdSendSignal(pidfd, unix.SIGSTOP, nil, 0); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return fmt.Errorf("stabilize dangling command worker %d: %w", record.PID, err)
+	}
+	stopped := true
+	defer func() {
+		if returnErr == nil || !stopped {
+			return
+		}
+		if resumeErr := unix.PidfdSendSignal(pidfd, unix.SIGCONT, nil, 0); resumeErr != nil && !errors.Is(resumeErr, syscall.ESRCH) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("resume dangling command worker %d after failed reconciliation: %w", record.PID, resumeErr))
+		}
+	}()
+
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	terminationTimeout := record.TerminationTimeout
@@ -279,7 +448,42 @@ func (l *WorkerLedger) stop(ctx context.Context, record workerRecord) error {
 	timeout := time.NewTimer(terminationTimeout)
 	defer timeout.Stop()
 	for {
-		matched, _, err := l.inspector().Match(runtimeprocess.Identity{PID: record.PID, StartTime: record.StartTime, HostBootID: record.HostBootID})
+		matched, observed, matchErr := l.inspector().Match(identity)
+		if matchErr != nil {
+			return fmt.Errorf("wait for dangling command worker %d to stop: %w", record.PID, matchErr)
+		}
+		if !matched {
+			return nil
+		}
+		if observed.State == 'T' || observed.State == 't' {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for dangling command worker %d to stop: %w", record.PID, ctx.Err())
+		case <-timeout.C:
+			return fmt.Errorf("dangling command worker %d did not stop before termination", record.PID)
+		case <-ticker.C:
+		}
+	}
+
+	pgid, err := l.getpgid()(record.PID)
+	if err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return fmt.Errorf("recheck dangling command worker %d process group: %w", record.PID, err)
+	}
+	if pgid != record.ProcessGroup {
+		return fmt.Errorf("dangling command worker %d changed from saved process group %d to process group %d", record.PID, record.ProcessGroup, pgid)
+	}
+	if err := l.kill()(-record.ProcessGroup, syscall.SIGKILL); err != nil {
+		return fmt.Errorf("stop dangling command worker process group %d: %w", record.ProcessGroup, err)
+	}
+	stopped = false
+
+	for {
+		matched, _, err := l.inspector().Match(identity)
 		if err != nil {
 			return fmt.Errorf("wait for dangling command worker %d: %w", record.PID, err)
 		}

@@ -54,6 +54,7 @@ Reusable images have a separate discoverable suite:
 
 ```sh
 just test-library-list
+just test-library agents/vmctl/host-ready
 just test-library bmc/redfish-power
 just test-library network/pxe/services
 just test-library network-stack
@@ -323,8 +324,9 @@ host network or mutate unrelated host state.
 
 Guest boot, DHCP/PXE, SSH/vsock, Kubernetes, Redfish, port publication,
 cross-host lab networking, and transferred-image boot require live acceptance.
-These flows use `vm --state-dir .state`; they never invoke Packer, QEMU,
-`qemu-img`, namespace tools, or hypervisor helpers directly to bypass the CLI.
+These flows use the selected user state directory; they never invoke Packer,
+QEMU, `qemu-img`, namespace tools, or hypervisor helpers directly to bypass the
+CLI.
 Live evidence complements unit tests and does not excuse missing tests for
 deterministic logic.
 

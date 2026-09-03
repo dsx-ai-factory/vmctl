@@ -9,9 +9,12 @@ Every publishable image owns a literal `build/` directory containing one
 `Image.pkr.hcl`. The recipe declares its full logical name in `local.vm_name`
 and its optional single parent in `local.vm_from`. An image that consumes files
 outside its owning directory declares those library-relative paths in
-`local.vm_input_paths`. The standalone builder under `tools/builder/` discovers
-those directories, validates the resulting parent graph, calculates image
-input hashes, and assigns CI layers 0 through 6. [`catalog.yaml`](catalog.yaml) retains
+`local.vm_input_paths`. An image that consumes repository source outside
+`library/` declares normalized repository-relative paths in
+`local.vm_repository_input_paths`. The standalone builder under
+`tools/builder/` discovers those directories, validates the resulting parent
+graph, calculates image input hashes, and assigns CI layers 0 through 6.
+[`catalog.yaml`](catalog.yaml) retains
 acceptance-test ownership and current workflow metadata; it does not define
 image composition. The [durable library build contract](../docs/reusable-library.md)
 defines discovery, dependency depth, names, and publication.
@@ -27,7 +30,8 @@ The library build planner calculates a deterministic input hash for each
 reusable image. It hashes the content, repository-relative path, and executable
 mode of regular files in the image's owning directory, excluding `tests/` and
 generated `output/` trees. It also hashes each explicitly declared
-`local.vm_input_paths` tree and the calculated hash of the image's parent.
+`local.vm_input_paths` and `local.vm_repository_input_paths` tree and the
+calculated hash of the image's parent.
 Changing one image therefore invalidates that image and its descendants, not
 unrelated images. DHCP, NAT, and PXE declare `library/runtime` because they
 install that shared runtime payload.
@@ -80,6 +84,7 @@ Build catalog images explicitly in parent-first order:
 ```sh
 just library-list
 just library-build ubuntu-26.04-amd64
+just library-build vmctl-dev
 just library-build dhcp
 just library-build nat
 just library-build pxe
@@ -116,6 +121,7 @@ these VM environment values on first boot and reapply them on later boots:
 | `library/nico` | `NICO_ADMIN_MAC`, `NICO_FABRIC_MAC`, `NICO_ADMIN_ADDRESS` | Deploys the complete single-node NICo stack from `library/nico-images`. The current supported address is `192.168.49.250/24`; `NICO_NETWORK_MTU` defaults to 1500, which is also the current deployed topology's supported MTU. |
 | `nico-local/control-plane` (example-only) | Same as `library/nico` | Adds the patched BMC mock, static PXE tooling and boot artifacts, and NICo-local integration on top of the clean control plane. The running example streams its site-specific DPU payload into this VM, so that payload and its CA are not captured in the control-plane image. It is built explicitly by the example and is not offered by the manual publication workflow. |
 | `library/pxe` | `PXE_CIDR` | Configures a static service interface and renders matching iPXE/autoinstall URLs. |
+| `library/vmctl-dev` | None | Provides the current `vm` build on a doctor-verified, nested-KVM-ready 220 GiB host with Go, `just`, and `ripgrep`. |
 
 The network images render their checked-in `netplan.yaml.tmpl` during the
 cloud-init configuration hook. Defaults retain the catalog convention while
@@ -298,6 +304,7 @@ just test-library nico/images/payloads
 just test-library nico/microk8s
 just test-library network/pxe/services
 just test-library roots/ubuntu-26.04-arm64/boots
+just test-library agents/vmctl/host-ready
 ```
 
 Tests use images already present in `.state` by default. Select another local

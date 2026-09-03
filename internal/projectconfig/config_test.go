@@ -6,11 +6,13 @@ package projectconfig
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/nvidia-dev/vmctl/internal/machineview"
 )
 
 func TestDiscoverUsesNearestAncestorAndResolvesRelativeStateDir(t *testing.T) {
@@ -67,6 +69,44 @@ func TestLoadAppliesDaemonLogLevel(t *testing.T) {
 	}
 	if config.VMDConfig.LogLevel != logging.LevelDebug {
 		t.Fatalf("daemon log level = %q, want debug", config.VMDConfig.LogLevel)
+	}
+}
+
+func TestLoadAppliesMachineListColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), Filename)
+	if err := os.WriteFile(path, []byte("output:\n  ps:\n    columns: [name, status, disk-used, disk-capacity]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []machineview.Column{machineview.ColumnName, machineview.ColumnStatus, machineview.ColumnDiskUsed, machineview.ColumnDiskCapacity}
+	if config.Output == nil || !reflect.DeepEqual(config.Output.PSColumns, want) {
+		t.Fatalf("output configuration = %#v, want columns %#v", config.Output, want)
+	}
+}
+
+func TestLoadRejectsInvalidMachineListColumns(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		columns string
+		want    string
+	}{
+		"empty":     {columns: "[]", want: "output.ps.columns at least one column is required"},
+		"unknown":   {columns: "[name, size]", want: `output.ps.columns column "size" is not supported`},
+		"duplicate": {columns: "[name, name]", want: `output.ps.columns column "name" is duplicated`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), Filename)
+			contents := "output:\n  ps:\n    columns: " + testCase.columns + "\n"
+			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), testCase.want) {
+				t.Fatalf("Load() error = %v, want containing %q", err, testCase.want)
+			}
+		})
 	}
 }
 

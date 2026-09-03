@@ -655,10 +655,13 @@ func TestDependenciesInstallUsesAptSemantics(t *testing.T) {
 		t.Fatalf("apt actions = %#v", actions)
 	}
 	installed := tools.apt.Installed()
-	for _, name := range []string{"wireguard-tools", "packer", "xorriso", "qemu-user-static", "gcc-aarch64-linux-gnu"} {
+	for _, name := range []string{"wireguard-tools", "packer", "xorriso", "qemu-user-binfmt", "gcc-aarch64-linux-gnu"} {
 		if !installed[name] {
 			t.Fatalf("installed packages missing %q: %#v", name, installed)
 		}
+	}
+	if installed["qemu-user-static"] {
+		t.Fatalf("installed obsolete virtual package qemu-user-static: %#v", installed)
 	}
 	repositoryActions := tools.repository.Actions()
 	if len(repositoryActions) != 4 || repositoryActions[0].Operation != aptrepository.OperationDownloadKey ||
