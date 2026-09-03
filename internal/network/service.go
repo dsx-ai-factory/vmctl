@@ -6,6 +6,7 @@ package network
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strconv"
 	"time"
@@ -193,6 +194,6 @@ func managedNetworkError(network domain.Network) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeConflict, Summary: "network is managed by a stack",
 		Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stack", Value: network.Stack}},
-		Hint:   "use 'vm stack down -f <path>' with the owning stack file",
+		Hint:   fmt.Sprintf("use 'vm stack rm %q' to destroy the owning stack", network.Stack),
 	}
 }

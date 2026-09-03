@@ -6,6 +6,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -218,7 +219,7 @@ func managedMachineError(machine domain.Machine) error {
 	return &diagnostic.Error{
 		Code: diagnostic.CodeConflict, Summary: "machine is managed by a stack",
 		Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "stack", Value: machine.Stack}},
-		Hint:   "use 'vm stack down -f <path>' with the owning stack file",
+		Hint:   fmt.Sprintf("use 'vm stack rm %q' to destroy the owning stack", machine.Stack),
 	}
 }
 

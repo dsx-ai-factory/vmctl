@@ -76,8 +76,9 @@ their first effect and then perform their resource operations directly. They do
 not build or execute a separate workflow plan.
 
 - `Up` validates ownership and desired-machine drift, rechecks every expected
-  present or absent resource, creates networks, creates or starts machines in
-  dependency order, waits when requested, and finally inspects export drift.
+  present or absent resource, records the manifest path, digest, and machine
+  dependency order, creates networks, creates or starts machines in dependency
+  order, waits when requested, and finally inspects export drift.
 - `Stop` validates every selected machine before stopping machines in reverse
   dependency order.
 - `Down` selects the declared owned machines and networks, reports same-stack
@@ -85,7 +86,10 @@ not build or execute a separate workflow plan.
   attachment dependencies, stops or kills machines in reverse dependency
   order, destroys machines, and deletes networks in deterministic reverse-name
   order. `--remove-orphans` expands the selected set to every resource carrying
-  the stack ownership marker.
+  the stack ownership marker. Name-based teardown always selects that complete
+  ownership set and uses the saved dependency order without reopening the
+  manifest. Successful complete teardown removes the stack registration;
+  partial or failed teardown retains it for discovery and retry.
 
 Stack work is intentionally not one transaction. Completed earlier effects
 remain visible when a later effect fails, and retry resumes from current saved

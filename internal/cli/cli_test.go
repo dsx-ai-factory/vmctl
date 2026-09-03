@@ -495,7 +495,7 @@ func TestHarnessDispatchesVersionOnce(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3\nstate schema: 28\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3\nstate schema: 29\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -513,7 +513,7 @@ func TestHarnessPrintsVersionAsJSON(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"version", "--format", "json"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\"],\"stateSchema\":28,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
+	want := "{\"version\":\"1.0.0\",\"revision\":\"abc123\",\"buildTime\":\"2026-08-22T12:00:00Z\",\"dirty\":true,\"formats\":{\"stack\":[\"0.1\",\"0.2\",\"0.3\"],\"stateSchema\":29,\"imageArtifact\":[\"vm.image/v1\",\"vm.image/v2\"],\"imageRegistry\":[\"vm.image/v1\",\"vm.image/registry/v2\",\"vm.image/registry/v3\"],\"imageIdentity\":[2,3,4],\"networkPairToken\":[\"vmp2o\",\"vmp2r\"]}}\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -531,7 +531,7 @@ func TestHarnessGlobalVersionFlagPrintsBuildIdentity(t *testing.T) {
 	if code := c.Run(t.Context(), []string{"--version"}); code != 0 {
 		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
 	}
-	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3\nstate schema: 28\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
+	want := "vm 1.0.0\nrevision: abc123\nbuild time: 2026-08-22T12:00:00Z\ndirty: false\nstack formats: 0.1, 0.2, 0.3\nstate schema: 29\nimage artifacts: vm.image/v1, vm.image/v2\nimage registries: vm.image/v1, vm.image/registry/v2, vm.image/registry/v3\nimage identities: 2, 3, 4\nnetwork pair tokens: vmp2o, vmp2r\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -582,7 +582,9 @@ func TestHarnessGeneratesNestedCommandHelp(t *testing.T) {
 		{name: "run", args: []string{"run", "--help"}, want: []string{"vm run", "--ready-timeout", "--network"}},
 		{name: "network create", args: []string{"network", "create", "--help"}, want: []string{"vm network create", "--mtu"}},
 		{name: "network link create", args: []string{"network", "link", "create", "--help"}, want: []string{"vm network link create", "--interface", "--format"}},
-		{name: "stack down", args: []string{"stack", "down", "--help"}, want: []string{"vm stack down", "--remove-orphans"}},
+		{name: "stack list", args: []string{"stack", "list", "--help"}, want: []string{"vm stack list"}},
+		{name: "stack down", args: []string{"stack", "down", "--help"}, want: []string{"vm stack down [options] [stack]", "--remove-orphans"}},
+		{name: "stack rm", args: []string{"stack", "rm", "--help"}, want: []string{"vm stack rm [options] <stack>", "--force"}},
 		{name: "shell", args: []string{"shell", "--help"}, want: []string{"vm shell <machine> [-- <command> [args...]]"}},
 		{name: "logs", args: []string{"logs", "--help"}, want: []string{"vm logs", "--follow"}},
 	} {

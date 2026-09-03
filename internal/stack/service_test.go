@@ -19,16 +19,18 @@ import (
 )
 
 type recordingRuntime struct {
-	events        []string
-	accelerators  []acceleration.Policy
-	createStopped bool
-	preflightErr  map[string]error
-	ensureErr     map[string]error
+	events           []string
+	accelerators     []acceleration.Policy
+	createStopped    bool
+	createNetworkErr error
+	stopErr          error
+	preflightErr     map[string]error
+	ensureErr        map[string]error
 }
 
 func (r *recordingRuntime) CreateNetwork(_ context.Context, network domain.Network) error {
 	r.events = append(r.events, "create-network:"+network.Name)
-	return nil
+	return r.createNetworkErr
 }
 func (r *recordingRuntime) PreflightNetworkLink(_ context.Context, network domain.Network, externalInterface, _, _ string) error {
 	r.events = append(r.events, "preflight-link:"+network.Name+":"+externalInterface)
@@ -81,7 +83,7 @@ func (r *recordingRuntime) WaitMachineReady(_ context.Context, target, _ string)
 }
 func (r *recordingRuntime) StopMachine(_ context.Context, target string) (domain.Machine, error) {
 	r.events = append(r.events, "stop:"+target)
-	return domain.Machine{ID: target, State: domain.MachineStopped}, nil
+	return domain.Machine{ID: target, State: domain.MachineStopped}, r.stopErr
 }
 func (r *recordingRuntime) KillMachine(_ context.Context, target string) (domain.Machine, error) {
 	r.events = append(r.events, "kill:"+target)
@@ -105,7 +107,7 @@ func TestStackUpCreatesResourcesInOrder(t *testing.T) {
 	runtime := &recordingRuntime{}
 	service := deterministicStackService(store, runtime, "network-id", "machine-id")
 	config := Config{
-		Name: "demo", Source: "/work/vm.yaml",
+		Name: "demo", Source: "/work/vm.yaml", SourceDigest: "manifest-digest",
 		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
 		VMs:      map[string]VMConfig{"node": {NICs: []NICConfig{{Network: "lab"}}}},
 	}
@@ -121,6 +123,38 @@ func TestStackUpCreatesResourcesInOrder(t *testing.T) {
 	want := []string{"create-network:lab", "create-machine:node", "inspect-exports:demo"}
 	if !reflect.DeepEqual(runtime.events, want) {
 		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+	registration, err := store.StackRegistration(t.Context(), "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registration.Source != config.Source || registration.SourceDigest != config.SourceDigest ||
+		!reflect.DeepEqual(registration.MachineOrder, []string{"node"}) || !registration.CreatedAt.Equal(time.Unix(1, 0)) {
+		t.Fatalf("stack registration = %#v", registration)
+	}
+}
+
+func TestStackUpRetainsRegistrationWhenResourceApplyFails(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	runtime := &recordingRuntime{createNetworkErr: errors.New("create failed")}
+	service := deterministicStackService(store, runtime, "network-id")
+	config := Config{
+		Name: "demo", Source: "/work/vm.yaml", SourceDigest: "manifest-digest",
+		Networks: map[string]NetworkConfig{"lab": {MTU: 1500}},
+	}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{}}); err == nil {
+		t.Fatal("stack up succeeded despite network apply failure")
+	}
+	registration, err := store.StackRegistration(t.Context(), "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registration.Source != config.Source || registration.SourceDigest != config.SourceDigest {
+		t.Fatalf("registration after failed apply = %#v", registration)
 	}
 }
 
@@ -843,6 +877,109 @@ func TestStackDownRemoveOrphansIncludesOwnedResourcesMissingFromManifest(t *test
 	}
 	if len(result.OrphanMachines) != 0 || len(result.OrphanNetworks) != 0 {
 		t.Fatalf("removed resources reported as orphans: machines=%#v networks=%#v", result.OrphanMachines, result.OrphanNetworks)
+	}
+}
+
+func TestStackCatalogIncludesRegisteredAndLegacyOwnedResources(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	if err := store.UpsertStackRegistration(t.Context(), domain.StackRegistration{
+		Name: "registered", Source: "/work/vm.yaml", SourceDigest: "digest",
+		MachineOrder: []string{"worker"}, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, machine := range []domain.Machine{
+		{ID: "worker-id", Name: "worker", Stack: "registered", State: domain.MachineStopped},
+		{ID: "legacy-z-id", Name: "z", Stack: "legacy", State: domain.MachineStopped},
+		{ID: "legacy-a-id", Name: "a", Stack: "legacy", State: domain.MachineStopped},
+	} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.AddNetwork(t.Context(), domain.Network{ID: "legacy-network-id", Name: "lab", Stack: "legacy", MTU: 1500}); err != nil {
+		t.Fatal(err)
+	}
+
+	service := NewStackService(store, &recordingRuntime{})
+	deployments, err := service.ListDeployments(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deployments) != 2 || deployments[0].Registration.Name != "legacy" || deployments[1].Registration.Name != "registered" {
+		t.Fatalf("stack deployments = %#v", deployments)
+	}
+	legacy := deployments[0]
+	if legacy.Registered || len(legacy.Machines) != 2 || legacy.Machines[0].Name != "a" || len(legacy.Networks) != 1 {
+		t.Fatalf("legacy stack deployment = %#v", legacy)
+	}
+	registered := deployments[1]
+	if !registered.Registered || registered.Registration.Source != "/work/vm.yaml" || len(registered.Machines) != 1 {
+		t.Fatalf("registered stack deployment = %#v", registered)
+	}
+}
+
+func TestStackDownRegisteredUsesSavedOrderWithoutManifest(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	if err := store.UpsertStackRegistration(t.Context(), domain.StackRegistration{
+		Name: "demo", Source: "/missing/vm.yaml", SourceDigest: "digest",
+		MachineOrder: []string{"database", "api"}, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, machine := range []domain.Machine{
+		{ID: "database-id", Name: "database", Stack: "demo", State: domain.MachineRunning},
+		{ID: "api-id", Name: "api", Stack: "demo", State: domain.MachineRunning},
+	} {
+		if err := store.Add(t.Context(), machine); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	if _, err := service.DownRegistered(t.Context(), "demo", DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"stop:api-id", "stop:database-id", "destroy-machine:api-id", "destroy-machine:database-id"}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("registered stack teardown events = %#v, want %#v", runtime.events, want)
+	}
+	if _, err := store.StackRegistration(t.Context(), "demo"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("stack registration after teardown error = %v", err)
+	}
+}
+
+func TestStackDownRegisteredRetainsRegistrationAfterFailure(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	registration := domain.StackRegistration{
+		Name: "demo", Source: "/missing/vm.yaml", SourceDigest: "digest",
+		MachineOrder: []string{"node"}, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.UpsertStackRegistration(t.Context(), registration); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", Stack: "demo", State: domain.MachineRunning}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewStackService(store, &recordingRuntime{stopErr: errors.New("stop failed")})
+	if _, err := service.DownRegistered(t.Context(), "demo", DownOptions{}); err == nil {
+		t.Fatal("registered stack teardown succeeded despite stop failure")
+	}
+	got, err := store.StackRegistration(t.Context(), "demo")
+	if err != nil || got.Source != registration.Source {
+		t.Fatalf("registration after failed teardown = %#v, %v", got, err)
+	}
+}
+
+func TestStackInspectMissingDeploymentIsActionable(t *testing.T) {
+	service := NewStackService(state.MustNew(t.TempDir()), &recordingRuntime{})
+	_, err := service.InspectDeployment(t.Context(), "missing")
+	want := "stack was not found\n  stack: missing\n  hint: run 'vm stack list' to see registered and discovered stacks"
+	if err == nil || err.Error() != want {
+		t.Fatalf("missing stack error = %q, want %q", err, want)
 	}
 }
 

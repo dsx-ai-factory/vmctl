@@ -17,6 +17,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
 	vmnetwork "github.com/nvidia-dev/vmctl/internal/network"
+	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
 )
 
@@ -682,6 +683,39 @@ func TestStackDownReportsExactPrivilegedRetryForRetainedNamespace(t *testing.T) 
 	}
 }
 
+func TestStackRemovalPrivilegeRetryUsesRegisteredName(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	store := state.MustNew(filepath.Join(t.TempDir(), "state"))
+	now := time.Now().UTC()
+	if err := store.UpsertStackRegistration(t.Context(), domain.StackRegistration{
+		Name: "demo", Source: "/missing/vm.yaml", SourceDigest: "digest", CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddNetwork(t.Context(), domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmbnetwork", MTU: 1500, Stack: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	c := newTestCLI(&stdout, &stderr)
+	c.Store, c.Network, c.Reconciler = store, privilegeFailingNetwork{}, nil
+	if code := c.Run(t.Context(), []string{"stack", "rm", "--force", "demo"}); code != 1 {
+		t.Fatalf("stack rm code = %d, want 1", code)
+	}
+	for _, want := range []string{
+		"host privileges are required to delete the stack network",
+		"stack down --force demo",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stderr missing %q: %q", want, stderr.String())
+		}
+	}
+	if strings.Contains(stderr.String(), "/missing/vm.yaml") {
+		t.Fatalf("registered stack retry depends on missing manifest: %q", stderr.String())
+	}
+	if _, err := store.StackRegistration(t.Context(), "demo"); err != nil {
+		t.Fatalf("failed stack rm removed registration: %v", err)
+	}
+}
+
 func TestStackDownReportsNetworkPairDependency(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	dir := t.TempDir()
@@ -789,6 +823,127 @@ func TestStackValidateDoesNotReconcileRuntimeState(t *testing.T) {
 	}
 }
 
+func TestStackCatalogAndRemovalDoNotRequireManifest(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "vm.yaml")
+	config := "name: demo\nnetworks:\n  lab: {}\n"
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := state.MustNew(filepath.Join(dir, "state"))
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = store
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("stack up code = %d, stderr = %q", code, stderr.String())
+	}
+	registration, err := store.StackRegistration(t.Context(), "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registration.Source != configPath || registration.SourceDigest != vmstack.ManifestDigest([]byte(config)) {
+		t.Fatalf("stack registration = %#v", registration)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "list"}); code != 0 {
+		t.Fatalf("stack list code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"NAME", "MANIFEST", "demo", configPath, "current", "1"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("stack list output lacks %q: %q", want, stdout.String())
+		}
+	}
+
+	if err := os.WriteFile(configPath, []byte(config+"# changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "list"}); code != 0 || !strings.Contains(stdout.String(), "changed") {
+		t.Fatalf("changed stack list code/output = %d, %q", code, stdout.String())
+	}
+	if err := os.Remove(configPath); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "inspect", "demo"}); code != 0 {
+		t.Fatalf("stack inspect code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"NAME", "demo", "MANIFEST", configPath, "STATUS", "missing", "NETWORKS", "lab"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("stack inspect output lacks %q: %q", want, stdout.String())
+		}
+	}
+	for _, want := range []string{"warning: recorded stack manifest is missing", "stack: demo", "recorded path: " + configPath, "vm stack rm \"demo\""} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Fatalf("stack inspect warning lacks %q: %q", want, stderr.String())
+		}
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "rm", "demo"}); code != 0 {
+		t.Fatalf("stack rm code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := store.ResolveNetwork(t.Context(), "lab"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("stack network after stack rm error = %v", err)
+	}
+	if _, err := store.StackRegistration(t.Context(), "demo"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("stack registration after stack rm error = %v", err)
+	}
+}
+
+func TestStackListDiscoversLegacyOwnedResources(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	store := state.MustNew(filepath.Join(t.TempDir(), "state"))
+	if err := store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", Stack: "legacy", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = store
+	c.Reconciler = nil
+	if code := c.Run(t.Context(), []string{"stack", "list"}); code != 0 {
+		t.Fatalf("stack list code = %d, stderr = %q", code, stderr.String())
+	}
+	for _, want := range []string{"legacy", "unregistered"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("legacy stack list output lacks %q: %q", want, stdout.String())
+		}
+	}
+	stdout.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "down", "legacy"}); code != 0 {
+		t.Fatalf("legacy stack down code = %d, stderr = %q", code, stderr.String())
+	}
+	if _, err := store.Resolve(t.Context(), "node"); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("legacy stack machine after down error = %v", err)
+	}
+}
+
+func TestStackSavedCommandsCompleteStackNames(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	store := state.MustNew(filepath.Join(t.TempDir(), "state"))
+	if err := store.Add(t.Context(), domain.Machine{ID: "node-id", Name: "node", Stack: "demo", State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = store
+	c.Reconciler = nil
+	for _, command := range []string{"inspect", "down", "rm"} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := c.complete(t.Context(), []string{"stack", command, "de"}); code != 0 {
+			t.Fatalf("stack %s completion code = %d, stderr = %q", command, code, stderr.String())
+		}
+		if stdout.String() != "demo\n" {
+			t.Fatalf("stack %s completion = %q", command, stdout.String())
+		}
+	}
+}
+
 func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	dir := t.TempDir()
@@ -817,7 +972,7 @@ func TestStackListAliasAndUnknownCommandValidation(t *testing.T) {
 		t.Fatalf("unknown stack command code = %d, stderr = %q", code, stderr.String())
 	}
 	want := "vm: unknown stack command \"frobnicate\"\n" +
-		"  expected: validate, config, build, up, ps, stop, or down\n" +
+		"  expected: validate, config, build, up, list, inspect, ps, stop, down, or rm\n" +
 		"  hint: run 'vm help'\n"
 	if stderr.String() != want {
 		t.Fatalf("unknown stack command error = %q, want %q", stderr.String(), want)

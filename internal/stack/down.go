@@ -5,10 +5,12 @@ package stack
 
 import (
 	"context"
+	"errors"
 	"sort"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 )
 
 // Down validates stack ownership and network dependencies, then stops and
@@ -16,6 +18,11 @@ import (
 func (s StackService) Down(ctx context.Context, config Config, options DownOptions) (Result, error) {
 	if s.Store == nil {
 		return Result{}, invalidStackOperation("stack store is unavailable")
+	}
+	_, registrationErr := s.Store.StackRegistration(ctx, config.Name)
+	registered := registrationErr == nil
+	if registrationErr != nil && !errors.Is(registrationErr, identifier.ErrNotFound) {
+		return Result{}, registrationErr
 	}
 	machines, err := s.Store.List(ctx)
 	if err != nil {
@@ -105,7 +112,7 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 	if err := s.validateNetworkDependencies(ctx, ownedMachines, ownedNetworks, machines, config.Name, options.RemoveOrphans); err != nil {
 		return Result{}, err
 	}
-	orderedMachines, err := orderedOwnedMachines(config, ownedMachines)
+	orderedMachines, err := orderedOwnedMachines(config, ownedMachines, options.machineOrder)
 	if err != nil {
 		return Result{}, err
 	}
@@ -157,6 +164,11 @@ func (s StackService) Down(ctx context.Context, config Config, options DownOptio
 			return result, err
 		}
 		result.ResourceIDs = append(result.ResourceIDs, network.ID)
+	}
+	if registered && len(result.OrphanMachines) == 0 && len(result.OrphanNetworks) == 0 {
+		if err := s.Store.RemoveStackRegistration(ctx, config.Name); err != nil && !errors.Is(err, identifier.ErrNotFound) {
+			return result, err
+		}
 	}
 	return result, nil
 }

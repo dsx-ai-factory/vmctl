@@ -424,7 +424,7 @@ func networkLinkOwnershipError(network domain.Network, link domain.NetworkLink, 
 }
 
 func managedNetworkLinkError(network domain.Network, link domain.NetworkLink) error {
-	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network link is managed by a stack", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stack", Value: link.OwnerStack}}, Hint: "use 'vm stack down -f <path>' with the owning stack file"}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "network link is managed by a stack", Fields: []diagnostic.Field{{Label: "network", Value: network.Name}, {Label: "stack", Value: link.OwnerStack}}, Hint: fmt.Sprintf("use 'vm stack rm %q' to destroy the owning stack", link.OwnerStack)}
 }
 
 func stackNetworkLinkRemovalInProgress(network domain.Network, link domain.NetworkLink) error {

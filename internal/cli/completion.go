@@ -177,6 +177,22 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 				c.printStdout(image.Tag)
 			}
 		}
+	case "stack":
+		if len(args) == 3 && (args[1] == "inspect" || args[1] == "down" || args[1] == "rm") {
+			stackService := c.stackApplicationService()
+			if stackService.ListDeployments == nil {
+				return c.fail(unavailableCompletion("stacks"))
+			}
+			response, err := stackService.ListDeployments(ctx, app.StackCatalogRequest{})
+			if err != nil {
+				return c.fail(err)
+			}
+			for _, deployment := range response.Stacks {
+				if strings.HasPrefix(deployment.Registration.Name, prefix) {
+					c.printStdout(deployment.Registration.Name)
+				}
+			}
+		}
 	case "network":
 		if len(args) == 4 && args[1] == "link" && (args[2] == "create" || args[2] == "inspect" || args[2] == "reconcile" || args[2] == "remove") {
 			response, err := service.Networks(ctx, app.CompletionRequest{})

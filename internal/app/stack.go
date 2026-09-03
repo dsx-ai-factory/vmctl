@@ -29,28 +29,40 @@ type BuildStack func(context.Context, StackBuildRequest) (StackBuildResponse, er
 type PrepareStackUp func(context.Context, StackUpRequest) (StackUpPlan, error)
 type ApplyStackUp func(context.Context, ApplyStackUpRequest) (StackResponse, error)
 type ListStack func(context.Context, StackListRequest) (StackListResponse, error)
+type ListStackDeployments func(context.Context, StackCatalogRequest) (StackCatalogResponse, error)
+type InspectStackDeployment func(context.Context, StackTargetRequest) (StackInspectResponse, error)
+type DownRegisteredStack func(context.Context, StackTargetRequest) (StackResponse, error)
 type StopStack func(context.Context, vmstack.Config, []string) (StackResponse, error)
 type DownStack func(context.Context, vmstack.Config, vmstack.DownOptions) (StackResponse, error)
 
 type ResolveStackUp func(context.Context, vmstack.Config) (vmstack.UpTargets, error)
 type ApplyResolvedStackUp func(context.Context, vmstack.Config, vmstack.UpTargets, vmstack.UpRequest) (vmstack.Result, error)
+type ListResolvedStackDeployments func(context.Context) ([]vmstack.Deployment, error)
+type InspectResolvedStackDeployment func(context.Context, string) (vmstack.Deployment, error)
+type DownResolvedRegisteredStack func(context.Context, string, vmstack.DownOptions) (vmstack.Result, error)
 type StopResolvedStack func(context.Context, vmstack.Config, []string) (vmstack.Result, error)
 type DownResolvedStack func(context.Context, vmstack.Config, vmstack.DownOptions) (vmstack.Result, error)
 type LookupEnvironment func(string) (string, bool)
 
 type StackService struct {
-	Build     BuildStack
-	PrepareUp PrepareStackUp
-	Up        ApplyStackUp
-	List      ListStack
-	Stop      StopStack
-	Down      DownStack
+	Build           BuildStack
+	PrepareUp       PrepareStackUp
+	Up              ApplyStackUp
+	List            ListStack
+	ListDeployments ListStackDeployments
+	Inspect         InspectStackDeployment
+	DownRegistered  DownRegisteredStack
+	Stop            StopStack
+	Down            DownStack
 }
 
 type StackServiceConfig struct {
 	VMDConfig                  vmdconfig.VMDConfig
 	ResolveUpResolved          ResolveStackUp
 	UpResolved                 ApplyResolvedStackUp
+	ListDeploymentsResolved    ListResolvedStackDeployments
+	InspectDeploymentResolved  InspectResolvedStackDeployment
+	DownRegisteredResolved     DownResolvedRegisteredStack
 	StopResolved               StopResolvedStack
 	DownResolved               DownResolvedStack
 	BuildImage                 BuildImage
@@ -102,6 +114,21 @@ type StackListRequest struct {
 	Timeout     time.Duration
 }
 
+type StackCatalogRequest struct{}
+
+type StackTargetRequest struct {
+	Name  string
+	Force bool
+}
+
+type StackCatalogResponse struct {
+	Stacks []vmstack.Deployment
+}
+
+type StackInspectResponse struct {
+	Stack vmstack.Deployment
+}
+
 type StackMachineStatus struct {
 	Machine domain.Machine
 	Health  string
@@ -131,6 +158,15 @@ func NewStackService(config StackServiceConfig) StackService {
 	}
 	if config.UpResolved != nil {
 		result.Up = service.up
+	}
+	if config.ListDeploymentsResolved != nil {
+		result.ListDeployments = service.listDeployments
+	}
+	if config.InspectDeploymentResolved != nil {
+		result.Inspect = service.inspectDeployment
+	}
+	if config.DownRegisteredResolved != nil {
+		result.DownRegistered = service.downRegistered
 	}
 	if config.ListMachines != nil {
 		result.List = service.list
@@ -472,6 +508,24 @@ func (s stackApplication) list(ctx context.Context, request StackListRequest) (S
 		response.Failed = response.Failed || status.Health != string(domain.ProbeHealthy)
 	}
 	return response, nil
+}
+
+func (s stackApplication) listDeployments(ctx context.Context, _ StackCatalogRequest) (StackCatalogResponse, error) {
+	stacks, err := s.config.ListDeploymentsResolved(ctx)
+	return StackCatalogResponse{Stacks: stacks}, err
+}
+
+func (s stackApplication) inspectDeployment(ctx context.Context, request StackTargetRequest) (StackInspectResponse, error) {
+	stack, err := s.config.InspectDeploymentResolved(ctx, request.Name)
+	return StackInspectResponse{Stack: stack}, err
+}
+
+func (s stackApplication) downRegistered(ctx context.Context, request StackTargetRequest) (StackResponse, error) {
+	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
+		return StackResponse{}, err
+	}
+	result, err := s.config.DownRegisteredResolved(ctx, request.Name, vmstack.DownOptions{Force: request.Force})
+	return StackResponse{Result: result}, err
 }
 
 func (s stackApplication) checkMachineHealth(ctx context.Context, machine domain.Machine) (StackMachineStatus, error) {

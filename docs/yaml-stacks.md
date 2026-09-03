@@ -7,9 +7,11 @@ SPDX-License-Identifier: Apache-2.0
 
 `vm stack` is a finite, host-local orchestration layer over the same image,
 network, and machine state used by the imperative commands. A stack is one
-declarative slice of a lab, not a global lab record. Like other stateful
-commands, it executes through the per-user runtime daemon. A strict YAML file
-describes builds, flat L2 networks, and VMs with ordered network attachments.
+declarative slice of a lab. Its last accepted `stack up` manifest location and
+teardown order are registered in the selected state directory. Like other
+stateful commands, it executes through the per-user runtime daemon. A strict
+YAML file describes builds, flat L2 networks, and VMs with ordered network
+attachments.
 
 A cross-host lab applies its intended stack independently on each host and
 pairs selected managed networks afterward. Stack YAML contains no host
@@ -27,10 +29,14 @@ vm stack validate -f path/to/vm.yaml
 vm stack config -f path/to/vm.yaml
 vm stack build -f path/to/vm.yaml
 vm stack up -f path/to/vm.yaml
+vm stack list
+vm stack inspect <stack-name>
 vm stack ps -f path/to/vm.yaml
 vm stack ps --check -f path/to/vm.yaml
 vm stack stop -f path/to/vm.yaml
 vm stack down -f path/to/vm.yaml
+vm stack down <stack-name>
+vm stack rm <stack-name>
 ```
 
 `-f` defaults to `vm.yaml`. Relative build directories resolve from the
@@ -40,6 +46,17 @@ keys, aliases/anchors, invalid
 references, and dependency cycles are rejected before mutation. VM startup is
 topologically ordered by `depends_on`, with alphabetical ordering among ready
 peers.
+
+`stack up` records the stack name, absolute manifest path, manifest content
+digest, and dependency order before it begins resource effects. Reapplying the
+same stack from a moved manifest updates that registration. `stack list` shows
+all registered stacks, their manifest paths, owned resource counts, and one of
+`current`, `changed`, `missing`, or `unavailable` for the recorded source.
+Missing or unreadable sources also emit a warning with the recorded path while
+the catalog continues listing the remaining stacks.
+Resources created by older `vm` versions are also discovered from their stack
+ownership markers and shown as `unregistered`. `stack inspect <stack-name>`
+shows the same source status together with the owned machine and network names.
 
 In formats 0.2 and 0.3, each VM names an existing image tag or owns an inline
 image build. An inline build requires a path containing `Image.pkr.hcl`; its optional
@@ -259,15 +276,23 @@ interactive `stack up` prompts once before network or machine mutation.
 Non-interactive use requires `stack up --force`, which skips confirmation and
 force-stops the affected guests before restarting them. Appended NICs hot-plug
 without a restart when the saved runtime supports live attachment.
-`stack down` stops and deletes only stack-owned machines and networks declared
-by the selected file. A resource carrying the same stack ownership marker but
-absent from the file is retained as an orphan and reported after successful
-teardown. Pass `--remove-orphans` to include those omitted resources in the
-destruction set. External and merely referenced networks are always retained,
-and images are retained. `--force` controls immediate VM termination
-independently of orphan selection. Imperative lifecycle and shell commands work
-on stack VMs, while imperative destruction of owned machines or networks is
-rejected so cleanup stays stack-scoped.
+`stack down -f <path>` stops and deletes only stack-owned machines and networks
+declared by the selected file. A resource carrying the same stack ownership
+marker but absent from the file is retained as an orphan and reported after
+successful teardown. Pass `--remove-orphans` to include those omitted
+resources.
+
+`stack down <stack-name>` destroys every resource carrying that stack's
+ownership marker and uses the saved dependency order; it does not read the
+recorded manifest, so a moved, changed, or deleted file cannot block teardown.
+`stack rm <stack-name>` is the equivalent removal spelling. Both commands also
+work for unregistered stacks discovered from legacy resource state. The stack
+registration is retained after a partial failure and removed only after the
+complete teardown succeeds. External and merely referenced networks are always
+retained, and images are retained. `--force` controls immediate VM termination.
+Imperative lifecycle and shell commands work on stack VMs, while imperative
+destruction of owned machines, networks, or links remains rejected and points
+to the stack-scoped removal command.
 
 Plain `stack ps` reads runtime and cached state without contacting guests.
 `stack ps --check` performs a one-shot health check for each running,

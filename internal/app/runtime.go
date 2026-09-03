@@ -342,13 +342,16 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		})
 		stackResourceService := vmstack.NewStackService(store, stackRuntime)
 		stacks := NewStackService(StackServiceConfig{
-			VMDConfig:         config,
-			ResolveUpResolved: stackResourceService.ResolveUp,
-			UpResolved:        stackResourceService.Up,
-			StopResolved:      stackResourceService.Stop,
-			DownResolved:      stackResourceService.Down,
-			BuildImage:        images.Build,
-			ResolveImage:      store.ResolveImage,
+			VMDConfig:                 config,
+			ResolveUpResolved:         stackResourceService.ResolveUp,
+			UpResolved:                stackResourceService.Up,
+			ListDeploymentsResolved:   stackResourceService.ListDeployments,
+			InspectDeploymentResolved: stackResourceService.InspectDeployment,
+			DownRegisteredResolved:    stackResourceService.DownRegistered,
+			StopResolved:              stackResourceService.Stop,
+			DownResolved:              stackResourceService.Down,
+			BuildImage:                images.Build,
+			ResolveImage:              store.ResolveImage,
 			ResolveNetwork: func(ctx context.Context, target string) (domain.Network, error) {
 				return network.Resolve(ctx, store, target)
 			},
