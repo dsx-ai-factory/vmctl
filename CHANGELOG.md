@@ -44,6 +44,8 @@ not part of the core compatibility promise.
   with `vms.<name>.cpu_model` as the final stack override.
 - Docker-aligned top-level `ps`, `rm`, `pause`, `unpause`, `pull`, `push`,
   `login`, `logout`, and `rmi` commands, with Docker-valid grouped image forms.
+- Restart-mutable stack CPU and memory values that preserve machine identity
+  and disk while using the existing guest-restart confirmation flow.
 
 ### Upgrade and compatibility
 

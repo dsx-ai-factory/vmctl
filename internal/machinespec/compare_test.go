@@ -4,6 +4,7 @@
 package machinespec
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -65,6 +66,16 @@ func TestFirstMachineDifferenceCoversPersistedDesiredFields(t *testing.T) {
 				t.Fatalf("difference = %q/%t, want %q/true", field, different, test.field)
 			}
 		})
+	}
+}
+
+func TestMachineDifferencesReportsEveryChangedFieldInCanonicalOrder(t *testing.T) {
+	spec := ResolvedMachineSpec{CPUs: 8, MemoryMiB: 16384, Firmware: "/new/firmware"}
+	machine := domain.Machine{CPUs: 4, MemoryMiB: 8192, Firmware: "/old/firmware"}
+
+	want := []Field{FieldCPUs, FieldMemory, FieldFirmware}
+	if got := MachineDifferences(spec, machine); !reflect.DeepEqual(got, want) {
+		t.Fatalf("MachineDifferences() = %#v, want %#v", got, want)
 	}
 }
 

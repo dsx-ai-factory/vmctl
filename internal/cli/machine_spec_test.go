@@ -301,7 +301,8 @@ vms:
 	c.Store = state.MustNew(filepath.Join(directory, "state"))
 	c.Reconciler, c.Network = nil, nil
 	c.Disk = fakeDiskCloner{path: "/machines/node/disk.qcow2"}
-	c.Backend = &fakeVMBackend{}
+	backend := &fakeVMBackend{}
+	c.Backend = backend
 	publishMachineSpecImage(t, c.Store, "test/node", false)
 	stdout.Reset()
 	stderr.Reset()
@@ -320,9 +321,31 @@ vms:
 		t.Fatal(err)
 	}
 	stderr.Reset()
-	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 1 ||
-		!bytes.Contains(stderr.Bytes(), []byte("changed field: CPU count")) {
-		t.Fatalf("CPU drift code/stderr = %d %q", code, stderr.String())
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 2 ||
+		!bytes.Contains(stderr.Bytes(), []byte("stack changes require guest restart confirmation")) {
+		t.Fatalf("CPU drift confirmation code/stderr = %d %q", code, stderr.String())
+	}
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "up", "--force", "-f", configPath}); code != 0 {
+		t.Fatalf("forced CPU reconciliation code/stderr = %d %q", code, stderr.String())
+	}
+	reconciled, err := c.Store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reconciled.CPUs != 1 || reconciled.MemoryMiB != 512 {
+		t.Fatalf("reconciled resources = %d CPUs, %d MiB", reconciled.CPUs, reconciled.MemoryMiB)
+	}
+	if started := backend.startedMachines[len(backend.startedMachines)-1]; started.CPUs != 1 || started.MemoryMiB != 512 {
+		t.Fatalf("restarted machine resources = %d CPUs, %d MiB", started.CPUs, started.MemoryMiB)
+	}
+	starts := len(backend.startedMachines)
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"stack", "up", "-f", configPath}); code != 0 {
+		t.Fatalf("post-reconciliation idempotent stack up code/stderr = %d %q", code, stderr.String())
+	}
+	if len(backend.startedMachines) != starts {
+		t.Fatalf("idempotent stack up restarted machine: starts = %d, want %d", len(backend.startedMachines), starts)
 	}
 	if _, err := c.Store.Update(t.Context(), "node", func(machine *domain.Machine) error {
 		machine.CPUs = 1

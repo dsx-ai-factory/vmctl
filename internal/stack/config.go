@@ -78,29 +78,33 @@ type NetworkLinkConfig struct {
 	Interface string `yaml:"interface"`
 }
 
+// VMConfig describes a VM declared by a stack. Its stackdiff tags record the
+// effect that changing each normalized field has on an existing guest: none is
+// orchestration-only, reconcile has field-specific behavior, restart preserves
+// the machine but recycles an active guest, and recreate requires stack teardown.
 type VMConfig struct {
-	Image        string                  `yaml:"-"`
-	ImageBuild   *VMImageBuildConfig     `yaml:"-"`
+	Image        string                  `yaml:"-" stackdiff:"recreate"`
+	ImageBuild   *VMImageBuildConfig     `yaml:"-" stackdiff:"recreate"`
 	imageObject  bool                    `yaml:"-"`
 	imageTagSet  bool                    `yaml:"-"`
-	Arch         string                  `yaml:"arch,omitempty"`
-	Accelerator  string                  `yaml:"accelerator,omitempty"`
-	CPUModel     string                  `yaml:"cpu_model,omitempty"`
-	SMBIOS       *SMBIOSConfig           `yaml:"smbios,omitempty"`
-	NICModel     string                  `yaml:"nic_model,omitempty"`
-	Firmware     string                  `yaml:"firmware,omitempty"`
-	CPUs         int                     `yaml:"cpus,omitempty"`
-	MemoryMiB    int                     `yaml:"memory_mib,omitempty"`
-	MaxNICSlots  *int                    `yaml:"max_nic_slots,omitempty"`
-	NICs         []NICConfig             `yaml:"nics,omitempty"`
-	AllowEgress  bool                    `yaml:"allow_egress,omitempty"`
-	Publish      []PortPublicationConfig `yaml:"publish,omitempty"`
-	Env          map[string]EnvValue     `yaml:"env,omitempty"`
-	WaitReady    bool                    `yaml:"wait_ready,omitempty"`
-	ReadyTimeout string                  `yaml:"ready_timeout,omitempty"`
-	Probes       *ProbeConfig            `yaml:"probes,omitempty"`
-	DependsOn    []string                `yaml:"depends_on,omitempty"`
-	PowerTarget  string                  `yaml:"power_target,omitempty"`
+	Arch         string                  `yaml:"arch,omitempty" stackdiff:"recreate"`
+	Accelerator  string                  `yaml:"accelerator,omitempty" stackdiff:"restart"`
+	CPUModel     string                  `yaml:"cpu_model,omitempty" stackdiff:"recreate"`
+	SMBIOS       *SMBIOSConfig           `yaml:"smbios,omitempty" stackdiff:"recreate"`
+	NICModel     string                  `yaml:"nic_model,omitempty" stackdiff:"recreate"`
+	Firmware     string                  `yaml:"firmware,omitempty" stackdiff:"recreate"`
+	CPUs         int                     `yaml:"cpus,omitempty" stackdiff:"restart"`
+	MemoryMiB    int                     `yaml:"memory_mib,omitempty" stackdiff:"restart"`
+	MaxNICSlots  *int                    `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
+	NICs         []NICConfig             `yaml:"nics,omitempty" stackdiff:"reconcile"`
+	AllowEgress  bool                    `yaml:"allow_egress,omitempty" stackdiff:"recreate"`
+	Publish      []PortPublicationConfig `yaml:"publish,omitempty" stackdiff:"recreate"`
+	Env          map[string]EnvValue     `yaml:"env,omitempty" stackdiff:"recreate"`
+	WaitReady    bool                    `yaml:"wait_ready,omitempty" stackdiff:"none"`
+	ReadyTimeout string                  `yaml:"ready_timeout,omitempty" stackdiff:"none"`
+	Probes       *ProbeConfig            `yaml:"probes,omitempty" stackdiff:"recreate"`
+	DependsOn    []string                `yaml:"depends_on,omitempty" stackdiff:"none"`
+	PowerTarget  string                  `yaml:"power_target,omitempty" stackdiff:"none"`
 }
 
 func (vm *VMConfig) UnmarshalYAML(node *yaml.Node) error {

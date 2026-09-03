@@ -129,14 +129,16 @@ func (*recordingDiskCloner) Copy(context.Context, string, string) (string, error
 }
 
 type fakeVMBackend struct {
-	started     bool
-	killed      []string
-	published   []domain.PortPublication
-	unpublished []domain.PortPublication
+	started         bool
+	startedMachines []domain.Machine
+	killed          []string
+	published       []domain.PortPublication
+	unpublished     []domain.PortPublication
 }
 
-func (b *fakeVMBackend) Start(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
+func (b *fakeVMBackend) Start(_ context.Context, machine domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
 	b.started = true
+	b.startedMachines = append(b.startedMachines, machine)
 	return &domain.Runtime{QMPPath: "/qmp"}, nil
 }
 func (*fakeVMBackend) Stop(context.Context, domain.Machine) error { return nil }
