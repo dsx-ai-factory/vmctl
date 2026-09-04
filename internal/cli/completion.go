@@ -150,7 +150,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 			}
 		}
 	case "image":
-		if args[1] == "rm" || args[1] == "export" || args[1] == "push" {
+		if args[1] == "rm" || args[1] == "export" || args[1] == "push" || args[1] == "tag" {
 			response, err := service.Images(ctx, app.CompletionRequest{})
 			if err != nil {
 				return c.fail(err)
@@ -164,7 +164,7 @@ func (c *CLI) complete(ctx context.Context, args []string) int {
 				}
 			}
 		}
-	case "rmi", "push":
+	case "rmi", "push", "tag":
 		response, err := service.Images(ctx, app.CompletionRequest{})
 		if err != nil {
 			return c.fail(err)

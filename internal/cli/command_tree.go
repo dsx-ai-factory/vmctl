@@ -21,7 +21,7 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 		Flags:     listOptions,
 		Action: commandActionFor(func(ctx context.Context, command *urfavecli.Command) int {
 			if command.Args().Present() {
-				return c.usageFail(unknownSubcommand("image", command.Args().First(), "build, list, layers, rm, export, import, login, logout, push, pull, or prune"))
+				return c.usageFail(unknownSubcommand("image", command.Args().First(), "build, tag, list, layers, rm, export, import, login, logout, push, pull, or prune"))
 			}
 			return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"), command.FullName())
 		}),
@@ -30,6 +30,7 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 			commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), "vm image build")
 			}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE")),
+			c.imageTagCommand(),
 			commandLeaf("list", "list images", "", func(ctx context.Context, command *urfavecli.Command) int {
 				return c.imagesList(ctx, command.Args().Slice(), command.Bool("quiet"), command.FullName())
 			}, listOptions...),
@@ -48,6 +49,12 @@ func (c *CLI) imageCommand() *urfavecli.Command {
 			leaf("prune", "remove unreferenced image versions", "", c.imagesPrune),
 		},
 	}
+}
+
+func (c *CLI) imageTagCommand() *urfavecli.Command {
+	return commandLeaf("tag", "create or update an image tag", "<source> <target>", func(ctx context.Context, command *urfavecli.Command) int {
+		return c.imageTag(ctx, command.Args().Slice(), command.FullName())
+	})
 }
 
 func (c *CLI) imageRemoveCommand(name string) *urfavecli.Command {
@@ -382,6 +389,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(commandLeaf("build", "build and tag an image", "<directory>", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.buildImage(ctx, command.Args().Slice(), command.String("t"), command.String("from"), command.StringSlice("arg"), "vm build")
 		}, stringOption("t", "", "image tag"), stringOption("from", "", "parent image name or hash"), stringSliceOption("arg", "repeatable Packer variable NAME=VALUE"))),
+		c.daemonActions(c.imageTagCommand()),
 		c.daemonActions(c.imagePullCommand()),
 		c.daemonActions(c.imagePushCommand()),
 		c.daemonActions(c.imageLoginCommand()),

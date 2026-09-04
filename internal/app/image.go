@@ -17,6 +17,7 @@ import (
 )
 
 type BuildImage func(context.Context, BuildImageRequest) (ImageResponse, error)
+type TagImage func(context.Context, TagImageRequest) (ImageResponse, error)
 type ListImages func(context.Context, ListImagesRequest) (ListImagesResponse, error)
 type ListImageLayers func(context.Context, ImageTargetRequest) (ListImagesResponse, error)
 type DeleteImages func(context.Context, DeleteImagesRequest) (ListImagesResponse, error)
@@ -29,6 +30,7 @@ type PushImage func(context.Context, PushImageRequest) (PushImageResponse, error
 type PullImage func(context.Context, PullImageRequest) (PullImageResponse, error)
 
 type BuildResolvedImage func(context.Context, vmimage.BuildRequest) (domain.Image, error)
+type TagResolvedImage func(context.Context, vmimage.TagRequest) (domain.Image, error)
 type ListResolvedImages func(context.Context) ([]domain.Image, error)
 type ResolveImage func(context.Context, string) (domain.Image, error)
 type ResolveImageChain func(context.Context, domain.Image) ([]domain.Image, error)
@@ -43,6 +45,7 @@ type PullResolvedImage func(context.Context, ociregistry.PullRequest) (ociregist
 
 type ImageService struct {
 	Build  BuildImage
+	Tag    TagImage
 	List   ListImages
 	Layers ListImageLayers
 	Delete DeleteImages
@@ -58,6 +61,7 @@ type ImageService struct {
 type ImageServiceConfig struct {
 	VMDConfig      vmdconfig.VMDConfig
 	BuildResolved  BuildResolvedImage
+	TagResolved    TagResolvedImage
 	ListResolved   ListResolvedImages
 	Resolve        ResolveImage
 	ResolveChain   ResolveImageChain
@@ -78,6 +82,11 @@ type BuildImageRequest struct {
 	Directory string
 	Parent    string
 	Arguments map[string]string
+}
+
+type TagImageRequest struct {
+	Source string
+	Target string
 }
 
 type ListImagesRequest struct{}
@@ -158,7 +167,7 @@ func NewImageService(config ImageServiceConfig) ImageService {
 	config.VMDConfig = normalizedVMDConfig(config.VMDConfig)
 	service := imageApplication{config: config}
 	return ImageService{
-		Build: service.build, List: service.list, Layers: service.layers,
+		Build: service.build, Tag: service.tag, List: service.list, Layers: service.layers,
 		Delete: service.delete, Prune: service.prune,
 		Export: service.export, Import: service.importImage,
 		Login: service.login, Logout: service.logout, Push: service.push, Pull: service.pull,
@@ -182,6 +191,14 @@ func (s imageApplication) build(ctx context.Context, request BuildImageRequest) 
 		return ImageResponse{}, err
 	}
 	return ImageResponse{Image: image}, nil
+}
+
+func (s imageApplication) tag(ctx context.Context, request TagImageRequest) (ImageResponse, error) {
+	if s.config.TagResolved == nil {
+		return ImageResponse{}, unavailableImageOperation("tag")
+	}
+	image, err := s.config.TagResolved(ctx, vmimage.TagRequest{Source: request.Source, Target: request.Target})
+	return ImageResponse{Image: image}, err
 }
 
 func (s imageApplication) list(ctx context.Context, _ ListImagesRequest) (ListImagesResponse, error) {

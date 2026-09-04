@@ -42,8 +42,10 @@ not part of the core compatibility promise.
   after an interrupted worker.
 - Layer-inherited image CPU-model defaults from Packer `vm.cpu_model` metadata,
   with `vms.<name>.cpu_model` as the final stack override.
-- Docker-aligned top-level `ps`, `rm`, `pause`, `unpause`, `pull`, `push`,
-  `login`, `logout`, and `rmi` commands, with Docker-valid grouped image forms.
+- Docker-aligned top-level `ps`, `rm`, `pause`, `unpause`, `tag`, `pull`,
+  `push`, `login`, `logout`, and `rmi` commands, with Docker-valid grouped
+  image forms. Local image tags can be created or moved without copying their
+  immutable artifacts.
 - Restart-mutable stack CPU and memory values that preserve machine identity
   and disk while using the existing guest-restart confirmation flow.
 

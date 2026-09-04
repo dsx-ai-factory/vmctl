@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/contextio"
@@ -432,6 +433,40 @@ FROM image_tags t JOIN image_versions v ON v.id = t.version_id WHERE t.name = ?`
 	return added, err
 }
 
+// TagImage atomically resolves source and advances target to the same immutable
+// artifact. Reapplying a target that already selects the artifact is a no-op.
+func (s *Store) TagImage(ctx context.Context, source, target, id string, createdAt time.Time) (domain.Image, error) {
+	var tagged domain.Image
+	err := s.write(ctx, "tag image state", func(conn *sql.Conn) error {
+		images, err := listImages(ctx, conn)
+		if err != nil {
+			return err
+		}
+		resolved, err := resolveImageFromList(source, images)
+		if err != nil {
+			return err
+		}
+		for _, image := range images {
+			if image.Tag == target && image.Current && image.Hash == resolved.Hash {
+				tagged = image
+				return nil
+			}
+		}
+		tagged = resolved
+		tagged.ID = id
+		tagged.Tag = target
+		tagged.Version = 0
+		tagged.Current = true
+		tagged.CreatedAt = createdAt
+		if err := conn.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) + 1
+FROM image_versions WHERE name = ?`, target).Scan(&tagged.Version); err != nil {
+			return fmt.Errorf("allocate image %q version: %w", target, err)
+		}
+		return addImageVersion(ctx, conn, tagged)
+	})
+	return tagged, err
+}
+
 func addImageVersion(ctx context.Context, conn *sql.Conn, image domain.Image) error {
 	if image.Version == 0 {
 		if err := conn.QueryRowContext(ctx, `SELECT coalesce(max(version), 0) + 1
@@ -539,6 +574,10 @@ func (s *Store) ResolveImage(ctx context.Context, target string) (domain.Image, 
 	if err != nil {
 		return domain.Image{}, err
 	}
+	return resolveImageFromList(target, images)
+}
+
+func resolveImageFromList(target string, images []domain.Image) (domain.Image, error) {
 	for _, image := range images {
 		if image.Tag == target && image.Current {
 			return image, nil

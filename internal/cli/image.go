@@ -47,6 +47,29 @@ func (c *CLI) buildImageWithArguments(ctx context.Context, tag, directory, paren
 	return 0
 }
 
+func (c *CLI) imageTag(ctx context.Context, args []string, commandName string) int {
+	usage := commandName + " <source> <target>"
+	if len(args) == 0 {
+		return c.usageFail(requiredInput("source image", commandName, usage))
+	}
+	if len(args) == 1 {
+		return c.usageFail(requiredInput("target image tag", commandName, usage))
+	}
+	if len(args) != 2 {
+		return c.usageFail(unexpectedArguments(commandName, args[2:], usage))
+	}
+	service := c.imageApplicationService()
+	if service.Tag == nil {
+		return c.fail(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "image tag capability is unavailable"})
+	}
+	response, err := service.Tag(ctx, app.TagImageRequest{Source: args[0], Target: args[1]})
+	if err != nil {
+		return c.fail(err)
+	}
+	c.printStdout(response.Image.Hash)
+	return 0
+}
+
 func parseImageBuildArguments(raw []string) (map[string]string, error) {
 	arguments := make(map[string]string, len(raw))
 	for index, entry := range raw {

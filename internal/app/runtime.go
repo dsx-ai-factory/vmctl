@@ -272,6 +272,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		images := NewImageService(ImageServiceConfig{
 			VMDConfig:      config,
 			BuildResolved:  imageResourceService.Build,
+			TagResolved:    imageResourceService.Tag,
 			ListResolved:   store.ListImages,
 			Resolve:        store.ResolveImage,
 			ResolveChain:   store.ResolveImageChain,
