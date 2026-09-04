@@ -22,6 +22,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/ociregistry"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
+	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	vmstack "github.com/nvidia-dev/vmctl/internal/stack"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -99,7 +100,7 @@ type ReconcileRuntime func(context.Context) error
 
 // ReconcilerFactory constructs the scoped reconciler after the network
 // runtime is known.
-type ReconcilerFactory func(*state.Store, network.Manager) ReconcileRuntime
+type ReconcilerFactory func(*state.Store, network.Manager, reconcile.RestartReconciler) ReconcileRuntime
 
 // WaitMachineReady waits using the first context and persists its observation
 // using the second, invocation-scoped context. Keeping those lifetimes
@@ -189,9 +190,14 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			networkRuntime = dependencies.Network(store)
 		}
 		networkManager := networkRuntime.Attachments
+		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager, config)
+		recoverRestart := func(ctx context.Context, target string) error {
+			_, err := resourceService.ReconcileRestart(ctx, target)
+			return err
+		}
 		var reconcile ReconcileRuntime
 		if dependencies.Reconciler != nil {
-			reconcile = dependencies.Reconciler(store, networkManager)
+			reconcile = dependencies.Reconciler(store, networkManager, recoverRestart)
 		}
 		var waitReady WaitMachineReady
 		if dependencies.Readiness != nil {
@@ -201,7 +207,6 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Health != nil {
 			observeHealth = dependencies.Health(store, scope.Emit)
 		}
-		resourceService := lifecycle.NewMachineService(store, dependencies.Disk, dependencies.Backend, networkManager, config)
 		imageResourceService := vmimage.NewImageService(store, resourceService, dependencies.ImageBuilder, config)
 		registryCredentials := ociregistry.NewCredentialService()
 		registryTransfer := ociregistry.NewTransferService(store.Dir(), imageResourceService, config)

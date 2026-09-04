@@ -173,6 +173,82 @@ value TEXT NOT NULL
 	}
 }
 
+func TestStoreUpdateCommitsRestartIntentAndRuntimeTogether(t *testing.T) {
+	store := MustNew(t.TempDir())
+	machine := domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			Generation: "original", Phase: domain.RuntimeRunning, Accelerator: acceleration.KVM,
+			PIDFile: "/runtime/original/qemu.pid", QMPPath: "/runtime/original/qmp.sock",
+		},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+		current.State = domain.MachineStopped
+		current.Runtime = &domain.Runtime{
+			Generation: "must-roll-back", Phase: domain.RuntimeLaunching, Accelerator: acceleration.KVM,
+			PIDFile: "/runtime/must-roll-back/qemu.pid", QMPPath: "/runtime/must-roll-back/qmp.sock",
+		}
+		current.Restart = &domain.MachineRestart{Accelerator: acceleration.Policy("invalid")}
+		return nil
+	})
+	if err == nil {
+		t.Fatal("Update() with invalid restart intent succeeded")
+	}
+	unchanged, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.State != domain.MachineRunning || unchanged.Restart != nil || unchanged.Runtime == nil ||
+		unchanged.Runtime.Generation != "original" || unchanged.Runtime.Phase != domain.RuntimeRunning {
+		t.Fatalf("failed restart transaction was partially committed: %#v", unchanged)
+	}
+
+	cleaning, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+		current.Restart = &domain.MachineRestart{Force: true, Accelerator: acceleration.KVM}
+		current.Runtime.Phase = domain.RuntimeCleaning
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleaning.Restart == nil || !cleaning.Restart.Force || cleaning.Runtime == nil || cleaning.Runtime.Phase != domain.RuntimeCleaning {
+		t.Fatalf("restart shutdown transaction = %#v", cleaning)
+	}
+
+	pending, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+		current.State = domain.MachineStopped
+		current.Runtime = &domain.Runtime{
+			Generation: "replacement", Phase: domain.RuntimeLaunching, Accelerator: acceleration.KVM,
+			PIDFile: "/runtime/replacement/qemu.pid", QMPPath: "/runtime/replacement/qmp.sock", BootID: "replacement-boot",
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.Restart == nil || pending.State != domain.MachineStopped || pending.Runtime == nil ||
+		pending.Runtime.Generation != "replacement" || pending.Runtime.Phase != domain.RuntimeLaunching {
+		t.Fatalf("restart launch transaction = %#v", pending)
+	}
+
+	running, err := store.Update(t.Context(), machine.ID, func(current *domain.Machine) error {
+		current.State = domain.MachineRunning
+		current.Runtime.Phase = domain.RuntimeRunning
+		current.Restart = nil
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running.Restart != nil || running.State != domain.MachineRunning || running.Runtime == nil ||
+		running.Runtime.Generation != "replacement" || running.Runtime.Phase != domain.RuntimeRunning {
+		t.Fatalf("restart completion transaction = %#v", running)
+	}
+}
+
 func TestStoreUpdateRejectsMachineIDChange(t *testing.T) {
 	store := MustNew(t.TempDir())
 	machine := domain.Machine{
@@ -498,6 +574,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		Runtime: &domain.Runtime{Accelerator: acceleration.TCG, PIDFile: "/pid", PID: 321, ProcessStartTime: 654, HostBootID: "host-boot", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
 			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
 		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, MaxNICSlots: 8, StartedAt: now.Add(-time.Hour)},
+		Restart:   &domain.MachineRestart{Force: true, Accelerator: acceleration.KVM},
 		CreatedAt: now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, NamespaceProcessStartTime: 456, NamespaceHostBootID: "host-boot", CreatedAt: now, Stack: "demo"}
@@ -535,6 +612,9 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertJSONEqual(t, gotMachine, wantMachine)
+	if !reflect.DeepEqual(gotMachine.Restart, wantMachine.Restart) {
+		t.Fatalf("restart intent = %#v, want %#v", gotMachine.Restart, wantMachine.Restart)
+	}
 	assertJSONEqual(t, gotNetwork, wantNetwork)
 	assertJSONEqual(t, gotImage, wantImage)
 }
@@ -565,8 +645,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 30\n" +
-		"  supported version: 29\n" +
+		"  database version: 31\n" +
+		"  supported version: 30\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -586,7 +666,7 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	if version != latestSchemaVersion {
 		t.Fatalf("migration version = %d, want %d", version, latestSchemaVersion)
 	}
-	for _, table := range []string{"machine_nics", "machine_runtime_nics", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings", "stack_registrations"} {
+	for _, table := range []string{"machine_nics", "machine_runtime_nics", "machine_restarts", "network_exports", "network_links", "machine_port_publications", "machine_environment", "image_artifacts", "image_versions", "image_tags", "network_pairs", "network_pair_segments", "power_bindings", "stack_registrations"} {
 		var exists int
 		if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&exists); err != nil {
 			t.Fatal(err)

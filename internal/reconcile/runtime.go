@@ -34,6 +34,8 @@ type RuntimeCleaner interface {
 	Kill(context.Context, domain.Machine) error
 }
 
+type RestartReconciler func(context.Context, string) error
+
 type Reconciler struct {
 	Store    *state.Store
 	Network  network.Manager
@@ -43,6 +45,7 @@ type Reconciler struct {
 	Launch   RuntimeLaunchObserver
 	Cleaner  RuntimeCleaner
 	Discover backend.RuntimeDiscoverer
+	Restart  RestartReconciler
 }
 
 func New(store *state.Store, manager network.Manager, observers ...RuntimeObserver) Reconciler {
@@ -66,6 +69,9 @@ func New(store *state.Store, manager network.Manager, observers ...RuntimeObserv
 }
 
 func (r Reconciler) Reconcile(ctx context.Context) error {
+	if err := r.reconcileRestarts(ctx); err != nil {
+		return err
+	}
 	if err := r.reconcileMissingRuntimes(ctx); err != nil {
 		return err
 	}
@@ -83,6 +89,29 @@ func (r Reconciler) Reconcile(ctx context.Context) error {
 		if err := r.withMachineOperationClaim(ctx, machine.ID, func() error {
 			return r.reconcileRunningRuntime(ctx, machine.ID)
 		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r Reconciler) reconcileRestarts(ctx context.Context) error {
+	machines, err := r.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, machine := range machines {
+		if machine.Restart == nil {
+			continue
+		}
+		if r.Restart == nil {
+			return &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "durable machine restart cannot be reconciled",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+				Hint:   "retry with machine restart recovery available",
+			}
+		}
+		if err := r.Restart(ctx, machine.ID); err != nil {
 			return err
 		}
 	}
@@ -131,6 +160,9 @@ func (r Reconciler) reconcileMissingRuntime(ctx context.Context, machineID strin
 		}
 		return &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "saved machine state has no discoverable runtime", Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "observed runtime state", Value: "absent"}}, Hint: "inspect the state database and machine runtime directory before retrying"}
 	}
+	if len(discovered) == 1 && discovered[0].Alive {
+		return r.adoptDiscoveredRuntime(ctx, machine, discovered[0])
+	}
 	fields := []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}, {Label: "discovered runtimes", Value: fmt.Sprint(len(discovered))}}
 	if len(discovered) == 1 {
 		fields = append(fields,
@@ -139,7 +171,52 @@ func (r Reconciler) reconcileMissingRuntime(ctx context.Context, machineID strin
 			diagnostic.Field{Label: "observed PID", Value: fmt.Sprint(discovered[0].Runtime.PID)},
 		)
 	}
-	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine has an orphaned runtime", Fields: fields, Hint: "terminate or adopt the discovered runtime before retrying"}
+	return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "machine has an orphaned runtime", Fields: fields, Hint: "inspect the machine runtime directory before retrying"}
+}
+
+func (r Reconciler) adoptDiscoveredRuntime(ctx context.Context, machine domain.Machine, discovered backend.RuntimeDiscovery) error {
+	runtime := discovered.Runtime
+	identity := domain.ProcessIdentity{PID: runtime.PID, StartTime: runtime.ProcessStartTime, HostBootID: runtime.HostBootID}
+	if runtime.Generation == "" || runtime.PIDFile == "" || runtime.QMPPath == "" || !identity.Complete() {
+		return &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "discovered machine runtime cannot be adopted safely",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: runtime.Generation}},
+			Hint:   "inspect the discovered runtime identity and locator before retrying",
+		}
+	}
+	runtime.Phase = domain.RuntimeRunning
+	if runtime.BootID == "" {
+		runtime.BootID = "recovered-" + runtime.Generation
+	}
+	if runtime.MaxNICSlots == 0 {
+		runtime.MaxNICSlots = machine.MaxNICSlots
+	}
+	_, err := r.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		if current.Runtime != nil {
+			return fmt.Errorf("machine runtime appeared while adopting generation %s", runtime.Generation)
+		}
+		current.Runtime = &runtime
+		current.State = domain.MachineRunning
+		current.Restart = nil
+		current.PendingBootOnceNetwork = false
+		current.ReadinessObservation = nil
+		current.HealthObservation = nil
+		return nil
+	})
+	if err == nil {
+		machine.State = domain.MachineRunning
+		machine.Runtime = &runtime
+		arguments := []any{"machine", machine.Name, "machine_id", machine.ID, "runtime_generation", runtime.Generation, "pid_file", runtime.PIDFile}
+		arguments = append(arguments, logging.ProcessIdentity("runtime", runtime.PID, runtime.ProcessStartTime, runtime.HostBootID)...)
+		logging.Debug(ctx, "discovered machine runtime adopted", arguments...)
+		return nil
+	}
+	observed, observeErr := r.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
+	if observeErr == nil && observed.State == domain.MachineRunning && observed.Runtime != nil &&
+		observed.Runtime.Generation == runtime.Generation {
+		return nil
+	}
+	return diagnostic.WithRelated(err, observeErr)
 }
 
 func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID string) error {

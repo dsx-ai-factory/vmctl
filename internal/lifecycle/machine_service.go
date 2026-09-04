@@ -243,33 +243,303 @@ func (s MachineService) stop(ctx context.Context, target string) (domain.Machine
 // power broker.
 func (s MachineService) Restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
-		return s.restart(ctx, machineID, force)
+		if _, err := s.beginRestart(ctx, machineID, force); err != nil {
+			return domain.Machine{}, err
+		}
+		return s.resumeRestart(ctx, machineID)
 	})
 }
 
-func (s MachineService) restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
+// ReconcileRestart resumes a restart using only its durable database intent
+// and observed runtime state. It is the daemon-recovery entry point; callers
+// do not need to remember or replay the original restart request.
+func (s MachineService) ReconcileRestart(ctx context.Context, target string) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.resumeRestart(ctx, machineID)
+	})
+}
+
+func (s MachineService) beginRestart(ctx context.Context, target string, force bool) (domain.Machine, error) {
 	machine, err := s.transitions.Store.Resolve(ctx, target)
 	if err != nil {
 		return domain.Machine{}, err
 	}
+	if machine.Restart != nil {
+		return machine, nil
+	}
+	if machine.Runtime == nil || machine.Runtime.Phase != domain.RuntimeRunning ||
+		(machine.State != domain.MachineRunning && machine.State != domain.MachineFrozen) {
+		return domain.Machine{}, invalid("restart", &machine, "running or frozen with a running runtime")
+	}
 	logging.Debug(ctx, "machine runtime restart entered", append(runtimeLogArguments(machine), "forced", force)...)
-	var options []backend.StartOptions
-	if machine.Runtime != nil && machine.Runtime.Accelerator != "" {
-		options = []backend.StartOptions{{Accelerator: machine.Runtime.Accelerator}}
-	}
-	if force {
-		_, err = s.kill(ctx, target)
-	} else {
-		_, err = s.stop(ctx, target)
-	}
+	options, err := normalizedStartOptions(backend.StartOptions{Accelerator: machine.Runtime.Accelerator})
 	if err != nil {
 		return domain.Machine{}, err
 	}
-	restarted, err := s.start(ctx, target, options...)
+	generation := machine.Runtime.Generation
+	state := machine.State
+	prepared, err := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		if current.Restart != nil {
+			return nil
+		}
+		if current.State != state || current.Runtime == nil || current.Runtime.Generation != generation ||
+			current.Runtime.Phase != domain.RuntimeRunning {
+			return stateRace("prepare restart", current, "the selected running runtime generation")
+		}
+		current.Restart = &domain.MachineRestart{Force: force, Accelerator: options.Accelerator}
+		return nil
+	})
 	if err == nil {
-		logging.Debug(ctx, "machine runtime restart completed", append(runtimeLogArguments(restarted), "forced", force)...)
+		return prepared, nil
+	}
+	observed, observeErr := s.transitions.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
+	if observeErr == nil && observed.Restart != nil && observed.Restart.Force == force &&
+		observed.Restart.Accelerator == options.Accelerator {
+		return observed, nil
+	}
+	return domain.Machine{}, diagnostic.WithRelated(err, observeErr)
+}
+
+func (s MachineService) resumeRestart(ctx context.Context, target string) (domain.Machine, error) {
+	machine, err := s.transitions.Store.Resolve(ctx, target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if machine.Restart == nil {
+		return machine, nil
+	}
+	if machine.State == domain.MachineRunning || machine.State == domain.MachineFrozen {
+		machine, err = s.shutdownRestartRuntime(ctx, machine)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+	}
+	if machine.State != domain.MachineStopped {
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "durable machine restart has an invalid saved state",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "saved state", Value: string(machine.State)}},
+			Hint:   "inspect the machine restart record before retrying reconciliation",
+		}
+	}
+	restarted, err := s.resumeRestartStart(ctx, machine)
+	if err == nil && restarted.Restart == nil {
+		logging.Debug(ctx, "machine runtime restart completed", append(runtimeLogArguments(restarted), "forced", machine.Restart.Force)...)
 	}
 	return restarted, err
+}
+
+func (s MachineService) shutdownRestartRuntime(ctx context.Context, machine domain.Machine) (domain.Machine, error) {
+	restart := machine.Restart
+	if restart == nil || machine.Runtime == nil {
+		return domain.Machine{}, &diagnostic.Error{
+			Code: diagnostic.CodeConflict, Summary: "durable machine restart lost its current runtime",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "retry machine reconciliation after inspecting the saved runtime",
+		}
+	}
+	op := operationStop
+	if restart.Force {
+		op = operationKill
+	}
+	change := newTransition(op, machine, domain.MachineStopped)
+	change.releaseNetwork = s.transitions.Network != nil
+	change.resumeBeforeStop = machine.State == domain.MachineFrozen && !restart.Force
+	if machine.Runtime.Phase != domain.RuntimeCleaning {
+		var err error
+		machine, err = s.transitions.markRuntimeCleaning(ctx, change, machine)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+	}
+
+	shutdownComplete := false
+	if observer, ok := s.transitions.Backend.(interface {
+		RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
+	}); ok {
+		_, alive, observeErr := observer.RuntimeIdentity(ctx, machine)
+		if observeErr != nil {
+			return domain.Machine{}, observeErr
+		}
+		shutdownComplete = !alive
+	}
+	var shutdownErr error
+	if !shutdownComplete {
+		if change.resumeBeforeStop {
+			if err := s.transitions.Backend.Unfreeze(ctx, machine); err != nil {
+				return domain.Machine{}, err
+			}
+		}
+		timeout := s.transitions.config().GracefulShutdownTimeout
+		if restart.Force {
+			timeout = s.transitions.config().ForcedShutdownTimeout
+		}
+		shutdownCtx, cancelShutdown := context.WithTimeout(ctx, timeout)
+		if restart.Force {
+			shutdownErr = s.transitions.Backend.Kill(shutdownCtx, machine)
+		} else {
+			shutdownErr = s.transitions.Backend.Stop(shutdownCtx, machine)
+		}
+		cancelShutdown()
+	}
+
+	finalizeCtx, cancelFinalize := s.transitions.transitionFinalizationContext(ctx)
+	defer cancelFinalize()
+	if shutdownErr != nil {
+		observer, ok := s.transitions.Backend.(interface {
+			RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
+		})
+		if !ok {
+			return domain.Machine{}, shutdownErr
+		}
+		_, alive, observeErr := observer.RuntimeIdentity(finalizeCtx, machine)
+		if observeErr != nil || alive {
+			return domain.Machine{}, diagnostic.WithRelated(shutdownErr, observeErr)
+		}
+	}
+	if change.releaseNetwork {
+		if err := s.transitions.Network.Release(finalizeCtx, runtimeAttachment(machine.Runtime)); err != nil {
+			return domain.Machine{}, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "restarting machine networking could not be released",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}}, Cause: err,
+			}
+		}
+	}
+	generation := machine.Runtime.Generation
+	stopped, err := s.transitions.Store.Update(finalizeCtx, machine.ID, func(current *domain.Machine) error {
+		if current.Restart == nil || current.Runtime == nil || current.Runtime.Generation != generation ||
+			current.Runtime.Phase != domain.RuntimeCleaning {
+			return stateRace("continue restart", current, "the cleaning runtime generation and durable restart intent")
+		}
+		current.State = domain.MachineStopped
+		current.Runtime = nil
+		current.ReadinessObservation = nil
+		current.HealthObservation = nil
+		return nil
+	})
+	if err != nil {
+		observed, observeErr := s.transitions.Store.Resolve(finalizeCtx, machine.ID)
+		if observeErr == nil && observed.Restart != nil && observed.State == domain.MachineStopped && observed.Runtime == nil {
+			return observed, shutdownErr
+		}
+		return domain.Machine{}, diagnostic.WithRelated(err, observeErr, shutdownErr)
+	}
+	if shutdownErr != nil {
+		return domain.Machine{}, shutdownErr
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return domain.Machine{}, ctxErr
+	}
+	return stopped, nil
+}
+
+func (s MachineService) resumeRestartStart(ctx context.Context, machine domain.Machine) (domain.Machine, error) {
+	if machine.Runtime != nil {
+		recovered, complete, err := s.recoverRestartRuntime(ctx, machine)
+		if err != nil || complete {
+			return recovered, err
+		}
+		machine = recovered
+	}
+	change, err := s.transitions.prepareStart(ctx, machine.ID, backend.StartOptions{Accelerator: machine.Restart.Accelerator})
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	change.operation = operationRestart
+	return s.transitions.execute(ctx, change)
+}
+
+func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domain.Machine) (domain.Machine, bool, error) {
+	observer, ok := s.transitions.Backend.(interface {
+		RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error)
+	})
+	if !ok {
+		return domain.Machine{}, false, &diagnostic.Error{
+			Code: diagnostic.CodeUnavailable, Summary: "restarting machine runtime cannot be inspected",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}},
+			Hint:   "retry with a runtime provider that supports process identity inspection",
+		}
+	}
+	identity, alive, err := observer.RuntimeIdentity(ctx, machine)
+	if err != nil {
+		return domain.Machine{}, false, err
+	}
+	if alive {
+		if !identity.Complete() {
+			return domain.Machine{}, false, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "restarting machine runtime has an incomplete process identity",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}},
+				Hint:   "inspect the replacement runtime before retrying reconciliation",
+			}
+		}
+		generation := machine.Runtime.Generation
+		running, updateErr := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+			if current.State != domain.MachineStopped || current.Restart == nil || current.Runtime == nil ||
+				current.Runtime.Generation != generation {
+				return stateRace("finish restart", current, "the observed replacement runtime generation")
+			}
+			current.Runtime = cloneRuntime(current.Runtime)
+			current.Runtime.Phase = domain.RuntimeRunning
+			current.Runtime.PID = identity.PID
+			current.Runtime.ProcessStartTime = identity.StartTime
+			current.Runtime.HostBootID = identity.HostBootID
+			if current.Runtime.BootID == "" {
+				current.Runtime.BootID = "recovered-" + generation
+			}
+			current.Runtime.StartedAt = s.transitions.now().UTC()
+			current.State = domain.MachineRunning
+			current.Restart = nil
+			current.PendingBootOnceNetwork = false
+			current.ReadinessObservation = nil
+			current.HealthObservation = nil
+			return nil
+		})
+		if updateErr == nil {
+			return running, true, nil
+		}
+		observed, observeErr := s.transitions.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
+		if observeErr == nil && observed.Restart == nil && observed.State == domain.MachineRunning &&
+			observed.Runtime != nil && observed.Runtime.Generation == generation {
+			return observed, true, nil
+		}
+		return domain.Machine{}, false, diagnostic.WithRelated(updateErr, observeErr)
+	}
+	if launchObserver, ok := s.transitions.Backend.(interface {
+		RuntimeLaunchPresent(context.Context, domain.Machine) (bool, error)
+	}); ok {
+		present, launchErr := launchObserver.RuntimeLaunchPresent(ctx, machine)
+		if launchErr != nil {
+			return domain.Machine{}, false, launchErr
+		}
+		if present {
+			return domain.Machine{}, false, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "restarting machine runtime is still launching",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: machine.Runtime.Generation}},
+				Hint:   "retry machine reconciliation after the replacement publishes its process identity",
+			}
+		}
+	}
+	if s.transitions.Network != nil {
+		if err := s.transitions.Network.Release(ctx, runtimeAttachment(machine.Runtime)); err != nil {
+			return domain.Machine{}, false, err
+		}
+	}
+	generation := machine.Runtime.Generation
+	cleared, err := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
+		if current.State != domain.MachineStopped || current.Restart == nil || current.Runtime == nil ||
+			current.Runtime.Generation != generation {
+			return stateRace("retry restart", current, "the inactive replacement runtime generation")
+		}
+		current.Runtime = nil
+		return nil
+	})
+	if err == nil {
+		return cleared, false, nil
+	}
+	observed, observeErr := s.transitions.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
+	if observeErr == nil && observed.Restart != nil && observed.State == domain.MachineStopped && observed.Runtime == nil {
+		return observed, false, nil
+	}
+	return domain.Machine{}, false, diagnostic.WithRelated(err, observeErr)
 }
 
 // Kill forcibly stops a machine through the machine-specific lifecycle

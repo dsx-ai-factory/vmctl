@@ -66,6 +66,7 @@ func (b *pendingRuntimeBackend) PrepareStart(_ context.Context, _ domain.Machine
 		PIDFile:    "/runtime/pending/qemu.pid",
 		QMPPath:    "/runtime/pending/qmp.sock",
 		LogPath:    "/runtime/pending/qemu.log",
+		BootID:     "guest-boot",
 	}, nil
 }
 

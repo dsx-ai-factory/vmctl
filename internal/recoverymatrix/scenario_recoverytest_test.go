@@ -79,7 +79,7 @@ func TestRunAttemptCancelsBlockedOperationAtDeadline(t *testing.T) {
 	err := runAttempt(t.Context(), timeout, NewRecorder(), struct{}{}, func(ctx context.Context, _ struct{}) error {
 		<-ctx.Done()
 		return ctx.Err()
-	})
+	}, false)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("blocked recovery attempt error = %v, want context deadline exceeded", err)
 	}

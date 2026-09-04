@@ -31,8 +31,8 @@ type Client interface {
 }
 
 // StartPlanner resolves owner-controlled runtime paths without launching a
-// process. The returned runtime intentionally has no process identity or boot
-// ID; those values are captured only after QEMU starts.
+// process. The returned runtime has no process identity, but its logical boot
+// ID is allocated before launch so recovery can persist it.
 type StartPlanner interface {
 	PlanStart(context.Context, StartRequest) (Runtime, error)
 }
@@ -97,6 +97,7 @@ type NICBackendCleaner interface {
 type StartRequest struct {
 	ID                 string
 	Generation         string
+	BootID             string
 	Name               string
 	Architecture       string
 	MachineType        string

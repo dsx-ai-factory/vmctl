@@ -208,7 +208,7 @@ func (c *testCLI) runtimeFactory() app.RuntimeFactory {
 			}
 			return app.NetworkRuntime{Attachments: attachments, Exports: exports, Links: links, Pairs: pairs}
 		},
-		Reconciler: func(store *state.Store, manager vmnetwork.Manager) app.ReconcileRuntime {
+		Reconciler: func(store *state.Store, manager vmnetwork.Manager, _ vmreconcile.RestartReconciler) app.ReconcileRuntime {
 			if c.Reconciler == nil {
 				return nil
 			}

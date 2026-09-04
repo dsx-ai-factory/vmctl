@@ -45,6 +45,7 @@ type Controller struct {
 	next       int
 	active     []Event
 	events     []Event
+	cancel     context.CancelFunc
 }
 
 func NewRecorder() *Controller { return &Controller{} }
@@ -64,6 +65,12 @@ func NewPathInjector(injections []Injection) *Controller {
 		}
 	}
 	return &Controller{injections: normalized}
+}
+
+func (c *Controller) bindCancellation(cancel context.CancelFunc) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cancel = cancel
 }
 
 func (c *Controller) Before(_ context.Context, description string) error {
@@ -122,6 +129,10 @@ func (c *Controller) popActive(description string) int {
 func (c *Controller) injectedError(occurrence int, phase Phase) error {
 	for _, injection := range c.injections {
 		if injection.Occurrence == occurrence && injection.Phase == phase {
+			if c.cancel != nil {
+				c.cancel()
+				return context.Canceled
+			}
 			return injection.Err
 		}
 	}

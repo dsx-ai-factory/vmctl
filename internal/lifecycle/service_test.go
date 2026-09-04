@@ -195,7 +195,7 @@ func TestMachineRestartUsesGracefulOrForcedShutdownPolicy(t *testing.T) {
 	}{{name: "graceful", want: "stop,start"}, {name: "forced", force: true, want: "kill,start"}} {
 		t.Run(testCase.name, func(t *testing.T) {
 			store := state.MustNew(t.TempDir())
-			if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{QMPPath: "/qmp", Accelerator: acceleration.TCG}}); err != nil {
+			if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", State: domain.MachineRunning, Runtime: &domain.Runtime{Generation: "original", Phase: domain.RuntimeRunning, QMPPath: "/qmp", Accelerator: acceleration.TCG}}); err != nil {
 				t.Fatal(err)
 			}
 			backend := &fakeBackend{}

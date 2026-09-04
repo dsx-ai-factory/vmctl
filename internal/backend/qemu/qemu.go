@@ -233,6 +233,7 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	}
 	if machine.Runtime != nil {
 		request.Generation = machine.Runtime.Generation
+		request.BootID = machine.Runtime.BootID
 	}
 	desiredByNetwork := make(map[string]domain.MachineNIC, len(machine.NICs))
 	for _, nic := range machine.NICs {

@@ -136,8 +136,8 @@ func TestPrepareStartMatchesLaunchedRuntimeWithoutClaimingProcessIdentity(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prepared == nil || prepared.Generation == "" || prepared.Phase != domain.RuntimePrepared || prepared.PIDFile == "" || prepared.QMPPath == "" || prepared.PID != 0 || prepared.ProcessStartTime != 0 || prepared.HostBootID != "" || prepared.BootID != "" {
-		t.Fatalf("prepared runtime = %#v, want durable locators without process or boot identity", prepared)
+	if prepared == nil || prepared.Generation == "" || prepared.Phase != domain.RuntimePrepared || prepared.PIDFile == "" || prepared.QMPPath == "" || prepared.PID != 0 || prepared.ProcessStartTime != 0 || prepared.HostBootID != "" || prepared.BootID == "" {
+		t.Fatalf("prepared runtime = %#v, want durable locators and boot ID without process identity", prepared)
 	}
 	if len(prepared.NICs) != 1 || prepared.NICs[0].Phase != domain.RuntimeNICPrepared {
 		t.Fatalf("prepared runtime NICs = %#v", prepared.NICs)
