@@ -62,6 +62,12 @@ SPDX-License-Identifier: Apache-2.0
   filesystem blocks. Unmanaged legacy artifacts show `-` because their size was
   not recorded. Listing does not inspect artifact files. Passing `-q` prints
   full version hashes only.
+- `vm tag <source> <target>` and `vm image tag <source> <target>` resolve the
+  source by image name or hash and atomically advance the target name to that
+  immutable artifact. Moving an existing target creates its next catalog
+  version without copying image data; tagging a target already selecting that
+  artifact is a no-op. Existing machines remain pinned to their recorded image
+  versions.
 - `vm image rm <name>` deletes every version of a name. Deleting by hash
   deletes every name version backed by that content-addressed artifact and
   moves affected names back to their newest remaining versions when possible.

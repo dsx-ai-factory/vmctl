@@ -17,6 +17,23 @@ vm image layers applications/web
 
 `vm build` remains a compatible top-level spelling of `vm image build`.
 
+## Local image tags
+
+Create another local name for an image with the Docker-style top-level command
+or its grouped equivalent:
+
+```sh
+vm tag applications/web releases/web
+vm image tag sha256:0123456789abcdef releases/web
+```
+
+The source accepts an image name or unique hash prefix. Tagging is a catalog
+operation: it reuses the immutable source artifact instead of copying its disk
+data. If the target name already exists, the command creates its next version
+and moves the current pointer; existing machines remain pinned to the version
+they were created from. Reapplying a target that already selects the source
+artifact is a no-op. Both command forms print the selected full image hash.
+
 `--from` accepts the same exact image name, full SHA-256 hash, or unique hash
 prefix as other image commands. The selected parent is resolved once before
 Packer starts. It must be a state-owned QCOW2 artifact with an intact complete

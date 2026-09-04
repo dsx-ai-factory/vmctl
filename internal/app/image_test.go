@@ -55,6 +55,23 @@ func TestImageBuildForwardsTypedIntent(t *testing.T) {
 	}
 }
 
+func TestImageTagForwardsTypedIntent(t *testing.T) {
+	var received vmimage.TagRequest
+	service := NewImageService(ImageServiceConfig{
+		TagResolved: func(_ context.Context, request vmimage.TagRequest) (domain.Image, error) {
+			received = request
+			return domain.Image{Hash: "sha256:tagged", Tag: request.Target}, nil
+		},
+	})
+	response, err := service.Tag(t.Context(), TagImageRequest{Source: "demo/base", Target: "demo/stable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.Image.Hash != "sha256:tagged" || received.Source != "demo/base" || received.Target != "demo/stable" {
+		t.Fatalf("response/request = %#v/%#v", response, received)
+	}
+}
+
 func TestImageListOwnsReconciliation(t *testing.T) {
 	var actions []string
 	service := NewImageService(ImageServiceConfig{

@@ -284,6 +284,29 @@ func TestImageServiceRejectsLegacyDependencyIntroducedDuringBuild(t *testing.T) 
 	}
 }
 
+func TestImageServiceTagsWithoutCopyingArtifact(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	source := domain.Image{
+		ID: "source-version", Tag: "demo/base", Hash: "sha256:" + strings.Repeat("a", 64),
+		DiskPath: "/images/base.qcow2", Format: "qcow2", CreatedAt: time.Unix(1, 0).UTC(),
+	}
+	if err := store.AddImage(t.Context(), source); err != nil {
+		t.Fatal(err)
+	}
+	service := NewImageService(store, nil, nil)
+	service.newIdentifier = func() (string, error) { return "tag-version", nil }
+	service.now = func() time.Time { return time.Unix(2, 0) }
+
+	tagged, err := service.Tag(t.Context(), TagRequest{Source: source.Tag, Target: "demo/stable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tagged.ID != "tag-version" || tagged.Tag != "demo/stable" || tagged.Hash != source.Hash ||
+		tagged.DiskPath != source.DiskPath || tagged.CreatedAt != time.Unix(2, 0).UTC() {
+		t.Fatalf("tagged image = %#v", tagged)
+	}
+}
+
 func TestImageServiceDeletesImageAndArtifact(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	image := addLegacyImage(t, store, testImageID, "base", filepath.Join(t.TempDir(), "base.qcow2"))

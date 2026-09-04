@@ -352,7 +352,7 @@ func TestDockerAlignedCommandTree(t *testing.T) {
 			names[name] = true
 		}
 	}
-	for _, name := range []string{"ps", "rm", "pause", "unpause", "pull", "push", "login", "logout", "rmi"} {
+	for _, name := range []string{"ps", "rm", "pause", "unpause", "tag", "pull", "push", "login", "logout", "rmi"} {
 		if !names[name] {
 			t.Errorf("root command %q is missing", name)
 		}
@@ -370,6 +370,9 @@ func TestDockerAlignedCommandTree(t *testing.T) {
 	if commandAtPath(image, []string{"rm"}) == nil {
 		t.Error("image rm command is missing")
 	}
+	if commandAtPath(image, []string{"tag"}) == nil {
+		t.Error("image tag command is missing")
+	}
 	if commandAtPath(image, []string{"delete"}) != nil {
 		t.Error("removed image delete command is still registered")
 	}
@@ -385,6 +388,8 @@ func TestImageShortcutDiagnosticsUseInvokedPath(t *testing.T) {
 		{name: "grouped pull", args: []string{"image", "pull"}, want: "command: vm image pull"},
 		{name: "push shortcut", args: []string{"push"}, want: "command: vm push"},
 		{name: "grouped push", args: []string{"image", "push"}, want: "command: vm image push"},
+		{name: "tag shortcut", args: []string{"tag"}, want: "command: vm tag"},
+		{name: "grouped tag", args: []string{"image", "tag"}, want: "command: vm image tag"},
 		{name: "login shortcut", args: []string{"login"}, want: "command: vm login"},
 		{name: "grouped login", args: []string{"image", "login"}, want: "command: vm image login"},
 		{name: "logout shortcut", args: []string{"logout"}, want: "command: vm logout"},
@@ -1553,7 +1558,7 @@ func TestCompletionFollowsDockerAlignedMachineAndImageCommands(t *testing.T) {
 			t.Fatalf("%s completion = %q, want machine ID", command, stdout.String())
 		}
 	}
-	for _, command := range []string{"rmi", "push"} {
+	for _, command := range []string{"rmi", "push", "tag"} {
 		stdout.Reset()
 		if code := c.complete(t.Context(), []string{command, "ba"}); code != 0 {
 			t.Fatalf("%s completion code = %d, stderr = %q", command, code, stderr.String())

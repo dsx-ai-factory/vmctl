@@ -97,6 +97,73 @@ func TestImageTagCanBeRebuiltAndResolved(t *testing.T) {
 	}
 }
 
+func TestImageTagCreatesAndMovesNameWithoutCopyingArtifact(t *testing.T) {
+	store := MustNew(t.TempDir())
+	first := domain.Image{
+		ID: "source-first", Tag: "builds/base", Hash: "sha256:" + strings.Repeat("a", 64),
+		DiskPath: "/images/first.qcow2", Format: "qcow2", CreatedAt: time.Unix(1, 0).UTC(),
+	}
+	second := domain.Image{
+		ID: "source-second", Tag: "builds/next", Hash: "sha256:" + strings.Repeat("b", 64),
+		DiskPath: "/images/second.qcow2", Format: "qcow2", CreatedAt: time.Unix(2, 0).UTC(),
+	}
+	for _, image := range []domain.Image{first, second} {
+		if err := store.AddImage(t.Context(), image); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	taggedAt := time.Unix(3, 0).UTC()
+	tagged, err := store.TagImage(t.Context(), "builds/base", "releases/stable", "tag-first", taggedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tagged.ID != "tag-first" || tagged.Tag != "releases/stable" || tagged.Version != 1 ||
+		tagged.Hash != first.Hash || tagged.DiskPath != first.DiskPath || tagged.CreatedAt != taggedAt || !tagged.Current {
+		t.Fatalf("first tag = %#v", tagged)
+	}
+	if err := store.Add(t.Context(), domain.Machine{ID: "machine-id", Name: "node", Image: tagged.Tag, State: domain.MachineStopped}); err != nil {
+		t.Fatal(err)
+	}
+
+	retaggedAt := time.Unix(4, 0).UTC()
+	retagged, err := store.TagImage(t.Context(), second.Hash, tagged.Tag, "tag-second", retaggedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retagged.ID != "tag-second" || retagged.Version != 2 || retagged.Hash != second.Hash || retagged.DiskPath != second.DiskPath || !retagged.Current {
+		t.Fatalf("moved tag = %#v", retagged)
+	}
+	machine, err := store.Resolve(t.Context(), "node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machine.BackingImageID != tagged.ID || machine.BackingImageHash != first.Hash {
+		t.Fatalf("machine backing image moved with tag: %#v", machine)
+	}
+
+	idempotent, err := store.TagImage(t.Context(), "builds/next", tagged.Tag, "unused-id", time.Unix(5, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idempotent.ID != retagged.ID || idempotent.Version != retagged.Version {
+		t.Fatalf("idempotent tag = %#v, want existing %#v", idempotent, retagged)
+	}
+	images, err := store.ListImages(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var targetVersions []domain.Image
+	for _, image := range images {
+		if image.Tag == tagged.Tag {
+			targetVersions = append(targetVersions, image)
+		}
+	}
+	if len(targetVersions) != 2 || targetVersions[0].Current || !targetVersions[1].Current {
+		t.Fatalf("target versions = %#v", targetVersions)
+	}
+}
+
 func TestPublishedImageVersionsAreImmutableAndMachinesStayPinned(t *testing.T) {
 	dir := t.TempDir()
 	store := MustNew(dir)

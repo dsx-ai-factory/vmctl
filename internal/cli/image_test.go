@@ -104,6 +104,47 @@ func TestImageCommandAliases(t *testing.T) {
 	}
 }
 
+func TestImageTagShortcutAndGroupedCommandMoveLocalTag(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	c := newTestCLI(&stdout, &stderr)
+	c.Store = state.MustNew(t.TempDir())
+	first := domain.Image{
+		ID: "first-source", Tag: "demo/first", Hash: "sha256:" + strings.Repeat("a", 64),
+		DiskPath: "/images/first.qcow2", Format: "qcow2", CreatedAt: time.Unix(1, 0).UTC(),
+	}
+	second := domain.Image{
+		ID: "second-source", Tag: "demo/second", Hash: "sha256:" + strings.Repeat("b", 64),
+		DiskPath: "/images/second.qcow2", Format: "qcow2", CreatedAt: time.Unix(2, 0).UTC(),
+	}
+	for _, image := range []domain.Image{first, second} {
+		if err := c.Store.AddImage(t.Context(), image); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if code := c.Run(t.Context(), []string{"tag", first.Tag, "demo/stable"}); code != 0 {
+		t.Fatalf("tag code = %d, stderr = %q", code, stderr.String())
+	}
+	if stdout.String() != first.Hash+"\n" {
+		t.Fatalf("tag output = %q, want %q", stdout.String(), first.Hash+"\n")
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := c.Run(t.Context(), []string{"image", "tag", second.Hash, "demo/stable"}); code != 0 {
+		t.Fatalf("image tag code = %d, stderr = %q", code, stderr.String())
+	}
+	if stdout.String() != second.Hash+"\n" {
+		t.Fatalf("image tag output = %q, want %q", stdout.String(), second.Hash+"\n")
+	}
+	resolved, err := c.Store.ResolveImage(t.Context(), "demo/stable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.Hash != second.Hash || resolved.Version != 2 {
+		t.Fatalf("resolved moved tag = %#v", resolved)
+	}
+}
+
 func TestImageLayersListsRootToTop(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	c := newTestCLI(&stdout, &stderr)
