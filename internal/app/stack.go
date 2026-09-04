@@ -117,8 +117,9 @@ type StackListRequest struct {
 type StackCatalogRequest struct{}
 
 type StackTargetRequest struct {
-	Name  string
-	Force bool
+	Name    string
+	Force   bool
+	Volumes bool
 }
 
 type StackCatalogResponse struct {
@@ -237,7 +238,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			return plan, err
 		}
 	}
-	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 {
+	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 {
 		if request.RebuildImages {
 			if _, err := s.resolveImages(ctx, request.Config, false); err != nil {
 				return plan, err
@@ -275,7 +276,7 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 			}
 		}
 	}
-	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 {
+	if request.Config.Version == vmstack.FormatVersionV2 || request.Config.Version == vmstack.FormatVersionV3 || request.Config.Version == vmstack.FormatVersionV4 {
 		plan.targets, err = s.config.ResolveUpResolved(ctx, request.Config)
 		if err != nil {
 			return plan, err
@@ -322,6 +323,17 @@ func (s stackApplication) prepareUp(ctx context.Context, request StackUpRequest)
 		plan.request.Machines[name] = vmstack.ResolvedMachine{
 			Spec: spec, Image: image, Accelerator: accelerator, WaitReady: vm.WaitReady, ReadyTimeout: vm.ReadyTimeout,
 		}
+		resolvedMachine := plan.request.Machines[name]
+		for _, configuredVolume := range vm.Volumes {
+			volume, ok := plan.targets.Volume(configuredVolume.Source)
+			if !ok {
+				return plan, &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "resolved stack volume target is missing", Fields: []diagnostic.Field{{Label: "stack", Value: request.Config.Name}, {Label: "machine", Value: name}, {Label: "volume", Value: configuredVolume.Source}}}
+			}
+			resolvedMachine.Volumes = append(resolvedMachine.Volumes, domain.VolumeAttachment{
+				VolumeID: volume.ID, Name: volume.Name, Path: volume.Path, ReadOnly: configuredVolume.ReadOnly,
+			})
+		}
+		plan.request.Machines[name] = resolvedMachine
 	}
 	return plan, nil
 }
@@ -524,7 +536,7 @@ func (s stackApplication) downRegistered(ctx context.Context, request StackTarge
 	if err := reconcileRuntimeState(ctx, s.config.Reconcile, s.config.VMDConfig); err != nil {
 		return StackResponse{}, err
 	}
-	result, err := s.config.DownRegisteredResolved(ctx, request.Name, vmstack.DownOptions{Force: request.Force})
+	result, err := s.config.DownRegisteredResolved(ctx, request.Name, vmstack.DownOptions{Force: request.Force, RemoveVolumes: request.Volumes})
 	return StackResponse{Result: result}, err
 }
 

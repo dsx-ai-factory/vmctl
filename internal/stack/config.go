@@ -26,6 +26,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
 	vmimage "github.com/nvidia-dev/vmctl/internal/image"
 	vmprobe "github.com/nvidia-dev/vmctl/internal/probe"
+	vmvolume "github.com/nvidia-dev/vmctl/internal/volume"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,6 +35,7 @@ type Config struct {
 	Name         string                   `yaml:"name,omitempty"`
 	Images       map[string]ImageConfig   `yaml:"images,omitempty"`
 	Networks     map[string]NetworkConfig `yaml:"networks,omitempty"`
+	Volumes      map[string]VolumeConfig  `yaml:"volumes,omitempty"`
 	VMs          map[string]VMConfig      `yaml:"vms,omitempty"`
 	Source       string                   `yaml:"-"`
 	SourceDigest string                   `yaml:"-"`
@@ -43,6 +45,7 @@ const (
 	FormatVersion   = "0.1"
 	FormatVersionV2 = "0.2"
 	FormatVersionV3 = "0.3"
+	FormatVersionV4 = "0.4"
 )
 
 type ImageConfig struct {
@@ -78,6 +81,27 @@ type NetworkLinkConfig struct {
 	Interface string `yaml:"interface"`
 }
 
+type VolumeConfig struct {
+	Size      string `yaml:"size"`
+	SizeBytes int64  `yaml:"-"`
+}
+
+func (v VolumeConfig) sizeInBytes() (int64, error) {
+	size, err := vmvolume.ParseSize(v.Size)
+	if err != nil {
+		return 0, err
+	}
+	if v.SizeBytes != 0 && v.SizeBytes != size {
+		return 0, errors.New("normalized size is inconsistent")
+	}
+	return size, nil
+}
+
+type VMVolumeConfig struct {
+	Source   string `yaml:"source"`
+	ReadOnly bool   `yaml:"read_only,omitempty"`
+}
+
 // VMConfig describes a VM declared by a stack. Its stackdiff tags record the
 // effect that changing each normalized field has on an existing guest: none is
 // orchestration-only, reconcile has field-specific behavior, restart preserves
@@ -97,6 +121,7 @@ type VMConfig struct {
 	MemoryMiB    int                     `yaml:"memory_mib,omitempty" stackdiff:"restart"`
 	MaxNICSlots  *int                    `yaml:"max_nic_slots,omitempty" stackdiff:"recreate"`
 	NICs         []NICConfig             `yaml:"nics,omitempty" stackdiff:"reconcile"`
+	Volumes      []VMVolumeConfig        `yaml:"volumes,omitempty" stackdiff:"recreate"`
 	AllowEgress  bool                    `yaml:"allow_egress,omitempty" stackdiff:"recreate"`
 	Publish      []PortPublicationConfig `yaml:"publish,omitempty" stackdiff:"recreate"`
 	Env          map[string]EnvValue     `yaml:"env,omitempty" stackdiff:"recreate"`
@@ -381,6 +406,13 @@ func decode(abs string, data []byte) (Config, error) {
 		}
 		config.Networks[name] = network
 	}
+	for name, configured := range config.Volumes {
+		configured.SizeBytes, err = vmvolume.ParseSize(configured.Size)
+		if err != nil {
+			return Config{}, fmt.Errorf("volume %q: %w", name, err)
+		}
+		config.Volumes[name] = configured
+	}
 	for name, vm := range config.VMs {
 		if vm.ImageBuild != nil {
 			vm.ImageBuild.Path = resolvePath(base, vm.ImageBuild.Path)
@@ -481,11 +513,11 @@ func declaredStackVersion(document *yaml.Node) (string, bool, error) {
 }
 
 func supportedFormatVersion(version string) bool {
-	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3
+	return version == FormatVersion || version == FormatVersionV2 || version == FormatVersionV3 || version == FormatVersionV4
 }
 
 func supportedFormatVersionsDescription() string {
-	return fmt.Sprintf("%q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3)
+	return fmt.Sprintf("%q, %q, %q, and %q", FormatVersion, FormatVersionV2, FormatVersionV3, FormatVersionV4)
 }
 
 func resolvePath(base, path string) string {
@@ -579,7 +611,7 @@ func validateNetworkLinkMappings(document *yaml.Node) error {
 
 func rejectCoercedStrings(node *yaml.Node) error {
 	stringFields := map[string]bool{
-		"name": true, "tag": true, "path": true,
+		"name": true, "tag": true, "path": true, "size": true, "source": true,
 		"build": true, "image": true, "network": true, "interface": true,
 		"ip": true, "mac": true, "arch": true, "accelerator": true, "cpu_model": true, "nic_model": true, "manufacturer": true, "product": true, "serial": true, "firmware": true, "ready_timeout": true, "segment": true, "power_target": true,
 	}
@@ -655,8 +687,8 @@ func (c Config) Validate() error {
 	if strings.TrimSpace(c.Name) == "" {
 		return errors.New("stack name must not be empty")
 	}
-	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.VMs) == 0 {
-		return errors.New("stack must define at least one image, network, or VM")
+	if len(c.Images) == 0 && len(c.Networks) == 0 && len(c.Volumes) == 0 && len(c.VMs) == 0 {
+		return errors.New("stack must define at least one image, network, volume, or VM")
 	}
 	if version != FormatVersion && len(c.Images) != 0 {
 		return fmt.Errorf("stack format %s does not support top-level images; declare builds under each VM image", version)
@@ -681,7 +713,7 @@ func (c Config) Validate() error {
 		if network.Link == nil {
 			continue
 		}
-		if version != FormatVersionV3 {
+		if version != FormatVersionV3 && version != FormatVersionV4 {
 			return fmt.Errorf("network %q link requires stack format 0.3", name)
 		}
 		if network.External {
@@ -696,8 +728,22 @@ func (c Config) Validate() error {
 		}
 		linkOwners[iface] = name
 	}
+	if len(c.Volumes) != 0 && version != FormatVersionV4 {
+		return fmt.Errorf("top-level volumes require stack format 0.4")
+	}
+	for _, name := range SortedKeys(c.Volumes) {
+		configured := c.Volumes[name]
+		if strings.TrimSpace(name) == "" || strings.Contains(name, "/") {
+			return fmt.Errorf("volume name %q must be a non-empty local name without '/'", name)
+		}
+		_, err := configured.sizeInBytes()
+		if err != nil {
+			return fmt.Errorf("volume %q: %w", name, err)
+		}
+	}
 	published := make(map[string]string)
 	powerOwners := make(map[string]string)
+	volumeOwners := make(map[string]string)
 	builds := make(map[string]ImageBuildDefinition)
 	buildOwners := make(map[string]string)
 	for _, name := range SortedKeys(c.VMs) {
@@ -733,6 +779,21 @@ func (c Config) Validate() error {
 		}
 		if vm.SMBIOS != nil && vm.SMBIOS.Manufacturer == "" && vm.SMBIOS.Product == "" && vm.SMBIOS.Serial == "" {
 			return fmt.Errorf("VM %q smbios must set at least one of manufacturer, product, or serial", name)
+		}
+		if len(vm.Volumes) != 0 && version != FormatVersionV4 {
+			return fmt.Errorf("VM %q volumes require stack format 0.4", name)
+		}
+		for _, attachment := range vm.Volumes {
+			if strings.TrimSpace(attachment.Source) == "" {
+				return fmt.Errorf("VM %q has a volume without a source", name)
+			}
+			if _, exists := c.Volumes[attachment.Source]; !exists {
+				return fmt.Errorf("VM %q references unknown volume %q", name, attachment.Source)
+			}
+			if owner, exists := volumeOwners[attachment.Source]; exists {
+				return fmt.Errorf("VM %q and VM %q both attach volume %q", owner, name, attachment.Source)
+			}
+			volumeOwners[attachment.Source] = name
 		}
 		if _, err := architecture.Selection(vm.Arch); err != nil {
 			return fmt.Errorf("VM %q architecture: %w", name, err)
@@ -919,6 +980,10 @@ func vmDependencies(vm VMConfig) []string {
 
 func (c Config) ImageFor(vm VMConfig) string {
 	return vm.Image
+}
+
+func VolumeName(stackName, localName string) string {
+	return stackName + "/" + localName
 }
 
 func SortedKeys[V any](items map[string]V) []string {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,6 +34,15 @@ type recordingRuntime struct {
 func (r *recordingRuntime) CreateNetwork(_ context.Context, network domain.Network) error {
 	r.events = append(r.events, "create-network:"+network.Name)
 	return r.createNetworkErr
+}
+func (r *recordingRuntime) EnsureVolume(_ context.Context, volume domain.Volume) (domain.Volume, error) {
+	r.events = append(r.events, "ensure-volume:"+volume.Name)
+	volume.Phase = domain.VolumeReady
+	return volume, nil
+}
+func (r *recordingRuntime) DestroyVolume(_ context.Context, target string) (domain.Volume, error) {
+	r.events = append(r.events, "destroy-volume:"+target)
+	return domain.Volume{ID: target}, nil
 }
 func (r *recordingRuntime) PreflightNetworkLink(_ context.Context, network domain.Network, externalInterface, _, _ string) error {
 	r.events = append(r.events, "preflight-link:"+network.Name+":"+externalInterface)
@@ -138,6 +148,133 @@ func TestStackUpCreatesResourcesInOrder(t *testing.T) {
 	if registration.Source != config.Source || registration.SourceDigest != config.SourceDigest ||
 		!reflect.DeepEqual(registration.MachineOrder, []string{"node"}) || !registration.CreatedAt.Equal(time.Unix(1, 0)) {
 		t.Fatalf("stack registration = %#v", registration)
+	}
+}
+
+func TestStackUpCreatesNamedVolumeBeforeAttachedMachine(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	runtime := &recordingRuntime{}
+	service := deterministicStackService(store, runtime, "volume-id", "machine-id")
+	config := Config{
+		Version: FormatVersionV4, Name: "demo", Source: "/work/vm.yaml", SourceDigest: "manifest-digest",
+		Volumes: map[string]VolumeConfig{"data": {Size: "1GiB"}},
+		VMs:     map[string]VMConfig{"node": {Volumes: []VMVolumeConfig{{Source: "data"}}}},
+	}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	volume, ok := targets.Volume("data")
+	if !ok || volume.Name != "demo/data" || volume.SizeBytes != 1<<30 ||
+		volume.Path != filepath.Join(store.Dir(), "volumes", "volume-id", "disk.raw") {
+		t.Fatalf("resolved volume = %#v, %t", volume, ok)
+	}
+	resolved := resolvedStackMachine("machine-id", "node", "demo", "")
+	resolved.Volumes = []domain.VolumeAttachment{{VolumeID: volume.ID}}
+	request := UpRequest{Config: config, Machines: map[string]ResolvedMachine{"node": resolved}}
+	if _, err := service.Up(t.Context(), config, targets, request); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ensure-volume:demo/data", "create-machine:node", "inspect-exports:demo"}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+}
+
+func TestStackDownRetainsVolumesUnlessExplicitlyRequested(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	volume := domain.Volume{
+		ID: "volume-id", Name: "demo/data", Path: filepath.Join(store.Dir(), "volumes", "volume-id", "disk.raw"),
+		SizeBytes: 1 << 30, Phase: domain.VolumeReady, Stack: "demo", CreatedAt: time.Unix(1, 0).UTC(),
+	}
+	if err := store.AddVolume(t.Context(), volume); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	if _, err := service.Down(t.Context(), Config{Name: "demo"}, DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(runtime.events) != 0 {
+		t.Fatalf("ordinary down changed volume runtime: %#v", runtime.events)
+	}
+	if _, err := service.Down(t.Context(), Config{Name: "demo"}, DownOptions{RemoveVolumes: true}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"destroy-volume:volume-id"}; !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+}
+
+func TestStackDownDeletesVolumeAfterItsAttachedMachine(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	volume := domain.Volume{
+		ID: "volume-id", Name: "demo/data", Path: filepath.Join(store.Dir(), "volumes", "volume-id", "disk.raw"),
+		SizeBytes: 1 << 30, Phase: domain.VolumeReady, Stack: "demo", CreatedAt: time.Unix(1, 0).UTC(),
+	}
+	if err := store.AddVolume(t.Context(), volume); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineStopped, Stack: "demo",
+		Volumes: []domain.VolumeAttachment{{VolumeID: volume.ID}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{Name: "demo", VMs: map[string]VMConfig{"node": {}}}
+	if _, err := service.Down(t.Context(), config, DownOptions{RemoveVolumes: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"destroy-machine:machine-id", "destroy-volume:volume-id"}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want %#v", runtime.events, want)
+	}
+}
+
+func TestStackUpRejectsNamedVolumeSizeDrift(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	if err := store.AddVolume(t.Context(), domain.Volume{
+		ID: "volume-id", Name: "demo/data", Path: filepath.Join(store.Dir(), "volumes", "volume-id", "disk.raw"),
+		SizeBytes: 1 << 30, Phase: domain.VolumeReady, Stack: "demo", CreatedAt: time.Unix(1, 0).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewStackService(store, &recordingRuntime{})
+	_, err := service.ResolveUp(t.Context(), Config{
+		Version: FormatVersionV4, Name: "demo",
+		Volumes: map[string]VolumeConfig{"data": {Size: "2GiB"}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "stack volume size changed") {
+		t.Fatalf("ResolveUp error = %v, want volume size drift", err)
+	}
+}
+
+func TestStackUpRevalidatesReadyNamedVolumeStorage(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	if err := store.AddVolume(t.Context(), domain.Volume{
+		ID: "volume-id", Name: "demo/data", Path: filepath.Join(store.Dir(), "volumes", "volume-id", "disk.raw"),
+		SizeBytes: 1 << 30, Phase: domain.VolumeReady, Stack: "demo", CreatedAt: time.Unix(1, 0).UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &recordingRuntime{}
+	service := NewStackService(store, runtime)
+	config := Config{
+		Version: FormatVersionV4, Name: "demo",
+		Volumes: map[string]VolumeConfig{"data": {Size: "1GiB"}},
+	}
+	targets, err := service.ResolveUp(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Up(t.Context(), config, targets, UpRequest{Config: config, Machines: map[string]ResolvedMachine{}}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ensure-volume:demo/data", "inspect-exports:demo"}
+	if !reflect.DeepEqual(runtime.events, want) {
+		t.Fatalf("events = %#v, want %#v", runtime.events, want)
 	}
 }
 

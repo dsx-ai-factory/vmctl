@@ -250,6 +250,11 @@ func startRequest(machine domain.Machine, attachment domain.NetworkAttachment, o
 	for _, publication := range machine.Publications {
 		request.PortForwards = append(request.PortForwards, portForward(publication))
 	}
+	for _, attached := range machine.Volumes {
+		request.Volumes = append(request.Volumes, toolqemu.Volume{
+			Path: attached.Path, Serial: domain.VolumeSerial(attached.VolumeID), ReadOnly: attached.ReadOnly,
+		})
+	}
 	return request
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	"github.com/nvidia-dev/vmctl/internal/domain"
+	"github.com/nvidia-dev/vmctl/internal/identifier"
 )
 
 type sqlRunner interface {
@@ -157,6 +158,29 @@ FROM machine_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	}
 	if err := nicRows.Err(); err != nil {
 		return fmt.Errorf("read NICs for machine %q: %w", machine.Name, err)
+	}
+	volumeRows, err := r.QueryContext(ctx, `SELECT v.id, v.name, v.path, a.read_only
+FROM machine_volume_attachments a
+JOIN volumes v ON v.id = a.volume_id
+WHERE a.machine_id = ? ORDER BY a.ordinal`, machine.ID)
+	if err != nil {
+		return fmt.Errorf("load volumes for machine %q: %w", machine.Name, err)
+	}
+	for volumeRows.Next() {
+		var attachment domain.VolumeAttachment
+		var readOnly int
+		if err := volumeRows.Scan(&attachment.VolumeID, &attachment.Name, &attachment.Path, &readOnly); err != nil {
+			primary := stateDecodeError(fmt.Errorf("decode volume for machine %q: %w", machine.Name, err))
+			return closeRows(primary, volumeRows)
+		}
+		attachment.ReadOnly = readOnly != 0
+		machine.Volumes = append(machine.Volumes, attachment)
+	}
+	if err := volumeRows.Close(); err != nil {
+		return fmt.Errorf("close volumes for machine %q: %w", machine.Name, err)
+	}
+	if err := volumeRows.Err(); err != nil {
+		return fmt.Errorf("read volumes for machine %q: %w", machine.Name, err)
 	}
 	var runtime domain.Runtime
 	var runtimeAccelerator sql.NullString
@@ -334,6 +358,9 @@ func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machin
 	if err := syncMachineNICs(ctx, r, machine); err != nil {
 		return err
 	}
+	if err := syncMachineVolumes(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := syncMachinePublications(ctx, r, machine); err != nil {
 		return err
 	}
@@ -347,6 +374,36 @@ func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machin
 		return err
 	}
 	return syncMachineObservations(ctx, r, machine)
+}
+
+func syncMachineVolumes(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if _, err := r.ExecContext(ctx, `DELETE FROM machine_volume_attachments WHERE machine_id = ?`, machine.ID); err != nil {
+		return err
+	}
+	for ordinal, attachment := range machine.Volumes {
+		if attachment.VolumeID == "" {
+			return fmt.Errorf("machine %q has a volume attachment without an ID", machine.Name)
+		}
+		var name, path, phase string
+		if err := r.QueryRowContext(ctx, `SELECT name, path, phase FROM volumes WHERE id = ?`, attachment.VolumeID).Scan(&name, &path, &phase); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("machine %q volume %q: %w", machine.Name, attachment.VolumeID, identifier.ErrNotFound)
+			}
+			return fmt.Errorf("inspect volume for machine %q: %w", machine.Name, err)
+		}
+		if phase != string(domain.VolumeReady) {
+			return fmt.Errorf("machine %q volume %q is not ready", machine.Name, name)
+		}
+		if attachment.Name != "" && attachment.Name != name || attachment.Path != "" && attachment.Path != path {
+			return fmt.Errorf("machine %q volume %q metadata changed", machine.Name, name)
+		}
+		if _, err := r.ExecContext(ctx, `INSERT INTO machine_volume_attachments
+(machine_id, volume_id, ordinal, read_only) VALUES (?, ?, ?, ?)`,
+			machine.ID, attachment.VolumeID, ordinal, boolInt(attachment.ReadOnly)); err != nil {
+			return fmt.Errorf("attach volume %q to machine %q: %w", name, machine.Name, err)
+		}
+	}
+	return nil
 }
 
 func syncMachineRestart(ctx context.Context, r sqlRunner, machine domain.Machine) error {

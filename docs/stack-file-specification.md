@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Stack file specification
 
-Specification version: 0.3
+Specification version: 0.4
 
 Status: accepted description of the current implementation
 
@@ -21,8 +21,8 @@ schema. Each host applies its own stack and pairs an existing local network
 through the `vm network pair` workflow described in
 [lab-model.md](lab-model.md).
 
-New stack files declare the top-level string `version: "0.3"`. Formats 0.1 and
-0.2 remain supported, and an omitted version remains legacy format 0.1
+New stack files declare the top-level string `version: "0.4"`. Formats 0.1,
+0.2, and 0.3 remain supported, and an omitted version remains legacy format 0.1
 throughout the 1.x release line. `vm stack config` emits the effective explicit
 quoted marker. Numeric, blank, malformed, and unsupported versions fail before
 state access, environment resolution, image builds, or runtime mutation.
@@ -37,7 +37,7 @@ A stack file is one YAML document whose root is a mapping. The parser rejects:
 - additional YAML documents; and
 - implicit YAML conversion of declared string fields from numbers or booleans.
 
-At least one image, network, or VM must be declared. Top-level images exist
+At least one image, network, volume, or VM must be declared. Top-level images exist
 only in format 0.1. Map iteration order has no
 semantic meaning. List order is meaningful where this specification says so.
 
@@ -52,8 +52,12 @@ This example shows every top-level resource type and the main nested forms. It
 is illustrative; values remain subject to the rules in the following sections.
 
 ```yaml
-version: "0.3"
+version: "0.4"
 name: lab
+
+volumes:
+  database-data:
+    size: 40GiB
 
 networks:
   admin:
@@ -67,6 +71,9 @@ networks:
 vms:
   database:
     image: lab/node
+    volumes:
+      - source: database-data
+        read_only: false
 
   controller:
     image:
@@ -118,10 +125,11 @@ vms:
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `version` | string | yes for 0.2 and 0.3; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, and `"0.3"`. |
+| `version` | string | yes for 0.2, 0.3, and 0.4; no for legacy 0.1 | `"0.1"` when omitted | Stack format version. Accepted explicit values are the quoted strings `"0.1"`, `"0.2"`, `"0.3"`, and `"0.4"`. |
 | `name` | string | no | directory name containing the stack file | Stable stack ownership name. It must not be blank. |
-| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2 and 0.3. |
+| `images` | mapping of image tag to image | 0.1 only | empty | Legacy locally buildable image declarations. It is rejected in 0.2, 0.3, and 0.4. |
 | `networks` | mapping of local name to network | no | empty | Owned networks or aliases for external networks. |
+| `volumes` | mapping of local name to volume | no; 0.4 only | empty | Persistent stack-owned raw block volumes. |
 | `vms` | mapping of local name to VM | no | empty | Machines managed by the stack. |
 
 The source path is not a YAML field. Relative paths are resolved from the
@@ -129,7 +137,7 @@ directory containing the stack file, not from the caller's working directory.
 
 ## Images and builds
 
-In formats 0.2 and 0.3, `image` is either an existing catalog tag or a build mapping:
+In formats 0.2, 0.3, and 0.4, `image` is either an existing catalog tag or a build mapping:
 
 ```yaml
 vms:
@@ -165,7 +173,7 @@ prefix. Values must be YAML strings, including values that look numeric or
 boolean. Build arguments are not a secret transport; use them only for
 non-confidential artifact configuration.
 
-`vm stack up` in formats 0.2 and 0.3 never invokes Packer. It resolves every referenced
+`vm stack up` in formats 0.2, 0.3, and 0.4 never invokes Packer. It resolves every referenced
 image first and reports all missing tags and their VM consumers before runtime
 reconciliation or stack resource mutation. Run `vm stack build` first, or use
 the explicit `vm stack up --build` form to build every inline definition before
@@ -203,10 +211,10 @@ Each `networks` key is the local name used by VM NICs.
 | `name` | string | for external networks | local map key | Actual managed-network name. It permits a local alias for an external network. |
 | `mtu` | integer | no | `1500` for owned networks | Owned-network MTU, from 576 through 65535. |
 | `external` | boolean | no | `false` | When true, use an existing managed network and never create or delete it. |
-| `link` | mapping | no; 0.3 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
+| `link` | mapping | no; 0.3 and 0.4 only | no link | Connect this owned network to one existing Ethernet interface in the current network namespace. Rejected with `external: true`. |
 | `link.interface` | string | yes when `link` is present | none | Existing Linux interface name of 1–15 characters. |
 
-Format 0.3 validates every declared link target before creating any stack
+Formats 0.3 and 0.4 validate every declared link target before creating any stack
 resource. Targets must satisfy the [managed network-link contract](network-links.md):
 they are up, unnumbered Ethernet endpoints at the network MTU with no foreign
 master. Interface names cannot be repeated across the stack because that would
@@ -224,13 +232,58 @@ without reading state, and `stack up` requires a managed network of that name to
 exist before mutation. An explicit `external: true` declaration is needed only
 to use an alias or to make the dependency visible in the file.
 
+## Volumes
+
+Format 0.4 introduces stack-owned persistent block volumes:
+
+```yaml
+version: "0.4"
+
+volumes:
+  data:
+    size: 40GiB
+
+vms:
+  node:
+    image: lab/node
+    volumes:
+      - source: data
+        read_only: false
+```
+
+Each top-level key is a non-empty stack-local name without `/`. `size` is a
+required string containing a positive integer followed by `KiB`, `MiB`, `GiB`,
+or `TiB`. It is normalized to bytes in managed state. Changing the declared
+size after creation is rejected; resize is not supported.
+
+`stack up` creates an owner-only sparse raw block image under the selected
+state directory and exposes it to QEMU as an additional virtio block device.
+The volume is unpartitioned and unformatted. `vm` never partitions, formats,
+checks, or mounts it; guest policy owns all filesystem behavior. The stable
+volume identity is exposed in the guest as
+`/dev/disk/by-id/virtio-<first-20-hex-characters-of-volume-UUID>`.
+
+The VM `volumes` list is ordered. Every entry requires `source`, which names a
+top-level volume, and accepts optional `read_only` with default `false`. A
+volume may be attached to exactly one managed machine at a time, including in
+read-only mode. Changing an existing machine's attachment list or read-only
+mode is immutable drift and requires machine recreation.
+
+Named volumes survive machine deletion and ordinary `stack down`. The explicit
+`stack down --volumes` or `stack rm --volumes` form removes all volumes owned
+by that stack after its machines are destroyed. `vm volume ls` and
+`vm volume inspect` expose the absolute backing-file path. An operator may use
+that raw file with host block tooling only while the volume is detached; `vm`
+does not perform or coordinate host mounts. `vm volume rm` refuses an attached
+volume.
+
 ## Virtual machines
 
 Each `vms` key is the stack-local VM name.
 
 | Field | Type | Required | Default | Meaning |
 | --- | --- | --- | --- | --- |
-| `image` | string or 0.2/0.3 build mapping | yes | none | Existing image catalog tag, or inline image build. |
+| `image` | string or 0.2/0.3/0.4 build mapping | yes | none | Existing image catalog tag, or inline image build. |
 | `arch` | string | no | `host` | Guest ISA selection. |
 | `accelerator` | string | no | `auto` | QEMU accelerator policy: `auto`, `kvm`, or `tcg`. |
 | `cpu_model` | string | no | image or runtime default | Final QEMU CPU model expression override, such as `max` or `max,+feature`. |
@@ -241,6 +294,7 @@ Each `vms` key is the stack-local VM name.
 | `memory_mib` | integer | no | image or runtime defaults | Restart-mutable positive memory override in MiB; zero means unset. |
 | `max_nic_slots` | integer | no | `8` | Managed NIC capacity, from 1 through 16 and not less than the declared NIC count. |
 | `nics` | ordered list of NICs | no | one NIC on `default` | Guest network attachments in PCI/device order. |
+| `volumes` | ordered list of volume attachments | no; 0.4 only | empty | Additional persistent raw block devices declared at the top level. |
 | `allow_egress` | boolean | no | `false` | Permit host-mediated VM egress. Required when `publish` is non-empty. |
 | `publish` | list of publications | no | empty | Host TCP ports forwarded to guest TCP ports. |
 | `env` | mapping of name to environment value | no | empty | First-boot guest environment values. |
@@ -382,8 +436,9 @@ changes are restart-mutable and preserve the existing machine and disk.
 
 Omitting a previously owned resource from a later file does not prune it.
 `stack down` removes declared owned machines and networks, reports omitted
-owned resources as orphans, and retains external resources and images.
-`stack down --remove-orphans` also removes omitted owned machines and networks.
+owned resources as orphans, and retains volumes, external resources, and
+images. `stack down --remove-orphans` also removes omitted owned machines and
+networks. `stack down --volumes` additionally removes stack-owned volumes.
 
 An accepted `stack up` records the absolute manifest path, its content digest,
 and VM dependency order in the selected state directory without changing the
@@ -392,7 +447,7 @@ YAML schema. `stack list` and `stack inspect <name>` expose that registration.
 owned resource set without reopening the manifest, so teardown still works
 after the file moves or is deleted.
 
-This ownership behavior is shared by formats 0.1, 0.2, and 0.3 because the meaning of a stack
+This ownership behavior is shared by formats 0.1, 0.2, 0.3, and 0.4 because the meaning of a stack
 file includes both its desired resources and the deliberate absence of
 implicit pruning.
 
@@ -403,8 +458,9 @@ gained a self-declared version. An omitted marker is legacy 0.1. Format 0.2
 moves build ownership from the top-level `images` map to the consuming VM's
 `image`, adds build arguments, and makes builds during `stack up` explicit.
 Format 0.3 retains the 0.2 image grammar and adds the optional owned-network
-`link.interface` mapping. It does not reinterpret or automatically upgrade
-0.1 or 0.2 files.
+`link.interface` mapping. Format 0.4 retains that grammar and adds top-level
+named volumes plus ordered VM volume attachments. It does not reinterpret or
+automatically upgrade 0.1, 0.2, or 0.3 files.
 Normalized output always carries the effective marker so generated files are
 self-describing. Within each accepted format:
 

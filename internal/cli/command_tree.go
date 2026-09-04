@@ -163,6 +163,31 @@ func (c *CLI) networkCommand() *urfavecli.Command {
 	}
 }
 
+func (c *CLI) volumeCommand() *urfavecli.Command {
+	list := func(name string) *urfavecli.Command {
+		return commandLeaf(name, "list persistent block volumes", "", func(ctx context.Context, command *urfavecli.Command) int {
+			return c.volumeList(ctx, command.Args().Slice(), command.String("format"))
+		}, stringOption("format", "text", "output format: text or json"))
+	}
+	return &urfavecli.Command{
+		Name: "volume", Aliases: []string{"volumes"}, Usage: "manage persistent block volumes",
+		Action: actionFor(func(_ context.Context, args []string) int {
+			if len(args) == 0 {
+				return c.usageFail(requiredInput("volume command", "vm volume", "vm volume <ls|inspect|rm>"))
+			}
+			return c.usageFail(unknownSubcommand("volume", args[0], "ls, inspect, or rm"))
+		}),
+		OnUsageError: frameworkUsageError,
+		Commands: []*urfavecli.Command{
+			list("ls"), list("list"),
+			commandLeaf("inspect", "inspect a persistent block volume", "<volume>", func(ctx context.Context, command *urfavecli.Command) int {
+				return c.volumeInspect(ctx, command.Args().Slice(), command.String("format"))
+			}, stringOption("format", "text", "output format: text or json")),
+			leaf("rm", "remove detached persistent block volumes", "<volume> [volume...]", c.volumeRemove),
+		},
+	}
+}
+
 func (c *CLI) networkLinkCommand() *urfavecli.Command {
 	return &urfavecli.Command{
 		Name: "link", Usage: "connect managed networks to existing L2 interfaces",
@@ -189,6 +214,7 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			return c.stack(ctx, args, stackOptions{
 				file: command.String("f"), fileSet: command.IsSet("f"), buildImages: command.Bool("build"), force: command.Bool("force"),
 				removeOrphans: command.Bool("remove-orphans"),
+				removeVolumes: command.Bool("volumes"),
 				checkHealth:   command.Bool("check"), quiet: command.Bool("quiet"), checkTimeout: command.Duration("timeout"),
 			})
 		}, options...)
@@ -216,9 +242,11 @@ func (c *CLI) stackCommand() *urfavecli.Command {
 			c.daemonActions(stackLeaf("stop", "stop stack machines", "[machine...]")),
 			c.daemonActions(stackLeaf("down", "destroy a stack", "[stack]",
 				boolOption("force", "force immediate termination of running VMs"),
-				boolOption("remove-orphans", "also destroy stack-owned resources absent from the file"))),
+				boolOption("remove-orphans", "also destroy stack-owned resources absent from the file"),
+				boolOption("volumes", "also delete persistent block volumes"))),
 			c.daemonActions(stackLeaf("rm", "destroy a stack by name", "<stack>",
-				boolOption("force", "force immediate termination of running VMs"))),
+				boolOption("force", "force immediate termination of running VMs"),
+				boolOption("volumes", "also delete persistent block volumes"))),
 		},
 	}
 }
@@ -397,6 +425,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.daemonActions(c.imageRemoveCommand("rmi")),
 		c.daemonActions(c.imageCommand()),
 		c.daemonActions(c.networkCommand()),
+		c.daemonActions(c.volumeCommand()),
 		c.stackCommand(),
 		c.localActions(leaf("completion", "generate a shell completion script", "<bash|zsh|fish>", c.completion)),
 		c.localProcessActions(leaf("doctor", "check host readiness", "", func(ctx context.Context, args []string) int {

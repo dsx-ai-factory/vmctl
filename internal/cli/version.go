@@ -33,7 +33,7 @@ type versionDocument struct {
 
 func currentFormats() supportedFormats {
 	return supportedFormats{
-		Stack:         []string{stack.FormatVersion, stack.FormatVersionV2, stack.FormatVersionV3},
+		Stack:         []string{stack.FormatVersion, stack.FormatVersionV2, stack.FormatVersionV3, stack.FormatVersionV4},
 		StateSchema:   state.SchemaVersion(),
 		ImageArtifact: []string{imageartifact.LegacySchema, imageartifact.Schema},
 		ImageRegistry: []string{

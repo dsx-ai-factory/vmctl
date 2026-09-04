@@ -24,7 +24,7 @@ gates are tracked in project issues.
 - [Canonical machine specification](machine-specification.md): effective
   machine inputs, precedence, persistence, and drift comparison.
 - [Stack file specification](stack-file-specification.md): normative format
-  0.1, 0.2, and 0.3 fields, defaults, validation, and compatibility.
+  0.1 through 0.4 fields, defaults, validation, and compatibility.
 - [YAML stacks](yaml-stacks.md): stack lifecycle and operator workflows.
 - [Project configuration](project-config.md): repository-local state defaults.
 - [State migrations](state-migrations.md): internal SQLite upgrade and

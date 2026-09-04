@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Persistent storage and bind mounts
 
-Status: planned
+Status: partially implemented; the format 0.4 named raw-volume slice is implemented, bind mounts remain planned
 
 Priority: MEDIUM
 
@@ -23,16 +23,16 @@ them behind arbitrary QEMU arguments.
 
 ## Scope
 
-- Create, list, inspect, attach, detach, clone, and destroy named block
-  volumes.
-- Support qcow2 initially, with raw as an explicit compatibility format.
-- Attach multiple block disks to a VM with stable guest-visible identity.
-- Preserve named volumes independently from machine destruction by default.
-- Add read-only and read-write host-directory bind mounts.
-- Use a rootless filesystem-sharing backend with explicit helper lifecycle.
-- Persist storage intent and reconcile disposable sockets/processes.
-- Integrate storage declarations into YAML stacks.
-- Define ownership, permissions, symlink, and path-safety behavior.
+The implemented first slice provides stack-owned sparse raw block volumes in
+format 0.4, ordered VM attachments, exclusive single-machine ownership,
+read-only mode, stable guest-visible identity, crash-recoverable create/delete,
+and list/inspect/remove commands. Volumes outlive machine destruction and
+ordinary stack teardown.
+
+Remaining work includes imperative create/attach/detach, clone behavior,
+optional additional block formats, and host-directory bind mounts. Bind mounts
+need a rootless filesystem-sharing backend, explicit helper lifecycle,
+persisted runtime intent, and a separately approved stack schema.
 
 ## Non-goals
 
@@ -45,12 +45,12 @@ them behind arbitrary QEMU arguments.
 - Automatically mounting or formatting block volumes inside arbitrary guests.
 - Making bind mounts available before the guest loads the appropriate driver.
 
-## Proposed CLI and data model
+## Future CLI and data model
 
 ### Named block volumes
 
 ```sh
-vm volume create --size 40GiB --format qcow2 node1-data
+vm volume create --size 40GiB node1-data
 vm volume list
 vm volume inspect node1-data
 vm volume clone node1-data node1-data-copy
@@ -98,28 +98,23 @@ Rules:
 Post-creation attach/detach should initially require a stopped machine. Live
 hotplug is later work.
 
-### YAML representation
+### Implemented YAML representation
 
 ```yaml
 volumes:
   node1-data:
     size: 40GiB
-    format: qcow2
 
 vms:
   node1:
-    storage:
-      - type: volume
-        source: node1-data
-        name: data
-      - type: bind
-        source: ./config/node1
-        target: /mnt/config
-        read_only: true
+    volumes:
+      - source: node1-data
+        read_only: false
 ```
 
-External volumes can reference an existing canonical volume without granting
-the stack permission to destroy it.
+Format 0.4 does not define external volumes, filesystem intent, guest mount
+points, or bind mounts. Any future YAML representation for those capabilities
+requires separate schema approval.
 
 ### Data model
 
@@ -129,24 +124,21 @@ Named volume state:
 type Volume struct {
     ID        string    `json:"id"`
     Name      string    `json:"name"`
-    Format    string    `json:"format"`
     Path      string    `json:"path"`
-    SizeBytes uint64    `json:"size_bytes"`
+    SizeBytes int64     `json:"size_bytes"`
+    Phase     string    `json:"phase"`
+    Stack     string    `json:"stack,omitempty"`
     CreatedAt time.Time `json:"created_at"`
-    Owner     *OwnerReference `json:"owner,omitempty"`
 }
 ```
 
 Machine attachment intent:
 
 ```go
-type StorageAttachment struct {
-    ID       string `json:"id"`
-    Type     string `json:"type"` // volume or bind
-    SourceID string `json:"source_id,omitempty"`
-    Source   string `json:"source,omitempty"`
+type VolumeAttachment struct {
+    VolumeID string `json:"volume_id"`
     Name     string `json:"name"`
-    Target   string `json:"target,omitempty"`
+    Path     string `json:"path"`
     ReadOnly bool   `json:"read_only,omitempty"`
 }
 ```
@@ -162,16 +154,14 @@ lifecycle remain obvious.
 ## Block volume behavior
 
 - A created volume is sparse by default.
-- qcow2 is the default managed format.
+- The implemented format is raw; `vm` does not own a filesystem or partition table.
 - Virtual size is parsed from explicit binary units and stored in bytes.
 - A volume has a stable UUID and filesystem path under the state directory.
-- QEMU receives explicit `-blockdev` nodes and stable device IDs rather than a
-  growing list of legacy `-drive` strings.
+- QEMU receives an explicit raw drive and a virtio block frontend with a stable
+  serial derived from the volume UUID.
 - Guest-visible serial or WWN is derived from the attachment/volume UUID so
   guest configuration does not depend on `/dev/vdb` ordering.
-- Writable attachment is exclusive across running machines.
-- Multiple read-only attachments may be allowed after QEMU locking behavior is
-  covered by integration tests.
+- Every attachment is exclusive to one managed machine, including read-only.
 - Destroy fails while any machine references the volume.
 - Machine clone does not clone external named volumes by default. An explicit
   deep-storage clone mode may copy them.
@@ -254,16 +244,17 @@ scoped to one mount—not a global disable switch.
 
 ## Implementation phases
 
-1. Add size parsing, volume domain/store operations, UUID-prefix resolution,
-   CLI commands, and completion.
-2. Add stopped-machine block attachment state and exclusivity validation.
-3. Move QEMU boot/additional disks toward explicit block nodes and stable
-   device identity.
-4. Add clone/destroy/reconciliation rules and live block integration tests.
+1. Implemented: size parsing, volume domain/store operations, UUID-prefix
+   resolution, and list/inspect/remove CLI commands.
+2. Implemented: stack attachment state and single-machine exclusivity.
+3. Implemented: QEMU raw block attachment and stable guest device identity.
+4. Partially implemented: clone/destroy/recovery rules; live block integration
+   remains outstanding.
 5. Probe and package the minimum supported `virtiofsd` dependency.
 6. Implement rootless bind helper lifecycle and shareable QEMU memory.
 7. Add guest metadata and a minimal image/example that mounts virtio-fs.
-8. Integrate volume and bind declarations into YAML stack configuration.
+8. Partially implemented: format 0.4 integrates volume declarations; bind
+   declarations remain unapproved and outstanding.
 9. Add security documentation, acceptance evidence, and remove this TODO after
    completion.
 
@@ -288,11 +279,11 @@ scoped to one mount—not a global disable switch.
 
 ## Acceptance criteria
 
-- A named qcow2 volume can be created, attached, formatted by a guest, detached,
-  reattached to a replacement VM, and retain its data.
-- A writable volume cannot be attached to two running VMs.
-- Volume UUID prefix matching, completion, clone, and destroy behavior are
-  consistent with machines and networks.
+- A named raw volume can be created by a stack, attached and formatted by a
+  guest, retained across machine recreation, and explicitly destroyed.
+- A volume cannot be attached to two managed machines, regardless of mode.
+- Volume UUID prefix matching and destroy behavior are consistent with machines
+  and networks; imperative creation, completion, and clone remain future work.
 - A host directory can be exposed read-only and read-write through virtio-fs
   without running `vm` or QEMU as root.
 - Read-only bind mounts cannot mutate host content.
@@ -323,8 +314,8 @@ scoped to one mount—not a global disable switch.
 - Whether virtio-fs is mandatory or 9p is supported as a named fallback.
 - Whether one `virtiofsd` serves multiple mounts for a VM.
 - Which sensitive host paths are denied by default.
-- Whether raw volumes are managed in v1 or deferred.
-- Whether read-only multi-attach is permitted initially.
+- Whether qcow2 or another managed volume format is added after raw.
+- Whether read-only multi-attach is permitted after the initial exclusive model.
 - Whether machine clone offers an explicit deep copy of named volumes.
 - Whether guest filesystem/mount intent belongs in this plan or a guest-agent
   plan.
