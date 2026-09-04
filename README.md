@@ -231,10 +231,17 @@ timeouts:
 
 Relative paths are resolved from the config file's directory. The
 `VM_STATE_DIR` environment variable remains available as a process-wide
-fallback; repository-local development uses the ignored `.state/` directory.
-When `--state-dir` is explicit, `vm` searches for `.vm.cfg` from that directory
-upward instead of from the current working directory. The option overrides the
-file's state path while retaining its other request defaults.
+fallback. `vm state list` shows every state directory registered with the user
+daemon, and `vm state default <id|path|name>` selects the fallback used before
+the platform default. `vm state rm <id>` recursively deletes a registered state
+directory only when all of its machines are stopped with no pending runtime
+recovery, then removes its daemon registration. The platform-default VM state
+directory and the daemon's persistent global state directory are reserved and
+cannot be removed with this command. Repository-local development
+uses the ignored `.state/` directory. When `--state-dir` is explicit, `vm`
+searches for `.vm.cfg` from that directory upward instead of from the current
+working directory. The option overrides the file's state path while retaining
+its other request defaults.
 `log-level` selects `debug`, `info`, `warn`, or `error` for daemon workers.
 `default-registry` lets image push and pull references omit that registry host;
 explicit hosts still win, and an omitted image tag uses `latest`. The strict

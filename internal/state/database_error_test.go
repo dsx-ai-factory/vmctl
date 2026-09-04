@@ -4,6 +4,7 @@
 package state
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
@@ -76,5 +77,94 @@ func TestReadRollbackErrorRetainsPrimaryAndRollbackFailures(t *testing.T) {
 	}
 	if got, want := err.Error(), primary.Error(); got != want {
 		t.Fatalf("readRollbackError() = %q, want primary %q", got, want)
+	}
+}
+
+func TestReadWithCorruptionRecoveryReopensOnce(t *testing.T) {
+	corrupt := codedDatabaseError{code: 11, message: "database disk image is malformed"}
+	reads, resets := 0, 0
+	result, err := readWithCorruptionRecovery("/state/state.db", func() (string, error) {
+		reads++
+		if reads == 1 {
+			return "", corrupt
+		}
+		return "recovered", nil
+	}, func() error {
+		resets++
+		return nil
+	})
+	if err != nil || result != "recovered" {
+		t.Fatalf("readWithCorruptionRecovery() = %q, %v", result, err)
+	}
+	if reads != 2 || resets != 1 {
+		t.Fatalf("recovery attempts = reads %d, resets %d; want 2, 1", reads, resets)
+	}
+}
+
+func TestReadWithCorruptionRecoveryReportsPersistentFailure(t *testing.T) {
+	corrupt := codedDatabaseError{code: 11, message: "database disk image is malformed"}
+	reads, resets := 0, 0
+	_, err := readWithCorruptionRecovery("/state/state.db", func() (string, error) {
+		reads++
+		return "", corrupt
+	}, func() error {
+		resets++
+		return nil
+	})
+	want := "saved state is corrupt\n" +
+		"  operation: read records\n" +
+		"  state database: /state/state.db\n" +
+		"  hint: stop vm operations, preserve the database, and restore a verified backup before retrying"
+	if err == nil || err.Error() != want {
+		t.Fatalf("readWithCorruptionRecovery() error = %q, want %q", err, want)
+	}
+	if !diagnostic.IsCode(err, diagnostic.CodeCorrupt) || !errors.Is(err, corrupt) {
+		t.Fatalf("readWithCorruptionRecovery() classification = %v", err)
+	}
+	if reads != 2 || resets != 1 {
+		t.Fatalf("recovery attempts = reads %d, resets %d; want 2, 1", reads, resets)
+	}
+}
+
+func TestReadWithCorruptionRecoveryDoesNotRetryOtherFailures(t *testing.T) {
+	cause := errors.New("database is busy")
+	reads, resets := 0, 0
+	_, err := readWithCorruptionRecovery("/state/state.db", func() (string, error) {
+		reads++
+		return "", cause
+	}, func() error {
+		resets++
+		return nil
+	})
+	if !errors.Is(err, cause) || reads != 1 || resets != 0 {
+		t.Fatalf("ordinary failure = %v, reads %d, resets %d; want cause, 1, 0", err, reads, resets)
+	}
+}
+
+func TestDatabaseForAccessReplacesStaleHandle(t *testing.T) {
+	current := &sql.DB{}
+	store := &Store{db: current}
+	selected, err := store.databaseForAccess(t.Context(), &sql.DB{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected != current {
+		t.Fatalf("databaseForAccess() = %p, want current handle %p", selected, current)
+	}
+}
+
+func TestCorruptWriteIsNotRetried(t *testing.T) {
+	store := MustNew(t.TempDir())
+	corrupt := codedDatabaseError{code: 11, message: "database disk image is malformed"}
+	attempts := 0
+	err := store.write(t.Context(), "test corrupt write", func(*sql.Conn) error {
+		attempts++
+		return corrupt
+	})
+	if attempts != 1 {
+		t.Fatalf("write attempts = %d, want 1", attempts)
+	}
+	if !errors.Is(err, corrupt) {
+		t.Fatalf("write error = %v, want wrapped corruption", err)
 	}
 }

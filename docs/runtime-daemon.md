@@ -56,6 +56,12 @@ the existing `sudo vm network export`, unexport, managed-link mutation, and
 privileged network-pair repair boundary; ordinary lifecycle commands must run
 without `sudo`.
 
+`vm state list`, `vm state default <id|path|name>`, and `vm state rm <id>` use
+bounded control requests on the same owner-only socket without starting a
+command worker. List and default do not open a state database. Removal opens
+only the selected database to enforce its machine-runtime precondition before
+deleting it and updating the registry owned by the running daemon itself.
+
 Each request carries its original arguments, absolute working directory, and
 process environment. Standard input, output, and error are passed as file
 descriptors rather than buffered through a text protocol. Interactive shells,
@@ -148,10 +154,36 @@ The last command is the explicit rollback. `vm setup` reports the current
 policy. `vm setup --uninstall` likewise leaves lingering and active runtime
 processes unchanged.
 
+The generated user unit declares `StateDirectory=vm` with mode `0700`.
+Systemd therefore recreates the daemon's persistent `$XDG_STATE_HOME/vm`
+directory before it opens configured output streams or starts the daemon. This
+keeps an out-of-band removal from preventing service startup.
+
 One daemon serves all of the user's state directories. The foreground CLI
-resolves `--state-dir`, nearest `.vm.cfg`, `VM_STATE_DIR`, or the default user
-state directory to an absolute path and sends it with the request. Before the
-worker starts, the daemon records that path in an owner-only registry.
+resolves `--state-dir`, nearest `.vm.cfg`, `VM_STATE_DIR`, a saved registry
+default, or the default user state directory to an absolute path and sends it
+with the request. Before the worker starts, the daemon records that path in an
+owner-only registry. `vm state list` prints each registration's stable
+path-derived ID, directory basename, default marker, and absolute path. The
+basename is a convenience selector; when two paths have the same basename,
+the default command requires an ID prefix or complete path. `vm state default`
+changes only fallback selection and never overrides an explicit option,
+project configuration, or `VM_STATE_DIR`.
+
+`vm state rm <id>` accepts only a unique full ID or ID prefix. It waits for
+in-flight CLI and BMC operations, obtains the selected state store's lock, and
+refuses removal when any machine is running, frozen, or retains prepared,
+launching, cleaning, or orphaned runtime state. Saved network or pair namespace
+runtime also blocks removal so a live host process is not orphaned. The command
+also refuses filesystem root and its immediate children, an ancestor of the
+user's home, the platform-default VM state directory, the daemon's persistent
+global state directory, symlinked or non-directory targets, and existing
+directories without a regular `state.db`. Once validation succeeds,
+the daemon recursively deletes the directory and only then removes its registry
+entry; removing the selected default also clears that selection. A registered
+path that is already absent can be unregistered unless it names one of the
+reserved canonical directories.
+
 The BMC broker reloads this registry after daemon or host restart, so a guest
 CID can be resolved without a foreground controller process.
 

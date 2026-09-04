@@ -5,6 +5,7 @@ package cli
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -188,6 +189,17 @@ func (c *CLI) selectedStateDirectory() (string, error) {
 		}
 	}
 	directory = config.StateDir
+	if directory == "" {
+		if os.Getenv("VM_STATE_DIR") == "" && c.defaultStateDirectory != nil {
+			selected, ok, defaultErr := c.defaultStateDirectory()
+			if defaultErr != nil {
+				return "", defaultErr
+			}
+			if ok {
+				directory = selected
+			}
+		}
+	}
 	if directory == "" {
 		var err error
 		directory, err = state.DefaultDir()

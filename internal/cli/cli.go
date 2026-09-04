@@ -46,6 +46,10 @@ type CLI struct {
 	resolvedStateDirectory  string
 	stateDirectoryResolved  bool
 	stateDirectorySelected  func(string) error
+	stateList               func(context.Context) ([]vmd.RegisteredState, error)
+	stateDefault            func(context.Context, string) (vmd.RegisteredState, error)
+	stateRemove             func(context.Context, string) (vmd.RegisteredState, error)
+	defaultStateDirectory   func() (string, bool, error)
 	psColumns               []machineview.Column
 }
 
@@ -552,9 +556,16 @@ func ExitCodeWithRuntimeFactoryAndConfig(ctx context.Context, factory app.Runtim
 	arguments := os.Args[1:]
 	command := NewWithRuntimeFactory(os.Stdout, os.Stderr, factory)
 	command.VMDConfig = config
+	registry := vmd.NewFileStateRegistry()
+	command.defaultStateDirectory = registry.DefaultDirectory
 	switch {
 	case os.Geteuid() == 0:
 		command.executionMode = executionLocal
+		command.stateList = func(context.Context) ([]vmd.RegisteredState, error) { return registry.States() }
+		command.stateDefault = registry.SetDefault
+		command.stateRemove = func(removeCtx context.Context, id string) (vmd.RegisteredState, error) {
+			return registry.Remove(removeCtx, id, vmd.RemoveRegisteredStateDirectory)
+		}
 	case os.Getenv(vmd.ChildEnvironment) == "1":
 		command.executionMode = executionDaemonWorker
 	default:
@@ -564,6 +575,21 @@ func ExitCodeWithRuntimeFactoryAndConfig(ctx context.Context, factory app.Runtim
 			client.StateDirectory = stateDirectory
 			client.Config = config
 			return client.Execute(dispatchCtx, dispatchArguments, os.Stdin, os.Stdout, os.Stderr)
+		}
+		command.stateList = func(stateCtx context.Context) ([]vmd.RegisteredState, error) {
+			client := vmd.NewClient()
+			client.Config = command.VMDConfig
+			return client.States(stateCtx)
+		}
+		command.stateDefault = func(stateCtx context.Context, target string) (vmd.RegisteredState, error) {
+			client := vmd.NewClient()
+			client.Config = command.VMDConfig
+			return client.SetDefaultState(stateCtx, target)
+		}
+		command.stateRemove = func(stateCtx context.Context, id string) (vmd.RegisteredState, error) {
+			client := vmd.NewClient()
+			client.Config = command.VMDConfig
+			return client.RemoveState(stateCtx, id)
 		}
 	}
 	return command.Run(ctx, arguments)

@@ -77,7 +77,8 @@ func TestSetupInstallsAndStartsUserUnit(t *testing.T) {
 		managedUnitMarker,
 		"Type=notify", "NotifyAccess=main", "TimeoutStartSec=30s",
 		`ExecStart="` + executable + `" daemon`,
-		"Restart=on-failure", "UMask=0077", "KillMode=process", "WantedBy=default.target",
+		"Restart=on-failure", "UMask=0077", "StateDirectory=vm", "StateDirectoryMode=0700",
+		"KillMode=process", "WantedBy=default.target",
 	} {
 		if !strings.Contains(unit, expected) {
 			t.Fatalf("unit missing %q:\n%s", expected, unit)
@@ -197,7 +198,11 @@ func TestSetupUninstallRecognizesLegacyManagedUnit(t *testing.T) {
 	if !isManagedUnit([]byte(markerless)) {
 		t.Fatal("markerless vm-managed unit was not recognized")
 	}
-	legacy := strings.Replace(markerless, serviceUnitPrefix, legacyServiceUnitPrefix, 1)
+	previous := strings.Replace(markerless, serviceUnitSuffix, legacyServiceUnitSuffix, 1)
+	if !isManagedUnit([]byte(previous)) {
+		t.Fatal("previous Type=notify vm-managed unit was not recognized")
+	}
+	legacy := strings.Replace(previous, serviceUnitPrefix, legacyServiceUnitPrefix, 1)
 	if !isManagedUnit([]byte(legacy)) {
 		t.Fatal("Type=simple vm-managed unit was not recognized")
 	}

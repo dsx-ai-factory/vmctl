@@ -210,6 +210,22 @@ func (b failingPowerBroker) SetBootDevice(context.Context, uint32, string) (stri
 	return "", b.err
 }
 
+type signalingPowerBroker struct{ called chan struct{} }
+
+func (b signalingPowerBroker) State(context.Context, uint32) (string, error) {
+	close(b.called)
+	return "off", nil
+}
+func (b signalingPowerBroker) Apply(context.Context, uint32, string) (string, error) {
+	return "", errors.New("unexpected Apply call")
+}
+func (b signalingPowerBroker) BootDevice(context.Context, uint32) (string, error) {
+	return "", errors.New("unexpected BootDevice call")
+}
+func (b signalingPowerBroker) SetBootDevice(context.Context, uint32, string) (string, error) {
+	return "", errors.New("unexpected SetBootDevice call")
+}
+
 func TestPowerServiceRoutesAuthenticatedBootDeviceRequest(t *testing.T) {
 	request, err := json.Marshal(powerRequest{Operation: "set_boot_device", BootDevice: "network"})
 	if err != nil {
@@ -226,6 +242,41 @@ func TestPowerServiceRoutesAuthenticatedBootDeviceRequest(t *testing.T) {
 	}
 	if response.BootDevice != "network" || response.Error != "" {
 		t.Fatalf("response = %#v", response)
+	}
+}
+
+func TestPowerServiceWaitsForStateRemovalLock(t *testing.T) {
+	request, err := json.Marshal(powerRequest{Operation: "state"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := &memoryPowerConnection{input: bytes.NewReader(request), cid: 71}
+	called := make(chan struct{})
+	var stateMu sync.RWMutex
+	stateMu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			stateMu.Unlock()
+		}
+	}()
+	service := &PowerService{Broker: signalingPowerBroker{called: called}, Deadline: time.Second, stateMu: &stateMu}
+	done := make(chan error, 1)
+	go func() { done <- service.handle(t.Context(), connection) }()
+	select {
+	case <-called:
+		t.Fatal("BMC state access started while state removal lock was held")
+	case <-time.After(50 * time.Millisecond):
+	}
+	stateMu.Unlock()
+	locked = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("BMC state access did not resume after state removal lock was released")
 	}
 }
 

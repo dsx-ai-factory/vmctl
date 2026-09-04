@@ -65,6 +65,7 @@ type PowerService struct {
 	Listen   PowerListenerFactory
 	Broker   PowerRequestBroker
 	Deadline time.Duration
+	stateMu  *sync.RWMutex
 }
 
 func NewPowerService(registry StateRegistry, executable func() (string, error), configs ...vmdconfig.VMDConfig) *PowerService {
@@ -154,6 +155,10 @@ func (s *PowerService) handle(ctx context.Context, connection clientvsock.Conn) 
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, deadline)
 	defer cancel()
+	if s.stateMu != nil {
+		s.stateMu.RLock()
+		defer s.stateMu.RUnlock()
+	}
 	var powerState, bootDevice string
 	var err error
 	switch request.Operation {

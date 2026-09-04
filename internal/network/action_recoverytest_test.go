@@ -41,6 +41,9 @@ type networkRecoveryFixture struct {
 func newNetworkRecoveryFixture(t *testing.T, present bool) networkRecoveryFixture {
 	t.Helper()
 	store := state.MustNew(t.TempDir())
+	if _, err := store.ListNetworks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	runtime := &networkRecoveryRuntime{present: present}
 	request := CreationRequest{
 		ID: recoveryNetworkID, Name: "fabric", Bridge: "vmbr-recovery", MTU: 1500,

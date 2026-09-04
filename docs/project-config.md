@@ -38,7 +38,12 @@ State-directory precedence, from highest to lowest, is:
 1. `--state-dir` on the current invocation.
 2. `state-dir` in the nearest `.vm.cfg`.
 3. `VM_STATE_DIR` in the process environment.
-4. The platform user configuration directory.
+4. The default selected with `vm state default`.
+5. The platform user configuration directory.
+
+Removing the selected directory with `vm state rm <id>` clears the saved
+default. The next command without a higher-precedence selection uses the
+platform user configuration directory.
 
 The CLI resolves this precedence before constructing the state store, managed
 network runtimes, or state-bound probe providers. No state-dependent service is
