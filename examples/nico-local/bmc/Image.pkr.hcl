@@ -12,7 +12,17 @@ packer {
 }
 
 locals {
-  vm_from = "library/bmc:latest"
+  bmc_is_aarch64 = var.nico_bmc_arch == "aarch64"
+  vm_from        = local.bmc_is_aarch64 ? "library/bmc-arm64:latest" : "library/bmc-amd64:latest"
+}
+
+variable "nico_bmc_arch" {
+  type    = string
+  default = "x86_64"
+  validation {
+    condition     = contains(["x86_64", "aarch64"], var.nico_bmc_arch)
+    error_message = "NICo BMC architecture must be x86_64 or aarch64."
+  }
 }
 
 variable "vm_ssh_authorized_key" {
@@ -69,6 +79,14 @@ source "qemu" "bmc" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
+  qemu_binary          = local.bmc_is_aarch64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
+  accelerator          = "kvm"
+  machine_type         = local.bmc_is_aarch64 ? "virt" : "q35"
+  cpu_model            = "host"
+  efi_boot             = local.bmc_is_aarch64
+  efi_firmware_code    = local.bmc_is_aarch64 ? "/usr/share/AAVMF/AAVMF_CODE.fd" : null
+  efi_firmware_vars    = local.bmc_is_aarch64 ? "/usr/share/AAVMF/AAVMF_VARS.fd" : null
+  efi_drop_efivars     = local.bmc_is_aarch64
   headless             = true
   format               = "qcow2"
   use_backing_file     = true
@@ -140,7 +158,7 @@ build {
     custom_data = {
       "vm.disk_path"  = "output/bmc/bmc.qcow2"
       "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
+      "vm.arch"       = var.nico_bmc_arch
       "vm.cpus"       = "1"
       "vm.memory_mib" = "1024"
       "vm.ssh_user"   = "vm"

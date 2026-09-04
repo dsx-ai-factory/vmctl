@@ -27,6 +27,7 @@ networks:
 vms:
   nico-local-nico:
     image: nico-local/control-plane:latest
+    firmware: host/output/host-firmware.fd
     nics:
       - network: bmc-admin
         mac: "02:00:00:00:00:01"
@@ -132,7 +133,7 @@ vms:
       NICO_LOCAL_PXE_BMC_TFTP_IP:
         value: 192.168.50.231
       NICO_LOCAL_PXE_BMC_BOOT_URL:
-        value: http://192.168.50.201:8080/public/blobs/internal/aarch64/scout.efi
+        value: http://192.168.50.201:8080/public/blobs/internal/aarch64/qcow-imager.efi
       NICO_LOCAL_HOST_ARCH:
         valueFrom:
           env: NICO_LOCAL_HOST_ARCH
@@ -156,7 +157,7 @@ vms:
         mac: "52:54:00:21:00:11"
     env:
       ENDPOINT_ADDRESS:
-        value: 10.123.0.11/24
+        value: 10.123.0.3/29
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.241/24
 
@@ -210,6 +211,7 @@ vms:
 
   nico-local-host-bmc-1:
     image: nico-local/bmc
+    firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: Host BMC
@@ -229,6 +231,7 @@ vms:
 
   nico-local-dpu-bmc-1:
     image: nico-local/bmc
+    firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: DPU BMC
@@ -263,7 +266,7 @@ vms:
         mac: "52:54:00:21:00:12"
     env:
       ENDPOINT_ADDRESS:
-        value: 10.123.0.12/24
+        value: 10.123.0.4/29
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.242/24
 
@@ -317,6 +320,7 @@ vms:
 
   nico-local-host-bmc-2:
     image: nico-local/bmc
+    firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: Host BMC
@@ -336,6 +340,7 @@ vms:
 
   nico-local-dpu-bmc-2:
     image: nico-local/bmc
+    firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: DPU BMC
@@ -370,7 +375,7 @@ vms:
         mac: "52:54:00:21:00:13"
     env:
       ENDPOINT_ADDRESS:
-        value: 10.123.0.13/24
+        value: 10.123.0.5/29
       NICO_HOST_ADMIN_FALLBACK_ADDRESS:
         value: 192.168.49.243/24
 
@@ -424,6 +429,7 @@ vms:
 
   nico-local-host-bmc-3:
     image: nico-local/bmc
+    firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: Host BMC
@@ -443,6 +449,7 @@ vms:
 
   nico-local-dpu-bmc-3:
     image: nico-local/bmc
+    firmware: host/output/host-firmware.fd
     smbios:
       manufacturer: NICo Local
       product: DPU BMC

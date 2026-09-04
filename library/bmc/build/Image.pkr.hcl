@@ -12,7 +12,7 @@ packer {
 }
 
 locals {
-	vm_name = "library/bmc"
+  vm_name = "library/bmc-amd64"
   vm_from = "library/ubuntu-26.04-amd64:latest"
 }
 
@@ -34,6 +34,10 @@ source "qemu" "bmc" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
+  qemu_binary          = "qemu-system-x86_64"
+  accelerator          = "kvm"
+  machine_type         = "q35"
+  cpu_model            = "host"
   headless             = true
   format               = "qcow2"
   use_backing_file     = true

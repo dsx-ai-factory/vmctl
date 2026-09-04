@@ -7,10 +7,12 @@ nico_local_select_host_platform() {
   case "$host_architecture" in
     x86_64|amd64)
       NICO_LOCAL_HOST_ARCH=x86_64
+      NICO_LOCAL_IMAGE_ARCH=amd64
       NICO_LOCAL_HOST_FIRMWARE=/usr/share/ovmf/OVMF.fd
       ;;
     aarch64|arm64)
       NICO_LOCAL_HOST_ARCH=aarch64
+      NICO_LOCAL_IMAGE_ARCH=arm64
       NICO_LOCAL_HOST_FIRMWARE=/usr/share/qemu-efi-aarch64/QEMU_EFI.fd
       ;;
     *)
@@ -18,5 +20,5 @@ nico_local_select_host_platform() {
       return 1
       ;;
   esac
-  export NICO_LOCAL_HOST_ARCH NICO_LOCAL_HOST_FIRMWARE
+  export NICO_LOCAL_HOST_ARCH NICO_LOCAL_IMAGE_ARCH NICO_LOCAL_HOST_FIRMWARE
 }

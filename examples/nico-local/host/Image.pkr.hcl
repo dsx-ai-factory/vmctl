@@ -22,7 +22,7 @@ variable "nico_host_arch" {
 
   validation {
     condition     = contains(["x86_64", "aarch64"], var.nico_host_arch)
-    error_message = "nico_host_arch must be x86_64 or aarch64."
+    error_message = "NICo host architecture must be x86_64 or aarch64."
   }
 }
 

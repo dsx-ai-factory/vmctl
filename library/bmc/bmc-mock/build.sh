@@ -17,6 +17,23 @@ case "$image_reference" in
     ;;
 esac
 
+if [ -n "${BMC_MOCK_PLATFORM:-}" ]; then
+  bmc_mock_platform=$BMC_MOCK_PLATFORM
+else
+  case "$(uname -m)" in
+    x86_64|amd64) bmc_mock_platform=linux/amd64 ;;
+    aarch64|arm64) bmc_mock_platform=linux/arm64 ;;
+    *)
+      echo "unsupported bmc-mock build architecture: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+fi
+case "$bmc_mock_platform" in
+  linux/amd64|linux/arm64) ;;
+  *) echo "BMC_MOCK_PLATFORM must be linux/amd64 or linux/arm64" >&2; exit 2 ;;
+esac
+
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$script_dir/source.env"
 
@@ -52,7 +69,7 @@ patch --batch --fuzz=0 --directory "$source_dir" -p1 \
   <"$script_dir/configurable-dpu-firmware.patch"
 
 short_commit=$(printf '%s' "$BMC_MOCK_UPSTREAM_COMMIT" | cut -c1-12)
-docker buildx build --platform linux/amd64 --push \
+docker buildx build --platform "$bmc_mock_platform" --push \
   --build-arg "VERSION=vm-patched-$short_commit.$BMC_MOCK_DOWNSTREAM_REVISION" \
   --build-arg "CI_COMMIT_SHORT_SHA=$short_commit" \
   --file "$source_dir/crates/bmc-mock/Dockerfile" \

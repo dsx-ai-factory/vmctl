@@ -27,29 +27,35 @@ MicroK8s, a container registry, or prebuilt NICo payloads.
 The expensive work belongs to the grouped NICo image chain under
 `library/nico/`:
 
-1. `deps/` builds `library/nico-deps` and initializes MicroK8s, its embedded
-   registry, and the guest-local build and deployment tooling.
-2. `images/` builds `library/nico-images`, fetches the selected NICo tag or
-   commit inside its build VM, and builds the AMD64 Core and REST images plus the ARM64
+1. `deps/` and `deps-arm64/` build `library/nico-deps-amd64` or
+   `library/nico-deps-arm64` and initialize MicroK8s, its embedded registry,
+   and the guest-local build and deployment tooling.
+2. `images/` and `images-arm64/` build the matching
+   `library/nico-images-<architecture>` image, fetch the selected NICo tag or
+   commit inside its build VM, and build native Core and REST images plus the ARM64
    `forge-scout`, `forge-dpu-agent`, and `forge-dhcp-server` payloads. It pushes
    those payloads to the MicroK8s registry retained in the image and records the
    requested version and resolved source commit. The default matches the
    `infra-controller` revision used by the patched `bmc-mock`.
-3. `control-plane/` builds `library/nico` and deploys those retained images at
-   build time with one Vault instance and one PostgreSQL instance.
+3. `control-plane/` and `control-plane-arm64/` build
+   `library/nico-amd64` or `library/nico-arm64` and deploy those retained
+   images at build time with one Vault instance and one PostgreSQL instance.
 4. `lab/` builds the local `nico-local/control-plane` tag. This is the first
    layer containing example-owned control-plane payloads: the patched
-   `bmc-mock` image, lab integration, and the static x86 and ARM PXE tooling.
-   It does not contain the site-specific DPU disk or its CA, and it does not
-   clone, build, or deploy upstream NICo.
+   `bmc-mock` image, lab integration, and architecture-selected static PXE
+   tooling. An arm64 build contains only ARM64 boot artifacts; an amd64 build
+   also retains NICo's x86_64 Scout bundle for its x86_64 tenant hosts. It does
+   not contain the site-specific DPU disk or its CA, and it does not clone,
+   build, or deploy upstream NICo.
 
 The first three images are catalog-owned reusable artifacts. On `main`, the
 library acceptance workflow resolves or publishes each one under its immutable
 `inputs-<input-hash>` tag and runs its focused acceptance test. The `lab/` recipe
 is deliberately outside a literal `build/` directory, so catalog discovery
-does not publish it; this example builds it explicitly from `library/nico`.
+does not publish it; this example builds it explicitly from the native
+`library/nico-<architecture>` image.
 
-Including the Ubuntu root, `library/nico` has four qcow layers and
+Including the Ubuntu root, each `library/nico-<architecture>` has four qcow layers and
 `nico-local/control-plane` has five. OCI registry chunking is separate from
 that qcow backing chain and may create a different number of blobs.
 
@@ -74,8 +80,9 @@ without redeployment from the host.
 
 ## Production components and modeled hardware
 
-The lab runs NVIDIA's public `bmc-mock`, x86_64 and ARM64 `forge-scout`,
-`forge-dpu-agent`, and `forge-dhcp-server` components. NICo remains
+The lab runs NVIDIA's public `bmc-mock`, the architecture-native host boot
+artifacts, and ARM64 `forge-scout`, `forge-dpu-agent`, and
+`forge-dhcp-server` components. NICo remains
 authoritative for discovery, machine identity, lifecycle, allocation, and VNI
 selection. The example uses public NICo APIs and does not write its database
 directly.
@@ -101,8 +108,12 @@ boundaries:
 - `nico-flint`, installed as `flint`, supplies the minimum BlueField-3 firmware
   VPD unavailable from generic QEMU.
 
-Each host PXE-boots NICo's architecture-matched Scout bundle for inventory,
-and each DPU runs the official ARM64 Scout before its production agent starts.
+Each host PXE-boots NICo's architecture-matched Scout bundle for inventory.
+On arm64, the first-stage firmware bootstrap is NICo's source-built ARM iPXE;
+NICo's normal `/pxe` response then supplies the machine identity and controller
+addresses to the source-built Scout loader and root filesystem. Blank DPUs boot
+the distinct ARM64 qcow imager before running official Scout from their installed
+disk and starting the production agent.
 Scout must complete controller-selected discovery, after which the DPU agent
 enrolls with a Core-issued certificate. Generic QEMU intentionally reports the
 hardware it actually exposes; the example does not synthesize production GPU,
@@ -138,6 +149,12 @@ firmware root-path shape, has no hostname, and has no identity of its own. A
 later installed-OS discovery clears the cached firmware identity, so this
 compatibility rule cannot leak into ordinary host DHCP.
 
+> **TODO:** Remove `nico-local-dhcp-relay`. It is an example-only compatibility
+> shim for the current NICo/QEMU lab behavior, not an intended NICo deployment
+> component. Keep the workaround isolated here until the modeled clients can
+> use NICo's DHCP, boot, and registry paths directly; do not promote it into
+> reusable library behavior or production guidance.
+
 The repository-built `vm daemon` owns local QEMU lifecycle. Each BMC may act
 only on its stack-declared `power_target`; the daemon derives that target from
 the calling guest's kernel-reported vsock CID. A BMC never receives a state
@@ -151,14 +168,15 @@ guest-local `nico-vm-admin` and `nico-vm-fabric` bridges. DHCP, PXE, BMC, API,
 and fabric traffic therefore reaches the modeled systems at L2; no host network
 export is required. The PXE pod serves its normal API and artifacts on port
 8080 and a second copy of the same source-built service on port 80 for the
-portless boot URL embedded in NICo's x86_64 iPXE binary.
+iPXE compatibility path. ARM64 labs do not build or publish the x86_64 bundle.
 
 | Plane | CIDR | Reserved addresses |
 |---|---|---|
 | Admin | `192.168.49.0/24` | relay `.1`, DHCP/internal MetalLB `.200`-`.220`, external MetalLB `.221`-`.230`, PXE TFTP `.231`, control-plane registry `.250` |
 | BMC underlay | `192.168.50.0/24` | relay `.1`, API `.176`, DHCP `.200`, proxy `.210` |
 | Fabric | `10.120.0.0/24` | DPUs `.21`-`.23`, API `.176` |
-| Private host links / tenant fabric prefix | `10.123.0.0/24` | one isolated network per DPU/host pair |
+| Site tenant-fabric pool | `10.123.0.0/24` | NICo allocates the example tenant a `/29` from this pool |
+| NICo-local VPC prefix | `10.123.0.0/29` | host endpoints `.3`, `.4`, and `.5` |
 
 Installed DPUs and BMCs use the relay's `192.168.50.1:32000` TCP endpoint,
 which forwards to the control-plane registry at `192.168.49.250:32000`
@@ -250,14 +268,18 @@ NICo version must remain compatible with that mock and the modeled firmware
 policy. An explicit version is rejected with `NICO_LOCAL_REUSE_IMAGES=true`
 because reuse would bypass the requested source build.
 
-Usable KVM is required for the default source-building workflow. The first run
+Usable KVM is required for the default source-building workflow. The example
+selects amd64 control-plane, BMC, and host images on an x86_64 machine and
+arm64 variants on an aarch64 machine; build those images on the target host
+rather than cross-emulating the control plane. The first run
 is intentionally substantial because it builds the Ubuntu roots, reusable
 NICo/BMC/DPU layers, a bootstrap control plane, the behavioral DPU image, and
 then the final control-plane image with its PXE artifact already installed.
 
 Running already-built images is separate: the runtime uses KVM when available
-and falls back to QEMU software emulation when it is not. Tenant hosts use the
-lab host's native architecture; ARM64 DPUs use TCG on an x86_64 host. Set
+and falls back to QEMU software emulation when it is not. Tenant hosts, BMCs,
+and the control plane use the lab host's native architecture; ARM64 DPUs use
+TCG on an x86_64 host. Set
 `NICO_LOCAL_REUSE_IMAGES=true` only when the complete image set is already
 present in the selected state directory.
 

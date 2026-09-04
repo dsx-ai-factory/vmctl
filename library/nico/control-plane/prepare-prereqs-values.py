@@ -15,10 +15,10 @@ def replace_once(contents: str, old: str, new: str, description: str) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 6:
         raise ValueError(
             "usage: prepare-prereqs-values.py VAULT_VALUES PREREQUISITE_VALUES "
-            "UNSEAL_SCRIPT PREFLIGHT_SCRIPT"
+            "UNSEAL_SCRIPT PREFLIGHT_SCRIPT POSTGRES_OPERATOR_VALUES"
         )
 
     vault_path = pathlib.Path(sys.argv[1])
@@ -182,6 +182,30 @@ def main() -> None:
         "schedulable node minimum",
     )
     preflight_path.write_text(preflight_script, encoding="utf-8")
+
+    postgres_operator_path = pathlib.Path(sys.argv[5])
+    postgres_operator_values = postgres_operator_path.read_text(encoding="utf-8")
+    postgres_operator_image = (
+        "image:\n"
+        "  registry: ghcr.io\n"
+        "  repository: zalando/postgres-operator\n"
+        "  tag: v1.11.0\n"
+    )
+    if postgres_operator_image not in postgres_operator_values:
+        if any(
+            line == "image:" for line in postgres_operator_values.splitlines()
+        ):
+            raise ValueError(
+                "upstream NICo postgres-operator values already override the image"
+            )
+        postgres_operator_values = (
+            postgres_operator_values.rstrip()
+            + "\n\n"
+            + postgres_operator_image
+        )
+        postgres_operator_path.write_text(
+            postgres_operator_values, encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":

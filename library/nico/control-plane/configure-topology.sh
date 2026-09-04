@@ -12,6 +12,7 @@ source_dir=${VM_NICO_SOURCE_DIR:-/opt/nico}
 runtime_dir=${VM_NICO_TOPOLOGY_RUNTIME_DIR:-/run/vm-nico-topology}
 image_registry_file=${VM_NICO_IMAGE_REGISTRY_FILE:-/usr/share/nico/image-registry}
 image_tag_file=${VM_NICO_IMAGE_TAG_FILE:-/usr/share/nico/image-tag}
+control_plane_architecture=${VM_NICO_CONTROL_PLANE_ARCHITECTURE:-$(dpkg --print-architecture)}
 helm_upgrade_attempts=${VM_NICO_HELM_UPGRADE_ATTEMPTS:-3}
 helm_upgrade_retry_seconds=${VM_NICO_HELM_UPGRADE_RETRY_SECONDS:-5}
 
@@ -51,7 +52,8 @@ python3 "$prepare_values" \
   "$source_dir/helm-prereqs/values/nico-core.yaml" \
   "$values" \
   "$image_registry" \
-  "$image_tag"
+  "$image_tag" \
+  "$control_plane_architecture"
 sed \
   -e "s|NICO_SITE_METALLB_INTERNAL_RANGE|$NICO_SITE_METALLB_INTERNAL_RANGE|g" \
   -e "s|NICO_SITE_METALLB_EXTERNAL_RANGE|$NICO_SITE_METALLB_EXTERNAL_RANGE|g" \

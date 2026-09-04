@@ -12,8 +12,8 @@ packer {
 }
 
 locals {
-  vm_name = "library/nico-images"
-  vm_from = "library/nico-deps:latest"
+  vm_name = "library/nico-images-amd64"
+  vm_from = "library/nico-deps-amd64:latest"
 }
 
 variable "vm_ssh_authorized_key" {
@@ -59,6 +59,9 @@ source "qemu" "nico_images" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
+  qemu_binary          = "qemu-system-x86_64"
+  accelerator          = "kvm"
+  machine_type         = "q35"
   headless             = true
   format               = "qcow2"
   use_backing_file     = true
@@ -70,7 +73,7 @@ source "qemu" "nico_images" {
   vm_name              = "nico-images.qcow2"
   memory               = 24576
   cpus                 = 8
-  cpu_model            = "max"
+  cpu_model            = "host"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "45m"

@@ -6,7 +6,7 @@ name: library-nico-images-payloads
 
 vms:
   nico-images:
-    image: library/nico-images:latest
+    image: library/nico-images-amd64:latest
     allow_egress: true
     wait_ready: true
     ready_timeout: 30m

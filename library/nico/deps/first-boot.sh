@@ -4,7 +4,20 @@
 
 set -eu
 
-trap 'printf "%s\n" "VM-NICO-MICROK8S/1 ERROR" >/dev/ttyS0' EXIT
+serial_device=${VM_NICO_SERIAL_DEVICE:-/dev/console}
+
+report_status() {
+  status=$1
+  if ! printf "%s\n" "VM-NICO-MICROK8S/1 $status" >"$serial_device"; then
+    echo "warning: failed to report NICo MicroK8s $status status to $serial_device" >&2
+  fi
+}
+
+report_error() {
+  report_status ERROR
+}
+
+trap report_error EXIT
 
 . /etc/vm/nico-microk8s-defaults
 . /etc/vm/environment
@@ -44,12 +57,12 @@ timeout --foreground 900 "$microk8s" kubectl wait \
 usermod -a -G microk8s vm
 install -d -o vm -g vm -m 0700 /home/vm/.kube
 kubeconfig=$(mktemp /home/vm/.kube/.config.XXXXXX)
-trap 'rm -f "$kubeconfig"; printf "%s\n" "VM-NICO-MICROK8S/1 ERROR" >/dev/ttyS0' EXIT
+trap 'rm -f "$kubeconfig"; report_error' EXIT
 "$microk8s" config >"$kubeconfig"
 chown vm:vm "$kubeconfig"
 chmod 0600 "$kubeconfig"
 mv "$kubeconfig" /home/vm/.kube/config
 
 : >/run/vm-nico-microk8s-ready
-printf "%s\n" "VM-NICO-MICROK8S/1 READY" >/dev/ttyS0
+report_status READY
 trap - EXIT

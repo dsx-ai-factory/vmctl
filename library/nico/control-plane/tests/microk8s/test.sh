@@ -11,6 +11,9 @@ set -euo pipefail
 # shellcheck source=/dev/null
 . "$VM_LIBRARY_TEST_HELPERS"
 
+nico_library_image=${NICO_LIBRARY_IMAGE:-library/nico-amd64:latest}
+nico_library_arch=${NICO_LIBRARY_ARCH:-x86_64}
+
 test_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 nico_dir=$(cd -- "$test_dir/../.." && pwd)
 
@@ -103,13 +106,14 @@ if grep -Fq 'microk8s ' "$startup_log"; then
 fi
 
 library_test_task 'validate NICo image layers' \
-  validate_library_image_layers library/nico:latest 4 'NICo image'
+  validate_library_image_layers "$nico_library_image" 4 'NICo image'
 library_test_task 'wait for MicroK8s readiness' library_test_vm_with_timeout 180 \
   shell nico -- /snap/bin/microk8s status --wait-ready
-library_test_task 'validate deployed NICo control plane' vm shell nico -- sh -ceu '
+library_test_task 'validate deployed NICo control plane' vm shell nico -- \
+  env NICO_LIBRARY_ARCH="$nico_library_arch" sh -ceu '
   . /etc/os-release
   test "$VERSION_ID" = 26.04
-  test "$(uname -m)" = x86_64
+  test "$(uname -m)" = "$NICO_LIBRARY_ARCH"
   snap list microk8s >/dev/null
   test -f /run/vm-nico-microk8s-ready
   test -f /run/vm-nico-control-plane-ready

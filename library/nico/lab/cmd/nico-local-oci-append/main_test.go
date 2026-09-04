@@ -188,6 +188,7 @@ func TestAppendImageLayerReusesSameRepositoryBaseBlobsWithoutDownloadingThem(t *
 		imageReference{Registry: registryHost, Repository: "base", Reference: "tag"},
 		imageReference{Registry: registryHost, Repository: "base", Reference: "result"},
 		layerDir,
+		"amd64",
 		map[string]string{"io.vm.test": "true"},
 	)
 	if err != nil {
@@ -233,10 +234,61 @@ func TestAppendImageLayerRejectsCrossRepositoryTarget(t *testing.T) {
 		imageReference{Registry: "localhost:32000", Repository: "base", Reference: "tag"},
 		imageReference{Registry: "localhost:32000", Repository: "target", Reference: "result"},
 		t.TempDir(),
+		"amd64",
 		nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), "must use the same repository") {
 		t.Fatalf("unexpected cross-repository result: %v", err)
+	}
+}
+
+func TestResolveManifestSelectsRequestedArchitecture(t *testing.T) {
+	t.Parallel()
+	manifestBody := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"digest":"sha256:config"},"layers":[{"digest":"sha256:layer"}]}`)
+	manifestDescriptor := contentDescriptor(ociManifestMediaType, manifestBody)
+	index := manifestDocument{
+		SchemaVersion: 2,
+		MediaType:     ociIndexMediaType,
+		Manifests: []descriptor{
+			{MediaType: ociManifestMediaType, Digest: "sha256:" + strings.Repeat("a", 64), Size: int64(len(manifestBody)), Platform: &platform{OS: "linux", Architecture: "amd64"}},
+			{MediaType: ociManifestMediaType, Digest: manifestDescriptor.Digest, Size: manifestDescriptor.Size, Platform: &platform{OS: "linux", Architecture: "arm64"}},
+		},
+	}
+	indexBody, err := json.Marshal(index)
+	if err != nil {
+		t.Fatalf("encode index: %v", err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/v2/base/manifests/tag":
+			response.Header().Set("Content-Type", ociIndexMediaType)
+			if _, err := response.Write(indexBody); err != nil {
+				t.Errorf("write index: %v", err)
+			}
+		case "/v2/base/manifests/" + manifestDescriptor.Digest:
+			response.Header().Set("Content-Type", ociManifestMediaType)
+			if _, err := response.Write(manifestBody); err != nil {
+				t.Errorf("write manifest: %v", err)
+			}
+		default:
+			http.Error(response, "unexpected manifest request", http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	serverURL, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatalf("parse server URL: %v", err)
+	}
+	client := &registryClient{baseURL: serverURL, http: server.Client()}
+	document, err := client.resolveManifest(context.Background(), imageReference{Repository: "base", Reference: "tag"}, "arm64")
+	if err != nil {
+		t.Fatalf("resolve arm64 manifest: %v", err)
+	}
+	if document.Config.Digest != "sha256:config" {
+		t.Fatalf("selected config digest = %q", document.Config.Digest)
+	}
+	if _, err := client.resolveManifest(context.Background(), imageReference{Repository: "base", Reference: "tag"}, "s390x"); err == nil || !strings.Contains(err.Error(), "no linux/s390x manifest") {
+		t.Fatalf("unexpected missing-platform result: %v", err)
 	}
 }
 

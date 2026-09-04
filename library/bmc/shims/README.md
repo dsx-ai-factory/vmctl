@@ -19,9 +19,10 @@ Build the image payload with:
 
 ```sh
 ./library/bmc/shims/build-amd64.sh
+./library/bmc/shims/build-arm64.sh
 ```
 
-The image-owned `library/bmc/build-inputs.sh` hook runs this cross-compilation
+The image-owned `library/bmc/build-inputs.sh` hook runs the selected cross-compilation
 on the host before shared orchestration starts the integration launcher.
 Packer consumes the resulting binary as an input and does not require a Go
 toolchain inside the launcher.

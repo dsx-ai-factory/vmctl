@@ -68,19 +68,30 @@ def required_ip_range(name: str) -> tuple[str, str]:
 
 
 def main() -> None:
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 6:
         raise ValueError(
-            "usage: prepare-core-values.py INPUT OUTPUT IMAGE_REGISTRY IMAGE_TAG"
+            "usage: prepare-core-values.py INPUT OUTPUT IMAGE_REGISTRY IMAGE_TAG ARCHITECTURE"
         )
 
     source = pathlib.Path(sys.argv[1])
     destination = pathlib.Path(sys.argv[2])
     image_registry = sys.argv[3].rstrip("/")
     image_tag = sys.argv[4]
+    architecture = sys.argv[5]
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", image_registry):
         raise ValueError(f"invalid NICo image registry: {image_registry}")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", image_tag):
         raise ValueError(f"invalid NICo image tag: {image_tag}")
+    hook_library_paths = {
+        "amd64": "/usr/lib/x86_64-linux-gnu/kea/hooks/libdhcp.so",
+        "arm64": "/usr/lib/aarch64-linux-gnu/kea/hooks/libdhcp.so",
+    }
+    try:
+        hook_library_path = hook_library_paths[architecture]
+    except KeyError as error:
+        raise ValueError(
+            f"unsupported NICo control-plane architecture: {architecture}"
+        ) from error
     admin_prefix = required_network("NICO_SITE_ADMIN_PREFIX")
     admin_gateway = required_ip("NICO_SITE_ADMIN_GATEWAY")
     bmc_prefix = required_network("NICO_SITE_BMC_PREFIX")
@@ -294,6 +305,15 @@ def main() -> None:
         '        provisioningServer: ""    # REQUIRED: nico-pxe VIP',
         f'        provisioningServer: "{pxe_vip}"',
         "DHCP provisioning server",
+    )
+    contents = replace_once(
+        contents,
+        "  config:\n    kea:\n      hookParameters:",
+        "  config:\n"
+        "    kea:\n"
+        f'      hookLibraryPath: "{hook_library_path}"\n'
+        "      hookParameters:",
+        "Kea hook configuration",
     )
 
     contents = replace_once(

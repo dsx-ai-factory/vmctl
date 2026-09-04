@@ -15,8 +15,11 @@ images_dir=$repo_root/library/nico/images
 nico_dir=$repo_root/library/nico/control-plane
 lab_dir=$repo_root/library/nico/lab
 deps_recipe=$deps_dir/build/Image.pkr.hcl
+deps_arm64_recipe=$repo_root/library/nico/deps-arm64/build/Image.pkr.hcl
 images_recipe=$images_dir/build/Image.pkr.hcl
+images_arm64_recipe=$repo_root/library/nico/images-arm64/build/Image.pkr.hcl
 nico_recipe=$nico_dir/build/Image.pkr.hcl
+nico_arm64_recipe=$repo_root/library/nico/control-plane-arm64/build/Image.pkr.hcl
 lab_recipe=$lab_dir/Image.pkr.hcl
 values_test_dir=$(mktemp -d)
 trap 'rm -rf -- "$values_test_dir"' EXIT
@@ -101,8 +104,22 @@ for stack in vm.yaml nico-bootstrap.vm.yaml; do
     exit 1
   }
 done
-grep -Fq 'SITE_IP_PREFIX=${NICO_LOCAL_SITE_IP_PREFIX:-10.123.0.8}' \
+grep -Fq 'SITE_IP_PREFIX=${NICO_LOCAL_SITE_IP_PREFIX:-10.123.0.0}' \
   "$example_dir/configure-vpc.sh"
+grep -Fq 'SITE_IP_PREFIX_LENGTH=${NICO_LOCAL_SITE_IP_PREFIX_LENGTH:-24}' \
+  "$example_dir/configure-vpc.sh"
+grep -Fq 'TENANT_IP_PREFIX=${NICO_LOCAL_TENANT_IP_PREFIX:-10.123.0.0}' \
+  "$example_dir/configure-vpc.sh"
+host_endpoint_addresses=$(awk '
+  $1 == "ENDPOINT_ADDRESS:" {
+    getline
+    if ($1 == "value:") print $2
+  }
+' "$example_dir/vm.yaml")
+[[ "$host_endpoint_addresses" == $'10.123.0.3/29\n10.123.0.4/29\n10.123.0.5/29' ]] || {
+  printf 'tenant host endpoints must fit the first /29 allocated from the Site fabric block\n' >&2
+  exit 1
+}
 
 for script in \
   guest-kubectl.sh \
@@ -131,6 +148,9 @@ for script in \
   "$lab_dir/configure-example.sh" \
   "$lab_dir/provision.sh" \
   "$lab_dir/build-pxe-artifacts.sh" \
+  "$lab_dir/boot-artifacts/scout-loader-postinst.chroot" \
+  "$lab_dir/boot-artifacts/scout-postinst.chroot" \
+  "$lab_dir/boot-artifacts/scout-pre.sh" \
   "$lab_dir/publish-dpu-image.sh" \
   "$lab_dir/publish-site-root.sh" \
   "$lab_dir/provision-lab.sh" \
@@ -164,6 +184,29 @@ while IFS= read -r script; do
   bash -n "$script"
 done < <(find "$example_dir" -type f -name '*.sh' -print | LC_ALL=C sort)
 
+# A boot-time readiness probe can fail while MicroK8s is transitioning even
+# though kubectl becomes usable immediately afterward. The Vault recovery path
+# must continue to its own bounded status loop instead of leaving Vault sealed
+# for the rest of the boot.
+unseal_microk8s=$values_test_dir/unseal-microk8s
+cat >"$unseal_microk8s" <<'SCRIPT'
+#!/bin/sh
+set -eu
+case "$*" in
+  'status --wait-ready') exit 1 ;;
+  'kubectl exec -n vault vault-0 -c vault -- vault status -tls-skip-verify -format=json')
+    printf '%s\n' '{"initialized":true,"sealed":false}'
+    ;;
+  *)
+    printf 'unexpected MicroK8s invocation: %s\n' "$*" >&2
+    exit 2
+    ;;
+esac
+SCRIPT
+chmod +x "$unseal_microk8s"
+VM_NICO_MICROK8S_COMMAND=$unseal_microk8s \
+  sh "$nico_dir/unseal-vault.sh" >/dev/null
+
 for script in \
   "$repo_root/library/bmc/bmc-mock/build.sh" \
   "$repo_root/library/bmc/bmc-mock/image-reference.sh" \
@@ -181,11 +224,17 @@ done
 
 # The reusable library owns the complete build and deployment pipeline.
 grep -Fq 'vm_from = "library/ubuntu-26.04-amd64:latest"' "$deps_recipe"
-grep -Fq 'vm_from = "library/nico-deps:latest"' "$images_recipe"
-grep -Fq 'vm_from = "library/nico-images:latest"' "$nico_recipe"
-grep -Fq 'vm_from = "library/nico:latest"' "$lab_recipe"
+grep -Fq 'vm_from = "library/ubuntu-26.04-arm64:latest"' "$deps_arm64_recipe"
+grep -Fq 'vm_from = "library/nico-deps-amd64:latest"' "$images_recipe"
+grep -Fq 'vm_from = "library/nico-deps-arm64:latest"' "$images_arm64_recipe"
+grep -Fq 'vm_from = "library/nico-images-amd64:latest"' "$nico_recipe"
+grep -Fq 'vm_from = "library/nico-images-arm64:latest"' "$nico_arm64_recipe"
+grep -Fq '"library/nico-arm64:latest" : "library/nico-amd64:latest"' \
+  "$lab_recipe"
 
 grep -Fq 'snap install microk8s' "$deps_dir/first-boot.sh"
+grep -Fq 'serial_device=${VM_NICO_SERIAL_DEVICE:-/dev/console}' \
+  "$deps_dir/first-boot.sh"
 grep -Fq 'dns hostpath-storage helm3 community multus registry' \
   "$deps_dir/first-boot.sh"
 grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
@@ -206,17 +255,42 @@ grep -Fq '[[ "$source_kind" == commit && "$source_revision" != "$NICO_VERSION" ]
 grep -Fq "printf '%s\\n' \"\$NICO_VERSION\" >/usr/share/nico/source-version" \
   "$images_dir/provision.sh"
 grep -Fq 'make -C "$source_dir" images-core' "$images_dir/provision.sh"
+grep -Fq 'for attempt in {1..3}; do' "$images_dir/provision.sh"
+grep -Fq "'s|http://packages\\.fluentbit\\.io/|https://packages.fluentbit.io/|'" \
+  "$images_dir/provision.sh"
+grep -Fq 'CI_COMMIT_SHORT_SHA="nico-library-$attempt"' "$images_dir/provision.sh"
+grep -Fq 'warning: NICo core image build attempt $attempt failed; retrying' \
+  "$images_dir/provision.sh"
+grep -Fq 'ERROR: failed to build NICo core images after 3 attempts' \
+  "$images_dir/provision.sh"
+grep -Fq 'NICO_ARCHES="$image_arch"' "$images_dir/provision.sh"
 grep -Fq 'make -C "$source_dir/rest-api" docker-build' "$images_dir/provision.sh"
+grep -Fq 'DOCKER_ARCHES="$image_arch"' "$images_dir/provision.sh"
 grep -Fq 'REST_IMAGES="$image"' "$images_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-build-arm64 "$source_dir"' \
   "$images_dir/provision.sh"
 grep -Fq 'source      = "../build-x86-pxe.sh"' "$images_recipe"
+if grep -Fq 'build-x86-pxe.sh' "$images_arm64_recipe"; then
+  printf 'ARM64 NICo payload image still includes the x86 PXE builder\n' >&2
+  exit 1
+fi
 grep -Fq '/usr/local/libexec/nico-build-x86-pxe "$source_dir"' \
+  "$images_dir/provision.sh"
+grep -Fq 'if [[ "$image_arch" == amd64 ]]; then' \
+  "$images_dir/provision.sh"
+grep -Fq 'test ! -e /usr/share/nico/boot-artifacts/x86_64' \
   "$images_dir/provision.sh"
 grep -Fq 'build-boot-artifacts-x86-host-sa' \
   "$images_dir/build-x86-pxe.sh"
 grep -Fq 'dev/docker/Dockerfile.pxe-build-container' \
   "$images_dir/build-x86-pxe.sh"
+grep -Fq 'NICo x86 PXE artifacts require an amd64 build host' \
+  "$images_dir/build-x86-pxe.sh"
+if rg_matches -n 'dpkg --add-architecture amd64|libudev-dev:amd64|rustup target add x86_64' \
+    "$images_dir/build-x86-pxe.sh"; then
+  printf 'x86 PXE builder still contains the retired ARM cross-build shim\n' >&2
+  exit 1
+fi
 grep -Fq 'output_root=/usr/share/nico/boot-artifacts/x86_64' \
   "$images_dir/build-x86-pxe.sh"
 grep -Fq 'for artifact in ipxe.efi scout.efi scout.squashfs' \
@@ -226,8 +300,10 @@ if rg_matches -n 'nico-bmc-mock|configurable-dpu-firmware|nico-flint|nico-hardwa
   printf 'NICo dependency, image, and control-plane layers contain lab-only code\n' >&2
   exit 1
 fi
-grep -Fq 'docker pull --platform linux/amd64 quay.io/keycloak/keycloak:24.0' \
+grep -Fq 'docker pull --platform "linux/$image_arch" quay.io/keycloak/keycloak:24.0' \
   "$images_dir/provision.sh"
+grep -Fq 'docker buildx build --platform "$bmc_mock_platform" --push' \
+  "$repo_root/library/bmc/bmc-mock/build.sh"
 grep -Fq '/usr/share/nico/forge-scout' "$images_dir/provision.sh"
 grep -Fq '/usr/share/nico/source-revision' "$images_dir/provision.sh"
 if grep -Fq 'helm-prereqs/setup.sh' "$images_dir/provision.sh"; then
@@ -235,13 +311,13 @@ if grep -Fq 'helm-prereqs/setup.sh' "$images_dir/provision.sh"; then
   exit 1
 fi
 
-grep -Fq '"$source_dir/helm-prereqs/setup.sh" -y --skip-dpf \' \
-  "$nico_dir/provision.sh"
+grep -Fq 'bash /tmp/vm-nico-install-prerequisites \' "$nico_dir/provision.sh"
 grep -Fq '/usr/local/libexec/vm-nico-wait-registry' \
   "$nico_dir/provision.sh"
-grep -Fq -- '--metallb-config /tmp/nico-metallb-rendered.yaml </dev/null' \
+grep -Fq '/tmp/nico-metallb-rendered.yaml' \
   "$nico_dir/provision.sh"
-grep -Fq -- '--core-values /tmp/nico-core-values.yaml' "$nico_dir/provision.sh"
+grep -Fq -- '--core-values "$core_values"' \
+  "$nico_dir/install-prerequisites.sh"
 grep -Fq 'systemctl enable vm-nico-vault-unseal.service' "$nico_dir/provision.sh"
 grep -Fq '/usr/local/libexec/vm-nico-prepare-certificate-refresh' \
   "$nico_dir/provision.sh"
@@ -281,7 +357,9 @@ grep -Fq 'test -s /usr/share/nico/forge-scout' \
   "$lab_dir/provision.sh"
 grep -Fq 'cp -a "$source_dir/pxe" /usr/share/nico-local/source/pxe' \
   "$lab_dir/provision.sh"
-grep -Fq '/usr/share/nico/boot-artifacts/x86_64/$artifact' \
+grep -Fq 'if [[ "$include_x86_pxe" == true ]]; then' \
+  "$lab_dir/provision.sh"
+grep -Fq 'test ! -e /usr/share/nico/boot-artifacts/x86_64' \
   "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/build.sh' "$lab_dir/provision.sh"
 grep -Fq '/usr/local/libexec/nico-bmc-mock/image-reference.sh localhost:32000/nico' \
@@ -306,7 +384,7 @@ grep -Fq 'artifact_image=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/n
   "$lab_dir/publish-dpu-image.sh"
 grep -Fq 'PXE_ARTIFACT_IMAGE=${NICO_LOCAL_PXE_ARTIFACT_IMAGE:-localhost:32000/nico/nvmetal-carbide:nico-local-pxe-artifacts}' \
   "$lab_dir/attach-nico.sh"
-grep -Fq 'cp -a /x86_64/.' \
+grep -Fq 'host_arch=${NICO_LOCAL_HOST_ARCH:?}' \
   "$lab_dir/k8s/pxe-patch.json"
 jq -e '
   .spec.template.spec as $pod |
@@ -314,6 +392,7 @@ jq -e '
   ($pod.containers[] | select(.name == "nico-local-tftp")) as $tftp |
   ($tftp.command == ["/usr/local/bin/nico-local-tftpd", "-root", "/tftp"]) and
   any($init.volumeMounts[]; .name == "nico-local-tftp-root" and .mountPath == "/tftp") and
+  any($init.env[]; .name == "NICO_LOCAL_HOST_ARCH") and
   any($tftp.volumeMounts[]; .name == "nico-local-tftp-root" and .mountPath == "/tftp" and .readOnly == true) and
   any($tftp.volumeMounts[]; .name == "nico-local-tftp-no-service-account" and .mountPath == "/var/run/secrets/kubernetes.io/serviceaccount" and .readOnly == true) and
   any($pod.volumes[]; .name == "nico-local-tftp-root" and has("emptyDir")) and
@@ -341,6 +420,8 @@ if rg_matches -n 'git clone|images-core|REST_IMAGES=|helm-prereqs/setup.sh|build
   exit 1
 fi
 grep -Fq 'NICO_CONFIGURE_RUNTIME=false' \
+  "$lab_recipe"
+grep -Fq 'NICO_LOCAL_HOST_ARCH=${var.nico_control_plane_arch}' \
   "$lab_recipe"
 if grep -Fq 'nico_dpu_image' "$lab_recipe"; then
   printf 'NICo-local control-plane image still accepts a site DPU payload\n' >&2
@@ -545,6 +626,8 @@ grep -Fq 'ExecStart=/usr/local/libexec/vm-nico-configure-runtime' \
 grep -Fq 'systemctl enable vm-nico-configure-runtime.service' \
   "$nico_dir/provision.sh"
 grep -Fq '"$configure_topology"' "$nico_dir/first-boot.sh"
+grep -Fq 'serial_device=${VM_NICO_SERIAL_DEVICE:-/dev/console}' \
+  "$nico_dir/first-boot.sh"
 for image_file in "$nico_recipe" "$lab_recipe"; do
   grep -Fq "ip -d link show dev nico-vm-admin | grep -q ' bridge '" \
     "$image_file"
@@ -552,14 +635,23 @@ for image_file in "$nico_recipe" "$lab_recipe"; do
     "$image_file"
 done
 
-for image_file in "$deps_recipe" "$images_recipe" "$nico_recipe" "$lab_recipe"; do
+for image_file in \
+  "$deps_recipe" "$deps_arm64_recipe" \
+  "$images_recipe" "$images_arm64_recipe" \
+  "$nico_recipe" "$nico_arm64_recipe" "$lab_recipe"; do
   grep -Fq 'disk_discard         = "unmap"' "$image_file"
   grep -Fq 'disk_detect_zeroes   = "unmap"' "$image_file"
-  grep -Fq 'cpu_model            = "max"' "$image_file"
+done
+for image_file in "$deps_recipe" "$images_recipe" "$nico_recipe" "$lab_recipe"; do
+  grep -Fq 'cpu_model            = "host"' "$image_file"
+done
+for image_file in "$deps_arm64_recipe" "$images_arm64_recipe" "$nico_arm64_recipe"; do
+  grep -Fq 'cpu_model            = var.vm_cpu_model' "$image_file"
+  grep -Fq 'qemu_binary          = "qemu-system-aarch64"' "$image_file"
 done
 
 grep -Fq 'image: nico-local/control-plane:latest' "$example_dir/vm.yaml"
-grep -Fq 'image: library/nico:latest' "$example_dir/nico-bootstrap.vm.yaml"
+grep -Fq 'image: library/nico-amd64:latest' "$example_dir/nico-bootstrap.vm.yaml"
 grep -Fq 'image: nico-local/dpu' "$example_dir/vm.yaml"
 grep -Fq 'image: nico-local/bmc' "$example_dir/vm.yaml"
 test "$(grep -Fc 'image: nico-local/host' "$example_dir/vm.yaml")" -eq 3
@@ -634,6 +726,10 @@ grep -Fq 'library/nico-images' "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_nico_version="$nico_version" \' "$example_dir/prepare.sh"
 grep -Fq 'PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \' \
   "$example_dir/prepare.sh"
+grep -Fq 'PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \' \
+  "$example_dir/prepare.sh"
+grep -Fq 'PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \' \
+  "$example_dir/prepare.sh"
 grep -Fq 'default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT' "$example_dir/prepare.sh"
 grep -Fq 'library/nico' "$example_dir/prepare.sh"
 grep -Fq '"$VM_BIN" setup' "$example_dir/prepare.sh"
@@ -699,8 +795,41 @@ grep -Fq '"$context_dir/usr/local/bin/nico-local-tftpd"' \
   "$lab_dir/build-pxe-artifacts.sh"
 grep -Fq '"$context_dir/x86_64/$artifact"' \
   "$lab_dir/build-pxe-artifacts.sh"
-grep -Fq '/forge-boot-artifacts/blobs/internal/x86_64/$artifact' \
+grep -Fq 'if [ "$NICO_LOCAL_HOST_ARCH" = x86_64 ]; then' \
   "$example_dir/verify.sh"
+grep -Fq 'test ! -e /forge-boot-artifacts/blobs/internal/x86_64' \
+  "$example_dir/verify.sh"
+grep -Fq -- '--architecture "$image_arch"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq -- '--tools-tree=' "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'kmod' "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'openssl' "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq 'systemd-ukify' "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq -- '--profile scout-oss-aarch64' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq -- '--profile scout-loader-aarch64' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$work_dir/scout-output/loader.efi"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+grep -Fq '"$work_dir/scout-output/scout.squashfs"' \
+  "$lab_dir/build-pxe-artifacts.sh"
+if grep -Fq '"$work_dir/qcow-output/qcow-imager.efi" \' \
+    "$lab_dir/build-pxe-artifacts.sh" &&
+   grep -A1 -F '"$work_dir/qcow-output/qcow-imager.efi" \' \
+     "$lab_dir/build-pxe-artifacts.sh" |
+     grep -Fq '"$context_dir/aarch64/scout.efi"'; then
+  printf 'NICo-local ARM Scout must not alias the qcow imager\n' >&2
+  exit 1
+fi
+grep -Fq 'for artifact in ipxe.efi qcow-imager.efi scout.efi scout.squashfs' \
+  "$lab_dir/k8s/pxe-patch.json"
+grep -Fq 'PXE_TFTP_ARM_BOOT_FILE = b"aarch64/ipxe.efi"' \
+  "$lab_dir/k8s/dhcp-relay.yaml"
+grep -Fq 'PXE_TFTP_DPU_BOOT_FILE = b"aarch64/qcow-imager.efi"' \
+  "$lab_dir/k8s/dhcp-relay.yaml"
+grep -Fq 'aarch64/ipxe.efi}' "$lab_dir/attach-nico.sh"
+grep -Fq 'value: http://192.168.50.201:8080/public/blobs/internal/aarch64/qcow-imager.efi' \
+  "$example_dir/vm.yaml"
 if grep -Fq '"$context_dir/nico-local-tftpd"' \
     "$lab_dir/build-pxe-artifacts.sh"; then
   printf 'NICo-local TFTP binary is not installed at its pod command path\n' >&2
@@ -786,6 +915,7 @@ wanted_assignments = {
     "BLANK_DPU_CLIENT_MACS",
     "PXE_TFTP_X86_BOOT_FILE",
     "PXE_TFTP_ARM_BOOT_FILE",
+    "PXE_TFTP_DPU_BOOT_FILE",
     "UEFI_HTTP_CLIENT_CLASS",
     "UEFI_HTTP_ARCHITECTURE",
     "HOST_ARCH",
@@ -887,9 +1017,9 @@ assert option_value(host_reply, 67) == b"x86_64/ipxe.efi"
 arm_host_reply, boot_file = add_bootstrap(
     reply(), host_mac, b"PXEClient:Arch:00011", b"\x00\x0b"
 )
-assert boot_file == b"aarch64/scout.efi"
+assert boot_file == b"aarch64/ipxe.efi"
 assert bytes(arm_host_reply[20:24]) == bytes((192, 168, 49, 231))
-assert option_value(arm_host_reply, 67) == b"aarch64/scout.efi"
+assert option_value(arm_host_reply, 67) == b"aarch64/ipxe.efi"
 
 unchanged = reply()
 actual, boot_file = add_bootstrap(unchanged, host_mac, b"HTTPClient")
@@ -898,10 +1028,10 @@ assert actual == unchanged and boot_file is None
 dpu_reply, boot_file = add_bootstrap(
     reply(), bytes.fromhex("020000010003"), b"PXEClient:Arch:00011"
 )
-assert boot_file == b"aarch64/scout.efi"
+assert boot_file == b"aarch64/qcow-imager.efi"
 assert bytes(dpu_reply[20:24]) == bytes((192, 168, 50, 231))
 assert option_value(dpu_reply, 66) == b"192.168.50.231"
-assert option_value(dpu_reply, 67) == b"aarch64/scout.efi"
+assert option_value(dpu_reply, 67) == b"aarch64/qcow-imager.efi"
 PY
 grep -Fq 'verify-power-control.sh" 1 dpu' "$example_dir/test.sh"
 grep -Fq 'verify-firmware.sh"' "$example_dir/test.sh"
@@ -1121,7 +1251,8 @@ python3 "$nico_dir/prepare-core-values.py" \
   "$test_dir/testdata/nico-core-blank.yaml" \
   "$values_test_dir/nico-core.yaml" \
   registry.example.test/nico \
-  test-tag
+  test-tag \
+  arm64
 for expected in \
   'imagePullSecrets: []' \
   'hostname: "nico-api.nico-local.test"' \
@@ -1136,6 +1267,7 @@ for expected in \
   'forward-addr: 9.9.9.9' \
   'repository: "registry.example.test/nico/nico-unbound"' \
   'tag: "test-tag"' \
+  'hookLibraryPath: "/usr/lib/aarch64-linux-gnu/kea/hooks/libdhcp.so"' \
   'addresses: ["172.20.49.203", "172.20.49.204", "172.20.49.205"]'; do
   grep -Fq "$expected" "$values_test_dir/nico-core.yaml"
 done
@@ -1167,6 +1299,47 @@ printf '%s\n' \
 printf '%s\n' registry.example.test/nico \
   >"$topology_test_dir/image-registry"
 printf '%s\n' test-tag >"$topology_test_dir/image-tag"
+
+prerequisite_test_dir=$values_test_dir/prerequisite-retry
+mkdir -p "$prerequisite_test_dir"
+touch \
+  "$prerequisite_test_dir/nico-core-values.yaml" \
+  "$prerequisite_test_dir/metallb-config.yaml"
+cat >"$prerequisite_test_dir/setup.sh" <<'SCRIPT'
+#!/bin/sh
+set -eu
+attempt=0
+if [ -f "$VM_NICO_PREREQUISITE_TEST_ATTEMPT_FILE" ]; then
+  read -r attempt <"$VM_NICO_PREREQUISITE_TEST_ATTEMPT_FILE"
+fi
+attempt=$((attempt + 1))
+printf '%s\n' "$attempt" >"$VM_NICO_PREREQUISITE_TEST_ATTEMPT_FILE"
+printf '%s\n' "$*" >>"$VM_NICO_PREREQUISITE_TEST_LOG"
+[ "$attempt" -ge "$VM_NICO_PREREQUISITE_TEST_SUCCEED_ON_ATTEMPT" ]
+SCRIPT
+chmod +x "$prerequisite_test_dir/setup.sh"
+VM_NICO_PREREQUISITE_TEST_ATTEMPT_FILE="$prerequisite_test_dir/attempt" \
+VM_NICO_PREREQUISITE_TEST_LOG="$prerequisite_test_dir/setup.log" \
+VM_NICO_PREREQUISITE_TEST_SUCCEED_ON_ATTEMPT=2 \
+VM_NICO_PREREQUISITE_SETUP_ATTEMPTS=3 \
+VM_NICO_PREREQUISITE_SETUP_RETRY_SECONDS=0 \
+  bash "$nico_dir/install-prerequisites.sh" \
+  "$prerequisite_test_dir/setup.sh" \
+  "$prerequisite_test_dir/nico-core-values.yaml" \
+  "$prerequisite_test_dir/metallb-config.yaml" \
+  2>"$prerequisite_test_dir/install.stderr"
+test "$(cat "$prerequisite_test_dir/attempt")" = 2
+[[ $(wc -l <"$prerequisite_test_dir/setup.log") -eq 2 ]]
+grep -Fq -- \
+  '-y --skip-dpf --core-values' \
+  "$prerequisite_test_dir/setup.log"
+grep -Fq -- \
+  '--metallb-config' \
+  "$prerequisite_test_dir/setup.log"
+grep -Fq \
+  'warning: NICo prerequisite setup failed (attempt 1/3); retrying in 0s' \
+  "$prerequisite_test_dir/install.stderr"
+
 cat >"$topology_test_dir/microk8s" <<'SCRIPT'
 #!/bin/sh
 set -eu
@@ -1197,6 +1370,7 @@ VM_NICO_SOURCE_DIR="$topology_test_dir/source" \
 VM_NICO_TOPOLOGY_RUNTIME_DIR="$topology_test_dir/runtime" \
 VM_NICO_IMAGE_REGISTRY_FILE="$topology_test_dir/image-registry" \
 VM_NICO_IMAGE_TAG_FILE="$topology_test_dir/image-tag" \
+VM_NICO_CONTROL_PLANE_ARCHITECTURE=arm64 \
 VM_NICO_TOPOLOGY_TEST_LOG="$topology_test_dir/microk8s.log" \
 VM_NICO_TOPOLOGY_HELM_ATTEMPT_FILE="$topology_test_dir/helm-attempt" \
 VM_NICO_TOPOLOGY_HELM_SUCCEED_ON_ATTEMPT=2 \
@@ -1207,6 +1381,8 @@ VM_NICO_HELM_UPGRADE_RETRY_SECONDS=0 \
 grep -Fq 'prefix = "172.30.49.0/24"' \
   "$topology_test_dir/runtime/nico-core-values.yaml"
 grep -Fq 'gateway = "172.30.49.1"' \
+  "$topology_test_dir/runtime/nico-core-values.yaml"
+grep -Fq 'hookLibraryPath: "/usr/lib/aarch64-linux-gnu/kea/hooks/libdhcp.so"' \
   "$topology_test_dir/runtime/nico-core-values.yaml"
 grep -Fq '192.168.49.200-192.168.49.220' \
   "$topology_test_dir/runtime/metallb-config.yaml"
@@ -1246,15 +1422,22 @@ fi
 
 cp "$test_dir/testdata/vault-production.yaml" "$values_test_dir/vault.yaml"
 cp "$test_dir/testdata/prereqs-production.yaml" "$values_test_dir/prereqs.yaml"
+cp "$test_dir/testdata/postgres-operator-production.yaml" \
+  "$values_test_dir/postgres-operator.yaml"
 cp "$test_dir/testdata/unseal-production.sh" "$values_test_dir/unseal-vault.sh"
 cp "$test_dir/testdata/preflight-production.sh" "$values_test_dir/preflight.sh"
 python3 "$nico_dir/prepare-prereqs-values.py" \
   "$values_test_dir/vault.yaml" "$values_test_dir/prereqs.yaml" \
-  "$values_test_dir/unseal-vault.sh" "$values_test_dir/preflight.sh"
+  "$values_test_dir/unseal-vault.sh" "$values_test_dir/preflight.sh" \
+  "$values_test_dir/postgres-operator.yaml"
 grep -Fq 'replicas: 1' "$values_test_dir/vault.yaml"
 grep -Fq 'min_quorum                    = 1' "$values_test_dir/vault.yaml"
 grep -Fq 'instances: 1' "$values_test_dir/prereqs.yaml"
 grep -Fq 'synchronousMode: false' "$values_test_dir/prereqs.yaml"
+grep -Fq 'registry: ghcr.io' "$values_test_dir/postgres-operator.yaml"
+grep -Fq 'repository: zalando/postgres-operator' \
+  "$values_test_dir/postgres-operator.yaml"
+grep -Fq 'tag: v1.11.0' "$values_test_dir/postgres-operator.yaml"
 grep -Fq 'for POD in vault-0; do' "$values_test_dir/unseal-vault.sh"
 grep -Fq 'for ATTEMPT in $(seq 1 "${VAULT_POD_IP_ATTEMPTS:-36}"); do' \
   "$values_test_dir/unseal-vault.sh"
