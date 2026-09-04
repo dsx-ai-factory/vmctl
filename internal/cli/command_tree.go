@@ -348,6 +348,7 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 		c.localProcessActions(commandLeaf("daemon", "run the user runtime daemon", "", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.daemon(ctx, command.Args().Slice(), command.Bool("command-only"))
 		}, boolOption("command-only", "serve local vm commands without the guest BMC power listener"))),
+		c.localActions(c.stateCommand()),
 		c.daemonActions(c.createCommand()),
 		c.daemonActions(commandLeaf("ps", "list machines", "", func(ctx context.Context, command *urfavecli.Command) int {
 			return c.list(ctx, command)

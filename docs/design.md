@@ -25,10 +25,16 @@ SPDX-License-Identifier: Apache-2.0
 - Durable state is owned by `vm`; callers do not edit it directly.
 - `vm --state-dir <path> <command>` overrides the persistent state directory
   for that invocation. Otherwise the nearest ancestor `.vm.cfg` may set a
-  project-relative `state-dir`; `VM_STATE_DIR` and then the platform user
-  configuration directory provide the remaining fallbacks. Project config is
-  strict YAML and unknown global settings fail closed. See
+  project-relative `state-dir`; `VM_STATE_DIR`, the daemon-registry default
+  selected by `vm state default`, and then the platform user configuration
+  directory provide the remaining fallbacks. Project config is strict YAML and
+  unknown global settings fail closed. See
   [project-config.md](project-config.md).
+- `vm state rm <id>` is an ID-only destructive registry operation. The daemon
+  serializes it against command and BMC access, rejects live or transitional
+  machine or network runtime state, unsafe directory shapes, and either
+  canonical global directory. It deletes eligible state contents and removes
+  the registration only after deletion succeeds.
 - Durable state lives in the internal SQLite database `state.db`. Ordered
   Goose SQL migrations are embedded in the binary and applied transactionally
   when the store opens. An existing older schema receives a verified,

@@ -4,7 +4,9 @@
 package vmd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,6 +18,8 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
+
+var errTestStateRemoval = errors.New("state removal failed")
 
 func TestFileStateRegistryPersistsSortedOwnerOnlyDirectories(t *testing.T) {
 	root := t.TempDir()
@@ -141,5 +145,266 @@ func TestFileStateRegistrySerializesConcurrentRegistrations(t *testing.T) {
 	}
 	if !reflect.DeepEqual(directories, want) {
 		t.Fatalf("directories = %#v, want %#v", directories, want)
+	}
+}
+
+func TestFileStateRegistryListsAndSelectsDefaultByNameIDAndPath(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config", "vm", "daemon-state-dirs.json")
+	registry := &FileStateRegistry{Path: path}
+	alpha := filepath.Join(root, "alpha")
+	beta := filepath.Join(root, "beta")
+	for _, directory := range []string{beta, alpha} {
+		if err := registry.Register(t.Context(), directory, vmdconfig.Default()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	states, err := registry.States()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(states) != 2 || states[0].Name != "alpha" || states[0].Directory != alpha || states[0].Default || states[1].Name != "beta" || states[1].Directory != beta || states[1].Default {
+		t.Fatalf("states = %#v", states)
+	}
+	if states[0].ID == "" || states[0].ID == states[1].ID {
+		t.Fatalf("state IDs = %q, %q", states[0].ID, states[1].ID)
+	}
+
+	selected, err := registry.SetDefault(t.Context(), "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Directory != beta || !selected.Default {
+		t.Fatalf("selected state = %#v", selected)
+	}
+	reloaded := &FileStateRegistry{Path: path}
+	defaultDirectory, ok, err := reloaded.DefaultDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || defaultDirectory != beta {
+		t.Fatalf("default directory = %q, %t; want %q, true", defaultDirectory, ok, beta)
+	}
+	updatedConfig := vmdconfig.Default()
+	updatedConfig.PowerRequestTimeout = 17 * time.Minute
+	if err := reloaded.Register(t.Context(), beta, updatedConfig); err != nil {
+		t.Fatal(err)
+	}
+	defaultDirectory, ok, err = reloaded.DefaultDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || defaultDirectory != beta {
+		t.Fatalf("default after registration update = %q, %t; want %q, true", defaultDirectory, ok, beta)
+	}
+
+	selected, err = reloaded.SetDefault(t.Context(), states[0].ID[:12])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Directory != alpha {
+		t.Fatalf("state selected by ID = %#v, want %q", selected, alpha)
+	}
+	selected, err = reloaded.SetDefault(t.Context(), beta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Directory != beta {
+		t.Fatalf("state selected by path = %#v, want %q", selected, beta)
+	}
+
+	stable, err := reloaded.States()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stable[0].ID != states[0].ID || stable[1].ID != states[1].ID {
+		t.Fatalf("reloaded state IDs = %q, %q; want %q, %q", stable[0].ID, stable[1].ID, states[0].ID, states[1].ID)
+	}
+}
+
+func TestFileStateRegistryRejectsAmbiguousDefaultName(t *testing.T) {
+	root := t.TempDir()
+	registry := &FileStateRegistry{Path: filepath.Join(root, "daemon-state-dirs.json")}
+	for _, directory := range []string{filepath.Join(root, "one", "state"), filepath.Join(root, "two", "state")} {
+		if err := registry.Register(t.Context(), directory, vmdconfig.Default()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := registry.SetDefault(t.Context(), "state")
+	if err == nil {
+		t.Fatal("SetDefault() error = nil, want ambiguous state name")
+	}
+	states, statesErr := registry.States()
+	if statesErr != nil {
+		t.Fatal(statesErr)
+	}
+	want := "daemon state directory reference is ambiguous\n" +
+		"  requested state: state\n" +
+		"  matches:\n" +
+		fmt.Sprintf("    %.12s  %s\n", states[0].ID, states[0].Directory) +
+		fmt.Sprintf("    %.12s  %s\n", states[1].ID, states[1].Directory) +
+		"  hint: use the complete path or a longer state ID prefix"
+	if err.Error() != want {
+		t.Fatalf("SetDefault() error = %q, want %q", err, want)
+	}
+
+	_, err = registry.SetDefault(t.Context(), "missing")
+	if err == nil {
+		t.Fatal("SetDefault() error = nil, want missing state")
+	}
+	want = "daemon state directory is not registered\n" +
+		"  requested state: missing\n" +
+		"  hint: run 'vm state list' to see registered state directories"
+	if err.Error() != want {
+		t.Fatalf("SetDefault() missing error = %q, want %q", err, want)
+	}
+}
+
+func TestFileStateRegistryRemovesByIDAndClearsDefault(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "config", "vm", "daemon-state-dirs.json")
+	registry := &FileStateRegistry{Path: path}
+	alpha := filepath.Join(root, "alpha")
+	beta := filepath.Join(root, "beta")
+	config := vmdconfig.Default()
+	config.PowerRequestTimeout = 29 * time.Minute
+	if err := registry.Register(t.Context(), alpha, vmdconfig.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Register(t.Context(), beta, config); err != nil {
+		t.Fatal(err)
+	}
+	states, err := registry.States()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.SetDefault(t.Context(), states[1].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	called := false
+	removed, err := registry.Remove(t.Context(), states[1].ID[:12], func(_ context.Context, directory string, received vmdconfig.VMDConfig, registryPath string) error {
+		called = true
+		if directory != beta || received != config || registryPath != path {
+			t.Fatalf("removal input = %q, %#v, %q", directory, received, registryPath)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !called || removed.Directory != beta {
+		t.Fatalf("removal called = %t, removed = %#v", called, removed)
+	}
+	remaining, err := registry.States()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].Directory != alpha || remaining[0].Default {
+		t.Fatalf("remaining states = %#v", remaining)
+	}
+	if directory, ok, err := registry.DefaultDirectory(); err != nil || ok || directory != "" {
+		t.Fatalf("default after removal = %q, %t, %v", directory, ok, err)
+	}
+}
+
+func TestFileStateRegistryRemovalFailurePreservesRegistration(t *testing.T) {
+	root := t.TempDir()
+	registry := &FileStateRegistry{Path: filepath.Join(root, "daemon-state-dirs.json")}
+	directory := filepath.Join(root, "state")
+	if err := registry.Register(t.Context(), directory, vmdconfig.Default()); err != nil {
+		t.Fatal(err)
+	}
+	states, err := registry.States()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.SetDefault(t.Context(), states[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = registry.Remove(t.Context(), states[0].ID, func(context.Context, string, vmdconfig.VMDConfig, string) error {
+		return errTestStateRemoval
+	})
+	if !errors.Is(err, errTestStateRemoval) {
+		t.Fatalf("Remove() error = %v, want test removal failure", err)
+	}
+	remaining, statesErr := registry.States()
+	if statesErr != nil {
+		t.Fatal(statesErr)
+	}
+	if len(remaining) != 1 || remaining[0].Directory != directory || !remaining[0].Default {
+		t.Fatalf("states after failed removal = %#v", remaining)
+	}
+}
+
+func TestFileStateRegistryCanceledRemovalPreservesRegistration(t *testing.T) {
+	root := t.TempDir()
+	registry := &FileStateRegistry{Path: filepath.Join(root, "daemon-state-dirs.json")}
+	directory := filepath.Join(root, "state")
+	if err := registry.Register(t.Context(), directory, vmdconfig.Default()); err != nil {
+		t.Fatal(err)
+	}
+	states, err := registry.States()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = registry.Remove(ctx, states[0].ID, func(context.Context, string, vmdconfig.VMDConfig, string) error {
+		t.Fatal("removal callback called after cancellation")
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Remove() error = %v, want context cancellation", err)
+	}
+	remaining, statesErr := registry.States()
+	if statesErr != nil {
+		t.Fatal(statesErr)
+	}
+	if len(remaining) != 1 || remaining[0].Directory != directory {
+		t.Fatalf("states after canceled removal = %#v", remaining)
+	}
+}
+
+func TestFileStateRegistryRemovalRequiresID(t *testing.T) {
+	root := t.TempDir()
+	registry := &FileStateRegistry{Path: filepath.Join(root, "daemon-state-dirs.json")}
+	directory := filepath.Join(root, "state")
+	if err := registry.Register(t.Context(), directory, vmdconfig.Default()); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	for _, target := range []string{"state", directory} {
+		_, err := registry.Remove(t.Context(), target, func(context.Context, string, vmdconfig.VMDConfig, string) error {
+			called = true
+			return nil
+		})
+		want := "daemon state ID is not registered\n" +
+			"  requested state ID: " + target + "\n" +
+			"  hint: run 'vm state list' and retry with a listed state ID"
+		if err == nil || err.Error() != want {
+			t.Fatalf("Remove(%q) error = %q, want %q", target, err, want)
+		}
+	}
+	if called {
+		t.Fatal("removal callback called for a non-ID target")
+	}
+}
+
+func TestResolveRegisteredStateIDRejectsAmbiguousPrefix(t *testing.T) {
+	states := []RegisteredState{
+		{ID: "abcdef01-0000-4000-8000-000000000000", Directory: "/state/alpha"},
+		{ID: "abcdef02-0000-4000-8000-000000000000", Directory: "/state/beta"},
+	}
+	_, err := resolveRegisteredStateID("abcdef", states)
+	want := "daemon state ID is ambiguous\n" +
+		"  requested state ID: abcdef\n" +
+		"  matches:\n" +
+		"    abcdef01-000  /state/alpha\n" +
+		"    abcdef02-000  /state/beta\n" +
+		"  hint: retry with a longer state ID prefix"
+	if err == nil || err.Error() != want {
+		t.Fatalf("resolveRegisteredStateID() error = %q, want %q", err, want)
 	}
 }

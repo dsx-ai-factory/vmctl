@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
@@ -112,6 +114,191 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not stop")
+	}
+}
+
+func TestDaemonManagesStateRegistryWithoutStartingWorker(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	registry := &FileStateRegistry{Path: filepath.Join(root, "config", "vm", "daemon-state-dirs.json")}
+	alpha := filepath.Join(root, "alpha")
+	beta := filepath.Join(root, "beta")
+	for _, directory := range []string{beta, alpha} {
+		if err := registry.Register(t.Context(), directory, vmdconfig.Default()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serverContext, cancelServer := context.WithCancel(t.Context())
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid, Registry: registry,
+		StateRemoval: func(_ context.Context, directory string, _ vmdconfig.VMDConfig, registryPath string) error {
+			if directory != beta || registryPath != registry.Path {
+				t.Fatalf("state removal input = %q, %q", directory, registryPath)
+			}
+			return nil
+		},
+		Executable: func() (string, error) {
+			return "", errors.New("state management must not start a command worker")
+		},
+	}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.ServeCommands(serverContext) }()
+	waitForSocket(t, socketPath)
+
+	client := NewClient()
+	client.SocketPath = socketPath
+	states, err := client.States(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(states) != 2 || states[0].Directory != alpha || states[1].Directory != beta {
+		t.Fatalf("daemon states = %#v", states)
+	}
+	selected, err := client.SetDefaultState(t.Context(), states[1].ID[:12])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Directory != beta || !selected.Default {
+		t.Fatalf("daemon selected state = %#v", selected)
+	}
+	defaultDirectory, ok, err := registry.DefaultDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || defaultDirectory != beta {
+		t.Fatalf("persisted default = %q, %t; want %q, true", defaultDirectory, ok, beta)
+	}
+	removed, err := client.RemoveState(t.Context(), states[1].ID[:12])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed.Directory != beta {
+		t.Fatalf("daemon removed state = %#v", removed)
+	}
+	states, err = client.States(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(states) != 1 || states[0].Directory != alpha {
+		t.Fatalf("daemon states after removal = %#v", states)
+	}
+	if directory, ok, err := registry.DefaultDirectory(); err != nil || ok || directory != "" {
+		t.Fatalf("persisted default after removal = %q, %t, %v", directory, ok, err)
+	}
+
+	cancelServer()
+	select {
+	case err := <-serverDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not stop")
+	}
+}
+
+func TestDaemonWaitsForInFlightCommandBeforeRemovingState(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	startedPath := filepath.Join(root, "started")
+	releasePath := filepath.Join(root, "release")
+	worker := filepath.Join(root, "worker")
+	workerScript := "#!/bin/sh\n" +
+		"printf 'started\\n' > \"$VM_DAEMON_STARTED\"\n" +
+		"while [ ! -e \"$VM_DAEMON_RELEASE\" ]; do sleep 0.01; done\n"
+	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	registry := &FileStateRegistry{Path: filepath.Join(root, "config", "vm", "daemon-state-dirs.json")}
+	removalStarted := make(chan struct{})
+	serverContext, cancelServer := context.WithCancel(t.Context())
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid, Registry: registry,
+		Executable: func() (string, error) { return worker, nil },
+		StateRemoval: func(context.Context, string, vmdconfig.VMDConfig, string) error {
+			close(removalStarted)
+			return nil
+		},
+	}
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.ServeCommands(serverContext) }()
+	defer func() {
+		cancelServer()
+		select {
+		case err := <-serverDone:
+			if err != nil {
+				t.Errorf("server shutdown: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("server did not stop")
+		}
+	}()
+	waitForSocket(t, socketPath)
+
+	input := openTestStream(t, filepath.Join(root, "input"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	output := openTestStream(t, filepath.Join(root, "output"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	errorOutput := openTestStream(t, filepath.Join(root, "error"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	stateDirectory := filepath.Join(root, "state")
+	client := &Client{
+		SocketPath: socketPath, StateDirectory: stateDirectory,
+		Getwd: func() (string, error) { return root, nil },
+		Environ: func() []string {
+			return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_STARTED=" + startedPath, "VM_DAEMON_RELEASE=" + releasePath}
+		},
+	}
+	commandDone := make(chan error, 1)
+	go func() {
+		code, err := client.Execute(t.Context(), []string{"ps"}, input, output, errorOutput)
+		if err == nil && code != 0 {
+			err = fmt.Errorf("command exit code = %d", code)
+		}
+		commandDone <- err
+	}()
+	waitForFile(t, startedPath)
+	states, err := client.States(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(states) != 1 || states[0].Directory != stateDirectory {
+		t.Fatalf("registered states = %#v", states)
+	}
+	removeDone := make(chan error, 1)
+	go func() {
+		_, err := client.RemoveState(t.Context(), states[0].ID[:12])
+		removeDone <- err
+	}()
+	select {
+	case <-removalStarted:
+		t.Fatal("state removal started while a command worker was in flight")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := os.WriteFile(releasePath, []byte("release\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-commandDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("command did not finish")
+	}
+	select {
+	case err := <-removeDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("state removal did not finish after the command")
 	}
 }
 
@@ -478,6 +665,22 @@ func waitForSocket(t *testing.T, path string) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("socket %s was not created", path)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitForFile(t *testing.T, path string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return
+		} else if !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("file %s was not created", path)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

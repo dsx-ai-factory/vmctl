@@ -39,10 +39,20 @@ const legacyServiceUnitPrefix = serviceUnitHeader +
 	"Type=simple\n" +
 	"ExecStart="
 
+const legacyServiceUnitSuffix = " daemon\n" +
+	"Restart=on-failure\n" +
+	"RestartSec=1s\n" +
+	"UMask=0077\n" +
+	"KillMode=process\n\n" +
+	"[Install]\n" +
+	"WantedBy=default.target\n"
+
 const serviceUnitSuffix = " daemon\n" +
 	"Restart=on-failure\n" +
 	"RestartSec=1s\n" +
 	"UMask=0077\n" +
+	"StateDirectory=vm\n" +
+	"StateDirectoryMode=0700\n" +
 	"KillMode=process\n\n" +
 	"[Install]\n" +
 	"WantedBy=default.target\n"
@@ -248,14 +258,16 @@ func serviceUnit(executable string) (string, error) {
 func isManagedUnit(content []byte) bool {
 	unit := string(content)
 	unit = strings.TrimPrefix(unit, managedUnitMarker)
-	return isManagedUnitShape(unit, serviceUnitPrefix) || isManagedUnitShape(unit, legacyServiceUnitPrefix)
+	return isManagedUnitShape(unit, serviceUnitPrefix, serviceUnitSuffix) ||
+		isManagedUnitShape(unit, serviceUnitPrefix, legacyServiceUnitSuffix) ||
+		isManagedUnitShape(unit, legacyServiceUnitPrefix, legacyServiceUnitSuffix)
 }
 
-func isManagedUnitShape(unit, prefix string) bool {
-	if !strings.HasPrefix(unit, prefix) || !strings.HasSuffix(unit, serviceUnitSuffix) {
+func isManagedUnitShape(unit, prefix, suffix string) bool {
+	if !strings.HasPrefix(unit, prefix) || !strings.HasSuffix(unit, suffix) {
 		return false
 	}
-	quoted := strings.TrimSuffix(strings.TrimPrefix(unit, prefix), serviceUnitSuffix)
+	quoted := strings.TrimSuffix(strings.TrimPrefix(unit, prefix), suffix)
 	if quoted == "" || strings.ContainsAny(quoted, "\r\n") {
 		return false
 	}

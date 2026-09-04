@@ -40,6 +40,8 @@ type Server struct {
 	Startup      func(context.Context) ([]error, error)
 	Ready        func() error
 	Workers      *WorkerLedger
+	StateRemoval StateRemoval
+	stateMu      sync.RWMutex
 	warningMu    sync.Mutex
 }
 
@@ -220,6 +222,9 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 		}
 	}()
 	if servePower && s.Power != nil {
+		if power, ok := s.Power.(*PowerService); ok {
+			power.stateMu = &s.stateMu
+		}
 		powerResult = make(chan error, 1)
 		go func() {
 			powerErr := s.Power.Serve(powerCtx)
@@ -338,6 +343,20 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 	if err := validateRequest(received); err != nil {
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
 	}
+	if received.Operation != requestOperationCommand {
+		requestCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		disconnected := make(chan struct{})
+		go watchDisconnect(connection, cancel, disconnected)
+		managementErr := s.handleStateManagement(requestCtx, connection, received)
+		if deadlineErr := connection.SetReadDeadline(time.Now()); deadlineErr != nil {
+			return errors.Join(managementErr, fmt.Errorf("stop disconnect watcher: %w", deadlineErr))
+		}
+		<-disconnected
+		return managementErr
+	}
+	s.stateMu.RLock()
+	defer s.stateMu.RUnlock()
 	if s.Registry != nil {
 		if err := s.Registry.Register(ctx, received.StateDir, received.Configuration.Value); err != nil {
 			failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm command state directory could not be registered with the daemon", Fields: []diagnostic.Field{{Label: "state directory", Value: received.StateDir}}, Hint: "repair the user configuration directory, then run the command again", Cause: err}
@@ -425,6 +444,52 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 	return errors.Join(s.writeResponse(connection, result), warningErr)
 }
 
+func (s *Server) handleStateManagement(ctx context.Context, connection *net.UnixConn, received request) error {
+	if received.Operation == requestOperationStateRemove {
+		s.stateMu.Lock()
+		defer s.stateMu.Unlock()
+	} else {
+		s.stateMu.RLock()
+		defer s.stateMu.RUnlock()
+	}
+	registry, ok := s.Registry.(StateManagementRegistry)
+	if !ok {
+		err := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon state registry management is unavailable"}
+		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
+	}
+	var states []RegisteredState
+	var err error
+	switch received.Operation {
+	case requestOperationStateList:
+		states, err = registry.States()
+	case requestOperationStateDefault:
+		var selected RegisteredState
+		selected, err = registry.SetDefault(ctx, received.Target)
+		if err == nil {
+			states = []RegisteredState{selected}
+		}
+	case requestOperationStateRemove:
+		remove := s.StateRemoval
+		if remove == nil {
+			remove = RemoveRegisteredStateDirectory
+		}
+		var selected RegisteredState
+		selected, err = registry.Remove(ctx, received.Target, remove)
+		if err == nil {
+			states = []RegisteredState{selected}
+		}
+	default:
+		err = &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "operation is unsupported"}}}
+	}
+	if err != nil {
+		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
+	}
+	if states == nil {
+		states = []RegisteredState{}
+	}
+	return s.writeResponse(connection, response{Version: protocolVersion, States: states})
+}
+
 func watchDisconnect(connection *net.UnixConn, cancel context.CancelFunc, done chan<- struct{}) {
 	defer close(done)
 	var packet [1]byte
@@ -469,15 +534,23 @@ func readRequest(connection *net.UnixConn) (request, []*os.File, error) {
 	for index, descriptor := range rights {
 		files = append(files, os.NewFile(uintptr(descriptor), fmt.Sprintf("vm-daemon-stream-%d", index)))
 	}
-	if len(files) != 3 {
-		if closeErr := closeFiles(files); closeErr != nil {
-			return request{}, nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon request stream cleanup failed", Cause: closeErr}
-		}
-		return request{}, nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "expected streams", Value: "standard input, standard output, and standard error"}}}
-	}
 	var decoded request
 	if err := json.Unmarshal(packet[:count], &decoded); err != nil {
 		return request{}, files, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "request was not valid JSON"}}, Cause: err}
+	}
+	expectedFiles := 0
+	if decoded.Operation == requestOperationCommand {
+		expectedFiles = 3
+	}
+	if len(files) != expectedFiles {
+		if closeErr := closeFiles(files); closeErr != nil {
+			return request{}, nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon request stream cleanup failed", Cause: closeErr}
+		}
+		expected := "no streams"
+		if expectedFiles == 3 {
+			expected = "standard input, standard output, and standard error"
+		}
+		return request{}, nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "expected streams", Value: expected}}}
 	}
 	return decoded, files, nil
 }
@@ -532,6 +605,26 @@ func retainCleanup(primary, cleanup error) error {
 func validateRequest(received request) error {
 	if received.Version != protocolVersion {
 		return &diagnostic.Error{Code: diagnostic.CodeConflict, Summary: "vm daemon protocol version does not match", Hint: "restart vm-daemon.service so it uses the same vm executable"}
+	}
+	switch received.Operation {
+	case requestOperationStateList:
+		if received.Target != "" {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "state list target must be empty"}}}
+		}
+		return nil
+	case requestOperationStateDefault:
+		if strings.TrimSpace(received.Target) == "" {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "default state target is required"}}}
+		}
+		return nil
+	case requestOperationStateRemove:
+		if strings.TrimSpace(received.Target) == "" {
+			return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "state removal ID is required"}}}
+		}
+		return nil
+	case requestOperationCommand:
+	default:
+		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request violated the protocol", Fields: []diagnostic.Field{{Label: "reason", Value: "operation is unsupported"}}}
 	}
 	if err := received.Configuration.validate(); err != nil {
 		return err
