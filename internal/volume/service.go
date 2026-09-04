@@ -53,7 +53,8 @@ func (s Service) Ensure(ctx context.Context, requested domain.Volume) (domain.Vo
 	if s.Store == nil {
 		return domain.Volume{}, invalidOperation("volume store is unavailable")
 	}
-	if requested.ID == "" || requested.Name == "" || requested.SizeBytes <= 0 || requested.Phase != domain.VolumeCreating {
+	if requested.ID == "" || requested.Name == "" || requested.SizeBytes <= 0 ||
+		(requested.Phase != domain.VolumeCreating && requested.Phase != domain.VolumeReady) {
 		return domain.Volume{}, invalidOperation("volume creation request is incomplete")
 	}
 	expectedPath, err := Path(s.Store.Dir(), requested.ID)
@@ -69,6 +70,9 @@ func (s Service) Ensure(ctx context.Context, requested domain.Volume) (domain.Vo
 
 	volume, err := s.Store.ResolveVolume(ctx, requested.Name)
 	if errors.Is(err, identifier.ErrNotFound) {
+		if requested.Phase != domain.VolumeCreating {
+			return domain.Volume{}, invalidOperation("saved volume is unavailable")
+		}
 		if err := s.Store.AddVolume(ctx, requested); err != nil {
 			return domain.Volume{}, err
 		}

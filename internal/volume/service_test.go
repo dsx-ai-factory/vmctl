@@ -57,6 +57,30 @@ func TestEnsureCreatesSparseUnformattedBlockFile(t *testing.T) {
 	}
 }
 
+func TestEnsureAcceptsReadyVolumeForIntegrityValidation(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	service := NewService(store)
+	created, err := service.Ensure(t.Context(), domain.Volume{
+		ID: testVolumeID, Name: "demo/data", SizeBytes: 1 << 20,
+		Phase: domain.VolumeCreating, Stack: "demo", CreatedAt: time.Unix(1, 0).UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	validated, err := service.Ensure(t.Context(), created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if validated != created {
+		t.Fatalf("validated volume = %#v, want %#v", validated, created)
+	}
+}
+
 func TestDestroyRemovesDetachedVolumeAndExactStorage(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	t.Cleanup(func() {
