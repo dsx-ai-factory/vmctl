@@ -285,6 +285,18 @@ func (s transitionService) cleanupFailedPendingStart(ctx context.Context, machin
 			return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly running", primary, observeErr)
 		}
 		if !alive {
+			launchObserver, ok := s.Backend.(interface {
+				RuntimeLaunchPresent(context.Context, domain.Machine) (bool, error)
+			})
+			if ok {
+				launchPresent, launchErr := launchObserver.RuntimeLaunchPresent(cleanupCtx, pending)
+				if launchErr != nil {
+					return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "possibly launching", primary, launchErr)
+				}
+				if launchPresent {
+					return runtimeDisagreement(machine.Name, "start", "stopped with a prepared runtime", "launching", primary)
+				}
+			}
 			return s.finishPendingStartCleanup(cleanupCtx, machine, attachment, prepareNetwork, prepared, primary, nil)
 		}
 		identityObserver, ok := s.Backend.(interface {
