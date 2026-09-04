@@ -457,6 +457,310 @@ func TestForcedRestartSurvivesQueuedRuntimeReconciliationAcrossStores(t *testing
 	}
 }
 
+type delayedRestartLaunchBackend struct {
+	startEntered           chan struct{}
+	launchPresent          atomic.Bool
+	replacementAlive       atomic.Bool
+	replacementRuntime     domain.Runtime
+	publishPIDBeforeReturn bool
+	noProcessAfterCancel   bool
+	launchObservationError error
+	kills                  atomic.Int32
+}
+
+func newDelayedRestartLaunchBackend() *delayedRestartLaunchBackend {
+	return &delayedRestartLaunchBackend{
+		startEntered: make(chan struct{}),
+		replacementRuntime: domain.Runtime{
+			Generation: "replacement-generation", Phase: domain.RuntimeRunning,
+			PIDFile: "/runtime/replacement/qemu.pid", QMPPath: "/runtime/replacement/qmp.sock",
+			PID: 4242, ProcessStartTime: 73, HostBootID: "host-boot",
+			NICs: []domain.RuntimeNIC{{
+				AttachmentID: "replacement-attachment", Slot: 0, NetworkID: "replacement-network",
+				Tap: "vmtap-replacement", NamespacePID: 42, Phase: domain.RuntimeNICAttached,
+			}},
+		},
+	}
+}
+
+func (b *delayedRestartLaunchBackend) PrepareStart(context.Context, domain.Machine, domain.NetworkAttachment, backend.StartOptions) (*domain.Runtime, error) {
+	runtime := b.replacementRuntime
+	runtime.NICs = append([]domain.RuntimeNIC(nil), b.replacementRuntime.NICs...)
+	runtime.Phase = domain.RuntimePrepared
+	runtime.PID = 0
+	runtime.ProcessStartTime = 0
+	runtime.HostBootID = ""
+	runtime.NICs[0].Phase = domain.RuntimeNICPrepared
+	return &runtime, nil
+}
+
+func (b *delayedRestartLaunchBackend) Start(ctx context.Context, _ domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
+	close(b.startEntered)
+	<-ctx.Done()
+	if b.publishPIDBeforeReturn {
+		b.replacementAlive.Store(true)
+	} else if !b.noProcessAfterCancel {
+		b.launchPresent.Store(true)
+	}
+	return nil, ctx.Err()
+}
+
+func (*delayedRestartLaunchBackend) Stop(context.Context, domain.Machine) error { return nil }
+
+func (b *delayedRestartLaunchBackend) Kill(_ context.Context, machine domain.Machine) error {
+	b.kills.Add(1)
+	if machine.Runtime != nil && machine.Runtime.Generation == b.replacementRuntime.Generation {
+		b.launchPresent.Store(false)
+		b.replacementAlive.Store(false)
+	}
+	return nil
+}
+
+func (*delayedRestartLaunchBackend) Freeze(context.Context, domain.Machine) error { return nil }
+
+func (*delayedRestartLaunchBackend) Unfreeze(context.Context, domain.Machine) error { return nil }
+
+func (b *delayedRestartLaunchBackend) Alive(context.Context, domain.Machine) (bool, error) {
+	return b.replacementAlive.Load(), nil
+}
+
+func (b *delayedRestartLaunchBackend) RuntimeIdentity(context.Context, domain.Machine) (domain.ProcessIdentity, bool, error) {
+	if !b.replacementAlive.Load() {
+		return domain.ProcessIdentity{}, false, nil
+	}
+	return domain.ProcessIdentity{
+		PID: b.replacementRuntime.PID, StartTime: b.replacementRuntime.ProcessStartTime, HostBootID: b.replacementRuntime.HostBootID,
+	}, true, nil
+}
+
+func (b *delayedRestartLaunchBackend) RuntimeLaunchPresent(context.Context, domain.Machine) (bool, error) {
+	return b.launchPresent.Load(), b.launchObservationError
+}
+
+func (b *delayedRestartLaunchBackend) DiscoverRuntimes(context.Context, domain.Machine) ([]backend.RuntimeDiscovery, error) {
+	if !b.replacementAlive.Load() {
+		return nil, nil
+	}
+	return []backend.RuntimeDiscovery{{Runtime: b.replacementRuntime, Alive: true}}, nil
+}
+
+func (b *delayedRestartLaunchBackend) completeLaunch() {
+	b.launchPresent.Store(false)
+	b.replacementAlive.Store(true)
+}
+
+type delayedRestartNetwork struct {
+	mu       sync.Mutex
+	released []domain.NetworkAttachment
+}
+
+func (*delayedRestartNetwork) Prepare(context.Context, domain.Machine) (domain.NetworkAttachment, error) {
+	return domain.NetworkAttachment{NICs: []domain.NICAttachment{{
+		AttachmentID: "replacement-attachment", Slot: 0, NetworkID: "replacement-network",
+		Tap: "vmtap-replacement", NamespacePID: 42,
+	}}}, nil
+}
+
+func (n *delayedRestartNetwork) Release(_ context.Context, attachment domain.NetworkAttachment) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.released = append(n.released, attachment)
+	return nil
+}
+
+func (*delayedRestartNetwork) Destroy(context.Context, domain.Network) error { return nil }
+
+func (n *delayedRestartNetwork) releasedTap(tap string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, attachment := range n.released {
+		for _, nic := range attachment.NICs {
+			if nic.Tap == tap {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func runCanceledForcedRestart(t *testing.T, runtime *delayedRestartLaunchBackend) (*state.Store, *delayedRestartNetwork, error) {
+	t.Helper()
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{
+		ID: recoveryMachineID, Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			Generation: "original-generation", Phase: domain.RuntimeRunning,
+			PIDFile: "/runtime/original/qemu.pid", QMPPath: "/runtime/original/qmp.sock",
+			PID: 4141, ProcessStartTime: 72, HostBootID: "host-boot",
+			NICs: []domain.RuntimeNIC{{
+				AttachmentID: "original-attachment", Slot: 0, NetworkID: "original-network",
+				Tap: "vmtap-original", NamespacePID: 41, Phase: domain.RuntimeNICAttached,
+			}},
+		},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	network := &delayedRestartNetwork{}
+	service := NewMachineService(store, nil, runtime, network)
+	restartCtx, cancelRestart := context.WithCancel(t.Context())
+	restartDone := make(chan error, 1)
+	go func() {
+		_, err := service.Restart(restartCtx, machine.ID, true)
+		restartDone <- err
+	}()
+	select {
+	case <-runtime.startEntered:
+	case <-time.After(time.Second):
+		t.Fatal("forced restart did not begin launching the replacement QEMU runtime")
+	}
+	cancelRestart()
+	select {
+	case err := <-restartDone:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Restart() error = %v, want context cancellation at the BMC worker boundary", err)
+		}
+		return store, network, err
+	case <-time.After(time.Second):
+		t.Fatal("forced restart did not return after its BMC worker context was canceled")
+	}
+	return nil, nil, nil
+}
+
+func TestForcedRestartRecoveryRetainsPendingRuntimeUntilQEMUPublishesPID(t *testing.T) {
+	backend := newDelayedRestartLaunchBackend()
+	store, network, restartErr := runCanceledForcedRestart(t, backend)
+	wantRestartError := "machine runtime and saved state may disagree\n" +
+		"  machine: node\n" +
+		"  operation: start\n" +
+		"  saved state: stopped with a prepared runtime\n" +
+		"  possible runtime state: launching\n" +
+		"  hint: run 'vm inspect node' before retrying"
+	if restartErr.Error() != wantRestartError {
+		t.Errorf("Restart() error = %q, want %q", restartErr, wantRestartError)
+	}
+
+	pending, err := store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.State != domain.MachineStopped || pending.Runtime == nil ||
+		pending.Runtime.Generation != backend.replacementRuntime.Generation || pending.Runtime.Phase != domain.RuntimeLaunching {
+		t.Errorf("machine after canceled BMC restart = %#v, want stopped with the launching replacement runtime retained", pending)
+	}
+	if network.releasedTap("vmtap-replacement") {
+		t.Error("canceled BMC restart released replacement TAP while the matching QEMU launch was still present")
+	}
+
+	backend.completeLaunch()
+	if err := reconcile.New(store, network, backend).Reconcile(t.Context()); err != nil {
+		t.Fatalf("reconcile after delayed QEMU PID publication: %v", err)
+	}
+	recovered, err := store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.State != domain.MachineStopped || recovered.Runtime != nil {
+		t.Fatalf("machine after recovery = %#v, want stopped without a pending runtime", recovered)
+	}
+	if backend.replacementAlive.Load() {
+		t.Fatal("replacement QEMU runtime remained alive after pending-runtime recovery")
+	}
+	if !network.releasedTap("vmtap-replacement") {
+		t.Fatal("pending-runtime recovery did not release replacement TAP after stopping QEMU")
+	}
+	if err := reconcile.New(store, network, backend).Reconcile(t.Context()); err != nil {
+		t.Fatalf("repeat reconciliation after delayed QEMU cleanup: %v", err)
+	}
+}
+
+func TestForcedRestartRecoveryRetainsPendingRuntimeWhenLaunchInspectionFails(t *testing.T) {
+	backend := newDelayedRestartLaunchBackend()
+	observationError := errors.New("inspect replacement QEMU launch")
+	backend.launchObservationError = observationError
+	store, network, restartErr := runCanceledForcedRestart(t, backend)
+	if !errors.Is(restartErr, observationError) {
+		t.Errorf("Restart() error = %v, want launch-inspection failure", restartErr)
+	}
+	wantRestartError := "machine runtime and saved state may disagree\n" +
+		"  machine: node\n" +
+		"  operation: start\n" +
+		"  saved state: stopped with a prepared runtime\n" +
+		"  possible runtime state: possibly launching\n" +
+		"  hint: run 'vm inspect node' before retrying"
+	if restartErr.Error() != wantRestartError {
+		t.Errorf("Restart() error = %q, want %q", restartErr, wantRestartError)
+	}
+	pending, err := store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.State != domain.MachineStopped || pending.Runtime == nil || pending.Runtime.Generation != backend.replacementRuntime.Generation {
+		t.Errorf("machine after failed launch inspection = %#v, want stopped with the replacement runtime retained", pending)
+	}
+	if network.releasedTap("vmtap-replacement") {
+		t.Error("failed launch inspection released replacement TAP before QEMU state was known")
+	}
+
+	backend.launchObservationError = nil
+	backend.completeLaunch()
+	if err := reconcile.New(store, network, backend).Reconcile(t.Context()); err != nil {
+		t.Fatalf("reconcile after launch inspection recovered: %v", err)
+	}
+}
+
+func TestForcedRestartRecoveryCleansRuntimeWhosePIDAppearsAtCancellation(t *testing.T) {
+	backend := newDelayedRestartLaunchBackend()
+	backend.publishPIDBeforeReturn = true
+	store, network, _ := runCanceledForcedRestart(t, backend)
+	stopped, err := store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stopped.State != domain.MachineStopped || stopped.Runtime != nil {
+		t.Fatalf("machine after canceled restart with published replacement PID = %#v, want stopped without a runtime", stopped)
+	}
+	if backend.replacementAlive.Load() {
+		t.Fatal("replacement QEMU with a published PID survived failed-start cleanup")
+	}
+	if !network.releasedTap("vmtap-replacement") {
+		t.Fatal("failed-start cleanup did not release the stopped replacement runtime TAP")
+	}
+	if got := backend.kills.Load(); got != 2 {
+		t.Fatalf("QEMU kills = %d, want original and replacement runtimes stopped", got)
+	}
+	if err := reconcile.New(store, network, backend).Reconcile(t.Context()); err != nil {
+		t.Fatalf("reconcile after failed-start cleanup: %v", err)
+	}
+}
+
+func TestForcedRestartRecoveryCleansCanceledLaunchWithNoQEMURemaining(t *testing.T) {
+	backend := newDelayedRestartLaunchBackend()
+	backend.noProcessAfterCancel = true
+	store, network, _ := runCanceledForcedRestart(t, backend)
+	stopped, err := store.Resolve(t.Context(), recoveryMachineID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stopped.State != domain.MachineStopped || stopped.Runtime != nil {
+		t.Fatalf("machine after canceled launch without QEMU = %#v, want stopped without a runtime", stopped)
+	}
+	if !network.releasedTap("vmtap-replacement") {
+		t.Fatal("canceled launch without QEMU did not release its prepared TAP")
+	}
+	if got := backend.kills.Load(); got != 1 {
+		t.Fatalf("QEMU kills = %d, want only the original runtime stopped", got)
+	}
+	if err := reconcile.New(store, network, backend).Reconcile(t.Context()); err != nil {
+		t.Fatalf("reconcile after canceled launch without QEMU: %v", err)
+	}
+}
+
 type publicationRecoveryFixture struct {
 	startRecoveryFixture
 	publication domain.PortPublication
