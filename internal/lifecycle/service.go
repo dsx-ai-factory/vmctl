@@ -117,6 +117,11 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	err = s.phaseTimeout(ctx, launchCtx, machine.Name, "runtime launch", s.config().RuntimeLaunchTimeout, err)
 	if err != nil {
 		cancelLaunch(context.Canceled)
+		if change.operation == operationRestart {
+			// The pending locator and restart intent are the recovery record. Do
+			// not compensate an ambiguous replacement launch by killing it.
+			return domain.Machine{}, err
+		}
 		if pendingRuntime == nil {
 			return domain.Machine{}, s.releaseFailedStartNetwork(ctx, machine, attachment, change.prepareNetwork, err)
 		}
@@ -124,6 +129,9 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 	}
 	if pendingRuntime != nil && !runtimeMatchesPreparation(pendingRuntime, runtime) {
 		mismatch := invalidMachineOperation(transitionChange{operation: operationStart, target: transitionTarget{MachineID: machine.ID}})
+		if change.operation == operationRestart {
+			return domain.Machine{}, mismatch
+		}
 		return domain.Machine{}, s.cleanupFailedPendingStart(ctx, machine, attachment, change.prepareNetwork, pendingRuntime, runtime, mismatch)
 	}
 	runtime.StartedAt = s.now().UTC()
@@ -141,12 +149,25 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		current.PendingBootOnceNetwork = false
 		current.ReadinessObservation = nil
 		current.HealthObservation = nil
+		if change.operation == operationRestart {
+			if current.Restart == nil {
+				return stateRace("restart", current, "a durable restart intent")
+			}
+			current.Restart = nil
+		}
 		return nil
 	})
 	if err != nil {
 		observed, observeErr := s.Store.Resolve(ctx, machine.ID)
 		if observeErr == nil && startStateApplied(observed, change, runtime) {
 			return observed, nil
+		}
+		if change.operation == operationRestart {
+			return domain.Machine{}, &diagnostic.Error{
+				Code: diagnostic.CodeUnavailable, Summary: "restarted machine runtime could not be committed",
+				Fields: []diagnostic.Field{{Label: "machine", Value: machine.Name}, {Label: "runtime generation", Value: runtime.Generation}},
+				Hint:   "retry machine reconciliation to finish the durable restart", Cause: err,
+			}
 		}
 		machine.Runtime = runtime
 		machine.State = domain.MachineRunning
@@ -179,7 +200,6 @@ func runtimeMatchesPreparation(prepared, runtime *domain.Runtime) bool {
 	observed.PID = 0
 	observed.ProcessStartTime = 0
 	observed.HostBootID = ""
-	observed.BootID = ""
 	for index := range observed.NICs {
 		observed.NICs[index].Phase = domain.RuntimeNICPrepared
 	}
@@ -650,7 +670,7 @@ func (s transitionService) execute(ctx context.Context, change transitionChange)
 		return domain.Machine{}, stateRace(operationLabel(change.operation), &machine, string(change.target.CurrentState))
 	}
 	switch change.operation {
-	case operationStart:
+	case operationStart, operationRestart:
 		return s.executeStart(ctx, change, machine)
 	case operationStop:
 		return s.executeStop(ctx, change, machine)
@@ -670,7 +690,7 @@ func validTransition(change transitionChange) bool {
 		return false
 	}
 	switch change.operation {
-	case operationStart, operationUnfreeze:
+	case operationStart, operationRestart, operationUnfreeze:
 		return change.target.ResultState == domain.MachineRunning
 	case operationStop, operationKill:
 		return change.target.ResultState == domain.MachineStopped
@@ -708,6 +728,8 @@ func invalid(operation string, machine *domain.Machine, want string) error {
 		}
 	case "stop":
 		summaryOperation = "stopped"
+	case "restart":
+		summaryOperation = "restarted"
 	case "force stop":
 		summaryOperation = "force-stopped"
 	case "freeze":

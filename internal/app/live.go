@@ -18,6 +18,7 @@ import (
 	toolwireguard "github.com/nvidia-dev/vmctl/internal/clients/wireguard"
 	"github.com/nvidia-dev/vmctl/internal/disk"
 	"github.com/nvidia-dev/vmctl/internal/host"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/network"
 	"github.com/nvidia-dev/vmctl/internal/pairing"
@@ -45,12 +46,13 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 			services := network.NewRuntimeServices(store, config)
 			return NetworkRuntime{Attachments: services.Attachments, Exports: services.Exports, Links: services.Links, Pairs: services.Pairs}
 		},
-		Reconciler: func(store *state.Store, manager network.Manager) ReconcileRuntime {
+		Reconciler: func(store *state.Store, manager network.Manager, recoverRestart reconcile.RestartReconciler) ReconcileRuntime {
 			var observers []reconcile.RuntimeObserver
 			if observer, ok := any(qemu).(reconcile.RuntimeObserver); ok {
 				observers = append(observers, observer)
 			}
 			service := reconcile.New(store, manager, observers...)
+			service.Restart = recoverRestart
 			return service.Reconcile
 		},
 		Readiness:         newProbeReadinessFactory(vsock.Dialer{}),
@@ -91,6 +93,11 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 					ip := toolip.NewLive(directoryConfig)
 					networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
 					machines := reconcile.New(store, networks.Attachments, qemu)
+					resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
+					machines.Restart = func(ctx context.Context, target string) error {
+						_, err := resources.ReconcileRestart(ctx, target)
+						return err
+					}
 					anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
 					return reconcile.StartupRuntime{
 						Reconcile: func(ctx context.Context) error {

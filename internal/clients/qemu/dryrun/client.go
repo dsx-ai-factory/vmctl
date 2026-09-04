@@ -124,13 +124,17 @@ func cloneSet(source map[string]struct{}) map[string]struct{} {
 }
 
 func (c *Client) PlanStart(ctx context.Context, request qemu.StartRequest) (qemu.Runtime, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return qemu.Runtime{}, err
 	}
+	c.nextBoot++
 	directory := runtimeDirectory(c.runtimeDir, request.ID, request.Generation)
 	runtime := qemu.Runtime{
 		Generation:  request.Generation,
 		Accelerator: request.Accelerator,
+		BootID:      fmt.Sprintf("dry-boot-%d", c.nextBoot),
 		PIDFile:     filepath.Join(directory, "qemu.pid"), QMPPath: filepath.Join(directory, "qmp.sock"),
 		LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
 		ConsolePath: filepath.Join(directory, "console.sock"),
@@ -199,7 +203,10 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 			}
 			return qemu.Runtime{}, fmt.Errorf("%w: %s", qemu.ErrRuntimeAlreadyPresent, request.ID)
 		}
-		c.nextBoot++
+		if request.BootID == "" {
+			c.nextBoot++
+			request.BootID = fmt.Sprintf("dry-boot-%d", c.nextBoot)
+		}
 		c.nextStart++
 		directory := runtimeDirectory(c.runtimeDir, request.ID, request.Generation)
 		runtime := qemu.Runtime{
@@ -210,7 +217,7 @@ func (c *Client) Start(ctx context.Context, request qemu.StartRequest) (qemu.Run
 			QMPPath: filepath.Join(directory, "qmp.sock"),
 			LogPath: filepath.Join(directory, "qemu.log"), SerialPath: filepath.Join(directory, "serial.log"),
 			ConsolePath: filepath.Join(directory, "console.sock"),
-			BootID:      fmt.Sprintf("dry-boot-%d", c.nextBoot),
+			BootID:      request.BootID,
 		}
 		if qemu.SupportsNetworkHotplug(request) {
 			runtime.NetworkTopologyVersion = qemu.NetworkTopologyVersion

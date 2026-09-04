@@ -99,6 +99,11 @@ func (c *Live) PlanStart(ctx context.Context, request StartRequest) (Runtime, er
 		return Runtime{}, err
 	}
 	runtime := plannedRuntime(request, directoryPath)
+	now := time.Now
+	if c.Now != nil {
+		now = c.Now
+	}
+	runtime.BootID = strconv.FormatInt(now().UTC().UnixNano(), 36)
 	logging.Debug(ctx, "QEMU runtime PID path planned", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile)
 	return runtime, nil
 }
@@ -167,6 +172,7 @@ func plannedRuntime(request StartRequest, directoryPath string) Runtime {
 	runtime := Runtime{
 		Generation:  request.Generation,
 		Accelerator: request.Accelerator,
+		BootID:      request.BootID,
 		PIDFile:     filepath.Join(directoryPath, "qemu.pid"), QMPPath: filepath.Join(directoryPath, "qmp.sock"),
 		LogPath: filepath.Join(directoryPath, "qemu.log"), SerialPath: filepath.Join(directoryPath, "serial.log"),
 		ConsolePath: filepath.Join(directoryPath, serialSocketName),
@@ -213,7 +219,9 @@ func (c *Live) Start(ctx context.Context, request StartRequest) (_ Runtime, retu
 		now = c.Now
 	}
 	runtime := plannedRuntime(request, directoryPath)
-	runtime.BootID = strconv.FormatInt(now().UTC().UnixNano(), 36)
+	if runtime.BootID == "" {
+		runtime.BootID = strconv.FormatInt(now().UTC().UnixNano(), 36)
+	}
 	logging.Debug(ctx, "QEMU runtime start prepared", "machine", request.Name, "machine_id", request.ID, "pid_file", runtime.PIDFile, "boot_id", runtime.BootID)
 	process := c.Process
 	if process == nil {

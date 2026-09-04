@@ -21,11 +21,12 @@ import (
 )
 
 type powerTimeoutRuntime struct {
-	startEntered  chan struct{}
-	launchPresent atomic.Bool
-	alive         atomic.Bool
-	targetID      string
-	runtime       domain.Runtime
+	startEntered     chan struct{}
+	launchPresent    atomic.Bool
+	alive            atomic.Bool
+	targetID         string
+	runtime          domain.Runtime
+	replacementKills atomic.Int32
 }
 
 func newPowerTimeoutRuntime() *powerTimeoutRuntime {
@@ -35,7 +36,7 @@ func newPowerTimeoutRuntime() *powerTimeoutRuntime {
 		runtime: domain.Runtime{
 			Generation: "replacement-generation", Phase: domain.RuntimeRunning,
 			PIDFile: "/runtime/replacement/qemu.pid", QMPPath: "/runtime/replacement/qmp.sock",
-			PID: 4242, ProcessStartTime: 73, HostBootID: "host-boot",
+			PID: 4242, ProcessStartTime: 73, HostBootID: "host-boot", BootID: "replacement-boot",
 		},
 	}
 }
@@ -60,6 +61,7 @@ func (*powerTimeoutRuntime) Stop(context.Context, domain.Machine) error { return
 
 func (r *powerTimeoutRuntime) Kill(_ context.Context, machine domain.Machine) error {
 	if machine.Runtime != nil && machine.Runtime.Generation == r.runtime.Generation {
+		r.replacementKills.Add(1)
 		r.launchPresent.Store(false)
 		r.alive.Store(false)
 	}
@@ -179,21 +181,29 @@ func TestPowerBrokerRestartTimeoutRetainsQEMULaunchForRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if pending.State != domain.MachineStopped || pending.Runtime == nil ||
+			if pending.State != domain.MachineStopped || pending.Runtime == nil || pending.Restart == nil ||
 				pending.Runtime.Generation != runtime.runtime.Generation || pending.Runtime.Phase != domain.RuntimeLaunching {
 				t.Errorf("machine after timed-out BMC %s = %#v, want stopped with launching replacement runtime", action, pending)
 			}
 
 			runtime.completeLaunch()
-			if err := reconcile.New(store, nil, runtime).Reconcile(t.Context()); err != nil {
+			reconciler := reconcile.New(store, nil, runtime)
+			reconciler.Restart = func(ctx context.Context, target string) error {
+				_, err := executor.service.ReconcileRestart(ctx, target)
+				return err
+			}
+			if err := reconciler.Reconcile(t.Context()); err != nil {
 				t.Fatalf("reconcile after timed-out BMC %s: %v", action, err)
 			}
 			recovered, err := store.Resolve(t.Context(), target.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if recovered.State != domain.MachineStopped || recovered.Runtime != nil || runtime.alive.Load() {
+			if recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.Restart != nil || !runtime.alive.Load() {
 				t.Fatalf("machine after BMC timeout recovery = %#v, QEMU alive = %t", recovered, runtime.alive.Load())
+			}
+			if kills := runtime.replacementKills.Load(); kills != 0 {
+				t.Fatalf("reconciliation killed the BMC replacement runtime %d times", kills)
 			}
 		})
 	}

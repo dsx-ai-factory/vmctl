@@ -56,8 +56,17 @@ type Machine struct {
 	HealthObservation      *ProbeObservation  `json:"health_observation,omitempty"`
 	State                  MachineState       `json:"state"`
 	Runtime                *Runtime           `json:"runtime,omitempty"`
+	Restart                *MachineRestart    `json:"-"`
 	CreatedAt              time.Time          `json:"created_at"`
 	Stack                  string             `json:"stack,omitempty"`
+}
+
+// MachineRestart is the durable intent for an in-progress restart. It remains
+// persisted across the shutdown and replacement-launch legs so reconciliation
+// never has to infer the user's requested outcome from process state alone.
+type MachineRestart struct {
+	Force       bool                `json:"force"`
+	Accelerator acceleration.Policy `json:"accelerator"`
 }
 
 // MachineDisk is a fresh observation of one machine's writable disk. Allocated

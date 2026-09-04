@@ -26,6 +26,7 @@ const (
 	operationCreate    operation = "create"
 	operationClone     operation = "clone"
 	operationStart     operation = "start"
+	operationRestart   operation = "restart"
 	operationStop      operation = "stop"
 	operationKill      operation = "kill"
 	operationFreeze    operation = "freeze"
@@ -195,7 +196,7 @@ func (s transitionService) resolveTransition(ctx context.Context, target string,
 
 func stateAllowed(operation operation, current domain.MachineState) bool {
 	switch operation {
-	case operationStart:
+	case operationStart, operationRestart:
 		return current == domain.MachineStopped
 	case operationStop:
 		return current == domain.MachineRunning || current == domain.MachineFrozen
@@ -212,7 +213,7 @@ func stateAllowed(operation operation, current domain.MachineState) bool {
 
 func requiredState(operation operation) string {
 	switch operation {
-	case operationStart:
+	case operationStart, operationRestart:
 		return "stopped"
 	case operationStop, operationKill:
 		return "running or frozen"

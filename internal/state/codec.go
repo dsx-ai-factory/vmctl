@@ -204,6 +204,21 @@ FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 		return fmt.Errorf("load runtime for machine %q: %w", machine.Name, err)
 	}
 
+	var restartForce int
+	var restartAccelerator string
+	err = r.QueryRowContext(ctx, `SELECT force, accelerator FROM machine_restarts WHERE machine_id = ?`, machine.ID).Scan(
+		&restartForce, &restartAccelerator,
+	)
+	if err == nil {
+		accelerator, decodeErr := acceleration.Parse(restartAccelerator)
+		if decodeErr != nil {
+			return stateDecodeError(fmt.Errorf("decode restart accelerator for machine %q: %w", machine.Name, decodeErr))
+		}
+		machine.Restart = &domain.MachineRestart{Force: restartForce != 0, Accelerator: accelerator}
+	} else if err != sql.ErrNoRows {
+		return fmt.Errorf("load restart intent for machine %q: %w", machine.Name, err)
+	}
+
 	var imageProbes, override, probes sql.NullString
 	err = r.QueryRowContext(ctx, `SELECT image_probes_json, probe_override_json, probes_json
 FROM machine_probe_configs WHERE machine_id = ?`, machine.ID).Scan(&imageProbes, &override, &probes)
@@ -325,10 +340,28 @@ func syncMachineChildren(ctx context.Context, r sqlRunner, machine domain.Machin
 	if err := syncMachineRuntime(ctx, r, machine); err != nil {
 		return err
 	}
+	if err := syncMachineRestart(ctx, r, machine); err != nil {
+		return err
+	}
 	if err := syncMachineProbeConfig(ctx, r, machine); err != nil {
 		return err
 	}
 	return syncMachineObservations(ctx, r, machine)
+}
+
+func syncMachineRestart(ctx context.Context, r sqlRunner, machine domain.Machine) error {
+	if machine.Restart == nil {
+		_, err := r.ExecContext(ctx, `DELETE FROM machine_restarts WHERE machine_id = ?`, machine.ID)
+		return err
+	}
+	accelerator, err := acceleration.Parse(string(machine.Restart.Accelerator))
+	if err != nil {
+		return stateDecodeError(fmt.Errorf("encode restart accelerator for machine %q: %w", machine.Name, err))
+	}
+	_, err = r.ExecContext(ctx, `INSERT INTO machine_restarts (machine_id, force, accelerator)
+VALUES (?, ?, ?) ON CONFLICT(machine_id) DO UPDATE SET
+force = excluded.force, accelerator = excluded.accelerator`, machine.ID, boolInt(machine.Restart.Force), accelerator)
+	return err
 }
 
 func syncMachineEnvironment(ctx context.Context, r sqlRunner, machine domain.Machine) error {

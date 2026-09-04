@@ -28,8 +28,10 @@ type Scenario[Fixture any] struct {
 	Recover             func(context.Context, Fixture) error
 	Verify              func(*testing.T, Fixture)
 	AcceptRecoveryError func(error) bool
+	BeforeRecover       func(*testing.T, Fixture)
 	AttemptTimeout      time.Duration
 	WantPlan            []string
+	CancelAtActions     bool
 }
 
 type scenarioCase struct {
@@ -62,7 +64,7 @@ func Exercise[Fixture any](t *testing.T, scenario Scenario[Fixture]) {
 
 	baseline := scenario.New(t)
 	discovery := NewRecorder()
-	if err := runAttempt(t.Context(), timeout, discovery, baseline, scenario.Run); err != nil {
+	if err := runAttempt(t.Context(), timeout, discovery, baseline, scenario.Run, false); err != nil {
 		t.Fatalf("discover successful action plan: %v; trace = %#v", err, discovery.Events())
 	}
 	scenario.Verify(t, baseline)
@@ -84,9 +86,13 @@ func Exercise[Fixture any](t *testing.T, scenario Scenario[Fixture]) {
 		t.Run(name, func(t *testing.T) {
 			fixture := scenario.New(t)
 			controller := NewPathInjector(current.path)
-			firstErr := runAttempt(t.Context(), timeout, controller, fixture, scenario.Run)
-			if firstErr != nil && !errors.Is(firstErr, ErrInjected) {
-				t.Fatalf("first attempt error = %v, want injected failure; trace = %#v", firstErr, controller.Events())
+			firstErr := runAttempt(t.Context(), timeout, controller, fixture, scenario.Run, scenario.CancelAtActions)
+			wantFailure := error(ErrInjected)
+			if scenario.CancelAtActions {
+				wantFailure = context.Canceled
+			}
+			if firstErr != nil && !errors.Is(firstErr, wantFailure) {
+				t.Fatalf("first attempt error = %v, want %v; trace = %#v", firstErr, wantFailure, controller.Events())
 			}
 			if firstErr == nil {
 				scenario.Verify(t, fixture)
@@ -97,9 +103,12 @@ func Exercise[Fixture any](t *testing.T, scenario Scenario[Fixture]) {
 			} else if gaps := recoveryActions(current, controller.Plan()); len(gaps) != 0 {
 				t.Fatalf("recovery discovery exceeded maximum depth %d at actions %#v", MaximumDiscoveryDepth, gaps)
 			}
+			if scenario.BeforeRecover != nil {
+				scenario.BeforeRecover(t, fixture)
+			}
 
 			recovery := NewRecorder()
-			if err := runAttempt(t.Context(), timeout, recovery, fixture, recover); err != nil &&
+			if err := runAttempt(t.Context(), timeout, recovery, fixture, recover, false); err != nil &&
 				(scenario.AcceptRecoveryError == nil || !scenario.AcceptRecoveryError(err)) {
 				t.Fatalf("recovery operation: %v; first trace = %#v; recovery trace = %#v", err, controller.Events(), recovery.Events())
 			}
@@ -108,9 +117,14 @@ func Exercise[Fixture any](t *testing.T, scenario Scenario[Fixture]) {
 	}
 }
 
-func runAttempt[Fixture any](parent context.Context, timeout time.Duration, controller action.Controller, fixture Fixture, run func(context.Context, Fixture) error) error {
+func runAttempt[Fixture any](parent context.Context, timeout time.Duration, controller action.Controller, fixture Fixture, run func(context.Context, Fixture) error, cancelAtAction bool) error {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
+	if cancelAtAction {
+		if controller, ok := controller.(*Controller); ok {
+			controller.bindCancellation(cancel)
+		}
+	}
 	return run(action.WithController(ctx, controller), fixture)
 }
 

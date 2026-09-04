@@ -123,7 +123,9 @@ steps, its kernel operation claim is released while the incomplete runtime
 remains durable. Reconciliation claims that machine, observes the exact process
 behind the saved PID file, records its complete identity, force-stops it,
 releases its networking, and clears the incomplete runtime. It never promotes
-or adopts a launch whose owning worker disappeared.
+or adopts an ordinary start whose owning worker disappeared. Restart is the
+exception: a durable restart intent is written before shutdown, and a live
+replacement matching that intent is promoted instead of stopped.
 
 When the daemon starts, it reads its owner-only state-directory registry and
 reconciles the machines and network anchors in every registered SQLite store.
@@ -132,7 +134,16 @@ backfills a complete identity for a live legacy record, and reports an identity
 conflict without adopting or signaling a different live process. A corrupt or
 unavailable state directory is reported as a recoverable warning and does not
 block unrelated directories. Startup reconciliation inventories saved
-resources; it does not scan for and adopt unreferenced host processes.
+resources and owner-controlled runtime generations for registered machines.
+
+If a stopped machine has no saved runtime but its owner-controlled runtime
+directory contains exactly one matching live QEMU process with a complete
+process identity and runtime locator, reconciliation atomically adopts it as
+the running runtime. This preserves a replacement QEMU that survived a worker
+failure before its final database commit. An incomplete identity or multiple
+discovered runtimes remains a conflict that requires inspection rather than an
+arbitrary process selection. Reconciliation never uses forced shutdown to
+resolve this case.
 
 The direct processes still belong to the user's systemd slice. Stopping the
 user manager or user slice therefore stops them, and a host reboot also ends
@@ -222,10 +233,13 @@ image's declarative `boot-once-network` setting and is not stack desired state.
 General libvirt definitions, persistent network boot, virtual media, and
 arbitrary boot devices remain outside this protocol.
 
-Durable request IDs and crash-recoverable multi-phase restart are not part of
-the current contract. If a connection or daemon fails during a restart or
-power cycle, inspect the target and recover it explicitly; retrying the
-versionless request has no replay guarantee.
+Restart is a crash-recoverable multi-phase operation. SQLite stores its force
+policy and accelerator intent before QEMU shutdown. That record remains across
+the stopped interval and replacement launch, and is removed in the same
+transaction that commits the replacement runtime as running. Reconciliation
+continues a saved restart after a client disconnect, request timeout, worker
+exit, or daemon restart. Durable request IDs for arbitrary replay remain
+outside the protocol.
 
 ## Recovery
 

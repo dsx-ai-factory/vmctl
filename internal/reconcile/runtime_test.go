@@ -94,7 +94,7 @@ func TestReconcileReturnsRuntimeObservationFailure(t *testing.T) {
 	}
 }
 
-func TestReconcileRefusesToTreatDiscoveredOrphanAsStopped(t *testing.T) {
+func TestReconcileAdoptsUniqueLiveDiscoveredRuntime(t *testing.T) {
 	store := state.MustNew(t.TempDir())
 	machine := domain.Machine{ID: "machine", Name: "node", State: domain.MachineStopped}
 	if err := store.Add(t.Context(), machine); err != nil {
@@ -105,21 +105,71 @@ func TestReconcileRefusesToTreatDiscoveredOrphanAsStopped(t *testing.T) {
 		PIDFile: "/runtime/machine/runtime-generation/qemu.pid", PID: 4242,
 		ProcessStartTime: 73, HostBootID: "host-boot", QMPPath: "/runtime/machine/runtime-generation/qmp.sock",
 	}}
+	observer := discoveryObserver{
+		identityObserver: identityObserver{alive: true, identity: domain.ProcessIdentity{
+			PID: discovered.Runtime.PID, StartTime: discovered.Runtime.ProcessStartTime, HostBootID: discovered.Runtime.HostBootID,
+		}},
+		discovered: []backend.RuntimeDiscovery{discovered},
+	}
+	if err := New(store, nil, observer).Reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	current, resolveErr := store.Resolve(t.Context(), machine.ID)
+	if resolveErr != nil || current.State != domain.MachineRunning || current.Runtime == nil ||
+		current.Runtime.Generation != discovered.Runtime.Generation || current.Runtime.Phase != domain.RuntimeRunning ||
+		current.Runtime.PID != discovered.Runtime.PID || current.Runtime.BootID == "" {
+		t.Fatalf("machine after orphan discovery = %#v, %v", current, resolveErr)
+	}
+}
+
+func TestReconcileRefusesDiscoveredRuntimeWithIncompleteIdentity(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "machine", Name: "node", State: domain.MachineStopped}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	discovered := backend.RuntimeDiscovery{Alive: true, Runtime: domain.Runtime{
+		Generation: "runtime-generation", Phase: domain.RuntimeOrphaned,
+		PIDFile: "/runtime/machine/runtime-generation/qemu.pid",
+		QMPPath: "/runtime/machine/runtime-generation/qmp.sock",
+		PID:     4242,
+	}}
 	err := New(store, nil, discoveryObserver{discovered: []backend.RuntimeDiscovery{discovered}}).Reconcile(t.Context())
-	want := "machine has an orphaned runtime\n" +
+	want := "discovered machine runtime cannot be adopted safely\n" +
 		"  machine: node\n" +
-		"  saved state: stopped\n" +
-		"  discovered runtimes: 1\n" +
 		"  runtime generation: runtime-generation\n" +
-		"  PID file: /runtime/machine/runtime-generation/qemu.pid\n" +
-		"  observed PID: 4242\n" +
-		"  hint: terminate or adopt the discovered runtime before retrying"
+		"  hint: inspect the discovered runtime identity and locator before retrying"
 	if err == nil || err.Error() != want {
 		t.Fatalf("Reconcile() error = %q, want %q", err, want)
 	}
 	current, resolveErr := store.Resolve(t.Context(), machine.ID)
 	if resolveErr != nil || current.State != domain.MachineStopped || current.Runtime != nil {
-		t.Fatalf("machine after orphan discovery = %#v, %v", current, resolveErr)
+		t.Fatalf("machine after unsafe adoption refusal = %#v, %v", current, resolveErr)
+	}
+}
+
+func TestReconcileDoesNotChooseBetweenMultipleDiscoveredRuntimes(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	machine := domain.Machine{ID: "machine", Name: "node", State: domain.MachineStopped}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	discovered := []backend.RuntimeDiscovery{
+		{Alive: true, Runtime: domain.Runtime{Generation: "first", PIDFile: "/runtime/first/qemu.pid", PID: 41}},
+		{Alive: true, Runtime: domain.Runtime{Generation: "second", PIDFile: "/runtime/second/qemu.pid", PID: 42}},
+	}
+	err := New(store, nil, discoveryObserver{discovered: discovered}).Reconcile(t.Context())
+	want := "machine has an orphaned runtime\n" +
+		"  machine: node\n" +
+		"  saved state: stopped\n" +
+		"  discovered runtimes: 2\n" +
+		"  hint: inspect the machine runtime directory before retrying"
+	if err == nil || err.Error() != want {
+		t.Fatalf("Reconcile() error = %q, want %q", err, want)
+	}
+	current, resolveErr := store.Resolve(t.Context(), machine.ID)
+	if resolveErr != nil || current.State != domain.MachineStopped || current.Runtime != nil {
+		t.Fatalf("machine after ambiguous adoption refusal = %#v, %v", current, resolveErr)
 	}
 }
 
