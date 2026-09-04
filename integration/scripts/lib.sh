@@ -10,6 +10,8 @@ readonly LAUNCHER_IMAGE="${VM_INTEGRATION_LAUNCHER_IMAGE:-vm-integration-launche
 readonly DEFAULT_INTEGRATION_BASES="debian-13 ubuntu-22.04 ubuntu-24.04 ubuntu-26.04 rocky-10.2"
 readonly DEFAULT_ACCEPTANCE_TESTS="project-config simple-pxe command-pxe oci-registry registry-transfer power-control dynamic-network-attachments network-export stack-network-link network-pairing"
 readonly LIBRARY_AMD64_ROOT_TAG="library/ubuntu-26.04-amd64"
+readonly L1_VM_SHELL_MAX_ATTEMPTS=10
+readonly L1_VM_SHELL_RETRY_DELAY_SECONDS=2
 declare -Ar ACCEPTANCE_DAEMON_MODES=(
   [command-pxe]=full
   [dynamic-network-attachments]=command-only
@@ -76,6 +78,23 @@ host_acceleration() {
     return
   fi
   printf 'tcg\n'
+}
+
+retry_vm_shell_on_disconnect() {
+  local attempt status
+  for ((attempt = 1; attempt <= L1_VM_SHELL_MAX_ATTEMPTS; attempt++)); do
+    if "$@"; then
+      return 0
+    else
+      status=$?
+    fi
+    if [[ "$status" != 255 || "$attempt" == "$L1_VM_SHELL_MAX_ATTEMPTS" ]]; then
+      return "$status"
+    fi
+    printf 'vm shell disconnected with status 255; retrying attempt %d of %d\n' \
+      "$((attempt + 1))" "$L1_VM_SHELL_MAX_ATTEMPTS" >&2 || return
+    sleep "$L1_VM_SHELL_RETRY_DELAY_SECONDS" || return
+  done
 }
 
 acceptance_require_kvm() {

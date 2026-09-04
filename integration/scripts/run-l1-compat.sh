@@ -244,7 +244,8 @@ run_base() {
   if [[ "$base" == rocky-* ]]; then
     host_setup+=(--skip-deps)
   fi
-  if ! "$VM_BINARY" --state-dir "$state_dir" shell l1 -- "${host_setup[@]}"; then
+  if ! retry_vm_shell_on_disconnect \
+      "$VM_BINARY" --state-dir "$state_dir" shell l1 -- "${host_setup[@]}"; then
     failed_phase=host-setup
     return 1
   fi
