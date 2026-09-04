@@ -9,6 +9,15 @@ export KUBECONFIG=/home/vm/.kube/config
 source_dir=/opt/nico
 registry=localhost:32000/nico
 
+case "$(dpkg --print-architecture)" in
+  amd64) image_arch=amd64 ;;
+  arm64) image_arch=arm64 ;;
+  *)
+    echo "unsupported NICo control-plane architecture: $(dpkg --print-architecture)" >&2
+    exit 1
+    ;;
+esac
+
 reclaim_build_space() {
   docker system prune --all --force --volumes
   sync
@@ -56,12 +65,33 @@ git -C "$source_dir" checkout --detach "$source_revision"
 git -C "$source_dir" -c protocol.version=2 submodule update \
   --init --recursive --depth 1
 
-make -C "$source_dir" images-core \
-  IMAGE_REGISTRY="$registry" \
-  IMAGE_TAG="$NICO_IMAGE_TAG" \
-  NICO_ARCHES=amd64 \
-  VERSION=v0.0.0-vm \
-  CI_COMMIT_SHORT_SHA=nico-library
+# The pinned NICo source configures the Fluent Bit package repository over
+# plain HTTP. Some build environments transparently cache that response and
+# can serve a Packages index that no longer matches the repository Release
+# metadata. Keep this example's reproducible image build on the authenticated
+# HTTPS endpoint until the upstream repository definition is updated.
+fluent_bit_list="$source_dir/dev/docker/fluentbit.list"
+sed -i \
+  's|http://packages\.fluentbit\.io/|https://packages.fluentbit.io/|' \
+  "$fluent_bit_list"
+grep -Fq 'https://packages.fluentbit.io/' "$fluent_bit_list"
+
+for attempt in {1..3}; do
+  if make -C "$source_dir" images-core \
+    IMAGE_REGISTRY="$registry" \
+    IMAGE_TAG="$NICO_IMAGE_TAG" \
+    NICO_ARCHES="$image_arch" \
+    VERSION=v0.0.0-vm \
+    CI_COMMIT_SHORT_SHA="nico-library-$attempt"; then
+    break
+  fi
+  if [[ "$attempt" -eq 3 ]]; then
+    echo "ERROR: failed to build NICo core images after 3 attempts" >&2
+    exit 1
+  fi
+  echo "warning: NICo core image build attempt $attempt failed; retrying" >&2
+  sleep $((attempt * 5))
+done
 
 docker buildx imagetools create \
   --tag "$registry/nvmetal-carbide:$NICO_IMAGE_TAG" \
@@ -85,7 +115,7 @@ for image in "${rest_images[@]}"; do
     if make -C "$source_dir/rest-api" docker-build \
       IMAGE_REGISTRY="$registry" \
       IMAGE_TAG="$NICO_IMAGE_TAG" \
-      DOCKER_ARCHES=amd64 \
+      DOCKER_ARCHES="$image_arch" \
       REST_IMAGES="$image"; then
       break
     fi
@@ -100,23 +130,28 @@ for image in "${rest_images[@]}"; do
 done
 
 install -m 0755 /tmp/nico-build-arm64 \
-  /tmp/nico-build-x86-pxe /tmp/nico-build-dhcp-server \
-  /tmp/nico-build-dpu-agent /usr/local/libexec/
+  /tmp/nico-build-dhcp-server /tmp/nico-build-dpu-agent \
+  /usr/local/libexec/
+if [[ "$image_arch" == amd64 ]]; then
+  install -m 0755 /tmp/nico-build-x86-pxe /usr/local/libexec/
+fi
 install -m 0644 /tmp/arm64-services.Dockerfile /usr/local/libexec/arm64-services.Dockerfile
 
 NICO_BUILD_VERSION=v0.0.0-vm \
   /usr/local/libexec/nico-build-arm64 "$source_dir"
-NICO_BUILD_VERSION=v0.0.0-vm \
-  /usr/local/libexec/nico-build-x86-pxe "$source_dir"
+if [[ "$image_arch" == amd64 ]]; then
+  NICO_BUILD_VERSION=v0.0.0-vm \
+    /usr/local/libexec/nico-build-x86-pxe "$source_dir"
+fi
 NICO_DHCP_SERVER_BUILD_IMAGE="$registry/forge-dhcp-server:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dhcp-server "$source_dir"
 NICO_DPU_AGENT_BUILD_IMAGE="$registry/forge-dpu-agent:$NICO_IMAGE_TAG" \
   /usr/local/libexec/nico-build-dpu-agent "$source_dir"
-docker buildx build --platform linux/amd64 --push \
+docker buildx build --platform "linux/$image_arch" --push \
   --tag "$registry/nico-unbound:$NICO_IMAGE_TAG" \
   - < /tmp/nico-unbound.Dockerfile
 
-docker pull --platform linux/amd64 quay.io/keycloak/keycloak:24.0
+docker pull --platform "linux/$image_arch" quay.io/keycloak/keycloak:24.0
 docker tag quay.io/keycloak/keycloak:24.0 "$registry/keycloak:24.0"
 docker push "$registry/keycloak:24.0"
 docker image rm quay.io/keycloak/keycloak:24.0 "$registry/keycloak:24.0"
@@ -139,9 +174,13 @@ printf '%s\n' "$registry" >/usr/share/nico/image-registry
 install -m 0755 \
   "$source_dir/target-arm64-local/aarch64-unknown-linux-gnu/release/forge-scout" \
   /usr/share/nico/forge-scout
-for artifact in ipxe.efi scout.efi scout.squashfs; do
-  test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
-done
+if [[ "$image_arch" == amd64 ]]; then
+  for artifact in ipxe.efi scout.efi scout.squashfs; do
+    test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
+  done
+else
+  test ! -e /usr/share/nico/boot-artifacts/x86_64
+fi
 
 rm -rf \
   "$source_dir/target" \

@@ -14,7 +14,9 @@ VPC_NAME=${NICO_LOCAL_VPC_NAME:-nico-local-two-hosts}
 PREFIX_NAME=${NICO_LOCAL_VPC_PREFIX_NAME:-nico-local-host-network}
 PREFIX_LENGTH=${NICO_LOCAL_VPC_PREFIX_LENGTH:-29}
 SITE_IP_BLOCK_NAME=${NICO_LOCAL_SITE_IP_BLOCK_NAME:-nico-local-site-network}
-SITE_IP_PREFIX=${NICO_LOCAL_SITE_IP_PREFIX:-10.123.0.8}
+SITE_IP_PREFIX=${NICO_LOCAL_SITE_IP_PREFIX:-10.123.0.0}
+SITE_IP_PREFIX_LENGTH=${NICO_LOCAL_SITE_IP_PREFIX_LENGTH:-24}
+TENANT_IP_PREFIX=${NICO_LOCAL_TENANT_IP_PREFIX:-10.123.0.0}
 ALLOCATION_NAME=${NICO_LOCAL_ALLOCATION_NAME:-nico-local-network-allocation}
 WAIT_SECONDS=${NICO_LOCAL_VPC_WAIT_SECONDS:-600}
 REBOOT_HOSTS=${NICO_LOCAL_VPC_REBOOT_HOSTS:-true}
@@ -48,6 +50,20 @@ case "$PREFIX_LENGTH" in
 esac
 [ "$PREFIX_LENGTH" -ge 8 ] && [ "$PREFIX_LENGTH" -le 31 ] || {
   echo "NICO_LOCAL_VPC_PREFIX_LENGTH must be between 8 and 31" >&2
+  exit 1
+}
+case "$SITE_IP_PREFIX_LENGTH" in
+  ''|*[!0-9]*)
+    echo "NICO_LOCAL_SITE_IP_PREFIX_LENGTH must be an integer" >&2
+    exit 1
+    ;;
+esac
+[ "$SITE_IP_PREFIX_LENGTH" -ge 8 ] && [ "$SITE_IP_PREFIX_LENGTH" -le 31 ] || {
+  echo "NICO_LOCAL_SITE_IP_PREFIX_LENGTH must be between 8 and 31" >&2
+  exit 1
+}
+[ "$SITE_IP_PREFIX_LENGTH" -le "$PREFIX_LENGTH" ] || {
+  echo "NICO_LOCAL_SITE_IP_PREFIX_LENGTH cannot exceed NICO_LOCAL_VPC_PREFIX_LENGTH" >&2
   exit 1
 }
 
@@ -232,16 +248,16 @@ for host in "$host2" "$host3"; do
   }
 done
 
-# The local Site has no physical fabric-prefix inventory. Create one bounded
-# provider block that exactly contains the three statically addressed host-link
-# interfaces, then full-grant that block to the example tenant. The Allocation
-# is also the Tenant/Site association required by VPC creation.
+# Reuse the Site fabric block created by NICo bootstrap, or create it when the
+# script targets a control plane without that bootstrap data. Allocate one
+# bounded tenant subnet from the provider block. The Allocation is also the
+# Tenant/Site association required by VPC creation.
 ip_blocks=$(rest GET "/ipblock?siteId=$site_id&includeUsageStats=true&pageSize=100")
 site_ip_block=$(printf '%s\n' "$ip_blocks" |
   jq -ec \
     --arg name "$SITE_IP_BLOCK_NAME" \
     --arg prefix "$SITE_IP_PREFIX" \
-    --argjson length "$PREFIX_LENGTH" \
+    --argjson length "$SITE_IP_PREFIX_LENGTH" \
     '[.[] |
       select(.tenantId == null) |
       select(.name == $name or (.prefix == $prefix and .prefixLength == $length))] |
@@ -251,17 +267,17 @@ if [ -n "$site_ip_block" ]; then
   site_ip_block_prefix=$(printf '%s\n' "$site_ip_block" | jq -er '.prefix')
   site_ip_block_length=$(printf '%s\n' "$site_ip_block" | jq -er '.prefixLength')
   [ "$site_ip_block_prefix" = "$SITE_IP_PREFIX" ] &&
-    [ "$site_ip_block_length" = "$PREFIX_LENGTH" ] || {
-      echo "existing Site IP block $SITE_IP_BLOCK_NAME does not match $SITE_IP_PREFIX/$PREFIX_LENGTH" >&2
+    [ "$site_ip_block_length" = "$SITE_IP_PREFIX_LENGTH" ] || {
+      echo "existing Site IP block $SITE_IP_BLOCK_NAME does not match $SITE_IP_PREFIX/$SITE_IP_PREFIX_LENGTH" >&2
       exit 1
     }
-  echo "using existing Site IP block $SITE_IP_PREFIX/$PREFIX_LENGTH ($site_ip_block_id)"
+  echo "using existing Site IP block $SITE_IP_PREFIX/$SITE_IP_PREFIX_LENGTH ($site_ip_block_id)"
 else
   payload=$(jq -nc \
     --arg name "$SITE_IP_BLOCK_NAME" \
     --arg site "$site_id" \
     --arg prefix "$SITE_IP_PREFIX" \
-    --argjson length "$PREFIX_LENGTH" \
+    --argjson length "$SITE_IP_PREFIX_LENGTH" \
     '{
       name: $name,
       description: "Provider block for the vmctl NICo host-link network",
@@ -273,7 +289,7 @@ else
     }')
   site_ip_block=$(rest POST /ipblock "$payload")
   site_ip_block_id=$(printf '%s\n' "$site_ip_block" | jq -er '.id')
-  echo "created Site IP block $SITE_IP_PREFIX/$PREFIX_LENGTH ($site_ip_block_id)"
+  echo "created Site IP block $SITE_IP_PREFIX/$SITE_IP_PREFIX_LENGTH ($site_ip_block_id)"
 fi
 
 allocations=$(rest GET "/allocation?siteId=$site_id&tenantId=$tenant_id&resourceType=IPBlock&pageSize=100")
@@ -328,11 +344,11 @@ ip_block=$(rest GET "/ipblock/$ip_block_id")
 printf '%s\n' "$ip_block" |
   jq -e \
     --arg tenant "$tenant_id" \
-    --arg prefix "$SITE_IP_PREFIX" \
+    --arg prefix "$TENANT_IP_PREFIX" \
     --argjson length "$PREFIX_LENGTH" \
     '.tenantId == $tenant and .status == "Ready" and
      .prefix == $prefix and .prefixLength == $length' >/dev/null || {
-  echo "the derived tenant IP block is not Ready at $SITE_IP_PREFIX/$PREFIX_LENGTH" >&2
+  echo "the derived tenant IP block is not Ready at $TENANT_IP_PREFIX/$PREFIX_LENGTH" >&2
   exit 1
 }
 

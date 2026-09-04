@@ -43,8 +43,14 @@ case "$BMC_INSTANCE_INDEX" in
   *[!0-9]*|'') echo "SMBIOS serial must be the numeric BMC instance index" >&2; exit 1 ;;
 esac
 
-interface=$(interface_for_pci_slot 01:00.0) || {
-  echo "BMC admin interface was not found in PCI slot 1" >&2
+case "$(uname -m)" in
+  x86_64|amd64) bmc_admin_pci_slot=01:00.0 ;;
+  aarch64|arm64) bmc_admin_pci_slot=00:03.0 ;;
+  *) echo "NICo BMC architecture is not supported: $(uname -m)" >&2; exit 1 ;;
+esac
+
+interface=$(interface_for_pci_slot "$bmc_admin_pci_slot") || {
+  echo "BMC admin interface was not found in PCI slot $bmc_admin_pci_slot" >&2
   exit 1
 }
 BMC_MAC=$(cat "/sys/class/net/$interface/address")

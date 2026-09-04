@@ -23,9 +23,9 @@ case "$machine:$command" in
     number=${machine##*-}
     [ "${UNREACHABLE_HOST:-}" != "$number" ] || exit 1
     case "$number" in
-      1) address=10.123.0.11 ;;
-      2) address=10.123.0.12 ;;
-      3) address=${HOST_3_ACTUAL_ADDRESS:-10.123.0.13} ;;
+      1) address=10.123.0.3 ;;
+      2) address=10.123.0.4 ;;
+      3) address=${HOST_3_ACTUAL_ADDRESS:-10.123.0.5} ;;
     esac
     printf '2: host0 inet %s/24 scope global host0\n' "$address"
     ;;
@@ -35,8 +35,8 @@ case "$machine:$command" in
     [ "${FAILED_PING_HOST:-}" != "$number" ] || exit 1
     destination=${command##* _ }
     case "$number:$destination" in
-      1:10.123.0.12) printf 'reachable\n' ;;
-      1:10.123.0.13|3:10.123.0.11) printf 'unreachable\n' ;;
+      1:10.123.0.4) printf 'reachable\n' ;;
+      1:10.123.0.5|3:10.123.0.3) printf 'unreachable\n' ;;
       *) exit 2 ;;
     esac
     ;;
@@ -85,7 +85,7 @@ if HOST_3_ACTUAL_ADDRESS=10.123.0.99 run_verify >"$fixture/address-output" 2>&1;
   printf 'VPC verification accepted the wrong host 3 address.\n' >&2
   exit 1
 fi
-grep -Fq 'NICo-local host 3 does not own expected address 10.123.0.13' \
+grep -Fq 'NICo-local host 3 does not own expected address 10.123.0.5' \
   "$fixture/address-output"
 
 if FAILED_PING_HOST=3 run_verify >"$fixture/ping-output" 2>&1; then

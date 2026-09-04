@@ -23,6 +23,11 @@ case "$build_version" in
   *) echo "NICO_BUILD_VERSION must begin with v and include a version: $build_version" >&2; exit 2 ;;
 esac
 
+[[ $(dpkg --print-architecture) == amd64 ]] || {
+  echo "NICo x86 PXE artifacts require an amd64 build host" >&2
+  exit 1
+}
+
 for required in \
   "$source_dir/Cargo.toml" \
   "$source_dir/dev/docker/Dockerfile.pxe-build-container" \

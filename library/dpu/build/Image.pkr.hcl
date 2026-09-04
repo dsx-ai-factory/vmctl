@@ -12,7 +12,7 @@ packer {
 }
 
 locals {
-	vm_name = "library/dpu"
+  vm_name = "library/dpu"
   vm_from = "library/ubuntu-26.04-arm64:latest"
 }
 
@@ -30,15 +30,29 @@ variable "vm_parent_url" { type = string }
 variable "vm_parent_checksum" { type = string }
 variable "vm_parent_virtual_size_bytes" { type = string }
 
+variable "vm_accelerator" {
+  type    = string
+  default = "tcg"
+  validation {
+    condition     = contains(["kvm", "tcg"], var.vm_accelerator)
+    error_message = "VM accelerator must be kvm or tcg."
+  }
+}
+
+variable "vm_cpu_model" {
+  type    = string
+  default = "cortex-a72"
+}
+
 source "qemu" "dpu" {
   iso_url      = var.vm_parent_url
   iso_checksum = var.vm_parent_checksum
   disk_image   = true
   qemu_binary  = "qemu-system-aarch64"
-  accelerator  = "tcg"
+  accelerator  = var.vm_accelerator
   machine_type = "virt"
   # QEMU 10 TCG can leave AAVMF spinning before disk boot with cpu=max.
-  cpu_model            = "cortex-a72"
+  cpu_model            = var.vm_cpu_model
   efi_boot             = true
   efi_firmware_code    = "/usr/share/AAVMF/AAVMF_CODE.fd"
   efi_firmware_vars    = "/usr/share/AAVMF/AAVMF_VARS.fd"

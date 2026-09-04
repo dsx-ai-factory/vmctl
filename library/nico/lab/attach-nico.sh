@@ -38,12 +38,13 @@ RENDER_TEMPLATE=${NICO_LOCAL_RENDER_TEMPLATE:-/usr/local/libexec/nico-local-rend
 : "${NICO_LOCAL_REGISTRY_UPSTREAM_IP:?NICO_LOCAL_REGISTRY_UPSTREAM_IP is required}"
 : "${NICO_LOCAL_PXE_BMC_TFTP_IP:?NICO_LOCAL_PXE_BMC_TFTP_IP is required}"
 : "${NICO_LOCAL_PXE_BMC_BOOT_URL:?NICO_LOCAL_PXE_BMC_BOOT_URL is required}"
+: "${NICO_LOCAL_HOST_ARCH:?NICO_LOCAL_HOST_ARCH is required}"
 
 NICO_LOCAL_PXE_ADMIN_TFTP_IP=${NICO_LOCAL_PXE_ADMIN_TFTP_ADDRESS%/*}
 export NICO_LOCAL_PXE_ADMIN_TFTP_IP
 
 X86_PXE_BOOT_URL=${NICO_LOCAL_X86_PXE_BOOT_URL:-${NICO_LOCAL_PXE_ADMIN_ORIGIN%/}/public/blobs/internal/x86_64/ipxe.efi}
-ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-${NICO_LOCAL_PXE_ADMIN_ORIGIN%/}/public/blobs/internal/aarch64/scout.efi}
+ARM_PXE_BOOT_URL=${NICO_LOCAL_ARM_PXE_BOOT_URL:-${NICO_LOCAL_PXE_ADMIN_ORIGIN%/}/public/blobs/internal/aarch64/ipxe.efi}
 STATIC_PXE_URL=${NICO_LOCAL_STATIC_PXE_URL:-$NICO_LOCAL_PXE_ADMIN_ORIGIN}
 LEGACY_STATIC_PXE_URL=$NICO_LOCAL_LEGACY_STATIC_PXE_URL
 
@@ -132,7 +133,9 @@ pxe_image=$(kube get deployment nico-pxe -n nico-system \
   exit 1
 }
 pxe_patch=$(jq -c --arg image "$PXE_ARTIFACT_IMAGE" --arg pxe_image "$pxe_image" \
+  --arg host_arch "$NICO_LOCAL_HOST_ARCH" \
   '.spec.template.spec.initContainers[0].image = $image |
+   (.spec.template.spec.initContainers[] | select(.name == "nico-local-pxe-artifacts") | .env[] | select(.name == "NICO_LOCAL_HOST_ARCH") | .value) = $host_arch |
    (.spec.template.spec.containers[] | select(.name == "nico-local-tftp") | .image) = $image |
    (.spec.template.spec.containers[] | select(.name == "nico-local-pxe-http-80") | .image) = $pxe_image' \
   "$example_dir/k8s/pxe-patch.json")

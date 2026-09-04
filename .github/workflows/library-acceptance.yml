@@ -14,13 +14,17 @@ on:
           - ubuntu-26.04-amd64
           - ubuntu-26.04-arm64
           - vmctl-dev
-          - bmc
+          - bmc-amd64
+          - bmc-arm64
           - dhcp
           - dpu
           - nat
-          - nico-deps
-          - nico-images
-          - nico
+          - nico-deps-amd64
+          - nico-deps-arm64
+          - nico-images-amd64
+          - nico-images-arm64
+          - nico-amd64
+          - nico-arm64
           - pxe
 
 permissions:

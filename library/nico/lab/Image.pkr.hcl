@@ -12,7 +12,17 @@ packer {
 }
 
 locals {
-  vm_from = "library/nico:latest"
+  control_plane_is_aarch64 = var.nico_control_plane_arch == "aarch64"
+  vm_from                  = local.control_plane_is_aarch64 ? "library/nico-arm64:latest" : "library/nico-amd64:latest"
+}
+
+variable "nico_control_plane_arch" {
+  type    = string
+  default = "x86_64"
+  validation {
+    condition     = contains(["x86_64", "aarch64"], var.nico_control_plane_arch)
+    error_message = "NICo control-plane architecture must be x86_64 or aarch64."
+  }
 }
 
 variable "vm_ssh_authorized_key" {
@@ -33,6 +43,14 @@ source "qemu" "nico_lab" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
+  qemu_binary          = local.control_plane_is_aarch64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
+  accelerator          = "kvm"
+  machine_type         = local.control_plane_is_aarch64 ? "virt" : "q35"
+  cpu_model            = "host"
+  efi_boot             = local.control_plane_is_aarch64
+  efi_firmware_code    = local.control_plane_is_aarch64 ? "/usr/share/AAVMF/AAVMF_CODE.fd" : null
+  efi_firmware_vars    = local.control_plane_is_aarch64 ? "/usr/share/AAVMF/AAVMF_VARS.fd" : null
+  efi_drop_efivars     = local.control_plane_is_aarch64
   headless             = true
   format               = "qcow2"
   use_backing_file     = true
@@ -44,7 +62,6 @@ source "qemu" "nico_lab" {
   vm_name              = "nico-lab.qcow2"
   memory               = 16384
   cpus                 = 8
-  cpu_model            = "max"
   ssh_username         = "vm"
   ssh_private_key_file = var.vm_ssh_private_key_file
   ssh_timeout          = "45m"
@@ -67,6 +84,7 @@ source "qemu" "nico_lab" {
           permissions: '0600'
           content: |
             NICO_CONFIGURE_RUNTIME=false
+            NICO_LOCAL_HOST_ARCH=${var.nico_control_plane_arch}
       disable_root: true
       ssh_pwauth: false
     CLOUD
@@ -89,6 +107,26 @@ build {
   provisioner "file" {
     source      = "boot-artifacts/dhcp.network"
     destination = "/tmp/nico-local-pxe-dhcp.network"
+  }
+
+  provisioner "file" {
+    source      = "boot-artifacts/scout-dhcp.network"
+    destination = "/tmp/nico-local-scout-dhcp.network"
+  }
+
+  provisioner "file" {
+    source      = "boot-artifacts/scout-loader-postinst.chroot"
+    destination = "/tmp/nico-local-scout-loader-postinst"
+  }
+
+  provisioner "file" {
+    source      = "boot-artifacts/scout-postinst.chroot"
+    destination = "/tmp/nico-local-scout-postinst"
+  }
+
+  provisioner "file" {
+    source      = "boot-artifacts/scout-pre.sh"
+    destination = "/tmp/nico-local-scout-pre"
   }
 
   provisioner "file" {
@@ -196,7 +234,7 @@ build {
     custom_data = {
       "vm.disk_path"  = "output/nico-lab/nico-lab.qcow2"
       "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
+      "vm.arch"       = var.nico_control_plane_arch
       "vm.cpus"       = "8"
       "vm.memory_mib" = "16384"
       "vm.ssh_user"   = "vm"

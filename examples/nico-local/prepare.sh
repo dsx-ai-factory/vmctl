@@ -12,6 +12,8 @@ set -euo pipefail
 example_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$example_dir/../.." && pwd)
 source "$repo_root/library/bmc/bmc-mock/source.env"
+source "$example_dir/host-platform.sh"
+nico_local_select_host_platform
 default_nico_version=$BMC_MOCK_UPSTREAM_COMMIT
 nico_version_explicit=false
 if [[ "$#" -eq 1 ]]; then
@@ -26,7 +28,35 @@ fi
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 reuse_images=${NICO_LOCAL_REUSE_IMAGES:-false}
 bootstrap_control_plane=nico-local-bootstrap
-bootstrap_stack=$example_dir/nico-bootstrap.vm.yaml
+bootstrap_stack_source=$example_dir/nico-bootstrap.vm.yaml
+
+case "$NICO_LOCAL_IMAGE_ARCH" in
+  amd64)
+    nico_deps_build=$repo_root/library/nico/deps/build
+    nico_images_build=$repo_root/library/nico/images/build
+    nico_control_plane_build=$repo_root/library/nico/control-plane/build
+    bmc_build=$repo_root/library/bmc/build
+    ;;
+  arm64)
+    nico_deps_build=$repo_root/library/nico/deps-arm64/build
+    nico_images_build=$repo_root/library/nico/images-arm64/build
+    nico_control_plane_build=$repo_root/library/nico/control-plane-arm64/build
+    bmc_build=$repo_root/library/bmc/arm64/build
+    ;;
+esac
+
+build_native_image() {
+  PKR_VAR_vm_accelerator=kvm PKR_VAR_vm_cpu_model=host \
+    "$VM_BIN" image build "$@"
+}
+
+build_arm_image() {
+  if [[ "$NICO_LOCAL_IMAGE_ARCH" == arm64 ]]; then
+    build_native_image "$@"
+  else
+    "$VM_BIN" image build "$@"
+  fi
+}
 
 case "$reuse_images" in
   true|false) ;;
@@ -54,20 +84,29 @@ fi
   echo "repository-built vm is missing: $VM_BIN" >&2
   exit 1
 }
+[[ -r "$NICO_LOCAL_HOST_FIRMWARE" ]] || {
+  echo "NICo-local host firmware is unavailable: $NICO_LOCAL_HOST_FIRMWARE" >&2
+  exit 1
+}
+install -d -m 0755 "$example_dir/host/output"
+ln -sfn -- "$NICO_LOCAL_HOST_FIRMWARE" \
+  "$example_dir/host/output/host-firmware.fd"
 
 "$VM_BIN" setup
 
 if [[ "$reuse_images" == false ]]; then
   "$repo_root/scripts/require-library-kvm.sh"
-  "$VM_BIN" image build \
-    -t library/ubuntu-26.04-amd64:latest "$repo_root/library/roots/ubuntu-26.04-amd64/build"
-  "$VM_BIN" image build \
-    -t library/nico-deps:latest "$repo_root/library/nico/deps/build"
+  build_native_image \
+    -t "library/ubuntu-26.04-${NICO_LOCAL_IMAGE_ARCH}:latest" \
+    "$repo_root/library/roots/ubuntu-26.04-${NICO_LOCAL_IMAGE_ARCH}/build"
+  build_native_image \
+    -t "library/nico-deps-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_deps_build"
   PKR_VAR_nico_version="$nico_version" \
+    PKR_VAR_vm_accelerator=kvm PKR_VAR_vm_cpu_model=host \
     "$VM_BIN" image build \
-      -t library/nico-images:latest "$repo_root/library/nico/images/build"
-  "$VM_BIN" image build \
-    -t library/nico:latest "$repo_root/library/nico/control-plane/build"
+      -t "library/nico-images-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_images_build"
+  build_native_image \
+    -t "library/nico-${NICO_LOCAL_IMAGE_ARCH}:latest" "$nico_control_plane_build"
 
   input_dir=${NICO_LOCAL_INPUT_DIR:-}
   remove_input_dir=false
@@ -78,6 +117,20 @@ if [[ "$reuse_images" == false ]]; then
     install -d -m 0700 "$input_dir"
   fi
   scout_binary=$(mktemp "$input_dir/.forge-scout.XXXXXX")
+  bootstrap_stack=$(mktemp "$input_dir/.nico-bootstrap.XXXXXX.yaml")
+  sed \
+    -e "s|image: library/nico-amd64:latest|image: library/nico-${NICO_LOCAL_IMAGE_ARCH}:latest|" \
+    -e "/image: library\/nico-${NICO_LOCAL_IMAGE_ARCH}:latest/a\\
+    firmware: $NICO_LOCAL_HOST_FIRMWARE" \
+    "$bootstrap_stack_source" >"$bootstrap_stack"
+  grep -Fq "image: library/nico-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bootstrap_stack" || {
+    echo "NICo bootstrap stack did not select the native control-plane image" >&2
+    exit 1
+  }
+  grep -Fq "firmware: $NICO_LOCAL_HOST_FIRMWARE" "$bootstrap_stack" || {
+    echo "NICo bootstrap stack did not select the native control-plane firmware" >&2
+    exit 1
+  }
   bootstrap_up=false
   cleanup_build_inputs() {
     if [[ "$bootstrap_up" == true ]]; then
@@ -85,9 +138,9 @@ if [[ "$reuse_images" == false ]]; then
         -f "$bootstrap_stack" ||
         echo "warning: failed to remove NICo bootstrap control plane" >&2
     fi
-    for path in "$scout_binary"; do
+    for path in "$scout_binary" "$bootstrap_stack"; do
       case "$path" in
-        "$input_dir"/.forge-scout.*)
+        "$input_dir"/.forge-scout.*|"$input_dir"/.nico-bootstrap.*.yaml)
           rm -f -- "$path" ||
             echo "warning: failed to remove temporary NICo Scout input: $path" >&2
           ;;
@@ -118,19 +171,25 @@ if [[ "$reuse_images" == false ]]; then
   bootstrap_up=false
 
   export PKR_VAR_nico_scout_binary=$scout_binary
-  "$repo_root/library/bmc/build-inputs.sh"
-  "$VM_BIN" image build \
-    -t library/bmc:latest "$repo_root/library/bmc/build"
-  "$VM_BIN" image build \
-    -t library/ubuntu-26.04-arm64:latest "$repo_root/library/roots/ubuntu-26.04-arm64/build"
+  "$repo_root/library/bmc/build-inputs.sh" "$NICO_LOCAL_IMAGE_ARCH"
+  build_native_image \
+    -t "library/bmc-${NICO_LOCAL_IMAGE_ARCH}:latest" "$bmc_build"
+  if [[ "$NICO_LOCAL_IMAGE_ARCH" != arm64 ]]; then
+    "$VM_BIN" image build \
+      -t library/ubuntu-26.04-arm64:latest \
+      "$repo_root/library/roots/ubuntu-26.04-arm64/build"
+  fi
   "$repo_root/library/dpu/build-inputs.sh"
-  "$VM_BIN" image build \
+  build_arm_image \
     -t library/dpu:latest "$repo_root/library/dpu/build"
-  "$VM_BIN" image build \
+  build_arm_image \
     -t nico-local/dpu-os "$example_dir/dpu"
-  "$VM_BIN" image build \
+  PKR_VAR_nico_control_plane_arch="$NICO_LOCAL_HOST_ARCH" \
+    build_native_image \
     -t nico-local/control-plane:latest "$repo_root/library/nico/lab"
-  "$VM_BIN" stack build -f "$example_dir/vm.yaml"
+  PKR_VAR_nico_host_arch="$NICO_LOCAL_HOST_ARCH" \
+    PKR_VAR_nico_bmc_arch="$NICO_LOCAL_HOST_ARCH" \
+    "$VM_BIN" stack build -f "$example_dir/vm.yaml"
 
   trap - EXIT HUP INT TERM
   cleanup_build_inputs

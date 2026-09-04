@@ -8,6 +8,7 @@ export KUBECONFIG=/home/vm/.kube/config
 source_dir=/opt/nico
 registry=$(cat /usr/share/nico/image-registry)
 image_tag=$(cat /usr/share/nico/image-tag)
+control_plane_architecture=$(dpkg --print-architecture)
 set -a
 . /tmp/nico-topology.env
 set +a
@@ -24,7 +25,8 @@ python3 /tmp/nico-prepare-prereqs-values \
   "$source_dir/helm-prereqs/operators/values/vault.yaml" \
   "$source_dir/helm-prereqs/values.yaml" \
   "$source_dir/helm-prereqs/unseal_vault.sh" \
-  "$source_dir/helm-prereqs/preflight.sh"
+  "$source_dir/helm-prereqs/preflight.sh" \
+  "$source_dir/helm-prereqs/operators/values/postgres-operator.yaml"
 python3 /tmp/nico-prepare-keycloak \
   "$source_dir/helm-prereqs/keycloak/deployment.yaml" \
   "$source_dir/helm-prereqs/keycloak/setup.sh"
@@ -38,14 +40,16 @@ python3 /tmp/nico-prepare-core-values \
   "$source_dir/helm-prereqs/values/nico-core.yaml" \
   /tmp/nico-core-values.yaml \
   "$registry" \
-  "$image_tag"
+  "$image_tag" \
+  "$control_plane_architecture"
 sed \
   -e "s|NICO_SITE_METALLB_INTERNAL_RANGE|$NICO_SITE_METALLB_INTERNAL_RANGE|g" \
   -e "s|NICO_SITE_METALLB_EXTERNAL_RANGE|$NICO_SITE_METALLB_EXTERNAL_RANGE|g" \
   /tmp/nico-metallb-config >/tmp/nico-metallb-rendered.yaml
-"$source_dir/helm-prereqs/setup.sh" -y --skip-dpf \
-  --core-values /tmp/nico-core-values.yaml \
-  --metallb-config /tmp/nico-metallb-rendered.yaml </dev/null
+bash /tmp/vm-nico-install-prerequisites \
+  "$source_dir/helm-prereqs/setup.sh" \
+  /tmp/nico-core-values.yaml \
+  /tmp/nico-metallb-rendered.yaml
 
 /snap/bin/microk8s kubectl rollout status \
   deployment/nico-api -n nico-system --timeout=15m

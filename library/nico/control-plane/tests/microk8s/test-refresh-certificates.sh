@@ -47,7 +47,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -keyout "$work_dir/front-proxy-client-new.key" \
   -out "$new_certificate_dir/front-proxy-client.crt" >/dev/null 2>&1
 
-: >"$service_state/settled"
+: >"$service_state/pending"
 cat >"$command_dir/microk8s" <<'SCRIPT'
 #!/bin/sh
 set -eu
@@ -113,6 +113,8 @@ VM_NICO_REFRESH_TEST_NEW_CERTS="$new_certificate_dir" \
   sh "$nico_dir/refresh-certificates.sh"
 
 cat >"$work_dir/commands.expected" <<'EOF'
+snap watch --last=service-control
+microk8s status --wait-ready
 microk8s refresh-certs --cert server.crt
 snap watch --last=service-control
 microk8s status --wait-ready

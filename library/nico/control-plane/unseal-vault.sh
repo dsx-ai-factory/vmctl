@@ -4,13 +4,12 @@
 
 set -eu
 
-microk8s=/snap/bin/microk8s
+microk8s=${VM_NICO_MICROK8S_COMMAND:-/snap/bin/microk8s}
 
 kubectl() {
   "$microk8s" kubectl "$@"
 }
 
-timeout --foreground 900 "$microk8s" status --wait-ready
 for attempt in $(seq 1 180); do
   status=$(
     kubectl exec -n vault vault-0 -c vault -- \

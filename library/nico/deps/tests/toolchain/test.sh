@@ -11,16 +11,20 @@ set -euo pipefail
 # shellcheck source=/dev/null
 . "$VM_LIBRARY_TEST_HELPERS"
 
+nico_library_image=${NICO_LIBRARY_IMAGE:-library/nico-deps-amd64:latest}
+nico_library_arch=${NICO_LIBRARY_ARCH:-x86_64}
+
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
 library_test_task 'validate NICo dependency image layers' \
-  validate_library_image_layers library/nico-deps:latest 2 'NICo dependency image'
-library_test_task 'validate NICo dependency toolchain' vm shell nico-deps -- sh -ceu '
+  validate_library_image_layers "$nico_library_image" 2 'NICo dependency image'
+library_test_task 'validate NICo dependency toolchain' vm shell nico-deps -- \
+  env NICO_LIBRARY_ARCH="$nico_library_arch" sh -ceu '
   . /etc/os-release
   test "$VERSION_ID" = 26.04
-  test "$(uname -m)" = x86_64
+  test "$(uname -m)" = "$NICO_LIBRARY_ARCH"
   test -f /run/vm-nico-microk8s-ready
   microk8s status --wait-ready >/dev/null
   microk8s kubectl get deployment coredns -n kube-system >/dev/null

@@ -37,11 +37,24 @@ SYSCTL
 systemctl enable --now docker.service
 
 helmfile_version=1.7.2
-helmfile_sha256=7f09def5bfc6ebd33cbfded74c19f4e58757b0f44887902663d5dc67ac640ff5
-helmfile_archive=/tmp/helmfile_${helmfile_version}_linux_amd64.tar.gz
+case "$(dpkg --print-architecture)" in
+  amd64)
+    helmfile_arch=amd64
+    helmfile_sha256=7f09def5bfc6ebd33cbfded74c19f4e58757b0f44887902663d5dc67ac640ff5
+    ;;
+  arm64)
+    helmfile_arch=arm64
+    helmfile_sha256=7a6b9e5d0fe45849029b165e005d9f46da09cec825fde141af52254aaa1e2585
+    ;;
+  *)
+    echo "unsupported NICo dependency architecture: $(dpkg --print-architecture)" >&2
+    exit 1
+    ;;
+esac
+helmfile_archive=/tmp/helmfile_${helmfile_version}_linux_${helmfile_arch}.tar.gz
 curl --fail --location --silent --show-error \
   --output "$helmfile_archive" \
-  "https://github.com/helmfile/helmfile/releases/download/v${helmfile_version}/helmfile_${helmfile_version}_linux_amd64.tar.gz"
+  "https://github.com/helmfile/helmfile/releases/download/v${helmfile_version}/helmfile_${helmfile_version}_linux_${helmfile_arch}.tar.gz"
 printf '%s  %s\n' "$helmfile_sha256" "$helmfile_archive" | sha256sum --check --strict
 tar -xzf "$helmfile_archive" -C /usr/local/bin helmfile
 rm -f "$helmfile_archive"

@@ -68,9 +68,11 @@ Scout succeeds. The agent init-container remains responsible for its hardware
 snapshot and bootstrap CA; it is not a substitute for Scout's
 `DiscoveryCompleted` transition.
 
-The NICo images are grouped under `library/nico/`. The first three recipes are
-`deps/`, `images/`, and `control-plane/`, producing `library/nico-deps`,
-`library/nico-images`, and `library/nico`. They initialize MicroK8s, fetch one
+The NICo images are grouped under `library/nico/`. The amd64 recipes are
+`deps/`, `images/`, and `control-plane/`; the corresponding ARM64 recipes are
+`deps-arm64/`, `images-arm64/`, and `control-plane-arm64/`. They produce
+architecture-suffixed `library/nico-deps-*`, `library/nico-images-*`, and
+`library/nico-*` images. They initialize MicroK8s, fetch one
 selected upstream NICo tag or full commit, resolve and record its exact commit,
 build it, and deploy the retained payload into MicroK8s during image
 construction. The default NICo version matches the upstream revision used by
@@ -114,7 +116,7 @@ credentials. They must remain on trusted test networks and are not suitable as
 production security baselines. Replacing Vault or rotating every credential in
 a derived deployment is permitted but outside this acceptance boundary.
 
-The independent reusable `library/bmc` guest layer installs `bmc-mock` service
+The independent reusable `library/bmc-amd64` and `library/bmc-arm64` guest layers install `bmc-mock` service
 packaging, owns its full upstream commit/archive pin and downstream patch, and
 installs the image-only `vm-bmc-virsh` Go shim. The patch adds four
 generated-machine firmware options, reconciles initial and updated persistent
@@ -141,7 +143,7 @@ verification, and cleanup commands stay with the
 
 That behavioral result and the BMC power boundary are reproducible from a
 clean checkout. NICo source is cloned only while building the `images/` recipe
-as `library/nico-images`; the host and the example supply no NICo checkout, Helm,
+as the native `library/nico-images-<architecture>` image; the host and the example supply no NICo checkout, Helm,
 kubectl, Docker daemon, MicroK8s cluster, registry, or product-image build.
 The NICo lab remains vm library/example work; none of its external components
 or acceptance results are part of the core vm 1.0 support or release gate.

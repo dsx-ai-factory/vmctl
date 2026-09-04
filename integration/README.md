@@ -64,10 +64,10 @@ so callers publish in parent-first order. All library builds must run on a
 KVM-capable host; the manual GitHub workflow rejects its assigned builder when
 only TCG is available.
 
-The NICo graph emits three
-independently addressable artifacts:
-`library-nico-deps`, `library-nico-images`, and `library-nico`. Their shared
-ancestry lets the registry reuse already uploaded layer blobs.
+The NICo graph emits six independently addressable artifacts: amd64 and arm64
+variants of `library-nico-deps`, `library-nico-images`, and `library-nico`.
+Each architecture's shared ancestry lets the registry reuse already uploaded
+layer blobs.
 
 Run one case or the complete default suite on a prepared host after configuring
 NVCR credentials, the repository, and the published root digest:

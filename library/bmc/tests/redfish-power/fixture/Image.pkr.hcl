@@ -12,7 +12,7 @@ packer {
 }
 
 locals {
-  vm_from = "library/bmc:latest"
+  vm_from = "library/bmc-amd64:latest"
 }
 
 variable "vm_ssh_authorized_key" {

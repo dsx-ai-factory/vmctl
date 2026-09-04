@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -113,13 +114,17 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	baseImage := flags.String("base-image", "", "base image in the local registry")
 	targetImage := flags.String("target-image", "", "target image in the local registry")
 	layerDir := flags.String("layer-dir", "", "directory whose contents become the appended layer")
+	architecture := flags.String("architecture", runtime.GOARCH, "linux image architecture to select")
 	var labels labelValues
 	flags.Var(&labels, "label", "image label in KEY=VALUE form; may be repeated")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("parse arguments: %w", err)
 	}
 	if flags.NArg() != 0 || *baseImage == "" || *targetImage == "" || *layerDir == "" {
-		return errors.New("usage: nico-local-oci-append --base-image IMAGE --target-image IMAGE --layer-dir DIRECTORY [--label KEY=VALUE]")
+		return errors.New("usage: nico-local-oci-append --base-image IMAGE --target-image IMAGE --layer-dir DIRECTORY [--architecture amd64|arm64] [--label KEY=VALUE]")
+	}
+	if *architecture != "amd64" && *architecture != "arm64" {
+		return fmt.Errorf("architecture must be amd64 or arm64: %s", *architecture)
 	}
 
 	base, err := parseImageReference(*baseImage)
@@ -149,7 +154,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		baseURL: registryURL,
 		http:    &http.Client{Timeout: 15 * time.Minute},
 	}
-	if err := appendImageLayer(ctx, client, base, target, *layerDir, labels); err != nil {
+	if err := appendImageLayer(ctx, client, base, target, *layerDir, *architecture, labels); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(stdout, *targetImage); err != nil {
@@ -185,11 +190,11 @@ func parseImageReference(value string) (imageReference, error) {
 	return imageReference{Registry: registry, Repository: repository, Reference: reference}, nil
 }
 
-func appendImageLayer(ctx context.Context, client *registryClient, base, target imageReference, layerDir string, labels map[string]string) error {
+func appendImageLayer(ctx context.Context, client *registryClient, base, target imageReference, layerDir, architecture string, labels map[string]string) error {
 	if base.Repository != target.Repository {
 		return fmt.Errorf("base and target images must use the same repository: %s != %s", base.Repository, target.Repository)
 	}
-	baseManifest, err := client.resolveManifest(ctx, base)
+	baseManifest, err := client.resolveManifest(ctx, base, architecture)
 	if err != nil {
 		return fmt.Errorf("resolve base image manifest: %w", err)
 	}
@@ -258,7 +263,7 @@ func appendImageLayer(ctx context.Context, client *registryClient, base, target 
 	return errors.Join(operationErr, removeErr)
 }
 
-func (client *registryClient) resolveManifest(ctx context.Context, image imageReference) (manifestDocument, error) {
+func (client *registryClient) resolveManifest(ctx context.Context, image imageReference, architecture string) (manifestDocument, error) {
 	document, _, err := client.getManifest(ctx, image.Repository, image.Reference)
 	if err != nil {
 		return manifestDocument{}, err
@@ -270,13 +275,13 @@ func (client *registryClient) resolveManifest(ctx context.Context, image imageRe
 	var selected *descriptor
 	for index := range document.Manifests {
 		candidate := &document.Manifests[index]
-		if candidate.Platform != nil && candidate.Platform.OS == "linux" && candidate.Platform.Architecture == "amd64" {
+		if candidate.Platform != nil && candidate.Platform.OS == "linux" && candidate.Platform.Architecture == architecture {
 			selected = candidate
 			break
 		}
 	}
 	if selected == nil {
-		return manifestDocument{}, errors.New("base image index has no linux/amd64 manifest")
+		return manifestDocument{}, fmt.Errorf("base image index has no linux/%s manifest", architecture)
 	}
 	selectedDocument, body, err := client.getManifest(ctx, image.Repository, selected.Digest)
 	if err != nil {

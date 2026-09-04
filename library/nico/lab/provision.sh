@@ -6,6 +6,12 @@ set -euo pipefail
 
 source_dir=/opt/nico
 
+case "$(uname -m)" in
+  x86_64) include_x86_pxe=true ;;
+  aarch64) include_x86_pxe=false ;;
+  *) echo "unsupported NICo lab architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+
 cloud-init status --wait
 /snap/bin/microk8s status --wait-ready
 /snap/bin/microk8s kubectl rollout status \
@@ -14,9 +20,13 @@ cloud-init status --wait
   deployment/nico-rest-api -n nico-rest --timeout=15m
 test -d "$source_dir/pxe"
 test -s /usr/share/nico/forge-scout
-for artifact in ipxe.efi scout.efi scout.squashfs; do
-  test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
-done
+if [[ "$include_x86_pxe" == true ]]; then
+  for artifact in ipxe.efi scout.efi scout.squashfs; do
+    test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
+  done
+else
+  test ! -e /usr/share/nico/boot-artifacts/x86_64
+fi
 
 install -d -m 0755 /usr/local/libexec/nico-bmc-mock
 install -m 0755 /tmp/nico-bmc-mock-build \
@@ -36,16 +46,17 @@ sync
 fstrim --all --verbose
 
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  qemu-user-binfmt
-systemctl restart systemd-binfmt.service
-test -r /proc/sys/fs/binfmt_misc/qemu-aarch64
-grep -Fqx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64
+if [[ $(uname -m) != aarch64 ]]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    qemu-user-binfmt
+  systemctl restart systemd-binfmt.service
+  test -r /proc/sys/fs/binfmt_misc/qemu-aarch64
+  grep -Fqx enabled /proc/sys/fs/binfmt_misc/qemu-aarch64
+fi
 rm -rf /var/lib/apt/lists/*
 
 install -d -m 0755 \
   /usr/share/nico-local/boot-artifacts \
-  /usr/share/nico-local/boot-artifacts/x86_64 \
   /usr/share/nico-local/k8s \
   /usr/share/nico-local/source \
   /usr/local/libexec
@@ -55,12 +66,23 @@ install -m 0755 /tmp/nico-local-publish-dpu-image \
   /usr/local/libexec/nico-local-publish-dpu-image
 install -m 0644 /tmp/nico-local-pxe-dhcp.network \
   /usr/share/nico-local/boot-artifacts/dhcp.network
+install -m 0644 /tmp/nico-local-scout-dhcp.network \
+  /usr/share/nico-local/boot-artifacts/scout-dhcp.network
+install -m 0755 /tmp/nico-local-scout-loader-postinst \
+  /usr/share/nico-local/boot-artifacts/scout-loader-postinst.chroot
+install -m 0755 /tmp/nico-local-scout-postinst \
+  /usr/share/nico-local/boot-artifacts/scout-postinst.chroot
+install -m 0755 /tmp/nico-local-scout-pre \
+  /usr/share/nico-local/boot-artifacts/scout-pre.sh
 install -m 0755 /tmp/nico-local-pxe-disk-imaging \
   /usr/share/nico-local/boot-artifacts/disk-imaging.sh
-for artifact in ipxe.efi scout.efi scout.squashfs; do
-  install -m 0644 "/usr/share/nico/boot-artifacts/x86_64/$artifact" \
-    "/usr/share/nico-local/boot-artifacts/x86_64/$artifact"
-done
+if [[ "$include_x86_pxe" == true ]]; then
+  install -d -m 0755 /usr/share/nico-local/boot-artifacts/x86_64
+  for artifact in ipxe.efi scout.efi scout.squashfs; do
+    install -m 0644 "/usr/share/nico/boot-artifacts/x86_64/$artifact" \
+      "/usr/share/nico-local/boot-artifacts/x86_64/$artifact"
+  done
+fi
 go build -trimpath -o /usr/share/nico-local/boot-artifacts/nico-local-tftpd \
   /tmp/nico-local-tftpd.go
 go build -trimpath -o /usr/local/libexec/nico-local-oci-append \

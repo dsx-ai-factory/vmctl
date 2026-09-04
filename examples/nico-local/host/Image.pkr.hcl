@@ -12,7 +12,18 @@ packer {
 }
 
 locals {
-  vm_from = "library/ubuntu-26.04-amd64:latest"
+  host_is_aarch64 = var.nico_host_arch == "aarch64"
+  vm_from         = local.host_is_aarch64 ? "library/ubuntu-26.04-arm64:latest" : "library/ubuntu-26.04-amd64:latest"
+}
+
+variable "nico_host_arch" {
+  type    = string
+  default = "x86_64"
+
+  validation {
+    condition     = contains(["x86_64", "aarch64"], var.nico_host_arch)
+    error_message = "NICo host architecture must be x86_64 or aarch64."
+  }
 }
 
 variable "vm_ssh_authorized_key" {
@@ -33,6 +44,14 @@ source "qemu" "host" {
   iso_url              = var.vm_parent_url
   iso_checksum         = var.vm_parent_checksum
   disk_image           = true
+  qemu_binary          = local.host_is_aarch64 ? "qemu-system-aarch64" : "qemu-system-x86_64"
+  accelerator          = "kvm"
+  machine_type         = local.host_is_aarch64 ? "virt" : "q35"
+  cpu_model            = "host"
+  efi_boot             = local.host_is_aarch64
+  efi_firmware_code    = local.host_is_aarch64 ? "/usr/share/AAVMF/AAVMF_CODE.fd" : null
+  efi_firmware_vars    = local.host_is_aarch64 ? "/usr/share/AAVMF/AAVMF_VARS.fd" : null
+  efi_drop_efivars     = local.host_is_aarch64
   headless             = true
   format               = "qcow2"
   use_backing_file     = true
@@ -117,7 +136,7 @@ build {
     custom_data = {
       "vm.disk_path"  = "output/host/host.qcow2"
       "vm.format"     = "qcow2"
-      "vm.arch"       = "x86_64"
+      "vm.arch"       = var.nico_host_arch
       "vm.cpus"       = "1"
       "vm.memory_mib" = "8192"
       "vm.ssh_user"   = "vm"

@@ -9,6 +9,9 @@ repo_root=$(CDPATH= cd -- "$example_dir/../.." && pwd)
 VM_BIN=${VM_BIN:-$repo_root/build/bin/vm}
 KUBECTL_BIN=${KUBECTL_BIN:-/snap/microk8s/current/kubectl}
 KUBECONFIG=${KUBECONFIG:-$HOME/.kube/config}
+# shellcheck source=/dev/null
+. "$example_dir/host-platform.sh"
+nico_local_select_host_platform
 
 kube() {
   "$KUBECTL_BIN" --kubeconfig "$KUBECONFIG" "$@"
@@ -78,12 +81,17 @@ check_attachment nico-api bmcadmin 192.168.49.176 >/dev/null
 relay_pod=$(check_attachment nico-local-dhcp-relay bmcadmin 192.168.50.1)
 check_attachment nico-local-dhcp-relay bmcadmin 192.168.49.1 >/dev/null
 
-for artifact in qcow-imager.efi scout.efi; do
+for artifact in ipxe.efi qcow-imager.efi scout.efi scout.squashfs; do
   kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/aarch64/$artifact"
 done
-for artifact in ipxe.efi scout.efi scout.squashfs; do
-  kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/x86_64/$artifact"
-done
+if [ "$NICO_LOCAL_HOST_ARCH" = x86_64 ]; then
+  for artifact in ipxe.efi scout.efi scout.squashfs; do
+    kube exec -n nico-system "$pxe_pod" -- test -s "/forge-boot-artifacts/blobs/internal/x86_64/$artifact"
+  done
+else
+  kube exec -n nico-system "$pxe_pod" -- \
+    test ! -e /forge-boot-artifacts/blobs/internal/x86_64
+fi
 kube exec -n nico-system "$pxe_pod" -- sh -ceu '
   dpu_root=/forge-boot-artifacts/blobs/internal/dpu-image
   test -s "$dpu_root/manifest.json"
@@ -101,4 +109,4 @@ kube exec -n nico-system "$pxe_pod" -- sh -ceu '
 : "$proxy_pod"
 : "$api_pod"
 : "$relay_pod"
-echo "13 VMs, guest-local Multus attachments, host Scout, and fake-DPU PXE artifacts are healthy"
+echo "13 VMs, guest-local Multus attachments, native host PXE, and fake-DPU artifacts are healthy"

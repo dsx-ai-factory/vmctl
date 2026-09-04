@@ -43,9 +43,19 @@ data:
     BMC_PXE_TFTP_SERVER_NAME = os.environ["NICO_LOCAL_PXE_BMC_TFTP_IP"].encode()
     PXE_HTTP_BOOT_URL = os.environ["NICO_LOCAL_PXE_BMC_BOOT_URL"].encode()
     PXE_TFTP_X86_BOOT_FILE = b"x86_64/ipxe.efi"
-    PXE_TFTP_ARM_BOOT_FILE = b"aarch64/scout.efi"
-    UEFI_HTTP_CLIENT_CLASS = b"HTTPClient:Arch:00016:UNDI:003000"
-    UEFI_HTTP_ARCHITECTURE = struct.pack("!H", 16)
+    PXE_TFTP_ARM_BOOT_FILE = b"aarch64/ipxe.efi"
+    PXE_TFTP_DPU_BOOT_FILE = b"aarch64/qcow-imager.efi"
+
+    def host_http_identity(host_arch):
+      if host_arch == "x86_64":
+        return b"HTTPClient:Arch:00016:UNDI:003000", struct.pack("!H", 16)
+      if host_arch == "aarch64":
+        return b"HTTPClient:Arch:00019:UNDI:003000", struct.pack("!H", 19)
+      raise ValueError(f"unsupported NICo-local host architecture: {host_arch}")
+
+    HOST_ARCH = os.environ["NICO_LOCAL_HOST_ARCH"]
+    UEFI_HTTP_CLIENT_CLASS = host_http_identity(HOST_ARCH)[0]
+    UEFI_HTTP_ARCHITECTURE = host_http_identity(HOST_ARCH)[1]
 
     def option_end(message):
       offset = 240
@@ -120,10 +130,10 @@ data:
       return message[:end] + bytes((code, len(value))) + value + message[end:]
 
     def synthesize_uefi_http_identity(message, client_mac):
-      # OVMF's native HTTP boot client omits the architecture and vendor-class
-      # options that NICo uses to select its x86 HTTP boot response. Limit the
-      # compatibility identity to the example's known host admin NICs and to
-      # firmware-shaped requests: no hostname, no existing identity, and a
+      # OVMF and AAVMF native HTTP boot clients can omit the architecture and
+      # vendor-class options that NICo uses to select its boot response. Limit
+      # the compatibility identity to the example's known host admin NICs and
+      # to firmware-shaped requests: no hostname, no existing identity, and a
       # request for the root-path option used by UEFI HTTP boot.
       parameter_request_list = option_value(message, 55)
       if (
@@ -141,7 +151,7 @@ data:
       message = append_option(message, 93, UEFI_HTTP_ARCHITECTURE)
       return message, message is not None
 
-    def add_missing_bootstrap(message, client_mac, client_class):
+    def add_missing_bootstrap(message, client_mac, client_class, client_architecture=b""):
       if (
         option_value(message, 53) not in (b"\x02", b"\x05")
         or option_value(message, 67) is not None
@@ -149,12 +159,20 @@ data:
         return message, None
       use_tftp = False
       if client_mac in ADMIN_CLIENT_MACS:
-        # An indexed QEMU network boot enters OVMF's PXE entry before its HTTP
-        # entry. Chain that bounded fallback into NICo's source-built iPXE;
-        # the next DHCP exchange then follows NICo's normal x86 Scout policy.
+        # An indexed QEMU network boot enters the firmware's PXE entry before
+        # its HTTP entry. Chain that bounded fallback into the matching static
+        # bootstrap; the next DHCP exchange follows NICo's normal Scout policy.
         if not client_class.startswith(b"PXEClient"):
           return message, None
-        boot_file = PXE_TFTP_X86_BOOT_FILE
+        arm_client = (
+          client_architecture in (struct.pack("!H", 11), struct.pack("!H", 19))
+          or b"Arch:00011" in client_class
+          or b"Arch:00019" in client_class
+        )
+        if arm_client:
+          boot_file = PXE_TFTP_ARM_BOOT_FILE
+        else:
+          boot_file = PXE_TFTP_X86_BOOT_FILE
         pxe_server = ADMIN_PXE_SERVER
         tftp_server_name = ADMIN_PXE_TFTP_SERVER_NAME
         use_tftp = True
@@ -162,7 +180,7 @@ data:
         if client_class.startswith(b"HTTPClient"):
           boot_file = PXE_HTTP_BOOT_URL
         else:
-          boot_file = PXE_TFTP_ARM_BOOT_FILE
+          boot_file = PXE_TFTP_DPU_BOOT_FILE
           pxe_server = BMC_PXE_SERVER
           tftp_server_name = BMC_PXE_TFTP_SERVER_NAME
           use_tftp = True
@@ -290,8 +308,12 @@ data:
           replace_option(message, 54, link_selection)
         message = remove_option(message, 82)
         message[24:28] = b"\x00\x00\x00\x00"
-        client_class = metadata_by_client.get(client_mac, {}).get(60, b"")
-        message, boot_file = add_missing_bootstrap(message, client_mac, client_class)
+        client_metadata = metadata_by_client.get(client_mac, {})
+        client_class = client_metadata.get(60, b"")
+        client_architecture = client_metadata.get(93, b"")
+        message, boot_file = add_missing_bootstrap(
+          message, client_mac, client_class, client_architecture
+        )
         if message is None:
           continue
         if boot_file is not None:
@@ -348,6 +370,8 @@ spec:
               value: "@NICO_LOCAL_PXE_BMC_TFTP_IP@"
             - name: NICO_LOCAL_PXE_BMC_BOOT_URL
               value: "@NICO_LOCAL_PXE_BMC_BOOT_URL@"
+            - name: NICO_LOCAL_HOST_ARCH
+              value: "@NICO_LOCAL_HOST_ARCH@"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

@@ -19,6 +19,8 @@ wait_for_microk8s_service_control() {
   timeout --foreground 900 "$microk8s" status --wait-ready
 }
 
+wait_for_microk8s_service_control
+
 placeholder_count=$(awk '$0 == "#MOREIPS" { count++ } END { print count + 0 }' \
   "$certificate_template")
 portable_name_count=$(awk '$0 == "DNS.6 = nico-control-plane" { count++ } END { print count + 0 }' \

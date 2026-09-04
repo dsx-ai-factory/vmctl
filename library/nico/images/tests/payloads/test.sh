@@ -11,20 +11,35 @@ set -euo pipefail
 # shellcheck source=/dev/null
 . "$VM_LIBRARY_TEST_HELPERS"
 
+nico_library_image=${NICO_LIBRARY_IMAGE:-library/nico-images-amd64:latest}
+nico_library_arch=${NICO_LIBRARY_ARCH:-x86_64}
+nico_host_arch=${NICO_LIBRARY_HOST_ARCH:-x86_64}
+
 vm() {
   "$VM_LIBRARY_TEST_VM_BINARY" --state-dir "$VM_LIBRARY_TEST_STATE_DIR" "$@"
 }
 
 library_test_task 'validate NICo payload image layers' \
-  validate_library_image_layers library/nico-images:latest 3 'NICo payload image'
-library_test_task 'validate embedded NICo payloads' vm shell nico-images -- sh -ceu '
+  validate_library_image_layers "$nico_library_image" 3 'NICo payload image'
+library_test_task 'validate embedded NICo payloads' vm shell nico-images -- \
+  env NICO_LIBRARY_ARCH="$nico_library_arch" \
+      NICO_LIBRARY_HOST_ARCH="$nico_host_arch" sh -ceu '
+  test "$(uname -m)" = "$NICO_LIBRARY_ARCH"
   test -s /usr/share/nico/source-revision
   test -s /usr/share/nico/image-tag
   test -s /usr/share/nico/forge-scout
   test -x /usr/share/nico/forge-scout
-  for artifact in ipxe.efi scout.efi scout.squashfs; do
-    test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
-  done
+  case "$NICO_LIBRARY_HOST_ARCH" in
+    x86_64)
+      for artifact in ipxe.efi scout.efi scout.squashfs; do
+        test -s "/usr/share/nico/boot-artifacts/x86_64/$artifact"
+      done
+      ;;
+    aarch64)
+      test ! -e /usr/share/nico/boot-artifacts/x86_64
+      ;;
+    *) exit 2 ;;
+  esac
   microk8s status --wait-ready >/dev/null
   curl --fail --silent http://localhost:32000/v2/ >/dev/null
 '
