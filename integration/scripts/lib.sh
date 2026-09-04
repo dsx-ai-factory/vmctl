@@ -12,6 +12,8 @@ readonly DEFAULT_ACCEPTANCE_TESTS="project-config simple-pxe command-pxe oci-reg
 readonly LIBRARY_AMD64_ROOT_TAG="library/ubuntu-26.04-amd64"
 readonly L1_VM_SHELL_MAX_ATTEMPTS=10
 readonly L1_VM_SHELL_RETRY_DELAY_SECONDS=2
+readonly L1_HOST_SETUP_UNIT=vm-l1-host-setup.service
+readonly L1_HOST_SETUP_MAX_OBSERVATIONS=300
 declare -Ar ACCEPTANCE_DAEMON_MODES=(
   [command-pxe]=full
   [dynamic-network-attachments]=command-only
@@ -95,6 +97,107 @@ retry_vm_shell_on_disconnect() {
       "$((attempt + 1))" "$L1_VM_SHELL_MAX_ATTEMPTS" >&2 || return
     sleep "$L1_VM_SHELL_RETRY_DELAY_SECONDS" || return
   done
+}
+
+run_l1_host_setup() {
+  if [[ "$#" -lt 3 ]]; then
+    printf 'L1 host setup requires a vm binary, state directory, and command.\n' >&2
+    return 1
+  fi
+  local vm_binary=$1 state_dir=$2
+  shift 2
+  local -a shell_command=(
+    "$vm_binary" --state-dir "$state_dir" shell l1 --
+  )
+  local start_status
+  if "${shell_command[@]}" sudo systemd-run \
+      --quiet \
+      --collect \
+      --unit="$L1_HOST_SETUP_UNIT" \
+      --property=Type=oneshot \
+      --property=RemainAfterExit=yes \
+      -- "$@"; then
+    :
+  else
+    start_status=$?
+    if [[ "$start_status" != 255 ]]; then
+      return "$start_status"
+    fi
+    printf 'vm shell disconnected while starting L1 host setup; observing %s without replaying the command\n' \
+      "$L1_HOST_SETUP_UNIT" >&2 || return
+  fi
+
+  local observation status load_state active_state sub_state result main_status
+  local field value attempt
+  for ((attempt = 1; attempt <= L1_HOST_SETUP_MAX_OBSERVATIONS; attempt++)); do
+    if observation=$(retry_vm_shell_on_disconnect \
+        "${shell_command[@]}" sudo systemctl show \
+          --property=LoadState \
+          --property=ActiveState \
+          --property=SubState \
+          --property=Result \
+          --property=ExecMainStatus \
+          "$L1_HOST_SETUP_UNIT"); then
+      :
+    else
+      status=$?
+      printf 'L1 host setup state could not be observed for %s (status %d).\n' \
+        "$L1_HOST_SETUP_UNIT" "$status" >&2
+      return "$status"
+    fi
+
+    load_state=
+    active_state=
+    sub_state=
+    result=
+    main_status=
+    while IFS='=' read -r field value; do
+      case "$field" in
+        LoadState) load_state=$value ;;
+        ActiveState) active_state=$value ;;
+        SubState) sub_state=$value ;;
+        Result) result=$value ;;
+        ExecMainStatus) main_status=$value ;;
+      esac
+    done <<<"$observation"
+
+    if [[ "$load_state" != loaded ]]; then
+      printf 'L1 host setup unit is unavailable after its single start attempt.\n' >&2
+      printf '  unit: %s\n  load state: %s\n' \
+        "$L1_HOST_SETUP_UNIT" "${load_state:-unknown}" >&2
+      return 1
+    fi
+    if [[ "$active_state" == active && "$sub_state" == exited \
+        && "$result" == success && "$main_status" == 0 ]]; then
+      "${shell_command[@]}" sudo systemctl stop "$L1_HOST_SETUP_UNIT"
+      return
+    fi
+    if [[ "$active_state" == failed || "$result" != success \
+        && -n "$result" ]]; then
+      printf 'L1 host setup unit failed.\n' >&2
+      printf '  unit: %s\n  active state: %s\n  substate: %s\n  result: %s\n  exit status: %s\n' \
+        "$L1_HOST_SETUP_UNIT" "${active_state:-unknown}" \
+        "${sub_state:-unknown}" "${result:-unknown}" \
+        "${main_status:-unknown}" >&2
+      "${shell_command[@]}" sudo journalctl \
+        --quiet --no-pager --output=cat --unit="$L1_HOST_SETUP_UNIT" -n 200 >&2 || true
+      return 1
+    fi
+    if [[ "$active_state" == activating \
+        || "$active_state" == active && "$sub_state" == running ]]; then
+      sleep "$L1_VM_SHELL_RETRY_DELAY_SECONDS" || return
+      continue
+    fi
+    printf 'L1 host setup unit entered an unexpected state.\n' >&2
+    printf '  unit: %s\n  active state: %s\n  substate: %s\n  result: %s\n  exit status: %s\n' \
+      "$L1_HOST_SETUP_UNIT" "${active_state:-unknown}" \
+      "${sub_state:-unknown}" "${result:-unknown}" \
+      "${main_status:-unknown}" >&2
+    return 1
+  done
+  printf 'L1 host setup did not finish after %d observations.\n' \
+    "$L1_HOST_SETUP_MAX_OBSERVATIONS" >&2
+  return 1
 }
 
 acceptance_require_kvm() {
