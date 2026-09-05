@@ -64,9 +64,12 @@ type Machine struct {
 // MachineRestart is the durable intent for an in-progress restart. It remains
 // persisted across the shutdown and replacement-launch legs so reconciliation
 // never has to infer the user's requested outcome from process state alone.
+// BootOnceNetwork belongs to this restart; PendingBootOnceNetwork may therefore
+// accept an independent request for the following boot.
 type MachineRestart struct {
-	Force       bool                `json:"force"`
-	Accelerator acceleration.Policy `json:"accelerator"`
+	Force           bool                `json:"force"`
+	Accelerator     acceleration.Policy `json:"accelerator"`
+	BootOnceNetwork bool                `json:"boot_once_network"`
 }
 
 // MachineDisk is a fresh observation of one machine's writable disk. Allocated

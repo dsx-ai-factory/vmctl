@@ -290,6 +290,7 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 	}
 	generation := machine.Runtime.Generation
 	state := machine.State
+	bootOnceNetwork := machine.PendingBootOnceNetwork
 	prepared, err := s.transitions.Store.Update(ctx, machine.ID, func(current *domain.Machine) error {
 		if current.Restart != nil {
 			return nil
@@ -298,7 +299,10 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 			current.Runtime.Phase != domain.RuntimeRunning {
 			return stateRace("prepare restart", current, "the selected running runtime generation")
 		}
-		current.Restart = &domain.MachineRestart{Force: force, Accelerator: options.Accelerator}
+		current.Restart = &domain.MachineRestart{
+			Force: force, Accelerator: options.Accelerator, BootOnceNetwork: current.PendingBootOnceNetwork,
+		}
+		current.PendingBootOnceNetwork = false
 		return nil
 	})
 	if err == nil {
@@ -306,7 +310,8 @@ func (s MachineService) beginRestart(ctx context.Context, target string, force b
 	}
 	observed, observeErr := s.transitions.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
 	if observeErr == nil && observed.Restart != nil && observed.Restart.Force == force &&
-		observed.Restart.Accelerator == options.Accelerator {
+		observed.Restart.Accelerator == options.Accelerator &&
+		observed.Restart.BootOnceNetwork == bootOnceNetwork {
 		return observed, nil
 	}
 	return domain.Machine{}, diagnostic.WithRelated(err, observeErr)
@@ -500,7 +505,6 @@ func (s MachineService) recoverRestartRuntime(ctx context.Context, machine domai
 			current.Runtime.StartedAt = s.transitions.now().UTC()
 			current.State = domain.MachineRunning
 			current.Restart = nil
-			current.PendingBootOnceNetwork = false
 			current.ReadinessObservation = nil
 			current.HealthObservation = nil
 			return nil
