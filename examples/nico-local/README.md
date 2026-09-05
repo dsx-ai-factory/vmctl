@@ -127,19 +127,17 @@ before mounting it for discovery.
 Its first-boot script configures the fixed admin fallback and private host-link
 addresses used by the VPC dataplane test. Host discovery runs from NICo's
 ephemeral PXE image, so the installed host image contains no external lifecycle
-adapter or synthetic host-discovery service. The first disk boot also stages
-the admin NIC's UEFI HTTPv4 entry in `BootNext` without rebooting. NICo's DHCP
-service supplies its architecture-matched PXE URL to that HTTP client. NICo
-consumes the one-shot entry when it restarts the host after the paired DPU
-becomes ready; the next reboot returns to the installed disk.
+adapter or synthetic host-discovery service. The installed OS does not create
+or modify UEFI boot entries. NICo selects network-first boot through Redfish,
+and the bounded BMC adapter arms the daemon's durable one-shot network boot for
+the next hard power cycle.
 
-A hard QEMU power cycle does not retain the `BootNext` value held by the
-monolithic read-only OVMF or AAVMF image. In that case the daemon's indexed
-one-shot network boot enters the firmware's PXE entry. The example relay
-recognizes only the three declared host admin MACs and supplies the
-architecture-matched bootstrap over TFTP, which returns the host to NICo's
-normal Scout boot flow. No option ROM or NICo payload is embedded in the host
-image.
+The daemon's indexed one-shot network boot enters the firmware's PXE entry.
+The example relay recognizes only the three declared host admin MACs and
+supplies the architecture-matched iPXE bootstrap over TFTP, which returns the
+host to NICo's normal HTTP Scout boot flow. The following reboot returns to the
+installed disk. No option ROM or NICo payload is embedded in the host image,
+and the flow does not depend on writable OVMF or AAVMF variables.
 
 OVMF and AAVMF native HTTP clients may omit DHCP vendor-class or architecture
 options, although NICo uses both to choose its HTTP-boot response. The

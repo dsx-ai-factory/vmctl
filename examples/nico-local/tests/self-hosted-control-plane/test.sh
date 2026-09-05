@@ -140,7 +140,6 @@ for script in \
   host/first-boot.sh \
   host/interface-discovery.sh \
   host/restore-ready.sh \
-  host/stage-pxe-boot.sh \
   dpu/configure-container-pull-policy.sh \
   "$lab_dir/attach-nico.sh" \
   "$lab_dir/detach-nico.sh" \
@@ -683,9 +682,9 @@ grep -Fq 'memory               = 8192' \
   "$example_dir/host/Image.pkr.hcl"
 grep -Fq 'vm_memory_mib = "8192"' \
   "$example_dir/host/Image.pkr.hcl"
-if grep -Eq '^[[:space:]]*vm_boot_once[[:space:]]*=' \
-    "$example_dir/host/Image.pkr.hcl"; then
-  printf 'NICo-local host must stage its UEFI BootNext entry after OVMF discovers its NICs\n' >&2
+if rg -n 'efibootmgr|BootNext|vm-nico-stage-host-pxe|pxe-boot-staged' \
+    "$example_dir/host"; then
+  printf 'NICo-local host image must leave one-shot network boot to its Redfish BMC\n' >&2
   exit 1
 fi
 grep -Fq 'set-name: host0' "$example_dir/host/first-boot.sh"
@@ -694,12 +693,6 @@ grep -Fq 'admin_pci_slot=01:00.0' "$example_dir/host/first-boot.sh"
 grep -Fq 'host_pci_slot=02:00.0' "$example_dir/host/first-boot.sh"
 grep -Fq 'admin_pci_slot=00:03.0' "$example_dir/host/first-boot.sh"
 grep -Fq 'host_pci_slot=00:04.0' "$example_dir/host/first-boot.sh"
-grep -Fq '/usr/local/libexec/vm-nico-stage-host-pxe "$admin_mac"' \
-  "$example_dir/host/first-boot.sh"
-grep -Fq 'UEFI HTTPv4 (MAC:${normalized_mac})' \
-  "$example_dir/host/stage-pxe-boot.sh"
-grep -Fq '"$efibootmgr_binary" --bootnext "$http_boot_options"' \
-  "$example_dir/host/stage-pxe-boot.sh"
 if rg -n -g '!**/tests/**' 'nico-host-discovery' "$example_dir"; then
   printf 'NICo-local still depends on the retired external host adapter\n' >&2
   exit 1
