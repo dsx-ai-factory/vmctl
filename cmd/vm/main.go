@@ -16,33 +16,14 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/vmd"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.TODO(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	config, err := vmd.ConfigFromEnvironment(os.LookupEnv)
-	if err != nil {
-		if writeErr := writeMainDiagnostic(os.Stderr, err); writeErr != nil {
-			stop()
-			os.Exit(1)
-		}
-		stop()
-		os.Exit(2)
-	}
-	logOutput := io.Writer(os.Stderr)
-	if os.Getenv(vmd.ChildEnvironment) == "1" {
-		logOutput, err = logging.WorkerOutput(os.Stderr, os.LookupEnv)
-		if err != nil {
-			if writeErr := writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon logging configuration is invalid", Cause: err}); writeErr != nil {
-				stop()
-				os.Exit(1)
-			}
-			stop()
-			os.Exit(2)
-		}
-	}
-	if err := logging.Configure(logOutput, config.LogLevel); err != nil {
+	config := vmdconfig.Default()
+	if err := logging.Configure(os.Stderr, config.LogLevel); err != nil {
 		if writeErr := writeMainDiagnostic(os.Stderr, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon logging configuration is invalid", Cause: err}); writeErr != nil {
 			stop()
 			os.Exit(1)
@@ -61,7 +42,12 @@ func main() {
 		os.Exit(2)
 	}
 
-	code := cli.ExitCodeWithRuntimeFactoryAndConfig(ctx, app.NewLiveRuntimeFactory(config), config)
+	var runtimeFactory app.RuntimeFactory
+	runner := func(runCtx context.Context, request vmd.CommandInvocation) (int, error) {
+		return cli.RunDaemonCommand(runCtx, runtimeFactory, request)
+	}
+	runtimeFactory = app.NewLiveRuntimeFactoryWithCommandRunner(runner, config)
+	code := cli.ExitCodeWithRuntimeFactoryAndConfig(ctx, runtimeFactory, config)
 	if profiler != nil {
 		if _, err := fmt.Fprintf(os.Stderr, "vm: command completed with exit status %d; blocking to allow pprof connection; send SIGINT or SIGTERM to exit\n", code); err != nil {
 			code = 1

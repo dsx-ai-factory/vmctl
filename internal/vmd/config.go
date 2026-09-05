@@ -5,9 +5,7 @@ package vmd
 
 import (
 	"encoding/json"
-	"os"
 	"strconv"
-	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -15,7 +13,6 @@ import (
 
 const (
 	configurationSnapshotVersion = 2
-	ConfigurationEnvironment     = "VM_DAEMON_CONFIG"
 )
 
 type configurationSnapshot struct {
@@ -56,30 +53,4 @@ func encodeConfigurationSnapshot(snapshot configurationSnapshot) (string, error)
 		return "", &diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "vm daemon configuration snapshot cannot be encoded", Cause: err}
 	}
 	return string(payload), nil
-}
-
-// ConfigFromEnvironment returns compiled defaults for an ordinary client or
-// direct root invocation and decodes the daemon-provided immutable snapshot
-// for a re-executed worker.
-func ConfigFromEnvironment(lookup func(string) (string, bool)) (vmdconfig.VMDConfig, error) {
-	if lookup == nil {
-		lookup = os.LookupEnv
-	}
-	child, _ := lookup(ChildEnvironment)
-	if child != "1" {
-		config := vmdconfig.Default()
-		return config, config.Validate()
-	}
-	raw, exists := lookup(ConfigurationEnvironment)
-	if !exists || strings.TrimSpace(raw) == "" {
-		return vmdconfig.VMDConfig{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration snapshot is missing"}
-	}
-	var snapshot configurationSnapshot
-	if err := json.Unmarshal([]byte(raw), &snapshot); err != nil {
-		return vmdconfig.VMDConfig{}, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon configuration snapshot is invalid", Cause: err}
-	}
-	if err := snapshot.validate(); err != nil {
-		return vmdconfig.VMDConfig{}, err
-	}
-	return snapshot.Value, nil
 }

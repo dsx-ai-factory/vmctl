@@ -16,6 +16,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	runtimeprocess "github.com/nvidia-dev/vmctl/internal/reconcile/process"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -51,6 +52,10 @@ func (c *Live) StartNamespace(ctx context.Context, owner string) (int, error) {
 	if err := action.Do(ctx, "start network namespace anchor", func() error {
 		command := exec.Command("unshare", arguments...) // #nosec G204 -- executable and arguments are fixed and passed without a shell
 		command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: credential}
+		command.Dir, _ = invocation.Directory(ctx)
+		if environment, ok := invocation.Environ(ctx); ok {
+			command.Env = environment
+		}
 		startErr := command.Start()
 		if startErr == nil {
 			process = localNamespaceProcess{command: command}

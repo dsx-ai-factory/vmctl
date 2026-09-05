@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
   choose the host for every stack or imperative machine.
 - V0 controls QEMU directly and uses QMP for runtime lifecycle operations.
 - Stateful CLI commands cross an owner-only local socket to the per-user
-  `vm daemon` service. The daemon supervises same-binary command workers while
+  `vm daemon` service. The daemon executes each command in a goroutine while
   keeping the public CLI and direct-QEMU backend semantics unchanged. See
   [runtime-daemon.md](runtime-daemon.md).
 - Durable state is owned by `vm`; callers do not edit it directly.
@@ -274,13 +274,10 @@ SPDX-License-Identifier: Apache-2.0
   before reconciliation or teardown controls a live process. Daemon restart or
   uninstall preserves them; user-manager teardown and host reboot stop them,
   and no runtime has an automatic restart policy.
-- The daemon records command-worker process groups in an owner-only generation
-  ledger. Orderly shutdown cancels them; after abrupt daemon death the next
-  generation brackets worker inspection with durable identity checks and
-  classifies records as stale, owned, foreign, or indeterminate. It prunes
-  stale records and terminates only owned workers through an identity-bound
-  pidfd and verified process group. Foreign, indeterminate, invalid, or
-  unsuccessfully stopped records block the new daemon from accepting commands.
+- The daemon owns one persistent SQLite Store per registered state directory.
+  Orderly shutdown cancels request goroutines, waits for them, then closes the
+  stores. Managed subprocesses started by a request have their own process
+  group; canceling the request terminates that complete subprocess group.
 - Per-machine network release is idempotent and best-effort. Every managed NIC
   has an independent TAP; TAPs and bridges are disposable kernel state, and
   their namespace may vanish concurrently with VM termination.
@@ -303,10 +300,11 @@ SPDX-License-Identifier: Apache-2.0
   and log cleanup are descriptor-relative and do not follow symlinks. Legacy
   runtimes directly under the machine directory remain discoverable.
 - Durable SQLite state describes networks and machines that should exist.
-  SQLite WAL transactions allow concurrent readers while serializing focused
+  SQLite rollback-journal transactions avoid cross-process shared-memory
+  mappings, while keyed Go claims and the state lock serialize focused
   mutations; no system SQLite installation is required. Kernel namespaces,
   bridges, TAPs, PIDs, and sockets are disposable runtime state and are
-  recreated or reconciled by daemon-supervised command workers. Machine and
+  recreated or reconciled by daemon request goroutines. Machine and
   namespace PIDs are persisted with process start time and host boot ID as
   strong owned runtime locators. Daemon startup reconciles all state directories
   in its owner-only registry without adopting unreferenced host processes.

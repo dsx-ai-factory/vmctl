@@ -5,8 +5,6 @@ package logging
 
 import (
 	"bytes"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -55,42 +53,4 @@ func TestWithLoggerSelectsContextScopedLevel(t *testing.T) {
 	if !strings.Contains(output.String(), "scoped runtime identity") || !strings.Contains(output.String(), "pid=4242") {
 		t.Fatalf("context logger output = %q", output.String())
 	}
-}
-
-func TestWorkerOutputUsesManagedDescriptor(t *testing.T) {
-	file, err := os.CreateTemp(t.TempDir(), "daemon-log-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if err := file.Close(); err != nil {
-			t.Error(err)
-		}
-	}()
-	output, err := WorkerOutput(nil, func(name string) (string, bool) {
-		if name == DescriptorEnvironment {
-			return fileDescriptor(file), true
-		}
-		return "", false
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := output.Write([]byte("worker debug\n")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := file.Seek(0, 0); err != nil {
-		t.Fatal(err)
-	}
-	contents, err := os.ReadFile(file.Name())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(contents) != "worker debug\n" {
-		t.Fatalf("descriptor output = %q", contents)
-	}
-}
-
-func fileDescriptor(file *os.File) string {
-	return strconv.Itoa(int(file.Fd()))
 }

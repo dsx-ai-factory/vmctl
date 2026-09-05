@@ -4,6 +4,7 @@
 package vmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,6 @@ import (
 	"sync"
 	"time"
 
-	clientvmworker "github.com/nvidia-dev/vmctl/internal/clients/vmworker"
 	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -68,7 +68,7 @@ type PowerService struct {
 	stateMu  *sync.RWMutex
 }
 
-func NewPowerService(registry StateRegistry, executable func() (string, error), configs ...vmdconfig.VMDConfig) *PowerService {
+func NewPowerService(registry StateRegistry, runner CommandRunner, configs ...vmdconfig.VMDConfig) *PowerService {
 	config := vmdconfig.Default()
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
 		config = configs[0]
@@ -78,7 +78,7 @@ func NewPowerService(registry StateRegistry, executable func() (string, error), 
 		Listen: func(port uint32) (PowerListener, error) {
 			return clientvsock.Listen(port)
 		},
-		Broker:   &PowerBroker{Registry: registry, Executor: &PowerCommandExecutor{Executable: executable}, targetLocks: make(map[string]chan struct{})},
+		Broker:   &PowerBroker{Registry: registry, Executor: &PowerCommandExecutor{RunCommand: runner}, targetLocks: make(map[string]chan struct{})},
 		Deadline: config.RequestTimeout,
 	}
 }
@@ -221,6 +221,7 @@ type PowerExecutor interface {
 type PowerBroker struct {
 	Registry    StateRegistry
 	Executor    PowerExecutor
+	OpenStore   state.StoreOpener
 	mu          sync.Mutex
 	targetLocks map[string]chan struct{}
 }
@@ -314,7 +315,7 @@ func (b *PowerBroker) BootDevice(ctx context.Context, peerCID uint32) (bootDevic
 		return "", err
 	}
 	defer release()
-	return withBoundTarget(operationCtx, resolved, func(_ *state.Store, target domain.Machine) (string, error) {
+	return withBoundTarget(operationCtx, b.OpenStore, resolved, func(_ *state.Store, target domain.Machine) (string, error) {
 		return machineBootDevice(target), nil
 	})
 }
@@ -337,7 +338,7 @@ func (b *PowerBroker) SetBootDevice(ctx context.Context, peerCID uint32, bootDev
 		return "", err
 	}
 	defer release()
-	return withBoundTarget(operationCtx, resolved, func(store *state.Store, target domain.Machine) (string, error) {
+	return withBoundTarget(operationCtx, b.OpenStore, resolved, func(store *state.Store, target domain.Machine) (string, error) {
 		_, err := store.Update(operationCtx, target.ID, func(current *domain.Machine) error {
 			current.PendingBootOnceNetwork = bootDevice == "network"
 			return nil
@@ -349,14 +350,14 @@ func (b *PowerBroker) SetBootDevice(ctx context.Context, peerCID uint32, bootDev
 	})
 }
 
-func withBoundTarget[T any](ctx context.Context, resolved resolvedPowerBinding, operation func(*state.Store, domain.Machine) (T, error)) (_ T, returnErr error) {
+func withBoundTarget[T any](ctx context.Context, open state.StoreOpener, resolved resolvedPowerBinding, operation func(*state.Store, domain.Machine) (T, error)) (_ T, returnErr error) {
 	var zero T
-	store, err := state.New(resolved.Directory, resolved.Config)
+	store, releaseStore, err := openPowerStore(open, resolved.Directory, resolved.Config)
 	if err != nil {
 		return zero, err
 	}
 	defer func() {
-		if closeErr := store.Close(); closeErr != nil {
+		if closeErr := releaseStore(); closeErr != nil {
 			returnErr = retainCleanup(returnErr, closeErr)
 		}
 	}()
@@ -406,13 +407,13 @@ func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowe
 			related = append(related, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "registered state database cannot be inspected", Fields: []diagnostic.Field{{Label: "expected path", Value: filepath.Join(directory, "state.db")}}, Cause: err})
 			continue
 		}
-		store, err := state.New(directory, config)
+		store, releaseStore, err := openPowerStore(b.OpenStore, directory, config)
 		if err != nil {
 			related = append(related, err)
 			continue
 		}
 		binding, bindingErr := store.PowerBindingForCID(ctx, peerCID)
-		closeErr := store.Close()
+		closeErr := releaseStore()
 		if bindingErr == nil {
 			bmc, inspectErr := b.Executor.Inspect(ctx, directory, binding.BMCMachineID, config)
 			if inspectErr != nil {
@@ -443,6 +444,17 @@ func (b *PowerBroker) resolve(ctx context.Context, peerCID uint32) (resolvedPowe
 		return resolvedPowerBinding{}, domain.Machine{}, err
 	}
 	return resolved, target, nil
+}
+
+func openPowerStore(open state.StoreOpener, directory string, config vmdconfig.VMDConfig) (*state.Store, func() error, error) {
+	if open != nil {
+		return open(directory, config)
+	}
+	store, err := state.New(directory, config)
+	if err != nil {
+		return nil, nil, err
+	}
+	return store, store.Close, nil
 }
 
 func (b *PowerBroker) targetLock(target string) chan struct{} {
@@ -505,8 +517,7 @@ func supportedPowerAction(action string) bool {
 }
 
 type PowerCommandExecutor struct {
-	Executable func() (string, error)
-	Worker     clientvmworker.Client
+	RunCommand CommandRunner
 	LogFile    *os.File
 }
 
@@ -517,7 +528,7 @@ func (e *PowerCommandExecutor) Inspect(ctx context.Context, directory, target st
 	}
 	var machine domain.Machine
 	if err := json.Unmarshal(stdout, &machine); err != nil {
-		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon worker returned an invalid machine record", Cause: err, CauseSensitive: true}
+		return domain.Machine{}, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command returned an invalid machine record", Cause: err, CauseSensitive: true}
 	}
 	return machine, nil
 }
@@ -543,35 +554,29 @@ func (e *PowerCommandExecutor) Apply(ctx context.Context, directory, target, act
 }
 
 func (e *PowerCommandExecutor) run(ctx context.Context, stateDirectory string, config vmdconfig.VMDConfig, arguments ...string) ([]byte, error) {
-	executable := e.Executable
-	if executable == nil {
-		executable = os.Executable
+	if e.RunCommand == nil {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power command runner is unavailable"}
 	}
-	path, err := executable()
-	if err != nil {
-		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon worker executable cannot be determined", Cause: err, CauseSensitive: true}
-	}
-	worker := e.Worker
-	if worker == nil {
-		worker = clientvmworker.NewLive()
-	}
-	snapshot, err := newConfigurationSnapshot(config)
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := encodeConfigurationSnapshot(snapshot)
-	if err != nil {
-		return nil, err
-	}
-	environment := []string{ConfigurationEnvironment + "=" + encoded}
-	var extraFiles []*os.File
+	var stdout bytes.Buffer
+	stderr := io.Writer(io.Discard)
 	if e.LogFile != nil {
-		extraFiles = append(extraFiles, e.LogFile)
-		environment = append(environment, logging.DescriptorEnvironment+"=3")
+		stderr = e.LogFile
+		logger, err := logging.New(e.LogFile, config.LogLevel)
+		if err != nil {
+			return nil, &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power request logging could not be configured", Cause: err}
+		}
+		ctx = logging.WithLogger(ctx, logger)
 	}
-	stdout, err := worker.Output(ctx, path, stateDirectory, arguments, environment, extraFiles)
+	exitCode, err := e.RunCommand(ctx, CommandInvocation{
+		Arguments: append([]string{"--state-dir", stateDirectory}, arguments...),
+		Directory: stateDirectory, Environment: os.Environ(), StateDir: stateDirectory, Configuration: config,
+		Stdin: bytes.NewReader(nil), Stdout: &stdout, Stderr: stderr,
+	})
 	if err != nil {
 		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation could not be completed", Cause: err, CauseSensitive: true}
 	}
-	return stdout, nil
+	if exitCode != 0 {
+		return nil, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power operation could not be completed", Fields: []diagnostic.Field{{Label: "exit status", Value: fmt.Sprint(exitCode)}}, CauseSensitive: true}
+	}
+	return stdout.Bytes(), nil
 }

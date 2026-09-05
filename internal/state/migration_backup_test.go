@@ -15,8 +15,12 @@ import (
 )
 
 func TestStoreCreatesDurableConsistentBackupBeforeMigration(t *testing.T) {
+	sourceDir := t.TempDir()
 	dir := t.TempDir()
-	source := openStoreAtMigrationVersion(t, dir, latestSchemaVersion-1)
+	source := openStoreAtMigrationVersion(t, sourceDir, latestSchemaVersion-1)
+	if _, err := source.Exec(`PRAGMA journal_mode = WAL`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := source.Exec(`PRAGMA wal_autocheckpoint = 0`); err != nil {
 		t.Fatal(err)
 	}
@@ -25,9 +29,21 @@ func TestStoreCreatesDurableConsistentBackupBeforeMigration(t *testing.T) {
 VALUES ('network-id', 'lab', 'vmblab', 1500, '2026-08-24T00:00:00Z', '', 0)`); err != nil {
 		t.Fatal(err)
 	}
-	walInfo, err := os.Stat(filepath.Join(dir, databaseName+"-wal"))
+	walInfo, err := os.Stat(filepath.Join(sourceDir, databaseName+"-wal"))
 	if err != nil || walInfo.Size() == 0 {
 		t.Fatalf("source WAL = %#v, %v, want committed content", walInfo, err)
+	}
+	for _, name := range []string{databaseName, databaseName + "-wal"} {
+		payload, err := os.ReadFile(filepath.Join(sourceDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), payload, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := source.Close(); err != nil {
+		t.Fatal(err)
 	}
 
 	store := MustNew(dir)
@@ -37,9 +53,6 @@ VALUES ('network-id', 'lab', 'vmblab', 1500, '2026-08-24T00:00:00Z', '', 0)`); e
 	}
 	if network.ID != "network-id" {
 		t.Fatalf("migrated network = %#v", network)
-	}
-	if err := source.Close(); err != nil {
-		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)

@@ -20,7 +20,7 @@ func openDatabase(ctx context.Context, path string) (*sql.DB, error) {
 }
 
 func openDatabaseAt(ctx context.Context, accessPath, displayPath string, checkIntegrity bool) (*sql.DB, error) {
-	dsn := "file:" + filepath.ToSlash(accessPath) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)"
+	dsn := "file:" + filepath.ToSlash(accessPath) + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(DELETE)&_pragma=synchronous(FULL)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, databaseOpenError(displayPath, err)

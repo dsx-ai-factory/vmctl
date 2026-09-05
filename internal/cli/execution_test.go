@@ -204,7 +204,7 @@ func TestLocalDaemonActionLoadsProjectTimeoutBeforeCreatingActionContext(t *test
 	t.Chdir(project)
 	command := New(&bytes.Buffer{}, &bytes.Buffer{})
 	command.executionMode = executionLocal
-	action := command.ownedAction(actionPolicy{dispatch: true, allowDaemonWorker: true}, func(ctx context.Context, _ *urfavecli.Command) error {
+	action := command.ownedAction(actionPolicy{dispatch: true, allowDaemon: true}, func(ctx context.Context, _ *urfavecli.Command) error {
 		if command.VMDConfig.ActionTimeout != 13*time.Hour {
 			t.Fatalf("local action timeout = %s, want 13h", command.VMDConfig.ActionTimeout)
 		}
@@ -259,9 +259,9 @@ func TestShellHelpDoesNotDispatchToDaemon(t *testing.T) {
 	}
 }
 
-func TestLocalActionRejectsDaemonWorker(t *testing.T) {
+func TestLocalActionRejectsDaemonRequest(t *testing.T) {
 	command := New(&bytes.Buffer{}, &bytes.Buffer{})
-	command.executionMode = executionDaemonWorker
+	command.executionMode = executionDaemon
 	executed := false
 	action := command.localAction(func(context.Context, *urfavecli.Command) error {
 		executed = true
@@ -269,7 +269,7 @@ func TestLocalActionRejectsDaemonWorker(t *testing.T) {
 	})
 	err := action(t.Context(), &urfavecli.Command{Name: "doctor"})
 	if executed {
-		t.Fatal("local action executed in daemon worker")
+		t.Fatal("local action executed in daemon request")
 	}
 	var exit *commandExit
 	if !errors.As(err, &exit) || exit.code != 1 || exit.cause == nil || !strings.Contains(exit.cause.Error(), "command cannot be executed by vm daemon") {
@@ -277,15 +277,15 @@ func TestLocalActionRejectsDaemonWorker(t *testing.T) {
 	}
 }
 
-func TestDaemonWorkerExecutesDaemonActionWithoutRedispatch(t *testing.T) {
+func TestDaemonRequestExecutesDaemonActionWithoutRedispatch(t *testing.T) {
 	command := New(&bytes.Buffer{}, &bytes.Buffer{})
-	command.executionMode = executionDaemonWorker
+	command.executionMode = executionDaemon
 	command.daemonDispatch = func(context.Context, []string, string, vmdconfig.VMDConfig) (int, error) {
-		t.Fatal("daemon worker redispatched daemon-owned action")
+		t.Fatal("daemon request redispatched daemon-owned action")
 		return 1, nil
 	}
 	executed := false
-	action := command.ownedAction(actionPolicy{dispatch: true, allowDaemonWorker: true}, func(context.Context, *urfavecli.Command) error {
+	action := command.ownedAction(actionPolicy{dispatch: true, allowDaemon: true}, func(context.Context, *urfavecli.Command) error {
 		executed = true
 		return nil
 	})
@@ -293,17 +293,17 @@ func TestDaemonWorkerExecutesDaemonActionWithoutRedispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !executed {
-		t.Fatal("daemon-owned action did not execute in worker")
+		t.Fatal("daemon-owned action did not execute in request goroutine")
 	}
 }
 
-func TestDaemonWorkerKeepsSnapshotWithExplicitStateDirectory(t *testing.T) {
+func TestDaemonRequestKeepsSnapshotWithExplicitStateDirectory(t *testing.T) {
 	stateDirectory := t.TempDir()
 	if err := os.WriteFile(filepath.Join(stateDirectory, ".vm.cfg"), []byte("log-level: trace\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	command := New(&bytes.Buffer{}, &bytes.Buffer{})
-	command.executionMode = executionDaemonWorker
+	command.executionMode = executionDaemon
 	command.VMDConfig.LogLevel = logging.LevelDebug
 	command.requestedStateDirectory = stateDirectory
 
@@ -315,15 +315,15 @@ func TestDaemonWorkerKeepsSnapshotWithExplicitStateDirectory(t *testing.T) {
 		t.Fatalf("selected state directory = %q, want %q", selected, stateDirectory)
 	}
 	if command.VMDConfig.LogLevel != logging.LevelDebug {
-		t.Fatalf("worker log level = %q, want immutable snapshot level debug", command.VMDConfig.LogLevel)
+		t.Fatalf("request log level = %q, want immutable snapshot level debug", command.VMDConfig.LogLevel)
 	}
 }
 
-func TestWorkerLocalActionAllowsDaemonHelper(t *testing.T) {
+func TestDaemonLocalActionAllowsDaemonHelper(t *testing.T) {
 	command := New(&bytes.Buffer{}, &bytes.Buffer{})
-	command.executionMode = executionDaemonWorker
+	command.executionMode = executionDaemon
 	executed := false
-	action := command.workerLocalAction(func(context.Context, *urfavecli.Command) error {
+	action := command.daemonLocalAction(func(context.Context, *urfavecli.Command) error {
 		executed = true
 		return nil
 	})
@@ -331,6 +331,6 @@ func TestWorkerLocalActionAllowsDaemonHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !executed {
-		t.Fatal("daemon helper action did not execute in worker")
+		t.Fatal("daemon helper action did not execute in request goroutine")
 	}
 }

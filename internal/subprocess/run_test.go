@@ -18,11 +18,42 @@ import (
 	"time"
 
 	internalerrors "github.com/nvidia-dev/vmctl/internal/errors"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 )
 
 type rejectingWriter struct{ err error }
 
 func (w rejectingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestRunUsesRequestScopedDirectoryAndEnvironment(t *testing.T) {
+	directory := t.TempDir()
+	ctx := invocation.WithProcessState(t.Context(), directory, []string{"PATH=" + os.Getenv("PATH"), "REQUEST_VALUE=from-request"})
+	output, err := Output(ctx, Spec{
+		Operation: "inspect request context", Executable: "sh",
+		Arguments: []string{"-c", `printf '%s\n%s\n' "$PWD" "$REQUEST_VALUE"`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := directory + "\nfrom-request\n"
+	if string(output) != want {
+		t.Fatalf("subprocess output = %q, want %q", output, want)
+	}
+}
+
+func TestRequestEnvironmentControlsDebugOptIn(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "process-debug")
+	t.Setenv(DebugDirectoryEnvironment, directory)
+	ctx := invocation.WithProcessState(t.Context(), t.TempDir(), []string{"PATH=" + os.Getenv("PATH")})
+	err := Run(ctx, Spec{Operation: "request failure", Executable: "sh", Arguments: []string{"-c", "exit 7"}})
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.LogPath != "" {
+		t.Fatalf("request failure = %#v, %v; want no process-environment debug artifact", failure, err)
+	}
+	if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("process debug directory was used by request: %v", err)
+	}
+}
 
 func TestFailureWritesOwnerOnlyDebugLog(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "debug")

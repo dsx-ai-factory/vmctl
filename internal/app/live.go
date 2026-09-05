@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -31,14 +32,68 @@ import (
 
 // NewLiveRuntimeFactory composes the production machine application service.
 func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
+	return NewLiveRuntimeFactoryWithCommandRunner(nil, configs...)
+}
+
+// NewLiveRuntimeFactoryWithCommandRunner composes the production application
+// service and installs the daemon's in-process CLI runner.
+func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ...vmdconfig.VMDConfig) RuntimeFactory {
 	config := vmdconfig.Default()
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
 		config = configs[0]
 	}
 	qemu := qemubackend.New(defaultQEMURuntimeDir(), config)
+	stores := state.NewSharedStores()
 	disks := disk.NewCloner(toolqemuimg.NewLive())
 	vsockDialer := vsock.Dialer{}
+	priority := reconcile.NewBackgroundPriority(0)
+	var monitor *reconcile.RuntimeExitMonitor
+	openReconcileRuntime := func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+		if err := validateStartupState(directory); err != nil {
+			return reconcile.StartupRuntime{}, err
+		}
+		store, release, err := stores.Open(directory, directoryConfig)
+		if err != nil {
+			return reconcile.StartupRuntime{}, err
+		}
+		logger, err := logging.New(os.Stderr, directoryConfig.LogLevel)
+		if err != nil {
+			return reconcile.StartupRuntime{}, errors.Join(err, release())
+		}
+		ip := toolip.NewLive(directoryConfig)
+		networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
+		machines := reconcile.New(store, networks.Attachments, qemu)
+		resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
+		machines.Restart = func(ctx context.Context, target string) error {
+			_, err := resources.ReconcileRestart(ctx, target)
+			return err
+		}
+		anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
+		return reconcile.StartupRuntime{
+			Reconcile: func(ctx context.Context) error {
+				if monitor != nil {
+					defer monitor.Request(directory, directoryConfig)
+				}
+				ctx = logging.WithLogger(ctx, logger)
+				if err := machines.Reconcile(ctx); err != nil {
+					return err
+				}
+				return anchors.Reconcile(ctx)
+			},
+			ReconcileMachine: func(ctx context.Context, machineID string) error {
+				if monitor != nil {
+					defer monitor.Request(directory, directoryConfig)
+				}
+				return machines.ReconcileMachine(logging.WithLogger(ctx, logger), machineID)
+			},
+			Close: release,
+		}, nil
+	}
+	background := reconcile.NewBackgroundService(openReconcileRuntime, priority)
+	monitor = reconcile.NewRuntimeExitMonitor(stores.Open, background.Request, priority)
+	monitor.RequestMachineReconcile = background.RequestMachine
 	return NewRuntimeFactory(RuntimeDependencies{
+		OpenStore:   stores.Open,
 		Backend:     qemu,
 		Disk:        disks,
 		ObserveDisk: disks.Observe,
@@ -55,6 +110,7 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 			service.Restart = recoverRestart
 			return service.Reconcile
 		},
+		RequestReconcile:  background.Request,
 		Readiness:         newProbeReadinessFactory(vsock.Dialer{}),
 		Health:            newProbeHealthFactory(vsock.Dialer{}),
 		Shell:             newLiveShellFactory(),
@@ -73,46 +129,19 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
+			server.SetCommandRunner(prioritizedDaemonCommandRunner(runner, priority, monitor.Request))
+			server.SetStorePool(stores)
 			server.SetLogFile(os.Stderr)
 			server.Ready = toolsystemd.NotifyReady
-			startup := reconcile.StartupService{
-				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,
-				Registry:            server.Registry,
-				Open: func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
-					if err := validateStartupState(directory); err != nil {
-						return reconcile.StartupRuntime{}, err
-					}
-					store, err := state.New(directory, directoryConfig)
-					if err != nil {
-						return reconcile.StartupRuntime{}, err
-					}
-					logger, err := logging.New(os.Stderr, directoryConfig.LogLevel)
-					if err != nil {
-						return reconcile.StartupRuntime{}, errors.Join(err, store.Close())
-					}
-					ip := toolip.NewLive(directoryConfig)
-					networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
-					machines := reconcile.New(store, networks.Attachments, qemu)
-					resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
-					machines.Restart = func(ctx context.Context, target string) error {
-						_, err := resources.ReconcileRestart(ctx, target)
-						return err
-					}
-					anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
-					return reconcile.StartupRuntime{
-						Reconcile: func(ctx context.Context) error {
-							ctx = logging.WithLogger(ctx, logger)
-							if err := machines.Reconcile(ctx); err != nil {
-								return err
-							}
-							return anchors.Reconcile(ctx)
-						},
-						Close: store.Close,
-					}, nil
-				},
+			server.Background = func(ctx context.Context) error {
+				return runDaemonBackgroundServices(ctx, background.Run, monitor.Run)
+			}
+			startup := reconcile.StartupScheduler{
+				Registry: server.Registry,
+				Request:  background.Request,
 			}
 			server.Startup = func(ctx context.Context) ([]error, error) {
-				report, err := startup.Reconcile(ctx)
+				report, err := startup.Schedule(ctx)
 				return report.Warnings, err
 			}
 			return NewDaemonService(DaemonServiceConfig{
@@ -136,4 +165,62 @@ func defaultQEMURuntimeDir() string {
 		return ""
 	}
 	return filepath.Join(base, "vm")
+}
+
+func runDaemonBackgroundServices(ctx context.Context, services ...func(context.Context) error) error {
+	if len(services) == 0 {
+		return errors.New("daemon background services are unavailable")
+	}
+	for _, service := range services {
+		if service == nil {
+			return errors.New("daemon background service is unavailable")
+		}
+	}
+	serviceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		index int
+		err   error
+	}
+	results := make(chan result, len(services))
+	for index, service := range services {
+		go func(index int, service func(context.Context) error) {
+			results <- result{index: index, err: service(serviceCtx)}
+		}(index, service)
+	}
+	completed := make([]bool, len(services))
+	var failures []error
+	for range services {
+		result := <-results
+		if completed[result.index] {
+			failures = append(failures, fmt.Errorf("daemon background service %d reported completion more than once", result.index))
+			continue
+		}
+		completed[result.index] = true
+		if context.Cause(ctx) == nil {
+			if result.err == nil {
+				result.err = fmt.Errorf("daemon background service %d stopped unexpectedly", result.index)
+			}
+			cancel()
+		}
+		if result.err != nil && !errors.Is(result.err, context.Cause(serviceCtx)) {
+			failures = append(failures, result.err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func prioritizedDaemonCommandRunner(runner vmd.CommandRunner, priority *reconcile.BackgroundPriority, requestMonitor func(string, vmdconfig.VMDConfig)) vmd.CommandRunner {
+	if runner == nil {
+		return nil
+	}
+	return func(ctx context.Context, invocation vmd.CommandInvocation) (int, error) {
+		priority.NotifyForeground(invocation.StateDir)
+		exitCode, err := runner(ctx, invocation)
+		priority.NotifyForeground(invocation.StateDir)
+		if requestMonitor != nil {
+			requestMonitor(invocation.StateDir, invocation.Configuration)
+		}
+		return exitCode, err
+	}
 }

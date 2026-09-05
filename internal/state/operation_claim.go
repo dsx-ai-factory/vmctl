@@ -21,32 +21,151 @@ import (
 
 const machineOperationLockPrefix = "machine-operation-"
 
+type memoryOperationClaim struct {
+	token chan struct{}
+	users int
+}
+
 // ClaimMachineOperation serializes external effects and their catalog updates
-// for one machine across every process using the same state directory. The
-// empty owner-only lock file is retained after release so a machine ID always
-// names the same lock inode; the kernel releases the claim if a worker exits.
+// for one machine. Daemon goroutines sharing a Store acquire the in-memory
+// claim before touching SQLite. The file claim remains as a compatibility
+// boundary for direct privileged invocations using a separate Store.
 func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (func() error, error) {
-	lockName, err := machineOperationLockName(machineID)
+	release, acquired, err := s.claimMachineOperation(ctx, machineID, true)
 	if err != nil {
 		return nil, err
 	}
+	if !acquired {
+		return nil, &diagnostic.Error{
+			Code: diagnostic.CodeInternal, Summary: "machine operation claim is unavailable",
+			Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "reason", Value: "blocking claim returned without acquisition"}},
+		}
+	}
+	return release, nil
+}
+
+// TryClaimMachineOperation acquires one machine claim without waiting. A busy
+// claim is reported as acquired=false so maintenance can skip that machine;
+// user-requested operations continue to use ClaimMachineOperation and wait.
+func (s *Store) TryClaimMachineOperation(ctx context.Context, machineID string) (release func() error, acquired bool, err error) {
+	return s.claimMachineOperation(ctx, machineID, false)
+}
+
+func (s *Store) claimMachineOperation(ctx context.Context, machineID string, wait bool) (release func() error, acquired bool, err error) {
+	lockName, err := machineOperationLockName(machineID)
+	if err != nil {
+		return nil, false, err
+	}
+	lockPath := filepath.Join(s.dir, lockName)
+	releaseMemory, acquired, err := s.claimMachineOperationMemory(ctx, machineID, lockName, lockPath, wait)
+	if err != nil {
+		return nil, false, err
+	}
+	if !acquired {
+		return nil, false, nil
+	}
+	releaseFile, acquired, err := s.claimMachineOperationFile(ctx, machineID, lockName, lockPath, wait)
+	if err != nil {
+		releaseMemory()
+		return nil, false, err
+	}
+	if !acquired {
+		releaseMemory()
+		return nil, false, nil
+	}
+	var once sync.Once
+	var releaseErr error
+	return func() error {
+		once.Do(func() {
+			releaseErr = releaseFile()
+			releaseMemory()
+		})
+		return releaseErr
+	}, true, nil
+}
+
+func (s *Store) claimMachineOperationMemory(ctx context.Context, machineID, lockName, lockPath string, wait bool) (func(), bool, error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, false, machineOperationClaimWaitError(machineID, lockPath, ctxErr)
+	}
+	s.operationMu.Lock()
+	if s.operationClaims == nil {
+		s.operationClaims = make(map[string]*memoryOperationClaim)
+	}
+	claim := s.operationClaims[lockName]
+	if claim == nil {
+		claim = &memoryOperationClaim{token: make(chan struct{}, 1)}
+		claim.token <- struct{}{}
+		s.operationClaims[lockName] = claim
+	}
+	claim.users++
+	s.operationMu.Unlock()
+
+	waitStarted := time.Now()
+	if wait {
+		logging.Debug(ctx, "machine operation memory claim waiting", "machine_id", machineID)
+	}
+	if wait {
+		select {
+		case <-ctx.Done():
+			s.releaseMachineOperationMemoryReference(lockName, claim)
+			return nil, false, machineOperationClaimWaitError(machineID, lockPath, ctx.Err())
+		case <-claim.token:
+		}
+	} else {
+		select {
+		case <-claim.token:
+		default:
+			s.releaseMachineOperationMemoryReference(lockName, claim)
+			return nil, false, nil
+		}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		claim.token <- struct{}{}
+		s.releaseMachineOperationMemoryReference(lockName, claim)
+		return nil, false, machineOperationClaimWaitError(machineID, lockPath, ctxErr)
+	}
+	logging.Debug(ctx, "machine operation memory claim acquired", "machine_id", machineID, "wait_duration", time.Since(waitStarted))
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			claim.token <- struct{}{}
+			s.releaseMachineOperationMemoryReference(lockName, claim)
+			logging.Debug(ctx, "machine operation memory claim released", "machine_id", machineID)
+		})
+	}, true, nil
+}
+
+func (s *Store) releaseMachineOperationMemoryReference(lockName string, expected *memoryOperationClaim) {
+	s.operationMu.Lock()
+	defer s.operationMu.Unlock()
+	claim := s.operationClaims[lockName]
+	if claim != expected {
+		return
+	}
+	claim.users--
+	if claim.users == 0 {
+		delete(s.operationClaims, lockName)
+	}
+}
+
+func (s *Store) claimMachineOperationFile(ctx context.Context, machineID, lockName, lockPath string, wait bool) (func() error, bool, error) {
 	if _, err := s.database(ctx); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	owner, sudo, err := s.sudoOwnership()
 	if err != nil {
-		return nil, &diagnostic.Error{
+		return nil, false, &diagnostic.Error{
 			Code: diagnostic.CodeInvalidInput, Summary: "machine operation claim cannot be prepared",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "reason", Value: "invoking user identity is invalid"}}, Cause: err,
 		}
 	}
 
-	lockPath := filepath.Join(s.dir, lockName)
 	s.accessMu.Lock()
 	if s.directory == nil {
 		s.accessMu.Unlock()
-		return nil, &diagnostic.Error{
+		return nil, false, &diagnostic.Error{
 			Code: diagnostic.CodeInternal, Summary: "machine operation claim is unavailable",
 			Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}},
 		}
@@ -74,19 +193,21 @@ func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (fu
 		if lock != nil {
 			openErr = diagnostic.WithRelated(openErr, lock.Close())
 		}
-		return nil, openErr
+		return nil, false, openErr
 	}
 
 	waitStarted := time.Now()
-	logging.Debug(ctx, "machine operation claim waiting", "machine_id", machineID, "lock_path", lockPath)
+	if wait {
+		logging.Debug(ctx, "machine operation claim waiting", "machine_id", machineID, "lock_path", lockPath)
+	}
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctxErr), lock.Close())
+			return nil, false, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctxErr), lock.Close())
 		}
 		claimErr := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if claimErr == nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctxErr), releaseMachineOperationClaim(lock, machineID, lockPath))
+				return nil, false, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctxErr), releaseMachineOperationClaim(lock, machineID, lockPath))
 			}
 			var once sync.Once
 			var releaseErr error
@@ -99,7 +220,7 @@ func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (fu
 					}
 				})
 				return releaseErr
-			}, nil
+			}, true, nil
 		}
 		if !errors.Is(claimErr, syscall.EWOULDBLOCK) {
 			failure := &diagnostic.Error{
@@ -107,7 +228,16 @@ func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (fu
 				Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}},
 				Hint:   "inspect the machine operation lock and retry", Cause: claimErr,
 			}
-			return nil, diagnostic.WithRelated(failure, lock.Close())
+			return nil, false, diagnostic.WithRelated(failure, lock.Close())
+		}
+		if !wait {
+			if closeErr := lock.Close(); closeErr != nil {
+				return nil, false, &diagnostic.Error{
+					Code: diagnostic.CodeUnavailable, Summary: "unacquired machine operation claim cannot be closed",
+					Fields: []diagnostic.Field{{Label: "machine", Value: machineID}, {Label: "expected path", Value: lockPath}}, Cause: closeErr,
+				}
+			}
+			return nil, false, nil
 		}
 		timer := time.NewTimer(25 * time.Millisecond)
 		select {
@@ -115,7 +245,7 @@ func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (fu
 			if !timer.Stop() {
 				<-timer.C
 			}
-			return nil, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctx.Err()), lock.Close())
+			return nil, false, diagnostic.WithRelated(machineOperationClaimWaitError(machineID, lockPath, ctx.Err()), lock.Close())
 		case <-timer.C:
 		}
 	}
