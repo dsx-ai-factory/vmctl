@@ -35,6 +35,10 @@ type MachineServiceStore interface {
 	ClaimMachineOperation(context.Context, string) (func() error, error)
 }
 
+type machineOperationTryClaimer interface {
+	TryClaimMachineOperation(context.Context, string) (func() error, bool, error)
+}
+
 func NewMachineService(store MachineServiceStore, disk MachineDisk, runtime backend.VM, networks network.Manager, configs ...vmdconfig.VMDConfig) MachineService {
 	config := vmdconfig.Default()
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
@@ -254,7 +258,7 @@ func (s MachineService) Restart(ctx context.Context, target string, force bool) 
 // and observed runtime state. It is the daemon-recovery entry point; callers
 // do not need to remember or replay the original restart request.
 func (s MachineService) ReconcileRestart(ctx context.Context, target string) (domain.Machine, error) {
-	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+	return withExistingMachineReconciliationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
 		return s.resumeRestart(ctx, machineID)
 	})
 }
@@ -645,6 +649,38 @@ func withExistingMachineOperationClaim[T any](ctx context.Context, store Machine
 		return zero, err
 	}
 	return withMachineOperationClaim(ctx, store, machine.ID, operation)
+}
+
+func withExistingMachineReconciliationClaim(ctx context.Context, store MachineServiceStore, target string, operation func(string) (domain.Machine, error)) (_ domain.Machine, returnErr error) {
+	if store == nil {
+		return operation(target)
+	}
+	machine, err := store.Resolve(ctx, target)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	tryClaimer, ok := store.(machineOperationTryClaimer)
+	if !ok {
+		return withMachineOperationClaim(ctx, store, machine.ID, operation)
+	}
+	release, acquired, err := tryClaimer.TryClaimMachineOperation(ctx, machine.ID)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	if !acquired {
+		logging.Debug(ctx, "machine restart reconciliation skipped active operation", "machine_id", machine.ID)
+		return machine, nil
+	}
+	defer func() {
+		if releaseErr := release(); releaseErr != nil {
+			if returnErr == nil {
+				returnErr = releaseErr
+			} else {
+				returnErr = diagnostic.WithRelated(returnErr, releaseErr)
+			}
+		}
+	}()
+	return operation(machine.ID)
 }
 
 func withMachineOperationClaim[T any](ctx context.Context, store MachineServiceStore, machineID string, operation func(string) (T, error)) (_ T, returnErr error) {

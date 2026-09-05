@@ -365,9 +365,13 @@ func (r Reconciler) reconcilePendingRuntimes(ctx context.Context) error {
 }
 
 func (r Reconciler) withMachineOperationClaim(ctx context.Context, machineID string, reconcile func() error) (returnErr error) {
-	release, err := r.Store.ClaimMachineOperation(ctx, machineID)
+	release, acquired, err := r.Store.TryClaimMachineOperation(ctx, machineID)
 	if err != nil {
 		return err
+	}
+	if !acquired {
+		logging.Debug(ctx, "machine runtime reconciliation skipped active operation", "machine_id", machineID)
+		return nil
 	}
 	defer func() {
 		releaseErr := release()

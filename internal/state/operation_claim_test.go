@@ -119,3 +119,53 @@ func TestMachineOperationClaimsDoNotSerializeDifferentMachines(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTryMachineOperationClaimSkipsBusyMachineAcrossStores(t *testing.T) {
+	directory := t.TempDir()
+	first := MustNew(directory)
+	second := MustNew(directory)
+	t.Cleanup(func() {
+		if err := errors.Join(second.Close(), first.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+
+	releaseFirst, err := first.ClaimMachineOperation(t.Context(), "busy-machine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name  string
+		store *Store
+	}{
+		{name: "shared store", store: first},
+		{name: "separate store", store: second},
+	} {
+		release, acquired, claimErr := test.store.TryClaimMachineOperation(t.Context(), "busy-machine")
+		if claimErr != nil {
+			t.Fatalf("%s try claim error = %v", test.name, claimErr)
+		}
+		if acquired || release != nil {
+			t.Fatalf("%s try claim = acquired %t, release present %t; want busy", test.name, acquired, release != nil)
+		}
+	}
+
+	releaseOther, acquired, err := second.TryClaimMachineOperation(t.Context(), "other-machine")
+	if err != nil || !acquired || releaseOther == nil {
+		t.Fatalf("other machine try claim = acquired %t, release present %t, error %v", acquired, releaseOther != nil, err)
+	}
+	if err := releaseOther(); err != nil {
+		t.Fatal(err)
+	}
+	if err := releaseFirst(); err != nil {
+		t.Fatal(err)
+	}
+
+	releaseRecovered, acquired, err := second.TryClaimMachineOperation(t.Context(), "busy-machine")
+	if err != nil || !acquired || releaseRecovered == nil {
+		t.Fatalf("released machine try claim = acquired %t, release present %t, error %v", acquired, releaseRecovered != nil, err)
+	}
+	if err := releaseRecovered(); err != nil {
+		t.Fatal(err)
+	}
+}

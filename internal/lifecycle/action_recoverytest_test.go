@@ -357,7 +357,7 @@ func (o *replacementRuntimeObserver) Kill(context.Context, domain.Machine) error
 	return nil
 }
 
-func TestForcedRestartSurvivesQueuedRuntimeReconciliationAcrossStores(t *testing.T) {
+func TestForcedRestartSkipsConcurrentRuntimeReconciliationAcrossStores(t *testing.T) {
 	directory := t.TempDir()
 	restartStore := state.MustNew(directory)
 	const concurrentReconciliations = 8
@@ -423,8 +423,11 @@ func TestForcedRestartSurvivesQueuedRuntimeReconciliationAcrossStores(t *testing
 	for range concurrentReconciliations {
 		select {
 		case err := <-reconcileDone:
-			t.Fatalf("reconciliation completed before the forced restart released its machine claim: %v", err)
-		case <-time.After(75 * time.Millisecond):
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("reconciliation did not skip the active forced restart")
 		}
 	}
 
@@ -437,17 +440,6 @@ func TestForcedRestartSurvivesQueuedRuntimeReconciliationAcrossStores(t *testing
 	case <-time.After(time.Second):
 		t.Fatal("forced restart did not finish")
 	}
-	for range concurrentReconciliations {
-		select {
-		case err := <-reconcileDone:
-			if err != nil {
-				t.Fatal(err)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("queued reconciliation did not finish")
-		}
-	}
-
 	stored, err := restartStore.Resolve(t.Context(), machine.ID)
 	if err != nil {
 		t.Fatal(err)
