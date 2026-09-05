@@ -131,6 +131,31 @@ func TestStoreLifecycleAndPersistence(t *testing.T) {
 	}
 }
 
+func TestStoreMachineByIDReadsOnlyAnExactCanonicalID(t *testing.T) {
+	store := MustNew(t.TempDir())
+	t.Cleanup(func() { closeTestResource(t, store) })
+	machine := domain.Machine{
+		ID: "bb000000-0000-4000-8000-000000000000", Name: "node",
+		State: domain.MachineStopped, CreatedAt: time.Now(), Env: map[string]string{"ROLE": "worker"},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.MachineByID(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != machine.ID || got.Name != machine.Name || got.Env["ROLE"] != "worker" {
+		t.Fatalf("MachineByID() = %#v, want hydrated machine %#v", got, machine)
+	}
+	if _, err := store.MachineByID(t.Context(), machine.Name); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("MachineByID(name) error = %v, want exact-ID not found", err)
+	}
+	if _, err := store.MachineByID(t.Context(), machine.ID[:12]); !errors.Is(err, identifier.ErrNotFound) {
+		t.Fatalf("MachineByID(prefix) error = %v, want exact-ID not found", err)
+	}
+}
+
 func TestStoreUpdatePreservesMachineRowIdentity(t *testing.T) {
 	store := MustNew(t.TempDir())
 	machine := domain.Machine{

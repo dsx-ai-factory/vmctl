@@ -23,15 +23,16 @@ import (
 // application invocation. Context cancellation and deadlines remain in the
 // context.Context passed to each operation.
 type Scope struct {
-	StateDir    string
-	WorkingDir  string
-	Environment []string
-	ProcessOnly bool
-	VMDConfig   vmdconfig.VMDConfig
-	Stdin       io.Reader
-	Stdout      io.Writer
-	Stderr      io.Writer
-	Emit        EmitEvent
+	StateDir      string
+	WorkingDir    string
+	Environment   []string
+	ProcessOnly   bool
+	DaemonRequest bool
+	VMDConfig     vmdconfig.VMDConfig
+	Stdin         io.Reader
+	Stdout        io.Writer
+	Stderr        io.Writer
+	Emit          EmitEvent
 }
 
 type EventKind string
@@ -90,6 +91,10 @@ type NetworkRuntimeFactory func(*state.Store) NetworkRuntime
 // reconciliation pass.
 type ReconcileRuntime func(context.Context) error
 
+// RequestRuntimeReconcile asks the daemon to reconcile one state directory in
+// the background. Requests are hints and must not block the calling command.
+type RequestRuntimeReconcile func(string, vmdconfig.VMDConfig)
+
 // ReconcilerFactory constructs the scoped reconciler after the network
 // runtime is known.
 type ReconcilerFactory func(*state.Store, network.Manager, reconcile.RestartReconciler) ReconcileRuntime
@@ -123,6 +128,7 @@ type RuntimeDependencies struct {
 	ObserveDisk        ObserveMachineDisk
 	Network            NetworkRuntimeFactory
 	Reconciler         ReconcilerFactory
+	RequestReconcile   RequestRuntimeReconcile
 	Readiness          ReadinessFactory
 	Health             HealthFactory
 	Shell              ShellFactory

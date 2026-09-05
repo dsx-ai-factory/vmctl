@@ -87,6 +87,12 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 		if dependencies.Reconciler != nil {
 			reconcile = dependencies.Reconciler(store, networkManager, recoverRestart)
 		}
+		var requestReconcile func()
+		if scope.DaemonRequest && dependencies.RequestReconcile != nil {
+			requestReconcile = func() {
+				dependencies.RequestReconcile(store.Dir(), config)
+			}
+		}
 		var waitReady WaitMachineReady
 		if dependencies.Readiness != nil {
 			waitReady = dependencies.Readiness(store, scope.Emit)
@@ -151,6 +157,7 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			DetachRequiresRestart:      resourceService.NetworkDetachRequiresRestart,
 			Emit:                       scope.Emit,
 			Reconcile:                  reconcile,
+			RequestReconcile:           requestReconcile,
 			HostArchitecture:           dependencies.HostArchitecture,
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			NewID:                      dependencies.NewID,

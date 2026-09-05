@@ -218,6 +218,25 @@ func (s *Store) Resolve(ctx context.Context, target string) (domain.Machine, err
 	return domain.Machine{}, resourceLookupError("machine", target, "ID", "list", identifier.ErrNotFound)
 }
 
+// MachineByID reads one exact machine without resolving names or ID prefixes.
+// Callers that already hold a canonical ID avoid hydrating the whole catalog.
+func (s *Store) MachineByID(ctx context.Context, id string) (domain.Machine, error) {
+	machine, err := readStore(ctx, s, func(r sqlRunner) (domain.Machine, error) {
+		machines, err := queryMachines(ctx, r, `SELECT `+machineColumns+` FROM machines WHERE id = ?`, id)
+		if err != nil {
+			return domain.Machine{}, err
+		}
+		if len(machines) == 0 {
+			return domain.Machine{}, identifier.ErrNotFound
+		}
+		return machines[0], nil
+	})
+	if err != nil {
+		return domain.Machine{}, resourceLookupError("machine", id, "ID", "ps", err)
+	}
+	return machine, nil
+}
+
 func (s *Store) Remove(ctx context.Context, target string) (domain.Machine, error) {
 	var removed domain.Machine
 	err := s.write(ctx, "remove machine state", func(conn *sql.Conn) error {

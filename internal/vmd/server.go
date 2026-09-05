@@ -35,6 +35,7 @@ type Server struct {
 	RunCommand   CommandRunner
 	Power        PowerServer
 	Startup      func(context.Context) ([]error, error)
+	Background   func(context.Context) error
 	Ready        func() error
 	StateRemoval StateRemoval
 	EvictStore   func(string) error
@@ -228,6 +229,37 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 	defer handlers.Wait()
 	serveCtx, cancelServe := context.WithCancel(ctx)
 	defer cancelServe()
+	var backgroundResult chan error
+	backgroundResultRead := false
+	backgroundCtx, cancelBackground := context.WithCancel(serveCtx)
+	defer func() {
+		cancelBackground()
+		if backgroundResult != nil && !backgroundResultRead {
+			if backgroundErr := <-backgroundResult; backgroundErr != nil && returnErr == nil {
+				returnErr = backgroundErr
+			}
+		}
+	}()
+	if s.Background != nil {
+		backgroundResult = make(chan error, 1)
+		go func() {
+			backgroundErr := s.Background(backgroundCtx)
+			if cause := context.Cause(backgroundCtx); cause != nil && errors.Is(backgroundErr, cause) {
+				backgroundErr = nil
+			}
+			if context.Cause(backgroundCtx) == nil {
+				if backgroundErr == nil {
+					backgroundErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon background service stopped unexpectedly"}
+				} else {
+					backgroundErr = &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon background service failed", Cause: backgroundErr}
+				}
+			}
+			backgroundResult <- backgroundErr
+			if closeErr := listener.Close(); closeErr != nil && !errors.Is(closeErr, net.ErrClosed) {
+				log.Printf("vm daemon: close command listener after background service failure: %v", closeErr)
+			}
+		}()
+	}
 	requestFailure := make(chan error, 1)
 	var powerResult chan error
 	powerResultRead := false
@@ -280,6 +312,16 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 			case requestErr := <-requestFailure:
 				return requestErr
 			default:
+			}
+			if backgroundResult != nil {
+				select {
+				case backgroundErr := <-backgroundResult:
+					backgroundResultRead = true
+					if backgroundErr != nil {
+						return backgroundErr
+					}
+				default:
+				}
 			}
 			if powerResult != nil {
 				select {

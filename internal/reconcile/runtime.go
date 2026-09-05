@@ -137,7 +137,7 @@ func (r Reconciler) reconcileMissingRuntimes(ctx context.Context) error {
 }
 
 func (r Reconciler) reconcileMissingRuntime(ctx context.Context, machineID string) error {
-	machine, err := r.Store.Resolve(ctx, machineID)
+	machine, err := r.Store.MachineByID(ctx, machineID)
 	if err != nil {
 		return err
 	}
@@ -211,7 +211,7 @@ func (r Reconciler) adoptDiscoveredRuntime(ctx context.Context, machine domain.M
 		logging.Debug(ctx, "discovered machine runtime adopted", arguments...)
 		return nil
 	}
-	observed, observeErr := r.Store.Resolve(context.WithoutCancel(ctx), machine.ID)
+	observed, observeErr := r.Store.MachineByID(context.WithoutCancel(ctx), machine.ID)
 	if observeErr == nil && observed.State == domain.MachineRunning && observed.Runtime != nil &&
 		observed.Runtime.Generation == runtime.Generation {
 		return nil
@@ -220,7 +220,7 @@ func (r Reconciler) adoptDiscoveredRuntime(ctx context.Context, machine domain.M
 }
 
 func (r Reconciler) reconcileRunningRuntime(ctx context.Context, machineID string) error {
-	machine, err := r.Store.Resolve(ctx, machineID)
+	machine, err := r.Store.MachineByID(ctx, machineID)
 	if err != nil {
 		return err
 	}
@@ -332,7 +332,7 @@ func (r Reconciler) withMachineOperationClaim(ctx context.Context, machineID str
 }
 
 func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID string) error {
-	machine, err := r.Store.Resolve(ctx, machineID)
+	machine, err := r.Store.MachineByID(ctx, machineID)
 	if err != nil {
 		return err
 	}
@@ -393,7 +393,7 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 				}
 			}
 			if !swapped {
-				current, resolveErr := r.Store.Resolve(ctx, machine.ID)
+				current, resolveErr := r.Store.MachineByID(ctx, machine.ID)
 				if resolveErr == nil && (current.State != domain.MachineStopped || current.Runtime == nil || current.Runtime.Generation != machine.Runtime.Generation) {
 					return nil
 				}
@@ -433,7 +433,7 @@ func (r Reconciler) reconcilePendingRuntime(ctx context.Context, machineID strin
 		}
 	}
 	if !prepared {
-		current, resolveErr := r.Store.Resolve(ctx, machine.ID)
+		current, resolveErr := r.Store.MachineByID(ctx, machine.ID)
 		if resolveErr == nil && (current.State != domain.MachineStopped || current.Runtime == nil || current.Runtime.Generation != machine.Runtime.Generation) {
 			return nil
 		}

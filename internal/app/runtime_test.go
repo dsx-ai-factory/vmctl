@@ -4,6 +4,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,7 +13,10 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/guestenv"
+	"github.com/nvidia-dev/vmctl/internal/network"
+	"github.com/nvidia-dev/vmctl/internal/reconcile"
 	"github.com/nvidia-dev/vmctl/internal/state"
+	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
 func TestStartupStateValidationDoesNotRecreateMissingDirectory(t *testing.T) {
@@ -72,6 +76,47 @@ func TestRuntimeFactoryRequiresStateDirectory(t *testing.T) {
 	}
 	if !diagnostic.IsCode(err, diagnostic.CodeInvalidInput) {
 		t.Fatalf("factory() error = %v", err)
+	}
+}
+
+func TestRuntimeFactoryRequestsBackgroundReconciliationOnlyForDaemonLists(t *testing.T) {
+	synchronous := 0
+	requested := 0
+	factory := NewRuntimeFactory(RuntimeDependencies{
+		Reconciler: func(*state.Store, network.Manager, reconcile.RestartReconciler) ReconcileRuntime {
+			return func(context.Context) error {
+				synchronous++
+				return nil
+			}
+		},
+		RequestReconcile: func(string, vmdconfig.VMDConfig) { requested++ },
+	})
+	daemon, err := factory(t.Context(), Scope{StateDir: t.TempDir(), DaemonRequest: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := daemon.Machines.List(t.Context(), ListMachinesRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if synchronous != 0 || requested != 1 {
+		t.Fatalf("daemon list reconciliations = synchronous %d, requested %d", synchronous, requested)
+	}
+
+	local, err := factory(t.Context(), Scope{StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := local.Machines.List(t.Context(), ListMachinesRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if synchronous != 1 || requested != 1 {
+		t.Fatalf("all list reconciliations = synchronous %d, requested %d", synchronous, requested)
 	}
 }
 

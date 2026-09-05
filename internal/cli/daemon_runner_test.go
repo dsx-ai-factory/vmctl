@@ -47,6 +47,9 @@ func TestRunDaemonCommandBuildsRequestScopedCLI(t *testing.T) {
 	if received.VMDConfig != config {
 		t.Fatalf("runtime config = %#v, want %#v", received.VMDConfig, config)
 	}
+	if !received.DaemonRequest {
+		t.Fatal("runtime scope did not identify the daemon request")
+	}
 	if len(received.Environment) != 2 || received.Environment[1] != environment[1] {
 		t.Fatalf("runtime environment = %#v, want %#v", received.Environment, environment)
 	}

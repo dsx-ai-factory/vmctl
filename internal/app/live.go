@@ -45,6 +45,39 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 	stores := state.NewSharedStores()
 	disks := disk.NewCloner(toolqemuimg.NewLive())
 	vsockDialer := vsock.Dialer{}
+	openReconcileRuntime := func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+		if err := validateStartupState(directory); err != nil {
+			return reconcile.StartupRuntime{}, err
+		}
+		store, release, err := stores.Open(directory, directoryConfig)
+		if err != nil {
+			return reconcile.StartupRuntime{}, err
+		}
+		logger, err := logging.New(os.Stderr, directoryConfig.LogLevel)
+		if err != nil {
+			return reconcile.StartupRuntime{}, errors.Join(err, release())
+		}
+		ip := toolip.NewLive(directoryConfig)
+		networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
+		machines := reconcile.New(store, networks.Attachments, qemu)
+		resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
+		machines.Restart = func(ctx context.Context, target string) error {
+			_, err := resources.ReconcileRestart(ctx, target)
+			return err
+		}
+		anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
+		return reconcile.StartupRuntime{
+			Reconcile: func(ctx context.Context) error {
+				ctx = logging.WithLogger(ctx, logger)
+				if err := machines.Reconcile(ctx); err != nil {
+					return err
+				}
+				return anchors.Reconcile(ctx)
+			},
+			Close: release,
+		}, nil
+	}
+	background := reconcile.NewBackgroundService(openReconcileRuntime)
 	return NewRuntimeFactory(RuntimeDependencies{
 		OpenStore:   stores.Open,
 		Backend:     qemu,
@@ -63,6 +96,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			service.Restart = recoverRestart
 			return service.Reconcile
 		},
+		RequestReconcile:  background.Request,
 		Readiness:         newProbeReadinessFactory(vsock.Dialer{}),
 		Health:            newProbeHealthFactory(vsock.Dialer{}),
 		Shell:             newLiveShellFactory(),
@@ -85,44 +119,13 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			server.SetStorePool(stores)
 			server.SetLogFile(os.Stderr)
 			server.Ready = toolsystemd.NotifyReady
-			startup := reconcile.StartupService{
-				PerDirectoryTimeout: scope.VMDConfig.StartupReconciliationTimeout,
-				Registry:            server.Registry,
-				Open: func(directory string, directoryConfig vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
-					if err := validateStartupState(directory); err != nil {
-						return reconcile.StartupRuntime{}, err
-					}
-					store, err := state.New(directory, directoryConfig)
-					if err != nil {
-						return reconcile.StartupRuntime{}, err
-					}
-					logger, err := logging.New(os.Stderr, directoryConfig.LogLevel)
-					if err != nil {
-						return reconcile.StartupRuntime{}, errors.Join(err, store.Close())
-					}
-					ip := toolip.NewLive(directoryConfig)
-					networks := network.NewRuntimeServicesWithClients(store, ip, toolwireguard.NewLive(ip))
-					machines := reconcile.New(store, networks.Attachments, qemu)
-					resources := lifecycle.NewMachineService(store, nil, qemu, networks.Attachments, directoryConfig)
-					machines.Restart = func(ctx context.Context, target string) error {
-						_, err := resources.ReconcileRestart(ctx, target)
-						return err
-					}
-					anchors := reconcile.AnchorReconciler{Store: store, IP: ip}
-					return reconcile.StartupRuntime{
-						Reconcile: func(ctx context.Context) error {
-							ctx = logging.WithLogger(ctx, logger)
-							if err := machines.Reconcile(ctx); err != nil {
-								return err
-							}
-							return anchors.Reconcile(ctx)
-						},
-						Close: store.Close,
-					}, nil
-				},
+			server.Background = background.Run
+			startup := reconcile.StartupScheduler{
+				Registry: server.Registry,
+				Request:  background.Request,
 			}
 			server.Startup = func(ctx context.Context) ([]error, error) {
-				report, err := startup.Reconcile(ctx)
+				report, err := startup.Schedule(ctx)
 				return report.Warnings, err
 			}
 			return NewDaemonService(DaemonServiceConfig{

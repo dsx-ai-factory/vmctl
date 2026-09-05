@@ -434,6 +434,96 @@ func TestDaemonCompletesStartupReconciliationBeforeServing(t *testing.T) {
 	}
 }
 
+func TestDaemonStopsBackgroundServiceBeforeClosingStores(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	backgroundStarted := make(chan struct{})
+	backgroundStopped := make(chan struct{})
+	ready := make(chan struct{})
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		Background: func(ctx context.Context) error {
+			close(backgroundStarted)
+			<-ctx.Done()
+			close(backgroundStopped)
+			return nil
+		},
+		Ready: func() error {
+			close(ready)
+			return nil
+		},
+		CloseStores: func() error {
+			select {
+			case <-backgroundStopped:
+				return nil
+			default:
+				return errors.New("stores closed before background service stopped")
+			}
+		},
+	}
+	serverContext, cancelServer := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- server.ServeCommands(serverContext) }()
+	select {
+	case <-backgroundStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background service did not start")
+	}
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not report readiness")
+	}
+	cancelServer()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not stop")
+	}
+}
+
+func TestDaemonReturnsBackgroundServiceFailure(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cause := errors.New("background supervisor failed")
+	server := &Server{
+		SocketPath: filepath.Join(runtimeDirectory, "vm", SocketName), EffectiveUID: os.Geteuid,
+		Background: func(context.Context) error { return cause },
+	}
+	err := server.ServeCommands(t.Context())
+	want := "vm daemon background service failed\n  system error: background supervisor failed"
+	if !errors.Is(err, cause) || err.Error() != want {
+		t.Fatalf("ServeCommands() error = %q, want %q wrapping background failure", err, want)
+	}
+}
+
+func TestDaemonRejectsUnexpectedBackgroundServiceExit(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{
+		SocketPath: filepath.Join(runtimeDirectory, "vm", SocketName), EffectiveUID: os.Geteuid,
+		Background: func(context.Context) error { return nil },
+	}
+	err := server.ServeCommands(t.Context())
+	want := "vm daemon background service stopped unexpectedly"
+	if err == nil || err.Error() != want {
+		t.Fatalf("ServeCommands() error = %q, want %q", err, want)
+	}
+}
+
 func TestDaemonFailsWhenReadinessCannotBeReported(t *testing.T) {
 	root := t.TempDir()
 	runtimeDirectory := filepath.Join(root, "runtime")

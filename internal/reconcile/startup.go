@@ -33,6 +33,50 @@ type StartupReport struct {
 	Warnings    []error
 }
 
+type StartupScheduleReport struct {
+	Directories int
+	Scheduled   int
+	Warnings    []error
+}
+
+// StartupScheduler reads the registered state inventory and requests
+// background reconciliation without opening a state database itself.
+type StartupScheduler struct {
+	Registry StateDirectoryRegistry
+	Request  func(string, vmdconfig.VMDConfig)
+}
+
+func (s StartupScheduler) Schedule(ctx context.Context) (StartupScheduleReport, error) {
+	if s.Registry == nil {
+		return StartupScheduleReport{}, errors.New("startup state directory registry is unavailable")
+	}
+	if s.Request == nil {
+		return StartupScheduleReport{}, errors.New("background reconciliation requester is unavailable")
+	}
+	directories, err := s.Registry.Directories()
+	if err != nil {
+		return StartupScheduleReport{}, fmt.Errorf("read startup state directory registry: %w", err)
+	}
+	report := StartupScheduleReport{Directories: len(directories)}
+	for _, directory := range directories {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
+		config := vmdconfig.Default()
+		if registry, ok := s.Registry.(StateDirectoryConfigurationRegistry); ok {
+			registered, configErr := registry.Configuration(directory)
+			if configErr != nil {
+				report.Warnings = append(report.Warnings, fmt.Errorf("read configuration for startup state directory %s: %w", directory, configErr))
+				continue
+			}
+			config = registered
+		}
+		s.Request(directory, config)
+		report.Scheduled++
+	}
+	return report, nil
+}
+
 // StartupService reconciles every state directory previously registered with
 // the daemon. A failure in one directory is recoverable and cannot prevent the
 // daemon from serving unrelated state directories.

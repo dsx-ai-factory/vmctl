@@ -122,6 +122,7 @@ type MachineServiceConfig struct {
 	AllowReadinessWithoutProbe bool
 	Emit                       EmitEvent
 	Reconcile                  ReconcileRuntime
+	RequestReconcile           func()
 	HostArchitecture           string
 	NewID                      func() (string, error)
 	Now                        func() time.Time

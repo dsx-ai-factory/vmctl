@@ -167,9 +167,10 @@ func (c *CLI) initializeApplicationRuntime(ctx context.Context, stateDir string)
 	}
 	runtime, err := c.RuntimeFactory(ctx, app.Scope{
 		StateDir: stateDir, WorkingDir: workingDir,
-		Environment: append([]string(nil), c.environment...),
-		VMDConfig:   c.VMDConfig,
-		Stdin:       c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
+		Environment:   append([]string(nil), c.environment...),
+		DaemonRequest: c.executionMode == executionDaemon,
+		VMDConfig:     c.VMDConfig,
+		Stdin:         c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr, Emit: c.emitApplicationEvent,
 	})
 	if err != nil {
 		return err
