@@ -20,6 +20,7 @@ import (
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/identifier"
+	"github.com/nvidia-dev/vmctl/internal/lifecycle"
 	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
@@ -219,11 +220,12 @@ type PowerExecutor interface {
 }
 
 type PowerBroker struct {
-	Registry    StateRegistry
-	Executor    PowerExecutor
-	OpenStore   state.StoreOpener
-	mu          sync.Mutex
-	targetLocks map[string]chan struct{}
+	Registry         StateRegistry
+	Executor         PowerExecutor
+	OpenStore        state.StoreOpener
+	RequestReconcile func(string, vmdconfig.VMDConfig, string)
+	mu               sync.Mutex
+	targetLocks      map[string]chan struct{}
 }
 
 type resolvedPowerBinding struct {
@@ -272,6 +274,16 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 		return "", err
 	}
 	defer release()
+	if restartPowerAction(action) {
+		if b.RequestReconcile == nil {
+			return "", &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "BMC power restart reconciliation is unavailable"}
+		}
+		if _, err := b.requestRestart(operationCtx, resolved, action != "GracefulRestart"); err != nil {
+			return "", err
+		}
+		b.RequestReconcile(resolved.Directory, resolved.Config, resolved.Binding.TargetMachineID)
+		return "on", nil
+	}
 	current, err := b.Executor.Inspect(operationCtx, resolved.Directory, resolved.Binding.TargetMachineID, resolved.Config)
 	if err != nil {
 		return "", err
@@ -298,6 +310,21 @@ func (b *PowerBroker) Apply(ctx context.Context, peerCID uint32, action string) 
 		return "off", nil
 	}
 	return "on", nil
+}
+
+func (b *PowerBroker) requestRestart(ctx context.Context, resolved resolvedPowerBinding, force bool) (_ domain.Machine, returnErr error) {
+	store, releaseStore, err := openPowerStore(b.OpenStore, resolved.Directory, resolved.Config)
+	if err != nil {
+		return domain.Machine{}, err
+	}
+	defer func() {
+		if releaseErr := releaseStore(); releaseErr != nil {
+			returnErr = retainCleanup(returnErr, releaseErr)
+		}
+	}()
+	return lifecycle.NewMachineService(store, nil, nil, nil, resolved.Config).RequestRestart(
+		ctx, resolved.Binding.TargetMachineID, force,
+	)
 }
 
 func (b *PowerBroker) BootDevice(ctx context.Context, peerCID uint32) (bootDevice string, returnErr error) {
@@ -516,6 +543,15 @@ func supportedPowerAction(action string) bool {
 	}
 }
 
+func restartPowerAction(action string) bool {
+	switch action {
+	case "PowerCycle", "ACPowerCycle", "ForceRestart", "GracefulRestart":
+		return true
+	default:
+		return false
+	}
+}
+
 type PowerCommandExecutor struct {
 	RunCommand CommandRunner
 	LogFile    *os.File
@@ -542,10 +578,6 @@ func (e *PowerCommandExecutor) Apply(ctx context.Context, directory, target, act
 		arguments = []string{"stop", target}
 	case "ForceOff":
 		arguments = []string{"kill", target}
-	case "GracefulRestart":
-		arguments = []string{"restart", target}
-	case "PowerCycle", "ACPowerCycle", "ForceRestart":
-		arguments = []string{"restart", "--force", target}
 	default:
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "BMC power action is not supported"}
 	}

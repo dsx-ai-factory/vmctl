@@ -105,6 +105,19 @@ func (s *Server) SetStoreOpener(open state.StoreOpener) {
 	}
 }
 
+// SetPowerReconcileRequester connects accepted BMC restart requests to the
+// daemon-owned background reconciliation queue.
+func (s *Server) SetPowerReconcileRequester(request func(string, vmdconfig.VMDConfig, string)) {
+	power, ok := s.Power.(*PowerService)
+	if !ok {
+		return
+	}
+	broker, ok := power.Broker.(*PowerBroker)
+	if ok {
+		broker.RequestReconcile = request
+	}
+}
+
 // SetStorePool gives the daemon lifetime ownership of its state databases.
 func (s *Server) SetStorePool(pool *state.SharedStores) {
 	if pool == nil {

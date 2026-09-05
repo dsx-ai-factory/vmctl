@@ -243,14 +243,22 @@ func (s MachineService) stop(ctx context.Context, target string) (domain.Machine
 }
 
 // Restart applies the requested shutdown policy and then starts the same
-// machine. It is the shared lifecycle operation used by both the CLI and BMC
-// power broker.
+// machine. It is the synchronous lifecycle operation used by the CLI.
 func (s MachineService) Restart(ctx context.Context, target string, force bool) (domain.Machine, error) {
 	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
 		if _, err := s.beginRestart(ctx, machineID, force); err != nil {
 			return domain.Machine{}, err
 		}
 		return s.resumeRestart(ctx, machineID)
+	})
+}
+
+// RequestRestart durably records restart intent without stopping the current
+// runtime. Daemon-owned callers use this as the acknowledgement boundary and
+// ask background reconciliation to execute the saved restart afterward.
+func (s MachineService) RequestRestart(ctx context.Context, target string, force bool) (domain.Machine, error) {
+	return withExistingMachineOperationClaim(ctx, s.store, target, func(machineID string) (domain.Machine, error) {
+		return s.beginRestart(ctx, machineID, force)
 	})
 }
 
