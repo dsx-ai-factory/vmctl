@@ -8,11 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/acceleration"
 	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
@@ -50,11 +52,14 @@ func (e *recordingPowerExecutor) Apply(_ context.Context, _, target, action stri
 	return nil
 }
 
-func TestPowerBrokerAuthenticatesPeerCIDAndAppliesForceRestart(t *testing.T) {
+func TestPowerBrokerAuthenticatesPeerCIDAndCommitsForceRestart(t *testing.T) {
 	directory := t.TempDir()
 	store := state.MustNew(directory)
 	bmc := domain.Machine{ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning}
-	target := domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning}
+	target := domain.Machine{
+		ID: "target-id", Name: "target", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{Generation: "original", Phase: domain.RuntimeRunning, Accelerator: acceleration.TCG},
+	}
 	if err := store.Add(t.Context(), bmc); err != nil {
 		t.Fatal(err)
 	}
@@ -68,17 +73,38 @@ func TestPowerBrokerAuthenticatesPeerCIDAndAppliesForceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	executor := &recordingPowerExecutor{machines: map[string]domain.Machine{bmc.ID: bmc, target.ID: target}}
-	broker := &PowerBroker{Registry: fixedStateRegistry{directories: []string{directory}}, Executor: executor}
+	type reconcileRequest struct {
+		directory string
+		config    vmdconfig.VMDConfig
+		machineID string
+	}
+	var requested []reconcileRequest
+	broker := &PowerBroker{
+		Registry: fixedStateRegistry{directories: []string{directory}}, Executor: executor,
+		RequestReconcile: func(directory string, config vmdconfig.VMDConfig, machineID string) {
+			requested = append(requested, reconcileRequest{directory: directory, config: config, machineID: machineID})
+		},
+	}
 	stateValue, err := broker.State(t.Context(), 88)
 	if err != nil || stateValue != "on" {
 		t.Fatalf("State = %q, %v", stateValue, err)
 	}
+	requestReconcile := broker.RequestReconcile
+	broker.RequestReconcile = nil
+	if _, err := broker.Apply(t.Context(), 88, "ForceRestart"); err == nil || err.Error() != "BMC power restart reconciliation is unavailable" {
+		t.Fatalf("Apply without background reconciliation error = %q", err)
+	}
+	broker.RequestReconcile = requestReconcile
 	stateValue, err = broker.Apply(t.Context(), 88, "ForceRestart")
 	if err != nil || stateValue != "on" {
 		t.Fatalf("Apply = %q, %v", stateValue, err)
 	}
-	if len(executor.actions) != 1 || executor.actions[0] != "target-id:ForceRestart" {
-		t.Fatalf("actions = %#v", executor.actions)
+	if len(executor.actions) != 0 {
+		t.Fatalf("committed restart executed synchronously: actions = %#v", executor.actions)
+	}
+	wantRequest := []reconcileRequest{{directory: directory, config: vmdconfig.Default(), machineID: target.ID}}
+	if !reflect.DeepEqual(requested, wantRequest) {
+		t.Fatalf("reconciliation requests = %#v, want %#v", requested, wantRequest)
 	}
 	bootDevice, err := broker.BootDevice(t.Context(), 88)
 	if err != nil || bootDevice != "disk" {
@@ -99,7 +125,9 @@ func TestPowerBrokerAuthenticatesPeerCIDAndAppliesForceRestart(t *testing.T) {
 		}
 	}()
 	armed, err := stored.Resolve(t.Context(), target.ID)
-	if err != nil || !armed.PendingBootOnceNetwork {
+	if err != nil || !armed.PendingBootOnceNetwork || armed.Restart == nil || !armed.Restart.Force ||
+		armed.Restart.Accelerator != acceleration.TCG || armed.Runtime == nil ||
+		armed.Runtime.Generation != target.Runtime.Generation {
 		t.Fatalf("stored target = %#v, %v", armed, err)
 	}
 	bootDevice, err = broker.SetBootDevice(t.Context(), 88, "disk")

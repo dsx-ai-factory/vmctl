@@ -7,7 +7,6 @@ package vmd
 
 import (
 	"context"
-	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +21,7 @@ import (
 
 type powerTimeoutRuntime struct {
 	startEntered     chan struct{}
+	releaseStart     chan struct{}
 	launchPresent    atomic.Bool
 	alive            atomic.Bool
 	targetID         string
@@ -32,6 +32,7 @@ type powerTimeoutRuntime struct {
 func newPowerTimeoutRuntime() *powerTimeoutRuntime {
 	return &powerTimeoutRuntime{
 		startEntered: make(chan struct{}),
+		releaseStart: make(chan struct{}),
 		targetID:     "target-id",
 		runtime: domain.Runtime{
 			Generation: "replacement-generation", Phase: domain.RuntimeRunning,
@@ -51,10 +52,17 @@ func (r *powerTimeoutRuntime) PrepareStart(context.Context, domain.Machine, doma
 }
 
 func (r *powerTimeoutRuntime) Start(ctx context.Context, _ domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
-	close(r.startEntered)
-	<-ctx.Done()
 	r.launchPresent.Store(true)
-	return nil, ctx.Err()
+	close(r.startEntered)
+	select {
+	case <-r.releaseStart:
+		r.launchPresent.Store(false)
+		r.alive.Store(true)
+		runtime := r.runtime
+		return &runtime, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (*powerTimeoutRuntime) Stop(context.Context, domain.Machine) error { return nil }
@@ -103,8 +111,7 @@ func (r *powerTimeoutRuntime) DiscoverRuntimes(_ context.Context, machine domain
 }
 
 func (r *powerTimeoutRuntime) completeLaunch() {
-	r.launchPresent.Store(false)
-	r.alive.Store(true)
+	close(r.releaseStart)
 }
 
 type lifecyclePowerExecutor struct {
@@ -122,8 +129,8 @@ func (e lifecyclePowerExecutor) Apply(ctx context.Context, _, target, action str
 	return err
 }
 
-func TestPowerBrokerRestartTimeoutRetainsQEMULaunchForRecovery(t *testing.T) {
-	for _, action := range []string{"GracefulRestart", "ForceRestart"} {
+func TestPowerBrokerAcknowledgesCommittedRestartBeforeBackgroundReconciliationCompletes(t *testing.T) {
+	for _, action := range []string{"GracefulRestart", "ForceRestart", "PowerCycle", "ACPowerCycle"} {
 		t.Run(action, func(t *testing.T) {
 			directory := t.TempDir()
 			store := state.MustNew(directory)
@@ -159,23 +166,52 @@ func TestPowerBrokerRestartTimeoutRetainsQEMULaunchForRecovery(t *testing.T) {
 			}
 			runtime := newPowerTimeoutRuntime()
 			config := vmdconfig.Default()
-			config.PowerRequestTimeout = 500 * time.Millisecond
+			config.PowerRequestTimeout = 5 * time.Second
 			executor := lifecyclePowerExecutor{
 				store: store, service: lifecycle.NewMachineService(store, nil, runtime, nil, config),
 			}
+			background := reconcile.NewBackgroundService(func(string, vmdconfig.VMDConfig) (reconcile.StartupRuntime, error) {
+				reconciler := reconcile.New(store, nil, runtime)
+				reconciler.Restart = func(ctx context.Context, target string) error {
+					_, err := executor.service.ReconcileRestart(ctx, target)
+					return err
+				}
+				return reconcile.StartupRuntime{ReconcileMachine: reconciler.ReconcileMachine}, nil
+			})
+			backgroundCtx, cancelBackground := context.WithCancel(t.Context())
+			backgroundDone := make(chan error, 1)
+			go func() { backgroundDone <- background.Run(backgroundCtx) }()
+			t.Cleanup(func() {
+				cancelBackground()
+				if err := <-backgroundDone; err != nil {
+					t.Error(err)
+				}
+			})
 			broker := &PowerBroker{
 				Registry: fixedStateRegistry{directories: []string{directory}, configuration: config},
-				Executor: executor,
+				Executor: executor, RequestReconcile: background.RequestMachine,
 			}
 
-			_, restartErr := broker.Apply(t.Context(), bmc.VsockCID, action)
-			if !errors.Is(restartErr, context.DeadlineExceeded) {
-				t.Fatalf("Apply(%s) error = %v, want registered BMC power-request timeout", action, restartErr)
-			}
+			applyDone := make(chan error, 1)
+			go func() {
+				stateValue, err := broker.Apply(t.Context(), bmc.VsockCID, action)
+				if err == nil && stateValue != "on" {
+					err = &unexpectedPowerStateError{received: stateValue}
+				}
+				applyDone <- err
+			}()
 			select {
 			case <-runtime.startEntered:
-			default:
-				t.Fatalf("Apply(%s) timed out before replacement QEMU launch began", action)
+			case <-time.After(5 * time.Second):
+				t.Fatalf("background reconciliation did not begin BMC %s", action)
+			}
+			select {
+			case err := <-applyDone:
+				if err != nil {
+					t.Fatalf("Apply(%s): %v", action, err)
+				}
+			case <-time.After(time.Second):
+				t.Fatalf("Apply(%s) waited for replacement QEMU launch", action)
 			}
 			pending, err := store.Resolve(t.Context(), target.ID)
 			if err != nil {
@@ -183,28 +219,41 @@ func TestPowerBrokerRestartTimeoutRetainsQEMULaunchForRecovery(t *testing.T) {
 			}
 			if pending.State != domain.MachineStopped || pending.Runtime == nil || pending.Restart == nil ||
 				pending.Runtime.Generation != runtime.runtime.Generation || pending.Runtime.Phase != domain.RuntimeLaunching {
-				t.Errorf("machine after timed-out BMC %s = %#v, want stopped with launching replacement runtime", action, pending)
+				t.Errorf("machine after acknowledged BMC %s = %#v, want stopped with launching replacement runtime", action, pending)
+			}
+			wantForce := action != "GracefulRestart"
+			if pending.Restart != nil && pending.Restart.Force != wantForce {
+				t.Errorf("machine after acknowledged BMC %s force = %t, want %t", action, pending.Restart.Force, wantForce)
 			}
 
 			runtime.completeLaunch()
-			reconciler := reconcile.New(store, nil, runtime)
-			reconciler.Restart = func(ctx context.Context, target string) error {
-				_, err := executor.service.ReconcileRestart(ctx, target)
-				return err
+			var recovered domain.Machine
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				recovered, err = store.Resolve(t.Context(), target.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if recovered.State == domain.MachineRunning && recovered.Runtime != nil && recovered.Restart == nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("machine after BMC background reconciliation = %#v, QEMU alive = %t", recovered, runtime.alive.Load())
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
-			if err := reconciler.Reconcile(t.Context()); err != nil {
-				t.Fatalf("reconcile after timed-out BMC %s: %v", action, err)
-			}
-			recovered, err := store.Resolve(t.Context(), target.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.Restart != nil || !runtime.alive.Load() {
-				t.Fatalf("machine after BMC timeout recovery = %#v, QEMU alive = %t", recovered, runtime.alive.Load())
+			if recovered.Runtime.Generation != runtime.runtime.Generation || !runtime.alive.Load() {
+				t.Fatalf("machine after BMC background reconciliation = %#v, QEMU alive = %t", recovered, runtime.alive.Load())
 			}
 			if kills := runtime.replacementKills.Load(); kills != 0 {
 				t.Fatalf("reconciliation killed the BMC replacement runtime %d times", kills)
 			}
 		})
 	}
+}
+
+type unexpectedPowerStateError struct{ received string }
+
+func (e *unexpectedPowerStateError) Error() string {
+	return "unexpected power state: " + e.received
 }

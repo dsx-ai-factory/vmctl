@@ -131,6 +131,7 @@ func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ..
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
 			server.SetCommandRunner(prioritizedDaemonCommandRunner(runner, priority, monitor.Request))
 			server.SetStorePool(stores)
+			server.SetPowerReconcileRequester(background.RequestMachine)
 			server.SetLogFile(os.Stderr)
 			server.Ready = toolsystemd.NotifyReady
 			server.Background = func(ctx context.Context) error {

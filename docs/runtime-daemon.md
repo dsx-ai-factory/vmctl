@@ -217,8 +217,10 @@ and boot-device goroutines enter the same per-machine claim as an ordinary CLI
 request, so conflicting operations are serialized across both lanes rather
 than only inside the BMC broker. Supported reset actions are `On`, `ForceOn`,
 `ForceOff`, `GracefulShutdown`, `GracefulRestart`, `ForceRestart`, `PowerCycle`,
-and `ACPowerCycle`. Target state is returned as `on` or `off` after a successful
-semantic operation.
+and `ACPowerCycle`. On, shutdown, and force-off requests return target state
+after the semantic operation completes. Restart and power-cycle requests return
+`on` as soon as their restart intent is durably committed; they do not wait for
+QEMU shutdown or replacement launch.
 
 The bounded virsh shim also implements the `dumpxml --inactive` and `define`
 sequence used by `bmc-mock` for Redfish `Pxe` and `UefiHttp` boot overrides. A
@@ -233,9 +235,11 @@ Restart is a crash-recoverable multi-phase operation. SQLite stores its force
 policy and accelerator intent before QEMU shutdown. That record remains across
 the stopped interval and replacement launch, and is removed in the same
 transaction that commits the replacement runtime as running. Reconciliation
-continues a saved restart after a client disconnect, request timeout, command
-cancellation, or daemon restart. Durable request IDs for arbitrary replay remain
-outside the protocol.
+continues a saved restart after the BMC acknowledgement. The daemon queues an
+exact-machine background pass immediately, and its runtime monitor supplies
+later reconciliation passes after process exits and during periodic sweeps.
+Daemon restart schedules the same durable intent during startup. Durable
+request IDs for arbitrary replay remain outside the protocol.
 
 ## Recovery
 

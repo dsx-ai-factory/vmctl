@@ -217,6 +217,48 @@ func TestMachineRestartUsesGracefulOrForcedShutdownPolicy(t *testing.T) {
 	}
 }
 
+func TestMachineRestartRequestReturnsAfterDurableIntentWithoutRuntimeEffects(t *testing.T) {
+	store := state.MustNew(t.TempDir())
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			Generation: "original", Phase: domain.RuntimeRunning,
+			QMPPath: "/qmp", Accelerator: acceleration.TCG,
+		},
+	}
+	if err := store.Add(t.Context(), machine); err != nil {
+		t.Fatal(err)
+	}
+	runtime := &fakeBackend{}
+	service := MachineService{store: store, transitions: transitionService{Store: store, Backend: runtime}}
+
+	accepted, err := service.RequestRestart(t.Context(), machine.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if accepted.State != domain.MachineRunning || accepted.Runtime == nil ||
+		accepted.Runtime.Generation != machine.Runtime.Generation || accepted.Restart == nil ||
+		!accepted.Restart.Force || accepted.Restart.Accelerator != acceleration.TCG {
+		t.Fatalf("accepted restart = %#v", accepted)
+	}
+	if len(runtime.commands) != 0 {
+		t.Fatalf("restart request performed runtime effects: %q", join(runtime.commands))
+	}
+	persisted, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Restart == nil || !persisted.Restart.Force ||
+		persisted.Restart.Accelerator != acceleration.TCG {
+		t.Fatalf("persisted restart request = %#v", persisted.Restart)
+	}
+}
+
 type manualDeadlineContext struct{ context.Context }
 
 func (c manualDeadlineContext) Err() error {
