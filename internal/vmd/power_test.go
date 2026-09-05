@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -17,7 +16,6 @@ import (
 	clientvsock "github.com/nvidia-dev/vmctl/internal/clients/vsock"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/nvidia-dev/vmctl/internal/domain"
-	"github.com/nvidia-dev/vmctl/internal/logging"
 	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
@@ -402,52 +400,43 @@ func TestPowerBrokerTargetLockAcquisitionObservesCancellation(t *testing.T) {
 	}
 }
 
-type recordingCommandWorker struct {
-	environment []string
-	extraFiles  []*os.File
+type recordingCommandRunner struct {
+	invocation CommandInvocation
 }
 
-func (w *recordingCommandWorker) Output(_ context.Context, _, _ string, _, environment []string, extraFiles []*os.File) ([]byte, error) {
-	w.environment = append([]string(nil), environment...)
-	w.extraFiles = append([]*os.File(nil), extraFiles...)
-	return json.Marshal(domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning})
+func (r *recordingCommandRunner) Run(_ context.Context, invocation CommandInvocation) (int, error) {
+	r.invocation = invocation
+	payload, err := json.Marshal(domain.Machine{ID: "target-id", Name: "target", State: domain.MachineRunning})
+	if err != nil {
+		return 0, err
+	}
+	if _, err := invocation.Stdout.Write(payload); err != nil {
+		return 0, err
+	}
+	return 0, nil
 }
 
-func TestPowerCommandExecutorPassesConfigurationSnapshotToWorker(t *testing.T) {
-	worker := &recordingCommandWorker{}
+func TestPowerCommandExecutorPassesRequestToInProcessRunner(t *testing.T) {
+	runner := &recordingCommandRunner{}
 	config := vmdconfig.Default()
 	config.DatabaseLockTimeout = 47 * time.Second
-	executor := &PowerCommandExecutor{
-		Executable: func() (string, error) { return "/usr/bin/vm", nil },
-		Worker:     worker,
-		LogFile:    os.Stderr,
-	}
-	if _, err := executor.Inspect(t.Context(), t.TempDir(), "target-id", config); err != nil {
-		t.Fatal(err)
-	}
-	lookup := func(name string) (string, bool) {
-		if name == ChildEnvironment {
-			return "1", true
-		}
-		prefix := name + "="
-		for _, entry := range worker.environment {
-			if strings.HasPrefix(entry, prefix) {
-				return strings.TrimPrefix(entry, prefix), true
-			}
-		}
-		return "", false
-	}
-	decoded, err := ConfigFromEnvironment(lookup)
+	directory := t.TempDir()
+	executor := &PowerCommandExecutor{RunCommand: runner.Run}
+	machine, err := executor.Inspect(t.Context(), directory, "target-id", config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decoded != config {
-		t.Fatalf("BMC worker configuration = %#v, want %#v", decoded, config)
+	if machine.ID != "target-id" {
+		t.Fatalf("machine = %#v, want target-id", machine)
 	}
-	if len(worker.extraFiles) != 1 || worker.extraFiles[0] != os.Stderr {
-		t.Fatalf("BMC worker log files = %#v", worker.extraFiles)
+	if runner.invocation.StateDir != directory || runner.invocation.Directory != directory {
+		t.Fatalf("runner directories = state %q, working %q; want %q", runner.invocation.StateDir, runner.invocation.Directory, directory)
 	}
-	if value, exists := lookup(logging.DescriptorEnvironment); !exists || value != "3" {
-		t.Fatalf("BMC worker log descriptor = %q, %t", value, exists)
+	if runner.invocation.Configuration != config {
+		t.Fatalf("runner configuration = %#v, want %#v", runner.invocation.Configuration, config)
+	}
+	wantArguments := []string{"--state-dir", directory, "inspect", "target-id"}
+	if strings.Join(runner.invocation.Arguments, "\x00") != strings.Join(wantArguments, "\x00") {
+		t.Fatalf("runner arguments = %#v, want %#v", runner.invocation.Arguments, wantArguments)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
@@ -42,6 +43,23 @@ func TestLiveOpensInteractiveSessionOverVsock(t *testing.T) {
 	}
 	if strings.Contains(joined, "BatchMode=yes") || runner.spec.stdin != stdin || runner.spec.stdout != io.Discard || runner.spec.stderr != io.Discard {
 		t.Fatalf("interactive process spec = %#v", runner.spec)
+	}
+}
+
+func TestLivePassesRequestProcessStateToSSH(t *testing.T) {
+	runner := &recordingRunner{result: processResult{exited: true}}
+	client := &Live{runner: runner}
+	directory := t.TempDir()
+	environment := []string{"PATH=/request/bin", "REQUEST_MARKER=one"}
+	ctx := invocation.WithProcessState(t.Context(), directory, environment)
+	if _, err := client.Run(ctx, SessionRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if runner.spec.directory != directory {
+		t.Fatalf("SSH directory = %q, want %q", runner.spec.directory, directory)
+	}
+	if strings.Join(runner.spec.environment, "\x00") != strings.Join(environment, "\x00") {
+		t.Fatalf("SSH environment = %#v, want %#v", runner.spec.environment, environment)
 	}
 }
 

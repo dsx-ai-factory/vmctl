@@ -10,10 +10,8 @@ import (
 )
 
 const (
-	protocolVersion              = 6
+	protocolVersion              = 7
 	maximumPacketBytes           = 1 << 20
-	ChildEnvironment             = "VM_DAEMON_CHILD"
-	DaemonGenerationEnvironment  = "VM_DAEMON_GENERATION"
 	requestOperationCommand      = ""
 	requestOperationStateList    = "state-list"
 	requestOperationStateDefault = "state-default"

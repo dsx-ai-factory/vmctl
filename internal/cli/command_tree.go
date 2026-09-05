@@ -416,8 +416,8 @@ func (c *CLI) rootCommands() []*urfavecli.Command {
 			return c.printVersion(command.String("format"))
 		}, stringOption("format", "text", "output format: text or json"))),
 		c.localStateActions(&urfavecli.Command{Name: "__complete", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.complete)}),
-		c.workerLocalActions(&urfavecli.Command{Name: "_network-anchor", Hidden: true, SkipFlagParsing: true, Action: actionFor(networkAnchor)}),
-		c.workerLocalProcessActions(&urfavecli.Command{Name: "_vsock-connect", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.vsockConnect)}),
-		c.workerLocalActions(&urfavecli.Command{Name: "_tap-open", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.tapOpen)}),
+		c.daemonLocalActions(&urfavecli.Command{Name: "_network-anchor", Hidden: true, SkipFlagParsing: true, Action: actionFor(networkAnchor)}),
+		c.daemonLocalProcessActions(&urfavecli.Command{Name: "_vsock-connect", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.vsockConnect)}),
+		c.daemonLocalActions(&urfavecli.Command{Name: "_tap-open", Hidden: true, SkipFlagParsing: true, Action: actionFor(c.tapOpen)}),
 	}
 }

@@ -11,11 +11,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 )
 
@@ -26,18 +26,29 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
-	worker := filepath.Join(root, "worker")
-	workerScript := "#!/bin/sh\n" +
-		"read line\n" +
-		"printf 'cwd=%s\\nmarker=%s\\ninput=%s\\nargument=%s\\n' \"$PWD\" \"$VM_DAEMON_CHILD\" \"$line\" \"$1\"\n" +
-		"printf 'worker stderr\\n' >&2\n" +
-		"exit 7\n"
-	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
-
 	serverContext, cancelServer := context.WithCancel(t.Context())
-	server := &Server{SocketPath: socketPath, Executable: func() (string, error) { return worker, nil }, EffectiveUID: os.Geteuid}
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		RunCommand: func(_ context.Context, invocation CommandInvocation) (int, error) {
+			payload, err := io.ReadAll(invocation.Stdin)
+			if err != nil {
+				return 0, err
+			}
+			marker := ""
+			for _, entry := range invocation.Environment {
+				if strings.HasPrefix(entry, "CALLER_MARKER=") {
+					marker = strings.TrimPrefix(entry, "CALLER_MARKER=")
+				}
+			}
+			if _, err := fmt.Fprintf(invocation.Stdout, "cwd=%s\nmarker=%s\ninput=%sargument=%s\n", invocation.Directory, marker, payload, invocation.Arguments[0]); err != nil {
+				return 0, err
+			}
+			if _, err := fmt.Fprintln(invocation.Stderr, "runner stderr"); err != nil {
+				return 0, err
+			}
+			return 7, nil
+		},
+	}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(serverContext) }()
 	waitForSocket(t, socketPath)
@@ -77,7 +88,7 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 		SocketPath:     socketPath,
 		StateDirectory: filepath.Join(root, "state"),
 		Getwd:          func() (string, error) { return workingDirectory, nil },
-		Environ:        func() []string { return []string{"PATH=" + os.Getenv("PATH"), ChildEnvironment + "=untrusted"} },
+		Environ:        func() []string { return []string{"PATH=" + os.Getenv("PATH"), "CALLER_MARKER=from-request"} },
 	}
 	code, err := client.Execute(t.Context(), []string{"ps"}, stdin, stdout, stderr)
 	if err != nil {
@@ -93,7 +104,7 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"cwd=" + workingDirectory, "marker=1", "input=request body", "argument=ps"} {
+	for _, expected := range []string{"cwd=" + workingDirectory, "marker=from-request", "input=request body", "argument=ps"} {
 		if !strings.Contains(string(output), expected) {
 			t.Fatalf("stdout %q missing %q", output, expected)
 		}
@@ -102,7 +113,7 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(errorOutput) != "worker stderr\n" {
+	if string(errorOutput) != "runner stderr\n" {
 		t.Fatalf("stderr = %q", errorOutput)
 	}
 
@@ -111,6 +122,61 @@ func TestDaemonExecutesCommandWithCallerContextAndStreams(t *testing.T) {
 	case err := <-serverDone:
 		if err != nil {
 			t.Fatalf("server shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not stop")
+	}
+}
+
+func TestDaemonKeepsOneStoreAcrossSequentialCommandGoroutines(t *testing.T) {
+	root := t.TempDir()
+	runtimeDirectory := filepath.Join(root, "runtime")
+	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
+	pool := state.NewSharedStores()
+	used := make(chan *state.Store, 2)
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		RunCommand: func(ctx context.Context, invocation CommandInvocation) (int, error) {
+			store, release, err := pool.Open(invocation.StateDir, invocation.Configuration)
+			if err != nil {
+				return 1, err
+			}
+			if _, err := store.List(ctx); err != nil {
+				return 1, errors.Join(err, release())
+			}
+			used <- store
+			return 0, release()
+		},
+	}
+	server.SetStorePool(pool)
+	serverContext, cancelServer := context.WithCancel(t.Context())
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.ServeCommands(serverContext) }()
+	waitForSocket(t, socketPath)
+	input := openTestStream(t, filepath.Join(root, "input"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	output := openTestStream(t, filepath.Join(root, "output"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	errorOutput := openTestStream(t, filepath.Join(root, "error"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
+	client := &Client{
+		SocketPath: socketPath, StateDirectory: filepath.Join(root, "state"),
+		Getwd: func() (string, error) { return root, nil }, Environ: os.Environ,
+	}
+	for range 2 {
+		if code, err := client.Execute(t.Context(), []string{"ps"}, input, output, errorOutput); err != nil || code != 0 {
+			t.Fatalf("command = exit %d, %v", code, err)
+		}
+	}
+	first, second := <-used, <-used
+	if first != second {
+		t.Fatal("sequential daemon commands used different Store instances")
+	}
+	cancelServer()
+	select {
+	case err := <-serverDone:
+		if err != nil {
+			t.Fatal(err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("server did not stop")
@@ -141,8 +207,8 @@ func TestDaemonManagesStateRegistryWithoutStartingWorker(t *testing.T) {
 			}
 			return nil
 		},
-		Executable: func() (string, error) {
-			return "", errors.New("state management must not start a command worker")
+		RunCommand: func(context.Context, CommandInvocation) (int, error) {
+			return 0, errors.New("state management must not start a command runner")
 		},
 	}
 	serverDone := make(chan error, 1)
@@ -207,15 +273,8 @@ func TestDaemonWaitsForInFlightCommandBeforeRemovingState(t *testing.T) {
 	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	startedPath := filepath.Join(root, "started")
-	releasePath := filepath.Join(root, "release")
-	worker := filepath.Join(root, "worker")
-	workerScript := "#!/bin/sh\n" +
-		"printf 'started\\n' > \"$VM_DAEMON_STARTED\"\n" +
-		"while [ ! -e \"$VM_DAEMON_RELEASE\" ]; do sleep 0.01; done\n"
-	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	commandStarted := make(chan struct{})
+	releaseCommand := make(chan struct{})
 
 	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
 	registry := &FileStateRegistry{Path: filepath.Join(root, "config", "vm", "daemon-state-dirs.json")}
@@ -223,7 +282,15 @@ func TestDaemonWaitsForInFlightCommandBeforeRemovingState(t *testing.T) {
 	serverContext, cancelServer := context.WithCancel(t.Context())
 	server := &Server{
 		SocketPath: socketPath, EffectiveUID: os.Geteuid, Registry: registry,
-		Executable: func() (string, error) { return worker, nil },
+		RunCommand: func(ctx context.Context, _ CommandInvocation) (int, error) {
+			close(commandStarted)
+			select {
+			case <-releaseCommand:
+				return 0, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		},
 		StateRemoval: func(context.Context, string, vmdconfig.VMDConfig, string) error {
 			close(removalStarted)
 			return nil
@@ -250,10 +317,8 @@ func TestDaemonWaitsForInFlightCommandBeforeRemovingState(t *testing.T) {
 	stateDirectory := filepath.Join(root, "state")
 	client := &Client{
 		SocketPath: socketPath, StateDirectory: stateDirectory,
-		Getwd: func() (string, error) { return root, nil },
-		Environ: func() []string {
-			return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_STARTED=" + startedPath, "VM_DAEMON_RELEASE=" + releasePath}
-		},
+		Getwd:   func() (string, error) { return root, nil },
+		Environ: func() []string { return []string{"PATH=" + os.Getenv("PATH")} },
 	}
 	commandDone := make(chan error, 1)
 	go func() {
@@ -263,7 +328,11 @@ func TestDaemonWaitsForInFlightCommandBeforeRemovingState(t *testing.T) {
 		}
 		commandDone <- err
 	}()
-	waitForFile(t, startedPath)
+	select {
+	case <-commandStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("command runner did not start")
+	}
 	states, err := client.States(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -278,12 +347,10 @@ func TestDaemonWaitsForInFlightCommandBeforeRemovingState(t *testing.T) {
 	}()
 	select {
 	case <-removalStarted:
-		t.Fatal("state removal started while a command worker was in flight")
+		t.Fatal("state removal started while a command goroutine was in flight")
 	case <-time.After(100 * time.Millisecond):
 	}
-	if err := os.WriteFile(releasePath, []byte("release\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	close(releaseCommand)
 	select {
 	case err := <-commandDone:
 		if err != nil {
@@ -418,27 +485,23 @@ func TestDaemonDispatchesAcceptedCommandsConcurrently(t *testing.T) {
 	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	markers := filepath.Join(root, "markers")
-	if err := os.Mkdir(markers, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	worker := filepath.Join(root, "worker")
-	workerScript := "#!/bin/sh\n" +
-		"marker_dir=$VM_DAEMON_CONCURRENCY_MARKERS\n" +
-		": > \"$marker_dir/$2\"\n" +
-		"attempt=0\n" +
-		"while [ ! -e \"$marker_dir/one\" ] || [ ! -e \"$marker_dir/two\" ]; do\n" +
-		"  attempt=$((attempt + 1))\n" +
-		"  if [ \"$attempt\" -ge 100 ]; then exit 9; fi\n" +
-		"  sleep 0.02\n" +
-		"done\n"
-	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	entered := make(chan string, 2)
+	release := make(chan struct{})
 
 	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
 	serverContext, cancelServer := context.WithCancel(t.Context())
-	server := &Server{SocketPath: socketPath, Executable: func() (string, error) { return worker, nil }, EffectiveUID: os.Geteuid}
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		RunCommand: func(ctx context.Context, invocation CommandInvocation) (int, error) {
+			entered <- invocation.Arguments[1]
+			select {
+			case <-release:
+				return 0, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		},
+	}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(serverContext) }()
 	defer func() {
@@ -471,14 +534,25 @@ func TestDaemonDispatchesAcceptedCommandsConcurrently(t *testing.T) {
 				SocketPath:     socketPath,
 				StateDirectory: filepath.Join(root, "state"),
 				Getwd:          func() (string, error) { return root, nil },
-				Environ: func() []string {
-					return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_CONCURRENCY_MARKERS=" + markers}
-				},
+				Environ:        func() []string { return []string{"PATH=" + os.Getenv("PATH")} },
 			}
 			code, err := client.Execute(ctx, []string{"ps", name}, input, output, errorOutput)
 			results <- commandResult{name: name, code: code, err: err}
 		}(name)
 	}
+	seen := map[string]bool{}
+	for range 2 {
+		select {
+		case name := <-entered:
+			seen[name] = true
+		case <-ctx.Done():
+			t.Fatalf("commands did not overlap: %v", ctx.Err())
+		}
+	}
+	if !seen["one"] || !seen["two"] {
+		t.Fatalf("entered commands = %#v, want both commands", seen)
+	}
+	close(release)
 	for range 2 {
 		result := <-results
 		if result.err != nil || result.code != 0 {
@@ -487,30 +561,26 @@ func TestDaemonDispatchesAcceptedCommandsConcurrently(t *testing.T) {
 	}
 }
 
-func TestDaemonInterruptsShellProcessGroup(t *testing.T) {
+func TestDaemonInterruptsCommandGoroutine(t *testing.T) {
 	root := t.TempDir()
 	runtimeDirectory := filepath.Join(root, "runtime")
 	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	proxyPIDPath := filepath.Join(root, "proxy.pid")
-	worker := filepath.Join(root, "vm-worker")
-	workerScript := "#!/bin/sh\n" +
-		"test \"$1\" = shell || exit 9\n" +
-		"(\n" +
-		"  trap '' HUP INT TERM\n" +
-		"  while :; do sleep 60; done\n" +
-		") &\n" +
-		"proxy_pid=$!\n" +
-		"printf '%s\\n' \"$proxy_pid\" > \"$VM_DAEMON_PROXY_PID\"\n" +
-		"wait \"$proxy_pid\"\n"
-	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	started := make(chan struct{})
+	stopped := make(chan struct{})
 
 	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
 	serverContext, cancelServer := context.WithCancel(t.Context())
-	server := &Server{SocketPath: socketPath, Executable: func() (string, error) { return worker, nil }, EffectiveUID: os.Geteuid}
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid,
+		RunCommand: func(ctx context.Context, _ CommandInvocation) (int, error) {
+			close(started)
+			<-ctx.Done()
+			close(stopped)
+			return 0, ctx.Err()
+		},
+	}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.Serve(serverContext) }()
 	defer func() {
@@ -531,10 +601,8 @@ func TestDaemonInterruptsShellProcessGroup(t *testing.T) {
 	errorOutput := openTestStream(t, filepath.Join(root, "error"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
 	client := &Client{
 		SocketPath: socketPath, StateDirectory: filepath.Join(root, "state"),
-		Getwd: func() (string, error) { return root, nil },
-		Environ: func() []string {
-			return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_PROXY_PID=" + proxyPIDPath}
-		},
+		Getwd:   func() (string, error) { return root, nil },
+		Environ: func() []string { return []string{"PATH=" + os.Getenv("PATH")} },
 	}
 	requestContext, cancelRequest := context.WithCancel(t.Context())
 	clientDone := make(chan error, 1)
@@ -542,9 +610,10 @@ func TestDaemonInterruptsShellProcessGroup(t *testing.T) {
 		_, err := client.Execute(requestContext, []string{"shell", "node"}, input, output, errorOutput)
 		clientDone <- err
 	}()
-	proxyPID := waitForPIDFile(t, proxyPIDPath)
-	if !processRunning(proxyPID) {
-		t.Fatalf("proxy process %d exited before interruption", proxyPID)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("command goroutine did not start")
 	}
 	cancelRequest()
 	select {
@@ -555,30 +624,33 @@ func TestDaemonInterruptsShellProcessGroup(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("vm shell request hung after interruption")
 	}
-	waitForProcessExit(t, proxyPID)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("command goroutine survived request cancellation")
+	}
 }
 
-func TestDaemonShutdownInterruptsPostTimeoutLifecycleWorker(t *testing.T) {
+func TestDaemonShutdownInterruptsLifecycleCommandGoroutine(t *testing.T) {
 	root := t.TempDir()
 	runtimeDirectory := filepath.Join(root, "runtime")
 	if err := os.Mkdir(runtimeDirectory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	workerPIDPath := filepath.Join(root, "lifecycle-worker.pid")
-	worker := filepath.Join(root, "vm-worker")
-	workerScript := "#!/bin/sh\n" +
-		"test \"$1\" = restart || exit 9\n" +
-		"sleep 0.02\n" +
-		"printf '%s\\n' \"$$\" > \"$VM_DAEMON_LIFECYCLE_PID\"\n" +
-		"trap '' HUP INT TERM\n" +
-		"while :; do sleep 60; done\n"
-	if err := os.WriteFile(worker, []byte(workerScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	started := make(chan struct{})
+	stopped := make(chan struct{})
 
 	socketPath := filepath.Join(runtimeDirectory, "vm", SocketName)
 	serverContext, cancelServer := context.WithCancel(t.Context())
-	server := &Server{SocketPath: socketPath, Executable: func() (string, error) { return worker, nil }, EffectiveUID: os.Geteuid, Stderr: io.Discard}
+	server := &Server{
+		SocketPath: socketPath, EffectiveUID: os.Geteuid, Stderr: io.Discard,
+		RunCommand: func(ctx context.Context, _ CommandInvocation) (int, error) {
+			close(started)
+			<-ctx.Done()
+			close(stopped)
+			return 0, ctx.Err()
+		},
+	}
 	serverDone := make(chan error, 1)
 	go func() { serverDone <- server.ServeCommands(serverContext) }()
 	waitForSocket(t, socketPath)
@@ -588,10 +660,8 @@ func TestDaemonShutdownInterruptsPostTimeoutLifecycleWorker(t *testing.T) {
 	errorOutput := openTestStream(t, filepath.Join(root, "error"), os.O_CREATE|os.O_RDWR|os.O_TRUNC)
 	client := &Client{
 		SocketPath: socketPath, StateDirectory: filepath.Join(root, "state"),
-		Getwd: func() (string, error) { return root, nil },
-		Environ: func() []string {
-			return []string{"PATH=" + os.Getenv("PATH"), "VM_DAEMON_LIFECYCLE_PID=" + workerPIDPath}
-		},
+		Getwd:   func() (string, error) { return root, nil },
+		Environ: func() []string { return []string{"PATH=" + os.Getenv("PATH")} },
 	}
 	type lifecycleResult struct {
 		code int
@@ -602,9 +672,10 @@ func TestDaemonShutdownInterruptsPostTimeoutLifecycleWorker(t *testing.T) {
 		code, err := client.Execute(t.Context(), []string{"restart", "node"}, input, output, errorOutput)
 		clientDone <- lifecycleResult{code: code, err: err}
 	}()
-	workerPID := waitForPIDFile(t, workerPIDPath)
-	if !processRunning(workerPID) {
-		t.Fatalf("lifecycle worker %d exited before daemon shutdown", workerPID)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("lifecycle command goroutine did not start")
 	}
 
 	cancelServer()
@@ -621,12 +692,16 @@ func TestDaemonShutdownInterruptsPostTimeoutLifecycleWorker(t *testing.T) {
 		if result.err != nil {
 			t.Logf("lifecycle client ended with daemon-shutdown transport error: %v", result.err)
 		} else if result.code == 0 {
-			t.Fatal("lifecycle client reported success after its worker was interrupted")
+			t.Fatal("lifecycle client reported success after its goroutine was interrupted")
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("lifecycle client did not return after daemon shutdown")
 	}
-	waitForProcessExit(t, workerPID)
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("lifecycle command goroutine survived daemon shutdown")
+	}
 }
 
 func TestClientReportsMissingDaemonWithSetupHint(t *testing.T) {
@@ -670,22 +745,6 @@ func waitForSocket(t *testing.T, path string) {
 	}
 }
 
-func waitForFile(t *testing.T, path string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(path); err == nil {
-			return
-		} else if !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("file %s was not created", path)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 func openTestStream(t *testing.T, path string, flags int) *os.File {
 	t.Helper()
 	file, err := os.OpenFile(path, flags, 0o600)
@@ -698,49 +757,4 @@ func openTestStream(t *testing.T, path string, flags int) *os.File {
 		}
 	})
 	return file
-}
-
-func waitForPIDFile(t *testing.T, path string) int {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		payload, err := os.ReadFile(path)
-		if err == nil {
-			pid, parseErr := strconv.Atoi(strings.TrimSpace(string(payload)))
-			if parseErr != nil {
-				t.Fatalf("parse proxy PID %q: %v", payload, parseErr)
-			}
-			return pid
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("PID file %s was not created", path)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func waitForProcessExit(t *testing.T, pid int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for processRunning(pid) {
-		if time.Now().After(deadline) {
-			t.Fatalf("proxy process %d survived shell interruption", pid)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func processRunning(pid int) bool {
-	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	if err != nil {
-		return true
-	}
-	fields := strings.Fields(string(stat))
-	return len(fields) < 3 || fields[2] != "Z"
 }

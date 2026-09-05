@@ -13,8 +13,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/nvidia-dev/vmctl/internal/vmd"
 )
 
 const (
@@ -30,7 +28,7 @@ type profilerServer struct {
 
 func startProfilerFromEnvironment(args []string, stderr io.Writer) (*profilerServer, error) {
 	address := strings.TrimSpace(os.Getenv(pprofAddressEnvironment))
-	if address == "" || isInternalCommand(args) || os.Getenv(vmd.ChildEnvironment) == "1" {
+	if address == "" || isInternalCommand(args) {
 		return nil, nil
 	}
 	return startProfiler(address, stderr)

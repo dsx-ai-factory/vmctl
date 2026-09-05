@@ -19,6 +19,7 @@ import (
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
 	"github.com/nvidia-dev/vmctl/internal/subprocess"
 )
 
@@ -244,6 +245,10 @@ func enterNamespace(ctx context.Context, pid int) (int, func() error, error) {
 		return 0, nil, fmt.Errorf("inspect retained network namespace: %w", err)
 	}
 	command := exec.CommandContext(ctx, "nsenter", namespaceEntryArguments(pid, os.Geteuid())...) // #nosec G204 -- pid and effective UID select fixed nsenter arguments without a shell
+	command.Dir, _ = invocation.Directory(ctx)
+	if environment, ok := invocation.Environ(ctx); ok {
+		command.Env = environment
+	}
 	if err := command.Start(); err != nil {
 		return 0, nil, err
 	}

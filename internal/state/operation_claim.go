@@ -21,15 +21,93 @@ import (
 
 const machineOperationLockPrefix = "machine-operation-"
 
+type memoryOperationClaim struct {
+	token chan struct{}
+	users int
+}
+
 // ClaimMachineOperation serializes external effects and their catalog updates
-// for one machine across every process using the same state directory. The
-// empty owner-only lock file is retained after release so a machine ID always
-// names the same lock inode; the kernel releases the claim if a worker exits.
+// for one machine. Daemon goroutines sharing a Store acquire the in-memory
+// claim before touching SQLite. The file claim remains as a compatibility
+// boundary for direct privileged invocations using a separate Store.
 func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (func() error, error) {
 	lockName, err := machineOperationLockName(machineID)
 	if err != nil {
 		return nil, err
 	}
+	lockPath := filepath.Join(s.dir, lockName)
+	releaseMemory, err := s.claimMachineOperationMemory(ctx, machineID, lockName, lockPath)
+	if err != nil {
+		return nil, err
+	}
+	releaseFile, err := s.claimMachineOperationFile(ctx, machineID, lockName, lockPath)
+	if err != nil {
+		releaseMemory()
+		return nil, err
+	}
+	var once sync.Once
+	var releaseErr error
+	return func() error {
+		once.Do(func() {
+			releaseErr = releaseFile()
+			releaseMemory()
+		})
+		return releaseErr
+	}, nil
+}
+
+func (s *Store) claimMachineOperationMemory(ctx context.Context, machineID, lockName, lockPath string) (func(), error) {
+	s.operationMu.Lock()
+	if s.operationClaims == nil {
+		s.operationClaims = make(map[string]*memoryOperationClaim)
+	}
+	claim := s.operationClaims[lockName]
+	if claim == nil {
+		claim = &memoryOperationClaim{token: make(chan struct{}, 1)}
+		claim.token <- struct{}{}
+		s.operationClaims[lockName] = claim
+	}
+	claim.users++
+	s.operationMu.Unlock()
+
+	waitStarted := time.Now()
+	logging.Debug(ctx, "machine operation memory claim waiting", "machine_id", machineID)
+	select {
+	case <-ctx.Done():
+		s.releaseMachineOperationMemoryReference(lockName, claim)
+		return nil, machineOperationClaimWaitError(machineID, lockPath, ctx.Err())
+	case <-claim.token:
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		claim.token <- struct{}{}
+		s.releaseMachineOperationMemoryReference(lockName, claim)
+		return nil, machineOperationClaimWaitError(machineID, lockPath, ctxErr)
+	}
+	logging.Debug(ctx, "machine operation memory claim acquired", "machine_id", machineID, "wait_duration", time.Since(waitStarted))
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			claim.token <- struct{}{}
+			s.releaseMachineOperationMemoryReference(lockName, claim)
+			logging.Debug(ctx, "machine operation memory claim released", "machine_id", machineID)
+		})
+	}, nil
+}
+
+func (s *Store) releaseMachineOperationMemoryReference(lockName string, expected *memoryOperationClaim) {
+	s.operationMu.Lock()
+	defer s.operationMu.Unlock()
+	claim := s.operationClaims[lockName]
+	if claim != expected {
+		return
+	}
+	claim.users--
+	if claim.users == 0 {
+		delete(s.operationClaims, lockName)
+	}
+}
+
+func (s *Store) claimMachineOperationFile(ctx context.Context, machineID, lockName, lockPath string) (func() error, error) {
 	if _, err := s.database(ctx); err != nil {
 		return nil, err
 	}
@@ -42,7 +120,6 @@ func (s *Store) ClaimMachineOperation(ctx context.Context, machineID string) (fu
 		}
 	}
 
-	lockPath := filepath.Join(s.dir, lockName)
 	s.accessMu.Lock()
 	if s.directory == nil {
 		s.accessMu.Unlock()

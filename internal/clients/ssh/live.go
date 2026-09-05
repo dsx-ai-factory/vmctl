@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
+	"github.com/nvidia-dev/vmctl/internal/processgroup"
 )
 
 const maximumCapturedOutput = 4096
@@ -23,6 +25,8 @@ type processSpec struct {
 	arguments      []string
 	stdin          io.Reader
 	stdout, stderr io.Writer
+	directory      string
+	environment    []string
 }
 
 type processResult struct {
@@ -38,7 +42,10 @@ type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, spec processSpec) (processResult, error) {
 	command := exec.CommandContext(ctx, spec.executable, spec.arguments...) // #nosec G204 -- the client constructs a fixed ssh executable and argv without a shell
+	processgroup.ConfigureCancellation(command)
 	command.Stdin, command.Stdout, command.Stderr = spec.stdin, spec.stdout, spec.stderr
+	command.Dir = spec.directory
+	command.Env = spec.environment
 	err := command.Run()
 	if err == nil {
 		return processResult{exited: true, exitCode: 0}, nil
@@ -63,10 +70,15 @@ func NewLive(stdin io.Reader, stdout, stderr io.Writer) *Live {
 }
 
 func (c *Live) Open(ctx context.Context, request SessionRequest) error {
+	directory, _ := invocation.Directory(ctx)
+	environment, scoped := invocation.Environ(ctx)
+	if !scoped {
+		environment = nil
+	}
 	result, err := action.DoValue(ctx, "open guest SSH session", func() (processResult, error) {
 		return c.processRunner().Run(ctx, processSpec{
 			executable: "ssh", arguments: buildArguments(request, false, len(request.Command) == 0),
-			stdin: c.stdin, stdout: c.stdout, stderr: c.stderr,
+			stdin: c.stdin, stdout: c.stdout, stderr: c.stderr, directory: directory, environment: environment,
 		})
 	})
 	if err == nil {
@@ -79,11 +91,16 @@ func (c *Live) Open(ctx context.Context, request SessionRequest) error {
 }
 
 func (c *Live) Run(ctx context.Context, request SessionRequest) (Result, error) {
+	directory, _ := invocation.Directory(ctx)
+	environment, scoped := invocation.Environ(ctx)
+	if !scoped {
+		environment = nil
+	}
 	var stdout, stderr cappedBuffer
 	process, err := action.DoValue(ctx, "run guest SSH command", func() (processResult, error) {
 		return c.processRunner().Run(ctx, processSpec{
 			executable: "ssh", arguments: buildArguments(request, true, false),
-			stdout: &stdout, stderr: &stderr,
+			stdout: &stdout, stderr: &stderr, directory: directory, environment: environment,
 		})
 	})
 	result := Result{ExitCode: process.exitCode, Stdout: stdout.String(), Stderr: stderr.String()}

@@ -31,14 +31,22 @@ import (
 
 // NewLiveRuntimeFactory composes the production machine application service.
 func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
+	return NewLiveRuntimeFactoryWithCommandRunner(nil, configs...)
+}
+
+// NewLiveRuntimeFactoryWithCommandRunner composes the production application
+// service and installs the daemon's in-process CLI runner.
+func NewLiveRuntimeFactoryWithCommandRunner(runner vmd.CommandRunner, configs ...vmdconfig.VMDConfig) RuntimeFactory {
 	config := vmdconfig.Default()
 	if len(configs) > 0 && configs[0] != (vmdconfig.VMDConfig{}) {
 		config = configs[0]
 	}
 	qemu := qemubackend.New(defaultQEMURuntimeDir(), config)
+	stores := state.NewSharedStores()
 	disks := disk.NewCloner(toolqemuimg.NewLive())
 	vsockDialer := vsock.Dialer{}
 	return NewRuntimeFactory(RuntimeDependencies{
+		OpenStore:   stores.Open,
 		Backend:     qemu,
 		Disk:        disks,
 		ObserveDisk: disks.Observe,
@@ -73,6 +81,8 @@ func NewLiveRuntimeFactory(configs ...vmdconfig.VMDConfig) RuntimeFactory {
 		Daemon: func(scope Scope) DaemonService {
 			setup := vmd.NewSetupManager(toolsystemd.NewLive())
 			server := vmd.NewServer(scope.Stderr, scope.VMDConfig)
+			server.SetCommandRunner(runner)
+			server.SetStorePool(stores)
 			server.SetLogFile(os.Stderr)
 			server.Ready = toolsystemd.NotifyReady
 			startup := reconcile.StartupService{

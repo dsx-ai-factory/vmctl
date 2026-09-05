@@ -12,18 +12,15 @@ import (
 	"log"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nvidia-dev/vmctl/internal/action"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
-	"github.com/nvidia-dev/vmctl/internal/identifier"
 	"github.com/nvidia-dev/vmctl/internal/logging"
+	"github.com/nvidia-dev/vmctl/internal/state"
 	"github.com/nvidia-dev/vmctl/internal/vmdconfig"
 	"golang.org/x/sys/unix"
 )
@@ -31,16 +28,17 @@ import (
 type Server struct {
 	Config       vmdconfig.VMDConfig
 	SocketPath   string
-	Executable   func() (string, error)
 	EffectiveUID func() int
 	Stderr       io.Writer
 	LogFile      *os.File
 	Registry     StateRegistry
+	RunCommand   CommandRunner
 	Power        PowerServer
 	Startup      func(context.Context) ([]error, error)
 	Ready        func() error
-	Workers      *WorkerLedger
 	StateRemoval StateRemoval
+	EvictStore   func(string) error
+	CloseStores  func() error
 	stateMu      sync.RWMutex
 	warningMu    sync.Mutex
 }
@@ -51,16 +49,15 @@ func NewServer(stderr io.Writer, configs ...vmdconfig.VMDConfig) *Server {
 		config = configs[0]
 	}
 	registry := NewFileStateRegistry()
-	server := &Server{Config: config, Executable: os.Executable, EffectiveUID: os.Geteuid, Stderr: stderr, Registry: registry}
-	server.Power = NewPowerService(registry, server.Executable, config)
+	server := &Server{Config: config, EffectiveUID: os.Geteuid, Stderr: stderr, Registry: registry}
+	server.Power = NewPowerService(registry, nil, config)
 	if file, ok := stderr.(*os.File); ok {
 		server.SetLogFile(file)
 	}
 	return server
 }
 
-// SetLogFile selects the daemon-owned descriptor inherited by command and BMC
-// workers. Worker logging therefore never shares the command's stderr stream.
+// SetLogFile selects the daemon-owned output used by BMC-triggered commands.
 func (s *Server) SetLogFile(file *os.File) {
 	s.LogFile = file
 	power, ok := s.Power.(*PowerService)
@@ -77,6 +74,49 @@ func (s *Server) SetLogFile(file *os.File) {
 	}
 }
 
+// SetCommandRunner installs the in-process command runner used by CLI and BMC
+// requests.
+func (s *Server) SetCommandRunner(runner CommandRunner) {
+	s.RunCommand = runner
+	power, ok := s.Power.(*PowerService)
+	if !ok {
+		return
+	}
+	broker, ok := power.Broker.(*PowerBroker)
+	if !ok {
+		return
+	}
+	executor, ok := broker.Executor.(*PowerCommandExecutor)
+	if ok {
+		executor.RunCommand = runner
+	}
+}
+
+// SetStoreOpener shares daemon state stores with command and BMC goroutines.
+func (s *Server) SetStoreOpener(open state.StoreOpener) {
+	power, ok := s.Power.(*PowerService)
+	if !ok {
+		return
+	}
+	broker, ok := power.Broker.(*PowerBroker)
+	if ok {
+		broker.OpenStore = open
+	}
+}
+
+// SetStorePool gives the daemon lifetime ownership of its state databases.
+func (s *Server) SetStorePool(pool *state.SharedStores) {
+	if pool == nil {
+		s.SetStoreOpener(nil)
+		s.EvictStore = nil
+		s.CloseStores = nil
+		return
+	}
+	s.SetStoreOpener(pool.Open)
+	s.EvictStore = pool.Remove
+	s.CloseStores = pool.Close
+}
+
 // ServeCommands serves the local command socket without binding the host-wide
 // guest BMC power port. It is intended for an isolated command runner when a
 // full host daemon already owns that AF_VSOCK endpoint.
@@ -89,6 +129,13 @@ func (s *Server) Serve(ctx context.Context) (returnErr error) {
 }
 
 func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
+	if s.CloseStores != nil {
+		defer func() {
+			if closeErr := s.CloseStores(); closeErr != nil {
+				returnErr = retainCleanup(returnErr, &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon state databases could not be closed", Cause: closeErr})
+			}
+		}()
+	}
 	socketPath := s.SocketPath
 	if socketPath == "" {
 		var err error
@@ -124,34 +171,6 @@ func (s *Server) serve(ctx context.Context, servePower bool) (returnErr error) {
 			returnErr = retainCleanup(returnErr, cleanup)
 		}
 	}()
-	workers := s.Workers
-	if workers == nil {
-		generation, generationErr := identifier.New()
-		if generationErr != nil {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon generation cannot be created", Cause: generationErr}
-		}
-		config := s.Config
-		if config == (vmdconfig.VMDConfig{}) {
-			config = vmdconfig.Default()
-		}
-		workers = NewWorkerLedger(filepath.Join(filepath.Dir(socketPath), "workers"), generation, config)
-		s.Workers = workers
-	} else if workers.Generation == "" {
-		generation, generationErr := identifier.New()
-		if generationErr != nil {
-			return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon generation cannot be created", Cause: generationErr}
-		}
-		workers.Generation = generation
-	}
-	workerWarnings, err := workers.Prepare(ctx)
-	if err != nil {
-		return &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command worker inventory cannot be prepared", Cause: err}
-	}
-	for _, warning := range workerWarnings {
-		if warningErr := s.writeWarning("command worker reconciliation", warning); warningErr != nil {
-			return warningErr
-		}
-	}
 	if s.Startup != nil {
 		warnings, startupErr := s.Startup(ctx)
 		for _, warning := range warnings {
@@ -363,85 +382,49 @@ func (s *Server) handleConnection(ctx context.Context, connection *net.UnixConn,
 			return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
 		}
 	}
-	executable := s.Executable
-	if executable == nil {
-		executable = os.Executable
-	}
-	path, err := executable()
-	if err != nil {
-		failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon executable path cannot be determined", Cause: err}
+	runner := s.RunCommand
+	if runner == nil {
+		failure := &diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command runner is unavailable"}
 		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
 	}
 
 	requestCtx, cancel := context.WithTimeout(ctx, received.Configuration.Value.RequestTimeout)
 	defer cancel()
+	logOutput := s.Stderr
+	if s.LogFile != nil {
+		logOutput = s.LogFile
+	}
+	if logOutput != nil {
+		logger, err := logging.New(logOutput, received.Configuration.Value.LogLevel)
+		if err != nil {
+			failure := &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon request logging could not be configured", Cause: err}
+			return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(failure)})
+		}
+		requestCtx = logging.WithLogger(requestCtx, logger)
+	}
 	disconnected := make(chan struct{})
 	go watchDisconnect(connection, cancel, disconnected)
-	command := exec.CommandContext(requestCtx, path, received.Arguments...) // #nosec G204 -- the authenticated daemon re-executes its own resolved binary without a shell
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	command.Cancel = func() error {
-		if command.Process == nil {
-			return os.ErrProcessDone
-		}
-		if err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL); err != nil {
-			if errors.Is(err, syscall.ESRCH) {
-				return os.ErrProcessDone
-			}
-			return fmt.Errorf("kill vm daemon request process group: %w", err)
-		}
-		return nil
-	}
-	command.Dir = received.Directory
-	command.Env, err = childEnvironment(received.Environment, s.Workers.Generation, received.Configuration)
-	if err != nil {
-		return s.writeResponse(connection, response{Version: protocolVersion, ExitCode: 1, Error: encodeError(err)})
-	}
-	attachWorkerLog(command, s.LogFile)
-	command.Stdin, command.Stdout, command.Stderr = files[0], files[1], files[2]
-	commandErr := command.Start()
-	var warningErr error
-	var worker workerRecord
-	if commandErr == nil {
-		worker, commandErr = s.Workers.Register(command, received.Configuration.Value)
-		if commandErr != nil {
-			stopErr := command.Cancel()
-			waitErr := command.Wait()
-			var exitErr *exec.ExitError
-			if errors.As(waitErr, &exitErr) {
-				waitErr = nil
-			}
-			commandErr = errors.Join(commandErr, stopErr, waitErr)
-		} else {
-			commandErr = command.Wait()
-			if removeErr := s.Workers.Remove(worker); removeErr != nil {
-				warningErr = s.writeWarning("command worker record could not be removed", removeErr)
-			}
-		}
-	}
+	exitCode, commandErr := runner(requestCtx, CommandInvocation{
+		Arguments: append([]string(nil), received.Arguments...), Directory: received.Directory,
+		Environment: append([]string(nil), received.Environment...), StateDir: received.StateDir,
+		Configuration: received.Configuration.Value,
+		Stdin:         files[0], Stdout: files[1], Stderr: files[2],
+	})
 	if deadlineErr := connection.SetReadDeadline(time.Now()); deadlineErr != nil {
 		return errors.Join(commandErr, fmt.Errorf("stop disconnect watcher: %w", deadlineErr))
 	}
 	<-disconnected
-	result := response{Version: protocolVersion}
-	if commandErr != nil {
-		var exit *exec.ExitError
-		switch {
-		case context.Cause(requestCtx) != nil:
-			result.ExitCode = 130
-		case errors.As(commandErr, &exit):
-			result.ExitCode = exit.ExitCode()
-			if status, ok := exit.Sys().(syscall.WaitStatus); ok {
-				result.ExitCode = exitCodeForSignal(status)
-			}
-			if result.ExitCode < 0 {
-				result.ExitCode = 1
-			}
-		default:
-			result.ExitCode = 1
-			result.Error = encodeError(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command process could not be started", Fields: []diagnostic.Field{{Label: "executable", Value: path}}, Cause: commandErr})
-		}
+	result := response{Version: protocolVersion, ExitCode: exitCode}
+	if context.Cause(requestCtx) != nil {
+		result.ExitCode = 130
+	} else if commandErr != nil {
+		result.ExitCode = 1
+		result.Error = encodeError(&diagnostic.Error{Code: diagnostic.CodeUnavailable, Summary: "vm daemon command could not be executed", Cause: commandErr})
+	} else if exitCode < 0 || exitCode > 255 {
+		result.ExitCode = 1
+		result.Error = encodeError(&diagnostic.Error{Code: diagnostic.CodeInternal, Summary: "vm daemon command returned an invalid exit status", Fields: []diagnostic.Field{{Label: "exit status", Value: fmt.Sprint(exitCode)}}})
 	}
-	return errors.Join(s.writeResponse(connection, result), warningErr)
+	return s.writeResponse(connection, result)
 }
 
 func (s *Server) handleStateManagement(ctx context.Context, connection *net.UnixConn, received request) error {
@@ -472,6 +455,15 @@ func (s *Server) handleStateManagement(ctx context.Context, connection *net.Unix
 		remove := s.StateRemoval
 		if remove == nil {
 			remove = RemoveRegisteredStateDirectory
+		}
+		if s.EvictStore != nil {
+			removeState := remove
+			remove = func(removeCtx context.Context, directory string, config vmdconfig.VMDConfig, registryPath string) error {
+				if err := s.EvictStore(directory); err != nil {
+					return err
+				}
+				return removeState(removeCtx, directory, config, registryPath)
+			}
 		}
 		var selected RegisteredState
 		selected, err = registry.Remove(ctx, received.Target, remove)
@@ -629,8 +621,8 @@ func validateRequest(received request) error {
 	if err := received.Configuration.validate(); err != nil {
 		return err
 	}
-	// The worker CLI authorizes the resolved urfave Action. This boundary only
-	// validates transport data that must be trusted before the worker starts.
+	// The in-process CLI authorizes the resolved urfave Action. This boundary
+	// validates transport data before the request goroutine starts.
 	if !filepath.IsAbs(received.Directory) {
 		return &diagnostic.Error{Code: diagnostic.CodeInvalidInput, Summary: "vm daemon working directory is invalid", Fields: []diagnostic.Field{{Label: "received path", Value: received.Directory}, {Label: "expected", Value: "an absolute directory path"}}}
 	}
@@ -650,34 +642,6 @@ func validateRequest(received request) error {
 		}
 	}
 	return nil
-}
-
-func childEnvironment(environment []string, generation string, snapshot configurationSnapshot) ([]string, error) {
-	encoded, err := encodeConfigurationSnapshot(snapshot)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]string, 0, len(environment)+3)
-	childPrefix := ChildEnvironment + "="
-	generationPrefix := DaemonGenerationEnvironment + "="
-	configurationPrefix := ConfigurationEnvironment + "="
-	loggingPrefix := logging.DescriptorEnvironment + "="
-	for _, entry := range environment {
-		if strings.HasPrefix(entry, childPrefix) || strings.HasPrefix(entry, generationPrefix) || strings.HasPrefix(entry, configurationPrefix) || strings.HasPrefix(entry, loggingPrefix) {
-			continue
-		}
-		result = append(result, entry)
-	}
-	return append(result, ChildEnvironment+"=1", DaemonGenerationEnvironment+"="+generation, ConfigurationEnvironment+"="+encoded), nil
-}
-
-func attachWorkerLog(command *exec.Cmd, file *os.File) {
-	if command == nil || file == nil {
-		return
-	}
-	descriptor := 3 + len(command.ExtraFiles)
-	command.ExtraFiles = append(command.ExtraFiles, file)
-	command.Env = append(command.Env, logging.DescriptorEnvironment+"="+strconv.Itoa(descriptor))
 }
 
 func verifyPeerUID(connection *net.UnixConn, expected int) error {
@@ -740,11 +704,4 @@ func removeStaleSocket(path string) error {
 		return &diagnostic.Error{Code: diagnostic.CodePermission, Summary: "stale vm daemon socket cannot be removed", Fields: []diagnostic.Field{{Label: "expected socket", Value: path}}, Cause: err}
 	}
 	return nil
-}
-
-func exitCodeForSignal(status syscall.WaitStatus) int {
-	if !status.Signaled() {
-		return status.ExitStatus()
-	}
-	return 128 + int(status.Signal())
 }

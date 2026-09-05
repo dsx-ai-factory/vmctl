@@ -130,7 +130,7 @@ test: test-short test-recovery
 # Run the host-safe Go suite with recovery instrumentation enabled.
 [group("test")]
 test-recovery: _require-go
-    go test -tags recoverytest ./...
+    go test -p 2 -timeout 15m -tags recoverytest ./...
 
 # List the available functional acceptance test keys.
 [group("test")]

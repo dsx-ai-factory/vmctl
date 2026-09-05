@@ -38,6 +38,8 @@ type Store struct {
 	resolveSudoOwner func() (sudoOwner, bool, error)
 	chownFile        stateFileChown
 	backupMigration  schemaMigrationBackup
+	operationMu      sync.Mutex
+	operationClaims  map[string]*memoryOperationClaim
 }
 
 type schemaMigrationBackup func(sourceVersion, targetVersion int64) (string, error)
@@ -262,7 +264,7 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	if err := validateOptionalStateFiles(directory, s.dir, databaseName+"-wal", databaseName+"-shm"); err != nil {
+	if err := validateOptionalStateFiles(directory, s.dir, databaseName+"-journal", databaseName+"-wal", databaseName+"-shm"); err != nil {
 		return nil, err
 	}
 	databasePath := filepath.Join(s.dir, databaseName)
@@ -296,7 +298,7 @@ func (s *Store) initialize(ctx context.Context) (database *sql.DB, returnErr err
 		primary := &diagnostic.Error{Code: diagnostic.CodeCorrupt, Summary: "state database migration failed", Fields: []diagnostic.Field{{Label: "source", Value: databasePath}}, Hint: "preserve the database and retry with a compatible vm version", Cause: err}
 		return nil, diagnostic.WithRelated(primary, closeErr)
 	}
-	if err := validateOptionalStateFiles(directory, s.dir, databaseName, databaseName+"-wal", databaseName+"-shm"); err != nil {
+	if err := validateOptionalStateFiles(directory, s.dir, databaseName, databaseName+"-journal", databaseName+"-wal", databaseName+"-shm"); err != nil {
 		return nil, diagnostic.WithRelated(err, db.Close())
 	}
 	if err := restoreStateOwnership(directory, s.dir, owner, sudo, s.stateFileChown()); err != nil {

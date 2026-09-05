@@ -29,6 +29,7 @@ type linkRecoveryFixture struct {
 func newLinkRecoveryFixture(t *testing.T) linkRecoveryFixture {
 	t.Helper()
 	store := state.MustNew(t.TempDir())
+	closeNetworkRecoveryStore(t, store)
 	const namespacePID = 4242
 	network := domain.Network{ID: "network-id", Name: "provisioning", Bridge: "vmb-provisioning", MTU: 1500, NamespacePID: namespacePID}
 	if err := store.AddNetwork(t.Context(), network); err != nil {

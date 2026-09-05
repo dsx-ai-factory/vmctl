@@ -25,6 +25,7 @@ import (
 type Scope struct {
 	StateDir    string
 	WorkingDir  string
+	Environment []string
 	ProcessOnly bool
 	VMDConfig   vmdconfig.VMDConfig
 	Stdin       io.Reader
@@ -114,6 +115,7 @@ type DaemonServiceFactory func(Scope) DaemonService
 // RuntimeDependencies contains process-level dependencies shared by the
 // scoped services constructed by NewRuntimeFactory.
 type RuntimeDependencies struct {
+	OpenStore          state.StoreOpener
 	Backend            backend.VM
 	Console            backend.ConsoleOpener
 	InteractiveConsole backend.ConsoleConnector

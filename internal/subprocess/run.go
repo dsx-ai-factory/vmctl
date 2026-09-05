@@ -24,6 +24,8 @@ import (
 	"unicode/utf8"
 
 	internalerrors "github.com/nvidia-dev/vmctl/internal/errors"
+	"github.com/nvidia-dev/vmctl/internal/invocation"
+	"github.com/nvidia-dev/vmctl/internal/processgroup"
 )
 
 const DebugDirectoryEnvironment = "VM_SUBCOMMAND_DEBUG_DIR"
@@ -117,15 +119,28 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 	if !operationPattern.MatchString(spec.Operation) {
 		return nil, fmt.Errorf("invalid managed subprocess operation")
 	}
+	baseEnvironment, scopedEnvironment := invocation.Environ(ctx)
 	debugDirectory := os.Getenv(DebugDirectoryEnvironment)
+	if scopedEnvironment {
+		debugDirectory, _ = lookupEnvironment(baseEnvironment, DebugDirectoryEnvironment)
+	}
 	captureDebug := debugDirectory != ""
+	if spec.Directory == "" {
+		if directory, ok := invocation.Directory(ctx); ok {
+			spec.Directory = directory
+		}
+	}
 
 	command := exec.CommandContext(ctx, spec.Executable, spec.Arguments...) // #nosec G204 -- this package is the audited argv-based subprocess boundary and never invokes a shell
+	processgroup.ConfigureCancellation(command)
 	command.Dir = spec.Directory
 	command.ExtraFiles = spec.ExtraFiles
 	command.Stdin = spec.Stdin
-	if len(spec.Environment) != 0 {
-		command.Env = append(os.Environ(), spec.Environment...)
+	if scopedEnvironment || len(spec.Environment) != 0 {
+		if !scopedEnvironment {
+			baseEnvironment = os.Environ()
+		}
+		command.Env = append(baseEnvironment, spec.Environment...)
 	}
 
 	var stdout bytes.Buffer
@@ -166,6 +181,16 @@ func execute(ctx context.Context, spec Spec, returnOutput bool) ([]byte, error) 
 		failure.LogPath, failure.LogProblem, failure.LogErr = path, problem, logErr
 	}
 	return nil, failure
+}
+
+func lookupEnvironment(environment []string, name string) (string, bool) {
+	prefix := name + "="
+	for index := len(environment) - 1; index >= 0; index-- {
+		if strings.HasPrefix(environment[index], prefix) {
+			return strings.TrimPrefix(environment[index], prefix), true
+		}
+	}
+	return "", false
 }
 
 func joinedWriter(writers []io.Writer) io.Writer {

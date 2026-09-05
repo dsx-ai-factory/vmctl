@@ -52,7 +52,17 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 				Fields: []diagnostic.Field{{Label: "expected value", Value: "a non-empty state directory path"}},
 			}
 		}
-		store, err := state.New(scope.StateDir, config)
+		var store *state.Store
+		var closeStore func() error
+		var err error
+		if dependencies.OpenStore != nil {
+			store, closeStore, err = dependencies.OpenStore(scope.StateDir, config)
+		} else {
+			store, err = state.New(scope.StateDir, config)
+			if store != nil {
+				closeStore = store.Close
+			}
+		}
 		if err != nil {
 			return Runtime{}, err
 		}
@@ -244,12 +254,27 @@ func NewRuntimeFactory(dependencies RuntimeDependencies) RuntimeFactory {
 			ListMachines:               store.List,
 			ObserveHealth:              observeHealth,
 			Reconcile:                  reconcile,
-			LookupEnv:                  os.LookupEnv,
+			LookupEnv:                  environmentLookup(scope.Environment),
 			HostArchitecture:           dependencies.HostArchitecture,
 			AllowReadinessWithoutProbe: dependencies.AllowReadinessWithoutProbe,
 			ManagedSSHPublicKey:        resolveManagedSSHPublicKey,
 		})
-		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: store.Close}, nil
+		return Runtime{StateDir: store.Dir(), VMDConfig: config, Machines: machines, Images: images, Networks: networks, Pairing: pairs, Stacks: stacks, Host: hostService, Daemon: daemonService, Completion: completion, Vsock: vsockService, Close: closeStore}, nil
+	}
+}
+
+func environmentLookup(environment []string) func(string) (string, bool) {
+	if environment == nil {
+		return os.LookupEnv
+	}
+	return func(name string) (string, bool) {
+		prefix := name + "="
+		for index := len(environment) - 1; index >= 0; index-- {
+			if strings.HasPrefix(environment[index], prefix) {
+				return strings.TrimPrefix(environment[index], prefix), true
+			}
+		}
+		return "", false
 	}
 }
 

@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package logging provides the process-wide structured logger used by vm and
-// its daemon workers. A daemon worker receives a dedicated inherited log file
-// descriptor so operational logs remain separate from command output.
+// request-scoped loggers for concurrent daemon goroutines.
 package logging
 
 import (
@@ -12,11 +11,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"strconv"
 	"strings"
 )
-
-const DescriptorEnvironment = "VM_DAEMON_LOG_FD"
 
 type Level string
 
@@ -71,27 +67,6 @@ func WithLogger(ctx context.Context, logger *slog.Logger) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, loggerContextKey{}, logger)
-}
-
-// WorkerOutput returns the daemon-owned logging descriptor when one was
-// supplied to a worker. Ordinary processes and older daemons use fallback.
-func WorkerOutput(fallback io.Writer, lookup func(string) (string, bool)) (io.Writer, error) {
-	if lookup == nil {
-		lookup = os.LookupEnv
-	}
-	raw, exists := lookup(DescriptorEnvironment)
-	if !exists || strings.TrimSpace(raw) == "" {
-		return fallback, nil
-	}
-	descriptor, err := strconv.Atoi(raw)
-	if err != nil || descriptor < 3 {
-		return nil, fmt.Errorf("daemon log descriptor %q is invalid", raw)
-	}
-	file := os.NewFile(uintptr(descriptor), "vm-daemon-log")
-	if file == nil {
-		return nil, fmt.Errorf("daemon log descriptor %d is unavailable", descriptor)
-	}
-	return file, nil
 }
 
 func Debug(ctx context.Context, message string, arguments ...any) {

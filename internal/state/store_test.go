@@ -341,7 +341,7 @@ func TestFreshStoreCreatesSecureSQLiteState(t *testing.T) {
 }
 
 func TestStoreRejectsSymlinkedStateFilesBeforeUsingTargets(t *testing.T) {
-	for _, name := range []string{lockName, databaseName} {
+	for _, name := range []string{lockName, databaseName, databaseName + "-journal", databaseName + "-wal", databaseName + "-shm"} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			target := filepath.Join(t.TempDir(), "target")
@@ -405,8 +405,8 @@ func TestDatabasePragmas(t *testing.T) {
 	if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode); err != nil {
 		t.Fatal(err)
 	}
-	if journalMode != "wal" {
-		t.Fatalf("journal_mode = %q, want wal", journalMode)
+	if journalMode != "delete" {
+		t.Fatalf("journal_mode = %q, want delete", journalMode)
 	}
 	for name, want := range map[string]int{
 		"busy_timeout": 5000,
