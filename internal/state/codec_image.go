@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 )
 
@@ -15,7 +16,7 @@ func listImages(ctx context.Context, r sqlRunner) ([]domain.Image, error) {
 	rows, err := r.QueryContext(ctx, `SELECT v.id, v.name, v.version, a.hash,
 a.disk_path, a.format, a.arch, a.cpu_model, a.cpus, a.memory_mib, a.boot_once_network, a.ssh_user,
 	a.probes_json, a.size_bytes, a.content_digest, a.parent_hash, a.virtual_size_bytes,
-	a.managed, a.identity_version, v.created_at,
+	a.managed, a.identity_version, v.build_input_json, v.created_at,
 CASE WHEN t.version_id = v.id THEN 1 ELSE 0 END
 FROM image_versions v JOIN image_artifacts a ON a.hash = v.artifact_hash
 LEFT JOIN image_tags t ON t.name = v.name
@@ -27,13 +28,13 @@ ORDER BY v.name, v.version`)
 	for rows.Next() {
 		var image domain.Image
 		var bootOnce, managed, current int
-		var probes, parentHash sql.NullString
+		var probes, parentHash, buildInput sql.NullString
 		var createdAt string
 		if err := rows.Scan(&image.ID, &image.Tag, &image.Version, &image.Hash, &image.DiskPath,
 			&image.Format, &image.Arch, &image.CPUModel, &image.CPUs, &image.MemoryMiB, &bootOnce,
 			&image.SSHUser, &probes, &image.SizeBytes, &image.ContentDigest, &parentHash,
 			&image.VirtualSizeBytes, &managed,
-			&image.IdentityVersion, &createdAt, &current); err != nil {
+			&image.IdentityVersion, &buildInput, &createdAt, &current); err != nil {
 			return nil, closeRows(stateDecodeError(fmt.Errorf("decode image row: %w", err)), rows)
 		}
 		image.BootOnceNetwork = bootOnce != 0
@@ -42,6 +43,14 @@ ORDER BY v.name, v.version`)
 		image.Current = current != 0
 		if err := decodeOptionalJSON(probes, &image.Probes); err != nil {
 			return nil, closeRows(stateDecodeError(fmt.Errorf("decode probes for image %q: %w", image.Tag, err)), rows)
+		}
+		if err := decodeOptionalJSON(buildInput, &image.BuildInput); err != nil {
+			return nil, closeRows(stateDecodeError(fmt.Errorf("decode build inputs for image %q: %w", image.Tag, err)), rows)
+		}
+		if image.BuildInput != nil {
+			if err := buildinput.Validate(*image.BuildInput); err != nil {
+				return nil, closeRows(stateDecodeError(fmt.Errorf("validate build inputs for image %q: %w", image.Tag, err)), rows)
+			}
 		}
 		image.CreatedAt, err = parseTime(createdAt)
 		if err != nil {
@@ -66,14 +75,18 @@ func insertImage(ctx context.Context, r sqlRunner, image domain.Image) error {
 	if err != nil {
 		return err
 	}
+	buildInput, err := encodeOptionalJSON(image.BuildInput)
+	if err != nil {
+		return err
+	}
 	versionKey := image.ID
 	_, err = r.ExecContext(ctx, `INSERT INTO image_versions (
 id, name, version, hash, disk_path, format, arch, cpus, memory_mib, boot_once_network,
-ssh_user, probes_json, size_bytes, content_digest, managed, created_at, artifact_hash
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag,
+ssh_user, probes_json, size_bytes, content_digest, managed, created_at, artifact_hash, build_input_json
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, image.ID, image.Tag,
 		image.Version, versionKey, image.DiskPath, image.Format, image.Arch, image.CPUs,
 		image.MemoryMiB, boolInt(image.BootOnceNetwork), image.SSHUser, probes,
-		image.SizeBytes, image.ContentDigest, boolInt(image.Managed), formatTime(image.CreatedAt), image.Hash)
+		image.SizeBytes, image.ContentDigest, boolInt(image.Managed), formatTime(image.CreatedAt), image.Hash, buildInput)
 	return err
 }
 

@@ -61,21 +61,25 @@ identical source trees produce stable matrices.
 
 ## Image input hashes
 
-The planner owns the image input hash. For each image it records the content
+Core and the standalone planner share the canonical `internal/buildinput`
+hashing implementation. For each image the planner records the content
 digest, library-relative path, and permission mode of every regular file in the
 directory that owns `build/`. It excludes `tests/` and generated `output/`
 subtrees from that implicit input. Declared `local.vm_input_paths` and
 `local.vm_repository_input_paths` are included in full, and a child includes
 its parent's composite input hash. Repository inputs are reported as
 `repository-file` rows so their paths cannot collide with library-relative
-inputs.
+inputs. Because planning is intentionally offline, its dependency fingerprint
+uses the parent's planner input hash. During an actual `vm image build`, core
+instead records the resolved parent's immutable output image hash; that is the
+cache key used to decide whether Packer can be skipped.
 
 This makes invalidation follow the build graph: an image-owned change affects
 that image and its descendants; a declared shared-input change affects only
 images that declare it and their descendants; test, documentation, workflow,
 and unrelated source changes do not rebuild the image matrix. Artifact-affecting
-changes to shared builder semantics require an intentional bump of
-`imageInputHashDomain` in `tools/builder/hash.go`.
+changes to shared builder semantics require an intentional bump of the
+`vm.image.build-input/v1` schema in `internal/buildinput`.
 
 Print a stable tab-separated input report or only the composite hash:
 

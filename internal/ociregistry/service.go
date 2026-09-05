@@ -26,6 +26,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
+	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/domain"
 	"github.com/nvidia-dev/vmctl/internal/imageartifact"
 	"github.com/nvidia-dev/vmctl/internal/sparsefile"
@@ -36,6 +37,7 @@ const (
 	LabelArtifactHash        = "io.vm.image.hash"
 	LabelArtifactSchema      = "io.vm.image.schema"
 	LabelArtifactManifest    = "io.vm.image.manifest"
+	LabelBuildInput          = "io.vm.image.build-input"
 	ArtifactSchema           = "vm.image/registry/v3"
 	RegistryV2ArtifactSchema = "vm.image/registry/v2"
 
@@ -62,22 +64,70 @@ func (e *TagConflictError) Error() string {
 }
 
 type BlobMetadata struct {
-	Digest       string
-	Size         int64
-	LogicalLayer int
-	Part         int
+	Digest       string `json:"digest"`
+	Size         int64  `json:"size"`
+	LogicalLayer int    `json:"logical_layer"`
+	Part         int    `json:"part"`
 }
 
 type Metadata struct {
-	VMHash         string
-	Arch           string
-	ManifestDigest string
-	Blobs          []BlobMetadata
+	VMHash         string               `json:"vm_hash"`
+	Arch           string               `json:"arch"`
+	ManifestDigest string               `json:"manifest_digest"`
+	Blobs          []BlobMetadata       `json:"blobs"`
+	BuildInput     *buildinput.Metadata `json:"build_input,omitempty"`
 }
 
 type Service struct {
 	Keychain  authn.Keychain
 	Transport http.RoundTripper
+}
+
+// Inspect reads and validates a remote VM image manifest and config without
+// downloading any image layer payloads.
+func (s Service) Inspect(ctx context.Context, reference name.Reference) (Metadata, error) {
+	image, err := remote.Image(reference, s.options(ctx)...)
+	if err != nil {
+		return Metadata{}, fmt.Errorf("read remote image: %w", err)
+	}
+	mediaType, err := image.MediaType()
+	if err != nil {
+		return Metadata{}, fmt.Errorf("read OCI manifest media type: %w", err)
+	}
+	if mediaType != types.OCIManifestSchema1 && mediaType != types.DockerManifestSchema2 {
+		return Metadata{}, fmt.Errorf("unsupported OCI manifest media type %q", mediaType)
+	}
+	rawManifest, err := image.RawManifest()
+	if err != nil {
+		return Metadata{}, fmt.Errorf("read OCI manifest: %w", err)
+	}
+	if len(rawManifest) < 1 || len(rawManifest) > maximumManifestSize {
+		return Metadata{}, fmt.Errorf("OCI manifest size is outside the supported range")
+	}
+	rawConfig, err := image.RawConfigFile()
+	if err != nil {
+		return Metadata{}, fmt.Errorf("read OCI image config: %w", err)
+	}
+	if len(rawConfig) < 1 || len(rawConfig) > maximumConfigSize {
+		return Metadata{}, fmt.Errorf("OCI image config size is outside the supported range")
+	}
+	config, err := image.ConfigFile()
+	if err != nil {
+		return Metadata{}, fmt.Errorf("read OCI image config: %w", err)
+	}
+	schema := config.Config.Labels[LabelArtifactSchema]
+	vmHash := config.Config.Labels[LabelArtifactHash]
+	if schema == "" && config.Config.Labels[legacyLabelArtifactSchema] == LegacyRegistryArtifactSchema {
+		schema = LegacyRegistryArtifactSchema
+		vmHash = config.Config.Labels[legacyLabelArtifactHash]
+	}
+	if schema != ArtifactSchema && schema != RegistryV2ArtifactSchema && schema != LegacyRegistryArtifactSchema {
+		return Metadata{}, fmt.Errorf("OCI image config does not identify a vm image artifact")
+	}
+	if vmHash == "" {
+		return Metadata{}, fmt.Errorf("OCI image config does not identify a vm image artifact")
+	}
+	return metadataForImage(image, vmHash, fromOCIArchitecture(config.Architecture))
 }
 
 func (s Service) Push(ctx context.Context, reference name.Reference, vmiPath, vmHash, architecture string, replace bool) (_ Metadata, returnErr error) {
@@ -152,8 +202,12 @@ func (s Service) Pull(ctx context.Context, reference name.Reference, destination
 	schema := config.Config.Labels[LabelArtifactSchema]
 	vmHash := config.Config.Labels[LabelArtifactHash]
 	encodedChain := config.Config.Labels[LabelArtifactManifest]
+	buildMetadata, err := buildInputFromConfig(config)
+	if err != nil {
+		return Metadata{}, err
+	}
 	if schema != ArtifactSchema && schema != RegistryV2ArtifactSchema {
-		return s.pullLegacy(ctx, image, manifest, config, destination)
+		return s.pullLegacy(ctx, image, manifest, config, destination, buildMetadata)
 	}
 	if vmHash == "" || encodedChain == "" {
 		return Metadata{}, fmt.Errorf("OCI image config does not identify a vm image artifact")
@@ -182,7 +236,7 @@ func (s Service) Pull(ctx context.Context, reference name.Reference, destination
 	if normalized.topHash != vmHash {
 		return Metadata{}, fmt.Errorf("OCI vm image manifest does not match its config")
 	}
-	return pullRegistryImage(ctx, image, manifest, config, destination, vmHash, normalized, maximumBlobSize)
+	return pullRegistryImage(ctx, image, manifest, config, destination, vmHash, normalized, maximumBlobSize, buildMetadata)
 }
 
 func decodeRegistryManifest(encoded string, target any) error {
@@ -205,6 +259,7 @@ func pullRegistryImage(
 	destination, vmHash string,
 	chain normalizedRegistryManifest,
 	maximumBlobSize int64,
+	buildMetadata *buildinput.Metadata,
 ) (_ Metadata, returnErr error) {
 	physicalCount := len(chain.physicalBlobs)
 	if physicalCount < 1 || physicalCount > maximumPhysicalBlobCount || len(manifest.Layers) != physicalCount || len(config.RootFS.DiffIDs) != physicalCount {
@@ -263,6 +318,7 @@ func pullRegistryImage(
 	}
 	top := chainImages[len(chainImages)-1]
 	top.Tag, top.Version, top.CreatedAt = "registry/import", 1, time.Unix(0, 0).UTC()
+	top.BuildInput = buildMetadata
 	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- destination is the explicit caller-selected artifact output path
 	if err != nil {
 		return Metadata{}, fmt.Errorf("create downloaded vm image artifact: %w", err)
@@ -283,7 +339,7 @@ func pullRegistryImage(
 		}
 		return Metadata{}, errors.Join(fmt.Errorf("assemble downloaded vm image artifact: %w", writeErr), cleanupErr)
 	}
-	return metadataForPulledImage(image, vmHash, architecture, manifest, chain.blobCounts)
+	return metadataForPulledImage(image, vmHash, architecture, manifest, chain.blobCounts, buildMetadata)
 }
 
 func downloadPhysicalLayers(ctx context.Context, layers []v1.Layer, descriptors []v1.Descriptor, diffIDs []v1.Hash, root string) ([]string, error) {
@@ -405,7 +461,7 @@ func reconstructLogicalLayer(ctx context.Context, layer imageartifact.Layer, chu
 	}, nil
 }
 
-func (s Service) pullLegacy(ctx context.Context, image v1.Image, manifest *v1.Manifest, config *v1.ConfigFile, destination string) (Metadata, error) {
+func (s Service) pullLegacy(ctx context.Context, image v1.Image, manifest *v1.Manifest, config *v1.ConfigFile, destination string, buildMetadata *buildinput.Metadata) (Metadata, error) {
 	vmHash := config.Config.Labels[legacyLabelArtifactHash]
 	if config.Config.Labels[legacyLabelArtifactSchema] != LegacyRegistryArtifactSchema || vmHash == "" {
 		return Metadata{}, fmt.Errorf("OCI image config does not identify a vm image artifact")
@@ -426,7 +482,7 @@ func (s Service) pullLegacy(ctx context.Context, image v1.Image, manifest *v1.Ma
 	if err := downloadLayer(ctx, layers[0], manifest.Layers[0], config.RootFS.DiffIDs[0], destination); err != nil {
 		return Metadata{}, err
 	}
-	return metadataForPulledImage(image, vmHash, fromOCIArchitecture(config.Architecture), manifest, []int{1})
+	return metadataForPulledImage(image, vmHash, fromOCIArchitecture(config.Architecture), manifest, []int{1}, buildMetadata)
 }
 
 func imageFromVMI(ctx context.Context, path, vmHash, architecture string) (_ v1.Image, _ func() error, returnErr error) {
@@ -527,9 +583,26 @@ func imageFromVMIWithPolicyContext(ctx context.Context, path, vmHash, architectu
 	config.Config.Labels[LabelArtifactHash] = vmHash
 	config.Config.Labels[LabelArtifactSchema] = ArtifactSchema
 	config.Config.Labels[LabelArtifactManifest] = string(encodedChain)
+	if bundle.Image.BuildInput != nil {
+		encodedBuildInput, err := json.Marshal(bundle.Image.BuildInput)
+		if err != nil {
+			return nil, cleanup, fmt.Errorf("encode image build inputs: %w", err)
+		}
+		if len(encodedBuildInput) > maximumConfigSize/2 {
+			return nil, cleanup, fmt.Errorf("image build inputs exceed the supported size")
+		}
+		config.Config.Labels[LabelBuildInput] = string(encodedBuildInput)
+	}
 	image, err = mutate.ConfigFile(image, config)
 	if err != nil {
 		return nil, cleanup, fmt.Errorf("set vm image OCI config: %w", err)
+	}
+	rawConfig, err := image.RawConfigFile()
+	if err != nil {
+		return nil, cleanup, fmt.Errorf("encode vm image OCI config: %w", err)
+	}
+	if len(rawConfig) > maximumConfigSize {
+		return nil, cleanup, fmt.Errorf("OCI vm image config exceeds the supported size")
 	}
 	image = mutate.ConfigMediaType(image, types.OCIConfigJSON)
 	prepared = true
@@ -713,6 +786,7 @@ func metadataForImage(image v1.Image, vmHash, architecture string) (Metadata, er
 		return Metadata{}, fmt.Errorf("read generated OCI config: %w", err)
 	}
 	var counts []int
+	var topHash string
 	switch config.Config.Labels[LabelArtifactSchema] {
 	case ArtifactSchema:
 		var chain registryManifestV3
@@ -724,6 +798,7 @@ func metadataForImage(image v1.Image, vmHash, architecture string) (Metadata, er
 			return Metadata{}, err
 		}
 		counts = normalized.blobCounts
+		topHash = normalized.topHash
 	case RegistryV2ArtifactSchema:
 		var chain registryManifestV2
 		if err := decodeRegistryManifest(config.Config.Labels[LabelArtifactManifest], &chain); err != nil {
@@ -734,22 +809,30 @@ func metadataForImage(image v1.Image, vmHash, architecture string) (Metadata, er
 			return Metadata{}, err
 		}
 		counts = normalized.blobCounts
+		topHash = normalized.topHash
 	default:
 		counts = []int{1}
 	}
-	return metadataForManifest(vmHash, architecture, digest.String(), manifest, counts)
+	if topHash != "" && topHash != vmHash {
+		return Metadata{}, fmt.Errorf("OCI vm image manifest does not match its config")
+	}
+	buildMetadata, err := buildInputFromConfig(config)
+	if err != nil {
+		return Metadata{}, err
+	}
+	return metadataForManifest(vmHash, architecture, digest.String(), manifest, counts, buildMetadata)
 }
 
-func metadataForPulledImage(image v1.Image, vmHash, architecture string, manifest *v1.Manifest, blobCounts []int) (Metadata, error) {
+func metadataForPulledImage(image v1.Image, vmHash, architecture string, manifest *v1.Manifest, blobCounts []int, buildMetadata *buildinput.Metadata) (Metadata, error) {
 	digest, err := image.Digest()
 	if err != nil {
 		return Metadata{}, fmt.Errorf("calculate pulled manifest digest: %w", err)
 	}
-	return metadataForManifest(vmHash, architecture, digest.String(), manifest, blobCounts)
+	return metadataForManifest(vmHash, architecture, digest.String(), manifest, blobCounts, buildMetadata)
 }
 
-func metadataForManifest(vmHash, architecture, digest string, manifest *v1.Manifest, blobCounts []int) (Metadata, error) {
-	metadata := Metadata{VMHash: vmHash, Arch: architecture, ManifestDigest: digest}
+func metadataForManifest(vmHash, architecture, digest string, manifest *v1.Manifest, blobCounts []int, buildMetadata *buildinput.Metadata) (Metadata, error) {
+	metadata := Metadata{VMHash: vmHash, Arch: architecture, ManifestDigest: digest, BuildInput: buildMetadata}
 	physicalIndex := 0
 	for logicalIndex, count := range blobCounts {
 		if count < 1 || physicalIndex > len(manifest.Layers)-count {
@@ -768,6 +851,29 @@ func metadataForManifest(vmHash, architecture, digest string, manifest *v1.Manif
 		return Metadata{}, fmt.Errorf("OCI metadata blob counts do not match its manifest")
 	}
 	return metadata, nil
+}
+
+func buildInputFromConfig(config *v1.ConfigFile) (*buildinput.Metadata, error) {
+	encoded := config.Config.Labels[LabelBuildInput]
+	if encoded == "" {
+		return nil, nil
+	}
+	if len(encoded) > maximumConfigSize/2 {
+		return nil, fmt.Errorf("OCI image build inputs exceed the supported size")
+	}
+	var metadata buildinput.Metadata
+	decoder := json.NewDecoder(strings.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&metadata); err != nil {
+		return nil, fmt.Errorf("decode OCI image build inputs: %w", err)
+	}
+	if decoder.Decode(&struct{}{}) != io.EOF {
+		return nil, fmt.Errorf("decode OCI image build inputs: trailing JSON value")
+	}
+	if err := buildinput.Validate(metadata); err != nil {
+		return nil, fmt.Errorf("validate OCI image build inputs: %w", err)
+	}
+	return &metadata, nil
 }
 
 func (s Service) options(ctx context.Context) []remote.Option {

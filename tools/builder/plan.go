@@ -15,6 +15,7 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclparse"
+	"github.com/nvidia-dev/vmctl/internal/buildinput"
 	"github.com/nvidia-dev/vmctl/internal/diagnostic"
 	"github.com/zclconf/go-cty/cty"
 )
@@ -38,12 +39,7 @@ type Node struct {
 	InputHash            string   `json:"input_hash"`
 }
 
-type Input struct {
-	Kind string `json:"kind"`
-	Path string `json:"path"`
-	Mode string `json:"mode,omitempty"`
-	Hash string `json:"hash"`
-}
+type Input = buildinput.Input
 
 type Layer struct {
 	Layer int      `json:"layer"`

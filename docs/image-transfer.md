@@ -74,6 +74,11 @@ name only after all verification succeeds.
 The importer continues to accept the legacy single-disk `vm.image/v1`
 envelope. New exports always use `vm.image/v2`.
 
+The source provenance in a new envelope includes validated build-input
+metadata when it is available on the selected image version. A normal export
+and import preserve it. A flattened export clears it because the derived
+parentless disk no longer represents the original layered build inputs.
+
 ## Import naming
 
 Without `--tag`, import uses the source name recorded as provenance in the
@@ -106,9 +111,10 @@ registry:
 
 ```sh
 printf '%s' "$REGISTRY_TOKEN" |
-  vm image login registry.example.com --username <user> --password-stdin
+vm image login registry.example.com --username <user> --password-stdin
 
 vm image push <name-or-hash> registry.example.com/team/image:<tag>
+vm image inspect registry.example.com/team/image:<tag>
 vm image pull registry.example.com/team/image:<tag> [--tag <local-name>]
 vm image pull registry.example.com/team/image # uses :latest
 vm image pull registry.example.com/team/image@sha256:<manifest-digest> \
@@ -132,9 +138,18 @@ tag. Push refuses to move an existing remote tag to a different manifest unless
 name unless `--tag` is supplied; an existing local name similarly requires
 `--replace` before it advances to a different artifact.
 
+`vm image inspect` reads only the remote OCI manifest and config. Its JSON
+output includes the immutable VM output hash, OCI manifest digest, physical
+blob descriptors, architecture, and build-input metadata when the image was
+built by a compatible `vm`. This permits cache decisions without downloading
+the image layers. Legacy registry objects remain inspectable but have no
+build-input metadata.
+
 Every new push emits the `vm.image/registry/v3` envelope in a standard OCI
 image manifest and config. The strict chain manifest in the neutral `io.vm.*`
 config labels records logical VM layers separately from physical OCI blobs.
+The top image's validated build-input payload is stored in the
+`io.vm.image.build-input` config label and is preserved by push and pull.
 OCI descriptors and config DiffIDs are flat arrays ordered first from VM root
 to top and then by zero-based part number. The registry manifest digest
 identifies that exact transport object; it is intentionally distinct from the

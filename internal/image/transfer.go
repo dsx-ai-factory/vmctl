@@ -254,6 +254,7 @@ func (s ImageService) prepareFlattenedExport(ctx context.Context, target string,
 	flattened.SizeBytes = size
 	flattened.ContentDigest = contentDigest
 	flattened.ParentHash = ""
+	flattened.BuildInput = nil
 	flattened.VirtualSizeBytes = info.VirtualSizeBytes
 	flattened.Managed = true
 	flattened.IdentityVersion = imageartifact.IdentityVersion

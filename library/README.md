@@ -26,12 +26,14 @@ URL and checksum calculated by `vm`, rather than following a registry tag.
 
 ## Manual publication
 
-The library build planner calculates a deterministic input hash for each
-reusable image. It hashes the content, repository-relative path, and executable
+The library build planner and core image builder share one deterministic input
+hash implementation. The planner hashes the content, repository-relative path, and executable
 mode of regular files in the image's owning directory, excluding `tests/` and
 generated `output/` trees. It also hashes each explicitly declared
 `local.vm_input_paths` and `local.vm_repository_input_paths` tree and the
-calculated hash of the image's parent.
+calculated planner hash of the image's parent. The core builder's persisted
+cache metadata instead records the resolved parent's immutable output image
+hash, so rebuilding a changed parent invalidates a later child build.
 Changing one image therefore invalidates that image and its descendants, not
 unrelated images. DHCP, NAT, and PXE declare `library/runtime` because they
 install that shared runtime payload.
@@ -47,7 +49,7 @@ catalog image: its recipe intentionally does not live beneath a literal
 
 Planner, workflow, acceptance catalog, and general `vm` source changes are not
 image inputs by themselves. When shared builder semantics materially change
-the produced image, the planner's input-hash domain must be bumped so every
+the produced image, the shared build-input schema must be bumped so every
 artifact is intentionally invalidated. Test directories instead feed a
 separate test fingerprint together with the shared library-test harness and
 every image the test consumes.

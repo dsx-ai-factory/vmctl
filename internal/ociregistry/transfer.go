@@ -33,6 +33,7 @@ type ImageTransfer interface {
 type Transport interface {
 	Push(context.Context, name.Reference, string, string, string, bool) (Metadata, error)
 	Pull(context.Context, name.Reference, string) (Metadata, error)
+	Inspect(context.Context, name.Reference) (Metadata, error)
 }
 
 type TransferPhase string
@@ -68,6 +69,10 @@ type PullRequest struct {
 type PullResult struct {
 	Image    domain.Image
 	Metadata Metadata
+}
+
+type InspectRequest struct {
+	Reference name.Reference
 }
 
 type TransferService struct {
@@ -211,6 +216,28 @@ func (s TransferService) Pull(ctx context.Context, request PullRequest) (_ PullR
 		return PullResult{}, temporaryError(temporary, closeErr)
 	}
 	return PullResult{Image: published, Metadata: metadata}, nil
+}
+
+func (s TransferService) Inspect(ctx context.Context, request InspectRequest) (Metadata, error) {
+	if request.Reference == nil {
+		return Metadata{}, invalidTransfer("registry reference is unavailable")
+	}
+	if s.newTransport == nil {
+		return Metadata{}, invalidTransfer("registry transport is unavailable")
+	}
+	operationContext, cancel := s.operationContext(ctx, s.PullTimeout)
+	defer cancel()
+	transport, err := s.newTransport()
+	if err != nil {
+		return Metadata{}, credentialError("registry credentials could not be loaded", request.Reference.Context().RegistryStr(), err)
+	}
+	metadata, err := action.DoValue(operationContext, "inspect image in OCI registry", func() (Metadata, error) {
+		return transport.Inspect(operationContext, request.Reference)
+	})
+	if err != nil {
+		return Metadata{}, operationError("remote image could not be inspected", request.Reference, err)
+	}
+	return metadata, nil
 }
 
 func (s TransferService) validate(reference name.Reference) error {
