@@ -36,13 +36,20 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            tools/builder/go.sum
 
-      - name: Run internal tests
-        run: go test ./...
+      - name: Install just
+        env:
+          INSTALL_DIR: ${{ runner.temp }}/vm-tools/bin
+        run: ./install_just.sh
+
+      - name: Run host-safe tests
+        run: just test-short
 
       - name: Build all commands
-        run: go build ./...
+        run: just build
 
   parallel-checks:
     name: ${{ matrix.name }}
@@ -61,15 +68,15 @@ jobs:
             install_actionlint: true
             install_analysis_tools: false
           - name: Recovery tests
-            command: go test -tags recoverytest ./...
+            command: just test-recovery
             install_actionlint: false
             install_analysis_tools: false
           - name: Static analysis
-            command: just gosec && just vet && go vet -tags recoverytest ./... && just staticcheck
+            command: just check-static
             install_actionlint: false
             install_analysis_tools: true
           - name: Repository checks
-            command: just check-license && ./scripts/check-library-workflow.sh && ./scripts/check-race-workflow.sh && ./scripts/check-example-workflow.sh && just check-library && just check-examples
+            command: just check-repository
             install_actionlint: false
             install_analysis_tools: false
     steps:
@@ -82,7 +89,9 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
+          cache-dependency-path: |
+            go.sum
+            tools/builder/go.sum
 
       - name: Install just
         env:

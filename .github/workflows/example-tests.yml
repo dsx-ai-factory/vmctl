@@ -49,7 +49,7 @@ jobs:
       - name: Install vm
         env:
           GOBIN: ${{ runner.temp }}/vm-tools/bin
-        run: go install ./cmd/vm
+        run: just install-vm
 
       - name: Run example tests
         run: just test-examples all

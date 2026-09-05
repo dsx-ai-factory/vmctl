@@ -59,7 +59,7 @@ if ! awk '
   $0 == "        run: just check-examples all" && check_line == 0 {
     check_line = NR
   }
-  $0 == "        run: go install ./cmd/vm" && install_line == 0 {
+  $0 == "        run: just install-vm" && install_line == 0 {
     install_line = NR
   }
   $0 == "        run: just test-examples all" && test_line == 0 {
@@ -75,17 +75,18 @@ if ! awk '
     'validate all examples, install vm into the workflow tool directory, then run all examples'
 fi
 
-if ! grep -Fq -- './scripts/check-example-workflow.sh' "$REQUIRED_CI"; then
+if ! grep -Fq -- 'command: just check-repository' "$REQUIRED_CI"; then
   fail \
     'Required CI does not validate the example workflow build contract' \
     "workflow: $REQUIRED_CI" \
-    'run scripts/check-example-workflow.sh with the repository checks'
+    'run just check-repository from the repository-checks matrix entry'
 fi
 
 if ! check_ci_recipe="$(awk '
   /^check-ci:/ {
     in_recipe = 1
     found_recipe = 1
+    print
     next
   }
   in_recipe && /^[[:alnum:]_-]+([^:]*)?:/ {
@@ -104,11 +105,12 @@ if ! check_ci_recipe="$(awk '
     'restore the check-ci recipe before validating example test coverage'
 fi
 
-if ! grep -Fq -- 'just test-examples all' <<<"$check_ci_recipe"; then
+if ! grep -Eq '(^|[[:space:]])test-examples([[:space:]]|$)' \
+    <<<"$check_ci_recipe"; then
   fail \
     'Local pull-request gate does not run every focused example test' \
     'recipe: check-ci' \
-    'invoke the generic test-examples all recipe from check-ci'
+    'make the generic test-examples recipe a dependency of check-ci'
 fi
 
 if grep -Eq 'examples/[^[:space:]]+/tests/[^[:space:]]+/test\.sh' \
@@ -117,6 +119,36 @@ if grep -Eq 'examples/[^[:space:]]+/tests/[^[:space:]]+/test\.sh' \
     'Local pull-request gate names an example-specific focused test' \
     'recipe: check-ci' \
     'use test-examples all so each example owns its focused test inventory'
+fi
+
+if ! check_workflows_recipe="$(awk '
+  /^check-workflows:/ {
+    in_recipe = 1
+    found_recipe = 1
+    next
+  }
+  in_recipe && /^[[:alnum:]_-]+([^:]*)?:/ {
+    exit
+  }
+  in_recipe {
+    print
+  }
+  END {
+    exit(found_recipe ? 0 : 1)
+  }
+' "$JUSTFILE")"; then
+  fail \
+    'Local workflow-contract recipe is missing' \
+    'recipe: check-workflows' \
+    'restore the check-workflows recipe before validating example coverage'
+fi
+
+if ! grep -Fq -- 'scripts/check-example-workflow.sh' \
+    <<<"$check_workflows_recipe"; then
+  fail \
+    'Local workflow-contract gate omits the example workflow' \
+    'recipe: check-workflows' \
+    'invoke scripts/check-example-workflow.sh from check-workflows'
 fi
 
 printf 'Example tests validate and run every example with the current vm CLI on PATH.\n'
