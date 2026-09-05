@@ -599,7 +599,7 @@ func TestSQLiteRoundTripsAllNestedState(t *testing.T) {
 		Runtime: &domain.Runtime{Accelerator: acceleration.TCG, PIDFile: "/pid", PID: 321, ProcessStartTime: 654, HostBootID: "host-boot", QMPPath: "/qmp", LogPath: "/log", NICs: []domain.RuntimeNIC{
 			{NetworkID: "network-id", Tap: "tap0", NamespacePID: 123}, {NetworkID: "data-id", Tap: "tap1", NamespacePID: 456},
 		}, BootID: "boot", GuestAgentPath: "/ga", SerialPath: "/serial", NamespacePID: 123, NetworkTopologyVersion: 1, MaxNICSlots: 8, StartedAt: now.Add(-time.Hour)},
-		Restart:   &domain.MachineRestart{Force: true, Accelerator: acceleration.KVM},
+		Restart:   &domain.MachineRestart{Force: true, Accelerator: acceleration.KVM, BootOnceNetwork: true},
 		CreatedAt: now, Stack: "demo",
 	}
 	wantNetwork := domain.Network{ID: "network-id", Name: "lab", Bridge: "vmbr0", MTU: 9000, NamespacePID: 123, NamespaceProcessStartTime: 456, NamespaceHostBootID: "host-boot", CreatedAt: now, Stack: "demo"}
@@ -670,8 +670,8 @@ func TestStoreRejectsFutureDatabaseSchema(t *testing.T) {
 	_, err = MustNew(dir).List(t.Context())
 	want := "state database schema is newer than this vm version\n" +
 		"  source: " + filepath.Join(dir, databaseName) + "\n" +
-		"  database version: 32\n" +
-		"  supported version: 31\n" +
+		"  database version: 33\n" +
+		"  supported version: 32\n" +
 		"  hint: use a compatible newer vm version or restore the matching pre-migration backup while the daemon is stopped"
 	if err == nil || err.Error() != want {
 		t.Fatalf("List() error = %q, want %q", err, want)
@@ -706,6 +706,43 @@ func TestFreshStoreRunsEmbeddedMigrations(t *testing.T) {
 	}
 	if legacyDeployments != 0 {
 		t.Fatal("fresh state retained stack deployment identity for network pairing")
+	}
+}
+
+func TestMigrationReservesPendingNetworkBootForExistingRestart(t *testing.T) {
+	directory := t.TempDir()
+	database := openStoreAtMigrationVersion(t, directory, 31)
+	machine := domain.Machine{
+		ID: "machine-id", Name: "node", Arch: "x86_64", MaxNICSlots: domain.DefaultMaxNICSlots,
+		State: domain.MachineRunning, PendingBootOnceNetwork: true,
+	}
+	if err := insertMachine(t.Context(), database, machine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO machine_restarts (machine_id, force, accelerator) VALUES (?, ?, ?)`,
+		machine.ID, 1, acceleration.KVM); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store := MustNew(directory)
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	migrated, err := store.Resolve(t.Context(), machine.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if migrated.Restart == nil || !migrated.Restart.Force ||
+		migrated.Restart.Accelerator != acceleration.KVM || !migrated.Restart.BootOnceNetwork {
+		t.Fatalf("migrated restart = %#v, want reserved network boot", migrated.Restart)
+	}
+	if migrated.PendingBootOnceNetwork {
+		t.Fatal("migrated restart left its reserved network boot in the pending slot")
 	}
 }
 

@@ -68,15 +68,24 @@ func (s transitionService) now() time.Time {
 
 func (s transitionService) executeStart(ctx context.Context, change transitionChange, machine domain.Machine) (domain.Machine, error) {
 	logging.Debug(ctx, "machine runtime start transition entered", runtimeLogArguments(machine)...)
+	bootOnceNetwork := machine.PendingBootOnceNetwork
+	if change.operation == operationRestart {
+		if machine.Restart == nil {
+			return domain.Machine{}, stateRace("restart", &machine, "a durable restart intent")
+		}
+		bootOnceNetwork = machine.Restart.BootOnceNetwork
+	}
+	launchMachine := machine
+	launchMachine.PendingBootOnceNetwork = bootOnceNetwork
 	var attachment domain.NetworkAttachment
 	if change.prepareNetwork {
 		var err error
-		attachment, err = s.Network.Prepare(ctx, machine)
+		attachment, err = s.Network.Prepare(ctx, launchMachine)
 		if err != nil {
 			return domain.Machine{}, err
 		}
 	}
-	pendingRuntime, err := s.preparePendingRuntime(ctx, machine, attachment, change.startOptions)
+	pendingRuntime, err := s.preparePendingRuntime(ctx, launchMachine, attachment, change.startOptions)
 	if err != nil {
 		return domain.Machine{}, s.releaseFailedStartNetwork(ctx, machine, attachment, change.prepareNetwork, err)
 	}
@@ -96,12 +105,14 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		machine = launching
 		pendingRuntime = cloneRuntime(launching.Runtime)
 	}
+	launchMachine = machine
+	launchMachine.PendingBootOnceNetwork = bootOnceNetwork
 	launchCtx, cancelLaunch := context.WithCancelCause(ctx)
 	launchTimer := time.AfterFunc(s.config().RuntimeLaunchTimeout, func() {
 		cancelLaunch(context.DeadlineExceeded)
 	})
 	runtime, err := action.DoValue(launchCtx, "launch machine runtime", func() (*domain.Runtime, error) {
-		return s.Backend.Start(launchCtx, machine, attachment, change.startOptions)
+		return s.Backend.Start(launchCtx, launchMachine, attachment, change.startOptions)
 	})
 	launched := machine
 	launched.Runtime = runtime
@@ -146,7 +157,6 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 		runtime.Phase = domain.RuntimeRunning
 		current.Runtime = runtime
 		current.State = change.target.ResultState
-		current.PendingBootOnceNetwork = false
 		current.ReadinessObservation = nil
 		current.HealthObservation = nil
 		if change.operation == operationRestart {
@@ -154,6 +164,8 @@ func (s transitionService) executeStart(ctx context.Context, change transitionCh
 				return stateRace("restart", current, "a durable restart intent")
 			}
 			current.Restart = nil
+		} else {
+			current.PendingBootOnceNetwork = false
 		}
 		return nil
 	})

@@ -141,3 +141,8 @@ Migration 24 adds the effective CPU model to immutable image artifacts and
 expands accepted image identities through version 4. Existing artifacts receive
 an empty model and retain their version-1, version-2, or version-3 identity and
 hash; an empty model continues to select vm's acceleration-specific default.
+
+Migration 32 adds the one-time network-boot reservation to durable machine
+restart records. An existing in-progress restart takes ownership of its
+machine's pending network-boot flag during migration, and that pending slot is
+cleared so later boot-device requests can describe the following boot.

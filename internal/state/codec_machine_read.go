@@ -185,16 +185,19 @@ FROM machine_runtime_nics WHERE machine_id = ? ORDER BY ordinal`, machine.ID)
 	}
 
 	var restartForce int
+	var restartBootOnceNetwork int
 	var restartAccelerator string
-	err = r.QueryRowContext(ctx, `SELECT force, accelerator FROM machine_restarts WHERE machine_id = ?`, machine.ID).Scan(
-		&restartForce, &restartAccelerator,
+	err = r.QueryRowContext(ctx, `SELECT force, accelerator, boot_once_network FROM machine_restarts WHERE machine_id = ?`, machine.ID).Scan(
+		&restartForce, &restartAccelerator, &restartBootOnceNetwork,
 	)
 	if err == nil {
 		accelerator, decodeErr := acceleration.Parse(restartAccelerator)
 		if decodeErr != nil {
 			return stateDecodeError(fmt.Errorf("decode restart accelerator for machine %q: %w", machine.Name, decodeErr))
 		}
-		machine.Restart = &domain.MachineRestart{Force: restartForce != 0, Accelerator: accelerator}
+		machine.Restart = &domain.MachineRestart{
+			Force: restartForce != 0, Accelerator: accelerator, BootOnceNetwork: restartBootOnceNetwork != 0,
+		}
 	} else if err != sql.ErrNoRows {
 		return fmt.Errorf("load restart intent for machine %q: %w", machine.Name, err)
 	}

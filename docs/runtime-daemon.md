@@ -226,13 +226,16 @@ The bounded virsh shim also implements the `dumpxml --inactive` and `define`
 sequence used by `bmc-mock` for Redfish `Pxe` and `UefiHttp` boot overrides. A
 network-first definition durably arms one network boot for the bound target; a
 disk-first definition disarms it. The pending override is retained when launch
-fails and consumed only after a successful launch. It is independent of the
-image's declarative `boot-once-network` setting and is not stack desired state.
-General libvirt definitions, persistent network boot, virtual media, and
-arbitrary boot devices remain outside this protocol.
+fails and consumed only after a successful launch. When a restart is accepted,
+its current override moves into the durable restart record. A later definition
+changes the following boot without changing the accepted restart. It is
+independent of the image's declarative `boot-once-network` setting and is not
+stack desired state. General libvirt definitions, persistent network boot,
+virtual media, and arbitrary boot devices remain outside this protocol.
 
 Restart is a crash-recoverable multi-phase operation. SQLite stores its force
-policy and accelerator intent before QEMU shutdown. That record remains across
+policy, accelerator intent, and reserved one-time network-boot choice before
+QEMU shutdown. That record remains across
 the stopped interval and replacement launch, and is removed in the same
 transaction that commits the replacement runtime as running. Reconciliation
 continues a saved restart after the BMC acknowledgement. The daemon queues an

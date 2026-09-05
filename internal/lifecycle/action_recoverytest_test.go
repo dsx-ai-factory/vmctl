@@ -688,6 +688,12 @@ func TestForcedRestartRecoveryRetainsPendingRuntimeUntilQEMUPublishesPID(t *test
 	if network.releasedTap("vmtap-replacement") {
 		t.Error("canceled BMC restart released replacement TAP while the matching QEMU launch was still present")
 	}
+	if _, err := store.Update(t.Context(), recoveryMachineID, func(current *domain.Machine) error {
+		current.PendingBootOnceNetwork = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	backend.completeLaunch()
 	if err := reconcileCanceledRestart(t.Context(), store, network, backend); err != nil {
@@ -698,8 +704,9 @@ func TestForcedRestartRecoveryRetainsPendingRuntimeUntilQEMUPublishesPID(t *test
 		t.Fatal(err)
 	}
 	if recovered.State != domain.MachineRunning || recovered.Runtime == nil || recovered.Restart != nil ||
+		!recovered.PendingBootOnceNetwork ||
 		recovered.Runtime.Generation != backend.replacementRuntime.Generation {
-		t.Fatalf("machine after recovery = %#v, want running replacement runtime", recovered)
+		t.Fatalf("machine after recovery = %#v, want running replacement runtime with later network boot retained", recovered)
 	}
 	if !backend.replacementAlive.Load() {
 		t.Fatal("replacement QEMU runtime was stopped during restart recovery")

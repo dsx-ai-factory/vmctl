@@ -22,6 +22,7 @@ import (
 type powerTimeoutRuntime struct {
 	startEntered     chan struct{}
 	releaseStart     chan struct{}
+	startMachine     domain.Machine
 	launchPresent    atomic.Bool
 	alive            atomic.Bool
 	targetID         string
@@ -51,7 +52,8 @@ func (r *powerTimeoutRuntime) PrepareStart(context.Context, domain.Machine, doma
 	return &runtime, nil
 }
 
-func (r *powerTimeoutRuntime) Start(ctx context.Context, _ domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
+func (r *powerTimeoutRuntime) Start(ctx context.Context, machine domain.Machine, _ domain.NetworkAttachment, _ backend.StartOptions) (*domain.Runtime, error) {
+	r.startMachine = machine
 	r.launchPresent.Store(true)
 	close(r.startEntered)
 	select {
@@ -62,6 +64,119 @@ func (r *powerTimeoutRuntime) Start(ctx context.Context, _ domain.Machine, _ dom
 		return &runtime, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+func TestPowerBrokerRestartRecoveryRetainsAcknowledgedNetworkBoot(t *testing.T) {
+	directory := t.TempDir()
+	store := state.MustNew(directory)
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	bmc := domain.Machine{
+		ID: "bmc-id", Name: "bmc", VsockCID: 88, State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			Generation: "bmc-generation", Phase: domain.RuntimeRunning,
+			PIDFile: "/runtime/bmc/qemu.pid", QMPPath: "/runtime/bmc/qmp.sock",
+			PID: 4040, ProcessStartTime: 70, HostBootID: "host-boot",
+		},
+	}
+	target := domain.Machine{
+		ID: "target-id", Name: "target", State: domain.MachineRunning,
+		Runtime: &domain.Runtime{
+			Generation: "original-generation", Phase: domain.RuntimeRunning,
+			PIDFile: "/runtime/original/qemu.pid", QMPPath: "/runtime/original/qmp.sock",
+			PID: 4141, ProcessStartTime: 72, HostBootID: "host-boot",
+		},
+	}
+	if err := store.Add(t.Context(), bmc); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Add(t.Context(), target); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ConfigurePowerBinding(t.Context(), bmc.ID, target.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	config := vmdconfig.Default()
+	runtime := newPowerTimeoutRuntime()
+	executor := lifecyclePowerExecutor{
+		store: store, service: lifecycle.NewMachineService(store, nil, runtime, nil, config),
+	}
+	var reconciliationRequests atomic.Int32
+	broker := &PowerBroker{
+		Registry: fixedStateRegistry{directories: []string{directory}, configuration: config},
+		Executor: executor,
+		RequestReconcile: func(string, vmdconfig.VMDConfig, string) {
+			reconciliationRequests.Add(1)
+		},
+	}
+
+	bootDevice, err := broker.SetBootDevice(t.Context(), bmc.VsockCID, "network")
+	if err != nil || bootDevice != "network" {
+		t.Fatalf("SetBootDevice(network) = %q, %v", bootDevice, err)
+	}
+	stateValue, err := broker.Apply(t.Context(), bmc.VsockCID, "ForceRestart")
+	if err != nil || stateValue != "on" {
+		t.Fatalf("Apply(ForceRestart) = %q, %v", stateValue, err)
+	}
+	if got := reconciliationRequests.Load(); got != 1 {
+		t.Fatalf("reconciliation requests = %d, want 1", got)
+	}
+	committed, err := store.Resolve(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if committed.Restart == nil {
+		t.Fatalf("machine after restart acknowledgement = %#v, want durable restart", committed)
+	}
+
+	// The restart acknowledgement lets a Redfish implementation restore its
+	// persistent disk selection before daemon recovery launches the replacement.
+	bootDevice, err = broker.SetBootDevice(t.Context(), bmc.VsockCID, "disk")
+	if err != nil || bootDevice != "disk" {
+		t.Fatalf("SetBootDevice(disk) = %q, %v", bootDevice, err)
+	}
+	pending, err := store.Resolve(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending.Restart == nil || pending.PendingBootOnceNetwork {
+		t.Fatalf("machine before restart recovery = %#v, want durable restart with next boot restored to disk", pending)
+	}
+
+	restartDone := make(chan error, 1)
+	go func() {
+		_, restartErr := executor.service.ReconcileRestart(t.Context(), target.ID)
+		restartDone <- restartErr
+	}()
+	select {
+	case <-runtime.startEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restart recovery did not begin launching replacement QEMU")
+	}
+	launchedWithNetwork := runtime.startMachine.PendingBootOnceNetwork
+	runtime.completeLaunch()
+	select {
+	case restartErr := <-restartDone:
+		if restartErr != nil {
+			t.Fatalf("ReconcileRestart(): %v", restartErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("restart recovery did not finish replacement QEMU launch")
+	}
+	if !launchedWithNetwork {
+		t.Fatal("replacement QEMU launched from restored disk state; want the network boot accepted with the restart")
+	}
+	restarted, err := store.Resolve(t.Context(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.Restart != nil || restarted.PendingBootOnceNetwork {
+		t.Fatalf("machine after restart recovery = %#v, want consumed restart reservation and persistent disk order", restarted)
 	}
 }
 
