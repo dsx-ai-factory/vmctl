@@ -267,7 +267,7 @@ fi
 
 for contract in \
     'host setup --apply --user-id 1000' \
-    'retry_vm_shell_on_disconnect' \
+    'run_l1_host_setup' \
     'readonly ACCELERATION="$(host_acceleration)"' \
     '--acceleration "$ACCELERATION"' \
     'if [[ "$base" == rocky-* ]]' \
@@ -283,6 +283,11 @@ for contract in \
   printf 'L1 compatibility contract is missing: %s\n' "$contract" >&2
   exit 1
 done
+if grep -Fq -- 'retry_vm_shell_on_disconnect' \
+    "$INTEGRATION_DIR/scripts/run-l1-compat.sh"; then
+  printf 'L1 compatibility must not replay mutating host setup after an ambiguous shell disconnect.\n' >&2
+  exit 1
+fi
 if grep -Eq -- 'integration/tests|/usr/local/bin/vm image|stack up --build' \
     "$INTEGRATION_DIR/scripts/run-l1-compat.sh"; then
   printf 'L1 compatibility must not run functional acceptance or guest-image work.\n' >&2
